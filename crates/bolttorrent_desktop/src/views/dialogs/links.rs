@@ -1,0 +1,639 @@
+//! "Add links": several magnet or http(s) links to .torrent files at once, one per line, all
+//! downloaded in Intake into one folder (qBittorrent's "Add torrent links"). Each link is
+//! resolved and added in turn; what could not be added stays in the box with its reason, so it
+//! can be fixed and tried again. A single torrent with a choice of files goes through the add
+//! dialog instead.
+
+use std::rc::Rc;
+
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::{
+    AppContext as _, AsyncApp, Context, Entity, Focusable as _, IntoElement, ParentElement as _,
+    PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _, Subscription,
+    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+};
+
+use crate::{
+    api::{AddRequest, Kind, Source},
+    i18n::{L, Lang, count, lang},
+    model::{AppModel, ToastTone},
+    theme::{self, glyph},
+    views::dialogs::{
+        Btn, DialogFocus, Frame, Menus, Shown, Size, btn, check, dialog, field, field_err,
+        folder_box, gate::link_source, hint, input_frame, note, select, wait,
+    },
+};
+
+const PLACEHOLDER: &str = "magnet:?xt=urn:btih:…\nhttps://example.org/release.torrent";
+
+/// The links in the box, each once, in order; and the words that are not links. Links are
+/// split at spaces and new lines (neither has one inside).
+pub fn parse_links(text: &str) -> (Vec<Source>, Vec<String>) {
+    let mut links: Vec<Source> = Vec::new();
+    let mut bad = Vec::new();
+    for word in text.split_whitespace() {
+        match link_source(word) {
+            Some(s) if !links.contains(&s) => links.push(s),
+            Some(_) => {}
+            None => bad.push(word.to_owned()),
+        }
+    }
+    (links, bad)
+}
+
+/// A link shortened for a line of text: the name of a magnet (`dn=`), else its start.
+fn short(link: &str) -> String {
+    if let Some(dn) = link
+        .split(['?', '&'])
+        .find_map(|p| p.strip_prefix("dn="))
+        .filter(|d| !d.is_empty())
+    {
+        return dn.replace('+', " ");
+    }
+    if link.chars().count() > 60 {
+        let head: String = link.chars().take(57).collect();
+        format!("{head}…")
+    } else {
+        link.to_owned()
+    }
+}
+
+pub struct LinksView {
+    model: Entity<AppModel>,
+    focus: DialogFocus,
+    shown: Shown<()>,
+    text: Option<Entity<TextareaState>>,
+    _sub: Option<Subscription>,
+    /// Whether the dialog was open last frame: a new opening takes the model's text.
+    was_open: bool,
+    folder: String,
+    category: String,
+    start_now: bool,
+    menus: Menus,
+    /// What is wrong with the links in the box.
+    error: Option<String>,
+    /// "Add" was pressed with no folder: the folder's box says so, not the links' box.
+    folder_error: bool,
+    /// (done, all) while adding, and the link being added.
+    busy: Option<(usize, usize, String)>,
+    stop: bool,
+    /// The links that failed last time, with their reasons.
+    failed: Vec<(String, String)>,
+    /// Text the box gets on the next draw (it needs the window).
+    refill: Option<String>,
+}
+
+impl LinksView {
+    pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&model, |_, _, cx| cx.notify()).detach();
+        Self {
+            model,
+            focus: DialogFocus::new(cx),
+            shown: Shown::default(),
+            text: None,
+            _sub: None,
+            was_open: false,
+            folder: String::new(),
+            category: String::new(),
+            start_now: true,
+            menus: Menus::default(),
+            error: None,
+            folder_error: false,
+            busy: None,
+            stop: false,
+            failed: Vec::new(),
+            refill: None,
+        }
+    }
+
+    fn ensure_text(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextareaState> {
+        if let Some(t) = &self.text {
+            return t.clone();
+        }
+        // One link a line, never wrapped: a magnet would break after its "?" and read as two
+        // links. A long one runs on past the edge and the box scrolls sideways.
+        let t = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(7)
+                .soft_wrap(false)
+                .placeholder(PLACEHOLDER)
+        });
+        self._sub = Some(cx.subscribe(&t, |this, _, ev: &InputEvent, cx| match ev {
+            InputEvent::Change => {
+                this.error = None;
+                cx.notify();
+            }
+            // Enter starts a new line; Ctrl+Enter adds, as the button does.
+            InputEvent::PressEnter {
+                secondary: true, ..
+            } => this.submit(cx),
+            _ => {}
+        }));
+        self.text = Some(t.clone());
+        t
+    }
+
+    fn close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.stop = true;
+        self.model.update(cx, |m, cx| m.open_links(None, cx));
+    }
+
+    fn pick_folder(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        let model = self.model.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            if let Some(dir) = super::picked_folder(rx, &model, cx).await {
+                let _ = this.update(cx, |this, cx| {
+                    this.folder = dir;
+                    this.folder_error = false;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        let text = self
+            .text
+            .as_ref()
+            .map(|t| t.read(cx).value().to_string())
+            .unwrap_or_default();
+        let (links, bad) = parse_links(&text);
+        if links.is_empty() || !bad.is_empty() {
+            self.error = Some(if bad.is_empty() {
+                L(
+                    "Paste at least one magnet link or http(s) link to a .torrent file.",
+                    "Вставьте хотя бы одну magnet-ссылку или http(s)-ссылку на .torrent.",
+                )
+                .to_owned()
+            } else {
+                let few = bad.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+                match lang() {
+                    Lang::En => format!("Not a link: {few}. Use magnet:? or http(s)://."),
+                    Lang::Ru => format!("Не ссылка: {few}. Нужны magnet:? или http(s)://."),
+                }
+            });
+            cx.notify();
+            return;
+        }
+        if self.folder.trim().is_empty() {
+            self.folder_error = true;
+            cx.notify();
+            return;
+        }
+        let m = self.model.read(cx);
+        let b = m.backend();
+        let ratio = m
+            .snap
+            .as_deref()
+            .and_then(|s| s.settings.default_ratio_limit);
+        let folder = self.folder.trim().to_owned();
+        let category = (!self.category.is_empty()).then(|| self.category.clone());
+        let start_paused = !self.start_now;
+        // "Merge trackers" lets a link to a torrent already here add its trackers to it.
+        let merge = m
+            .snap
+            .as_deref()
+            .is_some_and(|s| s.settings.adding.merge_trackers);
+        let total = links.len();
+        self.busy = Some((0, total, String::new()));
+        self.stop = false;
+        self.failed.clear();
+        self.error = None;
+        cx.notify();
+        let model = self.model.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let mut added = 0usize;
+            let mut failed: Vec<(String, String)> = Vec::new();
+            let mut rest: Vec<String> = Vec::new();
+            for (i, source) in links.into_iter().enumerate() {
+                let key = source.key().to_owned();
+                let go_on = this
+                    .update(cx, |this, cx| {
+                        this.busy = Some((i, total, short(&key)));
+                        cx.notify();
+                        !this.stop
+                    })
+                    .unwrap_or(false);
+                if !go_on {
+                    rest.push(key);
+                    continue;
+                }
+                let result: anyhow::Result<()> = async {
+                    let p = b.preview(source.clone(), None, Kind::Intake).await?;
+                    if let Some(k) = p.already.filter(|_| !merge) {
+                        anyhow::bail!(
+                            "{}",
+                            match (lang(), k) {
+                                (Lang::En, Kind::Air) => "already seeded in Air",
+                                (Lang::En, Kind::Intake) => "already in Intake",
+                                (Lang::Ru, Kind::Air) => "уже раздаётся в Эфире",
+                                (Lang::Ru, Kind::Intake) => "уже в Приёмной",
+                            }
+                        );
+                    }
+                    b.add(AddRequest {
+                        source,
+                        kind: Kind::Intake,
+                        folder: folder.clone(),
+                        only_files: None,
+                        start_paused,
+                        ratio_limit: ratio,
+                        opts: crate::api::AddOptions {
+                            category: category.clone(),
+                            ..Default::default()
+                        },
+                    })
+                    .await?;
+                    Ok(())
+                }
+                .await;
+                match result {
+                    Ok(()) => added += 1,
+                    Err(e) => failed.push((key, format!("{e:#}"))),
+                }
+            }
+            let left: Vec<String> = failed.iter().map(|f| f.0.clone()).chain(rest).collect();
+            let text = match lang() {
+                Lang::En => format!("Added to Intake: {added} of {total}"),
+                Lang::Ru => format!("Добавлено в Приёмную: {added} из {total}"),
+            };
+            let done_all = left.is_empty();
+            let _ = this.update(cx, |this, cx| {
+                this.busy = None;
+                this.failed = failed;
+                if !done_all {
+                    this.refill = Some(left.join("\n"));
+                }
+                cx.notify();
+            });
+            model.update(cx, |m, cx| {
+                if done_all {
+                    m.open_links(None, cx);
+                }
+                if added > 0 {
+                    if m.mode != Kind::Intake {
+                        m.set_mode(Kind::Intake, cx);
+                    }
+                    m.toast(text, ToastTone::Ok, None, None, cx);
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for LinksView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = theme::colors(cx);
+        let m = self.model.read(cx);
+        let wanted = m.links.clone();
+        let open = wanted.is_some();
+        let download_dir = m.app.as_ref().map(|a| a.download_dir.clone());
+        let categories = m
+            .snap
+            .as_deref()
+            .map(|s| s.settings.categories.clone())
+            .unwrap_or_default();
+        let add_stopped = m
+            .snap
+            .as_deref()
+            .is_some_and(|s| s.settings.adding.start_paused);
+        self.focus.sync(open, window, cx);
+        let text = self.ensure_text(window, cx);
+        if open && !self.was_open {
+            // A new opening: the text it was opened with, the download folder, no leftovers.
+            let start = wanted.clone().unwrap_or_default();
+            text.update(cx, |s, cx| s.set_value(start, window, cx));
+            self.folder = download_dir.unwrap_or_default();
+            self.category.clear();
+            // "Do not start the download automatically" (Settings → Downloads).
+            self.start_now = !add_stopped;
+            self.error = None;
+            self.folder_error = false;
+            self.failed.clear();
+            self.menus.close();
+            // The cursor waits in the box: Ctrl+V pastes the links at once.
+            super::focus_later(text.focus_handle(cx), window, cx);
+        }
+        self.was_open = open;
+        if !open {
+            self.menus.close();
+        }
+        // The box keeps its links until the dialog has gone; the next opening refills it.
+        let Some(at) = self.shown.tick_open(open, window, cx) else {
+            return div().into_any_element();
+        };
+        if let Some(t) = self.refill.take() {
+            text.update(cx, |s, cx| s.set_value(t, window, cx));
+        }
+        // Intake's colour: the links download there.
+        let p = super::tinted(&p, Kind::Intake);
+        let busy = self.busy.clone();
+        let (links, _) = parse_links(&text.read(cx).value());
+        let n = links.len();
+
+        let focused = text.focus_handle(cx).contains_focused(window, cx);
+        let area = input_frame(focused, self.error.is_some(), &p)
+            // A long link is cut short of the border, not under it.
+            .pr(px(10.))
+            .font_family(theme::font_mono())
+            .child(
+                Textarea::new(&text)
+                    .appearance(false)
+                    .bordered(false)
+                    .font_family(theme::font_mono())
+                    .text_size(theme::fs(12.5))
+                    .line_height(theme::fs(19.))
+                    .h(px(7. * 19. + 16.)),
+            );
+        let mut body = div().flex().flex_col().child(field(
+            L(
+                "Links, one per line or separated by spaces",
+                "Ссылки — по одной в строке или через пробел",
+            ),
+            area,
+            &p,
+        ));
+        body = match &self.error {
+            Some(e) => body.child(field_err(e.clone(), &p)),
+            None => body.child(hint(
+                if n == 0 {
+                    L(
+                        "Magnet links and http(s) links to .torrent files. Each is checked, then added with all its files.",
+                        "Magnet-ссылки и http(s)-ссылки на .torrent. Каждая проверяется и добавляется со всеми файлами.",
+                    )
+                    .to_owned()
+                } else {
+                    let links = count(
+                        n as u64,
+                        ["link", "links"],
+                        ["ссылка", "ссылки", "ссылок"],
+                    );
+                    match lang() {
+                        Lang::En => format!("{links} ready. Each is checked, then added with all its files."),
+                        Lang::Ru => format!("Готово: {links}. Каждая проверяется и добавляется со всеми файлами."),
+                    }
+                },
+                &p,
+            )),
+        };
+
+        let change = btn(
+            "ln-folder",
+            Btn::Ghost,
+            Size::Sm,
+            None,
+            L("Change…", "Изменить…"),
+            busy.is_some(),
+            &p,
+        )
+        .when(busy.is_none(), |b| {
+            b.on_click(cx.listener(|this, _, _, cx| this.pick_folder(cx)))
+        })
+        .into_any_element();
+        let no_folder = self.folder_error && self.folder.trim().is_empty();
+        body = body.child(field(
+            L("Download to", "Куда скачивать"),
+            folder_box(
+                no_folder.then_some(false),
+                if self.folder.is_empty() {
+                    L("No folder chosen", "Папка не выбрана").to_owned()
+                } else {
+                    self.folder.clone()
+                },
+                Some(
+                    if no_folder {
+                        L(
+                            "Choose the folder to download into.",
+                            "Выберите папку для загрузки.",
+                        )
+                    } else {
+                        L(
+                            "A torrent of several files gets a folder of its own inside.",
+                            "Для раздачи из нескольких файлов внутри появится своя папка.",
+                        )
+                    }
+                    .into(),
+                ),
+                vec![change],
+                &p,
+            ),
+            &p,
+        ));
+
+        let mut opts = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .gap_y(px(8.))
+            .mt(px(4.))
+            .text_size(theme::fs(13.))
+            .child(
+                check(
+                    "ln-start-now",
+                    self.start_now,
+                    false,
+                    L(
+                        "Start now (in queue order)",
+                        "Начать сразу (в порядке очереди)",
+                    ),
+                    &p,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.start_now = !this.start_now;
+                    cx.notify();
+                })),
+            );
+        if !categories.is_empty() {
+            let mut choices = vec![L("None", "Без категории").to_owned()];
+            choices.extend(categories.iter().map(|c| c.name.clone()));
+            let chosen = categories
+                .iter()
+                .position(|c| c.name == self.category)
+                .map_or(0, |i| i + 1);
+            let cats = categories.clone();
+            let sel = select(
+                "ln-cat",
+                &choices,
+                chosen,
+                30.,
+                &p,
+                window,
+                cx,
+                |this: &mut Self| &mut this.menus,
+                Rc::new(move |this: &mut Self, i, _, cx| {
+                    if i == 0 {
+                        this.category.clear();
+                    } else if let Some(c) = cats.get(i - 1) {
+                        this.category = c.name.clone();
+                        // A category with its own folder downloads there, as in the add dialog.
+                        if let Some(f) = c.folder.clone().filter(|f| !f.is_empty()) {
+                            this.folder = f;
+                        }
+                    }
+                    cx.notify();
+                }),
+                self.menus.open == Some("ln-cat"),
+            );
+            opts = opts.child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_color(p.text_2)
+                    .child(div().flex_shrink_0().child(L("Category", "Категория")))
+                    .child(sel),
+            );
+        }
+        body = body.child(opts);
+
+        if let Some((done, all, now)) = &busy {
+            let line = match lang() {
+                Lang::En => format!("Adding {} of {all}: {now}", done + 1),
+                Lang::Ru => format!("Добавляем {} из {all}: {now}", done + 1),
+            };
+            body = body.child(div().mt(px(6.)).child(wait("ln-wait", line, &p)));
+        } else if !self.failed.is_empty() {
+            let mut lines: Vec<String> = self
+                .failed
+                .iter()
+                .take(4)
+                .map(|(link, why)| format!("{}: {why}", short(link)))
+                .collect();
+            if self.failed.len() > 4 {
+                lines.push(match lang() {
+                    Lang::En => format!("and {} more", self.failed.len() - 4),
+                    Lang::Ru => format!("и ещё {}", self.failed.len() - 4),
+                });
+            }
+            let head = L(
+                "These stayed in the box: fix them or try again.",
+                "Эти ссылки остались в поле: исправьте их или повторите.",
+            );
+            body = body.child(div().mt(px(10.)).child(note(
+                false,
+                format!("{head}\n{}", lines.join("\n")),
+                &p,
+            )));
+        }
+
+        let footer = vec![
+            btn(
+                "ln-cancel",
+                Btn::Ghost,
+                Size::Md,
+                None,
+                if busy.is_some() {
+                    L("Stop", "Остановить")
+                } else {
+                    L("Cancel", "Отмена")
+                },
+                false,
+                &p,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                if this.busy.is_some() {
+                    this.stop = true;
+                    cx.notify();
+                } else {
+                    this.close(window, cx);
+                }
+            }))
+            .into_any_element(),
+            btn(
+                "ln-go",
+                Btn::Primary,
+                Size::Md,
+                Some(glyph::ADD),
+                match lang() {
+                    Lang::En if n > 1 => format!("Add {n}"),
+                    Lang::Ru if n > 1 => format!("Добавить {n}"),
+                    _ => L("Add", "Добавить").to_owned(),
+                },
+                busy.is_some() || n == 0,
+                &p,
+            )
+            .when(busy.is_none() && n > 0, |b| {
+                b.on_click(cx.listener(|this, _, _, cx| this.submit(cx)))
+            })
+            .into_any_element(),
+        ];
+        dialog(
+            Frame {
+                id: "links",
+                width: 620.,
+                title: L("Add links", "Добавить ссылки").into(),
+                sub: Some(
+                    L(
+                        "Several magnet or http(s) links at once. They download in Intake.",
+                        "Несколько magnet- или http(s)-ссылок сразу. Качаются в Приёмной.",
+                    )
+                    .into(),
+                ),
+                body: body.into_any_element(),
+                footer: Some(footer),
+                at,
+                body_scrolls: false,
+            },
+            &self.focus.handle,
+            &p,
+            window,
+            cx,
+            Rc::new(|this: &mut Self, window, cx| {
+                if this.menus.close() {
+                    cx.notify();
+                } else {
+                    this.close(window, cx)
+                }
+            }),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_split_at_spaces_and_lines_once_each() {
+        let (links, bad) = parse_links(
+            "magnet:?xt=urn:btih:aa&dn=One\n\n  https://x.org/a.torrent magnet:?xt=urn:btih:aa&dn=One\r\nhello",
+        );
+        assert_eq!(
+            links,
+            vec![
+                Source::Magnet("magnet:?xt=urn:btih:aa&dn=One".into()),
+                Source::Url("https://x.org/a.torrent".into()),
+            ]
+        );
+        assert_eq!(bad, vec!["hello".to_owned()]);
+        assert_eq!(parse_links("  \n").0.len(), 0);
+    }
+
+    #[test]
+    fn a_magnet_is_shown_by_its_name() {
+        assert_eq!(
+            short("magnet:?xt=urn:btih:aa&dn=Big+Buck+Bunny"),
+            "Big Buck Bunny"
+        );
+        assert_eq!(short("https://x.org/a.torrent"), "https://x.org/a.torrent");
+        assert!(short(&format!("https://x.org/{}", "a".repeat(80))).ends_with('…'));
+    }
+}

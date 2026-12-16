@@ -1,0 +1,62 @@
+name: Bug report
+description: Something does not work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Security problems (Air traffic leaving outside the adapter, the Web UI
+        or API exposed, tracker keys shown) go through **Security → Report a vulnerability**, not here.
+  - type: input
+    id: version
+    attributes:
+      label: BoltTorrent version
+      description: Settings → General → Updates, or the first line of the log (Ctrl+L).
+      placeholder: "2.1.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Win+R → winver
+      placeholder: "Windows 11 24H2 (26100)"
+    validations:
+      required: true
+  - type: dropdown
+    id: look
+    attributes:
+      label: Look
+      options: ["Tablo", "Classic", "Both", "Not about the window"]
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: Network
+      options: ["Air (seeding through the adapter)", "Intake (downloads)", "Both", "Neither"]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+      placeholder: |
+        1. …
+        2. …
+        Expected: …
+        Instead: …
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The log around the moment (Ctrl+L, or %APPDATA%\bolttorrent\logs). Check it for anything private before pasting.
+      render: text
+  - type: textarea
+    id: pictures
+    attributes:
+      label: Screenshots
+      description: If it is about what the window shows, a picture helps.

@@ -1,0 +1,190 @@
+//! qBittorrent's Options → Advanced & Logs: log detail, the log file and its rotation, peer
+//! timeouts, DHT bootstrap nodes, window refresh interval and shutdown wait. Groups of rows
+//! (`ui`); the log rows are in `access.rs` (`logs`) and `behaviour.rs` (`log_file`).
+
+use gpui_kit::{Context, Div, Focusable as _, ParentElement as _, Styled as _, Window, div};
+
+use super::{Key, Num, SettingsView, behaviour, defaults, help::Term, ui};
+use crate::{
+    api::{AppSettings, EngineSettings},
+    i18n::L,
+    theme::Palette,
+};
+
+/// The keywords of Advanced & Logs, for the settings search.
+pub const ADVANCED_KEYWORDS: &str = "advanced log debug trace level file backup rotate delete old timeout connect read write dht bootstrap nodes router refresh interval update shutdown quit exit wait same ip outgoing дополнительно журнал отладка файл копия тайм-аут таймаут соединение чтение запись dht узлы обновление интервал выход ожидание";
+
+impl SettingsView {
+    pub(super) fn advanced(
+        &mut self,
+        app: &AppSettings,
+        s: &EngineSettings,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let de = &defaults::engine().behaviour;
+        let dw = &defaults::window().behaviour;
+        let secs = L("s", "с");
+        let timeout = |v: Option<u64>| v.map(|v| v.min(u64::from(u32::MAX)) as u32);
+
+        let log = ui::Group::new(L("Log", "Журнал"))
+            .icon("scroll-text")
+            .about(L(
+                "What goes into the log and where to read it",
+                "Что записывать в журнал и где его открыть",
+            ))
+            .rows(self.logs(app, p, window, cx));
+        let file = ui::Group::new(L("Log file", "Файл журнала"))
+            .icon("file-text")
+            .about(L(
+                "The log as a file on disk, to keep it or to send it with a bug report",
+                "Журнал в файле на диске: чтобы сохранить его или приложить к сообщению об ошибке",
+            ))
+            .rows(self.log_file(app, p, window, cx));
+
+        let connect = self.num_row(
+            Num::new(
+                Key::ConnTimeout,
+                L("Wait for a peer to connect", "Ждать соединения с\u{a0}пиром"),
+                behaviour::value(Key::ConnTimeout, s, app),
+            )
+            .hint(L(
+                "How long to wait for a new peer before giving up. Empty: Air takes config.toml, Intake 10 s. Applies after BoltTorrent restarts.",
+                "Сколько ждать нового пира, прежде чем бросить попытку. Пусто: Эфир\u{a0}— из config.toml, Приёмная\u{a0}— 10 с. Действует после перезапуска BoltTorrent.",
+            ))
+            .unit(secs)
+            .empty(L("default", "по умолчанию"))
+            .default(timeout(de.peer_connect_timeout_secs)),
+            p,
+            window,
+            cx,
+        );
+        let exchange = self.num_row(
+            Num::new(
+                Key::RwTimeout,
+                L("Drop a silent peer after", "Отключать молчащего пира через"),
+                behaviour::value(Key::RwTimeout, s, app),
+            )
+            .hint(L(
+                "A peer that sends and takes nothing this long is dropped. Empty: 10 s (Air: config.toml). Applies after BoltTorrent restarts.",
+                "Пир, который столько ничего не шлёт и не берёт, отключается. Пусто: 10 с\u{a0}(Эфир\u{a0}— из config.toml). Действует после перезапуска BoltTorrent.",
+            ))
+            .unit(secs)
+            .empty(L("default", "по умолчанию"))
+            .default(timeout(de.peer_read_write_timeout_secs)),
+            p,
+            window,
+            cx,
+        );
+        let peers = ui::Group::new(L("Peer timeouts", "Тайм-ауты пиров"))
+            .icon("timer-reset")
+            .about(L(
+                "How long to wait for slow peers. Usually left alone",
+                "Сколько ждать медленных пиров. Обычно не трогают",
+            ))
+            .row(connect)
+            .row(exchange);
+
+        let dht = ui::Group::new("DHT")
+            .icon("atom")
+            .about(L(
+                "Where the search for peers without a tracker starts",
+                "Откуда начинать поиск пиров без трекера",
+            ))
+            .row(self.dht_row(s, p, window, cx).help(Term::DhtNodes));
+
+        let refresh = self.num_row(
+            Num::new(
+                Key::RefreshMs,
+                L("Refresh the window every", "Обновлять окно каждые"),
+                Some(app.behaviour.refresh_ms),
+            )
+            .hint(L(
+                "How often the list and figures are redrawn. The speed graph still gets every half second.",
+                "Как часто перерисовываются список и цифры. График скорости всё равно получает каждые полсекунды",
+            ))
+            .unit(L("ms", "мс"))
+            .empty("500")
+            .default(Some(dw.refresh_ms)),
+            p,
+            window,
+            cx,
+        );
+        let shutdown = self.num_row(
+            Num::new(
+                Key::ShutdownSecs,
+                L("Wait for trackers when quitting", "Ждать трекеры при выходе"),
+                app.behaviour.shutdown_timeout_secs,
+            )
+            .hint(L(
+                "Trackers get the goodbye for at most this long; the list is saved first. Empty: as long as it takes.",
+                "Не дольше этого трекеры получают прощание; список раздач сохраняется заранее. Пусто\u{a0}— сколько нужно",
+            ))
+            .unit(secs)
+            .empty(L("as long as it takes", "сколько нужно"))
+            .default(dw.shutdown_timeout_secs),
+            p,
+            window,
+            cx,
+        );
+        let quitting = ui::Group::new(L("Window and quitting", "Окно и выход"))
+            .icon("log-out")
+            .about(L(
+                "How often the window is redrawn and how long quitting may wait",
+                "Как часто обновляется окно и сколько ждать при выходе",
+            ))
+            .row(refresh)
+            .row(shutdown);
+
+        // By how often people need them: the log first, the timeouts and DHT last.
+        div()
+            .flex()
+            .flex_col()
+            .child(log.build(p))
+            .child(quitting.build(p))
+            .child(file.build(p))
+            .child(peers.build(p))
+            .child(dht.build(p))
+    }
+
+    /// «Первые узлы DHT»: `host:port`, separated by commas, the whole width; saved when the box
+    /// is left (`commit_dht_nodes`).
+    fn dht_row(
+        &mut self,
+        s: &EngineSettings,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ui::Row {
+        let title = L("DHT start nodes", "Начальные узлы DHT");
+        let state = self.field(
+            Key::DhtNodes,
+            Some(s.behaviour.dht_bootstrap.join(", ")),
+            "router.bittorrent.com:6881, dht.transmissionbt.com:6881",
+            window,
+            cx,
+        );
+        self.titles.insert(Key::DhtNodes, title.into());
+        let focus = state.read(cx).focus_handle(cx);
+        let focused = focus.is_focused(window);
+        let error = self.fields.get(&Key::DhtNodes).and_then(|f| f.error.clone());
+        let boxed = ui::text_box(&state, focus.clone(), focused, error.is_some(), None, p);
+        ui::Row::new("set-dht-nodes", title)
+            .hint(L(
+                "host:port addresses, separated by commas: where the DHT starts when it knows no one yet. Empty: the built-in list. Applies after BoltTorrent restarts.",
+                "Адреса «хост:порт» через запятую: с\u{a0}них DHT начинает, когда ещё никого не знает. Пусто\u{a0}— встроенный список. Действует после перезапуска BoltTorrent.",
+            ))
+            .error(error)
+            .keywords("bootstrap router")
+            .wide()
+            .focus_on_label(focus)
+            .control(boxed)
+            .changed(
+                !s.behaviour.dht_bootstrap.is_empty(),
+                cx.listener(|this, _, _, cx| {
+                    this.edit_engine_behaviour(cx, |b| b.dht_bootstrap.clear())
+                }),
+            )
+    }
+}

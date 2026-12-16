@@ -1,0 +1,190 @@
+name: Release
+
+# Push a tag like v2.1.0: the exes are built, packed (installer and portable zip), the update file
+# for the app's own updates is signed, and everything is attached to a DRAFT release. Nobody gets
+# anything until a maintainer opens the draft and presses Publish: from then on BoltTorrent finds the
+# version by itself (it reads releases/latest/download/bolttorrent-update.json).
+#
+# Needs the repository secret BOLTTORRENT_UPDATE_KEY (the private half of the key built into the app,
+# see docs/RELEASING.md).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build (it must exist), e.g. v2.1.0"
+        required: true
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  release:
+    name: Build, sign and draft the release
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      # Before an hour of building: the tag, the crates and both changelogs speak of one version,
+      # and the signing key is there.
+      - name: Check the version
+        shell: pwsh
+        env:
+          BOLTTORRENT_UPDATE_KEY: ${{ secrets.BOLTTORRENT_UPDATE_KEY }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:TAG -notmatch '^v(\d+\.\d+\.\d+)$') { throw "the tag is $env:TAG, not v<major>.<minor>.<patch>" }
+          $ver = $Matches[1]
+          foreach ($c in "bolttorrent_desktop", "bolttorrent_services", "bolttorrent_setup", "bolttorrent_winint") {
+            $has = (Select-String "crates\$c\Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+            if ($has -ne $ver) { throw "$c is $has, the tag is $ver (tools\release.ps1 sets the version)" }
+          }
+          foreach ($f in "CHANGELOG.md", "CHANGELOG.ru.md") {
+            if (-not (Select-String $f -Pattern "^## $([regex]::Escape($ver)) " -Quiet)) { throw "$f says nothing about $ver" }
+          }
+          if (-not $env:BOLTTORRENT_UPDATE_KEY) { throw "the repository secret BOLTTORRENT_UPDATE_KEY is missing: without it no installed copy would trust this release (docs/RELEASING.md)" }
+          "VERSION=$ver" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-release
+
+      - name: Build
+        run: |
+          cargo build --locked --release -p bolttorrent-desktop -p bolttorrent
+          cargo build --locked --release -p bolttorrent-services --bin bolttorrent-sign
+
+      - name: Pack
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rel = Join-Path $PWD "target\release"
+          $out = New-Item -ItemType Directory -Force "out"
+
+          # The portable zip.
+          $stage = New-Item -ItemType Directory -Force "stage\BoltTorrent"
+          Copy-Item "$rel\bolttorrent.exe", "$rel\bolttorrent-classic.exe" $stage
+          Copy-Item LICENSE, NOTICE, THIRD-PARTY-NOTICES.md, README.md, CHANGELOG.md $stage
+          # the window's icons are the «with icons» set (MIT): its licence goes next to the exe, as the installer does
+          Copy-Item "crates\bolttorrent_setup\assets\LICENSE-with-icons.txt" $stage
+          Compress-Archive -Path "$stage\*" -DestinationPath "$out\bolttorrent-$env:VERSION-windows-x64.zip"
+
+          # The installer: tools\make-setup.ps1 builds bolttorrent-setup.exe (the exes above are
+          # taken from BOLTTORRENT_RELEASE_DIR, not built again), packs the payload, opens the
+          # result once with --verify and exits 1 on any failure.
+          $env:BOLTTORRENT_RELEASE_DIR = $rel
+          $env:BOLTTORRENT_VERSION = $env:VERSION
+          & ".\tools\make-setup.ps1" -Out (Join-Path $out "bolttorrent-setup.exe")
+          if ($LASTEXITCODE) { throw "make-setup.ps1 failed ($LASTEXITCODE)" }
+
+          Get-ChildItem $out -File | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content -Encoding ascii "$out\SHA256SUMS.txt"
+          Get-Content "$out\SHA256SUMS.txt"
+
+      # bolttorrent-sign refuses a key the app does not trust, so a wrong secret fails here.
+      - name: Sign the update
+        shell: pwsh
+        env:
+          BOLTTORRENT_UPDATE_KEY: ${{ secrets.BOLTTORRENT_UPDATE_KEY }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sign = "target\release\bolttorrent-sign.exe"
+          & $sign sign --setup out\bolttorrent-setup.exe --version $env:VERSION --out out\bolttorrent-update.json `
+            --changelog CHANGELOG.md --changelog-ru CHANGELOG.ru.md
+          if ($LASTEXITCODE) { throw "signing failed" }
+          $env:BOLTTORRENT_UPDATE_KEY = ""
+          & $sign check out\bolttorrent-update.json --setup out\bolttorrent-setup.exe
+          if ($LASTEXITCODE) { throw "the signed file does not check" }
+
+      # `gh attestation verify bolttorrent-setup.exe --repo <this repository>` shows that the file was
+      # built here, from this commit. Only public repositories have it on every plan.
+      - name: Attest where the files were built
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            out/bolttorrent-setup.exe
+            out/bolttorrent-${{ env.VERSION }}-windows-x64.zip
+
+      - name: Draft the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $changes = & target\release\bolttorrent-sign.exe notes CHANGELOG.md $env:VERSION
+          if ($LASTEXITCODE) { throw "no notes" }
+          $repo = "${{ github.server_url }}/${{ github.repository }}"
+          $media = "$repo/raw/$env:TAG/docs/media"
+          @"
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="$media/hero-dark.gif">
+            <source media="(prefers-color-scheme: light)" srcset="$media/hero-light.gif">
+            <img alt="BoltTorrent in motion" src="$media/hero-light.gif" width="100%">
+          </picture>
+
+          ## What's new
+
+          $($changes -join "`n")
+
+          [По-русски]($repo/blob/$env:TAG/CHANGELOG.ru.md) · [All versions]($repo/blob/$env:TAG/CHANGELOG.md)
+
+          ## Install
+
+          | File | For |
+          | --- | --- |
+          | **bolttorrent-setup.exe** | The installer: for your user only, no administrator rights, with a Start menu shortcut and an entry in Settings → Apps. It updates itself from here |
+          | **bolttorrent-$env:VERSION-windows-x64.zip** | The portable copy: unpack it anywhere and run ``bolttorrent.exe``. It tells you about new versions, you replace the files |
+
+          Already have BoltTorrent 2.1 or later? It finds this version by itself: **Settings → General → Updates**.
+
+          Windows 10 or 11, 64-bit. Your list and settings live in ``%APPDATA%\bolttorrent`` and survive updates.
+          The files have no Windows code signature yet, so SmartScreen may ask before the first start: **More info → Run anyway**.
+
+          <details>
+          <summary>Check what you downloaded</summary>
+
+          Checksums are in ``SHA256SUMS.txt``. To see that a file was built by this repository:
+
+          ``````
+          gh attestation verify bolttorrent-setup.exe --repo ${{ github.repository }}
+          ``````
+
+          ``bolttorrent-update.json`` is for the app: the version, the installer's checksum and the changes, signed with BoltTorrent's key.
+
+          </details>
+          "@ | Set-Content -Encoding utf8 notes.md
+
+          $files = (Get-ChildItem out -File).FullName
+          gh release view $env:TAG --json isDraft *> view.json
+          if ($LASTEXITCODE) {
+            gh release create $env:TAG --draft --verify-tag --title "BoltTorrent $env:VERSION" --notes-file notes.md $files
+          } elseif ((Get-Content view.json -Raw | ConvertFrom-Json).isDraft) {
+            # a second run for the same tag: the draft gets the new files
+            gh release upload $env:TAG --clobber $files
+          } else {
+            throw "$env:TAG is published already: its files do not change, release the next version"
+          }
+          if ($LASTEXITCODE) { throw "gh failed ($LASTEXITCODE)" }
+          "The draft is ready: $repo/releases. Look at it and press **Publish release**." >> $env:GITHUB_STEP_SUMMARY

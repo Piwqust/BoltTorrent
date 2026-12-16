@@ -1,0 +1,64 @@
+[package]
+name = "bolttorrent-desktop"
+version = "2.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "BoltTorrent's window on GPUI + GPUI Kit"
+
+[[bin]]
+name = "bolttorrent"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit = "0.12.0"
+bolttorrent-core = { path = "../bolttorrent_core" }
+bolttorrent-services = { path = "../bolttorrent_services" }
+tokio = { workspace = true, features = ["rt-multi-thread", "time", "sync", "net", "io-util"] }
+tracing.workspace = true
+anyhow.workspace = true
+futures.workspace = true
+parking_lot.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+regex.workspace = true
+chrono = { workspace = true, features = ["clock"] }
+async-channel = "2"
+futures-timer = "3"
+png = "0.18"
+# The trophies of the awards (`views::achievements::lottie`): GPUI brings all three already.
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+flate2 = "1"
+image = { version = "0.25", default-features = false }
+
+[dev-dependencies]
+# Headless windows for UI tests (clicks, keys, the test platform's clipboard).
+gpui-kit = { version = "0.12.0", features = ["test-support"] }
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = { version = "0.27", default-features = false }
+raw-window-handle = "0.6"
+windows = { workspace = true, features = [
+    "Win32_Storage_EnhancedStorage",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61"
+features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_Storage_Xps",
+    "Win32_System_Registry",
+]

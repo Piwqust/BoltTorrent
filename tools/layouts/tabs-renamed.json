@@ -1,0 +1,3 @@
+{
+  "tabs": { "order": ["intake", "air", "stats"], "names": { "intake": "Загрузки", "air": "Раздачи" }, "stats_hidden": true }
+}

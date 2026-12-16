@@ -1,0 +1,7 @@
+{
+  "classic": {
+    "columns": ["num", "status", "name", "progress", "size", "down", "up", "eta", "ratio", "seeds", "peers"],
+    "hidden": ["seeds", "peers"],
+    "widths": { "status": 124, "progress": 150 }
+  }
+}

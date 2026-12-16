@@ -1,0 +1,7 @@
+{
+  "classic": {
+    "sections": ["network", "status", "categories", "trackers"],
+    "folded_sections": ["status"],
+    "side_w": 240
+  }
+}

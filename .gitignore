@@ -1,0 +1,19 @@
+# builds
+/target
+/dist
+
+# local only: research pages, concept mockups, backups before big changes
+docs/internal/
+
+# leftovers
+*.torrent.tmp
+*.log
+
+# agents' instructions and settings
+/CLAUDE.md
+/AGENTS.md
+/.claude/
+
+# pictures from tools\gpui-shots.ps1 and tools\gpui-film.ps1; README's own are in docs\media
+docs/screenshots/
+__pycache__/

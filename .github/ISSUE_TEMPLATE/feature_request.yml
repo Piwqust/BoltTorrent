@@ -1,0 +1,29 @@
+name: Feature request
+description: An idea for something BoltTorrent could do or do better
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The task or the annoyance, in your own words. The problem matters more than the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: How you imagine it. If another client (qBittorrent, Transmission, …) does it, say which and how.
+  - type: dropdown
+    id: network
+    attributes:
+      label: Which network is it about?
+      description: Anything new on Air has to go through the adapter only; some features can only be Intake's.
+      options: ["Air (seeding through the adapter)", "Intake (downloads)", "Both", "The window, not a network"]
+    validations:
+      required: true
+  - type: dropdown
+    id: look
+    attributes:
+      label: Which look?
+      options: ["Tablo", "Classic", "Both", "Not about the window"]

@@ -1,0 +1,736 @@
+//! The live window's Windows tray and visibility controls.
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WindowAction {
+    Show,
+    ToggleMini,
+    Do(crate::shell::Task),
+    /// A finished download of the tray's menu: its folder opens in Explorer.
+    OpenFolder(String),
+    /// «Обновить до 2.2.0»: the downloaded version is installed.
+    Update,
+    #[cfg(windows)]
+    TaskbarCreated,
+    SettingsChanged,
+    Quit,
+}
+
+#[cfg(windows)]
+mod imp {
+    use std::{
+        cell::{Cell, RefCell},
+        io::Cursor,
+        sync::Arc,
+    };
+
+    use async_channel::Sender;
+    use bolttorrent_services::Services;
+    use tray_icon::{
+        Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+        menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+    };
+    use windows_sys::Win32::{
+        System::Threading::GetCurrentThreadId,
+        UI::WindowsAndMessaging::{
+            GUI_INMENUMODE, GUITHREADINFO, GetGUIThreadInfo, GetSystemMetrics, IsIconic,
+            IsWindowVisible, SM_CXSMICON, SW_HIDE,
+            SW_RESTORE, SW_SHOW, SW_SHOWMINNOACTIVE, SetForegroundWindow, ShowWindow,
+        },
+    };
+
+    use super::{Command, Entry, MenuState, WindowAction, entries};
+    use crate::{api::Snapshot, sys};
+
+    const ID: &str = "bolttorrent";
+
+    #[derive(Default)]
+    pub struct Tray {
+        icon: Option<TrayIcon>,
+        handlers_installed: bool,
+        locked: Cell<bool>,
+        /// Down and up, bytes a second, from the last snapshot.
+        speeds: Cell<(u64, u64)>,
+        /// The tooltip last set, so an unchanged one is not set again every second.
+        tip: RefCell<String>,
+        /// What the menu shows of the last snapshot.
+        state: RefCell<MenuState>,
+        /// The lines of the menu the icon has now, and its «Тихо».
+        shown: RefCell<Vec<Entry>>,
+        quiet: RefCell<Option<CheckMenuItem>>,
+    }
+
+    impl Tray {
+        pub fn active(&self) -> bool {
+            self.icon.is_some()
+        }
+
+        pub fn sync_language(&self) {
+            self.sync_menu();
+            self.sync_tip();
+        }
+
+        /// The icon's tooltip says when the window is locked, and the menu names no downloads.
+        pub fn set_locked(&self, locked: bool) {
+            self.locked.set(locked);
+            self.sync_menu();
+            self.sync_tip();
+        }
+
+        /// The quiet mode and the last finished downloads, for the menu.
+        pub fn set_snapshot(&self, s: &Snapshot) {
+            let update = self.state.borrow_mut().update.take();
+            *self.state.borrow_mut() = MenuState {
+                update,
+                ..MenuState::of(s)
+            };
+            self.sync_menu();
+        }
+
+        /// A downloaded version waits to be installed.
+        pub fn set_update(&self, version: Option<String>) {
+            self.state.borrow_mut().update = version;
+            self.sync_menu();
+        }
+
+        /// Gives the icon a new menu when its lines changed. Not while it is open: Windows would
+        /// lose it under the pointer; the next snapshot brings it up to date.
+        fn sync_menu(&self) {
+            let Some(icon) = &self.icon else { return };
+            if menu_open() {
+                return;
+            }
+            let want = entries(&self.state.borrow(), self.locked.get());
+            if *self.shown.borrow() == want {
+                // A click ticks the item by itself, whether or not the engine then agreed.
+                let on = self.state.borrow().quiet == Some(true);
+                if let Some(quiet) = &*self.quiet.borrow()
+                    && quiet.is_checked() != on
+                {
+                    quiet.set_checked(on);
+                }
+                return;
+            }
+            match menu(&want) {
+                Ok((menu, quiet)) => {
+                    icon.set_menu(Some(Box::new(menu)));
+                    *self.quiet.borrow_mut() = quiet;
+                    *self.shown.borrow_mut() = want;
+                }
+                Err(e) => tracing::warn!("Could not update the tray menu: {e:#}"),
+            }
+        }
+
+        /// The icon's tooltip shows the speeds, as qBittorrent's does.
+        pub fn set_speeds(&self, down: u64, up: u64) {
+            self.speeds.set((down, up));
+            self.sync_tip();
+        }
+
+        fn sync_tip(&self) {
+            let Some(icon) = &self.icon else { return };
+            let (down, up) = self.speeds.get();
+            let tip = super::tip(self.locked.get(), down, up);
+            if *self.tip.borrow() != tip {
+                let _ = icon.set_tooltip(Some(&tip));
+                *self.tip.borrow_mut() = tip;
+            }
+        }
+
+        /// Called on the GPUI thread: the tray's hidden window uses its Win32 message loop.
+        pub fn sync(
+            &mut self,
+            services: &Services,
+            offscreen: bool,
+            win_tx: &Sender<WindowAction>,
+        ) {
+            if offscreen {
+                return;
+            }
+            if services.app_settings().tray {
+                if self.icon.is_none() {
+                    if !self.handlers_installed {
+                        install_handlers(win_tx.clone());
+                        self.handlers_installed = true;
+                    }
+                    match build() {
+                        Ok(icon) => {
+                            self.icon = Some(icon);
+                            self.shown.borrow_mut().clear();
+                            self.sync_menu();
+                            self.tip.borrow_mut().clear();
+                            self.sync_tip();
+                        }
+                        Err(e) => tracing::warn!("Could not show the tray icon: {e:#}"),
+                    }
+                }
+            } else if self.icon.take().is_some() {
+                self.quiet.borrow_mut().take();
+                let _ = win_tx.try_send(WindowAction::Show);
+            }
+        }
+    }
+
+    impl Drop for Tray {
+        fn drop(&mut self) {
+            if self.handlers_installed {
+                MenuEvent::set_event_handler(None);
+            }
+        }
+    }
+
+    /// The icon at the sizes Windows gives the tray (100, 125, 150 and 200 %), each its own drawing.
+    const ICONS: [(i32, &[u8]); 4] = [
+        (16, include_bytes!("../icons/tray-16.png")),
+        (20, include_bytes!("../icons/tray-20.png")),
+        (24, include_bytes!("../icons/tray-24.png")),
+        (32, include_bytes!("../icons/tray-32.png")),
+    ];
+
+    fn icon() -> anyhow::Result<Icon> {
+        let want = unsafe { GetSystemMetrics(SM_CXSMICON) };
+        let (_, png) = ICONS
+            .into_iter()
+            .find(|(size, _)| *size >= want)
+            .unwrap_or(ICONS[ICONS.len() - 1]);
+        let mut reader = png::Decoder::new(Cursor::new(png)).read_info()?;
+        let size = reader
+            .output_buffer_size()
+            .ok_or_else(|| anyhow::anyhow!("The BoltTorrent icon is too large"))?;
+        let mut rgba = vec![0; size];
+        let frame = reader.next_frame(&mut rgba)?;
+        anyhow::ensure!(
+            frame.color_type == png::ColorType::Rgba && frame.bit_depth == png::BitDepth::Eight,
+            "The BoltTorrent icon is not 8-bit RGBA"
+        );
+        rgba.truncate(frame.buffer_size());
+        Ok(Icon::from_rgba(rgba, frame.width, frame.height)?)
+    }
+
+    fn build() -> anyhow::Result<TrayIcon> {
+        Ok(TrayIconBuilder::new()
+            .with_id(ID)
+            .with_tooltip("BoltTorrent")
+            .with_icon(icon()?)
+            .with_menu_on_left_click(false)
+            .build()?)
+    }
+
+    /// The Windows menu of these lines, and its «Тихо».
+    fn menu(lines: &[Entry]) -> anyhow::Result<(Menu, Option<CheckMenuItem>)> {
+        let (menu, mut quiet) = (Menu::new(), None);
+        for line in lines {
+            match line {
+                Entry::Item(command, label) => {
+                    menu.append(&MenuItem::with_id(command.id(), label, true, None))?
+                }
+                Entry::Check(command, label, on) => {
+                    let item = CheckMenuItem::with_id(
+                        command.id(),
+                        label,
+                        on.is_some(),
+                        *on == Some(true),
+                        None,
+                    );
+                    menu.append(&item)?;
+                    quiet = Some(item);
+                }
+                Entry::Note(label) => menu.append(&MenuItem::new(label, false, None))?,
+                Entry::Line => menu.append(&PredefinedMenuItem::separator())?,
+            }
+        }
+        Ok((menu, quiet))
+    }
+
+    /// The tray's menu is open now (it runs a message loop of its own on this thread).
+    fn menu_open() -> bool {
+        let mut info = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        let known = unsafe { GetGUIThreadInfo(GetCurrentThreadId(), &mut info) } != 0;
+        known && info.flags & GUI_INMENUMODE != 0
+    }
+
+    /// Windows builds the menu of these lines (nothing is shown), with the tick where it goes.
+    #[test]
+    fn windows_takes_the_menu() {
+        let state = MenuState {
+            quiet: Some(true),
+            finished: vec![("abc".into(), "Tom & Jerry".into())],
+            update: None,
+        };
+        let lines = entries(&state, false);
+        let (menu, quiet) = menu(&lines).unwrap();
+        let items = menu.items();
+        assert_eq!(items.len(), lines.len());
+        assert!(quiet.unwrap().is_checked());
+        let folder = items.iter().find(|i| i.id().as_ref() == "bolttorrent-folder:abc");
+        let text = folder.unwrap().as_menuitem_unchecked().text();
+        assert_eq!(text, "Tom && Jerry");
+        assert!(!menu_open());
+    }
+
+    fn install_handlers(win_tx: Sender<WindowAction>) {
+        let tray_tx = win_tx.clone();
+        TrayIconEvent::set_event_handler(Some(move |event| {
+            if let TrayIconEvent::Click {
+                id,
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+                && id.as_ref() == ID
+            {
+                let _ = tray_tx.try_send(WindowAction::Show);
+            }
+        }));
+        MenuEvent::set_event_handler(Some(Arc::new(move |event| {
+            if let Some(command) = Command::parse(event.id().as_ref()) {
+                let _ = win_tx.try_send(command.action());
+            }
+        })));
+    }
+
+    pub fn show_window() {
+        if let Some(window) = sys::own_window() {
+            unsafe {
+                if IsIconic(window) != 0 {
+                    ShowWindow(window, SW_RESTORE);
+                } else if IsWindowVisible(window) == 0 {
+                    ShowWindow(window, SW_SHOW);
+                }
+                SetForegroundWindow(window);
+            }
+        }
+    }
+
+    pub fn hide_window() {
+        if let Some(window) = sys::own_window() {
+            unsafe { ShowWindow(window, SW_HIDE) };
+        }
+    }
+
+    pub fn minimize_window() {
+        if let Some(window) = sys::own_window() {
+            unsafe { ShowWindow(window, SW_SHOWMINNOACTIVE) };
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use async_channel::Sender;
+    use bolttorrent_services::Services;
+
+    use super::WindowAction;
+    use crate::api::Snapshot;
+
+    #[derive(Default)]
+    pub struct Tray {}
+
+    impl Tray {
+        pub fn active(&self) -> bool {
+            false
+        }
+
+        pub fn sync(&mut self, _: &Services, _: bool, _: &Sender<WindowAction>) {}
+
+        pub fn sync_language(&self) {}
+
+        pub fn set_locked(&self, _: bool) {}
+
+        pub fn set_speeds(&self, _: u64, _: u64) {}
+
+        pub fn set_snapshot(&self, _: &Snapshot) {}
+
+        pub fn set_update(&self, _: Option<String>) {}
+    }
+
+    pub fn show_window() {}
+    pub fn hide_window() {}
+    pub fn minimize_window() {}
+}
+
+/// What a click in the tray's menu asks for.
+#[cfg(any(windows, test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Command {
+    Show,
+    Mini,
+    Add,
+    PauseAll,
+    ResumeAll,
+    Quiet,
+    /// The folder of this finished download (its info hash).
+    Folder(String),
+    Update,
+    Quit,
+}
+
+#[cfg(any(windows, test))]
+impl Command {
+    const FOLDER: &str = "bolttorrent-folder:";
+
+    /// The item's id in the Windows menu.
+    fn id(&self) -> String {
+        match self {
+            Self::Show => "bolttorrent-show".into(),
+            Self::Mini => "bolttorrent-mini".into(),
+            Self::Add => "bolttorrent-add".into(),
+            Self::PauseAll => "bolttorrent-pause".into(),
+            Self::ResumeAll => "bolttorrent-resume".into(),
+            Self::Quiet => "bolttorrent-quiet".into(),
+            Self::Folder(hash) => format!("{}{hash}", Self::FOLDER),
+            Self::Update => "bolttorrent-update".into(),
+            Self::Quit => "bolttorrent-quit".into(),
+        }
+    }
+
+    fn parse(id: &str) -> Option<Self> {
+        if let Some(hash) = id.strip_prefix(Self::FOLDER) {
+            return Some(Self::Folder(hash.to_owned()));
+        }
+        [
+            Self::Show,
+            Self::Mini,
+            Self::Add,
+            Self::PauseAll,
+            Self::ResumeAll,
+            Self::Quiet,
+            Self::Update,
+            Self::Quit,
+        ]
+        .into_iter()
+        .find(|c| c.id() == id)
+    }
+
+    #[cfg(windows)]
+    fn action(self) -> WindowAction {
+        use crate::shell::Task;
+        match self {
+            Self::Show => WindowAction::Show,
+            Self::Mini => WindowAction::ToggleMini,
+            Self::Add => WindowAction::Do(Task::Add),
+            Self::PauseAll => WindowAction::Do(Task::PauseAll),
+            Self::ResumeAll => WindowAction::Do(Task::ResumeAll),
+            Self::Quiet => WindowAction::Do(Task::Quiet),
+            Self::Folder(hash) => WindowAction::OpenFolder(hash),
+            Self::Update => WindowAction::Update,
+            // Asks first when "Confirm on exit" says so, unlike `Task::Quit`.
+            Self::Quit => WindowAction::Quit,
+        }
+    }
+}
+
+/// A line of the tray's menu.
+#[cfg(any(windows, test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Entry {
+    Item(Command, String),
+    /// With a tick when `Some(true)`; greyed until it is known.
+    Check(Command, String, Option<bool>),
+    /// Words over a block, not for clicking.
+    Note(String),
+    Line,
+}
+
+/// How many finished downloads the menu names.
+#[cfg(any(windows, test))]
+const FINISHED: usize = 5;
+
+/// What the tray's menu shows of a snapshot.
+#[cfg(any(windows, test))]
+#[derive(Clone, Debug, Default, PartialEq)]
+struct MenuState {
+    /// The quiet speed mode («Тихо» in the title bar); none before the first snapshot.
+    quiet: Option<bool>,
+    /// The downloads finished last, newest first: info hash and name.
+    finished: Vec<(String, String)>,
+    /// A downloaded version of BoltTorrent that waits for a restart.
+    update: Option<String>,
+}
+
+#[cfg(any(windows, test))]
+impl MenuState {
+    fn of(s: &crate::api::Snapshot) -> Self {
+        use crate::api::{Kind, SpeedMode};
+        let mut done: Vec<_> = s
+            .torrents
+            .iter()
+            .filter(|t| t.kind == Kind::Intake && t.finished)
+            .filter_map(|t| Some((t.finished_unix?, t)))
+            .collect();
+        done.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        MenuState {
+            quiet: Some(s.settings.speed_mode == SpeedMode::Quiet),
+            finished: done
+                .into_iter()
+                .take(FINISHED)
+                .map(|(_, t)| (t.info_hash.clone(), t.name.clone()))
+                .collect(),
+            update: None,
+        }
+    }
+}
+
+/// The menu's lines, top to bottom. A locked window names no downloads, as its tooltip shows no
+/// speeds. The words are those of the taskbar's jump list (`shell::title`) and the title bar.
+#[cfg(any(windows, test))]
+fn entries(state: &MenuState, locked: bool) -> Vec<Entry> {
+    use crate::i18n::L;
+    let item = |c: Command, label: &str| Entry::Item(c, label.to_owned());
+    let mut menu = vec![
+        item(Command::Show, L("Show BoltTorrent", "Показать BoltTorrent")),
+        item(Command::Mini, L("Mini window", "Мини-окно")),
+        item(Command::Add, L("Add torrent…", "Добавить торрент…")),
+        Entry::Line,
+        item(Command::PauseAll, L("Pause all", "Приостановить все")),
+        item(Command::ResumeAll, L("Resume all", "Возобновить все")),
+        Entry::Check(Command::Quiet, L("Quiet", "Тихо").to_owned(), state.quiet),
+        Entry::Line,
+    ];
+    if !locked && !state.finished.is_empty() {
+        menu.push(Entry::Note(
+            L("Finished downloads", "Последние загрузки").to_owned(),
+        ));
+        for (hash, name) in &state.finished {
+            menu.push(Entry::Item(Command::Folder(hash.clone()), menu_name(name)));
+        }
+        menu.push(Entry::Line);
+    }
+    if let Some(version) = &state.update {
+        menu.push(Entry::Item(
+            Command::Update,
+            match crate::i18n::lang() {
+                crate::i18n::Lang::En => format!("Restart and update to {version}"),
+                crate::i18n::Lang::Ru => format!("Обновить до {version} и перезапустить"),
+            },
+        ));
+    }
+    menu.push(item(Command::Quit, L("Quit", "Выход")));
+    menu
+}
+
+/// A torrent's name as a menu item: short (the end stays, where episodes and versions differ),
+/// and with nothing Windows reads as a mnemonic or a shortcut's column.
+#[cfg(any(windows, test))]
+fn menu_name(name: &str) -> String {
+    const MAX: usize = 48;
+    const TAIL: usize = 14;
+    let name: Vec<char> = name
+        .trim()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let short: String = if name.len() <= MAX {
+        name.into_iter().collect()
+    } else {
+        let head: String = name[..MAX - TAIL - 1].iter().collect();
+        let tail: String = name[name.len() - TAIL..].iter().collect();
+        format!("{}…{}", head.trim_end(), tail.trim_start())
+    };
+    short.replace('&', "&&")
+}
+
+/// The tray icon's tooltip: «BoltTorrent», the speeds when something moves, and the lock.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn tip(locked: bool, down: u64, up: u64) -> String {
+    use crate::i18n::L;
+    if locked {
+        return L("BoltTorrent — locked", "BoltTorrent — заблокирован").to_owned();
+    }
+    if down == 0 && up == 0 {
+        return "BoltTorrent".to_owned();
+    }
+    let (d, u) = (crate::format::speed(down), crate::format::speed(up));
+    format!(
+        "BoltTorrent\n{} {d}\n{} {u}",
+        L("Down", "Приём"),
+        L("Up", "Отдача")
+    )
+}
+
+pub use imp::*;
+
+impl gpui_kit::Global for Tray {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        api::{Kind, Snapshot, SpeedMode, StateName},
+        i18n::{Lang, TEST_LOCK, set_lang},
+    };
+
+    fn snapshot() -> Snapshot {
+        use crate::api::{Backend as _, demo::DemoBackend};
+        let demo = DemoBackend::without_clock(Default::default());
+        futures::executor::block_on(demo.snapshot()).unwrap()
+    }
+
+    /// Intake downloads by name, with when each finished.
+    fn with(list: &[(&str, Option<u64>)]) -> Snapshot {
+        let mut s = snapshot();
+        s.torrents = list
+            .iter()
+            .map(|(name, at)| {
+                let mut t =
+                    crate::views::list::sort::tests::torrent(name, Kind::Intake, StateName::Seeding);
+                t.name = (*name).to_owned();
+                t.info_hash = format!("hash-{name}");
+                t.finished = at.is_some();
+                t.finished_unix = *at;
+                t
+            })
+            .collect();
+        s
+    }
+
+    fn folders(menu: &[Entry]) -> Vec<(&str, &str)> {
+        menu.iter()
+            .filter_map(|e| match e {
+                Entry::Item(Command::Folder(h), label) => Some((h.as_str(), label.as_str())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_menu_names_the_last_five_finished_downloads() {
+        let _lang = TEST_LOCK.lock();
+        set_lang(Lang::Ru);
+        let mut s = with(&[
+            ("a", Some(10)),
+            ("b", Some(70)),
+            ("going", None),
+            ("c", Some(30)),
+            ("d", Some(40)),
+            ("e", Some(50)),
+            ("f", Some(60)),
+            ("seed", Some(99)),
+        ]);
+        // Air's own files never were a download.
+        s.torrents.last_mut().unwrap().kind = Kind::Air;
+        let menu = entries(&MenuState::of(&s), false);
+        let names: Vec<&str> = folders(&menu).into_iter().map(|(_, n)| n).collect();
+        assert_eq!(names, ["b", "f", "e", "d", "c"], "newest first");
+        assert_eq!(folders(&menu)[0].0, "hash-b");
+        assert!(menu.contains(&Entry::Note("Последние загрузки".into())));
+        // One more finishes: it comes first, the oldest leaves.
+        s.torrents[2].finished = true;
+        s.torrents[2].finished_unix = Some(80);
+        let fresh = entries(&MenuState::of(&s), false);
+        assert_ne!(fresh, menu);
+        assert_eq!(folders(&fresh)[0].1, "going");
+        assert_eq!(folders(&fresh).len(), FINISHED);
+        // A locked window gives no names away.
+        assert!(folders(&entries(&MenuState::of(&s), true)).is_empty());
+        set_lang(Lang::En);
+    }
+
+    #[test]
+    fn with_nothing_finished_the_block_is_absent() {
+        let _lang = TEST_LOCK.lock();
+        set_lang(Lang::Ru);
+        let menu = entries(&MenuState::of(&with(&[("going", None)])), false);
+        assert!(!menu.iter().any(|e| matches!(e, Entry::Note(_))));
+        let twice = menu.windows(2).any(|w| w == [Entry::Line, Entry::Line]);
+        assert!(!twice, "no empty block between two lines");
+        let labels: Vec<&str> = menu
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Item(_, l) | Entry::Check(_, l, _) | Entry::Note(l) => Some(l.as_str()),
+                Entry::Line => None,
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Показать BoltTorrent",
+                "Мини-окно",
+                "Добавить торрент…",
+                "Приостановить все",
+                "Возобновить все",
+                "Тихо",
+                "Выход"
+            ]
+        );
+        set_lang(Lang::En);
+        assert!(
+            entries(&MenuState::default(), false)
+                .contains(&Entry::Check(Command::Quiet, "Quiet".into(), None)),
+            "greyed until the first snapshot"
+        );
+    }
+
+    #[test]
+    fn the_tick_follows_the_quiet_speed_mode() {
+        let mut s = with(&[]);
+        let tick = |s: &Snapshot| {
+            entries(&MenuState::of(s), false)
+                .into_iter()
+                .find_map(|e| match e {
+                    Entry::Check(Command::Quiet, _, on) => Some(on),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        s.settings.speed_mode = SpeedMode::Full;
+        assert_eq!(tick(&s), Some(false));
+        s.settings.speed_mode = SpeedMode::Quiet;
+        assert_eq!(tick(&s), Some(true));
+    }
+
+    #[test]
+    fn long_names_are_cut_in_the_middle_and_ampersands_show() {
+        assert_eq!(menu_name("Sintel (2010)"), "Sintel (2010)");
+        assert_eq!(menu_name("Tom & Jerry\tA"), "Tom && Jerry A");
+        let long = "Очень.длинное.название.сериала.которое.не.влезает.в.меню.S02E07.1080p.mkv";
+        let cut = menu_name(long);
+        assert!(cut.chars().count() <= 48, "{cut}");
+        assert!(cut.starts_with("Очень.длинное") && cut.ends_with("E07.1080p.mkv"), "{cut}");
+        assert!(cut.contains('…'));
+    }
+
+    #[test]
+    fn every_item_comes_back_from_its_id() {
+        let mut state = MenuState::of(&with(&[("a", Some(1))]));
+        state.finished[0].0 = "0123abcd".into();
+        state.update = Some("2.2.0".into());
+        assert!(entries(&state, true).iter().any(|e| matches!(e, Entry::Item(Command::Update, _))));
+        for e in entries(&state, false) {
+            if let Entry::Item(c, _) | Entry::Check(c, _, _) = e {
+                assert_eq!(Command::parse(&c.id()), Some(c));
+            }
+        }
+        assert_eq!(Command::parse("1001"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_items_do_what_they_say() {
+        use crate::shell::Task;
+        assert_eq!(Command::Add.action(), WindowAction::Do(Task::Add));
+        assert!(Task::Add.opens_window(), "the window comes up with the dialog");
+        assert_eq!(Command::Quiet.action(), WindowAction::Do(Task::Quiet));
+        assert!(!Task::Quiet.opens_window());
+        assert_eq!(
+            Command::Folder("abc".into()).action(),
+            WindowAction::OpenFolder("abc".into())
+        );
+        assert_eq!(Command::Quit.action(), WindowAction::Quit, "it may ask first");
+        assert_eq!(Command::Update.action(), WindowAction::Update);
+    }
+
+    #[test]
+    fn the_tooltip_shows_speeds_unless_locked() {
+        let _lang = crate::i18n::TEST_LOCK.lock();
+        crate::i18n::set_lang(crate::i18n::Lang::Ru);
+        assert_eq!(super::tip(false, 0, 0), "BoltTorrent");
+        let t = super::tip(false, 5 << 20, 0);
+        assert!(t.starts_with("BoltTorrent\nПриём 5"), "{t}");
+        assert!(t.ends_with("Отдача —"), "{t}");
+        assert_eq!(super::tip(true, 5 << 20, 1), "BoltTorrent — заблокирован");
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+    }
+}

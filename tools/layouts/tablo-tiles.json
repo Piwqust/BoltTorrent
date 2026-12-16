@@ -1,0 +1,3 @@
+{
+  "tablo": { "tiles": ["today", "speed", "queue", "upload", "adapter", "copies"], "hidden_tiles": ["upload"] }
+}

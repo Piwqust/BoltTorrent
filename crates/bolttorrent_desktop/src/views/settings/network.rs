@@ -1,0 +1,949 @@
+//! «Сеть» (Network), one page of «Группы»: Air's connection through its adapter (the adapter,
+//! the port for incoming peers, whether peers reach it) and how it finds peers (DHT, uTP,
+//! encryption), then Intake's session on the regular network (its adapter, with the warning
+//! about a VPN) and how it finds peers (DHT, UPnP / NAT-PMP with the router's answer, LSD, uTP,
+//! encryption), then Intake's trackers, embedded tracker and announces (`netx`) and I2P
+//! (`i2p`). Air's groups carry «↑ Эфир», Intake's «↓ Приёмная».
+//!
+//! The engine calls here (`set_network`, `set_encryption`, `set_ports`, `set_intake_adapter`)
+//! go past the central savers: each says `saved` itself, with the call that puts the old value
+//! back.
+
+use std::rc::Rc;
+
+use gpui_kit::{
+    AsyncApp, Context, Div, Focusable as _, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+};
+
+use super::{Key, SettingsView, defaults, help::Term, tr, ui};
+use crate::{
+    api::{AppSettings, Encryption, IntakeLink, Kind, Link, NetworkSettings, Snapshot},
+    i18n::L,
+    theme::{self, Palette},
+    views::dialogs::{OnPick, select},
+};
+
+const ENC: [Encryption; 4] = [
+    Encryption::Prefer,
+    Encryption::Require,
+    Encryption::Allow,
+    Encryption::Off,
+];
+
+fn enc_label(e: Encryption) -> &'static str {
+    match e {
+        Encryption::Prefer => L("Prefer encryption", "Предпочитать шифрование"),
+        Encryption::Require => L("Encrypted only", "Только с\u{a0}шифрованием"),
+        Encryption::Allow => L("Plain unless the peer asks", "Без шифрования, если пир не просит"),
+        Encryption::Off => L("Never encrypt", "Не шифровать"),
+    }
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// A state as a row's control: quiet words where a switch would be.
+fn state_word(text: &str, p: &Palette) -> Div {
+    div()
+        .flex_shrink_0()
+        .text_size(theme::fs(12.5))
+        .line_height(theme::fs(17.))
+        .text_color(p.text_3)
+        .child(text.to_owned())
+}
+
+impl SettingsView {
+    pub(super) fn load_adapters(&mut self, cx: &mut Context<Self>) {
+        let gen_ = self.load_gen;
+        let call = self.model.read(cx).backend().adapters();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let got = call.await.unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                if this.load_gen == gen_ {
+                    this.adapters = Some(got);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// What the settings search needs of Network, Privacy and Access before their rows can be
+    /// found (they load it when they open).
+    pub(super) fn load_net_for_search(&mut self, cx: &mut Context<Self>) {
+        if self.adapters.is_none() {
+            self.load_adapters(cx);
+        }
+        if self.net.view().is_none() {
+            self.load_net_extras(cx);
+        }
+        if self.i2p.view().is_none() {
+            self.load_i2p(cx);
+        }
+        if self.web.view().is_none() {
+            self.load_webui(cx);
+        }
+    }
+
+    /// A row that says the page's settings couldn't be read, with «Повторить».
+    pub(super) fn retry_row(
+        &self,
+        id: &'static str,
+        what: &str,
+        p: &Palette,
+        cx: &mut Context<Self>,
+        again: fn(&mut Self, &mut Context<Self>),
+    ) -> ui::Row {
+        ui::Row::new(id, what.to_owned())
+            .error(Some(L(
+                "BoltTorrent didn't get them from the engine. Try again in a moment.",
+                "Движок их не отдал. Попробуйте ещё раз чуть позже.",
+            )))
+            .control(
+                ui::button(
+                    format!("{id}-again"),
+                    Some("refresh-cw"),
+                    L("Try again", "Повторить"),
+                    p,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| again(this, cx))),
+            )
+    }
+
+    /// The row of a page whose settings are on their way.
+    pub(super) fn loading_row(id: &'static str) -> ui::Row {
+        ui::Row::new(id, L("Loading…", "Загрузка…"))
+    }
+
+    // ---- the engine's calls, with «Отменить» ---------------------------------------------
+
+    /// Switches of one session's network; «Отменить» puts `old` back.
+    fn set_net(
+        &mut self,
+        kind: Kind,
+        next: NetworkSettings,
+        old: NetworkSettings,
+        cx: &mut Context<Self>,
+    ) {
+        if next == old {
+            return;
+        }
+        let what = if kind == Kind::Air {
+            L(
+                "Couldn't change Air's network",
+                "Не удалось изменить сеть Эфира",
+            )
+        } else {
+            L(
+                "Couldn't change the download network",
+                "Не удалось изменить сеть загрузок",
+            )
+        };
+        self.call(what, cx, move |b| b.set_network(kind, next));
+        self.saved(move |this, cx| this.set_net(kind, old, next, cx), cx);
+    }
+
+    /// One session's encryption; «Отменить» puts `old` back.
+    fn set_enc(&mut self, kind: Kind, mode: Encryption, old: Encryption, cx: &mut Context<Self>) {
+        if mode == old {
+            return;
+        }
+        self.call(
+            L(
+                "Couldn't change encryption",
+                "Не удалось сменить шифрование",
+            ),
+            cx,
+            move |b| b.set_encryption(kind, mode),
+        );
+        self.saved(move |this, cx| this.set_enc(kind, old, mode, cx), cx);
+    }
+
+    /// Intake's adapter (None: as Windows routes); «Отменить» puts `old` back.
+    fn set_adapter(&mut self, next: Option<String>, old: Option<String>, cx: &mut Context<Self>) {
+        if next == old {
+            return;
+        }
+        let n = next.clone();
+        self.call(
+            L(
+                "Couldn't change Intake's adapter",
+                "Не удалось сменить адаптер Приёмной",
+            ),
+            cx,
+            move |b| b.set_intake_adapter(n),
+        );
+        self.saved(move |this, cx| this.set_adapter(old, next, cx), cx);
+    }
+
+    /// Air's port (None: chosen when Air starts); «Отменить» puts `old` back.
+    fn set_air(&mut self, next: Option<u16>, old: Option<u16>, cx: &mut Context<Self>) {
+        let Some(s) = self.engine(cx) else { return };
+        if next == old {
+            return;
+        }
+        let intake = s.intake_port;
+        let what = L("Couldn't change the port", "Не удалось сменить порт");
+        self.call(what, cx, move |b| b.set_ports(next, intake));
+        self.saved(move |this, cx| this.set_air(old, next, cx), cx);
+    }
+
+    /// Intake's port (None: chosen when Intake starts); «Отменить» puts `old` back. Air's stays.
+    fn set_intake(&mut self, next: Option<u16>, old: Option<u16>, cx: &mut Context<Self>) {
+        let Some(s) = self.engine(cx) else { return };
+        if next == old {
+            return;
+        }
+        let air = s.air_port;
+        let what = L("Couldn't change the port", "Не удалось сменить порт");
+        self.call(what, cx, move |b| b.set_ports(air, next));
+        self.saved(move |this, cx| this.set_intake(old, next, cx), cx);
+    }
+
+    // ---- rows ------------------------------------------------------------------------------
+
+    /// The encryption of one session as a row: its list, the changed mark against the real
+    /// default (encrypted first).
+    fn enc_row(
+        &mut self,
+        kind: Kind,
+        now: Encryption,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ui::Row {
+        let (id, row_id, hint, default) = if kind == Kind::Air {
+            (
+                "set-enc-air",
+                "set-enc-air-row",
+                L(
+                    "Makes torrent traffic harder for your provider to spot. “Encrypted only” means fewer peers. Air restarts.",
+                    "Мешает провайдеру распознать торрент-трафик. С\u{a0}«Только с\u{a0}шифрованием» пиров меньше. Эфир перезапустится",
+                ),
+                Encryption::from(defaults::engine().air_encryption),
+            )
+        } else {
+            (
+                "set-enc-intake",
+                "set-enc-intake-row",
+                L(
+                    "Makes torrent traffic harder for your provider to spot. “Encrypted only” means fewer peers. Intake restarts.",
+                    "Мешает провайдеру распознать торрент-трафик. С\u{a0}«Только с\u{a0}шифрованием» пиров меньше. Приёмная перезапустится",
+                ),
+                Encryption::from(defaults::engine().intake_encryption),
+            )
+        };
+        let choices: Vec<String> = ENC.iter().map(|e| enc_label(*e).to_owned()).collect();
+        let chosen = ENC.iter().position(|e| *e == now).unwrap_or(0);
+        let pick: OnPick<Self> = Rc::new(move |this: &mut Self, i, _, cx| {
+            if let Some(mode) = ENC.get(i).copied() {
+                this.set_enc(kind, mode, now, cx);
+            }
+        });
+        let open = self.menus.open == Some(id);
+        let list = select(
+            id,
+            &choices,
+            chosen,
+            30.,
+            p,
+            window,
+            cx,
+            |this: &mut Self| &mut this.menus,
+            pick,
+            open,
+        );
+        ui::Row::new(row_id, L("Connection encryption", "Шифрование соединений"))
+            .hint(hint)
+            .help(Term::Encryption)
+            .keywords("mse pe encryption encrypted шифрование")
+            .control(list)
+            .changed(
+                now != default,
+                cx.listener(move |this, _, _, cx| this.set_enc(kind, default, now, cx)),
+            )
+    }
+
+    pub(super) fn network(
+        &mut self,
+        app: &AppSettings,
+        snap: &Snapshot,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let s = &snap.settings;
+        let d = defaults::engine();
+
+        // ---- Air · connection -----------------------------------------------------------
+        let config_note = L(
+            "The adapter's name, DNS and connection timeouts are set in config.toml and apply after BoltTorrent restarts.",
+            "Имя адаптера, DNS и тайм-ауты соединений задаются в\u{a0}config.toml и действуют после перезапуска BoltTorrent",
+        );
+        let mut adapter = ui::Row::new(crate::model::ADAPTER_ROW, L("VPN adapter", "Адаптер VPN"))
+            .keywords("vpn adapter interface kill switch config.toml dns timeout адаптер впн")
+            .help(Term::Adapter);
+        let unset = self.model.read(cx).needs_adapter();
+        adapter = match &snap.link {
+            // A first start: say what to do rather than that something went missing.
+            Link::Waiting { .. } if unset => adapter.hint(config_note).error(Some(
+                L(
+                    "No adapter chosen: Air won't seed. Write the adapter's name from Network Connections into config.toml (the button on the right) and restart BoltTorrent.",
+                    "Адаптер не выбран: Эфир не раздаёт. Впишите имя адаптера из\u{a0}«Сетевых подключений» в\u{a0}config.toml (кнопка справа) и\u{a0}перезапустите BoltTorrent.",
+                )
+                .to_owned(),
+            )),
+            Link::Up {
+                adapter: name,
+                address,
+                listen_port,
+            } => {
+                let port = listen_port
+                    .map(|n| format!("{}{n}", L(" · port ", " · порт ")))
+                    .unwrap_or_default();
+                adapter.hint(format!("{name} · {address}{port}. {config_note}"))
+            }
+            Link::Waiting { .. } => adapter.hint(config_note).error(Some(format!(
+                "{} {config_note}",
+                L(
+                    "The adapter is not there: Air stopped.",
+                    "Адаптера нет: Эфир остановлен",
+                )
+            ))),
+            Link::Starting { .. } => adapter.hint(format!(
+                "{} {config_note}",
+                L("Looking for the adapter…", "Ищем адаптер…")
+            )),
+        };
+        let config = app.config_path.clone();
+        adapter = adapter.control(
+            ui::button("set-config", Some("file-text"), "config.toml", p).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    let path = config.clone();
+                    this.call(
+                        L(
+                            "Couldn't open config.toml",
+                            "Не удалось открыть config.toml",
+                        ),
+                        cx,
+                        move |b| b.reveal(&path),
+                    );
+                },
+            )),
+        );
+
+        let port_hint = match s.air_port {
+            Some(n) => tr(
+                format!(
+                    "Now {n}, kept across restarts. If your VPN forwards another port to you, enter that one and press Set."
+                ),
+                format!(
+                    "Сейчас {n}, не меняется при перезапуске. Если VPN пробрасывает вам другой порт, впишите его и\u{a0}нажмите «Задать»"
+                ),
+            ),
+            None => L(
+                "Chosen when Air starts, then kept. If your VPN forwards a port to you, enter it and press Set.",
+                "Выбирается при старте Эфира и дальше не меняется. Если VPN пробрасывает вам порт, впишите его и нажмите «Задать»",
+            )
+            .to_owned(),
+        };
+        let port_ph = s
+            .air_port
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "51413".into());
+        let port_state = self.field(Key::AirPort, None, &port_ph, window, cx);
+        let port_focus = port_state.read(cx).focus_handle(cx);
+        let port_error = self.fields.get(&Key::AirPort).and_then(|f| f.error.clone());
+        let port_empty = self.text_of(Key::AirPort, cx).trim().is_empty();
+        let set_title = L("Port for incoming connections", "Порт для входящих подключений");
+        // Nothing typed: nothing to set.
+        let mut set_btn = ui::button_if("set-air-port", None, L("Set", "Задать"), !port_empty, p);
+        if !port_empty {
+            set_btn = set_btn.on_click(cx.listener(move |this, _, window, cx| {
+                ui::touch(set_title.into());
+                this.set_air_port(window, cx)
+            }));
+        }
+        let port = ui::Row::new("set-air-port-row", set_title)
+            .hint(port_hint)
+            .error(port_error.clone())
+            .keywords("port forward forwarding incoming порт проброс входящие")
+            .help(Term::Port)
+            .focus_on_label(port_focus.clone())
+            .control(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(ui::text_box(
+                        &port_state,
+                        port_focus.clone(),
+                        port_focus.is_focused(window),
+                        port_error.is_some(),
+                        Some(96.),
+                        p,
+                    ))
+                    .child(set_btn),
+            );
+
+        let reach = &snap.air_reach;
+        let link_up = snap.link.is_up();
+        let up_for = reach
+            .up_since_unix
+            .map(|t| now_unix().saturating_sub(t))
+            .unwrap_or(0);
+        let (reach_text, reach_bad) = if !link_up {
+            (
+                L(
+                    "Air isn't running: the adapter is not there.",
+                    "Эфир не работает: адаптера нет",
+                )
+                .to_owned(),
+                false,
+            )
+        } else if up_for <= 600 {
+            (
+                L(
+                    "Checking: Air started less than 10 minutes ago.",
+                    "Проверяем: Эфир запущен меньше 10\u{a0}минут назад",
+                )
+                .to_owned(),
+                false,
+            )
+        } else if reach.incoming > 0 {
+            (
+                tr(
+                    format!(
+                        "Yes: {} incoming connections since Air started.",
+                        reach.incoming
+                    ),
+                    format!(
+                        "Да: {} входящих подключений с\u{a0}запуска Эфира",
+                        reach.incoming
+                    ),
+                ),
+                false,
+            )
+        } else if reach.private_address {
+            (
+                L(
+                    "No one has connected in. The adapter has a private address and nothing forwards a port to it, so peers can't reach you; you can only reach peers whose port is open. Seeding to a tracker needs a VPN that forwards a port to this computer.",
+                    "Входящих подключений не было. У адаптера частный адрес, и порт на него никто не пробрасывает: пиры до вас не достучатся, а вы\u{a0}— только до тех, у кого порт открыт. Для раздачи на трекере нужен VPN с пробросом порта на этот компьютер.",
+                )
+                .to_owned(),
+                true,
+            )
+        } else {
+            (
+                L(
+                    "No one has connected in yet. Check that the port is open on the VPN's side.",
+                    "Входящих подключений пока не было. Проверьте, открыт ли порт на стороне VPN",
+                )
+                .to_owned(),
+                true,
+            )
+        };
+        let reach_row = ui::Row::new(
+            "set-air-reach",
+            L("Can peers reach Air?", "Достучатся ли пиры до Эфира?"),
+        )
+        .keywords("incoming reachable connectable входящие доступен")
+        .help(Term::Reach)
+        .map(|r| {
+            if reach_bad {
+                r.hint(L(
+                    "Incoming connections since Air started.",
+                    "Входящие подключения с\u{a0}запуска Эфира",
+                ))
+                .warn(Some(reach_text))
+            } else {
+                r.hint(reach_text)
+            }
+        });
+        let air_link = ui::Group::new(L("Connection", "Подключение"))
+            .air()
+            .icon("cable")
+            .about(L(
+                "Air seeds only through the VPN's adapter: no adapter, no seeding",
+                "Эфир раздаёт только через адаптер VPN: нет адаптера — нет раздачи",
+            ))
+            .row(adapter)
+            .row(port)
+            .row(reach_row);
+
+        // ---- Air · peers -------------------------------------------------------------------
+        let air_net = NetworkSettings {
+            dht: s.dht,
+            utp: s.utp,
+            lsd: false,
+            upnp: false,
+        };
+        // Their defaults come from config.toml: no changed mark; the hints say where they come
+        // from instead.
+        let air_dht = ui::switch_row(
+            "set-air-dht",
+            s.dht,
+            L("Find peers without a tracker (DHT)", "Поиск пиров без трекера (DHT)"),
+            p,
+            window,
+            cx,
+        )
+        .hint(L(
+            "Peers find each other without a tracker. Private torrents don't use it. Air restarts. Until you switch it here, config.toml's value (dht) holds.",
+            "Пиры находят друг друга сами, без трекера. Раздачи закрытых трекеров его не используют. Эфир перезапустится. Пока DHT не переключали здесь, действует значение из\u{a0}config.toml (dht)",
+        ))
+        .help(Term::Dht)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let next = NetworkSettings {
+                dht: !air_net.dht,
+                ..air_net
+            };
+            this.set_net(Kind::Air, next, air_net, cx)
+        }));
+        let air_utp = ui::switch_row(
+            "set-air-utp",
+            s.utp,
+            L("UDP connections (uTP)", "Соединения по UDP (uTP)"),
+            p,
+            window,
+            cx,
+        )
+        .hint(L(
+            "In addition to ordinary TCP connections: more peers can connect. Air restarts. Until you switch it here, config.toml's value (utp) holds.",
+            "Вдобавок к\u{a0}обычным TCP-соединениям: так подключается больше пиров. Эфир перезапустится. Пока uTP не переключали здесь, действует значение из\u{a0}config.toml (utp)",
+        ))
+        .help(Term::Utp)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let next = NetworkSettings {
+                utp: !air_net.utp,
+                ..air_net
+            };
+            this.set_net(Kind::Air, next, air_net, cx)
+        }));
+        let air_enc = self.enc_row(Kind::Air, s.air_encryption, p, window, cx);
+        let air_local = ui::Row::new(
+            "set-air-local",
+            L("Home network and router (LSD, UPnP)", "Домашняя сеть и роутер (LSD, UPnP)"),
+        )
+        .hint(L(
+            "Air never looks for peers on your home network and never asks the router to open a port: neither would go through the adapter.",
+            "Эфир не ищет пиров в\u{a0}домашней сети и не просит роутер открыть порт: ни то, ни другое не пошло бы через адаптер",
+        ))
+        .keywords("lsd upnp nat-pmp natpmp router роутер проброс")
+        .help(Term::Lsd)
+        .help(Term::Upnp)
+        .control(state_word(L("Never", "Никогда"), p));
+        let air_peers = ui::Group::new(L("Finding peers", "Поиск пиров"))
+            .air()
+            .icon("user-search")
+            .about(L(
+                "How Air finds the others in a torrent. Any change here restarts Air",
+                "Как Эфир находит других участников раздачи. Любое изменение здесь перезапускает Эфир",
+            ))
+            .row(air_dht)
+            .row(air_utp)
+            .row(air_enc)
+            .row(air_local);
+
+        // ---- Intake · connection ---------------------------------------------------------
+        let session_note = L(
+            "Intake goes around the VPN and works without Air's adapter. Changes below restart Intake; downloads go on where they were.",
+            "Приёмная ходит мимо VPN и работает без адаптера Эфира. Изменения ниже перезапускают Приёмную, загрузки продолжаются с\u{a0}того же места.",
+        );
+        let session = ui::Row::new("set-in-session", L("Status", "Состояние"))
+            .keywords("session port restart сессия порт перезапуск")
+            .help(Term::Networks)
+            .map(|r| match &snap.intake_link {
+                IntakeLink::Up { listen_port } => {
+                    let state = match listen_port {
+                        Some(n) => tr(
+                            format!("Running, port {n}."),
+                            format!("Работает, порт {n}."),
+                        ),
+                        None => L("Running.", "Работает.").to_owned(),
+                    };
+                    r.hint(format!("{state} {session_note}"))
+                }
+                IntakeLink::Error { reason } => r.hint(session_note).error(Some(tr(
+                    format!("Stopped: {reason}"),
+                    format!("Остановлена: {reason}"),
+                ))),
+                IntakeLink::Starting { .. } => {
+                    r.hint(format!("{} {session_note}", L("Starting…", "Запускается…")))
+                }
+            });
+
+        let adapters = self.adapters.clone().unwrap_or_default();
+        let windows_default = adapters.iter().find(|a| a.default_route).cloned();
+        let chosen_vpn = s
+            .intake_adapter
+            .as_ref()
+            .and_then(|n| adapters.iter().find(|a| &a.name == n))
+            .is_some_and(|a| a.vpn);
+        let on_vpn = s.intake_adapter.is_none() && windows_default.as_ref().is_some_and(|a| a.vpn);
+        let adapter_text = match (&s.intake_adapter, &windows_default) {
+            (Some(name), _) => tr(
+                format!("Intake leaves through {name} only."),
+                format!("Приёмная выходит только через {name}."),
+            ),
+            (None, Some(w)) if w.vpn => tr(
+                format!(
+                    "Windows sends traffic through {}, a VPN, so Intake goes through it too. Pick your Wi-Fi or Ethernet to keep downloads off the VPN.",
+                    w.name
+                ),
+                format!(
+                    "Windows отправляет трафик через {}\u{a0}— это VPN, значит, и Приёмная идёт через него. Выберите Wi-Fi или Ethernet, чтобы загрузки шли мимо VPN.",
+                    w.name
+                ),
+            ),
+            (None, Some(w)) => tr(
+                format!("Windows sends Intake through {}.", w.name),
+                format!("Windows отправляет Приёмную через {}.", w.name),
+            ),
+            (None, None) => L(
+                "Intake follows Windows routing.",
+                "Приёмная идёт так, как решит Windows.",
+            )
+            .to_owned(),
+        };
+        let adapter_text = if chosen_vpn && s.intake_adapter.is_some() {
+            format!(
+                "{adapter_text} {}",
+                L(
+                    "It is a VPN: downloads go through the VPN.",
+                    "Это VPN: загрузки идут через VPN.",
+                )
+            )
+        } else {
+            adapter_text
+        };
+        // The list of adapters: Windows' choice first, then each one but Air's own; one without
+        // an address can't be picked.
+        let mut choices = vec![L("Follow Windows", "Как решит Windows").to_owned()];
+        let mut names: Vec<Option<String>> = vec![None];
+        for a in adapters.iter().filter(|a| a.name != app.interface) {
+            let addr = match &a.ipv4 {
+                Some(ip) => format!(" · {ip}"),
+                None => L(" · not connected", " · не подключён").to_owned(),
+            };
+            let vpn = if a.vpn { " · VPN" } else { "" };
+            choices.push(format!("{}{addr}{vpn}", a.name));
+            names.push((a.up && a.ipv4.is_some()).then(|| a.name.clone()));
+        }
+        let chosen = match &s.intake_adapter {
+            None => 0,
+            Some(n) => match names.iter().position(|x| x.as_ref() == Some(n)) {
+                Some(i) => i,
+                None => {
+                    choices.push(n.clone());
+                    names.push(Some(n.clone()));
+                    choices.len() - 1
+                }
+            },
+        };
+        let current = s.intake_adapter.clone();
+        let picked_names = choices.clone();
+        let cur = current.clone();
+        let pick: OnPick<Self> = Rc::new(move |this: &mut Self, i, _, cx| {
+            let Some(next) = names.get(i) else { return };
+            if i > 0 && next.is_none() {
+                // An adapter without an address can't carry Intake: say so instead of a pick
+                // that silently does nothing.
+                let name = picked_names
+                    .get(i)
+                    .and_then(|c| c.split(" · ").next())
+                    .unwrap_or_default()
+                    .to_owned();
+                let text = tr(
+                    format!("{name} isn't connected: it can be picked once it has an address."),
+                    format!("{name} не подключён: его можно выбрать, когда у него появится адрес."),
+                );
+                this.toast_info(&text, cx);
+                return;
+            }
+            this.set_adapter(next.clone(), cur.clone(), cx);
+        });
+        let adapter_open = self.menus.open == Some("set-intake-adapter");
+        let adapter_select = select(
+            "set-intake-adapter",
+            &choices,
+            chosen,
+            30.,
+            p,
+            window,
+            cx,
+            |this: &mut Self| &mut this.menus,
+            pick,
+            adapter_open,
+        );
+        let vpn_warn = on_vpn || chosen_vpn;
+        let intake_adapter =
+            ui::Row::new("set-in-adapter", L("Network adapter", "Сетевой адаптер"))
+                .hint(adapter_text.clone())
+                .warn(vpn_warn.then_some(adapter_text))
+                .keywords("vpn adapter interface wi-fi ethernet адаптер впн")
+                .control(adapter_select)
+                .changed(
+                    current.is_some(),
+                    cx.listener(move |this, _, _, cx| this.set_adapter(None, current.clone(), cx)),
+                );
+        // Intake's port: the same row as Air's (a box and «Задать»).
+        let in_port_hint = match s.intake_port {
+            Some(n) => tr(
+                format!(
+                    "Now {n}, kept across restarts. To have another one (a port your router forwards), enter it and press Set."
+                ),
+                format!(
+                    "Сейчас {n}, не меняется при перезапуске. Нужен другой (например, проброшенный на роутере) — впишите его и нажмите «Задать»."
+                ),
+            ),
+            None => L(
+                "Chosen when Intake starts, then kept. To have another one, enter it and press Set.",
+                "Выбирается при старте Приёмной и дальше не меняется. Нужен другой — впишите его и нажмите «Задать».",
+            )
+            .to_owned(),
+        };
+        let in_port_ph = s
+            .intake_port
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "6881".into());
+        let in_port_state = self.field(Key::IntakePort, None, &in_port_ph, window, cx);
+        let in_port_focus = in_port_state.read(cx).focus_handle(cx);
+        let in_port_error = self.fields.get(&Key::IntakePort).and_then(|f| f.error.clone());
+        let in_port_empty = self.text_of(Key::IntakePort, cx).trim().is_empty();
+        let in_set_title = L("Port for incoming peers", "Порт для входящих");
+        let mut in_set_btn =
+            ui::button_if("set-in-port", None, L("Set", "Задать"), !in_port_empty, p);
+        if !in_port_empty {
+            in_set_btn = in_set_btn.on_click(cx.listener(move |this, _, window, cx| {
+                ui::touch(in_set_title.into());
+                this.set_intake_port(window, cx)
+            }));
+        }
+        let intake_port = ui::Row::new("set-in-port-row", in_set_title)
+            .hint(in_port_hint)
+            .error(in_port_error.clone())
+            .keywords("port forward forwarding incoming порт проброс входящие")
+            .focus_on_label(in_port_focus.clone())
+            .control(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(ui::text_box(
+                        &in_port_state,
+                        in_port_focus.clone(),
+                        in_port_focus.is_focused(window),
+                        in_port_error.is_some(),
+                        Some(96.),
+                        p,
+                    ))
+                    .child(in_set_btn),
+            );
+        let intake_link = ui::Group::new(L("Connection", "Подключение"))
+            .intake()
+            .icon("cable")
+            .about(L(
+                "Intake goes around the VPN and downloads even when Air's adapter is not there",
+                "Приёмная ходит мимо VPN и качает, даже когда адаптера Эфира нет",
+            ))
+            .row(session)
+            .row(intake_port)
+            .row(intake_adapter);
+
+        // ---- Intake · peers -----------------------------------------------------------------
+        let net = NetworkSettings {
+            dht: s.intake_dht,
+            utp: s.intake_utp,
+            lsd: s.intake_lsd,
+            upnp: s.intake_upnp,
+        };
+        let dn = NetworkSettings {
+            dht: d.intake_dht,
+            utp: d.intake_utp,
+            lsd: d.intake_lsd,
+            upnp: d.intake_upnp,
+        };
+        // While a proxy is set, these are off for Intake whatever the switch says.
+        let proxied = s.intake_proxy.is_some();
+        let by_proxy = L(
+            "Off for now: Intake goes through a proxy (Privacy).",
+            "Сейчас не действует: Приёмная идёт через прокси (Приватность)",
+        );
+        let switch =
+            |id: &'static str,
+             title: &str,
+             hint: &str,
+             on: bool,
+             default: bool,
+             flip: fn(NetworkSettings) -> NetworkSettings,
+             reset: fn(NetworkSettings, NetworkSettings) -> NetworkSettings,
+             window: &mut Window,
+             cx: &mut Context<Self>| {
+                ui::switch_row(id, on, title.to_owned(), p, window, cx)
+                    .hint(hint.to_owned())
+                    .warn((proxied && on).then_some(by_proxy))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_net(Kind::Intake, flip(net), net, cx)
+                    }))
+                    .changed(
+                        on != default,
+                        cx.listener(move |this, _, _, cx| {
+                            this.set_net(Kind::Intake, reset(net, dn), net, cx)
+                        }),
+                    )
+            };
+        let in_dht = switch(
+            "set-in-dht",
+            L("Find peers without a tracker (DHT, PEX)", "Поиск пиров без трекера (DHT, PEX)"),
+            L(
+                "More peers, and magnet links work without a tracker. Peers also tell each other about more peers.",
+                "Больше пиров, magnet-ссылки работают без трекера. Пиры ещё и рассказывают друг другу о\u{a0}других пирах",
+            ),
+            net.dht,
+            dn.dht,
+            |n| NetworkSettings { dht: !n.dht, ..n },
+            |n, d| NetworkSettings { dht: d.dht, ..n },
+            window,
+            cx,
+        )
+        .keywords("pex dht")
+        .help(Term::Dht)
+        .help(Term::Pex);
+        let in_upnp = switch(
+            "set-in-upnp",
+            L(
+                "Open the port on the router (UPnP)",
+                "Открывать порт на роутере (UPnP)",
+            ),
+            L(
+                "Asks your router to open the port, so more peers can connect to you.",
+                "Просит роутер открыть порт, чтобы к\u{a0}вам подключалось больше пиров",
+            ),
+            net.upnp,
+            dn.upnp,
+            |n| NetworkSettings { upnp: !n.upnp, ..n },
+            |n, d| NetworkSettings { upnp: d.upnp, ..n },
+            window,
+            cx,
+        )
+        .keywords("router роутер natpmp")
+        .help(Term::Upnp);
+        let router = self.net_router_row(s.intake_upnp, !proxied);
+        let in_lsd = switch(
+            "set-in-lsd",
+            L(
+                "Peers on your home network (LSD)",
+                "Пиры в\u{a0}домашней сети (LSD)",
+            ),
+            L(
+                "Finds computers on your local network that have the same torrent.",
+                "Находит компьютеры в\u{a0}вашей сети с\u{a0}той же раздачей",
+            ),
+            net.lsd,
+            dn.lsd,
+            |n| NetworkSettings { lsd: !n.lsd, ..n },
+            |n, d| NetworkSettings { lsd: d.lsd, ..n },
+            window,
+            cx,
+        )
+        .keywords("local lan локальная")
+        .help(Term::Lsd);
+        let in_utp = switch(
+            "set-in-utp",
+            L("UDP connections (uTP)", "Соединения по UDP (uTP)"),
+            L(
+                "In addition to ordinary TCP connections: more peers can connect.",
+                "Вдобавок к\u{a0}обычным TCP-соединениям: так подключается больше пиров",
+            ),
+            net.utp,
+            dn.utp,
+            |n| NetworkSettings { utp: !n.utp, ..n },
+            |n, d| NetworkSettings { utp: d.utp, ..n },
+            window,
+            cx,
+        )
+        .help(Term::Utp);
+        let in_enc = self.enc_row(Kind::Intake, s.intake_encryption, p, window, cx);
+        let intake_peers = ui::Group::new(L("Finding peers", "Поиск пиров"))
+            .intake()
+            .icon("user-search")
+            .about(L(
+                "How Intake finds peers. Changes here restart Intake; downloads go on",
+                "Как Приёмная находит пиров. Изменения здесь перезапускают Приёмную, загрузки продолжаются",
+            ))
+            .row(in_dht)
+            .row(in_upnp)
+            .rows(router)
+            .row(in_lsd)
+            .row(in_utp)
+            .row(in_enc);
+
+        // ---- Intake · trackers and I2P --------------------------------------------------------
+        let trackers = self.net_groups(p, window, cx);
+        let i2p = self.i2p_groups(p, window, cx);
+
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .child(air_link.build(p))
+            .child(air_peers.build(p))
+            .child(intake_link.build(p))
+            .child(intake_peers.build(p));
+        for g in trackers.into_iter().chain(i2p) {
+            page = page.child(g.build(p));
+        }
+        page
+    }
+
+    /// «Задать» (or Enter in the box): fixes Air's port and empties the box; a port out of
+    /// range stays in the box with the error under the row.
+    pub(super) fn set_air_port(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.engine(cx) else { return };
+        let text = self.text_of(Key::AirPort, cx);
+        if text.trim().is_empty() {
+            return;
+        }
+        let Some(n) = super::air_port(&text) else {
+            let e = L("A port from 1 to 65535.", "Порт от 1 до 65535.");
+            self.set_error(Key::AirPort, Some(e.to_owned()), cx);
+            return;
+        };
+        self.set_error(Key::AirPort, None, cx);
+        self.set_air(Some(n), s.air_port, cx);
+        if let Some(f) = self.fields.get(&Key::AirPort) {
+            f.state.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        cx.notify();
+    }
+
+    /// «Задать» of Intake's port: the number typed, checked; the box empties.
+    pub(super) fn set_intake_port(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.engine(cx) else { return };
+        let text = self.text_of(Key::IntakePort, cx);
+        if text.trim().is_empty() {
+            return;
+        }
+        let Some(n) = super::air_port(&text) else {
+            let e = L("A port from 1 to 65535.", "Порт от 1 до 65535.");
+            self.set_error(Key::IntakePort, Some(e.to_owned()), cx);
+            return;
+        };
+        if Some(n) == s.air_port {
+            let e = L("Air uses this port.", "Этот порт занят Эфиром.");
+            self.set_error(Key::IntakePort, Some(e.to_owned()), cx);
+            return;
+        }
+        self.set_error(Key::IntakePort, None, cx);
+        self.set_intake(Some(n), s.intake_port, cx);
+        if let Some(f) = self.fields.get(&Key::IntakePort) {
+            f.state.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        cx.notify();
+    }
+}

@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+
+jobs:
+  check:
+    name: Tests and clippy (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      # The toolchain the code is checked with locally; bump it on purpose, so a new clippy lint
+      # never turns CI red on its own.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows
+
+      # The code is not rustfmt-formatted yet (about 80 files differ). After one commit of
+      # `cargo fmt --all`, switch this step on:
+      # - name: Format
+      #   run: cargo fmt --all -- --check
+
+      - name: Tests
+        run: cargo test --locked -p bolttorrent-core -p bolttorrent -p bolttorrent-services -p bolttorrent-desktop -p bolttorrent-winint -p bolttorrent-setup
+
+      - name: Clippy
+        run: cargo clippy --locked --release --all-targets -- -D warnings

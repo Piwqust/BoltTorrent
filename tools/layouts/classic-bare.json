@@ -1,0 +1,8 @@
+{
+  "classic": {
+    "labels": false,
+    "menu_bar": false,
+    "status_hidden": ["dht", "totals", "vpn"],
+    "pane": "hidden"
+  }
+}

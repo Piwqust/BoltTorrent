@@ -1,0 +1,4 @@
+# The exes carry the Visual C++ runtime inside: a clean Windows has no VCRUNTIME140.dll, and
+# without it neither bolttorrent-setup.exe nor bolttorrent.exe would start.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

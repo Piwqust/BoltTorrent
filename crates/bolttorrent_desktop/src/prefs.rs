@@ -1,0 +1,378 @@
+//! The window's own choices that outlive it, in
+//! `%APPDATA%\bolttorrent\window.json`.
+//!
+//! The file is shared: the app's settings (crates/bolttorrent_services/src/state.rs: theme, download
+//! folder, watch folders, local API, …) live in it too. Only the window's keys are
+//! written here; every other key is kept as it is. The engine's own files next to it
+//! (config.toml, seeds.json) are never touched.
+
+use std::path::PathBuf;
+
+use serde_json::{Map, Value};
+
+use crate::{
+    api::{Kind, ThemePref},
+    appearance::Appearance,
+    i18n::Lang,
+    layout::Layout,
+};
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Prefs {
+    pub lang: Lang,
+    pub theme: ThemePref,
+    /// The window's look; `None` until the user picks one on the first start.
+    pub look: Option<Look>,
+    /// Theme presets, accent, fonts, sizes (ppearance.rs).
+    pub appearance: Appearance,
+    /// Panels, docks, columns, tiles (layout.rs).
+    pub layout: Layout,
+    pub mini: MiniPrefs,
+    /// Where the main window was, as big as it was, and whether it was maximised.
+    pub main: Option<MainPlacement>,
+    /// Air's adapter has been up at least once here: from then on a missing adapter is «Нет
+    /// адаптера», never «Адаптер не выбран» (`AppModel::adapter_chosen`).
+    pub air_worked: bool,
+    /// The tab and the torrent open when the window was last used.
+    pub last: LastOpen,
+}
+
+/// The network's tab and the torrent selected in it, for the next start
+/// (`AppModel::note_open`). Files from before it was kept have neither key.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct LastOpen {
+    pub tab: Option<Kind>,
+    /// Its info hash. It may be gone, or in the other tab, by the next start.
+    pub torrent: Option<String>,
+}
+
+impl LastOpen {
+    pub fn save_to(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        let tab = self.tab.map(|k| match k {
+            Kind::Air => "air",
+            Kind::Intake => "intake",
+        });
+        bolttorrent_services::update_window_json(path, |m| {
+            m.insert("last_tab".into(), serde_json::json!(tab));
+            m.insert("last_torrent".into(), serde_json::json!(self.torrent));
+        })
+    }
+}
+
+/// Notes in window.json that Air's adapter was up once (`Prefs::air_worked`).
+pub fn save_air_worked(path: &std::path::Path) -> anyhow::Result<()> {
+    bolttorrent_services::update_window_json(path, |m| {
+        m.insert("air_worked".into(), true.into());
+    })
+}
+
+/// The main window's place as GPUI gives it (`Window::window_bounds`: the size it has when not
+/// maximised, in logical pixels) and takes it at open, with the display it was on.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MainPlacement {
+    /// x, y, width, height.
+    pub bounds: [f32; 4],
+    pub maximized: bool,
+    /// The display's id from Windows (`PlatformDisplay::uuid`); a display that is gone puts
+    /// the window back in the middle of the main one.
+    #[serde(default)]
+    pub display: Option<String>,
+}
+
+impl MainPlacement {
+    /// A size the window could have: not less than nothing, and not absurd.
+    pub fn sane(&self) -> bool {
+        let [x, y, w, h] = self.bounds;
+        [x, y, w, h].iter().all(|v| v.is_finite())
+            && (200. ..=20_000.).contains(&w)
+            && (150. ..=20_000.).contains(&h)
+    }
+
+    pub fn save_to(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        bolttorrent_services::update_window_json(path, |m| {
+            m.insert("main_window".into(), serde_json::json!(self));
+        })
+    }
+}
+
+/// The two looks of the main window, picked on the first start and in Settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum Look {
+    /// «Табло»: the tiles over the list and the inspector on the right.
+    #[default]
+    Tablo,
+    /// «Классика»: a standard torrent client (toolbar, filters, table, details pane below).
+    Classic,
+}
+
+impl Look {
+    pub fn parse(s: &str) -> Option<Look> {
+        match s {
+            "tablo" => Some(Look::Tablo),
+            "classic" => Some(Look::Classic),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Look::Tablo => "tablo",
+            Look::Classic => "classic",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct MiniPrefs {
+    pub open: bool,
+    /// Physical screen coordinates, including negative origins on secondary monitors.
+    pub position: Option<[i32; 2]>,
+}
+
+impl MiniPrefs {
+    pub fn save_to(self, path: &std::path::Path) -> anyhow::Result<()> {
+        bolttorrent_services::update_window_json(path, |m| {
+            m.insert("mini_open".into(), self.open.into());
+            m.insert("mini_position".into(), serde_json::json!(self.position));
+        })
+    }
+}
+
+pub fn path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("bolttorrent").join("window.json"))
+}
+
+/// A structured key; missing or unreadable reads as the default.
+fn object_key<T: serde::de::DeserializeOwned + Default>(m: &Map<String, Value>, k: &str) -> T {
+    m.get(k)
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default()
+}
+
+/// The keys of a JSON object; anything else reads as none.
+fn object(text: Option<&str>) -> Map<String, Value> {
+    match text.and_then(|t| serde_json::from_str::<Value>(t).ok()) {
+        Some(Value::Object(m)) => m,
+        _ => Map::new(),
+    }
+}
+
+impl Prefs {
+    fn from_json(text: &str) -> Prefs {
+        let m = object(Some(text));
+        let key = |k: &str| m.get(k).and_then(Value::as_str);
+        Prefs {
+            lang: key("lang").and_then(Lang::parse).unwrap_or_default(),
+            theme: key("theme").and_then(ThemePref::parse).unwrap_or_default(),
+            look: key("look").and_then(Look::parse),
+            appearance: object_key(&m, "appearance"),
+            layout: object_key(&m, "layout"),
+            mini: MiniPrefs {
+                open: m
+                    .get("mini_open")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_default(),
+                position: m
+                    .get("mini_position")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok()),
+            },
+            main: m
+                .get("main_window")
+                .and_then(|v| serde_json::from_value::<MainPlacement>(v.clone()).ok())
+                .filter(MainPlacement::sane),
+            air_worked: m
+                .get("air_worked")
+                .and_then(Value::as_bool)
+                .unwrap_or_default(),
+            last: LastOpen {
+                tab: key("last_tab").and_then(Kind::parse),
+                torrent: key("last_torrent")
+                    .filter(|h| !h.is_empty())
+                    .map(str::to_owned),
+            },
+        }
+    }
+
+    /// Without what the window noted about the user's own torrents: the demo has others.
+    pub fn forget_use(&mut self) {
+        self.air_worked = false;
+        self.last = LastOpen::default();
+    }
+
+    /// The saved choices; the file is created with the defaults when it is missing.
+    pub fn load_from(path: Option<&std::path::Path>) -> Prefs {
+        let owned = path.map(PathBuf::from).or_else(self::path);
+        let Some(path) = owned else {
+            return Prefs::default();
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Prefs::from_json(&text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let p = Prefs::default();
+                if let Err(e) = p.save_to(Some(&path)) {
+                    eprintln!("Could not create {}: {e:#}", path.display());
+                }
+                p
+            }
+            Err(e) => {
+                eprintln!("Could not read {}: {e:#}", path.display());
+                Prefs::default()
+            }
+        }
+    }
+
+    pub fn save_to(&self, path: Option<&std::path::Path>) -> anyhow::Result<()> {
+        let owned = path
+            .map(PathBuf::from)
+            .or_else(self::path)
+            .ok_or_else(|| anyhow::anyhow!("APPDATA is not set"))?;
+        bolttorrent_services::update_window_json(&owned, |m| self.write_keys(m))
+    }
+
+    /// The window's own keys; the look only once it was picked.
+    fn write_keys(&self, m: &mut Map<String, Value>) {
+        m.insert("lang".into(), self.lang.as_str().into());
+        m.insert("theme".into(), self.theme.as_str().into());
+        if let Some(look) = self.look {
+            m.insert("look".into(), look.as_str().into());
+        }
+        for (k, v) in [
+            ("appearance", serde_json::to_value(&self.appearance)),
+            ("layout", serde_json::to_value(&self.layout)),
+        ] {
+            if let Ok(v) = v {
+                m.insert(k.into(), v);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn merged_into(&self, existing: Option<&str>) -> String {
+        let mut m = object(existing);
+        self.write_keys(&mut m);
+        serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_what_it_writes_and_survives_junk() {
+        let p = Prefs {
+            lang: Lang::Ru,
+            theme: ThemePref::Light,
+            ..Prefs::default()
+        };
+        assert_eq!(Prefs::from_json(&p.merged_into(None)), p);
+        assert_eq!(Prefs::from_json("not json"), Prefs::default());
+        assert_eq!(
+            Prefs::from_json(r#"{"lang":"de","theme":"dark"}"#),
+            Prefs {
+                lang: Lang::En,
+                theme: ThemePref::Dark,
+                ..Prefs::default()
+            }
+        );
+    }
+
+    #[test]
+    fn keeps_the_app_settings_that_share_the_file() {
+        let app = r#"{"theme":"system","download_dir":"D:\\Downloads","tray":true}"#;
+        let p = Prefs {
+            lang: Lang::Ru,
+            theme: ThemePref::Dark,
+            ..Prefs::default()
+        };
+        let v: Value = serde_json::from_str(&p.merged_into(Some(app))).unwrap();
+        assert_eq!(v["download_dir"], "D:\\Downloads");
+        assert_eq!(v["tray"], true);
+        assert_eq!(v["theme"], "dark");
+        assert_eq!(v["lang"], "ru");
+    }
+
+    #[test]
+    fn the_look_is_unset_until_picked() {
+        assert_eq!(Prefs::from_json(r#"{"theme":"dark"}"#).look, None);
+        assert_eq!(Prefs::from_json(r#"{"look":"wide"}"#).look, None);
+        let p = Prefs {
+            look: Some(Look::Classic),
+            ..Prefs::default()
+        };
+        assert_eq!(
+            Prefs::from_json(&p.merged_into(None)).look,
+            Some(Look::Classic)
+        );
+        let unset: Value = serde_json::from_str(&Prefs::default().merged_into(None)).unwrap();
+        assert!(unset.get("look").is_none());
+    }
+
+    #[test]
+    fn reads_the_main_window_place_and_drops_a_bad_one() {
+        let p = Prefs::from_json(
+            r#"{"main_window":{"bounds":[-1800,40,1240,860],"maximized":true,"display":"a-b"}}"#,
+        );
+        assert_eq!(
+            p.main,
+            Some(MainPlacement {
+                bounds: [-1800., 40., 1240., 860.],
+                maximized: true,
+                display: Some("a-b".into()),
+            })
+        );
+        assert_eq!(
+            Prefs::from_json(r#"{"main_window":{"bounds":[0,0,10,10],"maximized":false}}"#).main,
+            None
+        );
+        assert_eq!(Prefs::from_json(r#"{"main_window":[1,2]}"#).main, None);
+    }
+
+    #[test]
+    fn the_open_tab_and_torrent_are_kept_and_an_old_file_has_neither() {
+        // A file from before they were kept, and two with junk in their place.
+        for old in [
+            r#"{"theme":"dark","look":"classic"}"#,
+            r#"{"look":"classic","last_tab":"stats","last_torrent":7}"#,
+            r#"{"look":"classic","last_tab":null,"last_torrent":""}"#,
+        ] {
+            let p = Prefs::from_json(old);
+            assert_eq!(p.last, LastOpen::default(), "{old}");
+            assert_eq!(p.look, Some(Look::Classic));
+        }
+        let dir = std::env::temp_dir().join(format!("sb-last-open-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("window.json");
+        std::fs::write(&file, r#"{"lang":"ru","download_dir":"D:\\dl"}"#).unwrap();
+        let last = LastOpen {
+            tab: Some(Kind::Intake),
+            torrent: Some("abc".into()),
+        };
+        last.save_to(&file).unwrap();
+        save_air_worked(&file).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mut p = Prefs::from_json(&text);
+        assert_eq!(p.last, last);
+        assert!(p.air_worked);
+        assert_eq!(p.lang, Lang::Ru, "the other keys stay");
+        assert!(text.contains("download_dir"));
+        p.forget_use();
+        assert!(!p.air_worked && p.last == LastOpen::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_mini_state_and_ignores_invalid_coordinates() {
+        assert_eq!(
+            Prefs::from_json(r#"{"mini_open":true,"mini_position":[-420,72]}"#).mini,
+            MiniPrefs {
+                open: true,
+                position: Some([-420, 72])
+            },
+        );
+        assert_eq!(
+            Prefs::from_json(r#"{"mini_open":"true","mini_position":[42]}"#).mini,
+            MiniPrefs::default(),
+        );
+    }
+}
