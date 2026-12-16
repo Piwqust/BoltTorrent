@@ -51,7 +51,7 @@ try {
         # with BOLTTORRENT_RELEASE_DIR the app is built already: only the setup is left
         $pkgs = @("-p", "bolttorrent-setup")
         if (-not $env:BOLTTORRENT_RELEASE_DIR) { $pkgs += @("-p", "bolttorrent-desktop", "-p", "bolttorrent") }
-        $locked = if ($env:GITHUB_ACTIONS) { @("--locked") } else { @() }
+        $locked = @(if ($env:GITHUB_ACTIONS) { "--locked" })   # @() around it: a lone string would be splatted by its letters
         Push-Location $root
         try {
             Invoke-Step "cargo build --release $($pkgs -join ' ')" { cargo build --release @locked @pkgs }

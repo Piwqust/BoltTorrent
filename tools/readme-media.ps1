@@ -10,8 +10,8 @@
 #   tools\readme-media.ps1 -Exe C:\sb-target\release\bolttorrent.exe -SetupExe C:\sb-target\release\bolttorrent-setup.exe
 #   tools\readme-media.ps1 -Lang ru                # README.ru.md's, into docs\media\ru
 #
-# docs\media gets only what README uses. The rest goes to -Work\extras: the hero as WebP and MP4
-# (for a release page or a post), its poster and the social preview (GitHub ->
+# docs\media gets what README uses and the social preview. The rest goes to -Work\extras: the hero as WebP and MP4
+# (for a release page or a post), and its poster. (The preview: GitHub ->
 # Settings -> Social preview, uploaded by hand).
 # Needs: Python 3.12 with Pillow (py -3.12), ffmpeg on PATH. Takes about six minutes a language.
 # Each picture is in a dark and a light version; README serves them with <picture> and
@@ -148,7 +148,7 @@ if (Test-Part "setup") {
     }
 }
 
-# ---- the storyboard (add -> download -> seed) and, for the extras, GitHub's social preview
+# ---- the storyboard (add -> download -> seed) and GitHub's social preview
 if (Test-Part "story") {
     foreach ($t in $themes) {
         Invoke-Py story (Join-Path $extras "story-$t") (Get-Still "gate" $t) (Get-Still "intake" $t) (Get-Still "air" $t) --theme $t --lang $Lang
@@ -156,7 +156,7 @@ if (Test-Part "story") {
     }
 }
 if (Test-Part "social") {
-    Invoke-Py social (Get-Still "air" "dark") (Join-Path $extras "social-preview.png")
+    if ($Lang -eq "en") { Invoke-Py social (Get-Still "air" "dark") (Join-Path $Out "social-preview.png") }
 }
 
 # ---- a contact sheet of everything made, to look at before committing

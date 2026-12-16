@@ -72,7 +72,7 @@ installs one version, serves a higher one and watches the first become the secon
 ## After the repository is created
 
 - Settings → General: description, website, topics; upload the social preview
-  (`tools\readme-media.ps1 -Only social` leaves it in its `extras` folder).
+  (`docs/media/social-preview.png`, made by `tools\readme-media.ps1 -Only social`).
 - Settings → Code security: switch on private vulnerability reporting ([SECURITY.md](../SECURITY.md)
   sends people there).
 - Settings → Secrets and variables → Actions: `BOLTTORRENT_UPDATE_KEY`.

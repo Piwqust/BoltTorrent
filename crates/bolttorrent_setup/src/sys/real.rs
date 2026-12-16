@@ -619,7 +619,9 @@ mod tests {
         };
         RealShell.write_shortcut(&at, &s).unwrap();
         let back = RealShell.read_shortcut(&at).expect("readable");
-        assert_eq!(back.target, target);
+        // Windows writes a short name of the temp folder (RUNNER~1) out in full
+        let full = |p: &Path| std::fs::canonicalize(p).unwrap();
+        assert_eq!(full(&back.target), full(&target));
         assert_eq!(back.app_id.as_deref(), Some(bolttorrent_winint::APP_ID));
         assert_eq!(back.description, "Torrent client");
     }
