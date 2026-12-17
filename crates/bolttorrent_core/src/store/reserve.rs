@@ -45,8 +45,8 @@ pub(super) fn with_reserve(
     // The list and its copy, each written to a new file first.
     let wanted = bytes.saturating_mul(4).max(SMALLEST);
     if fs::metadata(&reserve).map_or(0, |m| m.len()) < wanted {
-        // Windows gives a file its room with its length, without writing it.
-        let kept = File::create(&reserve).and_then(|f| f.set_len(wanted));
+        let kept = File::create(&reserve)
+            .and_then(|f| crate::disk::set_len_with_room(&f, wanted));
         if kept.is_err() {
             let _ = fs::remove_file(&reserve);
         }

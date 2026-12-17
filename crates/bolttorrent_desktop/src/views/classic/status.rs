@@ -32,6 +32,9 @@ use super::{
 /// Below these window widths the session totals, then TorrentVPN, step aside.
 const NO_TOTALS: f32 = 1140.;
 const NO_VPN: f32 = 1010.;
+/// Then what the table holds, then the DHT; all are for the design's text size.
+const NO_PICKED: f32 = 800.;
+const NO_DHT: f32 = 700.;
 /// What «5 ошибок» takes besides its words: its padding, icon, the rule after it and the gaps.
 const BADGE_ROOM: f32 = 16. + 12. + 5. + 1. + 2. * 14. - 4.;
 
@@ -105,6 +108,10 @@ pub(super) fn poll_free(model: &Entity<AppModel>, cx: &mut Context<ClassicView>)
 
 /// "E:" of "E:\_films"; empty for other paths.
 pub fn drive_of(path: &str) -> String {
+    // A Mac's other disks by their names; its own has none worth telling.
+    if let Some(rest) = path.strip_prefix("/Volumes/") {
+        return rest.split('/').next().unwrap_or_default().to_owned();
+    }
     let b = path.as_bytes();
     if b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic() {
         path[..2].to_uppercase()
@@ -143,7 +150,11 @@ impl ClassicView {
     ) {
         let l = self.layout(cx);
         let mut items = vec![Pop::Title(L("Status bar", "Строка состояния"))];
+        let air = self.model.read(cx).air_on();
         for i in StatusItem::ALL {
+            if i == StatusItem::Vpn && !air {
+                continue;
+            }
             items.push(Pop::check(
                 i.name(),
                 l.shows(i),
@@ -175,13 +186,19 @@ impl ClassicView {
         } else {
             w
         };
+        // Bigger text needs a wider window for the same parts.
+        let w = w / super::ui::text_scale();
         let snap = m.snap.as_deref();
         let ru = lang() == Lang::Ru;
         // A first start without an adapter says so, not that one is missing.
         let unset = m.needs_adapter();
+        let air = m.air_on();
+        // In one list the regular connection is the one that counts: downloads need it, and the
+        // VPN's has its own part.
+        let mode = if m.merged() { Kind::Intake } else { f.mode };
 
         // The open network's connection.
-        let (ok, wait, text, port) = match (f.mode, snap) {
+        let (ok, wait, text, port) = match (mode, snap) {
             (_, None) => (false, true, L("Starting…", "Запуск…").to_owned(), None),
             (Kind::Intake, Some(s)) => match &s.intake_link {
                 IntakeLink::Up { listen_port } => (
@@ -284,12 +301,53 @@ impl ClassicView {
         let l = self.layout(cx);
         let shows = |i: StatusItem| l.shows(i);
         let mut groups: Vec<Vec<AnyElement>> = Vec::new();
+        if shows(StatusItem::Picked) && w >= NO_PICKED && !f.all.is_empty() && !f.stats_open {
+            let picked = f.picked.len();
+            let (n, size) = if picked > 1 {
+                let of: std::collections::HashSet<&String> = f.picked.iter().collect();
+                let list = f.rows.iter().filter(|t| of.contains(&t.info_hash));
+                (picked, list.map(|t| t.selected_bytes).sum::<u64>())
+            } else if f.groups.is_empty() {
+                (f.rows.len(), f.rows.iter().map(|t| t.selected_bytes).sum())
+            } else {
+                // Folded groups count as well.
+                (
+                    f.groups.iter().map(|g| g.n).sum(),
+                    f.groups.iter().map(|g| g.bytes).sum(),
+                )
+            };
+            let what = match (lang(), picked > 1) {
+                (Lang::En, true) => "Selected:",
+                (Lang::Ru, true) => "Выбрано:",
+                (Lang::En, false) => "Torrents:",
+                (Lang::Ru, false) => "Раздач:",
+            };
+            groups.push(vec![
+                part("cl-sb-picked")
+                    .child(what)
+                    .child(strong(grouped(n as u64), p.text))
+                    .child("·")
+                    .child(bytes(size))
+                    .tooltip(tip(if picked > 1 {
+                        L(
+                            "The selected torrents and their size together",
+                            "Сколько раздач выбрано и их общий размер",
+                        )
+                    } else {
+                        L(
+                            "The torrents in the table and their size together",
+                            "Сколько раздач в таблице и их общий размер",
+                        )
+                    }))
+                    .into_any_element(),
+            ]);
+        }
         if shows(StatusItem::Connection) {
             groups.push(vec![conn.into_any_element()]);
         }
 
         let st = self.session.as_ref();
-        if let Some(st) = st.filter(|_| shows(StatusItem::Dht)) {
+        if let Some(st) = st.filter(|_| w >= NO_DHT && shows(StatusItem::Dht)) {
             let dht: AnyElement = match &st.dht {
                 Some(d) => div()
                     .flex()
@@ -376,6 +434,7 @@ impl ClassicView {
 
         // TorrentVPN: the adapter's address and who came in through it.
         if w >= NO_VPN
+            && air
             && shows(StatusItem::Vpn)
             && let Some(s) = snap
         {
@@ -515,5 +574,7 @@ mod tests {
         assert_eq!(drive_of("e:\\_films\\Dexter"), "E:");
         assert_eq!(drive_of("\\\\nas\\share"), "");
         assert_eq!(drive_of(""), "");
+        assert_eq!(drive_of("/Volumes/Films/Dexter"), "Films");
+        assert_eq!(drive_of("/Users/you/Downloads"), "");
     }
 }

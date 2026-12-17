@@ -16,7 +16,7 @@
 //! choices as titled rows, so «тема» or «акцент» finds them.
 
 use crate::theme::KeyStop as _;
-use std::{ops::Range, path::PathBuf};
+use std::ops::Range;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
@@ -853,6 +853,7 @@ impl SettingsView {
 
         let mut row = div().flex().flex_wrap().items_center().gap(px(8.));
         let own_on = saved.is_none();
+        let air = self.model.read(cx).air_on();
         let hover = p.text_3;
         row = row.child(
             div()
@@ -878,7 +879,7 @@ impl SettingsView {
                     div()
                         .flex()
                         .child(div().size(px(16.)).rounded_full().bg(own_color))
-                        .when(look == Look::Classic, |d| {
+                        .when(look == Look::Classic && air, |d| {
                             d.child(
                                 div()
                                     .ml(px(-6.))
@@ -1010,9 +1011,13 @@ impl SettingsView {
                     "The colour of switches, selection, buttons and bars. Too pale for a light theme, it becomes the text on a dark pill, like the lime.",
                     "Цвет переключателей, выделения, кнопок и полос. Слишком светлый для светлой темы цвет становится надписью на тёмной плашке, как лайм",
                 ),
+                Look::Classic if air => L(
+                    "The theme's own: blue, and green for seeding through a VPN. A colour of your own paints both; the colours of states stay.",
+                    "Свой у\u{a0}темы: синий, а\u{a0}у\u{a0}раздачи через VPN\u{a0}— зелёный. Выбранный цвет красит и\u{a0}то, и\u{a0}другое; цвета состояний раздач остаются",
+                ),
                 Look::Classic => L(
-                    "The theme's own: blue Intake, green Air. A colour of your own paints both tabs; the colours of states stay.",
-                    "Свой у\u{a0}темы: синяя Приёмная, зелёный Эфир. Выбранный цвет красит обе вкладки; цвета состояний раздач остаются",
+                    "The colour of buttons, selection and bars. The theme's own is blue; the colours of states stay.",
+                    "Цвет кнопок, выделения и\u{a0}полос. Свой у\u{a0}темы\u{a0}— синий; цвета состояний раздач остаются",
                 ),
             })
         };
@@ -1145,7 +1150,10 @@ impl SettingsView {
                 13.,
             ),
             FontSlot::Display => (L("1.24 GB/s · Settings", "1,24 ГБ/с · Настройки"), 17.),
-            FontSlot::Mono => ("D:\\Downloads · 25e6438e…3a09", 12.),
+            FontSlot::Mono => (
+                crate::i18n::L("D:\\Downloads · 25e6438e…3a09", "D:\\Downloads · 25e6438e…3a09"),
+                12.,
+            ),
         };
         let missing = a.font(slot).filter(|f| !f.eq_ignore_ascii_case(now));
         let open = self.look_page.picking == Some(slot);
@@ -1636,7 +1644,12 @@ impl SettingsView {
             ))
             .row(motion)
             .row(smooth)
-            .row(mica.keywords("transparent backdrop прозрачность фон").help(Term::Mica))
+            // Windows' own backdrop: a Mac has no such row.
+            .rows(
+                (!cfg!(target_os = "macos")).then(|| {
+                    mica.keywords("transparent backdrop прозрачность фон").help(Term::Mica)
+                }),
+            )
             .build(p)
     }
 
@@ -1704,8 +1717,8 @@ impl SettingsView {
 
     fn export_appearance(&mut self, cx: &mut Context<Self>) {
         let a = self.model.read(cx).prefs.appearance.clone();
-        let dir = std::env::var_os("USERPROFILE")
-            .map(|h| PathBuf::from(h).join("Documents"))
+        let dir = std::env::home_dir()
+            .map(|h| h.join("Documents"))
             .filter(|d| d.is_dir())
             .unwrap_or_else(std::env::temp_dir);
         let rx = cx.prompt_for_new_path(&dir, Some("bolttorrent-theme.json"));
@@ -1889,6 +1902,8 @@ fn quick_fonts(slot: FontSlot, names: &'static [String]) -> Vec<(&'static str, O
             &[
                 &["Segoe UI Variable Text", "Segoe UI Variable"],
                 &["Segoe UI"],
+                &["SF Pro Text", "SF Pro"],
+                &["Helvetica Neue"],
                 &[theme::INTER_DISPLAY],
             ],
         ),
@@ -1898,6 +1913,8 @@ fn quick_fonts(slot: FontSlot, names: &'static [String]) -> Vec<(&'static str, O
                 &[theme::INTER],
                 &["Segoe UI Variable Display", "Segoe UI Variable"],
                 &["Segoe UI"],
+                &["SF Pro Display", "SF Pro"],
+                &["Helvetica Neue"],
             ],
         ),
         FontSlot::Mono => (
@@ -1906,6 +1923,8 @@ fn quick_fonts(slot: FontSlot, names: &'static [String]) -> Vec<(&'static str, O
                 &["Cascadia Mono"],
                 &["Cascadia Code"],
                 &["Consolas"],
+                &["SF Mono"],
+                &["Monaco"],
                 &["Courier New"],
             ],
         ),

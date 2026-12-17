@@ -12,7 +12,7 @@ Please **do not open a public issue**. Report it privately through GitHub:
 
 Include what you can of:
 
-- the BoltTorrent version and Windows version;
+- the BoltTorrent version and the version of Windows or macOS;
 - the network (Air or Intake) and the settings involved (adapter, proxy, Web UI, API);
 - steps to reproduce, and what leaves where (a packet capture or the log helps).
 

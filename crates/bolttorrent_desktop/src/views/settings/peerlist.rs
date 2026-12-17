@@ -18,16 +18,24 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Vec<ui::Row> {
         type Words = &'static str;
+        let air = self.air_on(cx);
         let rows: [(&'static str, bool, bool, &'static str, &'static str, Flag, Words); 2] = [
             (
                 "set-peer-countries",
                 app.resolve_peer_countries,
                 defaults::PEER_COUNTRIES,
                 L("Resolve peer countries", "Показывать страны пиров"),
-                L(
-                    "A Country column in the peer tables. The country database (DB-IP, CC BY 4.0) is downloaded monthly over the regular network, never through Air's adapter.",
-                    "Колонка «Страна» в\u{a0}таблице пиров. База стран (DB-IP, CC BY 4.0) скачивается раз в\u{a0}месяц по обычной сети, не через адаптер Эфира",
-                ),
+                if air {
+                    L(
+                        "A Country column in the peer tables. The country database (DB-IP, CC BY 4.0) is downloaded monthly, never through the VPN's adapter.",
+                        "Колонка «Страна» в\u{a0}таблице пиров. База стран (DB-IP, CC BY 4.0) скачивается раз в\u{a0}месяц, не через адаптер VPN",
+                    )
+                } else {
+                    L(
+                        "A Country column in the peer tables. The country database (DB-IP, CC BY 4.0) is downloaded monthly.",
+                        "Колонка «Страна» в\u{a0}таблице пиров. База стран (DB-IP, CC BY 4.0) скачивается раз в\u{a0}месяц",
+                    )
+                },
                 |a| &mut a.resolve_peer_countries,
                 "geoip geo country countries flag страна страны флаг",
             ),
@@ -36,10 +44,17 @@ impl SettingsView {
                 app.resolve_peer_hosts,
                 defaults::PEER_HOSTS,
                 L("Resolve peer host names", "Показывать имена хостов пиров"),
-                L(
-                    "Only for Intake's peers, and not while Intake uses a proxy: the name is asked from the system's DNS, which would go around Air's adapter and around the proxy.",
-                    "Только для пиров Приёмной и\u{a0}только пока у\u{a0}неё нет прокси: имя спрашивается у\u{a0}системного DNS, а\u{a0}такой запрос прошёл бы мимо адаптера Эфира и\u{a0}мимо прокси",
-                ),
+                if air {
+                    L(
+                        "Only for peers of the regular network, and not while a proxy is set: the name is asked from the system's DNS, which would go around the VPN's adapter and around the proxy.",
+                        "Только для пиров обычной сети и\u{a0}только пока не\u{a0}задан прокси: имя спрашивается у\u{a0}системного DNS, а\u{a0}такой запрос прошёл бы мимо адаптера VPN и\u{a0}мимо прокси",
+                    )
+                } else {
+                    L(
+                        "Not while a proxy is set: the name is asked from the system's DNS, which would go around the proxy.",
+                        "Только пока не\u{a0}задан прокси: имя спрашивается у\u{a0}системного DNS, а\u{a0}такой запрос прошёл бы мимо прокси",
+                    )
+                },
                 |a| &mut a.resolve_peer_hosts,
                 "dns host hostname resolve хост имя",
             ),

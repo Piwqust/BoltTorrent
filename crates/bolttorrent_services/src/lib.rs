@@ -12,6 +12,8 @@ mod feed;
 mod files;
 mod limits;
 mod logs;
+#[cfg(target_os = "macos")]
+pub mod mac;
 mod mailer;
 mod netx;
 mod i2p;
@@ -20,7 +22,7 @@ mod peerinfo;
 mod pieces;
 pub mod plugins;
 mod qb_import;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod power;
 mod programs;
 mod rss;
@@ -193,13 +195,13 @@ impl Services {
             .await
             .is_err()
         {
-            tracing::warn!("Windows is closing: BoltTorrent did not finish in {wait:?}");
+            tracing::warn!("The system is closing: BoltTorrent did not finish in {wait:?}");
         }
     }
 
     /// Saves the torrent list and stops the engine's sessions before the runtime is dropped.
     pub async fn shutdown(&self) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         {
             let monitor = self.state.power.lock().take();
             if let Some(monitor) = monitor {
@@ -238,7 +240,7 @@ async fn start_tasks(state: &Arc<AppState>) -> anyhow::Result<()> {
     automation::start(state);
     webui::sync(state).await;
     webui::start_jobs(state);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if !state.background && !cfg!(test) {
         *state.power.lock() = Some(power::Monitor::start(state));
     }

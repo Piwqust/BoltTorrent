@@ -52,6 +52,19 @@ features = [
     "Win32_UI_Shell",
 ]
 
+# "Remove with files" to the Trash; names, marks and room of files.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSError",
+    "NSFileManager",
+    "NSObject",
+    "NSString",
+    "NSURL",
+] }
+
 [dev-dependencies]
 i2p_sam = { workspace = true, features = ["fake"] }
 tracing-subscriber = { workspace = true, features = ["fmt", "std", "env-filter"] }

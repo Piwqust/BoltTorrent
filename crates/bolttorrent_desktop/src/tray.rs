@@ -1,11 +1,11 @@
-//! The live window's Windows tray and visibility controls.
+//! The live window's icon in the tray (on a Mac: in the menu bar) and visibility controls.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WindowAction {
     Show,
     ToggleMini,
     Do(crate::shell::Task),
-    /// A finished download of the tray's menu: its folder opens in Explorer.
+    /// A finished download of the tray's menu: its folder opens in Explorer or Finder.
     OpenFolder(String),
     /// «Обновить до 2.2.0»: the downloaded version is installed.
     Update,
@@ -19,7 +19,7 @@ pub enum WindowAction {
     Exit,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod imp {
     use std::{
         cell::{Cell, RefCell},
@@ -30,9 +30,10 @@ mod imp {
     use async_channel::Sender;
     use bolttorrent_services::Services;
     use tray_icon::{
-        Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+        Icon, TrayIcon, TrayIconBuilder,
         menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
     };
+    #[cfg(windows)]
     use windows_sys::Win32::{
         System::Threading::GetCurrentThreadId,
         UI::WindowsAndMessaging::{
@@ -56,6 +57,9 @@ mod imp {
         speeds: Cell<(u64, u64)>,
         /// The tooltip last set, so an unchanged one is not set again every second.
         tip: RefCell<String>,
+        /// «Speeds in the menu bar» of a Mac: they stand beside the icon, and are as last set.
+        beside: Cell<bool>,
+        title: RefCell<String>,
         /// What the menu shows of the last snapshot.
         state: RefCell<MenuState>,
         /// The lines of the menu the icon has now, and its «Тихо».
@@ -130,9 +134,25 @@ mod imp {
             self.sync_tip();
         }
 
+        /// Whether the speeds stand beside the icon (a Mac's menu bar).
+        #[cfg(target_os = "macos")]
+        pub fn set_beside(&self, on: bool) {
+            if self.beside.replace(on) != on {
+                self.sync_tip();
+            }
+        }
+
         fn sync_tip(&self) {
             let Some(icon) = &self.icon else { return };
             let (down, up) = self.speeds.get();
+            if cfg!(target_os = "macos") {
+                let on = self.beside.get() && !self.locked.get();
+                let title = if on { super::beside(down, up) } else { String::new() };
+                if *self.title.borrow() != title {
+                    icon.set_title(Some(&title));
+                    *self.title.borrow_mut() = title;
+                }
+            }
             let tip = super::tip(self.locked.get(), down, up);
             if *self.tip.borrow() != tip {
                 let _ = icon.set_tooltip(Some(&tip));
@@ -140,7 +160,7 @@ mod imp {
             }
         }
 
-        /// Called on the GPUI thread: the tray's hidden window uses its Win32 message loop.
+        /// Called on the GPUI thread: the tray lives in its event loop.
         pub fn sync(
             &mut self,
             services: &Services,
@@ -162,6 +182,7 @@ mod imp {
                             self.shown.borrow_mut().clear();
                             self.sync_menu();
                             self.tip.borrow_mut().clear();
+                            self.title.borrow_mut().clear();
                             self.sync_tip();
                         }
                         Err(e) => tracing::warn!("Could not show the tray icon: {e:#}"),
@@ -169,7 +190,10 @@ mod imp {
                 }
             } else if self.icon.take().is_some() {
                 self.quiet.borrow_mut().take();
-                let _ = win_tx.try_send(WindowAction::Show);
+                // A window closed to the tray would have no way back; a Mac's is in the Dock.
+                if cfg!(windows) {
+                    let _ = win_tx.try_send(WindowAction::Show);
+                }
             }
         }
     }
@@ -183,6 +207,7 @@ mod imp {
     }
 
     /// The icon at the sizes Windows gives the tray (100, 125, 150 and 200 %), each its own drawing.
+    #[cfg(windows)]
     const ICONS: [(i32, &[u8]); 4] = [
         (16, include_bytes!("../icons/tray-16.png")),
         (20, include_bytes!("../icons/tray-20.png")),
@@ -190,12 +215,25 @@ mod imp {
         (32, include_bytes!("../icons/tray-32.png")),
     ];
 
+    #[cfg(windows)]
     fn icon() -> anyhow::Result<Icon> {
         let want = unsafe { GetSystemMetrics(SM_CXSMICON) };
         let (_, png) = ICONS
             .into_iter()
             .find(|(size, _)| *size >= want)
             .unwrap_or(ICONS[ICONS.len() - 1]);
+        let (rgba, w, h) = pixels(png)?;
+        Ok(Icon::from_rgba(rgba, w, h)?)
+    }
+
+    /// The bolt alone, 18 points at two pixels each: macOS gives it the colour of the menu bar.
+    #[cfg(target_os = "macos")]
+    fn icon() -> anyhow::Result<Icon> {
+        let (rgba, w, h) = pixels(include_bytes!("../icons/menubar.png"))?;
+        Ok(Icon::from_rgba_with_scale(rgba, w, h, 2.)?)
+    }
+
+    fn pixels(png: &[u8]) -> anyhow::Result<(Vec<u8>, u32, u32)> {
         let mut reader = png::Decoder::new(Cursor::new(png)).read_info()?;
         let size = reader
             .output_buffer_size()
@@ -207,19 +245,23 @@ mod imp {
             "The BoltTorrent icon is not 8-bit RGBA"
         );
         rgba.truncate(frame.buffer_size());
-        Ok(Icon::from_rgba(rgba, frame.width, frame.height)?)
+        Ok((rgba, frame.width, frame.height))
     }
 
     fn build() -> anyhow::Result<TrayIcon> {
-        Ok(TrayIconBuilder::new()
+        let tray = TrayIconBuilder::new()
             .with_id(ID)
             .with_tooltip("BoltTorrent")
-            .with_icon(icon()?)
-            .with_menu_on_left_click(false)
-            .build()?)
+            // A click opens the window on Windows, the menu on a Mac, as everything there does.
+            .with_menu_on_left_click(cfg!(target_os = "macos"));
+        #[cfg(target_os = "macos")]
+        let tray = tray.with_icon_templated(icon()?);
+        #[cfg(not(target_os = "macos"))]
+        let tray = tray.with_icon(icon()?);
+        Ok(tray.build()?)
     }
 
-    /// The Windows menu of these lines, and its «Тихо».
+    /// The system's menu of these lines, and its «Тихо».
     fn menu(lines: &[Entry]) -> anyhow::Result<(Menu, Option<CheckMenuItem>)> {
         let (menu, mut quiet) = (Menu::new(), None);
         for line in lines {
@@ -246,6 +288,12 @@ mod imp {
     }
 
     /// The tray's menu is open now (it runs a message loop of its own on this thread).
+    #[cfg(target_os = "macos")]
+    fn menu_open() -> bool {
+        sys::tracking()
+    }
+
+    #[cfg(windows)]
     fn menu_open() -> bool {
         let mut info = GUITHREADINFO {
             cbSize: size_of::<GUITHREADINFO>() as u32,
@@ -256,6 +304,7 @@ mod imp {
     }
 
     /// Windows builds the menu of these lines (nothing is shown), with the tick where it goes.
+    #[cfg(windows)]
     #[test]
     fn windows_takes_the_menu() {
         let state = MenuState {
@@ -275,19 +324,23 @@ mod imp {
     }
 
     fn install_handlers(win_tx: Sender<WindowAction>) {
-        let tray_tx = win_tx.clone();
-        TrayIconEvent::set_event_handler(Some(move |event| {
-            if let TrayIconEvent::Click {
-                id,
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-                && id.as_ref() == ID
-            {
-                let _ = tray_tx.try_send(WindowAction::Show);
-            }
-        }));
+        #[cfg(windows)]
+        {
+            use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
+            let tray_tx = win_tx.clone();
+            TrayIconEvent::set_event_handler(Some(move |event| {
+                if let TrayIconEvent::Click {
+                    id,
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                    && id.as_ref() == ID
+                {
+                    let _ = tray_tx.try_send(WindowAction::Show);
+                }
+            }));
+        }
         MenuEvent::set_event_handler(Some(Arc::new(move |event| {
             if let Some(command) = Command::parse(event.id().as_ref()) {
                 let _ = win_tx.try_send(command.action());
@@ -295,6 +348,14 @@ mod imp {
         })));
     }
 
+    #[cfg(target_os = "macos")]
+    pub use sys::{hide_main_window as hide_window, show_main_window as show_window};
+
+    /// A window that starts out of sight stays in the Dock.
+    #[cfg(target_os = "macos")]
+    pub fn minimize_window() {}
+
+    #[cfg(windows)]
     pub fn show_window() {
         if let Some(window) = sys::main_window() {
             unsafe {
@@ -308,12 +369,14 @@ mod imp {
         }
     }
 
+    #[cfg(windows)]
     pub fn hide_window() {
         if let Some(window) = sys::main_window() {
             unsafe { ShowWindow(window, SW_HIDE) };
         }
     }
 
+    #[cfg(windows)]
     pub fn minimize_window() {
         if let Some(window) = sys::main_window() {
             unsafe { ShowWindow(window, SW_SHOWMINNOACTIVE) };
@@ -321,7 +384,7 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     use async_channel::Sender;
     use bolttorrent_services::Services;
@@ -356,7 +419,7 @@ mod imp {
 }
 
 /// What a click in the tray's menu asks for.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Command {
     Show,
@@ -371,11 +434,11 @@ enum Command {
     Quit,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 impl Command {
     const FOLDER: &str = "bolttorrent-folder:";
 
-    /// The item's id in the Windows menu.
+    /// The item's id in the system's menu.
     fn id(&self) -> String {
         match self {
             Self::Show => "bolttorrent-show".into(),
@@ -408,7 +471,7 @@ impl Command {
         .find(|c| c.id() == id)
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     fn action(self) -> WindowAction {
         use crate::shell::Task;
         match self {
@@ -427,7 +490,7 @@ impl Command {
 }
 
 /// A line of the tray's menu.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Entry {
     Item(Command, String),
@@ -439,11 +502,11 @@ enum Entry {
 }
 
 /// How many finished downloads the menu names.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 const FINISHED: usize = 5;
 
 /// What the tray's menu shows of a snapshot.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 #[derive(Clone, Debug, Default, PartialEq)]
 struct MenuState {
     /// The quiet speed mode («Тихо» in the title bar); none before the first snapshot.
@@ -454,7 +517,7 @@ struct MenuState {
     update: Option<String>,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 impl MenuState {
     fn of(s: &crate::api::Snapshot) -> Self {
         use crate::api::{Kind, SpeedMode};
@@ -479,7 +542,7 @@ impl MenuState {
 
 /// The menu's lines, top to bottom. A locked window names no downloads and offers no mini
 /// window, as its tooltip shows no speeds. The words are those of the taskbar's jump list (`shell::title`) and the title bar.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn entries(state: &MenuState, locked: bool) -> Vec<Entry> {
     use crate::i18n::L;
     let item = |c: Command, label: &str| Entry::Item(c, label.to_owned());
@@ -519,7 +582,7 @@ fn entries(state: &MenuState, locked: bool) -> Vec<Entry> {
 
 /// A torrent's name as a menu item: short (the end stays, where episodes and versions differ),
 /// and with nothing Windows reads as a mnemonic or a shortcut's column.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn menu_name(name: &str) -> String {
     const MAX: usize = 48;
     const TAIL: usize = 14;
@@ -539,7 +602,7 @@ fn menu_name(name: &str) -> String {
 }
 
 /// The tray icon's tooltip: «BoltTorrent», the speeds when something moves, and the lock.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 fn tip(locked: bool, down: u64, up: u64) -> String {
     use crate::i18n::L;
     if locked {
@@ -554,6 +617,16 @@ fn tip(locked: bool, down: u64, up: u64) -> String {
         L("Down", "Приём"),
         L("Up", "Отдача")
     )
+}
+
+/// The speeds beside the icon in a Mac's menu bar: those that are, else nothing.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn beside(down: u64, up: u64) -> String {
+    [("↓", down), ("↑", up)]
+        .into_iter()
+        .filter(|(_, v)| *v > 0)
+        .map(|(sign, v)| format!(" {sign} {}", crate::format::speed(v)))
+        .collect()
 }
 
 pub use imp::*;
@@ -717,7 +790,7 @@ mod tests {
         assert_eq!(Command::parse("1001"), None);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn the_items_do_what_they_say() {
         use crate::shell::Task;
@@ -731,6 +804,15 @@ mod tests {
         );
         assert_eq!(Command::Quit.action(), WindowAction::Quit, "it may ask first");
         assert_eq!(Command::Update.action(), WindowAction::Update);
+    }
+
+    #[test]
+    fn a_mac_shows_the_speeds_that_are_beside_the_icon() {
+        let _lang = crate::i18n::TEST_LOCK.lock();
+        assert_eq!(super::beside(0, 0), "");
+        let both = super::beside(5 << 20, 1 << 20);
+        assert!(both.starts_with(" ↓ 5") && both.contains(" ↑ 1"), "{both}");
+        assert!(!super::beside(0, 1 << 20).contains('↓'));
     }
 
     #[test]

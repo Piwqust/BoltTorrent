@@ -43,15 +43,24 @@ impl SettingsView {
             ))
             .rows(self.log_file(app, p, window, cx));
 
+        let air = self.air_on(cx);
+        let air_default = L(
+            "Seeding through the VPN takes config.toml's value when empty.",
+            "Для раздачи через VPN пустое поле значит «как в\u{a0}config.toml».",
+        );
         let connect = self.num_row(
             Num::new(
                 Key::ConnTimeout,
                 L("Wait for a peer to connect", "Ждать соединения с\u{a0}пиром"),
                 behaviour::value(Key::ConnTimeout, s, app),
             )
-            .hint(L(
-                "How long to wait for a new peer before giving up. Empty: Air takes config.toml, Intake 10 s. Applies after BoltTorrent restarts.",
-                "Сколько ждать нового пира, прежде чем бросить попытку. Пусто: Эфир\u{a0}— из config.toml, Приёмная\u{a0}— 10 с. Действует после перезапуска BoltTorrent.",
+            .hint(ui::and_air(
+                air,
+                L(
+                    "How long to wait for a new peer before giving up. Empty: 10 s. Applies after BoltTorrent restarts.",
+                    "Сколько ждать нового пира, прежде чем бросить попытку. Пусто: 10 с. Действует после перезапуска BoltTorrent.",
+                ),
+                air_default,
             ))
             .unit(secs)
             .empty(L("default", "по умолчанию"))
@@ -66,9 +75,13 @@ impl SettingsView {
                 L("Drop a silent peer after", "Отключать молчащего пира через"),
                 behaviour::value(Key::RwTimeout, s, app),
             )
-            .hint(L(
-                "A peer that sends nothing this long is dropped. Empty: a minute if it owes us data, otherwise two and a half (Air: config.toml). Applies after BoltTorrent restarts.",
-                "Пир, который столько ничего не шлёт, отключается. Пусто: минута, если он должен нам данные, иначе две с\u{a0}половиной (Эфир\u{a0}— из config.toml). Действует после перезапуска BoltTorrent.",
+            .hint(ui::and_air(
+                air,
+                L(
+                    "A peer that sends nothing this long is dropped. Empty: a minute if it owes us data, otherwise two and a half. Applies after BoltTorrent restarts.",
+                    "Пир, который столько ничего не шлёт, отключается. Пусто: минута, если он должен нам данные, иначе две с\u{a0}половиной. Действует после перезапуска BoltTorrent.",
+                ),
+                air_default,
             ))
             .unit(secs)
             .empty(L("default", "по умолчанию"))

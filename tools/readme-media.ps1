@@ -58,19 +58,22 @@ function Test-Part([string]$part) { -not $Only.Count -or $Only -contains $part }
 function Invoke-Py { & py -3.12 -I $py @args; if ($LASTEXITCODE) { throw "readme_media.py $($args[0]) failed" } }
 
 # ---- stills: the views of README's sections, each in both themes (gpui-shots -Extra views)
+# An ordinary client (scenario=plain) everywhere but in the section about seeding through a VPN; there the
+# two networks stand in tabs of their own.
 $stills = [ordered]@{
-    "air"        = "mode=air"                                      # Tablo, seeding on Air
-    "intake"     = "mode=intake&pick=arch"                         # Tablo, downloads and a panel
-    "details"    = "mode=intake&open=details&pick=kdenlive&tab=2"  # a download's files
+    "air"        = "mode=air&layout=tabs-split"                    # seeding on Air, for the storyboard
+    "intake"     = "mode=intake&pick=arch&layout=tabs-split"       # downloads beside it
+    "tablo"      = "scenario=plain&pick=arch"                      # Tablo: downloads and seeds in one list
+    "details"    = "scenario=plain&open=details&pick=kdenlive&tab=2"  # a download's files
     "health"     = "scenario=unwell&open=health"                   # why Air stands
     "fixes"      = "scenario=troubles&open=fixes"                  # everything that is wrong, with buttons
-    "classic"    = "look=classic&mode=intake&pick=arch"            # Classic
-    "stats"      = "open=stats"
+    "classic"    = "scenario=plain&look=classic&pick=arch"         # Classic
+    "stats"      = "scenario=plain&open=stats"
     "awards"     = "open=achievements"
-    "search"     = "mode=intake&open=search&q=ubuntu"
-    "rss"        = "mode=intake&open=rss"
-    "settings"   = "open=settings&section=network"
-    "appearance" = "open=settings&section=appearance"
+    "search"     = "scenario=plain&open=search&q=ubuntu"
+    "rss"        = "scenario=plain&open=rss"
+    "settings"   = "scenario=plain&open=settings&section=network"
+    "appearance" = "scenario=plain&open=settings&section=appearance"
     "gate"       = "mode=intake&open=gate"                         # adding a torrent
 }
 $stillDir = Join-Path $Work "stills"
@@ -93,7 +96,7 @@ function Get-Still([string]$name, [string]$theme) { Join-Path $stillDir "readme-
 
 if (Test-Part "stills") {
     foreach ($name in $stills.Keys) {
-        if ($name -in "air", "intake", "classic") { continue }   # only inside the storyboard, looks and social
+        if ($name -in "air", "intake", "tablo", "classic") { continue }   # only inside the storyboard, looks and social
         $more = @(if ($name -eq "awards") { "--full" })   # the trophies have more than 256 colours
         foreach ($t in $themes) { Invoke-Py still (Get-Still $name $t) (Join-Path $Out "$name-$t.png") @more }
     }
@@ -102,7 +105,7 @@ if (Test-Part "stills") {
 # ---- the two looks on one card
 if (Test-Part "looks") {
     foreach ($t in $themes) {
-        Invoke-Py looks (Get-Still "intake" $t) (Get-Still "classic" $t) (Join-Path $Out "looks-$t.png") --theme $t --lang $Lang
+        Invoke-Py looks (Get-Still "tablo" $t) (Get-Still "classic" $t) (Join-Path $Out "looks-$t.png") --theme $t --lang $Lang
     }
 }
 
@@ -121,19 +124,19 @@ function New-Film([string]$name, [string]$span, [string]$act, [string]$flags, [s
     }
 }
 
-# The main flow, calm: Air, then Intake, a download's details, Statistics.
+# The main flow, calm: the list, adding a torrent, Statistics.
 if (Test-Part "hero") {
-    New-Film "hero" "500-11500" "2800 intake; 5400 open details; 8400 stats" "--pick arch" ""
+    New-Film "hero" "500-9800" "2400 open gate; 5400 close; 6800 stats" "--scenario plain" ""
 }
 
 # The VPN goes (Ctrl+Shift+L of the demo engine): Air stops, Intake downloads on, Air comes back.
 if (Test-Part "killswitch") {
-    New-Film "killswitch" "800-12200" "2200 key ctrl-shift-l; 5200 intake; 7800 air; 8800 key ctrl-shift-l" "--mode air" ""
+    New-Film "killswitch" "800-12200" "2200 key ctrl-shift-l; 5200 intake; 7800 air; 8800 key ctrl-shift-l" "--mode air --layout `"$PSScriptRoot\layouts\tabs-split.json`"" ""
 }
 
 # Settings -> General -> Updates: check, download, what's new, restart as the new version.
 if (Test-Part "update") {
-    New-Film "update" "1300-12600" "700 open updates; 2400 move $UpdateCheck; 2700 click $UpdateCheck; 8200 move $UpdateGo; 8500 click $UpdateGo" "--mode air" `
+    New-Film "update" "1300-12600" "700 open updates; 2400 move $UpdateCheck; 2700 click $UpdateCheck; 8200 move $UpdateGo; 8500 click $UpdateGo" "--scenario plain" `
         "0 620,560; 2700 $UpdateCheck click; 8500 $UpdateGo click"
 }
 
@@ -156,7 +159,7 @@ if (Test-Part "story") {
     }
 }
 if (Test-Part "social") {
-    if ($Lang -eq "en") { Invoke-Py social (Get-Still "air" "dark") (Join-Path $Out "social-preview.png") }
+    if ($Lang -eq "en") { Invoke-Py social (Get-Still "tablo" "dark") (Join-Path $Out "social-preview.png") }
 }
 
 # ---- a contact sheet of everything made, to look at before committing

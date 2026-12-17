@@ -2,7 +2,7 @@
 //!
 //! The loopback pseudo-adapter plays the role of the VPN adapter for Air. Intake uses
 //! regular routing and these tests contact only loopback peers and trackers.
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 mod common;
 
@@ -854,6 +854,7 @@ async fn tracker_failure_is_shown_without_the_personal_key() {
 
 /// Windows reserves port ranges (Hyper-V, WSL). Binding there fails with os error 10013; the
 /// engine must then take a random port and tell the user, not refuse to start.
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reserved_port_falls_back_to_a_random_one() {
     init_logs();
@@ -913,7 +914,7 @@ async fn tracker_hostname_is_resolved_through_the_configured_dns() {
     let tmp = tempfile::tempdir().unwrap();
 
     // Fake DNS server: answers every A query with 127.0.0.1 and counts the queries.
-    let dns = tokio::net::UdpSocket::bind("127.0.0.53:0").await.unwrap();
+    let dns = tokio::net::UdpSocket::bind((DNS_HOST, 0)).await.unwrap();
     let dns_addr = dns.local_addr().unwrap();
     let queries = Arc::new(Mutex::new(Vec::<String>::new()));
     let q2 = queries.clone();
@@ -1038,21 +1039,11 @@ async fn real_adapter_end_to_end_and_socket_audit() {
     };
     assert_eq!(listen.ip(), ip, "listening on the adapter's address only");
 
-    // Socket table of this process.
-    let pid = std::process::id();
-    let script = format!(
-        "Get-NetTCPConnection -OwningProcess {pid} -ErrorAction SilentlyContinue |          ForEach-Object {{ 'TCP ' + $_.State + ' ' + $_.LocalAddress + ':' + $_.LocalPort + ' -> ' + $_.RemoteAddress + ':' + $_.RemotePort }};          Get-NetUDPEndpoint -OwningProcess {pid} -ErrorAction SilentlyContinue |          ForEach-Object {{ 'UDP ' + $_.LocalAddress + ':' + $_.LocalPort }}"
-    );
-    use std::os::windows::process::CommandExt;
-    let out = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-        .output()
-        .expect("powershell");
-    let table = String::from_utf8_lossy(&out.stdout).into_owned();
+    let table = socket_table().join("\n");
     println!(
         "--- socket table of the process ---
-{table}-----------------------------------"
+{table}
+-----------------------------------"
     );
     assert!(!table.trim().is_empty(), "could not read the socket table");
     let ip_s = ip.to_string();
@@ -1359,14 +1350,19 @@ async fn a_download_never_targets_files_seeded_in_air() {
     );
     // the same path spelled with other letter case and slashes is still the same file
     let shouted = PathBuf::from(air_dir.to_string_lossy().to_uppercase().replace('\\', "/"));
-    use std::os::windows::process::CommandExt;
-    let junction = std::process::Command::new("cmd.exe")
-        .args(["/D", "/C", "mklink", "/J", "alias", "real"])
-        .current_dir(tmp.path())
-        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-        .output()
-        .unwrap();
-    assert!(junction.status.success(), "{junction:?}");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let junction = std::process::Command::new("cmd.exe")
+            .args(["/D", "/C", "mklink", "/J", "alias", "real"])
+            .current_dir(tmp.path())
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .output()
+            .unwrap();
+        assert!(junction.status.success(), "{junction:?}");
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("real", tmp.path().join("alias")).unwrap();
     let aliased = tmp.path().join("alias").join("payload");
     assert_eq!(
         std::fs::canonicalize(&aliased).unwrap(),
@@ -1431,7 +1427,7 @@ async fn air_never_takes_a_file_targeted_by_intake() {
         .unwrap();
     let error = engine.add(&air_file, tmp.path()).await.unwrap_err();
     let text = format!("{error:#}");
-    assert!(text.contains("\"payload-1.bin\" in Intake"), "{text}");
+    assert!(text.contains("the download \"payload-1.bin\""), "{text}");
     assert!(
         text.contains("Remove it from the list first and keep its files"),
         "{text}"

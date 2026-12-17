@@ -3,7 +3,7 @@
 //!
 //! The only test in this file on purpose, like `net_audit.rs`: the socket table is the whole
 //! process's.
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 mod common;
 
@@ -71,7 +71,7 @@ async fn both_addresses_of_the_adapter_are_used_and_no_other() {
         // Intake's own UDP tracker client is not bound to an adapter.
         let intake_udp = line.starts_with("UDP") && host == "::";
         assert!(
-            intakes || intake_udp || matches!(host, "127.0.0.1" | "::1" | "127.0.0.53"),
+            intakes || intake_udp || matches!(host, "127.0.0.1" | "::1") || host == DNS_HOST,
             "a socket outside the adapter: {line}"
         );
     }

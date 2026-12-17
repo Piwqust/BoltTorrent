@@ -50,6 +50,7 @@ impl<'de> Deserialize<'de> for DnsServer {
 #[serde(default)]
 pub struct Config {
     /// Name of Air's network adapter, as shown in "Network Connections" (for example `TorrentVPN`).
+    /// On macOS: the network service's name, `utun4`, or the tunnel's own IPv4 address.
     pub interface: String,
     /// TCP port for incoming peer connections, on the adapter's address. 0 = pick any free port
     /// (default). Set a number only if the bridge forwards that port to this computer.
@@ -73,7 +74,7 @@ pub struct Config {
     /// How often the adapter is checked, in milliseconds.
     pub check_interval_ms: u64,
     /// Where the settings, the list of torrents and the resume data live.
-    /// Default: `%APPDATA%\bolttorrent`.
+    /// Default: `%APPDATA%\bolttorrent`; macOS: `~/Library/Application Support/BoltTorrent`.
     pub data_dir: Option<PathBuf>,
     /// DHT for public torrents, on the adapter's address. Bootstrap names are resolved with
     /// `dns` through the adapter. Never used for private torrents. The window can switch it;
@@ -163,13 +164,45 @@ utp = false
 # peer_read_write_timeout_secs = 30
 "#;
 
+/// The file as it is first written. On macOS it speaks of macOS: a tunnel's `utun` number is
+/// another one after every reconnect, its address is not.
+fn template() -> std::borrow::Cow<'static, str> {
+    if !cfg!(target_os = "macos") {
+        return TEMPLATE.into();
+    }
+    TEMPLATE
+        .replace(
+            "Use the name from \"Network Connections\".\n",
+            "Use the VPN's name from System Settings,\n\
+             # or the tunnel's own address, e.g. \"172.31.254.1\" (\"utun4\" works too, but macOS gives\n\
+             # a tunnel another number after every reconnect).\n",
+        )
+        .replace(
+            " (Windows reserves\n# some port ranges for Hyper-V/WSL; if the port is unavailable, a random one is used.)",
+            "\n# If the port is unavailable, a random one is used.",
+        )
+        .replace("%APPDATA%\\bolttorrent", "~/Library/Application Support/BoltTorrent")
+        .replace("D:\\\\bolttorrent-data", "/Volumes/Data/bolttorrent")
+        .into()
+}
+
+/// How a full path begins, for the messages that ask for one.
+pub const EXAMPLE_DIR: &str = if cfg!(target_os = "macos") {
+    "/Users/you/"
+} else {
+    "D:\\"
+};
+
 impl Config {
-    /// `%APPDATA%\bolttorrent` (or `./bolttorrent-data` when APPDATA is not set).
+    /// `%APPDATA%\bolttorrent`; macOS: `~/Library/Application Support/BoltTorrent` (or
+    /// `./bolttorrent-data` when the system does not say where that is).
     pub fn default_dir() -> PathBuf {
-        match std::env::var_os("APPDATA") {
-            Some(p) => PathBuf::from(p).join("bolttorrent"),
-            None => PathBuf::from("bolttorrent-data"),
-        }
+        let base = if cfg!(target_os = "macos") {
+            std::env::home_dir().map(|h| h.join("Library/Application Support/BoltTorrent"))
+        } else {
+            std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("bolttorrent"))
+        };
+        base.unwrap_or_else(|| PathBuf::from("bolttorrent-data"))
     }
 
     pub fn data_dir(&self) -> PathBuf {
@@ -183,7 +216,7 @@ impl Config {
                 std::fs::create_dir_all(dir)
                     .with_context(|| format!("cannot create {}", dir.display()))?;
             }
-            std::fs::write(path, TEMPLATE)
+            std::fs::write(path, template().as_bytes())
                 .with_context(|| format!("cannot write {}", path.display()))?;
         }
         let text = std::fs::read_to_string(path)

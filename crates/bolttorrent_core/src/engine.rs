@@ -14,7 +14,7 @@ use std::{
     io::{Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     num::NonZeroU32,
-    path::{Component, Path, PathBuf},
+    path::{Component, MAIN_SEPARATOR, Path, PathBuf},
     str::FromStr,
     sync::{
         Arc,
@@ -49,7 +49,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     adding::Filed,
     adapter::{self, AdapterInfo, AdapterProbe, AdapterRow, IntakeBinding},
-    config::Config,
+    config::{Config, EXAMPLE_DIR},
     preflight::{Analysis, Metainfo, analyze_metainfo, validate_component},
     status::{
         AirReach, DhtStats, Event, EventKind, FileRow, History, IntakeLink, Link, PeerDetail,
@@ -135,8 +135,8 @@ pub struct CreateRequest {
     pub comment: Option<String>,
     /// Where to write the .torrent file.
     pub output: PathBuf,
-    /// Add it to Air right away, seeding from `path`.
-    pub seed: bool,
+    /// Seed it right away from `path`, on this network.
+    pub seed: Option<Kind>,
     /// v1 (default), v2 or hybrid (BEP 52).
     pub format: librqbit::TorrentFormat,
     /// The tier of each tracker in `trackers`. Empty: each tracker its own tier.
@@ -162,7 +162,7 @@ pub struct Created {
     pub file: PathBuf,
     /// BEP 52: the v2 info hash (64 hex digits) of a v2 or hybrid torrent.
     pub info_hash_v2: Option<String>,
-    /// The file was made, but Air did not take it: why.
+    /// The file was made, but the list did not take it: why.
     pub seed_error: Option<String>,
 }
 
@@ -499,7 +499,7 @@ impl Engine {
             view: Mutex::new(View {
                 link,
                 intake_link: IntakeLink::Starting {
-                    reason: "Starting Intake session".to_owned(),
+                    reason: "Starting the download session".to_owned(),
                 },
                 air_up_since_unix: None,
                 intake_binding: None,
@@ -1744,7 +1744,7 @@ impl Shared {
                     .intake_binding()
                     .is_ok_and(|now| now.is_some_and(|now| current.still_holds(&now)))
             {
-                self.restart_session(Kind::Intake, "Intake adapter changed")
+                self.restart_session(Kind::Intake, "The adapter changed")
                     .await;
             }
         }
@@ -1841,7 +1841,7 @@ impl Shared {
         if changed {
             let reason = match kind {
                 Kind::Air => "Changing Air network settings",
-                Kind::Intake => "Changing Intake network settings",
+                Kind::Intake => "Changing the network settings",
             };
             self.restart_session(kind, reason).await;
         }
@@ -1925,7 +1925,7 @@ impl Shared {
             self.stop_session(Kind::Air, "Changing Air's port").await;
         }
         if intake_changed {
-            self.restart_session(Kind::Intake, "Changing Intake's port")
+            self.restart_session(Kind::Intake, "Changing the port")
                 .await;
         }
         if restart_air {
@@ -1955,7 +1955,7 @@ impl Shared {
             }
             ensure!(
                 store.settings.air_port != port,
-                "Air uses this port: choose another one for Intake"
+                "Air uses this port: choose another one for downloads"
             );
             let previous = store.settings.clone();
             store.settings.intake_port = port;
@@ -1965,7 +1965,7 @@ impl Shared {
                 return Err(e);
             }
         }
-        self.restart_session(Kind::Intake, "Changing Intake's port")
+        self.restart_session(Kind::Intake, "Changing the port")
             .await;
         self.publish();
         Ok(())
@@ -1996,7 +1996,7 @@ impl Shared {
         let intake = self.store.lock().settings.intake_adapter.clone();
         ensure!(
             !intake.is_some_and(|intake| adapter::same_adapter(&wanted, &intake)),
-            "Intake uses this adapter: choose another one for Intake first"
+            "Downloads use this adapter: choose another one for them first"
         );
         {
             let mut store = self.store.lock();
@@ -2034,7 +2034,7 @@ impl Shared {
         if let Some(name) = name.as_deref() {
             ensure!(
                 !adapter::same_adapter(&self.air_adapter(), name),
-                "Intake cannot use Air's adapter"
+                "Downloads cannot use Air's adapter"
             );
         }
         {
@@ -2048,7 +2048,7 @@ impl Shared {
                 return Err(e);
             }
         }
-        self.restart_session(Kind::Intake, "Changing Intake's adapter")
+        self.restart_session(Kind::Intake, "Changing the adapter")
             .await;
         self.publish();
         Ok(())
@@ -2079,7 +2079,7 @@ impl Shared {
         if changed {
             let reason = match kind {
                 Kind::Air => "Changing Air encryption",
-                Kind::Intake => "Changing Intake encryption",
+                Kind::Intake => "Changing encryption",
             };
             self.restart_session(kind, reason).await;
         }
@@ -2244,7 +2244,9 @@ impl Shared {
         if let Some(name) = name {
             validate_component(name)?;
             ensure!(
-                !(source.is_file() && req.seed && path.file_name() != Some(name.as_ref())),
+                !(source.is_file()
+                    && req.seed.is_some()
+                    && path.file_name() != Some(name.as_ref())),
                 "To seed a file, the torrent name must match the file name"
             );
         }
@@ -2342,8 +2344,9 @@ impl Shared {
             ensure!(!self.shutdown.is_cancelled(), "Engine stopped");
             let output = output.clone();
             let shared = self.clone();
+            let is_dir = source.is_dir();
             tokio::task::spawn_blocking(move || {
-                shared.check_torrent_output(&path, source.is_dir(), &output)?;
+                shared.check_torrent_output(&path, is_dir, &output)?;
                 write_torrent_output(&output, &bytes)?;
                 anyhow::Ok(path)
             })
@@ -2359,21 +2362,13 @@ impl Shared {
             pieces,
             file: output.clone(),
         };
-        if req.seed {
+        if let Some(kind) = req.seed {
             let seeded = self
-                .add_request(AddRequest {
-                    source: Source::File(output),
-                    kind: Kind::Air,
-                    folder: path,
-                    only_files: None,
-                    start_paused: false,
-                    ratio_limit: None,
-                    opts: Default::default(),
-                })
+                .add_request(own_files(Source::File(output), kind, path, source.is_dir()))
                 .await;
             // Hours of hashing are done and the file is there: that is no failure to make it.
             if let Err(e) = seeded {
-                tracing::warn!("\"{}\" was created but not added to Air: {e:#}", result.name);
+                tracing::warn!("\"{}\" was created but not added: {e:#}", result.name);
                 result.seed_error = Some(format!("{e:#}"));
             }
         }
@@ -2521,12 +2516,12 @@ impl Shared {
             Kind::Air => (
                 self.cfg.listen_port,
                 self.store.lock().settings.air_port,
-                "Air",
+                "Air port",
             ),
             Kind::Intake => (
                 self.cfg.intake_listen_port,
                 self.store.lock().settings.intake_port,
-                "Intake",
+                "Port",
             ),
         };
         let wanted = if fixed != 0 { Some(fixed) } else { remembered };
@@ -2541,7 +2536,7 @@ impl Shared {
             match result {
                 Ok(session) => return Ok((session, None)),
                 Err(e) if port_unavailable(&e) => {
-                    tracing::warn!("{label} port {port} is unavailable: {e:#}")
+                    tracing::warn!("{label} {port} is unavailable: {e:#}")
                 }
                 Err(e) => return Err(e),
             }
@@ -2570,21 +2565,21 @@ impl Shared {
                         }
                     }
                     let notice = wanted.map(|old| {
-                        format!("{label} port {old} is reserved or in use. Using port {port}.")
+                        format!("{label} {old} is reserved or in use. Using port {port}.")
                     });
                     return Ok((session, notice));
                 }
-                Err(e) if port_unavailable(&e) => tracing::debug!("{label} port {port}: {e:#}"),
+                Err(e) if port_unavailable(&e) => tracing::debug!("{label} {port}: {e:#}"),
                 Err(e) => return Err(e),
             }
         }
-        bail!("Could not open a free TCP and UDP port for {label}")
+        bail!("Could not open a free TCP and UDP port")
     }
 
     async fn start_intake(self: &Arc<Self>) {
         let failing = matches!(self.view.lock().intake_link, IntakeLink::Error { .. });
         self.view.lock().intake_link = IntakeLink::Starting {
-            reason: "Starting Intake session".to_owned(),
+            reason: "Starting the download session".to_owned(),
         };
         self.publish();
         match self.build_intake().await {
@@ -2607,7 +2602,7 @@ impl Shared {
             }
             Err(e) => {
                 let reason = format!(
-                    "Could not start Intake session: {}",
+                    "Could not start the download session: {}",
                     sanitize(&format!("{e:#}"))
                 );
                 tracing::error!("{reason}");
@@ -2692,7 +2687,7 @@ impl Shared {
         name.map(|name| {
             ensure!(
                 !adapter::same_adapter(&self.air_adapter(), &name),
-                "Intake cannot use Air's adapter"
+                "Downloads cannot use Air's adapter"
             );
             adapter::intake_binding(&name)
         })
@@ -2773,7 +2768,7 @@ impl Shared {
         let (kept, skipped) = without_udp_trackers(urls);
         if skipped > 0 && self.udp_skipped.lock().insert(seed.info_hash.clone()) {
             tracing::info!(
-                "\"{}\": {skipped} udp:// tracker(s) skipped while Intake uses a proxy",
+                "\"{}\": {skipped} udp:// tracker(s) skipped while downloads use a proxy",
                 seed.shown_name()
             );
         }
@@ -2783,7 +2778,7 @@ impl Shared {
     async fn move_intake_fastresume(&self, persistence: &Path) -> anyhow::Result<()> {
         tokio::fs::create_dir_all(persistence)
             .await
-            .context("Could not create Intake session storage")?;
+            .context("Could not create the download session's storage")?;
         let hashes: Vec<_> = self
             .store
             .lock()
@@ -2803,7 +2798,7 @@ impl Shared {
                 && e.kind() != std::io::ErrorKind::NotFound
             {
                 tracing::warn!(
-                    "Could not move saved piece data of {hash:?} to Intake's session ({e}); it will be checked again"
+                    "Could not move saved piece data of {hash:?} to the download session ({e}); it will be checked again"
                 );
             }
         }
@@ -3146,7 +3141,7 @@ impl Shared {
             (link, skipped) = filter_magnet_trackers(url, is_udp_tracker);
             if skipped > 0 && self.udp_skipped.lock().insert(hash.as_string()) {
                 tracing::info!(
-                    "Magnet link {}: {skipped} udp:// tracker(s) skipped while Intake uses a proxy",
+                    "Magnet link {}: {skipped} udp:// tracker(s) skipped while downloads use a proxy",
                     hash.as_string()
                 );
             }
@@ -4211,7 +4206,7 @@ impl Shared {
             if let Some(folder) = &folder {
                 ensure!(
                     folder.is_absolute(),
-                    "The folder of category \"{name}\" must be a full path, such as D:\\Downloads\\{name}"
+                    "The folder of category \"{name}\" must be a full path, such as {EXAMPLE_DIR}Downloads{MAIN_SEPARATOR}{name}"
                 );
             }
             clean.push(Category { name, folder });
@@ -4270,7 +4265,7 @@ impl Shared {
         if let Some(folder) = &move_completed_to {
             ensure!(
                 folder.is_absolute(),
-                "Choose a full folder path to move finished downloads to, such as D:\\Done"
+                "Choose a full folder path to move finished downloads to, such as {EXAMPLE_DIR}Done"
             );
         }
         let blocklist = opts
@@ -4339,7 +4334,7 @@ impl Shared {
             self.restart_session(Kind::Intake, "Changing the peer limit")
                 .await;
         } else if before.intake_proxy != after.intake_proxy {
-            self.restart_session(Kind::Intake, "Changing Intake's proxy")
+            self.restart_session(Kind::Intake, "Changing the proxy")
                 .await;
         }
         let session = self.session(Kind::Intake);
@@ -5142,7 +5137,7 @@ impl Shared {
 fn network_unavailable(kind: Kind) -> &'static str {
     match kind {
         Kind::Air => "Adapter unavailable",
-        Kind::Intake => "Intake session unavailable",
+        Kind::Intake => "The download session is unavailable",
     }
 }
 
@@ -5313,6 +5308,51 @@ pub fn validate_proxy(proxy: &str) -> anyhow::Result<()> {
         "The proxy must look like socks5://host:port or socks5h://host:port"
     );
     Ok(())
+}
+
+/// Adds a torrent just made from `path`, seeding the files from where they are. Air does that
+/// by itself; on the regular network they are a download that is already there. The options for
+/// new downloads are not for the user's originals, so none of them applies: no folder of their
+/// own, no automatic folder, no move once finished, no share limit whose action could delete
+/// them.
+fn own_files(source: Source, kind: Kind, path: PathBuf, is_dir: bool) -> AddRequest {
+    let (folder, opts) = match kind {
+        Kind::Air => (path, Default::default()),
+        Kind::Intake => {
+            let base = if is_dir {
+                path
+            } else {
+                path.parent().map(Path::to_owned).unwrap_or(path)
+            };
+            let opts = crate::adding::AddOptions {
+                layout: Some(crate::adding::ContentLayout::NoSubfolder),
+                auto_tmm: Some(false),
+                stop_condition: Some(crate::adding::StopCondition::None),
+                files_chosen: true,
+                carried: Some(Box::new(crate::adding::Carried {
+                    finished_unix: Some(unix_now()),
+                    limits: crate::share::SeedLimits {
+                        ratio: crate::share::LimitChoice::Unlimited,
+                        seed_time_mins: crate::share::LimitChoice::Unlimited,
+                        inactive_mins: crate::share::LimitChoice::Unlimited,
+                        action: None,
+                    },
+                    ..Default::default()
+                })),
+                ..Default::default()
+            };
+            (base, opts)
+        }
+    };
+    AddRequest {
+        source,
+        kind,
+        folder,
+        only_files: None,
+        start_paused: false,
+        ratio_limit: None,
+        opts,
+    }
 }
 
 /// Intake's DHT, uTP, LSD and UPnP as they apply. While a proxy is set all four are off: they

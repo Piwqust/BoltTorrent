@@ -3,7 +3,7 @@
 
 use gpui_kit::{Bounds, Modifiers, Pixels, TestAppContext, px};
 
-use super::{Win, open, open_with};
+use super::{Win, air_on, open, open_with};
 use crate::{
     api::{Kind, demo::Scenario},
     model::{DetailsTab, PaneTab, SettingsSection, StartOptions, ViewMode},
@@ -90,7 +90,7 @@ fn without_an_adapter_it_leads_to_the_setting(cx: &mut TestAppContext) {
             cx,
             look,
             Scenario::NoAdapter,
-            Prefs::default(),
+            air_on(),
             StartOptions::default(),
         );
         w.update_model(|m, cx| m.set_mode(Kind::Air, cx));
@@ -218,9 +218,10 @@ fn a_press_on_the_mark_opens_its_reason(cx: &mut TestAppContext) {
     w.press_on(&format!("tt-health-{h}"));
     assert_eq!(w.read(|m| m.panel_tab), DetailsTab::Peers);
 
-    // Air: the silent trackers.
+    // Seeded through the VPN: the silent trackers. In a tab of its own the row is in sight.
     w.update_model(|m, cx| {
         m.set_view(ViewMode::Rows, cx);
+        m.edit_tabs(|t| t.merged = false, cx);
         m.set_mode(Kind::Air, cx);
     });
     w.frames(3);

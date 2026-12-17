@@ -33,7 +33,7 @@ impl Win {
         panic!("Tab never reached {selector}");
     }
 
-    fn download(&mut self, part: &str) -> String {
+    pub(super) fn download(&mut self, part: &str) -> String {
         self.update_model(|m, cx| m.set_mode(Kind::Intake, cx));
         self.read(|m| {
             m.snap
@@ -45,7 +45,7 @@ impl Win {
     }
 
     /// The text box that has the focus.
-    fn box_in_focus(&mut self) -> Option<TextBox> {
+    pub(super) fn box_in_focus(&mut self) -> Option<TextBox> {
         let lines: Vec<_> = self.boxes.lines.borrow().clone();
         lines.into_iter().map(TextBox::Line).find(|b| {
             let TextBox::Line(s) = b else { return false };
@@ -128,6 +128,7 @@ fn what_tab_reaches_in_settings_comes_into_sight(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn arrows_choose_in_classics_strip_and_sidebar(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Classic);
+    w.update_model(|m, cx| m.edit_tabs(|t| t.merged = false, cx));
     click_first_row(&mut w, Look::Classic);
     w.update_model(|m, cx| m.set_pane_tab(PaneTab::ALL[0], cx));
     w.tab_to("cl-strip");

@@ -6,13 +6,16 @@ use std::collections::BTreeMap;
 
 use crate::{api::Torrent, i18n::L};
 
-use super::sort::cmp_names;
+use super::{query, sort::cmp_names};
 
-/// Parse pasted magnets and hash prefixes once per edit, not once per torrent.
+/// Parse pasted magnets, hash prefixes and conditions (`query`) once per edit, not once per
+/// torrent.
 pub(crate) struct Query<'a> {
     text: &'a str,
     prefix: Option<&'a str>,
     partial_hash: bool,
+    parsed: query::Parsed,
+    now: u64,
 }
 
 impl<'a> Query<'a> {
@@ -21,7 +24,19 @@ impl<'a> Query<'a> {
         let hash = text.rsplit_once("btmh:1220").or_else(|| text.rsplit_once("btih:"))
             .map_or(text, |(_, h)| h).split(['&', ' ']).next().unwrap_or_default();
         let prefix = (hash.len() >= 6 && hash.bytes().all(|b| b.is_ascii_hexdigit())).then_some(hash);
-        Self { text, prefix, partial_hash: hash == text }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        Self { text, prefix, partial_hash: hash == text, parsed: query::parse(text), now }
+    }
+
+    /// The name has every word (in any order) and none of those with a minus, and the torrent
+    /// meets every condition.
+    fn parts_match(&self, t: &Torrent, name: &str) -> bool {
+        let p = &self.parsed;
+        p.terms.iter().all(|x| x.matches(t, self.now))
+            && p.words.iter().all(|w| name.contains(w.as_str()))
+            && !p.not.iter().any(|w| name.contains(w.as_str()))
     }
 
     pub(super) fn prefix_matches(&self, t: &Torrent) -> bool {
@@ -29,9 +44,13 @@ impl<'a> Query<'a> {
     }
 
     pub(crate) fn matches(&self, t: &Torrent) -> bool {
-        self.text.is_empty() || self.prefix_matches(t)
+        if self.text.is_empty() || self.prefix_matches(t)
             || (self.partial_hash && self.prefix.is_some_and(|q| t.info_hash.as_bytes().windows(q.len()).any(|s| s.eq_ignore_ascii_case(q.as_bytes()))))
-            || t.name.to_lowercase().contains(self.text)
+        {
+            return true;
+        }
+        let name = t.name.to_lowercase();
+        name.contains(self.text) || self.parts_match(t, &name)
     }
 }
 

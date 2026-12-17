@@ -408,20 +408,23 @@ fn whole_text(text: &str) -> Option<String> {
             "В {folder} найдено {found} из {total} {files}. {parts}"
         ));
     }
-    // A port fallback ("Air port 51413 is reserved or in use. Using port 50122.").
+    // A port fallback ("Air port 51413 is reserved or in use. Using port 50122."; without
+    // "Air" for the regular network, and with "Intake" in journals up to 2.2.0).
     if lang() == Lang::Ru
-        && let Some((tab, rest)) = text.split_once(" port ")
-        && let Some((old, rest)) = rest.split_once(" is reserved or in use. Using port ")
+        && let Some((of, rest)) = text.split_once(" is reserved or in use. Using port ")
+        && let Some((whose, old)) = of.rsplit_once(' ')
     {
         let new = rest.trim_end_matches('.');
-        let tab = match tab {
-            "Air" => "Эфир",
-            "Intake" => "Приёмная",
+        let tab = match whose {
+            "Air port" => "Эфир",
+            "Port" | "Intake port" => "BoltTorrent",
             _ => return None,
         };
-        return Some(format!(
-            "Порт {old} занят или зарезервирован Windows: {tab} слушает порт {new}"
-        ));
+        return Some(if cfg!(target_os = "macos") {
+            format!("Порт {old} занят: {tab} слушает порт {new}")
+        } else {
+            format!("Порт {old} занят или зарезервирован Windows: {tab} слушает порт {new}")
+        });
     }
     None
 }
@@ -566,7 +569,9 @@ fn ru_part(s: &str) -> Option<String> {
             "По ссылке не .torrent-файл, а что-то другое, чаще всего веб-страница или страница входа",
         ),
         ("Corrupt .torrent file", "Повреждённый .torrent-файл"),
-        ("Could not start Intake session", "Приёмная не запустилась"),
+        ("Could not start the download session", "Сеть не запустилась"),
+        // As journals up to 2.2.0 have it.
+        ("Could not start Intake session", "Сеть не запустилась"),
         ("Could not start session", "Сессия не запустилась"),
         (
             "Could not find a free TCP and UDP port",
@@ -585,6 +590,10 @@ fn ru_part(s: &str) -> Option<String> {
         (
             "Torrent created but could not be added to Air",
             "Торрент создан, но в Эфир не добавился",
+        ),
+        (
+            "Torrent created but could not be added to the list",
+            "Торрент создан, но в список не добавился",
         ),
     ];
     if let Some((_, ru)) = FIXED.iter().find(|(en, _)| *en == s) {
@@ -626,7 +635,7 @@ fn ru_part(s: &str) -> Option<String> {
         ("Could not write ", "Не удалось записать "),
         ("error writing to ", "Не удалось записать "),
         ("Could not check ", "Не удалось проверить "),
-        ("Air already seeds it from ", "Эфир уже раздаёт её из "),
+        ("Air already seeds it from ", "Она уже раздаётся через VPN из "),
         ("Invalid .torrent file", "Неверный .torrent-файл"),
         (
             "Could not open a free TCP and UDP port",
@@ -726,12 +735,12 @@ fn ru_part(s: &str) -> Option<String> {
     if let Some((path, name)) =
         s.split_once(" belongs to the download \"")
             .and_then(|(path, rest)| {
-                rest.strip_suffix("\" in Intake. Remove it from the list first and keep its files")
+                rest.strip_suffix("\". Remove it from the list first and keep its files")
                     .map(|name| (path, name))
             })
     {
         return Some(format!(
-            "{path} принадлежит загрузке «{name}» в Приёмной. Сначала уберите её из списка, оставив файлы"
+            "{path} принадлежит загрузке «{name}». Сначала уберите её из списка, оставив файлы"
         ));
     }
     os_error(s).map(str::to_owned)
@@ -746,6 +755,10 @@ fn os_error(s: &str) -> Option<&'static str> {
         .strip_suffix(')')?
         .parse::<u32>()
         .ok()?;
+    // A Mac's own numbers end before 110.
+    if cfg!(target_os = "macos") && code < 110 {
+        return mac_error(code);
+    }
     Some(match code {
         2 => "файл не найден",
         3 => "папка не найдена",
@@ -760,6 +773,29 @@ fn os_error(s: &str) -> Option<&'static str> {
         10060 => "нет ответа вовремя",
         10061 => "соединение отклонено",
         11001 => "адрес не найден",
+        _ => return None,
+    })
+}
+
+/// The same for a Mac's numbers (`errno`).
+fn mac_error(code: u32) -> Option<&'static str> {
+    Some(match code {
+        1 | 13 => "нет доступа",
+        2 => "файл не найден",
+        5 => "ошибка чтения или записи диска",
+        16 | 26 => "файл занят другой программой",
+        17 => "такой файл уже есть",
+        20 => "это не папка",
+        27 => "файл слишком большой для этого диска",
+        28 | 69 => "на диске нет места",
+        30 => "диск только для чтения",
+        48 => "порт уже занят",
+        49 => "у Мака нет такого адреса",
+        50 | 51 | 64 | 65 => "сеть недоступна",
+        54 => "соединение оборвано",
+        60 => "нет ответа вовремя",
+        61 => "соединение отклонено",
+        63 => "слишком длинное имя",
         _ => return None,
     })
 }
@@ -1087,14 +1123,18 @@ mod tests {
                 EventKind::PortFallback,
                 "Air port 51413 is reserved or in use. Using port 50122."
             )),
-            "Порт 51413 занят или зарезервирован Windows: Эфир слушает порт 50122"
+            if cfg!(target_os = "macos") {
+                "Порт 51413 занят: Эфир слушает порт 50122"
+            } else {
+                "Порт 51413 занят или зарезервирован Windows: Эфир слушает порт 50122"
+            }
         );
         assert_eq!(
             event_text(&ev(
                 EventKind::SessionError,
-                "Could not start Intake session: Could not open a free TCP and UDP port for Intake"
+                "Could not start the download session: Could not open a free TCP and UDP port"
             )),
-            "Приёмная не запустилась: не нашлось свободного порта TCP и UDP"
+            "Сеть не запустилась: не нашлось свободного порта TCP и UDP"
         );
         assert_eq!(
             human_error(
@@ -1105,11 +1145,12 @@ mod tests {
             "Файлы не совпадают с торрентом: сверено 0\u{a0}Б из 1,0\u{a0}ГБ. Укажите папку с \
              полными исходными файлами и проверьте снова"
         );
+        let denied = if cfg!(target_os = "macos") { 13 } else { 5 };
         assert_eq!(
-            engine_text(
+            engine_text(&format!(
                 "Could not add torrent to the session: error opening \"E:\\x.iso\" in \
-                 read/write mode: Access is denied. (os error 5)"
-            ),
+                 read/write mode: Access is denied. (os error {denied})"
+            )),
             "Не удалось добавить торрент в сессию: не удалось открыть \"E:\\x.iso\": нет доступа"
         );
         // A download that ran out of room, as librqbit says it.

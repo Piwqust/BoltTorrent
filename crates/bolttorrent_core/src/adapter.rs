@@ -17,7 +17,7 @@ pub struct AdapterRow {
 }
 
 /// Whether an adapter's name or its driver's description looks like a VPN or a tunnel.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 fn looks_like_vpn(name: &str, description: &str) -> bool {
     let text = format!("{name}\n{description}").to_ascii_lowercase();
     [
@@ -64,36 +64,34 @@ impl IntakeBinding {
     }
 }
 
-#[cfg(windows)]
-fn matches_name(adapter: &librqbit::dualstack::AdapterSummary, name: &str) -> bool {
-    adapter.name.eq_ignore_ascii_case(name.trim()) || adapter.guid.eq_ignore_ascii_case(name.trim())
-}
-
 pub(crate) fn same_adapter(air: &str, intake: &str) -> bool {
     if air.trim().eq_ignore_ascii_case(intake.trim()) {
         return true;
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if let Ok(adapters) = librqbit::dualstack::list_adapters() {
         return adapters
             .iter()
-            .any(|a| matches_name(a, air) && matches_name(a, intake));
+            .any(|a| a.is_called(air) && a.is_called(intake));
     }
     false
 }
 
 pub(crate) fn adapters(air: &str) -> anyhow::Result<Vec<AdapterRow>> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         use librqbit::dualstack::{ipv4_default_route, list_adapters};
         let adapters = list_adapters()?;
         let default_route = ipv4_default_route(&adapters)?;
         Ok(adapters
             .into_iter()
+            // A Mac has about thirty interfaces, most of them its own business (AirDrop, the
+            // coprocessor, tunnels of iCloud): only one with an address can be of use.
+            .filter(|a| cfg!(windows) || a.up && !a.ipv4.is_empty())
             .map(|a| {
                 AdapterRow {
                     vpn: looks_like_vpn(&a.name, &a.description),
-                    air: matches_name(&a, air),
+                    air: a.is_called(air),
                     name: a.name,
                     description: a.description,
                     ipv4: a.ipv4.first().copied(),
@@ -103,14 +101,14 @@ pub(crate) fn adapters(air: &str) -> anyhow::Result<Vec<AdapterRow>> {
             })
             .collect())
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = air;
-        anyhow::bail!("Listing network adapters is available only on Windows")
+        anyhow::bail!("Listing network adapters is not available on this system")
     }
 }
 
-/// One adapter as Windows lists it at this moment: its interface indexes (IPv4 and IPv6) and
+/// One adapter as the system lists it at this moment: its interface indexes (IPv4 and IPv6) and
 /// every unicast address on it, link-local and not-yet-preferred IPv6 addresses included.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AdapterAddresses {
@@ -141,12 +139,12 @@ pub fn adapter_addresses(name: &str) -> Option<AdapterAddresses> {
     if name.trim().is_empty() {
         return None;
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let a = librqbit::dualstack::list_adapters()
             .ok()?
             .into_iter()
-            .find(|a| matches_name(a, name))?;
+            .find(|a| a.is_called(name))?;
         let mut indexes = vec![a.index];
         if a.ipv6_index != 0 && a.ipv6_index != a.index {
             indexes.push(a.ipv6_index);
@@ -156,16 +154,16 @@ pub fn adapter_addresses(name: &str) -> Option<AdapterAddresses> {
             addresses: a.all_addresses,
         })
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     None
 }
 
 pub(crate) fn intake_binding(name: &str) -> anyhow::Result<IntakeBinding> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let adapter = librqbit::dualstack::list_adapters()?
             .into_iter()
-            .find(|a| matches_name(a, name))
+            .find(|a| a.is_called(name))
             .ok_or_else(|| anyhow::anyhow!("Adapter {name:?} not found"))?;
         anyhow::ensure!(adapter.up, "Adapter {name:?} is down");
         let ipv4 = adapter.ipv4.first().copied();
@@ -187,8 +185,8 @@ pub(crate) fn intake_binding(name: &str) -> anyhow::Result<IntakeBinding> {
             addresses: adapter.all_addresses,
         })
     }
-    #[cfg(not(windows))]
-    anyhow::bail!("Binding to adapter {name:?} is available only on Windows")
+    #[cfg(not(any(windows, target_os = "macos")))]
+    anyhow::bail!("Binding to adapter {name:?} is not available on this system")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -229,7 +227,7 @@ pub trait AdapterProbe: Send + Sync + 'static {
     fn look_at(&self, name: &str);
 }
 
-/// The real thing: asks Windows.
+/// The real thing: asks the system.
 pub struct SystemProbe {
     name: parking_lot::RwLock<String>,
 }
@@ -242,7 +240,7 @@ impl SystemProbe {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 impl AdapterProbe for SystemProbe {
     fn probe(&self) -> Result<AdapterInfo, String> {
         use librqbit::dualstack::{BindDevice, Error};
@@ -268,10 +266,10 @@ impl AdapterProbe for SystemProbe {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 impl AdapterProbe for SystemProbe {
     fn probe(&self) -> Result<AdapterInfo, String> {
-        Err("Binding to a network adapter is available only on Windows".to_owned())
+        Err("Binding to a network adapter is not available on this system".to_owned())
     }
 
     fn look_at(&self, name: &str) {

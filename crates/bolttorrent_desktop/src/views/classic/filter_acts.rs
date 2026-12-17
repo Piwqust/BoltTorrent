@@ -86,15 +86,65 @@ impl ClassicView {
         }
     }
 
-    /// The menu of a filter's line.
+    /// The menu of a filter's line; `more` stands over what it does to the torrents.
     pub(super) fn filter_menu(
+        &mut self,
+        pass: Pass,
+        mut more: Vec<Pop>,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !more.is_empty() {
+            more.push(Pop::Sep);
+        }
+        more.extend(self.filter_lines(&pass, cx));
+        self.popup(at, more, window, cx);
+    }
+
+    /// The menu of a group's heading in the table.
+    pub(super) fn group_menu(
         &mut self,
         pass: Pass,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let all = self.filter_members(&pass, cx);
+        let all = pass.clone();
+        let more = vec![
+            Pop::item(
+                L("Select the group", "Выделить группу"),
+                Some("list-checks"),
+                move |this, _, cx| {
+                    let hashes: Vec<String> = {
+                        let m = this.model.read(cx);
+                        this.rows
+                            .iter()
+                            .filter(|h| m.torrent(h).is_some_and(|t| all(t)))
+                            .cloned()
+                            .collect()
+                    };
+                    this.model.update(cx, |m, cx| m.set_picked(hashes, cx));
+                },
+            ),
+            Pop::Sep,
+            Pop::item(
+                L("Fold every group", "Свернуть все группы"),
+                Some("chevron-right"),
+                |this, _, cx| this.fold_groups(true, cx),
+            ),
+            Pop::item(
+                L("Unfold every group", "Развернуть все группы"),
+                Some("chevron-down"),
+                |this, _, cx| this.fold_groups(false, cx),
+            ),
+        ];
+        self.filter_menu(pass, more, at, window, cx);
+    }
+
+    /// What can be done to every torrent of a filter at once.
+    fn filter_lines(&self, pass: &Pass, cx: &Context<Self>) -> Vec<Pop> {
+        let all = self.filter_members(pass, cx);
         let refs: Vec<&Torrent> = all.iter().collect();
         let n = |act| affected(&refs, act).len();
         let line = |en: &str, ru: &str, act: FilterAct| {
@@ -107,7 +157,7 @@ impl ClassicView {
                 FilterAct::Start => "play",
                 FilterAct::ForceStart => "fast-forward",
                 FilterAct::Stop => "pause",
-                FilterAct::Remove => "trash-2",
+                FilterAct::Remove => "trash",
             };
             let pass = pass.clone();
             Pop::Item {
@@ -118,7 +168,7 @@ impl ClassicView {
                 run: Rc::new(move |this, _, cx| this.run_filter_act(&pass, act, cx)),
             }
         };
-        let items = vec![
+        vec![
             line("Start torrents", "Запустить раздачи", FilterAct::Start),
             line(
                 "Force start torrents",
@@ -128,8 +178,7 @@ impl ClassicView {
             line("Stop torrents", "Остановить раздачи", FilterAct::Stop),
             Pop::Sep,
             line("Remove torrents…", "Убрать раздачи…", FilterAct::Remove),
-        ];
-        self.popup(at, items, window, cx);
+        ]
     }
 }
 

@@ -369,9 +369,14 @@ const SAYS: &[(&str, &str)] = &[
         "Port must be between 1024 and 65535",
         "Порт — число от 1024 до 65535",
     ),
+    ("Adapter unavailable", "Адаптер недоступен"),
     (
-        "Intake cannot use Air's adapter",
-        "Приёмная не может идти через адаптер Эфира",
+        "The download session is unavailable",
+        "Сеть загрузок недоступна",
+    ),
+    (
+        "Downloads cannot use Air's adapter",
+        "Загрузки не могут идти через адаптер Эфира",
     ),
     (
         "LSD and UPnP are not available on Air",
@@ -408,8 +413,16 @@ const SAYS: &[(&str, &str)] = &[
         "Папка категории «{}» — это полный путь, например D:\\Downloads\\{}",
     ),
     (
+        "The folder of category \"{}\" must be a full path, such as /Users/you/Downloads/{}",
+        "Папка категории «{}» — это полный путь, например /Users/you/Downloads/{}",
+    ),
+    (
         "Choose a full folder path to move finished downloads to, such as D:\\Done",
         "Укажите полный путь к папке для готовых загрузок, например D:\\Done",
+    ),
+    (
+        "Choose a full folder path to move finished downloads to, such as /Users/you/Done",
+        "Укажите полный путь к папке для готовых загрузок, например /Users/you/Done",
     ),
     (
         "Could not load the blocklist from {}",
@@ -517,6 +530,18 @@ const SAYS: &[(&str, &str)] = &[
     (
         "Windows could not find an app for .m3u8 files ({}). Install a player such as VLC",
         "Windows не нашла программу для файлов .m3u8 ({}). Установите плеер, например VLC",
+    ),
+    (
+        "macOS could not find an app for .m3u8 files ({}). Install a player such as VLC or IINA",
+        "macOS не нашла программу для файлов .m3u8 ({}). Установите плеер, например VLC или IINA",
+    ),
+    (
+        "Could not change \"Open at login\"",
+        "Не удалось изменить «Открывать при входе»",
+    ),
+    (
+        "The saved password is damaged, or was saved on another Mac",
+        "Сохранённый пароль повреждён или сохранён на другом Маке",
     ),
     ("Could not write playlist", "Не удалось записать плейлист"),
     // ---- mail and passwords

@@ -72,6 +72,9 @@ pub enum Scenario {
     /// Nobody gets into Air since its port moved, and three downloads are in trouble
     /// (`demo_health.rs`).
     Unwell,
+    /// As most people have it: downloads and seeds on the regular network, no VPN adapter and
+    /// no Air.
+    Plain,
 }
 
 impl Scenario {
@@ -85,6 +88,7 @@ impl Scenario {
             "noadapter" => Some(Scenario::NoAdapter),
             "troubles" => Some(Scenario::Troubles),
             "unwell" => Some(Scenario::Unwell),
+            "plain" => Some(Scenario::Plain),
             _ => None,
         }
     }
@@ -1234,7 +1238,9 @@ impl State {
         if !scenario.empty() {
             for s in seeds() {
                 let t = make_torrent(&mut st.r, &mut st.hash_n, &s, now);
-                st.torrents.push(t);
+                if scenario != Scenario::Plain || t.t.kind == Kind::Intake {
+                    st.torrents.push(t);
+                }
             }
         }
         match scenario {
@@ -1252,7 +1258,7 @@ impl State {
                 };
             }
             // Never there: no loss to tell of.
-            Scenario::NoAdapter => {
+            Scenario::NoAdapter | Scenario::Plain => {
                 st.link = Link::Waiting {
                     reason: NO_ADAPTER.into(),
                     adapter: DEMO_ADAPTER.into(),
@@ -1478,6 +1484,9 @@ impl State {
             );
             if scenario == Scenario::Lost {
                 ev(&mut st, 95, EventKind::AdapterLost, NO_ADAPTER, None);
+            }
+            if scenario == Scenario::Plain {
+                st.log.retain(|e| e.scope != Some(Kind::Air));
             }
             st.log.sort_by_key(|e| std::cmp::Reverse(e.at_unix));
         }
@@ -2066,7 +2075,7 @@ impl State {
                 files_total: files.len() as u32,
                 files_found: if empty { 0 } else { files.len() as u32 },
                 missing: if empty {
-                    files.iter().map(|f| f.path.join("\\")).collect()
+                    files.iter().map(|f| f.path.join(std::path::MAIN_SEPARATOR_STR)).collect()
                 } else {
                     Vec::new()
                 },
@@ -2514,7 +2523,7 @@ impl State {
                 LogLevel::Info,
                 "bolttorrent_core::engine",
                 format!(
-                    "Intake session restarted: DHT {}, uTP {}, LSD {}, UPnP {}",
+                    "Download session restarted: DHT {}, uTP {}, LSD {}, UPnP {}",
                     on_off(net.dht),
                     on_off(net.utp),
                     on_off(net.lsd),
@@ -2559,17 +2568,27 @@ impl State {
                 }
             }),
         };
-        if req.seed {
+        if let Some(kind) = req.seed {
             let leaked: &'static str = Box::leak(name.into_boxed_str());
             let seed = Seed {
                 state: Some(StateName::Checking),
                 private: req.private,
                 folder: req.path.clone(),
-                ..Seed::new(leaked, Kind::Air, total as f64, ContentHint::Video, 0.0)
+                // The files are all there: Air's "amount" is what it gave away, a download's
+                // what it has.
+                ..Seed::new(
+                    leaked,
+                    kind,
+                    total as f64,
+                    ContentHint::Video,
+                    if kind == Kind::Air { 0.0 } else { 1.0 },
+                )
             };
             let mut t = make_torrent(&mut self.r, &mut self.hash_n, &seed, self.now);
             t.t.info_hash = info_hash.clone();
             t.t.check_fraction = Some(0.0);
+            t.t.folder = req.path.clone();
+            (t.t.uploaded_bytes, t.t.downloaded_bytes, t.t.ratio_limit) = (0, 0, None);
             self.torrents.push(t);
             self.event(EventKind::Added, "Torrent added", &info_hash);
             self.emit();
@@ -3948,7 +3967,7 @@ impl Backend for DemoBackend {
                 Encryption::Allow => "allow",
                 Encryption::Off => "off",
             };
-            let tab = if kind == Kind::Air { "Air" } else { "Intake" };
+            let tab = if kind == Kind::Air { "Air" } else { "Download" };
             s.add_log(
                 LogLevel::Info,
                 "bolttorrent_core::engine",
@@ -4018,7 +4037,7 @@ impl Backend for DemoBackend {
         self.now(|s| {
             let wanted = name.clone().unwrap_or_else(|| DEMO_ADAPTER.into());
             if s.settings.intake_adapter.as_ref() == Some(&wanted) {
-                bail!("Intake uses this adapter: choose another one for Intake first");
+                bail!("Downloads use this adapter: choose another one for them first");
             }
             s.settings.air_adapter = name;
             let found = demo_adapters().into_iter().find(|a| a.name == wanted);
@@ -4069,14 +4088,14 @@ impl Backend for DemoBackend {
     fn set_intake_adapter(&self, name: Option<String>) -> Call<()> {
         self.now(|s| {
             if name.as_deref() == Some("TorrentVPN") {
-                bail!("That is Air's adapter; Intake can't use it");
+                bail!("Downloads cannot use Air's adapter");
             }
             let on = name.clone().unwrap_or_else(|| "Windows routing".into());
             s.settings.intake_adapter = name;
             s.add_log(
                 LogLevel::Info,
                 "bolttorrent_core::engine",
-                format!("Intake session restarted on {on}"),
+                format!("Download session restarted on {on}"),
             );
             s.emit();
             Ok(())

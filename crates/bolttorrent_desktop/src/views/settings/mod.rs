@@ -100,10 +100,10 @@ pub(super) enum Key {
     PeersDefault,
     Seeds,
     SeedTime,
-    /// Intake's downloads at once (1–10).
+    /// Downloads at once (1–10).
     Downloads,
     AirPort,
-    /// Intake's port (Network → Intake), set with its «Задать» like Air's.
+    /// The regular network's port (Intake's), set with its «Задать» like Air's.
     IntakePort,
     Blocklist,
     Proxy,
@@ -372,11 +372,35 @@ const BULK_PATIENCE: u32 = 20;
 /// The rows «Часто нужно» links to on page `s` (the headless test opens each page and looks
 /// for them).
 #[cfg(test)]
-pub(crate) fn often_ids(s: SettingsSection) -> Vec<&'static str> {
-    section_often(s).into_iter().map(|(id, _)| id).collect()
+pub(crate) fn often_ids(s: SettingsSection, air: bool) -> Vec<&'static str> {
+    section_often(s, air).into_iter().map(|(id, _)| id).collect()
 }
 
-fn section_often(s: SettingsSection) -> Vec<(&'static str, &'static str)> {
+/// The rows of every page that say a word starting with `q`, by id.
+#[cfg(test)]
+pub(crate) fn rows_saying(
+    view: &mut SettingsView,
+    q: &str,
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+) -> Vec<String> {
+    let (Some(app), Some(snap)) = (view.app(cx), view.model.read(cx).snap.clone()) else {
+        return Vec::new();
+    };
+    view.load_for_search(cx);
+    let p = theme::colors(cx);
+    let mut out = Vec::new();
+    for s in menu_order().filter(|s| row_search(*s)) {
+        ui::search_begin(q);
+        let _ = view.page(s, &app, &snap, &p, window, cx);
+        out.extend(ui::search_ids());
+        assert!(!section_desc(s).to_lowercase().contains(q), "{s:?}: the line under its name");
+    }
+    out
+}
+
+/// `air`: Air is on, and its rows are there to link to.
+fn section_often(s: SettingsSection, air: bool) -> Vec<(&'static str, &'static str)> {
     use SettingsSection::*;
     match s {
         General => vec![
@@ -416,11 +440,17 @@ fn section_often(s: SettingsSection) -> Vec<(&'static str, &'static str)> {
             ("set-ratio-row", L("Seed up to a ratio", "Раздавать до рейтинга")),
             ("set-num-PeersGlobal", L("Peers in all", "Пиров всего")),
         ],
-        Network => vec![
-            ("set-air-adapter", L("VPN adapter", "Адаптер VPN")),
-            ("set-air-port-row", L("Port", "Порт")),
-            ("set-in-adapter", L("Intake's adapter", "Адаптер Приёмной")),
-        ],
+        Network => {
+            let mut v = vec![
+                ("set-in-port-row", L("Port", "Порт")),
+                ("set-in-adapter", L("Network adapter", "Сетевой адаптер")),
+                ("set-in-upnp", "UPnP"),
+            ];
+            if air {
+                v.push((crate::model::ADAPTER_ROW, L("VPN adapter", "Адаптер VPN")));
+            }
+            v
+        }
         Privacy => vec![
             ("set-proxy", L("Proxy", "Прокси")),
             ("set-blocklist", L("IP blocklist", "Чёрный список")),
@@ -504,8 +534,8 @@ fn section_desc(s: SettingsSection) -> &'static str {
             "Сколько пиров и загрузок сразу, когда прекращать раздачу",
         ),
         SettingsSection::Network => L(
-            "How Air and Intake reach the network and find peers",
-            "Как Эфир и Приёмная выходят в\u{a0}сеть и находят пиров",
+            "How BoltTorrent reaches the network and finds peers",
+            "Как BoltTorrent выходит в\u{a0}сеть и находит пиров",
         ),
         SettingsSection::Privacy => L(
             "Who not to connect to, proxy and anonymous mode",
@@ -554,7 +584,7 @@ fn section_keywords(s: SettingsSection) -> &'static str {
             "peers queue ratio time slots slow inactive idle share action remove super seeding requests outgoing country countries geoip flag host dns resolve очередь пиры порты предел слоты медленные простой суперсид запросы страна страны хост имена"
         }
         SettingsSection::Network => {
-            "vpn adapter kill switch dht utp upnp lsd encryption port адаптер сеть шифрование порт nat-pmp natpmp tracker trackers embedded announce tier webtorrent трекер трекеры встроенный анонс уровень роутер проброс i2p sam b32 mixed tunnels pex router смешанный туннели маршрутизатор"
+            "vpn adapter dht utp upnp lsd encryption port адаптер сеть шифрование порт nat-pmp natpmp tracker trackers embedded announce tier webtorrent трекер трекеры встроенный анонс уровень роутер проброс i2p sam b32 mixed tunnels pex router смешанный туннели маршрутизатор"
         }
         SettingsSection::Privacy => {
             "blocklist proxy socks anonymous ban range cidr прокси приватность анонимный блокировка диапазон"
@@ -672,7 +702,7 @@ pub struct SettingsView {
     look_page: appearance::Page,
     /// «Раскладка»: where a line dragged by its grip would land (list, line, after it).
     row_drop: Option<(&'static str, usize, bool)>,
-    /// Intake's network extras (Network and Privacy).
+    /// The regular network's extras (Network and Privacy).
     net: netx::NetPage,
     web: webui::WebPage,
     /// «Загрузки»: the box of excluded file names.
@@ -683,7 +713,7 @@ pub struct SettingsView {
     alerts: alerts::AlertsPage,
     /// «Поиск»: search plugins, Python and the search tabs.
     plug: search_plugins::Page,
-    /// Intake's I2P (Network).
+    /// I2P (Network).
     i2p: i2p::I2pPage,
     /// Last section change was keyboard Up/Down.
     nav_kbd: bool,
@@ -1377,6 +1407,11 @@ impl SettingsView {
     }
 
     /// The engine's settings with the changes still on their way to it.
+    /// Whether the pages speak of Air at all (`AppModel::air_on`).
+    fn air_on(&self, cx: &Context<Self>) -> bool {
+        self.model.read(cx).air_on()
+    }
+
     fn engine(&self, cx: &Context<Self>) -> Option<EngineSettings> {
         self.model.read(cx).engine_now()
     }
@@ -2165,7 +2200,7 @@ impl SettingsView {
                             .line_height(theme::fs(11.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.text_3)
-                            .child("Ctrl+F"),
+                            .child(crate::keys::shown("Ctrl+F")),
                     )
                 } else {
                     this.child(
@@ -2328,7 +2363,7 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let caps = 3. * sz::CAPTION_BUTTON;
+        let caps = crate::chrome::CAPTIONS;
         let max_w = (window.viewport_size().width - px(2. * DIALOG_EDGE)).max(px(640.));
         let max_h = (window.viewport_size().height - px(DIALOG_TOP + DIALOG_EDGE)).max(px(360.));
         let leaving = at.leaving;
@@ -2926,7 +2961,7 @@ impl SettingsView {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let links = section_often(s);
+        let links = section_often(s, self.air_on(cx));
         if links.is_empty() {
             return None;
         }
@@ -3406,8 +3441,14 @@ impl Render for SettingsView {
         self.find_at.set(None);
         // The row a «Часто нужно» link asked for, laid out in the last frame, comes into view
         // and is lit; a row the page does not draw now is given up after a few frames.
+        // While Network waits for the engine, the rows above may still come and push it down:
+        // the jump waits with it.
+        let settled =
+            section != SettingsSection::Network || (self.net.settled() && self.i2p.settled());
         let mut jumping = None;
-        if let Some((id, tries)) = self.jump.take() {
+        if !settled {
+            jumping = self.jump.take();
+        } else if let Some((id, tries)) = self.jump.take() {
             match self.jump_at.take() {
                 Some(hit) => {
                     self.bring_into_view(hit);
@@ -3419,7 +3460,7 @@ impl Render for SettingsView {
             }
         }
         ui::page_begin(&self.find_q, self.find_at.clone());
-        if let Some((id, _)) = &jumping {
+        if let Some((id, _)) = jumping.as_ref().filter(|_| settled) {
             ui::page_jump(id.clone(), self.jump_at.clone());
             window.request_animation_frame();
         }

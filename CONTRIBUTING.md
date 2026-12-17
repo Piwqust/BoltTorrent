@@ -7,8 +7,8 @@ for anything larger, open an issue first so we can agree on the shape before you
 
 Use the **Bug report** form. The most useful reports say:
 
-- the BoltTorrent version (**Settings → General → Updates**, or the first line of the log) and the Windows
-  version;
+- the BoltTorrent version (**Settings → General → Updates**, or the first line of the log) and the version
+  of Windows or macOS;
 - which look (Tablo or Classic) and which network (Air or Intake);
 - what you did, what you expected and what happened;
 - the log around the moment (**Ctrl+L**; the files in `%APPDATA%\bolttorrent\logs\` are there only if you
@@ -33,6 +33,9 @@ If the linker fails with `LNK1104`, the path to `target` is too long:
 If PowerShell says that running scripts is disabled on this system (the default of Windows), allow the
 `tools\*.ps1` in the window you work in: `Set-ExecutionPolicy -Scope Process Bypass`.
 
+On a Mac: Xcode 26 or later and Rust, then `tools/mac/build.sh` makes `dist/mac/BoltTorrent.app`. The crates
+`bolttorrent`, `bolttorrent-setup` and `bolttorrent-winint` are for Windows alone.
+
 ## Before you open a pull request
 
 ```powershell
@@ -40,7 +43,9 @@ cargo test -p bolttorrent-core -p bolttorrent-services -p bolttorrent-desktop -p
 cargo clippy --release --all-targets -- -D warnings
 ```
 
-Both must pass; CI runs the same on Windows. Tests never open a window on screen and never
+Both must pass; CI runs the same on Windows, and on a Mac without the three crates of Windows alone. Code for
+one system stands behind `cfg` (`sys/mac.rs`, `shell/mac.rs`, `chrome.rs`); shortcuts are written as on Windows
+and become the Mac's in `keys.rs`, words that differ there stand in `mac_texts.rs`. Tests never open a window on screen and never
 touch your clipboard: the window's tests run on GPUI's headless test platform.
 
 If you change what the window shows, look at it off screen and attach before/after pictures:

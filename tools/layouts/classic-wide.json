@@ -1,0 +1,8 @@
+{
+  "classic": {
+    "wide": true,
+    "tint": true,
+    "columns": ["num", "name", "tags", "category", "tracker", "added", "finished", "left", "downloaded", "uploaded", "seeding", "limits", "folder", "size", "progress", "status", "seeds", "peers", "down", "up", "eta", "ratio", "availability"],
+    "hidden": ["availability"]
+  }
+}

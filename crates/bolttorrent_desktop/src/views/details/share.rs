@@ -327,8 +327,8 @@ impl DetailsView {
         let (ratio_s, time_s, idle_s) = (i.ratio.clone(), i.seed_time.clone(), i.idle.clone());
         let note = if air {
             L(
-                "Air seeds your releases until you say otherwise: the general limits never apply here, and nothing of Air's is removed.",
-                "Эфир раздаёт ваши релизы, пока вы не решите иначе: общие пределы здесь не действуют, и ничего из Эфира не удаляется.",
+                "Air (VPN seeding) seeds your releases until you say otherwise: the general limits never apply here, and nothing of Air's is removed.",
+                "Эфир (раздача через VPN) раздаёт ваши релизы, пока вы не решите иначе: общие пределы здесь не действуют, и ничего из Эфира не удаляется.",
             )
         } else if settings.share.match_all {
             L(

@@ -788,7 +788,11 @@ impl Render for HealthView {
             Frame {
                 id: "health",
                 width: WIDTH,
-                title: L("Air health", "Здоровье Эфира").into(),
+                title: L(
+                    "Health of Air · VPN seeding",
+                    "Здоровье Эфира · раздача через VPN",
+                )
+                .into(),
                 sub: None,
                 body: body.into_any_element(),
                 footer: Some(footer),

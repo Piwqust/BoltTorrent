@@ -163,19 +163,35 @@ fn fill_free_slots(
     Some(open)
 }
 
+/// When the next round is due. A round that has come is over at once, whatever is done in it:
+/// left standing in the past, it would make `run` go round without a pause.
+struct Rounds(tokio::time::Instant);
+
+impl Rounds {
+    /// Whether a round is due at `now`; the one after it is `ROUND` later.
+    fn due(&mut self, now: tokio::time::Instant) -> bool {
+        let due = now >= self.0;
+        if due {
+            self.0 = now + ROUND;
+        }
+        due
+    }
+}
+
 /// The session's choker: a round every ten seconds; when the rules change or a peer becomes
 /// interested, the free slots are given out sooner.
 pub(crate) async fn run(session: Weak<Session>, rules: Arc<PeerRules>) -> anyhow::Result<()> {
     let mut choker = Choker::default();
-    let mut next_round = tokio::time::Instant::now() + ROUND;
+    let mut rounds = Rounds(tokio::time::Instant::now() + ROUND);
     loop {
         tokio::select! {
-            _ = tokio::time::sleep_until(next_round) => {}
+            _ = tokio::time::sleep_until(rounds.0) => {}
             _ = rules.wake_choker.notified() => {
                 // Several peers often turn interested together: one look at all of them.
                 tokio::time::sleep(Duration::from_millis(300)).await;
             }
         }
+        let due = rounds.due(tokio::time::Instant::now());
         let Some(session) = session.upgrade() else {
             return Ok(());
         };
@@ -201,12 +217,11 @@ pub(crate) async fn run(session: Weak<Session>, rules: Arc<PeerRules>) -> anyhow
                 peers: live.choke_candidates(),
             })
             .collect();
-        let now = tokio::time::Instant::now();
-        let filled = (now < next_round)
+        let filled = (!due)
             .then(|| fill_free_slots(&torrents, session_slots, torrent_slots))
             .flatten();
         let unchoke = filled.unwrap_or_else(|| {
-            next_round = now + ROUND;
+            rounds = Rounds(tokio::time::Instant::now() + ROUND);
             choker.decide(&torrents, session_slots, torrent_slots)
         });
         for (live, t) in lives.iter().zip(&torrents) {
@@ -237,6 +252,21 @@ mod tests {
         let mut p: Vec<u16> = keys.iter().map(|k| k.1.port()).collect();
         p.sort_unstable();
         p
+    }
+
+    /// Without a cap nothing is decided in a round, and the next one still waits its ten seconds
+    /// (2.2.0 went round without a pause there and kept two processors busy).
+    #[test]
+    fn a_round_that_has_come_is_over_whatever_is_done_in_it() {
+        let start = tokio::time::Instant::now();
+        let mut rounds = Rounds(start + ROUND);
+        assert!(!rounds.due(start + ROUND / 2));
+        assert!(rounds.due(start + ROUND));
+        assert!(!rounds.due(start + ROUND));
+        assert_eq!(rounds.0, start + ROUND * 2);
+        // A computer that slept through many rounds has one, not all of them.
+        assert!(rounds.due(start + ROUND * 50));
+        assert_eq!(rounds.0, start + ROUND * 51);
     }
 
     #[test]

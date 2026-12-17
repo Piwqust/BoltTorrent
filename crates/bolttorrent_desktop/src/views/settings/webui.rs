@@ -669,6 +669,7 @@ impl SettingsView {
         let s = &view.settings;
         let st = &view.status;
         let d = WebUiSettings::default();
+        let air = self.air_on(cx);
 
         // ---- the server -------------------------------------------------------------------------
         let enable = self
@@ -680,9 +681,16 @@ impl SettingsView {
                     "Web UI and qBittorrent WebAPI",
                     "Веб-интерфейс и WebAPI qBittorrent",
                 ),
-                L(
-                    "Control BoltTorrent from a browser or another program, as qBittorrent's Web UI. Downloads it adds go to Intake; your Air releases are listed, and Air's rules still apply.",
-                    "Управление BoltTorrent из браузера или другой программы, как через веб-интерфейс qBittorrent. Добавленное через него идёт в\u{a0}Приёмную; раздачи Эфира видны, и правила Эфира действуют",
+                &ui::and_air(
+                    air,
+                    L(
+                        "Control BoltTorrent from a browser or another program, as qBittorrent's Web UI.",
+                        "Управление BoltTorrent из браузера или другой программы, как через веб-интерфейс qBittorrent",
+                    ),
+                    L(
+                        "Torrents seeded through the VPN are listed too, and their rules still apply.",
+                        "Раздачи через VPN тоже видны, и\u{a0}их правила действуют",
+                    ),
                 ),
                 p,
                 window,
@@ -761,8 +769,8 @@ impl SettingsView {
         }
         if air_pick {
             warnings.push(L(
-                "This is Air's adapter: the Web UI would answer through the VPN. Air's guarantee covers torrent traffic only; choose another address unless you really want this.",
-                "Это адаптер Эфира: веб-интерфейс будет отвечать через VPN. Гарантия Эфира касается только торрент-трафика; выберите другой адрес, если это не нужно специально.",
+                "This is the VPN's adapter: the Web UI would answer through the VPN. Choose another address unless you really want this.",
+                "Это адаптер VPN: веб-интерфейс будет отвечать через VPN. Выберите другой адрес, если это не нужно специально.",
             ));
         }
         if s.enabled && (s.bypass_local_auth || s.bypass_whitelist_enabled) {
@@ -814,12 +822,13 @@ impl SettingsView {
             .iter()
             .map(|a| {
                 if a.address == "*" {
-                    L("All addresses except Air's", "Все адреса, кроме Эфира").to_owned()
+                    if air {
+                        L("All addresses except the VPN's", "Все адреса, кроме VPN").to_owned()
+                    } else {
+                        L("All addresses", "Все адреса").to_owned()
+                    }
                 } else if a.air {
-                    tr(
-                        format!("{} · {} · Air", a.address, a.adapter),
-                        format!("{} · {} · Эфир", a.address, a.adapter),
-                    )
+                    format!("{} · {} · VPN", a.address, a.adapter)
                 } else if a.adapter.is_empty() {
                     a.address.clone()
                 } else {
@@ -855,8 +864,8 @@ impl SettingsView {
         let d_addr = d.address.clone();
         let address = ui::Row::new("set-web-addr-row", L("Listen on", "Слушать адрес"))
             .hint(L(
-                "Air's adapter is left out of “all addresses”. 127.0.0.1: this computer only.",
-                "Адаптер Эфира в\u{a0}«все адреса» не входит. 127.0.0.1\u{a0}— только этот компьютер",
+                "127.0.0.1: this computer only.",
+                "127.0.0.1\u{a0}— только этот компьютер",
             ))
             .keywords("address interface адрес интерфейс")
             .control(address_list)
@@ -891,9 +900,13 @@ impl SettingsView {
                 "Forward the port on the router",
                 "Пробрасывать порт на роутере",
             ),
-            L(
-                "UPnP / NAT-PMP, while port forwarding is on for Intake (Network). Never through Air's adapter.",
-                "UPnP / NAT-PMP, пока проброс портов включён у\u{a0}Приёмной (раздел «Сеть»). Никогда через адаптер Эфира",
+            &ui::and_air(
+                air,
+                L(
+                    "UPnP / NAT-PMP, while port forwarding is on in Network.",
+                    "UPnP / NAT-PMP, пока проброс портов включён в\u{a0}разделе «Сеть»",
+                ),
+                L("Never through the VPN's adapter.", "Никогда через адаптер VPN"),
             ),
             p,
             window,
@@ -1336,9 +1349,13 @@ impl SettingsView {
                 |s| &mut s.dyndns_enabled,
                 s,
                 L("Update a dynamic DNS name", "Обновлять динамическое DNS-имя"),
-                L(
-                    "Every 30 minutes the public address is checked and sent when it changed. Over the regular network, never through Air.",
-                    "Раз в\u{a0}30 минут проверяется внешний адрес и отправляется, если сменился. Через обычную сеть, никогда через Эфир",
+                &ui::and_air(
+                    air,
+                    L(
+                        "Every 30 minutes the public address is checked and sent when it changed.",
+                        "Раз в\u{a0}30 минут проверяется внешний адрес и отправляется, если сменился",
+                    ),
+                    L("Never through the VPN's adapter.", "Никогда через адаптер VPN"),
                 ),
                 p,
                 window,

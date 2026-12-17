@@ -140,7 +140,7 @@ impl Shared {
             let path = folder.join(rel);
             if let Some(name) = intake.owner(&path_key(&path)?) {
                 bail!(
-                    "{} belongs to the download \"{name}\" in Intake. Remove it from the list first and keep its files",
+                    "{} belongs to the download \"{name}\". Remove it from the list first and keep its files",
                     path.display()
                 );
             }
@@ -282,9 +282,19 @@ pub(super) fn ensure_files_in_place(seed: &Seed, meta: &Metainfo) -> anyhow::Res
     Ok(())
 }
 
+/// There is nothing at the path. One that goes through a file is told apart on a Mac; on Windows
+/// it is not found like any other.
+pub(super) fn is_absent(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+}
+
 pub(super) fn normalize_path_case(part: &std::ffi::OsStr) -> PathBuf {
     if cfg!(windows) {
         PathBuf::from(part.to_string_lossy().replace('/', "\\").to_lowercase())
+    } else if cfg!(target_os = "macos") {
+        // A Mac's drive keeps the case of a name and ignores it, as Windows does.
+        PathBuf::from(part.to_string_lossy().to_lowercase())
     } else {
         PathBuf::from(part)
     }
@@ -296,7 +306,7 @@ pub(super) fn path_key(path: &Path) -> anyhow::Result<PathBuf> {
     for ancestor in full.ancestors().take_while(|path| path.is_absolute()) {
         let mut canonical = match std::fs::canonicalize(ancestor) {
             Ok(path) => path,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) if is_absent(&e) => continue,
             Err(e) => {
                 return Err(e).with_context(|| format!("Could not check {}", path.display()));
             }
@@ -327,7 +337,7 @@ pub(super) fn check_output_paths(folder: &Path, meta: &Metainfo) -> anyhow::Resu
     fn check(path: &Path, directory: bool) -> anyhow::Result<bool> {
         let metadata = match std::fs::symlink_metadata(path) {
             Ok(meta) => meta,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) if is_absent(&e) => return Ok(false),
             Err(e) => {
                 return Err(e).with_context(|| format!("Could not check {}", path.display()));
             }
@@ -356,7 +366,7 @@ pub(super) fn check_output_paths(folder: &Path, meta: &Metainfo) -> anyhow::Resu
             "Unsafe download path: {}",
             folder.display()
         ),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) if is_absent(&e) => {}
         Err(e) => return Err(e).with_context(|| format!("Could not check {}", folder.display())),
     }
     let mut names = HashSet::new();

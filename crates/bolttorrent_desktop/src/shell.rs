@@ -1,4 +1,4 @@
-//! Windows taskbar and jump list integration.
+//! Windows taskbar and jump list integration; what the Dock of a Mac shows is in `shell/mac.rs`.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Task {
@@ -12,7 +12,7 @@ pub enum Task {
     /// `--do quit`: asks the open BoltTorrent to quit as the tray menu's Quit does (it saves its list
     /// and stops announcing). Not in the jump list; `tools\deploy.ps1` restarts the app with it.
     Quit,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     Quiet,
 }
 
@@ -37,7 +37,7 @@ impl Task {
             Self::PauseAll => "pause-all",
             Self::ResumeAll => "resume-all",
             Self::Quit => "quit",
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             Self::Quiet => "quiet",
         }
     }
@@ -65,7 +65,27 @@ impl Task {
     }
 }
 
-#[cfg(any(windows, test))]
+/// A task's name in the jump list and the Dock's menu.
+#[cfg(any(windows, target_os = "macos"))]
+fn title(task: Task) -> &'static str {
+    use crate::i18n::L;
+    match task {
+        Task::Add => L("Add torrent…", "Добавить торрент…"),
+        Task::Magnet => L(
+            "Add magnet from clipboard",
+            "Добавить magnet-ссылку из буфера обмена",
+        ),
+        Task::Create => L("Create .torrent…", "Создать .torrent…"),
+        Task::Search => L("Search torrents", "Поиск торрентов"),
+        Task::Rss => L("RSS feeds", "Ленты RSS"),
+        Task::PauseAll => L("Pause all", "Приостановить все"),
+        Task::ResumeAll => L("Resume all", "Возобновить все"),
+        Task::Quiet => L("Quiet mode", "Тихий режим"),
+        Task::Quit => L("Quit", "Выход"),
+    }
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
 mod progress {
     use crate::api::{Kind, Snapshot, StateName, Torrent};
 
@@ -173,6 +193,7 @@ mod win {
     use super::{
         Task,
         progress::{TaskbarState, taskbar_state},
+        title,
     };
     use crate::{
         api::{Snapshot, SpeedMode},
@@ -552,23 +573,6 @@ mod win {
         }
     }
 
-    fn title(task: Task) -> &'static str {
-        match task {
-            Task::Add => L("Add torrent…", "Добавить торрент…"),
-            Task::Magnet => L(
-                "Add magnet from clipboard",
-                "Добавить magnet-ссылку из буфера обмена",
-            ),
-            Task::Create => L("Create .torrent…", "Создать .torrent…"),
-            Task::Search => L("Search torrents", "Поиск торрентов"),
-            Task::Rss => L("RSS feeds", "Ленты RSS"),
-            Task::PauseAll => L("Pause all", "Приостановить все"),
-            Task::ResumeAll => L("Resume all", "Возобновить все"),
-            Task::Quiet => L("Quiet mode", "Тихий режим"),
-            Task::Quit => L("Quit", "Выход"),
-        }
-    }
-
     fn write_jump_list() -> anyhow::Result<()> {
         let exe = HSTRING::from(std::env::current_exe()?.as_os_str());
         unsafe {
@@ -626,7 +630,11 @@ mod win {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+#[path = "shell/mac.rs"]
+mod win;
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod win {
     pub fn set_app_id() {}
     pub fn sync_language(_: &mut gpui_kit::App) {}

@@ -545,9 +545,15 @@ impl Services {
         ));
         std::fs::write(&file, body).map_err(|e| anyhow!("Could not write playlist: {e}"))?;
         sys::shell_open(&file).map_err(|e| {
-            anyhow!(
-                "Windows could not find an app for .m3u8 files ({e}). Install a player such as VLC"
-            )
+            if cfg!(target_os = "macos") {
+                anyhow!(
+                    "macOS could not find an app for .m3u8 files ({e}). Install a player such as VLC or IINA"
+                )
+            } else {
+                anyhow!(
+                    "Windows could not find an app for .m3u8 files ({e}). Install a player such as VLC"
+                )
+            }
         })
     }
 

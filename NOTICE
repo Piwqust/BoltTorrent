@@ -15,8 +15,8 @@ Copyright Igor Katson, Apache-2.0. vendor/schannel is schannel 0.1.30
 Changes made to rqbit for BoltTorrent:
   * removed rqbit's HTTP API, UPnP media server and Postgres store (BoltTorrent's own local server
     in crates/bolttorrent_services stands in for the API);
-  * crates/dualstack_sockets: Windows support for binding to one network adapter
-    (IP_UNICAST_IF + adapter address);
+  * crates/dualstack_sockets: binding to one network adapter on Windows (IP_UNICAST_IF + adapter
+    address) and on macOS (IP_BOUND_IF + adapter address);
   * crates/tracker_comms, crates/librqbit: tracker traffic through the adapter (own HTTP and DNS
     client), seed-only mode per torrent, read-only file storage, the torrent list restored by
     BoltTorrent (not by rqbit), counters kept across pauses, tracker status for the UI;
@@ -34,7 +34,7 @@ BoltTorrent's own work: crates/bolttorrent_core (the engine: Air, seeding own fi
 the adapter with a kill switch; Intake, downloads on the regular network), crates/bolttorrent_services
 (desktop services: settings, local server, Web UI and qBittorrent-compatible WebAPI, RSS, search,
 watch folders, notifications), crates/bolttorrent_winint (Windows integration, shared with the
-installer), crates/bolttorrent_desktop (the window, bolttorrent.exe), crates/bolttorrent_setup (the
+installer), crates/bolttorrent_desktop (the window, bolttorrent.exe and BoltTorrent.app), crates/bolttorrent_setup (the
 installer, bolttorrent-setup.exe) and crates/bolttorrent (the first window, bolttorrent-classic.exe).
 
 The windows use GPUI Kit (https://github.com/longbridge/gpui-kit, Copyright Longbridge,

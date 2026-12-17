@@ -25,7 +25,7 @@ use gpui_kit::{
 use bolttorrent_core::DailyArchive;
 
 use crate::{
-    api::{DayPeak, DayTotal, Kind},
+    api::{DayPeak, DayTotal},
     format::{self, parse_ymd},
     i18n::{L, Lang, lang},
     model::{AppModel, Gate, ToastTone},
@@ -530,10 +530,17 @@ impl StatsView {
                     .active(move |s| s.bg(press))
                     .on_click(cx.listener(|this, _, _, cx| this.export(cx)))
             })
-            .tooltip(crate::views::dialogs::tip(L(
-                "Every day of the history: sent, received, Air's and Intake's parts, the peak and the peers",
-                "Каждый день истории: отдано, скачано, доли Эфира и Приёмной, пик и пиры",
-            )));
+            .tooltip(crate::views::dialogs::tip(if skin.split {
+                L(
+                    "Every day of the history: sent, received, the parts of Air (VPN seeding) and of the regular network, the peak and the peers",
+                    "Каждый день истории: отдано, скачано, доли Эфира (раздачи через VPN) и обычной сети, пик и пиры",
+                )
+            } else {
+                L(
+                    "Every day of the history: sent, received, the peak and the peers",
+                    "Каждый день истории: отдано, скачано, пик и пиры",
+                )
+            }));
         div()
             .flex()
             .flex_wrap()
@@ -581,7 +588,7 @@ impl Render for StatsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _prof = crate::prof::probe("stats");
         let p = theme::colors(cx);
-        let skin = Skin::new(&p);
+        let skin = Skin::new(&p, self.model.read(cx).air_on());
         let period = self.period(cx);
         let today = Local::now().date_naive();
         self.guard_focus(window, cx);
@@ -600,7 +607,7 @@ impl Render for StatsView {
                 m.daily.clone(),
                 m.daily_archive.clone(),
                 m.snap.clone(),
-                m.achievements.clone(),
+                m.awards(),
                 m.modal_open(),
             )
         };
@@ -700,15 +707,9 @@ impl Render for StatsView {
         let (peak_value, peak_foot) = peak.map_or_else(
             || (blank(), no_peak.to_owned()),
             |peak| {
-                let tab = match peak.kind {
-                    Kind::Air => L("Air", "Эфир"),
-                    Kind::Intake => L("Intake", "Приёмная"),
-                };
                 let date = short_date(format::local(peak.at_unix).date_naive());
-                (
-                    format::speed_parts(peak.bytes_per_sec),
-                    format!("{tab}, {date} {}", format::clock(peak.at_unix, false)),
-                )
+                let at = format!("{date} {}", format::clock(peak.at_unix, false));
+                (format::speed_parts(peak.bytes_per_sec), skin.of_net(peak.kind, at))
             },
         );
         let bytes = |n: u64| {
@@ -943,7 +944,7 @@ fn intro(skin: &Skin, model: &Entity<AppModel>, docked: bool) -> Div {
         .active(move |s| s.bg(press))
         .child(theme::svg_icon_inherit("plus", 16.))
         .child(L("Add a torrent", "Добавить торрент"))
-        .child(div().ml(px(2.)).text_color(p.text_3).child("Ctrl+O"))
+        .child(div().ml(px(2.)).text_color(p.text_3).child(crate::keys::shown("Ctrl+O")))
         .on_click(move |_, _, cx| {
             model.update(cx, |m, cx| {
                 let gate = Gate {
@@ -982,8 +983,8 @@ fn intro(skin: &Skin, model: &Entity<AppModel>, docked: bool) -> Div {
                 .line_height(theme::fs(18.))
                 .text_color(p.text_2)
                 .child(L(
-                    "BoltTorrent counts what is sent and received every day and every hour, apart for Air and Intake. Seed a file in Air or add a download in Intake: the first numbers come within a minute, the records and the hours of the week fill in over the days.",
-                    "BoltTorrent считает отданное и скачанное по дням и часам, отдельно для Эфира и Приёмной. Раздайте файл в Эфире или добавьте загрузку в Приёмной: первые цифры появятся через минуту, рекорды и часы недели заполнятся за несколько дней.",
+                    "BoltTorrent counts what is sent and received every day and every hour. Add a torrent: the first numbers come within a minute, the records and the hours of the week fill in over the days.",
+                    "BoltTorrent считает отданное и скачанное по дням и часам. Добавьте торрент: первые цифры появятся через минуту, рекорды и часы недели заполнятся за несколько дней.",
                 )),
         )
         .child(add)
@@ -992,6 +993,7 @@ fn intro(skin: &Skin, model: &Entity<AppModel>, docked: bool) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::Kind;
 
     fn date(s: &str) -> NaiveDate {
         parse_ymd(s).unwrap()

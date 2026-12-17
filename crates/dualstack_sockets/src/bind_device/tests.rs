@@ -15,7 +15,7 @@ pub fn find_localhost_name() -> String {
 
 const TIMEOUT: Duration = Duration::from_secs(1);
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 #[tokio::test]
 async fn test_bind_to_device() {
     let bd_name = find_localhost_name();
@@ -37,8 +37,8 @@ async fn test_bind_to_device() {
     assert!(!matches!(res, Ok(Ok(_))), "expected an error through loopback");
 }
 
-#[cfg(windows)]
-mod windows_tests {
+#[cfg(any(windows, target_os = "macos"))]
+mod adapter_tests {
     use super::*;
     use crate::{BindOpts, TcpListener, UdpSocket, list_adapters};
     use socket2::{Domain, Protocol, Socket, Type};

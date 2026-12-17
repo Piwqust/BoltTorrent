@@ -1,7 +1,7 @@
 //! End-to-end tests of the engine's newer features: links to .torrent files, the peer list and
 //! session numbers, speed limits, creating torrents and reading files as streams. Everything
 //! runs on the loopback pseudo-adapter, like `seed.rs`.
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 mod common;
 
@@ -17,7 +17,10 @@ use librqbit::{
     AddTorrent, AddTorrentOptions, Magnet, Session, SessionOptions, limits::LimitsConfig,
     torrent_from_bytes,
 };
-use bolttorrent_core::{CreateRequest, DnsServer, Engine, Kind, Link, SeedState, Source};
+use bolttorrent_core::{
+    AddingSettings, ContentLayout, CreateRequest, DnsServer, Engine, EventKind, Kind, Link,
+    SeedState, Source,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncSeekExt},
     runtime::Handle,
@@ -547,7 +550,7 @@ async fn private_torrent_is_created_and_seeded_in_air() {
         piece_length: Some(64 * 1024),
         comment: Some("Сделано для теста".into()),
         output: output.clone(),
-        seed: true,
+        seed: Some(Kind::Air),
         ..Default::default()
     };
     assert!(
@@ -637,7 +640,7 @@ async fn private_torrent_is_created_and_seeded_in_air() {
             .create_torrent(CreateRequest {
                 path,
                 output,
-                seed: false,
+                seed: None,
                 ..request.clone()
             })
             .await
@@ -657,7 +660,7 @@ async fn private_torrent_is_created_and_seeded_in_air() {
             piece_length: None,
             comment: None,
             output: tmp.path().join("out").join("single.torrent"),
-            seed: true,
+            seed: Some(Kind::Air),
             ..Default::default()
         })
         .await
@@ -667,6 +670,110 @@ async fn private_torrent_is_created_and_seeded_in_air() {
         "{err:#}"
     );
     engine.shutdown().await;
+}
+
+/// Without a VPN adapter the torrent just made seeds over the regular network, from the files it
+/// was made of: they are checked where they are, and nothing set for new downloads touches them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_torrent_just_made_seeds_the_originals_over_the_regular_network() {
+    init_logs();
+    let tmp = tempfile::tempdir().unwrap();
+    let tracker = FakeTracker::start().await;
+    let own = tmp.path().join("own");
+    let folder = own.join("Made");
+    std::fs::create_dir_all(folder.join("sub")).unwrap();
+    std::fs::write(folder.join("a.txt"), noise(5, 300_000)).unwrap();
+    std::fs::write(folder.join("sub").join("b.bin"), noise(6, 500_000)).unwrap();
+    std::fs::write(folder.join(".hidden"), b"not in the torrent").unwrap();
+    std::fs::write(own.join("one.bin"), noise(7, 400_000)).unwrap();
+    /// Every file under `dir` with its bytes and the time it was written.
+    fn all(dir: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>, std::time::SystemTime)> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir).unwrap() {
+            let path = e.unwrap().path();
+            if path.is_dir() {
+                out.extend(all(&path));
+            } else {
+                let at = path.metadata().unwrap().modified().unwrap();
+                out.push((path.clone(), std::fs::read(&path).unwrap(), at));
+            }
+        }
+        out.sort();
+        out
+    }
+    let before = all(&own);
+
+    let cfg = test_config(tmp.path());
+    let engine = Engine::start(
+        cfg.clone(),
+        FakeProbe::new(&cfg.interface, false),
+        Handle::current(),
+    )
+    .unwrap();
+    wait_until("the regular network is up", 15, || {
+        engine.snapshot().intake_link.is_up()
+    })
+    .await;
+    // All of it would move, rename or leave out something of a download.
+    let incomplete = tmp.path().join("incomplete");
+    engine
+        .set_disk_options(true, Some(incomplete.clone()), true)
+        .await
+        .unwrap();
+    engine
+        .set_adding(AddingSettings {
+            content_layout: ContentLayout::Subfolder,
+            excluded_names: vec!["*.txt".into()],
+            auto_tmm: true,
+            ..engine.snapshot().settings.adding.clone()
+        })
+        .await
+        .unwrap();
+    engine.set_save_path(Some(tmp.path().join("dl"))).await.unwrap();
+    engine.set_default_ratio(Some(0.1)).await.unwrap();
+
+    for (path, root, total) in [
+        (folder.clone(), folder.clone(), 800_000),
+        (own.join("one.bin"), own.clone(), 400_000),
+    ] {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let made = engine
+            .create_torrent(CreateRequest {
+                path,
+                trackers: vec![tracker.url()],
+                piece_length: Some(64 * 1024),
+                output: tmp.path().join("out").join(format!("{name}.torrent")),
+                seed: Some(Kind::Intake),
+                ignore_dotfiles: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(made.seed_error, None);
+        wait_until("seeding over the regular network", 30, || {
+            row(&engine, &made.info_hash).state == SeedState::Seeding
+        })
+        .await;
+        let r = row(&engine, &made.info_hash);
+        assert_eq!((r.kind, r.finished), (Kind::Intake, true));
+        assert_eq!((r.folder, r.selected_bytes), (root, total));
+        assert_eq!(r.ratio_limit, None, "the limits of downloads are not for one's own files");
+        wait_until("announced as a full source", 10, || {
+            tracker
+                .announces_for(&made.info_hash)
+                .first()
+                .is_some_and(|a| a.left == 0)
+        })
+        .await;
+    }
+    let told = engine.events();
+    assert!(
+        !told.iter().any(|e| e.kind == EventKind::DownloadDone),
+        "nothing was downloaded: {told:?}"
+    );
+    engine.shutdown().await;
+    assert_eq!(all(&own), before, "the originals are as they were");
+    assert!(!incomplete.exists() && !tmp.path().join("dl").exists());
 }
 
 /// Files read as streams match the originals: from Air at once, from a download as its

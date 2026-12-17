@@ -1,0 +1,7 @@
+{
+  "classic": {
+    "group": "category",
+    "stripes": true,
+    "hidden": ["availability", "limits", "folder", "category", "added", "finished", "left", "downloaded", "uploaded", "seeding"]
+  }
+}

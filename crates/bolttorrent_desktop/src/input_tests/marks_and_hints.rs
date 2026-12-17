@@ -4,11 +4,11 @@
 
 use gpui_kit::{Bounds, Modifiers, Pixels, TestAppContext, px};
 
-use super::{Win, open, open_with};
+use super::{Win, air_on, open, open_with, split};
 use crate::{
     api::{EngineEvent, EventKind, Kind, demo::Scenario},
     model::{DetailsTab, StartOptions, ToastTone},
-    prefs::{Look, Prefs},
+    prefs::Look,
 };
 
 impl Win {
@@ -161,7 +161,7 @@ fn the_empty_classic_pane_offers_the_ways_to_add_a_torrent(cx: &mut TestAppConte
         cx,
         Look::Classic,
         Scenario::Empty,
-        Prefs::default(),
+        split(air_on()),
         StartOptions::default(),
     );
     w.update_model(|m, cx| m.set_mode(Kind::Intake, cx));
@@ -255,10 +255,12 @@ fn confirmations_and_the_window_are_two_groups(cx: &mut TestAppContext) {
     assert!(!w.drawn("set-speed-title"), "the title's speeds are not");
     assert!(!w.drawn("set-lock-row"), "nor is the lock");
     w.keys("ctrl-a");
-    w.type_text(if ru {
-        "что видно в заголовке"
-    } else {
-        "what the title bar shows"
+    let mac = cfg!(target_os = "macos");
+    w.type_text(match (ru, mac) {
+        (true, false) => "что видно в заголовке",
+        (false, false) => "what the title bar shows",
+        (true, true) => "что видно в строке меню",
+        (false, true) => "what the menu bar shows",
     });
     assert!(w.drawn("set-speed-title"), "«Окно» has the title's speeds");
     assert!(w.drawn("set-lock-row"), "and the lock");

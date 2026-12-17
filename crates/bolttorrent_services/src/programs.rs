@@ -146,7 +146,16 @@ pub fn run(template: &str, v: &Values, console: bool) -> std::io::Result<()> {
     let Some((program, args)) = build(template, v) else {
         return Err(std::io::Error::other("The command line is empty"));
     };
-    let mut cmd = std::process::Command::new(program);
+    let mut cmd = std::process::Command::new(&program);
+    // An app is a folder: `open` starts it. With `--args` an app gets arguments as they are; a
+    // lone file or folder is opened in it, which is what people mean by "IINA.app" "%F".
+    if cfg!(target_os = "macos") && program.trim_end_matches('/').ends_with(".app") {
+        cmd = std::process::Command::new("/usr/bin/open");
+        cmd.arg("-a").arg(&program);
+        if !matches!(args.as_slice(), [] | [_]) || args.iter().any(|a| !a.starts_with('/')) {
+            cmd.arg("--args");
+        }
+    }
     cmd.args(args)
         .env("BOLTTORRENT_NAME", &v.name)
         .env("BOLTTORRENT_FOLDER", &v.save_path)
@@ -203,7 +212,12 @@ mod tests {
             .collect();
         assert_eq!(told.len(), 1, "{told:?}");
         // the reason and how to rewrite it
-        assert!(told[0].text.contains(".cmd/.bat"), "{}", told[0].text);
+        let how = if cfg!(target_os = "macos") {
+            "BOLTTORRENT_NAME"
+        } else {
+            ".cmd/.bat"
+        };
+        assert!(told[0].text.contains(how), "{}", told[0].text);
     }
 
     fn values() -> Values {

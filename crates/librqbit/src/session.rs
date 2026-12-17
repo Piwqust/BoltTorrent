@@ -119,7 +119,7 @@ pub struct Session {
     pub(crate) connector: Arc<StreamConnector>,
     reqwest_client: reqwest::Client,
     tracker_net: Arc<dyn tracker_comms::TrackerNet>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     bound_net: Option<Arc<crate::bound_net::BoundTrackerNet>>,
     udp_tracker_client: UdpTrackerClient,
     disable_trackers: bool,
@@ -716,6 +716,10 @@ pub(crate) fn http_client_builder() -> reqwest::ClientBuilder {
     let builder = reqwest::Client::builder();
     #[cfg(windows)]
     let builder = builder.tls_backend_native();
+    // macOS asks around in the same way when it is the one to check: the roots it trusts are
+    // read once and the check is ours (`tls_roots`).
+    #[cfg(target_os = "macos")]
+    let builder = builder.tls_certs_only(crate::tls_roots::for_reqwest());
     builder
 }
 
@@ -865,17 +869,21 @@ impl Session {
                 } else {
                     #[allow(unused_mut)]
                     let mut b = http_client_builder();
-                    #[cfg(not(windows))]
+                    #[cfg(not(any(windows, target_os = "macos")))]
                     if let Some(bd) = opts.bind_device_name.as_ref() {
                         b = b.interface(bd);
                     }
-                    // Defence in depth on Windows: the general HTTP client (not used for
-                    // trackers in bound mode) still leaves with the adapter's address only.
-                    #[cfg(windows)]
+                    // Defence in depth: the general HTTP client (not used for trackers in
+                    // bound mode) still leaves with the adapter's address only.
+                    #[cfg(any(windows, target_os = "macos"))]
                     if let Some(bd) = bind_device.as_ref()
                         && let Some(ip) = bd.ipv4()
                     {
                         b = b.local_address(std::net::IpAddr::V4(ip));
+                        #[cfg(target_os = "macos")]
+                        {
+                            b = b.interface(bd.system_name());
+                        }
                     }
                     b
                 };
@@ -898,7 +906,7 @@ impl Session {
                 reqwest_client.clone()
             };
 
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             let bound_net = bind_device.as_ref().map(|bd| {
                 let mut dns = opts.dns_servers.clone();
                 if dns.is_empty() {
@@ -912,12 +920,12 @@ impl Session {
                     opts.accept_invalid_tracker_certs,
                 )
             });
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             let tracker_net: Arc<dyn tracker_comms::TrackerNet> = match bound_net.as_ref() {
                 Some(net) => net.clone(),
                 None => Arc::new(tracker_comms::SystemTrackerNet::new(tracker_client)),
             };
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, target_os = "macos")))]
             let tracker_net: Arc<dyn tracker_comms::TrackerNet> =
                 Arc::new(tracker_comms::SystemTrackerNet::new(tracker_client));
             let tracker_net: Arc<dyn tracker_comms::TrackerNet> =
@@ -937,11 +945,11 @@ impl Session {
 
             // Bound to an adapter, the DHT resolves its bootstrap names through the adapter's
             // DNS client too, never through the system resolver.
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             let dht_resolver = bound_net
                 .clone()
                 .map(|net| net as Arc<dyn dht::BootstrapResolver>);
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, target_os = "macos")))]
             let dht_resolver: Option<Arc<dyn dht::BootstrapResolver>> = None;
 
             // A DHT that cannot start is not worth losing the trackers and the peers for: the
@@ -982,7 +990,7 @@ impl Session {
                 StreamConnector::new(StreamConnectorArgs {
                     enable_tcp: opts.connect.as_ref().map(|c| c.enable_tcp).unwrap_or(true),
                     socks_proxy_config: proxy_config,
-                    #[cfg(windows)]
+                    #[cfg(any(windows, target_os = "macos"))]
                     bound_net: bound_net.clone(),
                     utp_socket: listen_result.as_ref().and_then(|l| l.utp_socket.clone()),
                     bind_device: bind_device.clone(),
@@ -1053,7 +1061,7 @@ impl Session {
                 default_storage_factory: opts.default_storage_factory,
                 reqwest_client,
                 tracker_net,
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos"))]
                 bound_net,
                 seed_only: opts.seed_only,
                 bound_to_device: bind_device.is_some(),
@@ -1153,12 +1161,12 @@ impl Session {
                     let listen_port = listen.addr.port();
                     info!(port = listen_port, "starting UPnP port forwarder");
                     let bind_device = bind_device.clone();
-                    #[cfg(windows)]
+                    #[cfg(any(windows, target_os = "macos"))]
                     let http = session
                         .bound_net
                         .clone()
                         .map(|net| net as Arc<dyn librqbit_upnp::UpnpHttp>);
-                    #[cfg(not(windows))]
+                    #[cfg(not(any(windows, target_os = "macos")))]
                     let http = None;
                     session.spawn(
                         debug_span!(parent: session.rs(), "upnp_forward", port = listen_port),
@@ -1550,9 +1558,9 @@ impl Session {
                         AddTorrent::Url(url)
                             if url.starts_with("http://") || url.starts_with("https://") =>
                         {
-                            #[cfg(windows)]
+                            #[cfg(any(windows, target_os = "macos"))]
                             let bound = self.bound_net.is_some();
-                            #[cfg(not(windows))]
+                            #[cfg(not(any(windows, target_os = "macos")))]
                             let bound = false;
                             if bound {
                                 let bytes =
@@ -2633,13 +2641,13 @@ impl Session {
     /// The HTTP client the session's own UPnP uses: bound to its adapter (None when the
     /// session is not bound). For another UPnP forwarder of the same network.
     pub fn upnp_http(&self) -> Option<Arc<dyn librqbit_upnp::UpnpHttp>> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         {
             self.bound_net
                 .clone()
                 .map(|net| net as Arc<dyn librqbit_upnp::UpnpHttp>)
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         None
     }
 
@@ -2657,7 +2665,7 @@ impl Session {
             "http" | "https" => {}
             other => bail!("unsupported URL scheme {other:?}"),
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if let Some(net) = self.bound_net.as_ref() {
             let response = net.get_limited(url, max_bytes, max_redirects).await?;
             if !(200..300).contains(&response.status) {

@@ -65,9 +65,30 @@ pub fn set_lang(l: Lang) {
 /// The text in the current language.
 #[allow(non_snake_case)]
 pub fn L<'a>(en: &'a str, ru: &'a str) -> &'a str {
-    match lang() {
+    of_here(match lang() {
         Lang::En => en,
         Lang::Ru => ru,
+    })
+}
+
+/// A text as this computer's system has it: on a Mac with its own names and keys
+/// (`crate::mac_texts`).
+#[cfg(target_os = "macos")]
+fn of_here(text: &str) -> &str {
+    crate::mac_texts::of(text)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn of_here(text: &str) -> &str {
+    text
+}
+
+/// The same for a text put together with `format!`.
+pub fn here(text: String) -> String {
+    if cfg!(target_os = "macos") {
+        crate::mac_texts::made(text)
+    } else {
+        text
     }
 }
 

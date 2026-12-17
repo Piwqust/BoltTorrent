@@ -746,8 +746,8 @@ pub(super) fn tile_head(
     }
 }
 
-/// The merged tab's switch in the speed tile: download or upload, and with it which network
-/// the other tiles and the inspector speak of. The list keeps showing both.
+/// The one list's switch in the speed tile while Air is on: the tiles speak of everything,
+/// downloads first, or of Air alone. The list keeps showing both.
 fn kind_switch(mode: Kind, p: &Palette, cx: &Context<HeroView>) -> Div {
     // Arrows only: the tile's title says which side is shown, the hint says it in words.
     let item = |k: Kind, glyph: &'static str, hint: &'static str| {
@@ -786,16 +786,16 @@ fn kind_switch(mode: Kind, p: &Palette, cx: &Context<HeroView>) -> Div {
             Kind::Intake,
             "inbox",
             L(
-                "Download: the tiles speak of what you fetch",
-                "Приём: плитки о том, что вы скачиваете",
+                "Downloads: the speed coming in, the queue and what all torrents upload",
+                "Загрузки: приём, очередь и отдача всех торрентов",
             ),
         ))
         .child(item(
             Kind::Air,
             "radio-tower",
             L(
-                "Upload: the tiles speak of what you seed",
-                "Отдача: плитки о том, что вы раздаёте",
+                "Air · VPN seeding: what goes out through the adapter",
+                "Эфир · раздача через VPN: что уходит через адаптер",
             ),
         ))
 }
@@ -936,8 +936,8 @@ impl Render for HeroView {
         // Everything read from the model, so the digits below can borrow the app.
         let m = self.model.read(cx);
         let mode = m.mode;
-        // The merged tab: a switch in the speed tile tells which network the tiles speak of.
-        let merged = m.merged();
+        // One list with Air on: a switch in the speed tile tells what the tiles speak of.
+        let switch = m.merged() && m.air_on();
         // The user's tiles of this tab; without the speed tile the others share its room.
         let order = m.prefs.layout.tablo.tiles_of(mode);
         let stretch = !order.contains(&Tile::Speed);
@@ -1116,13 +1116,15 @@ impl Render for HeroView {
                     .sum();
                 let rate: u64 = downloading.iter().map(|t| t.down_bps).sum();
                 let shown = unfinished.min(9);
+                // The upload tile sums what the list shows: in the one list, both networks.
+                let all = m.list_torrents();
                 Smalls::Intake {
-                    up_bps: list.iter().map(|t| t.up_bps).sum(),
-                    seeding: list
+                    up_bps: all.iter().map(|t| t.up_bps).sum(),
+                    seeding: all
                         .iter()
                         .filter(|t| t.state == StateName::Seeding)
                         .count(),
-                    peers: list.iter().map(|t| t.peers_connected as u64).sum(),
+                    peers: all.iter().map(|t| t.peers_connected as u64).sum(),
                     eta: (rate > 0 && left > 0).then(|| left / rate),
                     at_once: snap.map_or(3, |s| s.settings.max_active_downloads),
                     waiting: queued,
@@ -1447,7 +1449,7 @@ impl Render for HeroView {
                     .gap(px(10.))
                     .child(readout(big, unit, BIG, &p))
                     .when(value > 0, |d| d.child(motion::status_dot(6., p.k, true)))
-                    .when(merged, |d| {
+                    .when(switch, |d| {
                         d.child(div().flex_1()).child(kind_switch(mode, &p, cx))
                     }),
             )
@@ -2188,7 +2190,7 @@ fn render_compact_hero(
                                 .child(if mode == Kind::Air {
                                     L("AIR · UPLOAD", "ЭФИР · ОТДАЧА")
                                 } else {
-                                    L("INTAKE · DOWNLOAD", "ПРИЁМНАЯ · ПРИЁМ")
+                                    L("DOWNLOAD", "ПРИЁМ")
                                 }),
                         ),
                 )

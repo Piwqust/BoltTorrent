@@ -1,7 +1,7 @@
-//! Windows calls the window needs around GPUI: an invisible window for checks (`--offscreen`),
+//! System calls the window needs around GPUI: an invisible window for checks (`--offscreen`),
 //! a picture of it (`--shot`), rounded corners, the Windows build (for Mica), one instance per
 //! data folder, a console for messages and a box for fatal errors. Taken from the classic
-//! window (crates/bolttorrent/src/sys.rs).
+//! window (crates/bolttorrent/src/sys.rs). What macOS does is in `sys/mac.rs`.
 
 #[cfg(windows)]
 mod imp {
@@ -234,7 +234,7 @@ mod imp {
     /// GPU-drawn windows without touching the screen. Returns the picture's size in pixels.
     pub fn capture_window(target: Option<WindowTarget>, out: &Path) -> anyhow::Result<(u32, u32)> {
         let (w, h, rgb) = grab_window(target)?;
-        write_png(out, w, h, &rgb)?;
+        super::write_png(out, w, h, &rgb)?;
         Ok((w, h))
     }
 
@@ -328,21 +328,6 @@ mod imp {
         Ok((cw, ch, rgb))
     }
 
-    pub fn write_png(out: &Path, cw: u32, ch: u32, rgb: &[u8]) -> anyhow::Result<()> {
-        if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir)?;
-        }
-        let file = std::fs::File::create(out)
-            .with_context(|| format!("could not write {}", out.display()))?;
-        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), cw, ch);
-        enc.set_color(png::ColorType::Rgb);
-        enc.set_depth(png::BitDepth::Eight);
-        let mut writer = enc.write_header()?;
-        writer.write_image_data(rgb)?;
-        writer.finish()?;
-        Ok(())
-    }
-
     /// Windows' «Show animations in Windows» (Accessibility → Visual effects). Read at most
     /// once a second: the window asks on every theme sync.
     pub fn animations_enabled() -> bool {
@@ -422,8 +407,6 @@ mod imp {
         }
     }
 
-    pub type InstanceLock = bolttorrent_services::sys::InstanceLock;
-
     /// The tray finds the main window whatever its title is now («Show speed in title bar»).
     #[test]
     fn the_main_window_is_known_by_its_handle() {
@@ -454,7 +437,11 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+#[path = "sys/mac.rs"]
+mod imp;
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     use std::path::Path;
 
@@ -491,9 +478,6 @@ mod imp {
     pub fn grab_window(_: Option<WindowTarget>) -> anyhow::Result<(u32, u32, Vec<u8>)> {
         anyhow::bail!("screenshots need Windows")
     }
-    pub fn write_png(_out: &Path, _w: u32, _h: u32, _rgb: &[u8]) -> anyhow::Result<()> {
-        anyhow::bail!("screenshots need Windows")
-    }
     pub fn windows_build() -> u32 {
         0
     }
@@ -504,18 +488,186 @@ mod imp {
 
 pub use imp::*;
 
+/// RGB rows, top to bottom, as a PNG.
+pub fn write_png(out: &std::path::Path, cw: u32, ch: u32, rgb: &[u8]) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    let file = std::fs::File::create(out)
+        .with_context(|| format!("could not write {}", out.display()))?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), cw, ch);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header()?;
+    writer.write_image_data(rgb)?;
+    writer.finish()?;
+    Ok(())
+}
+
+/// Between a start of BoltTorrent and the open one: a named pipe.
 #[cfg(windows)]
+mod wire {
+    use std::io;
+
+    use anyhow::{Context as _, bail};
+    use tokio::net::windows::named_pipe::{
+        ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
+    };
+    use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
+
+    use crate::i18n::L;
+
+    pub type Address = String;
+
+    pub fn address(key: &str) -> Address {
+        format!(r"\\.\pipe\{key}")
+    }
+
+    pub struct Listener {
+        options: ServerOptions,
+        pipe: Address,
+        waiting: Option<NamedPipeServer>,
+    }
+
+    impl Listener {
+        pub fn new(pipe: &Address) -> io::Result<Self> {
+            let options = ServerOptions::new().reject_remote_clients(true).to_owned();
+            let first = options.clone().first_pipe_instance(true).create(pipe)?;
+            Ok(Self {
+                options,
+                pipe: pipe.clone(),
+                waiting: Some(first),
+            })
+        }
+
+        pub async fn accept(&mut self) -> io::Result<NamedPipeServer> {
+            self.ready()?;
+            let Some(pipe) = &self.waiting else {
+                return Err(io::Error::other("no pipe"));
+            };
+            pipe.connect().await?;
+            self.waiting.take().ok_or_else(|| io::Error::other("no pipe"))
+        }
+
+        /// The next one can come.
+        pub fn ready(&mut self) -> io::Result<()> {
+            if self.waiting.is_none() {
+                self.waiting = Some(self.options.create(&self.pipe)?);
+            }
+            Ok(())
+        }
+    }
+
+    /// None when nobody listens there now.
+    pub async fn connect(pipe: &Address) -> anyhow::Result<Option<NamedPipeClient>> {
+        match ClientOptions::new().open(pipe) {
+            Ok(client) => Ok(Some(client)),
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound
+                    || e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) =>
+            {
+                Ok(None)
+            }
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => bail!(L(
+                "BoltTorrent is already open as administrator. Use that window, or close it and \
+                 start BoltTorrent again.",
+                "BoltTorrent уже открыт от имени администратора. Работайте в том окне или закройте \
+                 его и запустите BoltTorrent снова.",
+            )),
+            Err(e) => Err(e).context("Could not contact the open BoltTorrent window"),
+        }
+    }
+}
+
+/// Between a start of BoltTorrent and the open one: a socket in the user's own folder.
+#[cfg(target_os = "macos")]
+mod wire {
+    use std::{
+        io,
+        path::{Path, PathBuf},
+    };
+
+    use anyhow::Context as _;
+    use tokio::net::{UnixListener, UnixStream};
+
+    pub type Address = PathBuf;
+
+    /// macOS takes no longer path for a socket.
+    const LONGEST: usize = 103;
+
+    pub fn address(key: &str) -> Address {
+        // The hash alone: every letter of the path counts.
+        let name = format!("ipc-{}.sock", key.rsplit('-').next().unwrap_or(key));
+        let usual = bolttorrent_services::sys::run_dir().join(&name);
+        if usual.as_os_str().len() <= LONGEST {
+            usual
+        } else {
+            std::env::temp_dir().join(name)
+        }
+    }
+
+    pub struct Listener {
+        socket: UnixListener,
+        path: Address,
+    }
+
+    impl Drop for Listener {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+
+    impl Listener {
+        /// The lock of the one instance is held: a socket still there is of one that crashed.
+        pub fn new(path: &Address) -> io::Result<Self> {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let _ = std::fs::remove_file(path);
+            Ok(Self {
+                socket: UnixListener::bind(path)?,
+                path: path.clone(),
+            })
+        }
+
+        pub async fn accept(&mut self) -> io::Result<UnixStream> {
+            Ok(self.socket.accept().await?.0)
+        }
+
+        pub fn ready(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// None when nobody listens there now.
+    pub async fn connect(path: &Path) -> anyhow::Result<Option<UnixStream>> {
+        match UnixStream::connect(path).await {
+            Ok(client) => Ok(Some(client)),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e).context("Could not contact the open BoltTorrent window"),
+        }
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
 mod launches {
-    use std::{io, path::Path, time::Duration};
+    use std::{path::Path, time::Duration};
 
     use anyhow::{Context as _, bail, ensure};
     use tokio::{
         io::{AsyncReadExt as _, AsyncWriteExt as _},
-        net::windows::named_pipe::{ClientOptions, ServerOptions},
         time::{Instant, sleep, timeout},
     };
-    use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
 
+    use super::wire;
     use crate::i18n::L;
 
     /// Bounds each request.
@@ -528,8 +680,8 @@ mod launches {
     pub const QUIT_WAIT: Duration = Duration::from_secs(5);
 
     pub struct LaunchServer {
-        pipe: String,
-        _lock: super::InstanceLock,
+        address: wire::Address,
+        _lock: bolttorrent_services::sys::InstanceLock,
     }
 
     impl LaunchServer {
@@ -548,14 +700,14 @@ mod launches {
                 "bolttorrent-ipc",
                 &path.to_string_lossy().to_lowercase(),
             );
-            let pipe = format!(r"\\.\pipe\{key}");
+            let address = wire::address(&key);
             let until = Instant::now() + wait;
             loop {
                 // Looked at every time: the other one may have just ended.
                 if let Some(lock) = bolttorrent_services::sys::claim_lock(&key)? {
-                    return Ok(Some(Self { pipe, _lock: lock }));
+                    return Ok(Some(Self { address, _lock: lock }));
                 }
-                if forward(&pipe, items).await? {
+                if forward(&address, items).await? {
                     return Ok(None);
                 }
                 if Instant::now() >= until {
@@ -575,30 +727,28 @@ mod launches {
             rt: &tokio::runtime::Handle,
             on_launch: impl Fn(Vec<String>) + Send + Sync + 'static,
         ) -> anyhow::Result<tokio::task::JoinHandle<()>> {
-            let options = ServerOptions::new().reject_remote_clients(true).to_owned();
             let mut listener = {
                 let _enter = rt.enter();
-                options
-                    .clone()
-                    .first_pipe_instance(true)
-                    .create(&self.pipe)?
+                wire::Listener::new(&self.address)?
             };
-            let pipe = self.pipe.clone();
             Ok(rt.spawn(async move {
                 loop {
-                    if let Err(e) = listener.connect().await {
-                        tracing::warn!("Could not accept a BoltTorrent launch: {e}");
-                        break;
-                    }
+                    let mut client = match listener.accept().await {
+                        Ok(client) => client,
+                        Err(e) => {
+                            tracing::warn!("Could not accept a BoltTorrent launch: {e}");
+                            break;
+                        }
+                    };
                     let result = timeout(REQUEST_WAIT, async {
-                        let len = listener.read_u32().await? as usize;
+                        let len = client.read_u32().await? as usize;
                         ensure!(len <= MAX_REQUEST, "Launch arguments are too large");
                         let mut bytes = vec![0; len];
-                        listener.read_exact(&mut bytes).await?;
+                        client.read_exact(&mut bytes).await?;
                         on_launch(serde_json::from_slice(&bytes)?);
-                        listener.write_u8(1).await?;
+                        client.write_u8(1).await?;
                         // Keep the connection alive until the sender reads the acknowledgement.
-                        let _ = listener.read_u8().await;
+                        let _ = client.read_u8().await;
                         Ok::<_, anyhow::Error>(())
                     })
                     .await;
@@ -607,14 +757,13 @@ mod launches {
                         Ok(Err(e)) => tracing::warn!("Could not receive a BoltTorrent launch: {e}"),
                         Err(_) => tracing::warn!("A BoltTorrent launch did not finish sending"),
                     }
-                    // Dropping the old connection discards any unread bytes from that sender.
-                    listener = match options.create(&pipe) {
-                        Ok(next) => next,
-                        Err(e) => {
-                            tracing::warn!("Could not reopen the BoltTorrent launch pipe: {e}");
-                            break;
-                        }
-                    };
+                    if let Err(e) = listener.ready() {
+                        tracing::warn!("Could not reopen the BoltTorrent launch pipe: {e}");
+                        break;
+                    }
+                    // Dropping the old connection, now that the next one can come, discards any
+                    // unread bytes from that sender.
+                    drop(client);
                 }
             }))
         }
@@ -622,24 +771,11 @@ mod launches {
 
     /// Hands `items` to the open BoltTorrent. False when it does not listen now, or stopped
     /// listening before it had taken them.
-    async fn forward(pipe: &str, items: &[String]) -> anyhow::Result<bool> {
+    async fn forward(address: &wire::Address, items: &[String]) -> anyhow::Result<bool> {
         let bytes = serde_json::to_vec(items)?;
         ensure!(bytes.len() <= MAX_REQUEST, "Launch arguments are too large");
-        let mut client = match ClientOptions::new().open(pipe) {
-            Ok(client) => client,
-            Err(e)
-                if e.kind() == io::ErrorKind::NotFound
-                    || e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) =>
-            {
-                return Ok(false);
-            }
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => bail!(L(
-                "BoltTorrent is already open as administrator. Use that window, or close it and \
-                 start BoltTorrent again.",
-                "BoltTorrent уже открыт от имени администратора. Работайте в том окне или закройте \
-                 его и запустите BoltTorrent снова.",
-            )),
-            Err(e) => return Err(e).context("Could not contact the open BoltTorrent window"),
+        let Some(mut client) = wire::connect(address).await? else {
+            return Ok(false);
         };
         let exchange = async {
             client.write_u32(bytes.len() as u32).await?;
@@ -736,5 +872,5 @@ mod launches {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub use launches::{LaunchServer, QUIT_WAIT, START_WAIT};

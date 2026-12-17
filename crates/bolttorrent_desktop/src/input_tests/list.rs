@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use gpui_kit::{AppContext as _, Modifiers, MouseButton, Pixels, Point, TestAppContext};
 
-use super::{Win, click_first_row, open, selected};
+use super::{Win, click_first_row, open, open_with, selected};
 use crate::{
-    api::{BackendEvent, Kind, StateName},
-    model::{Filter, ViewMode},
+    api::{BackendEvent, Kind, StateName, demo::Scenario},
+    model::{Filter, StartOptions, ViewMode},
     prefs::Look,
     views::list::{actions, menu::RowAct},
 };
@@ -187,6 +187,37 @@ fn reversing_shift_shrinks_the_range_and_plain_navigation_ends_it(cx: &mut TestA
     }
 }
 
+/// The torrent picked at the start is in sight already: the list opens at its first row.
+#[gpui_kit::test]
+fn the_list_opens_at_its_top(cx: &mut TestAppContext) {
+    for look in [Look::Tablo, Look::Classic] {
+        let start = StartOptions {
+            pick: Some("kdenlive".into()),
+            ..StartOptions::default()
+        };
+        let mut w = open_with(cx, look, Scenario::Normal, crate::prefs::Prefs::default(), start);
+        w.frames(3);
+        let sel = selected(&mut w).expect("picked");
+        let picked_y = row_center(&mut w, &sel).y;
+        let hashes = w.read(|m| {
+            m.list_torrents().iter().map(|t| t.info_hash.clone()).collect::<Vec<_>>()
+        });
+        let top = hashes
+            .iter()
+            .filter_map(|h| w.cx.debug_bounds(format!("torrent-row-{h}").leak()))
+            .map(|b| b.top())
+            .fold(picked_y, gpui_kit::Pixels::min);
+        let at = row_center(&mut w, &sel);
+        w.cx.simulate_click(at, Modifiers::none());
+        w.settle();
+        w.keys("home");
+        let first = selected(&mut w).unwrap();
+        let b = w.cx.debug_bounds(format!("torrent-row-{first}").leak()).unwrap();
+        assert_eq!(b.top(), top, "{look:?}: the list was scrolled at the start");
+        assert!(picked_y > b.bottom());
+    }
+}
+
 #[gpui_kit::test]
 fn inverting_everything_leaves_nothing_for_delete(cx: &mut TestAppContext) {
     for look in [Look::Tablo, Look::Classic] {
@@ -210,7 +241,8 @@ fn ctrl_click_drops_a_row_and_shift_click_uses_the_same_anchor_as_keys(cx: &mut 
         let click = |w: &mut Win, i: usize, control| {
             let at = row_center(w, &rows[i]);
             let mods = Modifiers {
-                control,
+                control: control && !cfg!(target_os = "macos"),
+                platform: control && cfg!(target_os = "macos"),
                 shift: !control,
                 ..Modifiers::none()
             };

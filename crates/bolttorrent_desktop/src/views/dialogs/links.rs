@@ -254,10 +254,10 @@ impl LinksView {
                         anyhow::bail!(
                             "{}",
                             match (lang(), k) {
-                                (Lang::En, Kind::Air) => "already seeded in Air",
-                                (Lang::En, Kind::Intake) => "already in Intake",
-                                (Lang::Ru, Kind::Air) => "уже раздаётся в Эфире",
-                                (Lang::Ru, Kind::Intake) => "уже в Приёмной",
+                                (Lang::En, Kind::Air) => "already seeded through the VPN",
+                                (Lang::En, Kind::Intake) => "already in the list",
+                                (Lang::Ru, Kind::Air) => "уже раздаётся через VPN",
+                                (Lang::Ru, Kind::Intake) => "уже есть в списке",
                             }
                         );
                     }
@@ -285,8 +285,8 @@ impl LinksView {
             }
             let left: Vec<String> = failed.iter().map(|f| f.0.clone()).chain(rest).collect();
             let text = match lang() {
-                Lang::En => format!("Added to Intake: {added} of {total}"),
-                Lang::Ru => format!("Добавлено в Приёмную: {added} из {total}"),
+                Lang::En => format!("Added: {added} of {total}"),
+                Lang::Ru => format!("Добавлено: {added} из {total}"),
             };
             let done_all = left.is_empty();
             // Closed meanwhile (and maybe opened again for other links): that one is not touched.
@@ -637,8 +637,8 @@ impl Render for LinksView {
                 title: L("Add links", "Добавить ссылки").into(),
                 sub: Some(
                     L(
-                        "Several magnet or http(s) links at once. They download in Intake.",
-                        "Несколько magnet- или http(s)-ссылок сразу. Качаются в Приёмной.",
+                        "Several magnet or http(s) links at once, into one folder.",
+                        "Несколько magnet- или http(s)-ссылок сразу, в одну папку.",
                     )
                     .into(),
                 ),

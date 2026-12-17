@@ -7,6 +7,7 @@
 
 pub(crate) mod actions;
 pub(crate) mod find;
+pub(crate) mod query;
 pub(crate) mod menu;
 mod row;
 pub(crate) mod viewport;
@@ -23,7 +24,7 @@ use std::{
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
     AnyElement, App, AppContext as _, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle,
-    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
+    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TextRun, WeakEntity, Window,
     actions, anchored, deferred, div, font, prelude::FluentBuilder as _, px,
@@ -33,6 +34,7 @@ use crate::{
     api::{Backend, Haves, Kind, StateName, Torrent, WindowShare},
     format::bytes,
     i18n::{L, Lang, lang},
+    keys,
     model::{AppModel, Filter, Gate, SortKey, UiEvent, ViewMode},
     motion,
     prefs::Look,
@@ -104,30 +106,41 @@ impl gpui_kit::EventEmitter<StepList> for AppModel {}
 /// the window's when the list has nothing to drop.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("up", SelectPrev, Some(LIST)),
-        KeyBinding::new("down", SelectNext, Some(LIST)),
-        KeyBinding::new("shift-up", ExtendPrev, Some(LIST)),
-        KeyBinding::new("shift-down", ExtendNext, Some(LIST)),
-        KeyBinding::new("alt-up", QueueUp, Some(LIST)),
-        KeyBinding::new("alt-down", QueueDown, Some(LIST)),
-        KeyBinding::new("home", SelectFirst, Some(LIST)),
-        KeyBinding::new("end", SelectLast, Some(LIST)),
-        KeyBinding::new("shift-home", ExtendFirst, Some(LIST)),
-        KeyBinding::new("shift-end", ExtendLast, Some(LIST)),
-        KeyBinding::new("enter", OpenRow, Some(LIST)),
-        KeyBinding::new("space", ToggleRow, Some(LIST)),
-        KeyBinding::new("delete", RemoveRows, Some(LIST)),
-        KeyBinding::new("menu", RowMenu, Some(LIST)),
-        KeyBinding::new("shift-f10", RowMenu, Some(LIST)),
-        KeyBinding::new("ctrl-a", PickAll, Some(LIST)),
-        KeyBinding::new("ctrl-shift-a", InvertPicked, Some(LIST)),
-        KeyBinding::new("escape", ClearPicked, Some(LIST)),
-        KeyBinding::new("escape", SearchEscape, Some(SEARCH)),
-        KeyBinding::new("up", MenuPrev, Some(MENU)),
-        KeyBinding::new("down", MenuNext, Some(MENU)),
-        KeyBinding::new("enter", MenuPick, Some(MENU)),
-        KeyBinding::new("space", MenuPick, Some(MENU)),
-        KeyBinding::new("escape", MenuClose, Some(MENU)),
+        keys::bind("up", SelectPrev, Some(LIST)),
+        keys::bind("down", SelectNext, Some(LIST)),
+        keys::bind("shift-up", ExtendPrev, Some(LIST)),
+        keys::bind("shift-down", ExtendNext, Some(LIST)),
+        keys::bind("alt-up", QueueUp, Some(LIST)),
+        keys::bind("alt-down", QueueDown, Some(LIST)),
+        keys::bind("home", SelectFirst, Some(LIST)),
+        keys::bind("end", SelectLast, Some(LIST)),
+        keys::bind("shift-home", ExtendFirst, Some(LIST)),
+        keys::bind("shift-end", ExtendLast, Some(LIST)),
+        keys::bind("enter", OpenRow, Some(LIST)),
+        keys::bind("space", ToggleRow, Some(LIST)),
+        keys::bind("delete", RemoveRows, Some(LIST)),
+        // A big keyboard of a Mac has Home, End and ⌦ too, a small one none of them.
+        #[cfg(target_os = "macos")]
+        gpui_kit::KeyBinding::new("home", SelectFirst, Some(LIST)),
+        #[cfg(target_os = "macos")]
+        gpui_kit::KeyBinding::new("end", SelectLast, Some(LIST)),
+        #[cfg(target_os = "macos")]
+        gpui_kit::KeyBinding::new("delete", RemoveRows, Some(LIST)),
+        #[cfg(target_os = "macos")]
+        keys::bind("cmd-shift-up", ExtendFirst, Some(LIST)),
+        #[cfg(target_os = "macos")]
+        keys::bind("cmd-shift-down", ExtendLast, Some(LIST)),
+        keys::bind("menu", RowMenu, Some(LIST)),
+        keys::bind("shift-f10", RowMenu, Some(LIST)),
+        keys::bind("ctrl-a", PickAll, Some(LIST)),
+        keys::bind("ctrl-shift-a", InvertPicked, Some(LIST)),
+        keys::bind("escape", ClearPicked, Some(LIST)),
+        keys::bind("escape", SearchEscape, Some(SEARCH)),
+        keys::bind("up", MenuPrev, Some(MENU)),
+        keys::bind("down", MenuNext, Some(MENU)),
+        keys::bind("enter", MenuPick, Some(MENU)),
+        keys::bind("space", MenuPick, Some(MENU)),
+        keys::bind("escape", MenuClose, Some(MENU)),
     ]);
 }
 
@@ -191,6 +204,8 @@ struct Frame<'a> {
     mode: Kind,
     /// The network the list is limited to; none in the merged tab.
     scope: Option<Kind>,
+    /// Seeding through a VPN is on (`AppModel::air_on`).
+    air: bool,
     /// The merged tab's name, for its heading.
     merged_name: Option<String>,
     view: ViewMode,
@@ -495,6 +510,7 @@ impl ListView {
         let mut f = Frame {
             mode,
             scope,
+            air: m.air_on(),
             merged_name: m.merged().then(|| m.tab_name(TabId::All)),
             view: m.view,
             filter,
@@ -582,7 +598,7 @@ impl ListView {
         window.focus(&self.focus, cx);
         let mods = ev.modifiers();
         self.model.update(cx, |m, cx| {
-            m.pick_row(&self.rows, hash, mods.control, mods.shift, cx);
+            m.pick_row(&self.rows, hash, mods.secondary(cx), mods.shift, cx);
         });
         if ev.click_count() == 2 {
             let h = hash.to_owned();
@@ -618,7 +634,30 @@ impl ListView {
 
     /// Alt+↑/↓: on Intake, a torrent in the queue moves; anywhere else the keys just move the
     /// selection, as in List.tsx.
-    fn queue_step(&mut self, up: bool, cx: &mut Context<Self>) {
+    /// The rows the keys remove: the picked ones, else the one the cursor is on.
+    pub(crate) fn remove_rows(&mut self, cx: &mut Context<Self>) {
+        let picked = self.model.read(cx).picked.clone();
+        let hashes = if !picked.is_empty() {
+            picked
+        } else if let Some(i) = self.cur_index(cx) {
+            vec![self.rows[i].clone()]
+        } else {
+            return;
+        };
+        self.model
+            .update(cx, |m, cx| m.ask_remove(Some(hashes), cx));
+    }
+
+    pub(crate) fn pick_all(&mut self, cx: &mut Context<Self>) {
+        self.set_picked(self.rows.clone(), cx);
+    }
+
+    pub(crate) fn invert_picked(&mut self, cx: &mut Context<Self>) {
+        self.model
+            .update(cx, |m, cx| m.invert_picked(&self.rows, cx));
+    }
+
+    pub(crate) fn queue_step(&mut self, up: bool, cx: &mut Context<Self>) {
         let cur = self
             .cur_index(cx)
             .and_then(|i| self.model.read(cx).torrent(&self.rows[i]).cloned());
@@ -945,7 +984,7 @@ impl ListView {
                                     div()
                                         .text_size(theme::fs(11.))
                                         .text_color(p.text_3)
-                                        .child(h),
+                                        .child(crate::keys::shown(h)),
                                 )
                             })
                             .when(usable, |s| {
@@ -1080,7 +1119,7 @@ impl ListView {
                         32.,
                     )
                 }),
-                rest: if f.scope.is_none() { 12. + 30. } else { 0. }
+                rest: if f.scope.is_none() && f.air { 12. + 30. } else { 0. }
                     + 12.
                     + 32.
                     + 16.
@@ -1288,7 +1327,7 @@ impl ListView {
                                 .line_height(theme::fs(12.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.text_3)
-                                .child("Ctrl+F"),
+                                .child(crate::keys::shown("Ctrl+F")),
                         )
                     })
                     .tooltip(tip(L(
@@ -1345,12 +1384,15 @@ impl ListView {
                     })),
             );
         }
-        // The merged tab seeds and downloads: both ways in, the seeding one as a round button
-        // beside Add, so the header keeps room for its chips.
-        if f.scope.is_none() {
+        // One list with Air on has both ways in, the seeding one as a round button beside Add,
+        // so the header keeps room for its chips.
+        if f.scope.is_none() && f.air {
             head = head.child(
                 icon_button("list-seed", glyph::AIR, p)
-                    .tooltip(tip(L("Seed your own files", "Раздать свои файлы")))
+                    .tooltip(tip(L(
+                        "Seed your own files through the VPN",
+                        "Раздать свои файлы через VPN",
+                    )))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.model.update(cx, |m, cx| {
                             m.open_gate(
@@ -1377,7 +1419,7 @@ impl ListView {
                 add_label,
                 p,
             )
-            .tooltip(tip("Ctrl+O"))
+            .tooltip(tip(L("Ctrl+O", "Ctrl+O")))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.model.update(cx, |m, cx| {
                     m.open_gate(
@@ -1778,14 +1820,16 @@ impl ListView {
             )
     }
 
-    /// The tab has nothing yet (`Empty` of List.tsx).
+    /// The list has nothing yet (`Empty` of List.tsx); `scope`: its network, none in the one
+    /// list.
     fn render_empty(
         &self,
-        mode: Kind,
+        scope: Option<Kind>,
         p: &Palette,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let mode = scope.unwrap_or(Kind::Intake);
         let picture = window.viewport_size().height.as_f32() >= hints::SHORT_WINDOW;
         let gate = move |this: &mut Self, cx: &mut Context<Self>| {
             this.model.update(cx, |m, cx| {
@@ -1798,20 +1842,27 @@ impl ListView {
                 )
             })
         };
-        let (title, text) = match mode {
+        let (title, text) = match scope {
             // What Air is, in a line («Вид и подсказки», round 13).
-            Kind::Air => (
+            Some(Kind::Air) => (
                 L("No seeds yet", "Раздач пока нет"),
                 L(
-                    "Seed your own files or create a .torrent. Air seeds only through the VPN adapter.",
-                    "Раздайте свои файлы или создайте .torrent. Эфир раздаёт только через адаптер VPN.",
+                    "Seed your own files or create a .torrent. Air is seeding through a VPN adapter only.",
+                    "Раздайте свои файлы или создайте .torrent. Эфир — это раздача только через адаптер VPN.",
                 ),
             ),
-            Kind::Intake => (
+            Some(Kind::Intake) => (
                 L("No downloads yet", "Загрузок пока нет"),
                 L(
                     "Drop a .torrent on the window or paste a magnet or http link (Ctrl+V). Downloads use your regular internet connection, not the VPN.",
                     "Перетащите .torrent в окно или вставьте magnet- или http-ссылку (Ctrl+V). Загрузки идут через обычный интернет, а не через VPN.",
+                ),
+            ),
+            None => (
+                L("No torrents yet", "Торрентов пока нет"),
+                L(
+                    "Drop a .torrent on the window or paste a magnet or http link (Ctrl+V).",
+                    "Перетащите .torrent в окно или вставьте magnet- или http-ссылку (Ctrl+V).",
                 ),
             ),
         };
@@ -1853,7 +1904,11 @@ impl ListView {
                         Variant::Primary,
                         false,
                         Some(glyph::ADD),
-                        L("Add download", "Добавить загрузку"),
+                        if scope.is_none() {
+                            L("Add torrent", "Добавить торрент")
+                        } else {
+                            L("Add download", "Добавить загрузку")
+                        },
                         p,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| gate(this, cx))),
@@ -2318,8 +2373,9 @@ impl Render for ListView {
             self.popup_gone = None;
         }
 
-        // Keep the selected row in sight when the selection changes.
-        if f.selected != self.scrolled_to {
+        // Keep the selected row in sight when the selection changes. Not before the list was laid
+        // out once: its height is not known yet, and the row would go to the very top.
+        if f.selected != self.scrolled_to && self.scroll.bounds().size.height > px(0.) {
             if let Some(sel) = &f.selected
                 && let Some(i) = f.rows.iter().position(|t| &t.info_hash == sel)
             {
@@ -2351,8 +2407,7 @@ impl Render for ListView {
             });
 
         // Over the empty Intake: where downloads will go.
-        let empty_kind = f.scope.unwrap_or(Kind::Intake);
-        let folder_line = (f.all.is_empty() && empty_kind == Kind::Intake)
+        let folder_line = (f.all.is_empty() && f.scope != Some(Kind::Air))
             .then(|| hints::download_folder(self.model.read(cx)))
             .flatten()
             .map(|folder| {
@@ -2391,7 +2446,7 @@ impl Render for ListView {
         });
 
         let body: AnyElement = if f.all.is_empty() {
-            self.render_empty(empty_kind, &p, window, cx)
+            self.render_empty(f.scope, &p, window, cx)
         } else {
             let ring = (self.kbd || window.last_input_was_keyboard())
                 && self.focus.is_focused(window);
@@ -2459,18 +2514,7 @@ impl Render for ListView {
                         actions::toggle_row(&this.model, &t, cx);
                     }
                 }))
-                .on_action(cx.listener(|this, _: &RemoveRows, _, cx| {
-                    let picked = this.model.read(cx).picked.clone();
-                    let hashes = if !picked.is_empty() {
-                        picked
-                    } else if let Some(i) = this.cur_index(cx) {
-                        vec![this.rows[i].clone()]
-                    } else {
-                        return;
-                    };
-                    this.model
-                        .update(cx, |m, cx| m.ask_remove(Some(hashes), cx));
-                }))
+                .on_action(cx.listener(|this, _: &RemoveRows, _, cx| this.remove_rows(cx)))
                 .on_action(cx.listener(|this, _: &RowMenu, window, cx| {
                     let Some(i) = this.cur_index(cx) else { return };
                     let h = this.rows[i].clone();
@@ -2479,14 +2523,8 @@ impl Render for ListView {
                     let at = viewport::Rows::under(&this.scroll, i, row_h);
                     this.open_row_menu(h, at, window, cx);
                 }))
-                .on_action(cx.listener(|this, _: &PickAll, _, cx| {
-                    let all = this.rows.clone();
-                    this.set_picked(all, cx);
-                }))
-                .on_action(cx.listener(|this, _: &InvertPicked, _, cx| {
-                    this.model
-                        .update(cx, |m, cx| m.invert_picked(&this.rows, cx));
-                }))
+                .on_action(cx.listener(|this, _: &PickAll, _, cx| this.pick_all(cx)))
+                .on_action(cx.listener(|this, _: &InvertPicked, _, cx| this.invert_picked(cx)))
                 .on_action(cx.listener(|this, _: &ClearPicked, _, cx| {
                     if this.model.read(cx).picked.is_empty() {
                         cx.propagate();

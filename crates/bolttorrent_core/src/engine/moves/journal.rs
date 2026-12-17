@@ -79,7 +79,7 @@ impl Stamp {
 
     pub(super) fn at(path: &Path) -> anyhow::Result<Option<Self>> {
         match fs::symlink_metadata(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) if super::super::paths::is_absent(&e) => Ok(None),
             Err(e) => Err(e.into()),
             Ok(m) => {
                 ensure!(m.is_file(), "Not a regular file: {}", path.display());

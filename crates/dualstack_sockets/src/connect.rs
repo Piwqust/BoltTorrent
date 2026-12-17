@@ -27,7 +27,7 @@ pub async fn tcp_connect<'a>(
     };
     let sref = SockRef::from(&sock);
 
-    // On Windows the source address is pinned to the adapter's own address, so a
+    // On Windows and macOS the source address is pinned to the adapter's own address, so a
     // connection can never leave with the address of another interface.
     let mut must_bind = false;
     if let Some(bd) = opts.bind_device {

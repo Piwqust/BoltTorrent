@@ -20,7 +20,7 @@ use gpui_kit::{
 use crate::{
     api::{IntakeLink, Kind, Link, SpeedMode, ThemePref},
     app::CloseTop,
-    brand,
+    brand, chrome,
     i18n::{L, Lang, lang},
     model::{AppModel, SettingsSection},
     motion,
@@ -115,7 +115,8 @@ impl TitleBarView {
     ) {
         let model = self.model.clone();
         let view = cx.entity().downgrade();
-        let tabs = self.model.read(cx).tabs().clone();
+        let tabs = self.model.read(cx).tabs();
+        let air_on = self.model.read(cx).air_on();
         let shown = tabs.shown();
         let i = shown.iter().position(|x| *x == t).unwrap_or(0);
         let (air, intake) = (tabs.name(TabId::Air), tabs.name(TabId::Intake));
@@ -150,7 +151,8 @@ impl TitleBarView {
                         .on_click(edit(|tabs, t| tabs.step(t, false))),
                 )
                 .separator();
-            if t != TabId::Stats {
+            // One network has nothing to split.
+            if t != TabId::Stats && air_on {
                 let label = if tabs.merged {
                     match lang() {
                         Lang::En => format!("Split into «{air}» and «{intake}»"),
@@ -312,6 +314,13 @@ struct Pill {
     tip: String,
 }
 
+/// What the state of the network says: its words and its tooltip.
+#[cfg(test)]
+pub fn pill_words(m: &AppModel) -> [String; 2] {
+    let p = pill(&Palette::new(true, Kind::Intake, false, crate::prefs::Look::Tablo), m);
+    [p.label, p.tip]
+}
+
 fn pill(p: &Palette, m: &AppModel) -> Pill {
     let snap = m.snap.as_deref();
     let tinted =
@@ -376,20 +385,38 @@ fn pill(p: &Palette, m: &AppModel) -> Pill {
                 .into_iter()
                 .filter_map(|(on, name)| on.then_some(name))
                 .collect();
-                let short = L("Regular network", "Обычная сеть");
+                // Only beside Air is there a network to tell from another.
+                let air = m.air_on();
+                let short = if air {
+                    L("Regular network", "Обычная сеть")
+                } else {
+                    L("Connected", "Подключено")
+                };
                 let mut label = short.to_owned();
                 for e in extras {
                     label.push_str(" · ");
                     label.push_str(e);
                 }
-                let port = port(*listen_port);
-                let tip = match lang() {
-                    Lang::En => format!(
-                        "Downloads use your regular internet connection, not the VPN{port}. They keep going when the adapter is gone."
+                let tip = match (lang(), air, listen_port) {
+                    (Lang::En, true, n) => format!(
+                        "Everything except VPN seeding uses your regular internet connection{}. It keeps going when the VPN adapter is gone.",
+                        port(*n)
                     ),
-                    Lang::Ru => format!(
-                        "Загрузки идут через обычный интернет, а не через VPN{port}. Без адаптера они не останавливаются."
+                    (Lang::Ru, true, n) => format!(
+                        "Всё, кроме раздачи через VPN, идёт через обычный интернет{}. Без адаптера VPN это не останавливается.",
+                        port(*n)
                     ),
+                    (Lang::En, false, Some(n)) => format!(
+                        "BoltTorrent takes connections on port {n}. Click for the network settings."
+                    ),
+                    (Lang::Ru, false, Some(n)) => format!(
+                        "BoltTorrent принимает подключения на порту {n}. Щёлкните, чтобы открыть настройки сети."
+                    ),
+                    (_, false, None) => L(
+                        "Click for the network settings.",
+                        "Щёлкните, чтобы открыть настройки сети.",
+                    )
+                    .to_owned(),
                 };
                 tinted(p.blue, 0.11, 0.32, glyph::GLOBE, label, short, tip)
             }
@@ -425,8 +452,8 @@ fn pill(p: &Palette, m: &AppModel) -> Pill {
             .to_owned(),
             L("No adapter chosen", "Адаптер не выбран"),
             L(
-                "Air seeds only through a VPN adapter. Click to choose it: Settings → Network",
-                "Эфир раздаёт только через адаптер VPN. Щёлкните, чтобы выбрать его: Настройки → Сеть",
+                "Air is seeding through a VPN adapter only. Click to choose the adapter: Settings → Network",
+                "Эфир — это раздача только через адаптер VPN. Щёлкните, чтобы выбрать адаптер: Настройки → Сеть",
             )
             .to_owned(),
         ),
@@ -436,8 +463,8 @@ fn pill(p: &Palette, m: &AppModel) -> Pill {
             0.40,
             glyph::WARNING,
             L(
-                "No adapter · traffic stopped",
-                "Нет адаптера · обмен остановлен",
+                "No adapter · Air stopped",
+                "Нет адаптера · Эфир стоит",
             )
             .to_owned(),
             L("No adapter", "Нет адаптера"),
@@ -462,13 +489,13 @@ fn pill(p: &Palette, m: &AppModel) -> Pill {
                 Lang::En => (
                     format!("Only {adapter} · kill switch"),
                     format!(
-                        "Air goes only through {adapter} ({where_}). If the adapter disappears, Air stops at once; downloads in Intake keep going. Click for Air's health."
+                        "Air, seeding through the VPN, goes only through {adapter} ({where_}). If the adapter disappears, Air stops at once; everything else keeps going. Click for Air's health."
                     ),
                 ),
                 Lang::Ru => (
                     format!("Только через {adapter}"),
                     format!(
-                        "Эфир идёт только через {adapter} ({where_}). Если адаптер пропадёт, Эфир сразу остановится, а загрузки в Приёмной продолжатся. Щёлкните, чтобы открыть «Здоровье Эфира»."
+                        "Эфир, раздача через VPN, идёт только через {adapter} ({where_}). Если адаптер пропадёт, Эфир сразу остановится, а остальное продолжит работать. Щёлкните, чтобы открыть «Здоровье Эфира»."
                     ),
                 ),
             };
@@ -623,7 +650,7 @@ impl Render for TitleBarView {
         let (fixes_n, fixes_red) = fixes::tally(m);
         let fixes_probe = fixes::badge_probe(m);
         let maximized = window.is_maximized();
-        let tabs = m.tabs().clone();
+        let tabs = m.tabs();
         let shown = tabs.shown();
         let count_of = |t: TabId| match t {
             TabId::Air => busy[0],
@@ -663,9 +690,10 @@ impl Render for TitleBarView {
             fit(&Widths {
                 // A few pixels of slack for the rounding of the layout.
                 room: window.viewport_size().width.as_f32()
-                    - 16.
+                    - chrome::lead(16., window)
                     - GAP
-                    - 3. * size::CAPTION_BUTTON
+                    - chrome::CAPTIONS
+                    - chrome::TAIL
                     - 4.,
                 brand: SIGN
                     + if demo {
@@ -678,7 +706,7 @@ impl Render for TitleBarView {
                 tabs: tab_widths,
                 palette: 34.,
                 word: 8. + tw(window, L("Commands", "Команды"), 12., FontWeight::NORMAL),
-                kbd: 8. + 12. + tw(window, "Ctrl+P", 10.5, FontWeight::MEDIUM),
+                kbd: 8. + 12. + tw(window, &crate::keys::shown("Ctrl+P"), 10.5, FontWeight::MEDIUM),
                 net_full: 16. + dot + 8. + tw(window, &pill.label, 11.5, FontWeight::MEDIUM),
                 net_short: 16. + dot + 8. + tw(window, &pill.short, 11.5, FontWeight::MEDIUM),
                 net_dot: 16. + dot,
@@ -805,6 +833,7 @@ impl Render for TitleBarView {
                     slot + 1
                 ),
             };
+            let hint = crate::i18n::here(hint);
             // The label lights up as the highlight arrives under it (same weight, only colour).
             let color = theme::mix(p.text, p.text_2, lit[slot]);
             let (hover, press) = (p.text, p.raise_2);
@@ -1088,7 +1117,7 @@ impl Render for TitleBarView {
                         .line_height(theme::fs(12.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.text_2)
-                        .child("Ctrl+P"),
+                        .child(crate::keys::shown("Ctrl+P")),
                 )
             });
         let palette_btn = tool(
@@ -1334,8 +1363,9 @@ impl Render for TitleBarView {
                     .flex()
                     .items_center()
                     .gap(px(GAP))
-                    .pl(px(16.))
-                    .window_control_area(WindowControlArea::Drag)
+                    .pl(px(chrome::lead(16., window)))
+                    .pr(px(chrome::TAIL))
+                    .map(|d| chrome::drag(d, window, cx))
                     .child(brand)
                     .child(switch)
                     .child(palette_btn)
@@ -1346,7 +1376,7 @@ impl Render for TitleBarView {
                     .child(theme_btn)
                     .child(settings),
             )
-            .child(caps)
+            .children((chrome::CAPTIONS > 0.).then_some(caps))
             .children(menu_el)
     }
 }

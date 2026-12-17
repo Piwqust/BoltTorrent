@@ -7,7 +7,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
     AppContext as _, Context, Entity, Focusable as _, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -220,7 +220,7 @@ impl Render for LockView {
                     .id("lock-drag")
                     .flex_1()
                     .h_full()
-                    .window_control_area(WindowControlArea::Drag),
+                    .map(|d| crate::chrome::drag(d, window, cx)),
             )
             .child(caption_buttons(&p, window.is_maximized()));
         let page = div()

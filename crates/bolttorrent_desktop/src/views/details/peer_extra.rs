@@ -529,8 +529,8 @@ impl DetailsView {
             return body
                 .child(ui::note(
                     L(
-                        "Air never uses HTTP sources: they would download around the adapter, and Air only seeds.",
-                        "Эфир не использует HTTP-источники: они качали бы в обход адаптера, а Эфир только раздаёт.",
+                        "Seeding through the VPN (Air) has no HTTP sources: they would download around the adapter, and Air only seeds.",
+                        "У раздачи через VPN (Эфира) нет HTTP-источников: они качали бы в обход адаптера, а Эфир только раздаёт.",
                     ),
                     p,
                 ))

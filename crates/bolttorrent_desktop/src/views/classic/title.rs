@@ -16,7 +16,8 @@ use gpui_kit::component::{
 use gpui_kit::{
     Action, Anchor, AnyElement, Context, Div, Focusable as _, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, point, px,
+    StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, point,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -43,16 +44,22 @@ use crate::{
     },
 };
 
+#[cfg(target_os = "macos")]
+pub mod mac;
+
 use super::{
-    About, ClassicView, InvertSelection, LookClassic, LookTablo, PauseSelected, QueueDownSelected,
-    QueueUpSelected, Quit, RemoveSelected, SelectAll, ShowBothNets, ShowKeys, StartSelected,
-    TITLE_H, TogglePane,
+    About, AirSettings, ClassicView, InvertSelection, LookClassic, LookTablo, PauseSelected,
+    QueueDownSelected, QueueUpSelected, Quit, RemoveSelected, SelectAll, ShowBothNets, ShowKeys,
+    StartSelected, TITLE_H, TogglePane, ToggleSide,
 };
 
 
 /// Windows' minimize, maximize and close, through GPUI's window control areas (snap layouts
-/// included), as Tablo's title bar draws them.
+/// included), as Tablo's title bar draws them. A Mac draws its own (`crate::chrome`).
 pub fn caption_buttons(p: &Palette, maximized: bool) -> Div {
+    if crate::chrome::CAPTIONS == 0. {
+        return div();
+    }
     let cap = |id: &'static str, g: char, area: WindowControlArea, close: bool| {
         let (hover_bg, hover_fg): (Hsla, Hsla) = if close {
             (gpui_kit::rgb(0xc42b1c).into(), gpui_kit::white())
@@ -102,8 +109,12 @@ pub fn caption_buttons(p: &Palette, maximized: bool) -> Div {
 
 /// What the menus need to know when they open.
 #[derive(Clone)]
-struct Now {
+pub struct Now {
     mode: Kind,
+    /// Seeding through a VPN is on: the networks and Air's health have something to say.
+    air: bool,
+    /// The sidebar is there.
+    side: bool,
     look: Look,
     quiet: bool,
     /// The docked details pane is on screen: not hidden by the layout, not folded, not in a
@@ -129,7 +140,7 @@ struct Now {
 }
 
 impl ClassicView {
-    fn now(&self, cx: &gpui_kit::App) -> Now {
+    pub(crate) fn now(&self, cx: &gpui_kit::App) -> Now {
         let m = self.model.read(cx);
         let targets = row_actions::targets(m, None);
         let sel = m.selected.get(m.mode).clone();
@@ -143,6 +154,8 @@ impl ClassicView {
         let detached = crate::views::popout::is_open(cx, crate::layout::Panel::Details);
         Now {
             mode: m.mode,
+            air: m.air_on(),
+            side: m.prefs.layout.classic.side,
             look: m.look(),
             quiet: m
                 .snap
@@ -424,25 +437,30 @@ fn lines(which: Menu, n: &Now) -> Vec<Line> {
                 None => n.mode == k,
             };
             let mut v = Vec::new();
-            if let Some(net) = n.net {
+            if let Some(net) = n.net.filter(|_| n.air) {
                 v.push(check(
                     L("Both networks", "Обе сети"),
                     net.is_none(),
                     ShowBothNets,
                 ));
             }
+            if n.air {
+                v.extend([
+                    check(
+                        L("Regular network", "Обычная сеть"),
+                        shows(Kind::Intake),
+                        ShowIntake,
+                    ),
+                    check(
+                        L("Air (through the VPN)", "Эфир (через VPN)"),
+                        shows(Kind::Air),
+                        ShowAir,
+                    ),
+                    Line::Sep,
+                ]);
+            }
             v.extend([
-                check(
-                    L("Intake (downloads)", "Приёмная (загрузки)"),
-                    shows(Kind::Intake),
-                    ShowIntake,
-                ),
-                check(
-                    L("Air (seeding)", "Эфир (раздача)"),
-                    shows(Kind::Air),
-                    ShowAir,
-                ),
-                Line::Sep,
+                check(L("Sidebar", "Боковая панель"), n.side, ToggleSide),
                 check(
                     L("Details pane", "Панель подробностей"),
                     n.pane_shown,
@@ -466,7 +484,8 @@ fn lines(which: Menu, n: &Now) -> Vec<Line> {
             ]);
             v
         }
-        Menu::Tools => vec![
+        Menu::Tools => {
+            let mut v = vec![
             item(
                 L("Command palette", "Палитра команд"),
                 "command",
@@ -479,7 +498,17 @@ fn lines(which: Menu, n: &Now) -> Vec<Line> {
             ),
             check(L("Quiet upload", "Тихая отдача"), n.quiet, ToggleQuiet),
             item(L("Lock BoltTorrent", "Заблокировать BoltTorrent"), "lock", LockWindow),
-            item(L("Air health…", "Здоровье Эфира…"), "heart-pulse", ShowHealth),
+            if n.air {
+                item(L("Air health…", "Здоровье Эфира…"), "heart-pulse", ShowHealth)
+            } else {
+                item(
+                    L("Seeding through a VPN…", "Раздача через VPN…"),
+                    "radio-tower",
+                    AirSettings,
+                )
+            },
+            ];
+            v.extend([
             Line::Sep,
             Line::Sub {
                 label: L("When downloads finish", "Когда всё скачается").to_owned(),
@@ -514,7 +543,9 @@ fn lines(which: Menu, n: &Now) -> Vec<Line> {
             ),
             Line::Sep,
             item(L("Settings…", "Настройки…"), "settings", OpenSettings),
-        ],
+            ]);
+            v
+        }
         Menu::Help => vec![
             item(
                 L("Keyboard shortcuts", "Горячие клавиши"),
@@ -830,8 +861,8 @@ impl ClassicView {
                     .h_full()
                     .flex()
                     .items_center()
-                    .pl(px(14.))
-                    .window_control_area(WindowControlArea::Drag)
+                    .pl(px(crate::chrome::lead(14., window)))
+                    .map(|d| crate::chrome::drag(d, window, cx))
                     .child(brand)
                     .child(menus)
                     .children(demo_badge),
@@ -857,6 +888,8 @@ mod tests {
             .is_some_and(|t| can_order(t) && t.queue_pos.is_some());
         Now {
             mode,
+            air: true,
+            side: true,
             look: Look::Classic,
             quiet: false,
             pane_shown: true,
@@ -1017,6 +1050,24 @@ mod tests {
         // A pane that does not show is not ticked.
         n.pane_shown = false;
         assert!(!checked(&n).contains(&TogglePane.name()));
+    }
+
+    /// Nothing of the VPN in the menus until it is turned on, but the way to it.
+    #[test]
+    fn without_the_vpn_the_menus_do_not_speak_of_networks() {
+        let _g = TEST_LOCK.lock();
+        set_lang(Lang::Ru);
+        let mut n = now_with(None, Kind::Intake);
+        n.net = Some(None);
+        n.air = false;
+        for (label, action, _, _) in all(&n) {
+            assert!(!label.contains("Эфир") && !label.contains("сеть"), "{label}");
+            assert_ne!(action, ShowAir.name());
+        }
+        assert!(all(&n).iter().any(|i| i.1 == AirSettings.name()));
+        n.air = true;
+        assert!(all(&n).iter().any(|i| i.1 == ShowHealth.name()));
+        set_lang(Lang::En);
     }
 
     #[test]

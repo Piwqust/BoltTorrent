@@ -530,8 +530,12 @@ pub fn row(engine: &Engine, hash: &str) -> TorrentRow {
 
 // ---- fake DNS server ---------------------------------------------------------------------
 
+/// Where the fake DNS servers listen: an address of their own, so nothing they answer can leave
+/// the machine. A Mac has one loopback address only.
+pub const DNS_HOST: &str = if cfg!(target_os = "macos") { "127.0.0.1" } else { "127.0.0.53" };
+
 /// Answers every A query with 127.0.0.1 (AAAA queries get no records) and records the names
-/// asked. It listens on 127.0.0.53, so nothing it answers can leave the machine.
+/// asked.
 pub struct FakeDns {
     pub addr: SocketAddr,
     pub queries: Arc<Mutex<Vec<String>>>,
@@ -539,7 +543,7 @@ pub struct FakeDns {
 
 impl FakeDns {
     pub async fn start() -> Self {
-        let dns = tokio::net::UdpSocket::bind("127.0.0.53:0").await.unwrap();
+        let dns = tokio::net::UdpSocket::bind((DNS_HOST, 0)).await.unwrap();
         let addr = dns.local_addr().unwrap();
         let queries = Arc::new(Mutex::new(Vec::<String>::new()));
         let q2 = queries.clone();
@@ -721,6 +725,44 @@ pub fn bound_peer_options(mode: ListenerMode, enable_tcp: bool) -> SessionOption
 // ---- socket table of this process --------------------------------------------------------
 
 /// "TCP <state> <local> -> <remote>" and "UDP <local>" lines for every socket of this process.
+#[cfg(target_os = "macos")]
+pub fn socket_table() -> Vec<String> {
+    let out = std::process::Command::new("/usr/sbin/lsof")
+        .args(["-nP", "-a", "-i", "-F", "PtnT", "-p"])
+        .arg(std::process::id().to_string())
+        .output()
+        .expect("lsof");
+    let state = |s: &str| match s {
+        "LISTEN" => "Listen".to_owned(),
+        "ESTABLISHED" => "Established".to_owned(),
+        "SYN_SENT" => "SynSent".to_owned(),
+        "CLOSE_WAIT" => "CloseWait".to_owned(),
+        other => other.to_owned(),
+    };
+    // One field a line; a socket begins with its descriptor ("f12").
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut table = Vec::new();
+    for socket in text.split("\nf").skip(1) {
+        let field = |key: &str| {
+            let mut lines = socket.lines().skip(1);
+            lines.find_map(|l| l.strip_prefix(key)).unwrap_or_default().to_owned()
+        };
+        let any = if field("t") == "IPv6" { "::" } else { "0.0.0.0" };
+        let name = field("n");
+        let (local, remote) = name.split_once("->").unwrap_or((&name, "*:0"));
+        let addr = |a: &str| a.replace('*', any).replace(['[', ']'], "");
+        if field("P") == "TCP" {
+            let st = state(&field("TST="));
+            table.push(format!("TCP {st} {} -> {}", addr(local), addr(remote)));
+        } else {
+            table.push(format!("UDP {}", addr(local)));
+        }
+    }
+    table
+}
+
+/// "TCP <state> <local> -> <remote>" and "UDP <local>" lines for every socket of this process.
+#[cfg(windows)]
 pub fn socket_table() -> Vec<String> {
     use std::os::windows::process::CommandExt;
     let pid = std::process::id();
@@ -751,6 +793,7 @@ pub fn socket_table() -> Vec<String> {
 
 /// The same lines as `socket_table`, read from `netstat -ano` (no WMI). netstat does not list
 /// TCP sockets that are only bound, which no audit here relies on.
+#[cfg(windows)]
 fn netstat_table(pid: u32) -> Vec<String> {
     use std::os::windows::process::CommandExt;
     let out = std::process::Command::new("netstat")

@@ -191,7 +191,7 @@ impl Metainfo {
         let unfit_name = std::iter::once(&name)
             .filter(|n| !n.is_empty())
             .chain(files.iter().flat_map(|f: &PreviewFile| &f.path))
-            .find(|n| !fits_windows(n))
+            .find(|n| !fits(n))
             .cloned();
         if unfit_name.is_some() {
             names_on_disk(&mut files);
@@ -262,7 +262,7 @@ impl Metainfo {
 
 pub(crate) fn validate_component(name: &str) -> anyhow::Result<()> {
     refuse_unsafe(name)?;
-    if !fits_windows(name) {
+    if !fits(name) {
         bail!("Unsafe Windows name in .torrent file: {name}");
     }
     Ok(())
@@ -308,27 +308,32 @@ fn is_refused(c: char) -> bool {
     c < ' ' || ":<>\"|?*".contains(c)
 }
 
-/// The longest name of a file or folder, in UTF-16 units.
+/// The longest name of a file or folder, in UTF-16 units: on Windows and on a Mac's drive.
 const LONGEST_NAME: usize = 255;
 
-fn fits_windows(name: &str) -> bool {
-    !cfg!(windows)
-        || !(is_device(name)
+/// Whether a file here can have this name. A Mac takes any but one that is too long.
+fn fits(name: &str) -> bool {
+    let too_long = || name.encode_utf16().count() > LONGEST_NAME;
+    if cfg!(windows) {
+        !(is_device(name)
             || name.ends_with(['.', ' '])
             || name.chars().any(is_refused)
-            || name.encode_utf16().count() > LONGEST_NAME)
+            || too_long())
+    } else {
+        !(cfg!(target_os = "macos") && too_long())
+    }
 }
 
 /// The name as it can be on disk, changed the way qBittorrent (libtorrent) does: "_" for each
 /// character Windows refuses, no dots or spaces at the end, a name that is too long cut with
 /// its extension kept.
 fn fitted(name: &str) -> String {
-    if fits_windows(name) {
+    if fits(name) {
         return name.to_owned();
     }
     let mut fit: String = name
         .chars()
-        .map(|c| if is_refused(c) { '_' } else { c })
+        .map(|c| if cfg!(windows) && is_refused(c) { '_' } else { c })
         .collect();
     if fit.encode_utf16().count() > LONGEST_NAME {
         let extension = fit
@@ -364,7 +369,7 @@ fn names_on_disk(files: &mut [PreviewFile]) {
     let mut taken: HashMap<Vec<String>, HashSet<String>> = HashMap::new();
     for file in files.iter() {
         for (depth, name) in file.path.iter().enumerate() {
-            if fits_windows(name) {
+            if fits(name) {
                 taken
                     .entry(key(&file.path[..depth]))
                     .or_default()
@@ -376,7 +381,7 @@ fn names_on_disk(files: &mut [PreviewFile]) {
     for file in files {
         let own = file.path.clone();
         for depth in 0..own.len() {
-            if fits_windows(&own[depth]) {
+            if fits(&own[depth]) {
                 continue;
             }
             let name = given.entry(key(&own[..=depth])).or_insert_with(|| {
@@ -479,6 +484,18 @@ mod tests {
                 length: 1,
             })
             .collect()
+    }
+
+    /// A Mac takes the names Windows refuses; only one too long for its drive is cut.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_names_too_long_are_changed_on_a_mac() {
+        let long = format!("{}.mkv", "ж".repeat(300));
+        let mut files = files(&["What?.mkv", "nul.txt", "dots. .", &long]);
+        names_on_disk(&mut files);
+        let names: Vec<_> = files.iter().map(|f| f.path.join("/")).collect();
+        assert_eq!(names[..3], ["What?.mkv", "nul.txt", "dots. ."]);
+        assert_eq!(names[3], format!("{}.mkv", "ж".repeat(240)));
     }
 
     #[cfg(windows)]

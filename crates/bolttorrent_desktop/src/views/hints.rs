@@ -24,8 +24,8 @@ pub const SHORT_WINDOW: f32 = 720.;
 /// The bar's words.
 pub fn adapter_text() -> &'static str {
     L(
-        "Air needs a VPN adapter: without it seeding won't start",
-        "Эфиру нужен адаптер VPN: без него раздача не начнётся",
+        "VPN seeding (Air) needs an adapter: without one it won't start",
+        "Раздаче через VPN (Эфиру) нужен адаптер: без него она не начнётся",
     )
 }
 
@@ -96,7 +96,7 @@ fn card(id: &'static str, ring: bool, dense: bool, p: &Palette) -> Stateful<Div>
         .text_color(p.text)
 }
 
-/// The bar over Air's list: «Эфиру нужен адаптер VPN…» and the look's button, which opens
+/// The bar over Air's list: «Раздаче через VPN нужен адаптер…» and the look's button, which opens
 /// Settings → Network on the adapter's row (`AppModel::pick_adapter`).
 pub fn adapter_bar(button: AnyElement, dense: bool, p: &Palette) -> Stateful<Div> {
     card("air-need-adapter", true, dense, p)
@@ -239,7 +239,7 @@ mod tests {
         assert_eq!(folder_text("D:\\Downloads", None).2, None);
         assert_eq!(
             adapter_text(),
-            "Эфиру нужен адаптер VPN: без него раздача не начнётся"
+            "Раздаче через VPN (Эфиру) нужен адаптер: без него она не начнётся"
         );
         assert_eq!(qb_text(1), "Из\u{a0}qBittorrent можно перенести 1 раздачу");
         assert_eq!(qb_text(87), "Из\u{a0}qBittorrent можно перенести 87 раздач");

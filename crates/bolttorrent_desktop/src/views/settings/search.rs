@@ -331,8 +331,8 @@ impl SettingsView {
             L("Where the address and key come from", "Откуда взять адрес и ключ"),
         )
         .hint(L(
-            "Search asks Torznab indexers, such as Jackett or Prowlarr running on this computer. In Jackett, copy an indexer's Torznab feed address and the API key from the top of its page. Search and what you download from it use the regular internet and go to Intake, never to Air.",
-            "Поиск опрашивает индексаторы Torznab\u{a0}— например, Jackett или Prowlarr на этом компьютере. В\u{a0}Jackett скопируйте адрес Torznab-ленты индексатора и API-ключ сверху его страницы. Поиск и скачанное из него идут через обычный интернет и попадают в\u{a0}Приёмную, не в\u{a0}Эфир.",
+            "Search asks Torznab indexers, such as Jackett or Prowlarr running on this computer. In Jackett, copy an indexer's Torznab feed address and the API key from the top of its page.",
+            "Поиск опрашивает индексаторы Torznab\u{a0}— например, Jackett или Prowlarr на этом компьютере. В\u{a0}Jackett скопируйте адрес Torznab-ленты индексатора и API-ключ сверху его страницы.",
         ))
         .keywords("jackett prowlarr torznab api")
         .help(Term::Torznab)

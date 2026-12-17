@@ -222,8 +222,8 @@ impl Render for SessionStatsView {
                         .line_height(theme::fs(17.))
                         .text_color(p.text_3)
                         .child(L(
-                            "Air and Intake together. All-time counts the days BoltTorrent has kept; waste is data downloaded and thrown away (failed checks, pieces another peer finished first).",
-                            "Эфир и Приёмная вместе. «За всё время» — по дням, которые помнит BoltTorrent; потери — скачанное и выброшенное (не прошло проверку, кусок уже докачал другой пир).",
+                            "All-time counts the days BoltTorrent has kept; waste is data downloaded and thrown away (failed checks, pieces another peer finished first).",
+                            "«За всё время» — по дням, которые помнит BoltTorrent; потери — скачанное и выброшенное (не прошло проверку, кусок уже докачал другой пир).",
                         )),
                 );
             }

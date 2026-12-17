@@ -17,6 +17,7 @@ use tokio::{
 
 use super::meta::{self, ResultLine};
 
+#[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Results taken from one plugin in one search.
@@ -75,6 +76,9 @@ impl Runner {
             .kill_on_drop(true);
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
+        // A group of its own, so that `Family` can end what Python starts.
+        #[cfg(unix)]
+        cmd.process_group(0);
         cmd
     }
 
@@ -273,7 +277,7 @@ impl Tail {
 }
 
 /// The programs a plugin starts: they end with it. (On Windows ending a program leaves those it
-/// started; a job object takes them along.)
+/// started; a job object takes them along. Elsewhere they share a process group.)
 #[cfg(windows)]
 struct Family(windows_sys::Win32::Foundation::HANDLE);
 
@@ -324,13 +328,24 @@ impl Drop for Family {
     }
 }
 
-#[cfg(not(windows))]
-struct Family;
+#[cfg(unix)]
+struct Family(Option<i32>);
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 impl Family {
-    fn of(_: &Child) -> Self {
-        Self
+    fn of(child: &Child) -> Self {
+        Self(child.id().and_then(|id| i32::try_from(id).ok()))
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Family {
+    fn drop(&mut self) {
+        if let Some(group) = self.0.filter(|g| *g > 1) {
+            // SAFETY: the group this child was started as the leader of; with nobody left in it
+            // the call only fails.
+            unsafe { libc::killpg(group, libc::SIGKILL) };
+        }
     }
 }
 

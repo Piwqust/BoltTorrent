@@ -13,6 +13,20 @@ use crate::{
     shell::Task,
 };
 
+/// The help as it is on this system.
+pub fn help() -> String {
+    if cfg!(target_os = "macos") {
+        HELP.replace(
+            "%APPDATA%\\bolttorrent\\config.toml",
+            "~/Library/Application Support/BoltTorrent/config.toml",
+        )
+        .replace("without focus or taskbar button", "without focus")
+        .replace("start minimized, or in the tray when enabled", "start without the window")
+    } else {
+        HELP.to_owned()
+    }
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct Args {
     /// Made-up data instead of the engine.
@@ -112,6 +126,7 @@ pub const HELP: &str = "bolttorrent: BoltTorrent's window on GPUI + GPUI Kit
   --scenario normal|lost|empty|starting|firstday|noadapter   the demo engine's situation
              troubles        something to mend of every kind (the list «Что починить»)
              unwell          nobody gets into Air, downloads in trouble («Здоровье Эфира»)
+             plain           no VPN and no Air: what most people see
   --reach none               nobody has reached Air yet
   --help                     show this help
 ";

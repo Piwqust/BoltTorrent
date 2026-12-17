@@ -955,7 +955,8 @@ pub struct CreateRequest {
     pub piece_length: Option<u64>,
     pub comment: Option<String>,
     pub output: String,
-    pub seed: bool,
+    /// Seed it right away from where the files are, on this network.
+    pub seed: Option<Kind>,
     /// v1, v2 or hybrid.
     pub format: TorrentFormat,
     /// The tier of each tracker in `trackers` (an empty line in the box starts a new tier).
@@ -980,7 +981,7 @@ pub struct Created {
     pub file: String,
     /// BEP 52: the v2 info hash of a v2 or hybrid torrent.
     pub info_hash_v2: Option<String>,
-    /// The file was made, but Air did not take it: why, in the engine's words.
+    /// The file was made, but the list did not take it: why, in the engine's words.
     pub seed_error: Option<String>,
 }
 

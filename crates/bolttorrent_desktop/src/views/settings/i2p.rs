@@ -59,6 +59,11 @@ impl I2pPage {
     pub(super) fn view(&self) -> Option<&I2pView> {
         self.view.as_ref()
     }
+
+    /// The engine answered, one way or the other: the groups have the rows they will have.
+    pub(super) fn settled(&self) -> bool {
+        self.view.is_some() || self.failed
+    }
 }
 
 fn box_value(b: I2pBox, s: &I2pSettings) -> String {
@@ -384,13 +389,14 @@ impl SettingsView {
         }
     }
 
-    /// Network, at the end: I2P for Intake and its tunnels (two groups of Intake).
+    /// Network: I2P and its tunnels (two groups of the regular network).
     pub(super) fn i2p_groups(
         &mut self,
         p: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<ui::Group> {
+        let air = self.air_on(cx);
         let Some(view) = self.i2p.view.clone() else {
             let row = if self.i2p.failed {
                 self.retry_row(
@@ -406,7 +412,7 @@ impl SettingsView {
             } else {
                 Self::loading_row("set-i2p-loading")
             };
-            return vec![ui::Group::new("I2P").intake().row(row)];
+            return vec![ui::Group::new("I2P").intake(air).row(row)];
         };
         let (s, st) = (&view.settings, &view.state);
         let on = s.enabled;
@@ -418,8 +424,8 @@ impl SettingsView {
                 s,
                 L("Peers on I2P (experimental)", "Пиры в\u{a0}сети I2P (экспериментально)"),
                 L(
-                    "Downloads also look for peers on the anonymous I2P network. Needs an I2P router: i2pd, or Java I2P with SAM on. Air never uses I2P.",
-                    "Загрузки ищут пиров ещё и в\u{a0}анонимной сети I2P. Нужен маршрутизатор I2P: i2pd или Java I2P с\u{a0}включённым SAM. Эфир I2P не использует.",
+                    "Downloads also look for peers on the anonymous I2P network. Needs an I2P router: i2pd, or Java I2P with SAM on.",
+                    "Загрузки ищут пиров ещё и в\u{a0}анонимной сети I2P. Нужен маршрутизатор I2P: i2pd или Java I2P с\u{a0}включённым SAM.",
                 ),
                 p,
                 window,
@@ -542,7 +548,7 @@ impl SettingsView {
             .keywords("pex")
             .help(Term::Pex);
         let main = ui::Group::new("I2P")
-            .intake()
+            .intake(air)
             .icon("ghost")
             .about(L(
                 "A hidden network for more privacy. Needs an I2P router of its own",
@@ -606,7 +612,7 @@ impl SettingsView {
             ),
         ];
         let mut tunnels = ui::Group::new(L("I2P tunnels", "Туннели I2P"))
-            .intake()
+            .intake(air)
             .icon("git-branch")
             .about(L(
                 "Privacy against speed inside I2P. Usually left alone",

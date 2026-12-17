@@ -59,3 +59,34 @@ jobs:
 
       - name: Clippy
         run: cargo clippy --locked --release --all-targets -- -D warnings
+
+  mac:
+    name: Tests and clippy (macOS)
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      # what only Windows has: the classic window, the installer, the Windows integration
+      NOT_HERE: --exclude bolttorrent --exclude bolttorrent-setup --exclude bolttorrent-winint
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
+        with:
+          toolchain: "1.100.0"
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: macos
+
+      - name: Test the app and the patched torrent libraries
+        run: cargo test --locked --workspace $NOT_HERE --no-fail-fast
+
+      - name: Clippy
+        run: cargo clippy --locked --release --workspace $NOT_HERE --all-targets -- -D warnings
+
+      - name: BoltTorrent.app
+        run: tools/mac/build.sh

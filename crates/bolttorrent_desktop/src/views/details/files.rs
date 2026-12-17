@@ -310,8 +310,8 @@ impl DetailsView {
                         )
                     } else {
                         L(
-                            "Air seeds the files as they are and changes nothing on disk.",
-                            "Эфир раздаёт файлы как есть, ничего не меняя на диске.",
+                            "The files are seeded through the VPN as they are: nothing changes on disk.",
+                            "Файлы раздаются через VPN как есть: на диске ничего не меняется.",
                         )
                     }),
             );

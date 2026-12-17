@@ -9,8 +9,8 @@ use crate::{
 pub fn group_name(g: AwardGroup) -> &'static str {
     match g {
         AwardGroup::Sharing => L("Sharing", "Раздача"),
-        AwardGroup::Intake => L("Intake", "Приёмная"),
-        AwardGroup::Network => L("Air and network", "Эфир и сеть"),
+        AwardGroup::Intake => L("Downloads", "Загрузки"),
+        AwardGroup::Network => L("Network", "Сеть"),
         AwardGroup::Constancy => L("Constancy", "Постоянство"),
         AwardGroup::Rarity => L("Rarity", "Редкость"),
         AwardGroup::Master => L("Mastery", "Мастер"),
@@ -89,23 +89,17 @@ pub fn text(a: Award) -> (&'static str, &'static str) {
         Award::FirstDownload => (
             L("First download", "Первая загрузка"),
             L(
-                "Download a torrent to the end in Intake",
-                "Скачать раздачу до конца в Приёмной",
+                "Download a torrent to the end",
+                "Скачать раздачу до конца",
             ),
         ),
         Award::Downloads10 => (
             L("Ten downloads", "Десять загрузок"),
-            L(
-                "Download 10 torrents in Intake",
-                "Скачать 10 раздач в Приёмной",
-            ),
+            L("Download 10 torrents", "Скачать 10 раздач"),
         ),
         Award::Downloads100 => (
             L("A hundred downloads", "Сто загрузок"),
-            L(
-                "Download 100 torrents in Intake",
-                "Скачать 100 раздач в Приёмной",
-            ),
+            L("Download 100 torrents", "Скачать 100 раздач"),
         ),
         Award::Down100G => (
             L("Stocked up", "Запасы"),
@@ -118,29 +112,29 @@ pub fn text(a: Award) -> (&'static str, &'static str) {
         Award::FirstIncoming => (
             L("Found you", "Вас нашли"),
             L(
-                "A peer connects to Air by itself, through the VPN",
-                "Пир сам подключился к Эфиру через VPN",
+                "A peer connects to your VPN seeding by itself",
+                "Пир сам подключился к вашей раздаче через VPN",
             ),
         ),
         Award::AirDay => (
             L("A day on air", "Сутки в эфире"),
             L(
-                "Keep Air up for 24 hours without a drop",
-                "24 часа Эфира без обрыва",
+                "Seed through the VPN for 24 hours without a drop",
+                "24 часа раздачи через VPN без обрыва",
             ),
         ),
         Award::AirWeek => (
             L("A week on air", "Неделя в эфире"),
             L(
-                "Keep Air up for 7 days without a drop",
-                "7 дней Эфира без обрыва",
+                "Seed through the VPN for 7 days without a drop",
+                "7 дней раздачи через VPN без обрыва",
             ),
         ),
         Award::AirMonth => (
             L("A month on air", "Месяц в эфире"),
             L(
-                "Keep Air up for 30 days without a drop",
-                "30 дней Эфира без обрыва",
+                "Seed through the VPN for 30 days without a drop",
+                "30 дней раздачи через VPN без обрыва",
             ),
         ),
         Award::Crowd25 => (
@@ -231,8 +225,8 @@ pub fn text(a: Award) -> (&'static str, &'static str) {
         Award::Phoenix => (
             L("Phoenix", "Феникс"),
             L(
-                "Air came back after its adapter was lost",
-                "Эфир вернулся после потери адаптера",
+                "VPN seeding came back after its adapter was lost",
+                "Раздача через VPN вернулась после потери адаптера",
             ),
         ),
         Award::SuperSeed => (

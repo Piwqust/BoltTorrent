@@ -965,8 +965,8 @@ impl SettingsView {
             "set-al-added",
             L("Torrent added", "Раздача добавлена"),
             L(
-                "For every torrent added to Intake or Air, also by RSS, watch folders and links.",
-                "О\u{a0}каждой раздаче, добавленной в\u{a0}Приёмную или Эфир, в\u{a0}том числе из RSS, папок слежения и по ссылкам",
+                "For every torrent added, also by RSS, watch folders and links.",
+                "О\u{a0}каждой добавленной раздаче, в\u{a0}том числе из RSS, папок слежения и по ссылкам",
             ),
             &a,
             |a| &mut a.added,
@@ -977,8 +977,8 @@ impl SettingsView {
             "set-notify-done",
             L("Download finished", "Загрузка завершена"),
             L(
-                "For each finished Intake download, with a button to open its folder.",
-                "О\u{a0}каждой готовой загрузке Приёмной, с\u{a0}кнопкой «Открыть папку»",
+                "For each finished download, with a button to open its folder.",
+                "О\u{a0}каждой готовой загрузке, с\u{a0}кнопкой «Открыть папку»",
             ),
             app,
             a.show,
@@ -989,10 +989,10 @@ impl SettingsView {
         );
         let adapter = self.app_check(
             "set-notify-adapter",
-            L("Air stopped", "Эфир остановился"),
+            L("Seeding through the VPN stopped", "Раздача через VPN остановилась"),
             L(
-                "When the VPN adapter disappears and Air stops seeding.",
-                "Когда пропал адаптер VPN и Эфир перестал раздавать",
+                "When the VPN's adapter disappears.",
+                "Когда пропал адаптер VPN",
             ),
             app,
             a.show,
@@ -1034,7 +1034,7 @@ impl SettingsView {
             .row(show)
             .row(added)
             .row(done)
-            .row(adapter)
+            .rows(self.air_on(cx).then_some(adapter))
             .row(io)
             .row(tracker);
 
@@ -1075,9 +1075,16 @@ impl SettingsView {
                 "Send an e-mail when a download finishes",
                 "Присылать письмо, когда загрузка готова",
             ),
-            L(
-                "Name, size, folder and how long it took. Sent over the regular network, never through Air's adapter.",
-                "Название, размер, папка и сколько качалось. Уходит через обычную сеть, никогда через адаптер Эфира",
+            &ui::and_air(
+                self.air_on(cx),
+                L(
+                    "Name, size, folder and how long it took.",
+                    "Название, размер, папка и сколько качалось",
+                ),
+                L(
+                    "Never sent through the VPN's adapter.",
+                    "Через адаптер VPN письмо не уходит",
+                ),
             ),
             &a,
             |a| &mut a.mail.enabled,
@@ -1473,8 +1480,8 @@ impl SettingsView {
             "set-rss-auto",
             L("Download by the RSS rules", "Скачивать по правилам RSS"),
             L(
-                "The rules add matching items to Intake by themselves; Air never uses RSS.",
-                "Правила сами добавляют подходящие записи в\u{a0}Приёмную; Эфир RSS не использует",
+                "The rules add matching items by themselves.",
+                "Правила сами добавляют подходящие записи",
             ),
             &r,
             |r| &mut r.auto_download,
@@ -1536,11 +1543,11 @@ impl SettingsView {
             }),
         );
         let downloading = ui::Group::new(L("Auto-download", "Автозагрузка"))
-            .intake()
+            .intake(self.air_on(cx))
             .icon("bot")
             .about(L(
-                "Intake downloads new episodes by itself, by your rules",
-                "Приёмная сама качает новые серии по вашим правилам",
+                "New episodes download by themselves, by your rules",
+                "Новые серии качаются сами, по вашим правилам",
             ))
             .row(auto)
             .row(repacks)

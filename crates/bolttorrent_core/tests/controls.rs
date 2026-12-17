@@ -2,7 +2,7 @@
 //! trackers, moving a download, seeding limits and queues, names, categories and tags,
 //! engine options and banned peers. Everything runs on loopback, like `seed.rs`; Intake's
 //! DHT, LSD and UPnP stay off (`test_config`).
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 mod common;
 

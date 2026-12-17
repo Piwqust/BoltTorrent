@@ -161,7 +161,7 @@ impl Shared {
             status.url_error = None;
         }
         if session_changes(&before, &next) {
-            self.restart_session(Kind::Intake, "Changing Intake's tracker settings")
+            self.restart_session(Kind::Intake, "Changing the tracker settings")
                 .await;
         }
         self.extras.poke.notify_one();
@@ -422,7 +422,7 @@ async fn run(sh: Weak<Shared>, shutdown: CancellationToken) {
                 }
                 if listeners.is_empty() {
                     let why = if failed.is_empty() {
-                        "Intake has no IPv4 address to listen on".to_owned()
+                        "There is no IPv4 address to listen on".to_owned()
                     } else {
                         format!("port {} is not available: {}", key.port, failed.join("; "))
                     };
@@ -579,7 +579,7 @@ async fn run(sh: Weak<Shared>, shutdown: CancellationToken) {
                 && let Some(session) = &session
             {
                 tracing::info!(
-                    "Intake's address or port changed: announcing to every tracker again"
+                    "The address or the port changed: announcing to every tracker again"
                 );
                 session.with_torrents(|all| {
                     for (_, handle) in all {
@@ -614,12 +614,12 @@ async fn run(sh: Weak<Shared>, shutdown: CancellationToken) {
     }
 }
 
-/// Intake's IPv4 address: its adapter's, or that of the adapter Windows routes through.
+/// Intake's IPv4 address: its adapter's, or that of the adapter the system routes through.
 fn intake_ipv4(binding: &Option<IntakeBinding>) -> Option<Ipv4Addr> {
     if let Some(b) = binding {
         return b.adapter.ipv4;
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let adapters = librqbit::dualstack::list_adapters().ok()?;
         let index = librqbit::dualstack::ipv4_default_route(&adapters).ok()??;
@@ -628,48 +628,52 @@ fn intake_ipv4(binding: &Option<IntakeBinding>) -> Option<Ipv4Addr> {
             .find(|a| a.index == index)
             .and_then(|a| a.ipv4.first().copied())
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     None
 }
 
 /// Where NAT-PMP asks: (this computer's address, the router), for Intake's adapter or the one
-/// Windows routes through. Never a router behind Air's adapter.
+/// the system routes through. Never a router behind Air's adapter.
 fn natpmp_route(
     binding: &Option<IntakeBinding>,
     air: Option<&AdapterInfo>,
     air_name: &str,
 ) -> Result<(Ipv4Addr, Ipv4Addr), String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let adapters = librqbit::dualstack::list_adapters().map_err(|e| e.to_string())?;
         let index = binding.as_ref().map(|b| b.adapter.index);
         let Some((index, gateway)) = librqbit::dualstack::ipv4_default_gateway(&adapters, index)
             .map_err(|e| e.to_string())?
         else {
-            return Err("no router found for Intake's network".to_owned());
+            return Err("no router found on this network".to_owned());
         };
         let adapter = adapters
             .iter()
             .find(|a| a.index == index)
-            .ok_or_else(|| "no router found for Intake's network".to_owned())?;
+            .ok_or_else(|| "no router found on this network".to_owned())?;
         let is_air = air.is_some_and(|a| a.index == index)
             || adapter.name.eq_ignore_ascii_case(air_name.trim());
         if is_air {
             return Err(
-                "Windows routes Intake through Air's adapter: NAT-PMP is not used there".to_owned(),
+                if cfg!(windows) {
+                    "Windows routes downloads through Air's adapter: NAT-PMP is not used there"
+                } else {
+                    "The system routes downloads through Air's adapter: NAT-PMP is not used there"
+                }.to_owned(),
             );
         }
         let local = adapter
             .ipv4
             .first()
             .copied()
-            .ok_or_else(|| "Intake's adapter has no IPv4 address".to_owned())?;
+            .ok_or_else(|| "the adapter has no IPv4 address".to_owned())?;
         Ok((local, gateway))
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (binding, air, air_name);
-        Err("NAT-PMP is available only on Windows".to_owned())
+        Err("NAT-PMP is not available on this system".to_owned())
     }
 }
 
@@ -682,7 +686,7 @@ fn tracker_binds(binding: &Option<IntakeBinding>, air: Option<&AdapterInfo>) -> 
     if let Some(b) = binding {
         return b.adapter.ipv4.into_iter().collect();
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if let Ok(adapters) = librqbit::dualstack::list_adapters() {
         return addresses_but_air(
             adapters

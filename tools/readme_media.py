@@ -433,7 +433,7 @@ def cmd_social(a):
     import make
     logo = make.word_image(52, bolt.CHALK, bolt.LEMON)
     im.paste(logo, (64, 214), logo)
-    lines = ["A Windows BitTorrent client.", "Downloads on your connection,", "seeding only through your VPN."]
+    lines = ["A fast BitTorrent client", "for Windows and macOS,", "with two looks to choose from."]
     for i, s in enumerate(lines):
         d.text((66, 310 + i * 40), s, font=font("regular", 29), fill=t["muted"])
     im.save(a.out, optimize=True)

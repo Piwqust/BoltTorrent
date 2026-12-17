@@ -13,6 +13,9 @@
 mod anim;
 pub mod empty_pane;
 mod filter_acts;
+mod groups;
+mod labels;
+pub mod many;
 pub mod picker;
 mod pop;
 mod side;
@@ -20,6 +23,8 @@ mod status;
 mod strip;
 mod table;
 mod title;
+#[cfg(target_os = "macos")]
+pub use title::mac as menu_bar;
 mod toolbar;
 mod ui;
 
@@ -34,7 +39,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::{
     Anchor, App, AppContext as _, Bounds, Context, DragMoveEvent, Entity, FocusHandle,
-    Focusable as _, InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent,
+    Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent,
     ModifiersChangedEvent, MouseButton, ParentElement as _, Pixels, Point, Render, ScrollHandle,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, actions, div,
     prelude::FluentBuilder as _, px,
@@ -43,6 +48,7 @@ use gpui_kit::{
 use crate::{
     api::{Kind, SessionStats, Source, StateName, Torrent},
     i18n::{L, Lang, lang},
+    keys,
     layout::{self, ClassicLayout, Column, PaneDock, Panel, Section},
     model::{AppModel, Gate, ToastTone},
     motion,
@@ -84,6 +90,10 @@ actions!(
         TogglePane,
         /// Ctrl+Shift+J: the details pane under the table or beside it
         SwapPaneDock,
+        /// View → Sidebar (Ctrl+B)
+        ToggleSide,
+        /// Tools → Seeding through a VPN: where it is turned on
+        AirSettings,
         /// View → Look
         LookTablo,
         LookClassic,
@@ -114,13 +124,17 @@ const TABLE_MIN: f32 = 420.;
 /// Hints in the menus for the keys the table already has.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("delete", RemoveSelected, Some(ROOT)),
-        KeyBinding::new("ctrl-a", SelectAll, Some(ROOT)),
-        KeyBinding::new("ctrl-shift-a", InvertSelection, Some(ROOT)),
-        KeyBinding::new("alt-up", QueueUpSelected, Some(ROOT)),
-        KeyBinding::new("alt-down", QueueDownSelected, Some(ROOT)),
-        KeyBinding::new("ctrl-j", TogglePane, Some(ROOT)),
-        KeyBinding::new("ctrl-shift-j", SwapPaneDock, Some(ROOT)),
+        keys::bind("delete", RemoveSelected, Some(ROOT)),
+        // A big keyboard of a Mac has ⌦ too.
+        #[cfg(target_os = "macos")]
+        gpui_kit::KeyBinding::new("delete", RemoveSelected, Some(ROOT)),
+        keys::bind("ctrl-a", SelectAll, Some(ROOT)),
+        keys::bind("ctrl-shift-a", InvertSelection, Some(ROOT)),
+        keys::bind("alt-up", QueueUpSelected, Some(ROOT)),
+        keys::bind("alt-down", QueueDownSelected, Some(ROOT)),
+        keys::bind("ctrl-j", TogglePane, Some(ROOT)),
+        keys::bind("ctrl-shift-j", SwapPaneDock, Some(ROOT)),
+        keys::bind("ctrl-b", ToggleSide, Some(ROOT)),
     ]);
 }
 
@@ -133,6 +147,36 @@ pub(crate) fn pane_width(l: &ClassicLayout, vw: f32) -> f32 {
         PaneDock::Right => l.pane_w.min(ClassicLayout::pane_w_max(main_w, TABLE_MIN)),
         _ => main_w,
     }
+}
+
+/// Whether a torrent can go up and down the download queue: not past its first and last places.
+pub(crate) fn queue_room(m: &AppModel, t: Option<&Torrent>) -> (bool, bool) {
+    let Some(q) = t
+        .filter(|t| t.kind == Kind::Intake && !t.finished)
+        .and_then(|t| t.queue_pos)
+    else {
+        return (false, false);
+    };
+    let last = m
+        .torrents_of(Kind::Intake)
+        .into_iter()
+        .filter(|t| !t.finished)
+        .filter_map(|t| t.queue_pos)
+        .max()
+        .unwrap_or(q);
+    (q > 0, q < last)
+}
+
+/// Help → About, as a toast.
+pub(crate) fn about(m: &mut AppModel, cx: &mut Context<AppModel>) {
+    let name = m.adapter_name().unwrap_or_else(|| "VPN".to_owned());
+    let more = match lang() {
+        _ if !m.air_on() => String::new(),
+        Lang::En => format!(" · Air seeds only through {name}"),
+        Lang::Ru => format!(" · Эфир раздаёт только через {name}"),
+    };
+    let text = format!("BoltTorrent {}{more}", bolttorrent_services::update::VERSION);
+    m.toast(text, ToastTone::Info, None, None, cx);
 }
 
 /// The narrowest a Classic toast gets: a sidebar made narrower than this lets it reach out.
@@ -168,41 +212,65 @@ pub(crate) fn toast_room(
     Spot::left(12., bottom, TOAST_W)
 }
 
+/// A download counts as standing still after this long without a byte.
+const STALLED_SECS: u64 = 60;
+
 /// The status groups of the sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Status {
     #[default]
     All,
+    /// Something moves right now, in or out.
+    Active,
     Downloading,
     Seeding,
     Completed,
     Paused,
     Queued,
+    /// Downloads that receive nothing.
+    Stalled,
     Checking,
     Errors,
 }
 
 impl Status {
-    pub const ALL: [Status; 8] = [
+    pub const ALL: [Status; 10] = [
         Status::All,
+        Status::Active,
         Status::Downloading,
         Status::Seeding,
         Status::Completed,
         Status::Paused,
         Status::Queued,
+        Status::Stalled,
         Status::Checking,
         Status::Errors,
     ];
 
+    /// Stays in the sidebar also when no torrent is in it.
+    pub fn always(self) -> bool {
+        matches!(
+            self,
+            Status::All
+                | Status::Active
+                | Status::Downloading
+                | Status::Seeding
+                | Status::Completed
+                | Status::Paused
+        )
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Status::All => L("All", "Все"),
+            Status::Active => L("Active", "Активные"),
+            Status::Stalled => L("Stalled", "Застряли"),
             Status::Downloading => L("Downloading", "Качаются"),
             Status::Seeding => L("Seeding", "Раздаются"),
             Status::Completed => L("Completed", "Завершены"),
             Status::Paused => L("Paused", "На паузе"),
             Status::Queued => L("Queued", "В очереди"),
-            Status::Checking => L("Checking", "Проверка"),
+            Status::Checking => L("Checking, moving", "Проверка, перенос"),
             Status::Errors => L("Errors", "Ошибки"),
         }
     }
@@ -211,12 +279,16 @@ impl Status {
         use StateName as S;
         match self {
             Status::All => true,
+            Status::Active => t.down_bps > 0 || t.up_bps > 0,
+            Status::Stalled => {
+                t.state == S::Downloading && t.down_bps == 0 && t.stalled_secs >= STALLED_SECS
+            }
             Status::Downloading => t.state == S::Downloading || (t.state == S::Moving && !t.finished),
             Status::Seeding => t.state == S::Seeding,
             Status::Completed => complete(t),
             Status::Paused => matches!(t.state, S::Paused | S::Done),
             Status::Queued => matches!(t.state, S::Queued | S::WaitingAdapter | S::WaitingNetwork),
-            Status::Checking => t.state == S::Checking,
+            Status::Checking => matches!(t.state, S::Checking | S::Moving),
             Status::Errors => t.state == S::Error,
         }
     }
@@ -247,6 +319,16 @@ pub fn site(host: &str) -> String {
     parts[parts.len().saturating_sub(n)..].join(".")
 }
 
+/// Runs `f` once a menu whose line was just pressed has closed and given the focus back to the
+/// table: what takes the focus for itself comes after that.
+pub(super) fn after_menu(
+    window: &mut Window,
+    cx: &mut App,
+    f: impl FnOnce(&mut Window, &mut App) + 'static,
+) {
+    window.defer(cx, move |window, cx| window.defer(cx, f));
+}
+
 /// Where the controls that open menus were drawn last frame, by name: the menus hang from them.
 pub(super) type Probes = Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>;
 
@@ -254,9 +336,15 @@ pub(super) type Probes = Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>;
 pub(super) type Run = std::rc::Rc<dyn Fn(&mut ClassicView, &mut Window, &mut Context<ClassicView>)>;
 
 /// A line of a menu of the layout (`ClassicView::popup`).
+#[derive(Clone)]
 pub(super) enum Pop {
     Sep,
     Title(&'static str),
+    Sub {
+        label: String,
+        icon: &'static str,
+        items: Vec<Pop>,
+    },
     Item {
         label: String,
         icon: Option<&'static str>,
@@ -267,6 +355,74 @@ pub(super) enum Pop {
 }
 
 impl Pop {
+    pub(super) fn sub(label: impl Into<String>, icon: &'static str, items: Vec<Pop>) -> Pop {
+        Pop::Sub {
+            label: label.into(),
+            icon,
+            items,
+        }
+    }
+
+    /// Puts the lines into a menu; they run on `view`.
+    pub(super) fn fill(
+        mut menu: PopupMenu,
+        items: Vec<Pop>,
+        view: &gpui_kit::WeakEntity<ClassicView>,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        // A menu with icons gives every line a 16 px slot (its icon, the check or a blank), so
+        // the labels line up.
+        let slots = items.iter().any(|i| {
+            matches!(
+                i,
+                Pop::Item { icon: Some(_), .. } | Pop::Item { checked: true, .. } | Pop::Sub { .. }
+            )
+        });
+        for it in items {
+            menu = match it {
+                Pop::Sep => menu.separator(),
+                Pop::Title(t) if slots => menu.item(theme::menu_title(t)),
+                Pop::Title(t) => menu.label(t),
+                Pop::Sub { label, icon, items } => {
+                    let view = view.clone();
+                    menu.submenu_with_icon(
+                        Some(theme::menu_icon(Some(icon), false)),
+                        label,
+                        window,
+                        cx,
+                        move |m, w, cx| {
+                            // A long list (tags, categories) scrolls.
+                            let long = items.len() > 18;
+                            let m = m.min_w(px(200.)).when(long, |m| m.scrollable(true));
+                            Pop::fill(m, items.clone(), &view, w, cx)
+                        },
+                    )
+                }
+                Pop::Item {
+                    label,
+                    icon,
+                    checked,
+                    disabled,
+                    run,
+                } => {
+                    let view = view.clone();
+                    let mut item = gpui_kit::component::menu::PopupMenuItem::new(label)
+                        .checked(checked)
+                        .disabled(disabled)
+                        .on_click(move |_, window, cx| {
+                            let _ = view.update(cx, |this, cx| run(this, window, cx));
+                        });
+                    if slots {
+                        item = item.icon(theme::menu_icon(icon, checked));
+                    }
+                    menu.item(item)
+                }
+            };
+        }
+        menu
+    }
+
     pub(super) fn item(
         label: impl Into<String>,
         icon: Option<&'static str>,
@@ -316,6 +472,9 @@ pub(crate) struct Frame<'a> {
     pub all: Vec<&'a Torrent>,
     /// What passes the filters, in the table's order.
     pub rows: Vec<&'a Torrent>,
+    /// The headings the rows are gathered under, if they are, and what the table draws.
+    pub groups: Vec<groups::Group>,
+    pub lines: Vec<groups::Line>,
     pub selected: Option<String>,
     pub picked: Vec<String>,
     pub search: String,
@@ -337,7 +496,10 @@ pub struct ClassicView {
     side_scroll: ScrollHandle,
     /// The sidebar's filters within the open network.
     status: Status,
+    /// The empty string: torrents without a category, without tags.
     category: Option<String>,
+    tag: Option<String>,
+    folder: Option<String>,
     tracker: Option<crate::views::list::find::TrackerFilter>,
     /// The merged list's network filter (the sidebar's «Сеть» items); none: both.
     net: Option<Kind>,
@@ -346,7 +508,23 @@ pub struct ClassicView {
     /// The steady order of the table, its "#" numbers, and what they were worked out for.
     order: Vec<usize>,
     numbers: HashMap<String, usize>,
-    order_for: Option<(Option<Kind>, Sort, u64)>,
+    order_for: Option<(Option<Kind>, Sort, layout::GroupBy, u64)>,
+    /// The group of each torrent of `order`, and the groups' names; empty without groups.
+    group_at: Vec<usize>,
+    group_names: Vec<String>,
+    /// What the table drew last, headings and rows, while it has headings.
+    lines: Vec<groups::Line>,
+    folded_groups: std::collections::HashSet<String>,
+    grouped_by: layout::GroupBy,
+    /// The table's sideways scroll, while its columns do not step aside (`ClassicLayout::wide`).
+    wide_scroll: ScrollHandle,
+    /// The window has room for the speed card of the sidebar.
+    tall: bool,
+    /// The sidebar's trackers with their counts, kept for a snapshot: taking every tracker's
+    /// host apart at each move of the pointer is dear with thousands of torrents.
+    sites: RefCell<Option<side::Sites>>,
+    /// A name being typed in the sidebar: a new category or tag, or another name for one.
+    naming: Option<labels::Naming>,
     /// The rows of the last frame, in order: the keys move through them.
     rows: Vec<String>,
     hovered: Option<String>,
@@ -422,10 +600,21 @@ impl ClassicView {
             side_scroll: ScrollHandle::new(),
             status: Status::All,
             category: None,
+            tag: None,
+            folder: None,
             tracker: None,
             net: None,
             filters_for: Some(mode),
             sort: Sort::default(),
+            group_at: Vec::new(),
+            group_names: Vec::new(),
+            lines: Vec::new(),
+            folded_groups: Default::default(),
+            grouped_by: layout::GroupBy::None,
+            wide_scroll: ScrollHandle::new(),
+            naming: None,
+            tall: true,
+            sites: RefCell::new(None),
             order: Vec::new(),
             numbers: HashMap::new(),
             order_for: None,
@@ -474,6 +663,10 @@ impl ClassicView {
 
     /// The menu bar shows: by the layout, or for a while by Alt.
     pub(super) fn menus_shown(&self, cx: &App) -> bool {
+        // A Mac has them at the top of the screen (`title::mac`).
+        if cfg!(target_os = "macos") {
+            return false;
+        }
         self.menu_peek || self.model.read(cx).prefs.layout.classic.menu_bar
     }
 
@@ -537,18 +730,34 @@ impl ClassicView {
             self.net = None;
         }
         if !self.passes(t) {
-            self.status = Status::All;
-            self.category = None;
-            self.tracker = None;
+            self.clear_filters();
         }
+        let by = m.prefs.layout.classic.group;
+        self.folded_groups
+            .remove(&groups::group_of(by, t, unix_now()).1);
         if !searched {
             self.model.update(cx, |m, cx| m.set_search(String::new(), cx));
         }
     }
 
+    /// The sidebar's filters let go; the search box is the model's.
+    fn clear_filters(&mut self) {
+        self.status = Status::All;
+        self.category = None;
+        self.tag = None;
+        self.folder = None;
+        self.tracker = None;
+    }
+
     fn frame<'a>(&mut self, torrents: &'a [Torrent], cx: &mut Context<Self>) -> Frame<'a> {
         self.let_through(torrents, cx);
         let m = self.model.read(cx);
+        let by = m.prefs.layout.classic.group;
+        self.sort = Sort::of(&m.prefs.layout.classic);
+        if self.grouped_by != by {
+            self.grouped_by = by;
+            self.folded_groups.clear();
+        }
         let mode = m.mode;
         if !m.merged() {
             self.net = None;
@@ -560,15 +769,27 @@ impl ClassicView {
             // Categories and trackers belong to a network; the status filter carries over.
             self.filters_for = scope;
             self.category = None;
+            self.tag = None;
+            self.folder = None;
             self.tracker = None;
         }
         let all: Vec<&Torrent> = torrents.iter().filter(|t| scope.is_none_or(|k| t.kind == k)).collect();
         // Removed or renamed in Settings: the table would stay empty with no line picked.
-        if let Some(c) = &self.category
+        if let Some(c) = self.category.as_ref().filter(|c| !c.is_empty())
             && !all.iter().any(|t| t.category.as_ref() == Some(c))
             && !(m.snap.iter()).any(|s| s.settings.categories.iter().any(|x| x.name == *c))
         {
             self.category = None;
+        }
+        if let Some(x) = self.tag.as_ref().filter(|x| !x.is_empty())
+            && !all.iter().any(|t| t.tags.contains(x))
+        {
+            self.tag = None;
+        }
+        if let Some(x) = &self.folder
+            && !all.iter().any(|t| groups::place(t) == *x)
+        {
+            self.folder = None;
         }
         let mut f = Frame {
             mode,
@@ -576,6 +797,8 @@ impl ClassicView {
             ready: m.snap.is_some(),
             stats_open: m.stats_open,
             rows: Vec::new(),
+            groups: Vec::new(),
+            lines: Vec::new(),
             selected: m.selected.get(mode).clone(),
             picked: m.picked.clone(),
             search: m.search.clone(),
@@ -584,8 +807,33 @@ impl ClassicView {
         self.reorder(&f, unix_now());
         let text = f.search.trim().to_lowercase();
         let query = crate::views::list::find::Query::new(&text);
-        f.rows = self.order.iter().map(|&i| f.all[i])
-            .filter(|t| self.passes(t) && query.matches(t)).collect();
+        f.groups = self
+            .group_names
+            .iter()
+            .map(|n| groups::Group {
+                label: n.clone(),
+                folded: self.folded_groups.contains(n),
+                ..Default::default()
+            })
+            .collect();
+        for (k, &i) in self.order.iter().enumerate() {
+            let t = f.all[i];
+            if !self.passes(t) || !query.matches(t) {
+                continue;
+            }
+            if let Some(&g) = self.group_at.get(k) {
+                f.groups[g].add(t);
+                if f.groups[g].folded {
+                    continue;
+                }
+            }
+            f.rows.push(t);
+        }
+        f.lines = groups::lines(&f.groups, f.rows.len());
+        self.lines.clear();
+        if !f.groups.is_empty() {
+            self.lines.extend_from_slice(&f.lines);
+        }
         crate::views::list::sort::update_rows(&mut self.rows, &f.rows);
         if f.rows.len() < f.all.len() || self.net.is_some() {
             self.model.update(cx, |m, cx| {
@@ -603,7 +851,15 @@ impl ClassicView {
             && self
                 .category
                 .as_ref()
-                .is_none_or(|c| t.category.as_deref() == Some(c.as_str()))
+                .is_none_or(|c| t.category.as_deref().unwrap_or_default() == c)
+            && self.tag.as_ref().is_none_or(|x| {
+                if x.is_empty() {
+                    t.tags.is_empty()
+                } else {
+                    t.tags.contains(x)
+                }
+            })
+            && self.folder.as_ref().is_none_or(|x| groups::place(t) == *x)
             && self
                 .tracker
                 .as_ref()
@@ -618,20 +874,21 @@ impl ClassicView {
         if m.stats_open {
             return Vec::new();
         }
-        let visible: std::collections::HashSet<_> = self.rows.iter().collect();
-        let list = m
-            .list_torrents()
-            .into_iter()
-            .filter(|t| visible.contains(&t.info_hash));
-        if !m.picked.is_empty() {
-            let picked: std::collections::HashSet<_> = m.picked.iter().collect();
-            return list
-                .filter(|t| picked.contains(&t.info_hash))
-                .cloned()
-                .collect();
+        let list = m.list_torrents().into_iter();
+        if m.picked.is_empty() {
+            // One row, the usual case: no set of every row for it.
+            let Some(sel) = m.selected.get(m.mode).as_ref() else {
+                return Vec::new();
+            };
+            if !self.rows.contains(sel) {
+                return Vec::new();
+            }
+            return list.filter(|t| t.info_hash == *sel).cloned().collect();
         }
-        let sel = m.selected.get(m.mode).clone();
-        list.filter(|t| Some(&t.info_hash) == sel.as_ref())
+        let picked: std::collections::HashSet<_> = m.picked.iter().collect();
+        let visible: std::collections::HashSet<_> =
+            self.rows.iter().filter(|h| picked.contains(h)).collect();
+        list.filter(|t| visible.contains(&t.info_hash))
             .cloned()
             .collect()
     }
@@ -662,23 +919,7 @@ impl ClassicView {
     /// Whether the selected torrent can go up and down the download queue: not past its
     /// first and last places.
     fn queue_room(&self, cx: &App) -> (bool, bool) {
-        let Some(q) = self
-            .cursor(cx)
-            .filter(|t| t.kind == Kind::Intake && !t.finished)
-            .and_then(|t| t.queue_pos)
-        else {
-            return (false, false);
-        };
-        let last = self
-            .model
-            .read(cx)
-            .torrents_of(Kind::Intake)
-            .into_iter()
-            .filter(|t| !t.finished)
-            .filter_map(|t| t.queue_pos)
-            .max()
-            .unwrap_or(q);
-        (q > 0, q < last)
+        queue_room(self.model.read(cx), self.cursor(cx).as_ref())
     }
 
     // ---- what the toolbar and the menus do ---------------------------------------------------
@@ -740,21 +981,7 @@ impl ClassicView {
     }
 
     fn about(&mut self, cx: &mut Context<Self>) {
-        let name = self
-            .model
-            .read(cx)
-            .adapter_name()
-            .unwrap_or_else(|| "VPN".to_owned());
-        let text = format!(
-            "BoltTorrent {} · {}",
-            bolttorrent_services::update::VERSION,
-            match lang() {
-                Lang::En => format!("Air seeds only through {name}"),
-                Lang::Ru => format!("Эфир раздаёт только через {name}"),
-            }
-        );
-        self.model
-            .update(cx, |m, cx| m.toast(text, ToastTone::Info, None, None, cx));
+        self.model.update(cx, about);
     }
 
     // ---- the row menu ------------------------------------------------------------------------
@@ -831,42 +1058,8 @@ impl ClassicView {
         let seps = items.iter().filter(|i| matches!(i, Pop::Sep)).count();
         let lines = (items.len() - seps, seps);
         let view = cx.weak_entity();
-        // A menu with icons gives every line a 16 px slot (its icon, the check or a blank), so
-        // the labels line up.
-        let slots = items.iter().any(|i| {
-            matches!(
-                i,
-                Pop::Item { icon: Some(_), .. } | Pop::Item { checked: true, .. }
-            )
-        });
-        let menu = PopupMenu::build(window, cx, move |mut menu, _, _| {
-            for it in items {
-                menu = match it {
-                    Pop::Sep => menu.separator(),
-                    Pop::Title(t) if slots => menu.item(theme::menu_title(t)),
-                    Pop::Title(t) => menu.label(t),
-                    Pop::Item {
-                        label,
-                        icon,
-                        checked,
-                        disabled,
-                        run,
-                    } => {
-                        let view = view.clone();
-                        let mut item = gpui_kit::component::menu::PopupMenuItem::new(label)
-                            .checked(checked)
-                            .disabled(disabled)
-                            .on_click(move |_, window, cx| {
-                                let _ = view.update(cx, |this, cx| run(this, window, cx));
-                            });
-                        if slots {
-                            item = item.icon(theme::menu_icon(icon, checked));
-                        }
-                        menu.item(item)
-                    }
-                };
-            }
-            menu.min_w(px(220.))
+        let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
+            Pop::fill(menu.min_w(px(220.)), items, &view, window, cx)
         });
         self.show_menu(menu, at, corner, lines, tag, false, window, cx);
     }
@@ -1098,6 +1291,7 @@ impl Render for ClassicView {
             self.bar = None;
         }
         let vp = window.viewport_size();
+        self.tall = Self::tall_enough(vp.height.as_f32());
         let main_h = vp.height.as_f32() - TITLE_H - TOOL_H - STATUS_H;
         let main_w = vp.width.as_f32() - Self::side_room(&l);
         let folded = self.model.read(cx).pane_folded;
@@ -1245,6 +1439,12 @@ impl Render for ClassicView {
                 cx.listener(|this, _: &QueueDownSelected, _, cx| this.queue_selected(false, cx)),
             )
             .on_action(cx.listener(|this, _: &TogglePane, _, cx| this.toggle_pane(cx)))
+            .on_action(cx.listener(|this, _: &ToggleSide, _, cx| {
+                this.edit_layout(cx, |l| l.side = !l.side);
+            }))
+            .on_action(cx.listener(|this, _: &AirSettings, _, cx| {
+                this.model.update(cx, |m, cx| m.open_air_setting(cx));
+            }))
             .on_action(cx.listener(|this, _: &SwapPaneDock, _, cx| {
                 let next = match this.layout(cx).pane {
                     PaneDock::Right => PaneDock::Bottom,

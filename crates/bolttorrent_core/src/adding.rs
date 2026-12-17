@@ -959,9 +959,34 @@ mod keep_unrecyclable {
     }
 }
 
-#[cfg(not(windows))]
+/// Puts files into the Trash and returns the ones that stay: on a drive without one (a network
+/// share) macOS refuses, and nothing is deleted for good.
+#[cfg(target_os = "macos")]
 pub(crate) fn recycle(paths: &[PathBuf], _ask: bool) -> Vec<Kept> {
-    let why = "The Recycle Bin is available only on Windows";
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    paths
+        .iter()
+        .filter(|path| std::fs::symlink_metadata(path).is_ok())
+        .filter_map(|path| {
+            let result = objc2::rc::autoreleasepool(|_| {
+                let full = std::path::absolute(path).map_err(|e| e.to_string())?;
+                let full = full.to_str().ok_or("The path is not valid Unicode")?;
+                let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(full), false);
+                NSFileManager::defaultManager()
+                    .trashItemAtURL_resultingItemURL_error(&url, None)
+                    .map_err(|e| e.localizedDescription().to_string())
+            });
+            result.err().map(|why| Kept {
+                path: path.clone(),
+                why,
+            })
+        })
+        .collect()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(crate) fn recycle(paths: &[PathBuf], _ask: bool) -> Vec<Kept> {
+    let why = "The Recycle Bin is not available on this system";
     let kept = |p: &PathBuf| Kept {
         path: p.clone(),
         why: why.to_owned(),

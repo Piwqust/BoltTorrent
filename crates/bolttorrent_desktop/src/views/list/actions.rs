@@ -11,13 +11,14 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    App, AsyncApp, ClipboardItem, Context, Entity, InteractiveElement, KeyBinding, Task,
+    App, AsyncApp, ClipboardItem, Context, Entity, InteractiveElement, Task,
     WeakEntity, actions,
 };
 
 use crate::{
     api::{AfterDone, Backend, Batch, Call, Kind, Torrent},
     i18n::{L, Lang, lang},
+    keys,
     model::{AppModel, DetailsTab, Gate, SettingsSection, ToastTone},
 };
 
@@ -124,22 +125,22 @@ pub const KEYS: [(&str, &str); 16] = [
 pub fn bind_keys(cx: &mut App) {
     let k = |i: usize| KEYS[i].0;
     cx.bind_keys([
-        KeyBinding::new(k(0), ForceStart, Some(WINDOW)),
-        KeyBinding::new(k(1), Recheck, Some(WINDOW)),
-        KeyBinding::new(k(2), Reannounce, Some(WINDOW)),
-        KeyBinding::new(k(3), CopyMagnet, Some(WINDOW)),
-        KeyBinding::new(k(4), OpenFolder, Some(WINDOW)),
-        KeyBinding::new(k(5), SaveTorrentFile, Some(WINDOW)),
-        KeyBinding::new(k(6), EditTorrents, Some(WINDOW)),
-        KeyBinding::new(k(7), PauseAll, Some(WINDOW)),
-        KeyBinding::new(k(8), ResumeAll, Some(WINDOW)),
-        KeyBinding::new(k(9), AddLinks, Some(WINDOW)),
-        KeyBinding::new(k(10), ShowEvents, Some(WINDOW)),
-        KeyBinding::new(k(11), CopyName, Some(LIST)),
-        KeyBinding::new(k(12), QueueTop, Some(LIST)),
-        KeyBinding::new(k(13), QueueBottom, Some(LIST)),
-        KeyBinding::new(k(14), LockWindow, Some(WINDOW)),
-        KeyBinding::new(k(15), RenameTorrent, Some(WINDOW)),
+        keys::bind(k(0), ForceStart, Some(WINDOW)),
+        keys::bind(k(1), Recheck, Some(WINDOW)),
+        keys::bind(k(2), Reannounce, Some(WINDOW)),
+        keys::bind(k(3), CopyMagnet, Some(WINDOW)),
+        keys::bind(k(4), OpenFolder, Some(WINDOW)),
+        keys::bind(k(5), SaveTorrentFile, Some(WINDOW)),
+        keys::bind(k(6), EditTorrents, Some(WINDOW)),
+        keys::bind(k(7), PauseAll, Some(WINDOW)),
+        keys::bind(k(8), ResumeAll, Some(WINDOW)),
+        keys::bind(k(9), AddLinks, Some(WINDOW)),
+        keys::bind(k(10), ShowEvents, Some(WINDOW)),
+        keys::bind(k(11), CopyName, Some(LIST)),
+        keys::bind(k(12), QueueTop, Some(LIST)),
+        keys::bind(k(13), QueueBottom, Some(LIST)),
+        keys::bind(k(14), LockWindow, Some(WINDOW)),
+        keys::bind(k(15), RenameTorrent, Some(WINDOW)),
     ]);
 }
 
@@ -559,6 +560,18 @@ pub(crate) fn reveal<V: 'static>(model: &Entity<AppModel>, t: &Torrent, cx: &mut
     .detach();
 }
 
+/// The torrent in the owner's player.
+pub(crate) fn play<V: 'static>(model: &Entity<AppModel>, t: &Torrent, cx: &mut Context<V>) {
+    let h = t.info_hash.clone();
+    call(
+        model,
+        L("Couldn't open the player", "Не удалось открыть плеер"),
+        move |b| b.open_in_player(&h, None),
+        cx,
+    )
+    .detach();
+}
+
 pub(crate) fn move_in_queue<V: 'static>(
     model: &Entity<AppModel>,
     hash: &str,
@@ -786,15 +799,7 @@ pub(crate) fn run<V: 'static>(
                 cx,
             );
         }
-        RowAct::Play if playable(&t) => {
-            call(
-                model,
-                L("Couldn't open the player", "Не удалось открыть плеер"),
-                move |b| b.open_in_player(&h, None),
-                cx,
-            )
-            .detach();
-        }
+        RowAct::Play if playable(&t) => play(model, &t, cx),
         RowAct::Play => {}
         RowAct::CopyName => {
             let text = all.iter().map(|x| x.name.as_str()).collect::<Vec<_>>();

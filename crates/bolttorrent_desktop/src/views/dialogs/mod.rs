@@ -424,7 +424,7 @@ fn dialog_with<V: 'static>(
     let id = f.id;
     let At { v, leaving } = f.at;
     let (c1, c2, c3, c4) = (close.clone(), close.clone(), close.clone(), close);
-    let caps = 3. * sz::CAPTION_BUTTON;
+    let caps = crate::chrome::CAPTIONS;
     let max_h = (window.viewport_size().height - px(DIALOG_TOP + DIALOG_EDGE)).max(px(200.));
     let body_scrolls = f.body_scrolls;
     // The scroll of a body the dialog scrolls itself: kept while the dialog is drawn, so its
@@ -1238,8 +1238,8 @@ pub fn file_safe(name: &str) -> String {
 
 /// Where "Save .torrent…" starts: Downloads, else the torrent's folder.
 pub fn save_dir(folder: &str) -> PathBuf {
-    if let Some(home) = std::env::var_os("USERPROFILE") {
-        let d = PathBuf::from(home).join("Downloads");
+    if let Some(home) = std::env::home_dir() {
+        let d = home.join("Downloads");
         if d.is_dir() {
             return d;
         }
@@ -1254,9 +1254,8 @@ pub fn save_dir(folder: &str) -> PathBuf {
 
 /// Where a save dialog opens: the user's Downloads, else the home folder.
 pub fn downloads_dir() -> PathBuf {
-    let home = std::env::var_os("USERPROFILE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("C:\\"));
+    let home = std::env::home_dir()
+        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" }));
     let d = home.join("Downloads");
     if d.is_dir() { d } else { home }
 }
@@ -1505,10 +1504,10 @@ pub fn to_folder_dialog<V: 'static>(
                     "Не удалось раздавать из новой папки",
                 ),
                 match lang() {
-                    Lang::En if n == 1 => format!("Air seeds it from {dir} once the check is done"),
-                    Lang::En => format!("Air seeds {n} from {dir} once they are checked"),
-                    Lang::Ru if n == 1 => format!("Эфир раздаёт из {dir} после проверки"),
-                    Lang::Ru => format!("Эфир раздаёт из {dir} после проверки: {n}"),
+                    Lang::En if n == 1 => format!("It seeds from {dir} once the check is done"),
+                    Lang::En => format!("{n} seed from {dir} once they are checked"),
+                    Lang::Ru if n == 1 => format!("Проверим файлы и раздадим из {dir}"),
+                    Lang::Ru => format!("Проверим файлы и раздадим из {dir}: {n}"),
                 },
             )
         } else {

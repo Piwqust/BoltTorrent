@@ -1,6 +1,6 @@
 //! Tracker network access that goes through one network adapter only.
 //!
-//! `reqwest` and the system resolver cannot be pinned to an adapter on Windows, so for
+//! The system resolver cannot be pinned to an adapter, nor `reqwest` on Windows, so for
 //! "bind to adapter" mode trackers get their own small HTTP client and DNS client built
 //! on sockets that are bound to the adapter (see `BindDevice`). Nothing here ever falls
 //! back to the default route: when the adapter is gone, connecting fails.
@@ -246,13 +246,20 @@ impl BoundTrackerNet {
         }
 
         if https {
-            let connector = tokio_native_tls::TlsConnector::from(
-                native_tls::TlsConnector::builder()
-                    .danger_accept_invalid_certs(insecure_tls)
-                    .build()
-                    .context("error creating TLS connector")?,
-            );
-            let tls = timeout(CONNECT_TIMEOUT, connector.connect(tls_host, stream))
+            #[cfg(windows)]
+            let connecting = {
+                let connector = tokio_native_tls::TlsConnector::from(
+                    native_tls::TlsConnector::builder()
+                        .danger_accept_invalid_certs(insecure_tls)
+                        .build()
+                        .context("error creating TLS connector")?,
+                );
+                async move { connector.connect(tls_host, stream).await }
+            };
+            // The system's own check would ask for missing certificates past the adapter.
+            #[cfg(target_os = "macos")]
+            let connecting = crate::tls_roots::connect(tls_host, stream, insecure_tls)?;
+            let tls = timeout(CONNECT_TIMEOUT, connecting)
                 .await
                 .context("TLS handshake timed out")?
                 .context("TLS handshake failed")?;
@@ -543,8 +550,7 @@ mod tests {
 
     /// A certificate names addresses where more about it can be had: its issuer's certificate,
     /// its revocation. Windows fetched the first by itself over the regular network, so a tracker
-    /// could see the address Air hides. Nobody may be asked.
-    #[cfg(windows)]
+    /// could see the address Air hides. macOS does the same. Nobody may be asked.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn checking_a_certificate_asks_nobody_outside_the_adapter() {
         use std::sync::atomic::{AtomicUsize, Ordering};

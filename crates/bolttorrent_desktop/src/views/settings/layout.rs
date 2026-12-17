@@ -1,4 +1,4 @@
-//! Layout («Раскладка»): the title bar's tabs (their order, names, Air and Intake merged), which
+//! Layout («Раскладка»): the title bar's tabs (their order, names, Air in one of its own), which
 //! panels show and where they dock, the table's columns, Tablo's tiles, the panels in windows of
 //! their own, and a reset to the defaults. The values live in `crate::layout::Layout`; changes go
 //! through `AppModel::edit_layout` and the Settings toast «Сохранено · Отменить» takes them back.
@@ -20,8 +20,8 @@ use crate::{
     api::{AppSettings, Kind},
     i18n::{L, Lang, lang},
     layout::{
-        ClassicLayout, Column, InspectorDock, Layout, PaneDock, Panel, StatusItem, TabloLayout,
-        Tile,
+        ClassicLayout, Column, InspectorDock, Layout, PaneDock, Panel, Section, StatusItem,
+        TabloLayout, Tile,
     },
     model::AppModel,
     tabs::{TabId, Tabs},
@@ -49,7 +49,7 @@ fn reorder<T>(v: &mut Vec<T>, from: usize, target: usize, after: bool) {
 /// What a tab shows, as a quiet line beside its name.
 fn tab_line(t: TabId) -> &'static str {
     match t {
-        TabId::Air => L("What you seed", "Что вы раздаёте"),
+        TabId::Air => L("What you seed through the VPN", "Что вы раздаёте через VPN"),
         TabId::Intake => L("What you download", "Что вы скачиваете"),
         TabId::Stats => L("Days, records, badges", "Дни, рекорды, значки"),
         TabId::All => L(
@@ -61,14 +61,14 @@ fn tab_line(t: TabId) -> &'static str {
 
 /// The keys that open the `n` tabs of the bar, as many as there are.
 fn tab_keys(n: usize) -> String {
-    match (lang(), n) {
+    crate::i18n::here(match (lang(), n) {
         (Lang::En, 1) => "Ctrl+1 opens it.".to_owned(),
         (Lang::Ru, 1) => "Ctrl+1 открывает её.".to_owned(),
         (Lang::En, 2) => "Ctrl+1 and 2 open them in this order.".to_owned(),
         (Lang::Ru, 2) => "Ctrl+1 и 2 открывают их в этом порядке.".to_owned(),
         (Lang::En, _) => "Ctrl+1, 2 and 3 open them in this order.".to_owned(),
         (Lang::Ru, _) => "Ctrl+1, 2 и 3 открывают их в этом порядке.".to_owned(),
-    }
+    })
 }
 
 /// A 28 px square button with a Lucide icon and its hint; a disabled one is quiet.
@@ -103,12 +103,12 @@ fn mini(
         .tooltip(tip(hint))
 }
 
-/// Which tab a tile belongs to, as a quiet line.
-fn tile_tabs(t: Tile) -> &'static str {
+/// Which network a tile speaks of, as a quiet line.
+fn tile_net(t: Tile) -> &'static str {
     match (t.of(Kind::Intake), t.of(Kind::Air)) {
-        (true, true) => L("Both tabs", "Обе вкладки"),
-        (true, false) => L("Intake", "Приёмная"),
-        _ => L("Air", "Эфир"),
+        (true, true) => L("Both networks", "Обе сети"),
+        (true, false) => L("Regular network", "Обычная сеть"),
+        _ => L("Air · VPN seeding", "Эфир · раздача через VPN"),
     }
 }
 
@@ -376,10 +376,12 @@ impl SettingsView {
     // ---- tabs ----------------------------------------------------------------------------------
 
     /// «Вкладки»: the bar's tabs (a line each with its grip, a box for its name — empty: its own
-    /// name —, up and down; Statistics has an eye), then Air and Intake merged.
+    /// name —, up and down; Statistics has an eye), then, while Air is on, whether it has a
+    /// tab of its own. `tabs`: as they show.
     fn tabs_group(
         &mut self,
         tabs: &Tabs,
+        air: bool,
         p: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -393,10 +395,13 @@ impl SettingsView {
         }
         let n_shown = shown.len();
         let drop = {
-            let shown = shown.clone();
+            let (shown, merged) = (shown.clone(), tabs.merged);
             move |l: &mut Layout, from: usize, target: usize, after: bool| {
                 if let (Some(&a), Some(&b)) = (shown.get(from), shown.get(target)) {
+                    // Moved as they show; the choice to split them stays as it was.
+                    let chosen = std::mem::replace(&mut l.tabs.merged, merged);
                     l.tabs.move_to(a, b, after);
+                    l.tabs.merged = chosen;
                 }
             }
         };
@@ -440,10 +445,10 @@ impl SettingsView {
                         .child(if hidden {
                             // The key after the shown tabs' opens a hidden Statistics.
                             let n = n_shown + 1;
-                            match lang() {
+                            crate::i18n::here(match lang() {
                                 Lang::En => format!("Hidden: Ctrl+{n} still opens it"),
                                 Lang::Ru => format!("Скрыта: Ctrl+{n} по-прежнему открывает"),
-                            }
+                            })
                         } else {
                             tab_line(t).to_owned()
                         }),
@@ -502,7 +507,7 @@ impl SettingsView {
             });
         }
 
-        // The bar apart from merging (that has a row of its own).
+        // The bar apart from splitting (that has a row of its own).
         let bar_changed =
             tabs.order != d.order || tabs.names != d.names || tabs.stats_hidden != d.stats_hidden;
         let bar = ui::Row::new(
@@ -531,28 +536,32 @@ impl SettingsView {
                 })
             }),
         );
-        let merged = ui::switch_row(
-            "lay-tabs-merge",
-            tabs.merged,
+        let group = ui::Group::new(L("Tabs", "Вкладки")).row(bar);
+        if !air {
+            return group;
+        }
+        let split = ui::switch_row(
+            "lay-tabs-split",
+            !tabs.merged,
             L(
-                "Air and Intake in one tab",
-                "Эфир и Приёмная в\u{a0}одной вкладке",
+                "Separate tabs: downloads and seeding through a VPN",
+                "Отдельные вкладки: загрузки и\u{a0}раздача через VPN",
             ),
             p,
             window,
             cx,
         )
         .hint(L(
-            "One list: trouble first, then downloads, then what you seed. In Tablo the speed tile's switch picks which side the tiles show.",
-            "Один список: сначала ошибки, потом загрузки, потом раздачи. В\u{a0}Табло переключатель в\u{a0}плитке скорости выбирает, о\u{a0}какой стороне говорят плитки",
+            "Off: one list, with trouble first, then downloads, then what you seed. In Tablo the speed tile's switch picks which of the two networks the tiles show.",
+            "Выключено: один список, сначала ошибки, потом загрузки, потом раздачи. В\u{a0}Табло переключатель в\u{a0}плитке скорости выбирает, о\u{a0}какой из двух сетей говорят плитки",
         ))
-        .keywords("merge all together объединить все вместе")
+        .keywords("merge split all together объединить разделить все вместе")
         .on_click(cx.listener(|this, _, _, cx| this.edit_tab_bar(cx, |t| t.merged = !t.merged)))
         .changed(
             tabs.merged != d.merged,
             cx.listener(move |this, _, _, cx| this.edit_tab_bar(cx, |t| t.merged = d.merged)),
         );
-        ui::Group::new(L("Tabs", "Вкладки")).row(bar).row(merged)
+        group.row(split)
     }
 
     // ---- Tablo ---------------------------------------------------------------------------------
@@ -594,22 +603,32 @@ impl SettingsView {
             }
         };
 
-        let n = t.tiles.len();
+        // Without Air its tiles are not listed; they keep their places (`at`) for when it is on.
+        let air = self.air_on(cx);
+        let at: Vec<usize> = (0..t.tiles.len())
+            .filter(|&i| air || t.tiles[i].of(Kind::Intake))
+            .collect();
+        let n = at.len();
         let mut tiles = list_box(p);
-        for (i, tile) in t.tiles.iter().copied().enumerate() {
+        for (i, tile) in at.iter().map(|&i| t.tiles[i]).enumerate() {
             let shown = !t.hidden_tiles.contains(&tile);
+            let at = at.clone();
             tiles = tiles.child(self.order_item(
                 format!("lay-tile-{tile:?}"),
                 "lay-tiles",
                 i,
                 n,
                 tile.name(),
-                Some(tile_tabs(tile).into()),
+                air.then(|| tile_net(tile).into()),
                 Some(shown),
                 p,
                 cx,
                 move |l| l.tablo.toggle_tile(tile),
-                |l, from, to, after| reorder(&mut l.tablo.tiles, from, to, after),
+                move |l, from, to, after| {
+                    if let (Some(&from), Some(&to)) = (at.get(from), at.get(to)) {
+                        reorder(&mut l.tablo.tiles, from, to, after);
+                    }
+                },
             ));
         }
         let (d_tiles, d_hidden) = (d.tiles.clone(), d.hidden_tiles.clone());
@@ -741,10 +760,15 @@ impl SettingsView {
             }),
         );
 
-        // The sidebar's sections.
-        let n = c.sections.len();
+        // The sidebar's sections; its networks are a choice only with Air (`at`: as the tiles).
+        let air = self.air_on(cx);
+        let at: Vec<usize> = (0..c.sections.len())
+            .filter(|&i| air || c.sections[i] != Section::Network)
+            .collect();
+        let n = at.len();
         let mut sections = list_box(p);
-        for (i, s) in c.sections.iter().copied().enumerate() {
+        for (i, s) in at.iter().map(|&i| c.sections[i]).enumerate() {
+            let at = at.clone();
             let folded = c.folded(s);
             let line: SharedString = if folded {
                 L("Folded", "Свёрнут").into()
@@ -763,7 +787,11 @@ impl SettingsView {
                     p,
                     cx,
                     move |l| l.classic.toggle_section(s),
-                    |l, from, to, after| reorder(&mut l.classic.sections, from, to, after),
+                    move |l, from, to, after| {
+                        if let (Some(&from), Some(&to)) = (at.get(from), at.get(to)) {
+                            reorder(&mut l.classic.sections, from, to, after);
+                        }
+                    },
                 )
                 .child(
                     mini(
@@ -913,9 +941,10 @@ impl SettingsView {
             }),
         );
 
-        // The status bar's parts, as chips.
+        // The status bar's parts, as chips; the adapter's only with Air.
         let mut chips = div().flex().flex_wrap().gap(px(6.));
-        for item in StatusItem::ALL {
+        let parts = StatusItem::ALL.into_iter();
+        for item in parts.filter(|&i| air || i != StatusItem::Vpn) {
             chips = chips.child(
                 ui::chip(format!("lay-sb-{item:?}"), item.name(), c.shows(item), p).on_click(
                     cx.listener(move |this, _, _, cx| {
@@ -946,7 +975,8 @@ impl SettingsView {
             .row(sections_row)
             .row(columns_row)
             .row(labels)
-            .row(menu)
+            // A Mac has its menus at the top of the screen.
+            .rows((!cfg!(target_os = "macos")).then_some(menu))
             .row(status)
     }
 
@@ -1021,7 +1051,11 @@ impl SettingsView {
             "What opens in a window of its own",
             "Что открывается в отдельном окне",
         ));
-        let tabs = self.tabs_group(&l.tabs, p, window, cx).icon("layout-template").about(L(
+        let (shown, air) = {
+            let m = self.model.read(cx);
+            (m.tabs(), m.air_on())
+        };
+        let tabs = self.tabs_group(&shown, air, p, window, cx).icon("layout-template").about(L(
             "Which tabs the title bar shows and what they are called",
             "Какие вкладки видны в заголовке окна и как они называются",
         ));

@@ -92,8 +92,8 @@ pub fn entries(t: &Torrent, events: &[EngineEvent]) -> Vec<Entry> {
         at: t.added_unix,
         icon: "circle-plus",
         text: match t.kind {
-            Kind::Air => L("Added to Air", "Добавлена в Эфир"),
-            Kind::Intake => L("Added to Intake", "Добавлена в Приёмную"),
+            Kind::Air => L("Added to Air (VPN seeding)", "Добавлена в Эфир (раздачу через VPN)"),
+            Kind::Intake => L("Added", "Добавлена"),
         }
         .to_owned(),
         mark: Mark::Plain,
@@ -132,8 +132,8 @@ pub fn entries(t: &Torrent, events: &[EngineEvent]) -> Vec<Entry> {
         };
         let text = match e.kind {
             EventKind::AdapterLost => L(
-                "The adapter went away: Air stopped",
-                "Адаптер пропал: Эфир встал",
+                "The VPN adapter went away: Air stopped",
+                "Адаптер VPN пропал: Эфир встал",
             )
             .to_owned(),
             EventKind::AdapterBack => L("The adapter is back", "Адаптер вернулся").to_owned(),

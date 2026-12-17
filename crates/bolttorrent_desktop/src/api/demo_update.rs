@@ -35,12 +35,12 @@ fn found() -> FoundUpdate {
         size: SIZE,
         notes: bolttorrent_services::update::manifest::Notes {
             en: notes(&[
-                "Seeding starts a few seconds sooner after the VPN comes back",
+                "Seeding starts a few seconds sooner after the connection comes back",
                 "The search remembers which plugins you used last",
                 "Fixed: a paused download could keep its place in the queue",
             ]),
             ru: notes(&[
-                "Раздача начинается на несколько секунд раньше, когда возвращается VPN",
+                "Раздача начинается на несколько секунд раньше, когда возвращается связь",
                 "Поиск помнит, какими плагинами вы пользовались",
                 "Исправлено: загрузка на паузе могла держать место в очереди",
             ]),

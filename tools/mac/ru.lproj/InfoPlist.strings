@@ -1,0 +1,8 @@
+"BitTorrent file" = "Файл BitTorrent";
+"NSLocalNetworkUsageDescription" = "BoltTorrent ищет пиров в вашей локальной сети и просит роутер открыть порт для загрузок.";
+"NSAppleEventsUsageDescription" = "BoltTorrent просит систему выключить компьютер, когда всё скачано, если вы это выбрали.";
+"NSDownloadsFolderUsageDescription" = "Сюда BoltTorrent сохраняет загрузки и отсюда их раздаёт.";
+"NSDocumentsFolderUsageDescription" = "Здесь BoltTorrent читает и записывает файлы ваших торрентов.";
+"NSDesktopFolderUsageDescription" = "Здесь BoltTorrent читает и записывает файлы ваших торрентов.";
+"NSRemovableVolumesUsageDescription" = "BoltTorrent читает и записывает файлы ваших торрентов на этом диске.";
+"NSNetworkVolumesUsageDescription" = "BoltTorrent читает и записывает файлы ваших торрентов на этом диске.";

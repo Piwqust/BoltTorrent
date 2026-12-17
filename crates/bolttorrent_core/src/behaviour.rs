@@ -16,7 +16,8 @@ pub struct Behaviour {
     /// (qBittorrent 5.3 "Start session paused"). Off by default.
     pub start_paused: bool,
     /// Intake's finished files get a Mark-of-the-Web (`Zone.Identifier`, the Internet zone)
-    /// as qBittorrent 5.0 does on Windows. On by default, as there. Air never writes.
+    /// as qBittorrent 5.0 does on Windows; on macOS the quarantine mark, which lets Gatekeeper
+    /// check a program before its first start. On by default, as there. Air never writes.
     pub mark_of_the_web: bool,
     /// Peer connect timeout, seconds; None: `config.toml` for Air, the library's for Intake.
     pub peer_connect_timeout_secs: Option<u64>,
@@ -134,7 +135,73 @@ pub fn mark_of_the_web(file: &Path, source_url: Option<&str>) -> std::io::Result
     std::fs::write(stream, zone_identifier(source_url))
 }
 
-#[cfg(not(windows))]
+/// Marks `file` as downloaded from the Internet (the extended attribute `com.apple.quarantine`):
+/// Gatekeeper checks a program with it before it first runs. A file system without attributes
+/// refuses it.
+#[cfg(target_os = "macos")]
+pub fn mark_of_the_web(file: &Path, _source_url: Option<&str>) -> std::io::Result<()> {
+    if read_zone_identifier(file).is_some() {
+        return Ok(()); // the user may have opened it already: that is kept in the mark
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    // Flags (downloaded, not opened yet), the time, the program, no record in the system's list.
+    write_quarantine(file, &format!("0081;{now:08x};BoltTorrent;"))
+}
+
+#[cfg(target_os = "macos")]
+const QUARANTINE: &std::ffi::CStr = c"com.apple.quarantine";
+
+#[cfg(target_os = "macos")]
+fn c_path(file: &Path) -> std::io::Result<std::ffi::CString> {
+    use std::os::unix::ffi::OsStrExt as _;
+    std::ffi::CString::new(file.as_os_str().as_bytes())
+        .map_err(|_| std::io::ErrorKind::InvalidInput.into())
+}
+
+#[cfg(target_os = "macos")]
+fn write_quarantine(file: &Path, mark: &str) -> std::io::Result<()> {
+    let path = c_path(file)?;
+    // SAFETY: both names end with a 0, the value is as long as we say.
+    let done = unsafe {
+        libc::setxattr(
+            path.as_ptr(),
+            QUARANTINE.as_ptr(),
+            mark.as_ptr().cast(),
+            mark.len(),
+            0,
+            libc::XATTR_NOFOLLOW,
+        )
+    };
+    if done == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// Reads a file's quarantine mark back, if it has one.
+#[cfg(target_os = "macos")]
+pub fn read_zone_identifier(file: &Path) -> Option<String> {
+    let path = c_path(file).ok()?;
+    let mut mark = [0u8; 1024];
+    // SAFETY: both names end with a 0, the buffer is as long as we say.
+    let length = unsafe {
+        libc::getxattr(
+            path.as_ptr(),
+            QUARANTINE.as_ptr(),
+            mark.as_mut_ptr().cast(),
+            mark.len(),
+            0,
+            libc::XATTR_NOFOLLOW,
+        )
+    };
+    let mark = mark.get(..usize::try_from(length).ok()?)?;
+    Some(String::from_utf8_lossy(mark).into_owned())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn mark_of_the_web(_file: &Path, _source_url: Option<&str>) -> std::io::Result<()> {
     Ok(())
 }
@@ -157,7 +224,13 @@ pub(crate) fn copy_zone_identifier(from: &Path, to: &Path) {
             tracing::debug!("No Mark-of-the-Web on {}: {e}", to.display());
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    if let Some(mark) = read_zone_identifier(from)
+        && let Err(e) = write_quarantine(to, &mark)
+    {
+        tracing::debug!("No quarantine mark on {}: {e}", to.display());
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = (from, to);
 }
 
@@ -243,6 +316,26 @@ mod tests {
         );
         // A magnet link is no place to go back to.
         assert!(zone_identifier(Some("magnet:?xt=urn:btih:00")).contains("about:internet"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_mark_is_an_attribute_read_back_and_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, copy) = (dir.path().join("movie.mkv"), dir.path().join("copy.mkv"));
+        std::fs::write(&file, b"data").unwrap();
+        std::fs::write(&copy, b"data").unwrap();
+        assert!(read_zone_identifier(&file).is_none());
+        mark_of_the_web(&file, None).unwrap();
+        let mark = read_zone_identifier(&file).expect("the attribute is there");
+        assert!(mark.starts_with("0081;") && mark.contains(";BoltTorrent;"), "{mark}");
+        // Opened since: marking again does not make it new.
+        write_quarantine(&file, "00c1;00000000;BoltTorrent;").unwrap();
+        mark_of_the_web(&file, None).unwrap();
+        assert!(read_zone_identifier(&file).unwrap().starts_with("00c1;"));
+        copy_zone_identifier(&file, &copy);
+        assert_eq!(read_zone_identifier(&copy), read_zone_identifier(&file));
+        assert_eq!(std::fs::read(&file).unwrap(), b"data");
     }
 
     #[cfg(windows)]

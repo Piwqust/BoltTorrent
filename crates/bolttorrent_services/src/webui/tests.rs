@@ -1349,7 +1349,7 @@ async fn creator_makes_hybrid_and_v2_and_the_session_pauses() {
         .post("torrentcreator/addTask", &[("sourcePath", &src), ("startSeeding", "true")])
         .await;
     assert_eq!(status, 409, "{body}");
-    assert!(body.contains("Air"), "{body}");
+    assert!(body.contains("startSeeding"), "{body}");
     assert!(t.state.engine.snapshot().torrents.is_empty());
     // an existing file is never overwritten
     let taken = t.dir.path().join("taken.torrent");

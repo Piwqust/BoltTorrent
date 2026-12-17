@@ -13,6 +13,13 @@ use std::{
 /// qBittorrent 5's minimum.
 pub const MIN: (u32, u32, u32) = (3, 9, 0);
 
+/// What Python's program is called.
+const NAMES: [&str; 2] = if cfg!(windows) {
+    ["python.exe", "python3.exe"]
+} else {
+    ["python3", "python"]
+};
+
 const PROBE: &str =
     "import sys;print('.'.join(map(str,sys.version_info[:3])));print(sys.executable)";
 
@@ -126,7 +133,7 @@ pub fn detect_with(
         let exe = if probe.is_file(&p) {
             p
         } else {
-            p.join("python.exe")
+            p.join(NAMES[0])
         };
         let launcher = exe
             .file_stem()
@@ -166,7 +173,7 @@ pub fn detect_with(
             store.extend((MIN.1..40).rev().map(named));
             continue;
         }
-        for name in ["python.exe", "python3.exe"] {
+        for name in NAMES {
             list.push(Candidate::Exe(d.join(name)));
         }
     }
@@ -228,8 +235,25 @@ impl Probe for System {
     }
 
     fn is_file(&self, path: &Path) -> bool {
+        // Without Apple's command line tools their `python3` only offers to install them.
+        if cfg!(target_os = "macos") && path.starts_with("/usr/bin") && !developer_tools() {
+            return false;
+        }
         path.is_file()
     }
+}
+
+/// Apple's command line tools (or Xcode) are installed.
+fn developer_tools() -> bool {
+    static THERE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *THERE.get_or_init(|| {
+        std::process::Command::new("/usr/bin/xcode-select")
+            .arg("-p")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    })
 }
 
 /// Detects on this computer.
@@ -246,6 +270,18 @@ pub fn detect(configured: &str) -> Detected {
     }
     if let Some(l) = std::env::var_os("LOCALAPPDATA") {
         path_dirs.push(PathBuf::from(l).join("Programs\\Python\\Launcher"));
+    }
+    // An app started from the Dock has only the system's folders on its PATH.
+    if cfg!(target_os = "macos") {
+        path_dirs.splice(
+            0..0,
+            [
+                "/opt/homebrew/bin",
+                "/usr/local/bin",
+                "/Library/Frameworks/Python.framework/Versions/Current/bin",
+            ]
+            .map(PathBuf::from),
+        );
     }
     let joined = std::env::join_paths(path_dirs).ok();
     reg.dedup();
@@ -426,6 +462,34 @@ mod tests {
         assert_eq!(parse_version("x"), None);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_folders_of_path_are_asked_and_an_old_python_is_told() {
+        let fake = Fake::new(&[
+            ("/a/python3", Some("3.8.10\n/a/python3\n")),
+            ("/b/python3", Some("3.13.1\n/b/python3\n")),
+        ]);
+        let p = path(&["/a", "/b"]);
+        assert!(matches!(
+            detect_with("", Some(&p), &[], &fake),
+            Detected::Ok(f) if f.version == (3, 13, 1)
+        ));
+        let p = path(&["/a"]);
+        assert!(matches!(
+            detect_with("", Some(&p), &[], &fake),
+            Detected::TooOld(f) if f.version == (3, 8, 10)
+        ));
+        assert!(matches!(
+            detect_with("/b", Some(&p), &[], &fake),
+            Detected::Ok(f) if f.version == (3, 13, 1)
+        ));
+        assert_eq!(
+            detect_with(" '/c/python3' ", Some(&p), &[], &fake),
+            Detected::BadPath("/c/python3".into())
+        );
+    }
+
+    #[cfg(windows)]
     #[test]
     fn the_configured_path_is_the_only_one_asked() {
         let fake = Fake::new(&[
@@ -462,6 +526,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn the_launcher_then_path_then_registry() {
         // The launcher answers with the real python.exe, which is then used directly.

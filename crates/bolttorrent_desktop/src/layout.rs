@@ -116,8 +116,22 @@ pub enum Column {
     Up,
     Eta,
     Ratio,
-    /// Distributed copies among the connected peers (qBittorrent's Availability); hidden
-    /// until the user shows it, as in qBittorrent.
+    Category,
+    Tags,
+    /// The site of its first tracker.
+    Tracker,
+    Added,
+    Finished,
+    /// What is left to download.
+    Left,
+    Downloaded,
+    Uploaded,
+    /// How long it has been seeding.
+    Seeding,
+    /// Its own limits: how fast it may go, what it seeds up to.
+    Limits,
+    Folder,
+    /// Distributed copies among the connected peers (qBittorrent's Availability).
     Availability,
 }
 
@@ -126,13 +140,16 @@ pub const COL_GAP: f32 = 8.;
 pub const COL_PAD: f32 = 12.;
 /// The name keeps at least this much before other columns go.
 pub const NAME_MIN: f32 = 150.;
+/// The name's width in a table that scrolls sideways.
+pub const NAME_WIDE: f32 = 300.;
 /// No column is made wider than this by hand.
 pub const COL_MAX: f32 = 420.;
 
 impl Column {
-    pub const ALL: [Column; 12] = [
+    pub const ALL: [Column; 23] = [
         Column::Num,
         Column::Name,
+        Column::Category,
         Column::Size,
         Column::Progress,
         Column::Status,
@@ -142,17 +159,89 @@ impl Column {
         Column::Up,
         Column::Eta,
         Column::Ratio,
+        Column::Tags,
+        Column::Tracker,
+        Column::Added,
+        Column::Finished,
+        Column::Left,
+        Column::Downloaded,
+        Column::Uploaded,
+        Column::Seeding,
+        Column::Limits,
+        Column::Folder,
+        Column::Availability,
+    ];
+
+    /// The columns that wait in the header's menu until the user shows them: with all of them
+    /// the table would be a spreadsheet.
+    pub const EXTRA: [Column; 11] = [
+        Column::Tags,
+        Column::Tracker,
+        Column::Added,
+        Column::Finished,
+        Column::Left,
+        Column::Downloaded,
+        Column::Uploaded,
+        Column::Seeding,
+        Column::Limits,
+        Column::Folder,
         Column::Availability,
     ];
 
     /// The columns a narrowing window lets go of, first to go first.
-    pub const DROP: [Column; 6] = [
+    pub const DROP: [Column; 18] = [
         Column::Availability,
+        Column::Limits,
+        Column::Seeding,
+        Column::Folder,
+        Column::Finished,
+        Column::Tracker,
+        Column::Downloaded,
+        Column::Uploaded,
+        Column::Left,
+        Column::Added,
+        Column::Tags,
+        Column::Category,
         Column::Ratio,
         Column::Peers,
         Column::Seeds,
         Column::Eta,
         Column::Num,
+        Column::Size,
+    ];
+
+    /// The header menu's groups, so that two dozen names read at a glance.
+    pub const GROUPS: [&'static [Column]; 4] = [
+        &[
+            Column::Num,
+            Column::Size,
+            Column::Progress,
+            Column::Status,
+            Column::Eta,
+            Column::Left,
+        ],
+        &[
+            Column::Down,
+            Column::Up,
+            Column::Seeds,
+            Column::Peers,
+            Column::Availability,
+            Column::Limits,
+        ],
+        &[
+            Column::Ratio,
+            Column::Downloaded,
+            Column::Uploaded,
+            Column::Seeding,
+            Column::Added,
+            Column::Finished,
+        ],
+        &[
+            Column::Category,
+            Column::Tags,
+            Column::Tracker,
+            Column::Folder,
+        ],
     ];
 
     /// The concept's grid widths; the name takes what is left.
@@ -169,6 +258,14 @@ impl Column {
             Column::Up => 68.,
             Column::Eta => 66.,
             Column::Ratio => 44.,
+            Column::Category => 96.,
+            Column::Tags => 120.,
+            Column::Tracker => 120.,
+            Column::Added | Column::Finished => 96.,
+            Column::Left | Column::Downloaded | Column::Uploaded => 72.,
+            Column::Seeding => 84.,
+            Column::Limits => 120.,
+            Column::Folder => 170.,
             Column::Availability => 58.,
         }
     }
@@ -197,6 +294,17 @@ impl Column {
             Column::Up => L("Up", "Отдача"),
             Column::Eta => L("ETA", "Осталось"),
             Column::Ratio => L("Ratio", "Рейт."),
+            Column::Category => L("Category", "Категория"),
+            Column::Tags => L("Tags", "Метки"),
+            Column::Tracker => L("Tracker", "Трекер"),
+            Column::Added => L("Added", "Добавлен"),
+            Column::Finished => L("Completed", "Скачан"),
+            Column::Left => L("Left", "Остаток"),
+            Column::Downloaded => L("Received", "Принято"),
+            Column::Uploaded => L("Sent", "Отдано"),
+            Column::Seeding => L("Seeding for", "Раздаётся"),
+            Column::Limits => L("Limits", "Пределы"),
+            Column::Folder => L("Folder", "Папка"),
             Column::Availability => L("Avail.", "Доступн."),
         }
     }
@@ -210,6 +318,11 @@ impl Column {
             Column::Availability => L("Availability", "Доступность"),
             Column::Down => L("Download speed", "Скорость приёма"),
             Column::Up => L("Upload speed", "Скорость отдачи"),
+            Column::Added => L("Added on", "Когда добавлен"),
+            Column::Finished => L("Completed on", "Когда скачан"),
+            Column::Left => L("Left to download", "Осталось скачать"),
+            Column::Seeding => L("Time seeding", "Время раздачи"),
+            Column::Limits => L("Its own limits", "Свои пределы"),
             c => c.label(),
         }
     }
@@ -240,17 +353,23 @@ pub fn resized(col: Column, start: f32, sign: f32, dx: f32, room: f32) -> f32 {
 #[serde(rename_all = "lowercase")]
 pub enum Section {
     Status,
+    /// The regular network and the VPN's; only while both are there (`AppModel::air_on`).
     Network,
     Categories,
+    Tags,
     Trackers,
+    /// The folders the torrents' files are in.
+    Folders,
 }
 
 impl Section {
-    pub const ALL: [Section; 4] = [
+    pub const ALL: [Section; 6] = [
         Section::Status,
         Section::Network,
         Section::Categories,
+        Section::Tags,
         Section::Trackers,
+        Section::Folders,
     ];
 
     pub fn name(self) -> &'static str {
@@ -258,9 +377,124 @@ impl Section {
             Section::Status => L("Status", "Статус"),
             Section::Network => L("Network", "Сеть"),
             Section::Categories => L("Categories", "Категории"),
+            Section::Tags => L("Tags", "Метки"),
             Section::Trackers => L("Trackers", "Трекеры"),
+            Section::Folders => L("Folders", "Папки"),
         }
     }
+}
+
+/// What the table's rows are gathered under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GroupBy {
+    #[default]
+    None,
+    Status,
+    Category,
+    Tracker,
+    Folder,
+    Added,
+}
+
+impl GroupBy {
+    pub const ALL: [GroupBy; 6] = [
+        GroupBy::None,
+        GroupBy::Status,
+        GroupBy::Category,
+        GroupBy::Tracker,
+        GroupBy::Folder,
+        GroupBy::Added,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            GroupBy::None => L("No groups", "Без групп"),
+            GroupBy::Status => L("By status", "По статусу"),
+            GroupBy::Category => L("By category", "По категории"),
+            GroupBy::Tracker => L("By tracker", "По трекеру"),
+            GroupBy::Folder => L("By folder", "По папке"),
+            GroupBy::Added => L("By date added", "По дате добавления"),
+        }
+    }
+}
+
+/// What a double click on a row does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RowOpen {
+    #[default]
+    Details,
+    Toggle,
+    Folder,
+    /// The film or the music in the owner's player; the folder when there is nothing to play.
+    Play,
+}
+
+impl RowOpen {
+    pub const ALL: [RowOpen; 4] = [
+        RowOpen::Details,
+        RowOpen::Toggle,
+        RowOpen::Folder,
+        RowOpen::Play,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RowOpen::Details => L("Show the details", "Показать подробности"),
+            RowOpen::Toggle => L("Start or pause", "Запустить или поставить на паузу"),
+            RowOpen::Folder => L("Open the folder", "Открыть папку"),
+            RowOpen::Play => L("Play in your player", "Смотреть в плеере"),
+        }
+    }
+}
+
+/// The buttons of the toolbar the user may take away or put there; «Добавить торрент», the
+/// search box and the speed limits always stay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tool {
+    Link,
+    Create,
+    Search,
+    Rss,
+    Start,
+    Pause,
+    Remove,
+    Recheck,
+    Announce,
+    Edit,
+    QueueUp,
+    QueueDown,
+    Folder,
+    Play,
+    Quiet,
+    Stats,
+    Journal,
+    Mini,
+}
+
+impl Tool {
+    /// The buttons in the toolbar's order, in the groups its rules part.
+    pub const GROUPS: [&'static [Tool]; 5] = [
+        &[Tool::Link, Tool::Create, Tool::Search, Tool::Rss],
+        &[Tool::Start, Tool::Pause, Tool::Remove],
+        &[Tool::Recheck, Tool::Announce, Tool::Edit],
+        &[Tool::QueueUp, Tool::QueueDown, Tool::Folder, Tool::Play],
+        &[Tool::Quiet, Tool::Stats, Tool::Journal, Tool::Mini],
+    ];
+
+    /// The buttons that wait in the toolbar's menu until the user puts them there.
+    pub const EXTRA: [Tool; 8] = [
+        Tool::Create,
+        Tool::Recheck,
+        Tool::Announce,
+        Tool::Edit,
+        Tool::Play,
+        Tool::Stats,
+        Tool::Journal,
+        Tool::Mini,
+    ];
 }
 
 /// Where Classic's details pane sits.
@@ -277,6 +511,8 @@ pub enum PaneDock {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StatusItem {
+    /// What is picked in the table, or what it shows: how many and how big.
+    Picked,
     Connection,
     Dht,
     Down,
@@ -287,7 +523,8 @@ pub enum StatusItem {
 }
 
 impl StatusItem {
-    pub const ALL: [StatusItem; 7] = [
+    pub const ALL: [StatusItem; 8] = [
+        StatusItem::Picked,
         StatusItem::Connection,
         StatusItem::Dht,
         StatusItem::Down,
@@ -299,6 +536,7 @@ impl StatusItem {
 
     pub fn name(self) -> &'static str {
         match self {
+            StatusItem::Picked => L("The picked torrents", "Выбранные раздачи"),
             StatusItem::Connection => L("Connection and port", "Подключение и порт"),
             StatusItem::Dht => L("DHT nodes", "Узлы DHT"),
             StatusItem::Down => L("Download speed", "Скорость приёма"),
@@ -329,6 +567,26 @@ pub struct ClassicLayout {
     pub hidden: Vec<Column>,
     /// Widths set by hand; the others keep their default.
     pub widths: BTreeMap<Column, f32>,
+    /// Columns that do not fit stay, and the table scrolls sideways; off, the minor ones step
+    /// aside.
+    pub wide: bool,
+    /// The order of the rows: the column, turned round or not; then the one that settles ties.
+    pub sort: (Column, bool),
+    pub then: Option<(Column, bool)>,
+    pub group: GroupBy,
+    /// Every other row is shaded.
+    pub stripes: bool,
+    /// A name takes the colour of its torrent's state.
+    pub tint: bool,
+    /// A double click on a row: of a torrent still downloading, of a finished one.
+    pub open_active: RowOpen,
+    pub open_done: RowOpen,
+    /// The toolbar's buttons that are not there.
+    pub hidden_tools: Vec<Tool>,
+    /// The live speed with its graph at the foot of the sidebar.
+    pub speed_card: bool,
+    /// The sidebar leaves out filters nothing passes.
+    pub hide_empty: bool,
     pub side: bool,
     pub side_w: f32,
     /// Every section once, in the sidebar's order.
@@ -350,8 +608,19 @@ impl Default for ClassicLayout {
     fn default() -> Self {
         Self {
             columns: Column::ALL.to_vec(),
-            hidden: vec![Column::Availability],
+            hidden: Column::EXTRA.to_vec(),
             widths: BTreeMap::new(),
+            wide: false,
+            sort: (Column::Num, false),
+            then: None,
+            group: GroupBy::None,
+            stripes: false,
+            tint: false,
+            open_active: RowOpen::Details,
+            open_done: RowOpen::Details,
+            hidden_tools: Tool::EXTRA.to_vec(),
+            speed_card: true,
+            hide_empty: true,
             side: true,
             side_w: SIDE_W,
             sections: Section::ALL.to_vec(),
@@ -374,17 +643,26 @@ impl From<Value> for ClassicLayout {
         let mut l = Self::default();
         pick_list(&m, "columns", &mut l.columns);
         pick_list(&m, "hidden", &mut l.hidden);
-        // A layout saved before the Availability column gets it last and hidden, as new ones
-        // have it (a layout saved since lists every column).
-        let knew = matches!(m.get("columns"), Some(Value::Array(a))
-            if a.iter().any(|v| v.as_str() == Some("availability")));
-        if !knew {
-            l.columns.retain(|c| *c != Column::Availability);
-            l.columns.push(Column::Availability);
-            if !l.hidden.contains(&Column::Availability) {
-                l.hidden.push(Column::Availability);
+        // A saved layout lists every column it knew: one that came since shows or waits in the
+        // menu as it does in a new layout.
+        for c in Column::EXTRA {
+            let name = serde_json::to_value(c).unwrap_or_default();
+            let knew = matches!(m.get("columns"), Some(Value::Array(a)) if a.contains(&name));
+            if !knew && !l.hidden.contains(&c) {
+                l.hidden.push(c);
             }
         }
+        pick(&m, "wide", &mut l.wide);
+        pick(&m, "sort", &mut l.sort);
+        pick(&m, "then", &mut l.then);
+        pick(&m, "group", &mut l.group);
+        pick(&m, "stripes", &mut l.stripes);
+        pick(&m, "tint", &mut l.tint);
+        pick(&m, "open_active", &mut l.open_active);
+        pick(&m, "open_done", &mut l.open_done);
+        pick_list(&m, "hidden_tools", &mut l.hidden_tools);
+        pick(&m, "speed_card", &mut l.speed_card);
+        pick(&m, "hide_empty", &mut l.hide_empty);
         if let Some(Value::Object(w)) = m.get("widths") {
             l.widths = w
                 .iter()
@@ -425,6 +703,7 @@ impl ClassicLayout {
         complete(&mut self.sections, &Section::ALL);
         dedup(&mut self.hidden_sections);
         dedup(&mut self.folded_sections);
+        dedup(&mut self.hidden_tools);
         self.pane_h = self.pane_h.max(PANE_MIN);
         self.pane_w = self.pane_w.clamp(PANE_W_MIN, PANE_W_MAX);
         dedup(&mut self.status_hidden);
@@ -445,6 +724,19 @@ impl ClassicLayout {
             .copied()
             .filter(|c| *c == Column::Name || !self.hidden.contains(c))
             .collect()
+    }
+
+    /// How wide the table wants to be when every shown column stays (`wide`): no less than
+    /// `width`.
+    pub fn wide_width(&self, width: f32) -> f32 {
+        let cols = self.shown();
+        let others: f32 = cols
+            .iter()
+            .filter(|c| **c != Column::Name)
+            .map(|c| self.width_of(*c))
+            .sum();
+        let gaps = COL_GAP * cols.len().saturating_sub(1) as f32 + 2. * COL_PAD;
+        (others + gaps + NAME_WIDE).max(width)
     }
 
     /// The columns that fit in a table `width` wide, with their widths (the name's is what is
@@ -532,6 +824,16 @@ impl ClassicLayout {
         self.columns = d.columns;
         self.hidden = d.hidden;
         self.widths = d.widths;
+        self.wide = d.wide;
+    }
+
+    /// Whether the toolbar has the button.
+    pub fn has_tool(&self, t: Tool) -> bool {
+        !self.hidden_tools.contains(&t)
+    }
+
+    pub fn toggle_tool(&mut self, t: Tool) {
+        toggle(&mut self.hidden_tools, t);
     }
 
     /// The sections that show, in order.
@@ -932,16 +1234,14 @@ mod tests {
         // Unknown names drop, repeats drop, the missing come back where they belong: the number
         // first, the size after the name, and so on.
         assert_eq!(
-            c.columns[..4],
-            [Column::Num, Column::Ratio, Column::Name, Column::Size],
+            c.shown()[..5],
+            [Column::Num, Column::Ratio, Column::Name, Column::Category, Column::Size],
             "{:?}",
             c.columns
         );
         assert_eq!(c.columns.len(), Column::ALL.len());
-        // A column the file did not know yet comes last, hidden.
-        assert_eq!(c.columns.last(), Some(&Column::Availability));
-        assert_eq!(c.columns[c.columns.len() - 2], Column::Eta);
-        assert_eq!(c.hidden, [Column::Availability]);
+        // The columns the file did not know yet wait in the menu.
+        assert_eq!(c.hidden, Column::EXTRA);
         assert_eq!(c.widths.len(), 1);
         assert_eq!(c.width_of(Column::Size), 80.);
         assert_eq!(l.tablo.inspector, InspectorDock::Left);
@@ -971,13 +1271,15 @@ mod tests {
         let mut c = ClassicLayout::default();
         c.toggle_column(Column::Name);
         c.toggle_column(Column::Seeds);
-        // Availability starts hidden, as in qBittorrent.
-        assert_eq!(c.hidden, [Column::Availability, Column::Seeds]);
+        assert!(c.shown().contains(&Column::Name));
         assert!(!c.shown().contains(&Column::Seeds));
         c.toggle_column(Column::Seeds);
-        assert_eq!(c.hidden, [Column::Availability]);
+        assert_eq!(c.hidden, Column::EXTRA);
+        // A file from before the new columns: the extra ones wait, Category shows.
         let l = read(r#"{"classic": {"hidden": ["name", "eta", "eta"]}}"#);
-        assert_eq!(l.classic.hidden, [Column::Eta, Column::Availability]);
+        assert_eq!(l.classic.hidden[0], Column::Eta);
+        assert_eq!(l.classic.hidden.len(), 1 + Column::EXTRA.len());
+        assert!(l.classic.shown().contains(&Column::Category));
         // Once the user shows it, the saved layout keeps it shown.
         let mut c = ClassicLayout::default();
         c.toggle_column(Column::Availability);
@@ -994,8 +1296,9 @@ mod tests {
         c.move_column(Column::Ratio, Some(Column::Size), true);
         assert_eq!(
             c.columns[..4],
-            [Column::Num, Column::Name, Column::Size, Column::Ratio]
+            [Column::Num, Column::Name, Column::Category, Column::Size]
         );
+        assert_eq!(c.columns[4], Column::Ratio);
         // Onto itself: nothing moves.
         let before = c.columns.clone();
         c.move_column(Column::Size, Some(Column::Size), true);
@@ -1011,8 +1314,12 @@ mod tests {
         let c = ClassicLayout::default();
         let names = |v: Vec<(Column, f32)>| v.into_iter().map(|x| x.0).collect::<Vec<_>>();
         assert_eq!(c.fit(1200. - 215.).len(), 11);
-        // A 1200 px window's client area is a little narrower than 1200.
+        // A 1200 px window's client area is a little narrower than 1200; the category needs a
+        // wider one.
         assert_eq!(c.fit(1184. - 215.).len(), 11);
+        assert!(names(c.fit(1440. - 215.)).contains(&Column::Category));
+        assert!(!names(c.fit(1200. - 215.)).contains(&Column::Category));
+        assert!(c.wide_width(600.) > 1000. && c.wide_width(4000.) == 4000.);
         let at_min = names(c.fit(960. - 215.));
         assert!(at_min.contains(&Column::Name) && at_min.contains(&Column::Progress));
         for gone in [Column::Ratio, Column::Peers, Column::Seeds, Column::Eta] {
@@ -1089,7 +1396,13 @@ mod tests {
         c.toggle_section(Section::Categories);
         assert_eq!(
             c.shown_sections(),
-            [Section::Status, Section::Network, Section::Trackers]
+            [
+                Section::Status,
+                Section::Network,
+                Section::Tags,
+                Section::Trackers,
+                Section::Folders
+            ]
         );
         c.move_section(Section::Trackers, Some(Section::Status), false);
         assert_eq!(c.sections[0], Section::Trackers);
@@ -1097,6 +1410,23 @@ mod tests {
         assert_eq!(c.sections[0], Section::Trackers);
         c.step_section(Section::Trackers, false);
         assert_eq!(c.sections[..2], [Section::Status, Section::Trackers]);
+    }
+
+    #[test]
+    fn every_column_and_tool_has_one_place_in_its_menu() {
+        let mut cols: Vec<Column> = Column::GROUPS.concat();
+        cols.push(Column::Name);
+        assert_eq!(cols.len(), Column::ALL.len());
+        assert!(Column::ALL.iter().all(|c| cols.contains(c)));
+        let tools: Vec<Tool> = Tool::GROUPS.concat();
+        assert!(Tool::EXTRA.iter().all(|t| tools.contains(t)));
+        let mut c = ClassicLayout::default();
+        assert!(c.has_tool(Tool::Start) && !c.has_tool(Tool::Recheck));
+        c.toggle_tool(Tool::Recheck);
+        c.toggle_tool(Tool::Start);
+        let back = ClassicLayout::from(serde_json::to_value(&c).unwrap());
+        assert!(back.has_tool(Tool::Recheck) && !back.has_tool(Tool::Start));
+        assert_eq!(back, c);
     }
 
     #[test]

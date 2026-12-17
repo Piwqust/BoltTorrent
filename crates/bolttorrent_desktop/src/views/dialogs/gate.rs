@@ -197,7 +197,7 @@ impl Listed {
             let missing: HashSet<&str> = c.missing.iter().map(String::as_str).collect();
             let wrong_size: HashSet<&str> = c.wrong_size.iter().map(String::as_str).collect();
             for f in &files {
-                let rel = f.path.join("\\");
+                let rel = f.path.join(std::path::MAIN_SEPARATOR_STR);
                 let status = if missing.contains(rel.as_str()) {
                     Status::Missing
                 } else if wrong_size.contains(rel.as_str()) {
@@ -696,11 +696,13 @@ impl GateView {
                     Lang::Ru => format!("«{}» уже есть — трекеры объединены", p.name),
                 },
                 (Lang::En, true) => {
-                    format!("“{}” — checking the files, then seeding in Air", p.name)
+                    format!("“{}” — checking the files, then seeding through the VPN", p.name)
                 }
-                (Lang::Ru, true) => format!("«{}» — проверяем файлы и выходим в эфир", p.name),
-                (Lang::En, false) => format!("“{}” — queued in Intake", p.name),
-                (Lang::Ru, false) => format!("«{}» — в очереди Приёмной", p.name),
+                (Lang::Ru, true) => {
+                    format!("«{}» — проверяем файлы и раздаём через VPN", p.name)
+                }
+                (Lang::En, false) => format!("“{}” — added", p.name),
+                (Lang::Ru, false) => format!("«{}» — торрент добавлен", p.name),
             };
             let same_gate = this
                 .update(cx, |this, _| this.gate_gen == gate_gen)
@@ -824,8 +826,13 @@ impl GateView {
             None => hint(
                 if air {
                     L(
-                        "For Air the link opens through the adapter: the file list comes from the link's trackers (and from DHT if it's on for Air), and a .torrent over http downloads through the adapter too.",
-                        "Для Эфира ссылка открывается через адаптер: список файлов приходит от трекеров из ссылки (и из DHT, если он включён для Эфира), .torrent по http скачивается тоже через адаптер.",
+                        "For Air, seeding through the VPN, the link opens through the adapter: the file list comes from the link's trackers (and from DHT if it's on for Air), and a .torrent over http downloads through the adapter too.",
+                        "Для Эфира, раздачи через VPN, ссылка открывается через адаптер: список файлов приходит от трекеров из ссылки (и из DHT, если он включён для Эфира), .torrent по http скачивается тоже через адаптер.",
+                    )
+                } else if !self.model.read(cx).air_on() {
+                    L(
+                        "The file list comes from the link's trackers and DHT.",
+                        "Список файлов приходит от трекеров из ссылки и из DHT.",
                     )
                 } else {
                     L(
@@ -921,7 +928,7 @@ impl GateView {
         let (g, title, text) = match kind {
             Kind::Intake => (
                 glyph::INTAKE,
-                L("Download to Intake", "Скачать в Приёмную"),
+                L("Download", "Скачать"),
                 L(
                     "you don't have the files yet — download them, then seed up to the ratio limit",
                     "файлов ещё нет — скачаем, потом раздадим до предела",
@@ -929,10 +936,10 @@ impl GateView {
             ),
             Kind::Air => (
                 glyph::AIR,
-                L("Seed your own files in Air", "Раздать свои файлы в Эфир"),
+                L("Seed your own files through the VPN", "Раздать свои файлы через VPN"),
                 L(
-                    "only what's already on disk; nothing is written",
-                    "только то, что уже лежит на диске; ничего не пишем",
+                    "Air: only what's already on disk; nothing is written",
+                    "Эфир: только то, что уже лежит на диске; ничего не пишем",
                 ),
             ),
         };
@@ -1027,7 +1034,15 @@ impl GateView {
             .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))
     }
 
-    fn render_net(&self, link_up: bool, adapter: Option<String>, p: &Palette) -> Div {
+    /// Which network it goes through. Without Air (`choice` false) there is one, so only its
+    /// not being up yet is told.
+    fn render_net(
+        &self,
+        link_up: bool,
+        choice: bool,
+        adapter: Option<String>,
+        p: &Palette,
+    ) -> Div {
         let air = self.kind == Kind::Air;
         let (c, bg) = if !link_up {
             (p.amber, p.amber.opacity(0.12))
@@ -1042,7 +1057,18 @@ impl GateView {
             glyph::UNPLUG
         };
         let adapter = adapter.unwrap_or_else(|| L("the adapter", "адаптер").to_owned());
-        let text = if !air {
+        let text = if !choice {
+            rich(
+                &[(
+                    L(
+                        "The network is starting; the torrent waits for it",
+                        "Сеть запускается, торрент подождёт её",
+                    ),
+                    None,
+                )],
+                p.text_2,
+            )
+        } else if !air {
             let tail = if link_up {
                 L(
                     " · keeps working when the adapter is gone",
@@ -1050,8 +1076,8 @@ impl GateView {
                 )
             } else {
                 L(
-                    " · the download session is starting; the torrent waits for it",
-                    " · сессия загрузок запускается, раздача подождёт её",
+                    " · it is starting; the torrent waits for it",
+                    " · сеть запускается, торрент подождёт её",
                 )
             };
             rich(
@@ -1397,6 +1423,7 @@ impl Render for GateView {
             .snap
             .as_deref()
             .is_some_and(|s| s.settings.adding.merge_trackers);
+        let choice = self.model.read(cx).air_on();
         let (link_up, adapter, categories) = {
             let m = self.model.read(cx);
             let snap = m.snap.as_deref();
@@ -1529,17 +1556,26 @@ impl Render for GateView {
             // stays in a tooltip): the first thing to go, before the file list loses rows.
             let compact = window.viewport_size().height < px(800.);
             let mut b = div().flex_shrink_0().flex().flex_col();
-            b = b
-                .child(Self::step(L("1 · What to do", "1 · Что делаем"), None, &p))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(10.))
-                        .child(self.choice(Kind::Intake, compact, &p, cx))
-                        .child(self.choice(Kind::Air, compact, &p, cx)),
-                )
-                .child(Self::step(L("2 · Network", "2 · Сеть"), None, &p))
-                .child(self.render_net(link_up, adapter, &p));
+            if choice {
+                b = b
+                    .child(Self::step(L("1 · What to do", "1 · Что делаем"), None, &p))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(10.))
+                            .child(self.choice(Kind::Intake, compact, &p, cx))
+                            .child(self.choice(Kind::Air, compact, &p, cx)),
+                    )
+                    .child(Self::step(L("2 · Network", "2 · Сеть"), None, &p))
+                    .child(self.render_net(link_up, choice, adapter, &p));
+            } else if !link_up {
+                b = b.child(self.render_net(link_up, choice, adapter, &p));
+            }
+            let files_step = if choice {
+                L("3 · Files", "3 · Файлы")
+            } else {
+                L("Files", "Файлы")
+            };
             let aside = preview.as_ref().map(|pv| {
                 let mut s = format!("{}, {}", n_files(pv.files.len()), bytes(pv.total_bytes));
                 if pv.private {
@@ -1578,7 +1614,7 @@ impl Render for GateView {
                         .tooltip(tip(full)),
                 )
             });
-            b = b.child(Self::step(L("3 · Files", "3 · Файлы"), aside, &p).children(format_chip));
+            b = b.child(Self::step(files_step, aside, &p).children(format_chip));
             if self.loading {
                 let text = match (&source, air) {
                     (Some(Source::Magnet(_)), true) => L(
@@ -1612,13 +1648,13 @@ impl Render for GateView {
             if let Some(k) = already {
                 let here = if k == Kind::Air {
                     L(
-                        "This torrent is already in Air.",
-                        "Эта раздача уже есть в Эфире.",
+                        "This torrent is already seeded through the VPN.",
+                        "Эта раздача уже идёт через VPN.",
                     )
                 } else {
                     L(
-                        "This torrent is already in Intake.",
-                        "Эта раздача уже есть в Приёмной.",
+                        "This torrent is already in the list.",
+                        "Эта раздача уже есть в списке.",
                     )
                 };
                 let more = if merging {

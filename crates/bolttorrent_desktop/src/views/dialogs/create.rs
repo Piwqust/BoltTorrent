@@ -1,8 +1,9 @@
 //! Create a .torrent (components/Create.tsx) from a file or a folder, with qBittorrent 5.3's
 //! options: format (v1, v2, hybrid), piece size, trackers in tiers (an empty line starts the
 //! next tier), web seeds, comment, source, private flag, leaving dot files out, aligning files
-//! to pieces (v1), where to save it, and whether to seed it in Air right away. While it hashes,
-//! the progress is asked for every 400 ms; the creation can be cancelled.
+//! to pieces (v1), where to save it, and whether to seed it right away: over the regular
+//! network, or through the VPN while Air is on. While it hashes, the progress is asked for every
+//! 400 ms; the creation can be cancelled.
 
 use crate::theme::KeyStop as _;
 use std::{rc::Rc, time::Duration};
@@ -91,6 +92,19 @@ fn align_labels() -> Vec<String> {
     .collect()
 }
 
+/// Where a torrent just made is seeded, in the select's order (with Air on).
+const NETS: [Kind; 2] = [Kind::Air, Kind::Intake];
+
+fn net_labels() -> Vec<String> {
+    [
+        L("through the VPN", "через VPN"),
+        L("over the regular network", "через обычную сеть"),
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
 /// Trackers one per line; an empty line starts the next tier (qBittorrent's way).
 pub fn trackers_with_tiers(text: &str) -> (Vec<String>, Vec<u32>) {
     let (mut list, mut tiers) = (Vec::new(), Vec::new());
@@ -144,6 +158,8 @@ pub struct CreateView {
     private: bool,
     piece: usize,
     seed: bool,
+    /// Index into `NETS`; counts while Air is on (`seed_on`).
+    net: usize,
     /// Index into `FORMATS`.
     format: usize,
     /// Index into `ALIGN` (v1 only).
@@ -171,6 +187,7 @@ impl CreateView {
             private: true,
             piece: 0,
             seed: true,
+            net: 0,
             format: 0,
             align: 0,
             ignore_dotfiles: false,
@@ -182,6 +199,12 @@ impl CreateView {
             scroll: ScrollHandle::new(),
             name_ph: String::new(),
         }
+    }
+
+    /// The network it is seeded on right away; `None`: it is only made.
+    fn seed_on(&self, cx: &App) -> Option<Kind> {
+        self.seed
+            .then(|| self.model.read(cx).open_kind(NETS[self.net]))
     }
 
     fn ensure_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -222,6 +245,7 @@ impl CreateView {
         self.private = true;
         self.piece = 0;
         self.seed = true;
+        self.net = 0;
         self.format = 0;
         self.align = 0;
         self.ignore_dotfiles = false;
@@ -363,7 +387,7 @@ impl CreateView {
             piece_length: PIECES[self.piece],
             comment: (!comment.is_empty()).then_some(comment),
             output: String::new(),
-            seed: self.seed,
+            seed: self.seed_on(cx),
             format: FORMATS[self.format],
             tracker_tiers: tiers,
             web_seeds,
@@ -436,22 +460,28 @@ impl CreateView {
                     Ok(done) => {
                         let refused = done.seed_error.is_some();
                         let up = (model.read(cx).snap.as_deref()).is_some_and(|s| s.link.is_up());
-                        let text = match &done.seed_error {
-                            Some(_) => format!("{} {}", made(&done.name), not_seeded(&done)),
-                            None if !seed => made(&done.name),
-                            None => match (lang(), up) {
+                        let text = match (&done.seed_error, seed) {
+                            (Some(_), _) => {
+                                format!("{} {}", made(&done.name), not_seeded(&done))
+                            }
+                            (None, None) => made(&done.name),
+                            (None, Some(Kind::Intake)) => match lang() {
+                                Lang::En => format!("“{}” created and seeding", done.name),
+                                Lang::Ru => format!("«{}» создан и раздаётся", done.name),
+                            },
+                            (None, Some(Kind::Air)) => match (lang(), up) {
                                 (Lang::En, true) => {
-                                    format!("“{}” created and seeding in Air", done.name)
+                                    format!("“{}” created and seeding through the VPN", done.name)
                                 }
                                 (Lang::Ru, true) => {
-                                    format!("«{}» создан и раздаётся в Эфире", done.name)
+                                    format!("«{}» создан и раздаётся через VPN", done.name)
                                 }
                                 (Lang::En, false) => format!(
-                                    "“{}” created. Air will seed it once its adapter is back.",
+                                    "“{}” created. Seeding starts once the VPN adapter is back.",
                                     done.name
                                 ),
                                 (Lang::Ru, false) => format!(
-                                    "«{}» создан. Эфир начнёт раздавать, когда вернётся адаптер.",
+                                    "«{}» создан. Раздача начнётся, когда вернётся адаптер VPN.",
                                     done.name
                                 ),
                             },
@@ -459,8 +489,8 @@ impl CreateView {
                         let hash = done.info_hash.clone();
                         this.done = Some(done);
                         model.update(cx, |m, cx| {
-                            if seed && !refused {
-                                m.set_mode(Kind::Air, cx);
+                            if let Some(kind) = seed.filter(|_| !refused) {
+                                m.set_mode(kind, cx);
                                 m.select(Some(hash), cx);
                             }
                             // The page of the dialog says what is wrong, while it is open.
@@ -590,16 +620,16 @@ fn made(name: &str) -> String {
     }
 }
 
-/// Why Air does not seed the torrent just made, and what to do.
+/// Why the torrent just made is not seeded, and what to do.
 fn not_seeded(done: &Created) -> String {
     let why = crate::present::engine_text(done.seed_error.as_deref().unwrap_or_default());
     let why = why.trim_end_matches('.');
     match lang() {
         Lang::En => format!(
-            "Air didn't take it: {why}. The .torrent file is ready: add it to Air by hand."
+            "It wasn't added to the list: {why}. The .torrent file is ready: add it by hand."
         ),
         Lang::Ru => format!(
-            "В\u{a0}Эфир он не добавился: {why}. Файл .torrent готов: добавьте его в\u{a0}Эфир вручную."
+            "В\u{a0}список он не\u{a0}добавился: {why}. Файл .torrent готов: добавьте его вручную."
         ),
     }
 }
@@ -628,8 +658,9 @@ impl Render for CreateView {
         let Some(at) = self.shown.tick_open(open, window, cx) else {
             return div().into_any_element();
         };
-        // `.gate-air`: Create is always in Air's green.
-        let p = tinted(&theme::colors(cx), Kind::Air);
+        // `.gate-air`: in the colour of the network one's own files go out on.
+        let air_on = self.model.read(cx).air_on();
+        let p = tinted(&theme::colors(cx), self.model.read(cx).open_kind(Kind::Air));
         let Some(i) = &self.inputs else {
             return div().into_any_element();
         };
@@ -752,6 +783,24 @@ impl Render for CreateView {
                 }),
                 self.menus.open == Some("cr-format"),
             );
+            // One network has nothing to choose.
+            let net = (air_on && self.seed).then(|| {
+                select(
+                    "cr-net",
+                    &net_labels(),
+                    self.net,
+                    28.,
+                    &p,
+                    window,
+                    cx,
+                    |this: &mut Self| &mut this.menus,
+                    Rc::new(|this: &mut Self, i, _, cx| {
+                        this.net = i;
+                        cx.notify();
+                    }),
+                    self.menus.open == Some("cr-net"),
+                )
+            });
             let v1 = FORMATS[self.format] == TorrentFormat::V1;
             let align = v1.then(|| {
                 select(
@@ -881,22 +930,28 @@ impl Render for CreateView {
                     ),
                 )
                 .child(
-                    div().mt(px(8.)).flex().child(
-                        check(
-                            "cr-seed",
-                            self.seed,
-                            false,
-                            L(
-                                "Seed in Air from this folder right away",
-                                "Сразу раздавать в Эфире из этой папки",
-                            ),
-                            &p,
+                    div()
+                        .mt(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(
+                            check(
+                                "cr-seed",
+                                self.seed,
+                                false,
+                                L(
+                                    "Seed it right away from where the files are",
+                                    "Сразу раздавать оттуда, где лежат файлы",
+                                ),
+                                &p,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.seed = !this.seed;
+                                cx.notify();
+                            })),
                         )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.seed = !this.seed;
-                            cx.notify();
-                        })),
-                    ),
+                        .children(net),
                 );
             if busy {
                 let text = match self.progress {

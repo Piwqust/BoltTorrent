@@ -317,8 +317,8 @@ impl SideView {
         let body: AnyElement = if rows.is_empty() {
             note(
                 L(
-                    "Adapter drops, tracker errors and copies sent will show up here.",
-                    "Здесь появятся пропажи адаптера, ошибки трекеров и отданные копии.",
+                    "VPN adapter drops, tracker errors and copies sent will show up here.",
+                    "Здесь появятся пропажи адаптера VPN, ошибки трекеров и отданные копии.",
                 ),
                 p,
             )

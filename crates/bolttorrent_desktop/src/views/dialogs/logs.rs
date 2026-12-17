@@ -30,6 +30,16 @@ use crate::{
     },
 };
 
+/// What the window's journal holds: all of it, or without Air's part while Air is off.
+fn journal(m: &AppModel) -> Vec<EngineEvent> {
+    let air = m.air_on();
+    m.events
+        .iter()
+        .filter(|e| air || (e.scope != Some(Kind::Air) && !e.kind.is_adapter()))
+        .cloned()
+        .collect()
+}
+
 /// The events that match the search (name or text), newest first as the engine keeps them.
 pub fn filter_events<'a>(events: &'a [EngineEvent], q: &str) -> Vec<&'a EngineEvent> {
     let needle = q.trim().to_lowercase();
@@ -241,7 +251,7 @@ impl LogsView {
                     .collect::<Vec<_>>()
                     .join("\n")
             } else if self.events {
-                filter_events(&m.events, &self.q)
+                filter_events(&journal(m), &self.q)
                     .iter()
                     .map(|e| event_line(e))
                     .collect::<Vec<_>>()
@@ -287,10 +297,11 @@ impl LogsView {
     }
 
     /// The event journal's rows, newest first; `empty` stands in for none; row `lit` is the
-    /// event picked over the chart.
+    /// event picked over the chart. `tags`: each says whose it is (with Air on).
     fn render_events(
         &self,
         shown: &[EngineEvent],
+        tags: bool,
         empty: Option<AnyElement>,
         lit: Option<usize>,
         window: &Window,
@@ -318,7 +329,7 @@ impl LogsView {
             };
             let tab = match e.scope {
                 Some(Kind::Air) => L("Air", "Эфир"),
-                Some(Kind::Intake) => L("Intake", "Приёмная"),
+                Some(Kind::Intake) => L("Downloads", "Загрузки"),
                 None => "",
             };
             rows = rows.child(
@@ -349,13 +360,15 @@ impl LogsView {
                             .pt(px(2.))
                             .child(theme::svg_icon(svg, 16., c)),
                     )
-                    .child(
-                        div()
-                            .w(em(12.5, 5.6))
-                            .flex_shrink_0()
-                            .text_color(p.text_3)
-                            .child(tab),
-                    )
+                    .when(tags, |d| {
+                        d.child(
+                            div()
+                                .w(em(12.5, 5.6))
+                                .flex_shrink_0()
+                                .text_color(p.text_3)
+                                .child(tab),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -605,11 +618,13 @@ impl Render for LogsView {
             self.peers = true;
         }
         let m = self.model.read(cx);
-        let events_shown: Vec<EngineEvent> = filter_events(&m.events, &self.q)
+        let air_on = m.air_on();
+        let journal = journal(m);
+        let events_shown: Vec<EngineEvent> = filter_events(&journal, &self.q)
             .into_iter()
             .cloned()
             .collect();
-        let events_total = m.events.len();
+        let events_total = journal.len();
         let lines = self.frozen.as_deref().unwrap_or(&m.log_lines);
         let total = lines.len();
         let shown = filter(lines, self.min, &self.q);
@@ -946,10 +961,17 @@ impl Render for LogsView {
                 if events_total == 0 {
                     empty_note(
                         L("No events yet", "Событий пока нет"),
-                        L(
-                            "Adapter drops, finished downloads, tracker errors and copies sent show up here.",
-                            "Здесь появятся пропажи адаптера, готовые загрузки, ошибки трекеров и отданные копии.",
-                        ),
+                        if air_on {
+                            L(
+                                "Adapter drops, finished downloads, tracker errors and copies sent show up here.",
+                                "Здесь появятся пропажи адаптера, готовые загрузки, ошибки трекеров и отданные копии.",
+                            )
+                        } else {
+                            L(
+                                "Finished downloads, tracker errors and copies sent show up here.",
+                                "Здесь появятся готовые загрузки, ошибки трекеров и отданные копии.",
+                            )
+                        },
                         None,
                         &p,
                     )
@@ -986,7 +1008,7 @@ impl Render for LogsView {
             {
                 self.events_scroll.scroll_to_item(i);
             }
-            self.render_events(&events_shown, empty, lit, window, &p)
+            self.render_events(&events_shown, air_on, empty, lit, window, &p)
         } else {
             list_frame(rows, &self.scroll, window, &p)
         };
@@ -1020,10 +1042,17 @@ impl Render for LogsView {
                             "Запрещённые адреса, которым движок отказал; каждый не чаще раза в час.",
                         )
                     } else if events {
-                        L(
-                            "What happened to the adapter and the torrents, newest first.",
-                            "Что происходило с адаптером и раздачами, сначала новое.",
-                        )
+                        if air_on {
+                            L(
+                                "What happened to the VPN adapter and the torrents, newest first.",
+                                "Что происходило с адаптером VPN и раздачами, сначала новое.",
+                            )
+                        } else {
+                            L(
+                                "What happened to the torrents, newest first.",
+                                "Что происходило с раздачами, сначала новое.",
+                            )
+                        }
                     } else {
                         L(
                             "Engine messages, live. Set the detail level in Settings → Advanced.",

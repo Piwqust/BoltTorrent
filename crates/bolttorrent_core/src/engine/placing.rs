@@ -105,7 +105,8 @@ fn clean_adding(mut a: AddingSettings) -> anyhow::Result<AddingSettings> {
         if let Some(p) = &p {
             ensure!(
                 p.is_absolute(),
-                "Choose a full folder path for {what}, such as D:\\Torrents"
+                "Choose a full folder path for {what}, such as {}Torrents",
+                crate::config::EXAMPLE_DIR
             );
         }
         Ok(p)

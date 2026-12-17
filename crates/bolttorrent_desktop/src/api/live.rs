@@ -334,7 +334,7 @@ impl Backend for LiveBackend {
                 piece_length,
                 comment: req.comment,
                 output: req.output.into(),
-                seed: req.seed,
+                seed: req.seed.map(Into::into),
                 format: match req.format {
                     TorrentFormat::V1 => core::TorrentFormat::V1,
                     TorrentFormat::V2 => core::TorrentFormat::V2,

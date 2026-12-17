@@ -136,7 +136,7 @@ fn take(resume: &[u8], torrent: &[u8], global: GlobalLimits) -> anyhow::Result<F
     let meta = Metainfo::parse(&torrent)?;
 
     let save_path = r.text("save_path").unwrap_or_default();
-    let base = PathBuf::from(save_path.trim().replace('/', "\\"));
+    let base = own_path(&save_path);
     ensure!(
         base.is_absolute(),
         "qBittorrent keeps it in a folder relative to itself (a portable copy): \"{save_path}\""
@@ -208,7 +208,7 @@ fn take(resume: &[u8], torrent: &[u8], global: GlobalLimits) -> anyhow::Result<F
     // Unfinished in its folder for incomplete downloads: it moves on when finished.
     let final_folder = r
         .text("qBt-savePath")
-        .map(|p| PathBuf::from(p.trim().replace('/', "\\")))
+        .map(|p| own_path(&p))
         .filter(|p| !complete && p.is_absolute() && !crate::adding::same_folder(p, &base));
 
     let own_name = r.text("qBt-name").filter(|n| !n.trim().is_empty());
@@ -273,6 +273,15 @@ fn take(resume: &[u8], torrent: &[u8], global: GlobalLimits) -> anyhow::Result<F
 
 fn own_or_none<T>(v: Option<T>) -> LimitChoice<T> {
     v.map_or(LimitChoice::Unlimited, LimitChoice::Own)
+}
+
+/// A path as qBittorrent writes it: with `/` on every system.
+fn own_path(path: &str) -> PathBuf {
+    PathBuf::from(if cfg!(windows) {
+        path.trim().replace('/', "\\")
+    } else {
+        path.trim().to_owned()
+    })
 }
 
 /// A path of `mapped_files` in parts, without what qBittorrent adds for its own use: `.!qB` on
@@ -579,6 +588,25 @@ mod tests {
         f.request.opts.carried.as_deref().unwrap()
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn a_folder_of_a_mac_is_taken_as_it_is() {
+        let f = found(&[
+            ("save_path", text("/Volumes/Data/Torrents")),
+            ("qBt-savePath", text("/Volumes/Data/Torrents")),
+            ("mapped_files", listed([text("Show/a.mkv"), text("Show/subs/b.srt")].into_iter())),
+        ]);
+        assert_eq!(f.request.folder, PathBuf::from("/Volumes/Data/Torrents"));
+        assert_eq!(carried(&f).renames.len(), 1);
+        let portable = take(
+            &resume(&[("save_path", text("Torrents"))]),
+            &folder_torrent(),
+            GlobalLimits::default(),
+        );
+        assert!(portable.is_err(), "a folder relative to qBittorrent");
+    }
+
+    #[cfg(windows)]
     #[test]
     fn trackers_go_back_into_the_torrent_and_the_hash_stays() {
         let before = Metainfo::parse(&folder_torrent()).unwrap();
@@ -609,6 +637,7 @@ mod tests {
         assert_eq!(after.comment.as_deref(), Some("hi"));
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_finished_torrent_goes_on_where_it_is() {
         let f = found(&[
@@ -635,6 +664,7 @@ mod tests {
         assert!(!c.forced);
     }
 
+    #[cfg(windows)]
     #[test]
     fn an_unfinished_one_is_checked_and_moves_on_when_done() {
         let f = found(&[
@@ -666,6 +696,7 @@ mod tests {
         assert_eq!(c.finished_unix, None);
     }
 
+    #[cfg(windows)]
     #[test]
     fn layouts_and_renamed_files_are_found_again() {
         let mapped = |names: &[&str]| ("mapped_files", listed(names.iter().map(|n| text(n))));
@@ -689,6 +720,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn limits_keep_their_meaning() {
         let ini = "[BitTorrent]\r\nSession\\GlobalMaxRatio=1.5\r\nSession\\GlobalMaxSeedingMinutes=-1\r\n";

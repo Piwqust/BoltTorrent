@@ -1,6 +1,6 @@
 [package]
 name = "bolttorrent-desktop"
-version = "2.2.0"
+version = "2.3.0"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
@@ -9,6 +9,10 @@ description = "BoltTorrent's window on GPUI + GPUI Kit"
 [[bin]]
 name = "bolttorrent"
 path = "src/main.rs"
+
+[features]
+# `--shot` on a Mac: the renderer gives the picture of a window that is never shown (tools/mac/shots.sh).
+pictures = ["gpui-kit/test-support"]
 
 [dependencies]
 gpui-kit = "0.12.0"
@@ -34,6 +38,50 @@ image = { version = "0.25", default-features = false }
 [dev-dependencies]
 # Headless windows for UI tests (clicks, keys, the test platform's clipboard).
 gpui-kit = { version = "0.12.0", features = ["test-support"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tray-icon = { version = "0.27", default-features = false }
+raw-window-handle = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "NSApplication",
+    "NSBezierPath",
+    "NSButton",
+    "NSColor",
+    "NSControl",
+    "NSDockTile",
+    "NSEvent",
+    "NSGraphics",
+    "NSImage",
+    "NSImageView",
+    "NSMenu",
+    "NSMenuItem",
+    "NSResponder",
+    "NSScreen",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+    "NSAccessibility",
+    "NSCell",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "NSAppleEventDescriptor",
+    "NSAppleEventManager",
+    "NSArray",
+    "NSDictionary",
+    "NSGeometry",
+    "NSLocale",
+    "NSObject",
+    "NSRunLoop",
+    "NSString",
+    "NSURL",
+    "NSUserDefaults",
+    "NSValue",
+] }
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "0.27", default-features = false }

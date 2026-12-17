@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>dev.bolttorrent.app</string>
+	<key>CFBundleName</key>
+	<string>BoltTorrent</string>
+	<key>CFBundleDisplayName</key>
+	<string>BoltTorrent</string>
+	<key>CFBundleExecutable</key>
+	<string>bolttorrent</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@BUILD@</string>
+	<key>BoltTorrentCommit</key>
+	<string>@COMMIT@</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>ru</string>
+	</array>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Apache License 2.0</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+
+	<!-- .torrent files -->
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.bittorrent.torrent</string>
+			<key>UTTypeDescription</key>
+			<string>BitTorrent file</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>torrent</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/x-bittorrent</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>BitTorrent file</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Default</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>org.bittorrent.torrent</string>
+			</array>
+		</dict>
+	</array>
+	<!-- magnet links -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>BitTorrent magnet link</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>magnet</string>
+			</array>
+		</dict>
+	</array>
+
+	<!-- what macOS says when it asks the user; in Russian: ru.lproj -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>BoltTorrent finds peers in your local network and asks your router to open a port for downloads.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>BoltTorrent asks the system to shut down when everything is downloaded, if you choose that.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>BoltTorrent saves what it downloads here and seeds it from here.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>BoltTorrent reads and writes the files of your torrents here.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>BoltTorrent reads and writes the files of your torrents here.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>BoltTorrent reads and writes the files of your torrents on this disk.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>BoltTorrent reads and writes the files of your torrents on this disk.</string>
+</dict>
+</plist>

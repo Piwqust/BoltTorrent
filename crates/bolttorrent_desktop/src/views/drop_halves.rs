@@ -1,7 +1,10 @@
-//! Two halves while files are dragged over the window (round 14, idea 3): «Скачать в Приёмную»
-//! on the left, «Раздать свои файлы» on the right, over everything under the title bar (under
-//! the toolbar in Classic). The half under the pointer takes the drop, whatever tab is open, and
-//! the pointer is always over one of them: a drop on the title bar belongs to the half under it.
+//! Two halves while files are dragged over the window (round 14, idea 3): «Скачать» on the left,
+//! «Раздать свои файлы» on the right, over everything under the title bar (under the toolbar in
+//! Classic). The half under the pointer takes the drop, whatever tab is open, and the pointer is
+//! always over one of them: a drop on the title bar belongs to the half under it.
+//!
+//! While seeding through a VPN is off (`AppModel::air_on`) there is nothing to choose: one area
+//! takes the drop, adding a .torrent and making one of a folder or of files.
 //!
 //! A .torrent goes either way. A folder or files of one's own can only be seeded: the left half
 //! is dim, and letting go there only says so.
@@ -73,8 +76,9 @@ impl FileDrag {
         matches!(self, FileDrag::Torrents(_))
     }
 
-    /// Let go over a half.
+    /// Let go over a half; with Air off, over the one area.
     pub fn drop_on(self, left: bool, m: &mut AppModel, cx: &mut gpui_kit::Context<AppModel>) {
+        let left = if m.air_on() { left } else { self.downloads() };
         match self {
             FileDrag::Torrents(list) => {
                 let kind = if left { Kind::Intake } else { Kind::Air };
@@ -188,10 +192,18 @@ impl DropHalves {
             Look::Tablo => (sz::TITLE_BAR, sz::STATUS_BAR),
             Look::Classic => (classic::TITLE_H + classic::TOOL_H, classic::STATUS_H),
         };
-        let vpn = model
-            .read(cx)
-            .adapter_name()
-            .unwrap_or_else(|| "VPN".to_owned());
+        let areas = if model.read(cx).air_on() {
+            let vpn = model
+                .read(cx)
+                .adapter_name()
+                .unwrap_or_else(|| "VPN".to_owned());
+            vec![
+                download_half(&drag, left, model, &p, cx),
+                seed_half(&drag, !left, &vpn, &p),
+            ]
+        } else {
+            vec![whole(&drag, model, &p, cx)]
+        };
         Some(
             layer.child(
                 div()
@@ -205,8 +217,7 @@ impl DropHalves {
                     .p(px(PAD))
                     .bg(p.smoke)
                     .opacity(v)
-                    .child(download_half(&drag, left, model, &p, cx))
-                    .child(seed_half(&drag, !left, &vpn, &p)),
+                    .children(areas),
             ),
         )
     }
@@ -239,27 +250,64 @@ fn download_half(
             p,
         );
     }
-    let note = hints::download_folder(model.read(cx)).map(|folder| {
-        let free = model.update(cx, |m, cx| m.free_space_of(&folder, cx));
-        let room = match (free, lang()) {
-            (None, _) => String::new(),
-            (Some(b), Lang::En) => format!(" · {} free", bytes(b)),
-            (Some(b), Lang::Ru) => format!(" · свободно {}", bytes(b)),
-        };
-        ("folder", format!("{folder}{room}"))
-    });
     half(
         "drop-left",
         if on { State::On } else { State::Idle },
         "inbox",
-        L("Download to Intake", "Скачать в Приёмную"),
+        L("Download", "Скачать"),
         L(
             "Over the regular internet, not the VPN",
             "Через обычный интернет, не через VPN",
         ),
-        note,
+        folder_note(model, cx),
         p,
     )
+}
+
+/// Where downloads go and how much room is left there.
+fn folder_note(model: &Entity<AppModel>, cx: &mut App) -> Option<(&'static str, String)> {
+    let folder = hints::download_folder(model.read(cx))?;
+    let free = model.update(cx, |m, cx| m.free_space_of(&folder, cx));
+    let room = match (free, lang()) {
+        (None, _) => String::new(),
+        (Some(b), Lang::En) => format!(" · {} free", bytes(b)),
+        (Some(b), Lang::Ru) => format!(" · свободно {}", bytes(b)),
+    };
+    Some(("folder", format!("{folder}{room}")))
+}
+
+/// The one area of a window without Air: what is dragged says what happens to it.
+fn whole(drag: &FileDrag, model: &Entity<AppModel>, p: &Palette, cx: &mut App) -> AnyElement {
+    let (icon, title, text, note) = match drag {
+        FileDrag::Torrents(_) => (
+            "inbox",
+            L("Add torrent", "Добавить торрент"),
+            L(
+                "Let go, and choose what to download and where",
+                "Отпустите и выберите, что скачать и куда",
+            ),
+            folder_note(model, cx),
+        ),
+        FileDrag::Folder { .. } => (
+            "file-plus",
+            L("Create a .torrent and seed it", "Создать .torrent и раздать"),
+            L(
+                "We'll make a .torrent of this folder. The files stay where they are",
+                "Сделаем .torrent из этой папки. Файлы останутся на месте",
+            ),
+            None,
+        ),
+        FileDrag::File { .. } => (
+            "file-plus",
+            L("Create a .torrent and seed it", "Создать .torrent и раздать"),
+            L(
+                "We'll make a .torrent of this file. It stays where it is",
+                "Сделаем .torrent из этого файла. Он останется на месте",
+            ),
+            None,
+        ),
+    };
+    half("drop-whole", State::On, icon, title, text, note, p)
 }
 
 fn seed_half(drag: &FileDrag, on: bool, vpn: &str, p: &Palette) -> AnyElement {

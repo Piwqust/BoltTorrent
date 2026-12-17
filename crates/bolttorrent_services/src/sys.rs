@@ -1,4 +1,4 @@
-//! Windows shell, power and data-folder locking helpers.
+//! Shell, power and data-folder locking helpers of the system.
 
 use std::path::{Path, PathBuf};
 
@@ -157,26 +157,89 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use std::path::Path;
-    pub fn free_space(_path: &Path) -> Option<u64> {
-        None
+    use std::{
+        fs::File,
+        io,
+        os::{fd::AsRawFd as _, unix::fs::MetadataExt as _},
+        path::{Path, PathBuf},
+        process::{Command, Stdio},
+    };
+
+    pub fn free_space(path: &Path) -> Option<u64> {
+        bolttorrent_core::disk::free_room(&super::existing(path)?)
     }
-    pub fn reveal(_path: &Path) -> std::io::Result<()> {
-        Ok(())
+
+    /// Runs one of the system's small tools and waits for it: it only hands a request over.
+    fn tell(tool: &str, args: &[&std::ffi::OsStr]) -> io::Result<()> {
+        let out = Command::new(tool).args(args).stdin(Stdio::null()).output()?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let why = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        Err(io::Error::other(why))
     }
+
+    /// Opens Finder on the folder, or with the file selected.
+    pub fn reveal(path: &Path) -> io::Result<()> {
+        let Some(target) = super::existing(path) else {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "Folder not found"));
+        };
+        if target.is_dir() && target.extension().is_none_or(|e| e != "app") {
+            tell("/usr/bin/open", &[target.as_os_str()])
+        } else {
+            tell("/usr/bin/open", &["-R".as_ref(), target.as_os_str()])
+        }
+    }
+
+    /// Opens a file with the app macOS associates with it (a playlist in the user's player).
+    pub fn shell_open(path: &Path) -> io::Result<()> {
+        tell("/usr/bin/open", &[path.as_os_str()])
+    }
+
     pub fn sleep() -> bool {
-        false
+        tell("/usr/bin/pmset", &["sleepnow".as_ref()]).is_ok()
     }
-    pub fn shell_open(_path: &Path) -> std::io::Result<()> {
-        Ok(())
+
+    /// macOS asks the user once whether BoltTorrent may control System Events.
+    pub fn shutdown() -> io::Result<()> {
+        let script = "tell application \"System Events\" to shut down";
+        tell("/usr/bin/osascript", &["-e".as_ref(), script.as_ref()])
     }
-    pub fn shutdown() -> std::io::Result<()> {
-        Ok(())
-    }
+
+    /// macOS quits the programs first, and says nothing of why.
     pub fn windows_is_closing() -> bool {
         false
     }
-    pub struct InstanceLock;
+
+    /// The folder for locks and sockets of running copies. Not a temporary one: macOS clears
+    /// those of files nobody touched for three days.
+    pub fn run_dir() -> PathBuf {
+        bolttorrent_core::Config::default_dir().join("run")
+    }
+
+    /// A file locked for as long as this lives; the system lets go of it when the process ends.
+    pub struct InstanceLock {
+        file: File,
+        path: PathBuf,
+    }
+
+    impl Drop for InstanceLock {
+        fn drop(&mut self) {
+            // While it is still locked: whoever takes the lock next looks whether the file is
+            // still the one at this path (`claim_lock`).
+            if same_file(&self.file, &self.path) {
+                let _ = std::fs::remove_file(&self.path);
+            }
+        }
+    }
+
+    fn same_file(file: &File, path: &Path) -> bool {
+        let (Ok(a), Ok(b)) = (file.metadata(), std::fs::metadata(path)) else {
+            return false;
+        };
+        (a.dev(), a.ino()) == (b.dev(), b.ino())
+    }
+
     pub fn instance_key(prefix: &str, key: &str) -> String {
         let mut h: u64 = 0xcbf29ce484222325;
         for b in key.bytes() {
@@ -184,11 +247,65 @@ mod imp {
         }
         format!("{prefix}-{h:016x}")
     }
-    pub fn claim_lock(_name: &str) -> anyhow::Result<Option<InstanceLock>> {
-        Ok(Some(InstanceLock))
+
+    /// Takes the lock of this name. None: another process (or another part of this one) has it.
+    pub fn claim_lock(name: &str) -> anyhow::Result<Option<InstanceLock>> {
+        let dir = run_dir();
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(format!("{name}.lock"));
+        loop {
+            let file = File::options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&path)?;
+            // SAFETY: the File owns the live descriptor.
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+                let e = io::Error::last_os_error();
+                if e.kind() == io::ErrorKind::WouldBlock {
+                    return Ok(None);
+                }
+                return Err(e.into());
+            }
+            // The one before may have removed the file between our two steps.
+            if same_file(&file, &path) {
+                return Ok(Some(InstanceLock { file, path }));
+            }
+        }
     }
-    pub fn single_instance(_key: &str) -> bool {
-        true
+
+    /// False when another BoltTorrent already uses the same data folder.
+    pub fn single_instance(key: &str) -> bool {
+        match claim_lock(&instance_key("bolttorrent", key)) {
+            Ok(Some(lock)) => {
+                // Kept until the process ends: that is the lock.
+                std::mem::forget(lock);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn a_lock_is_held_by_one_and_leaves_nothing() {
+            let name = super::instance_key("test", &format!("lock-{}", std::process::id()));
+            let file = super::run_dir().join(format!("{name}.lock"));
+            let held = super::claim_lock(&name).unwrap().expect("free");
+            assert!(super::claim_lock(&name).unwrap().is_none());
+            assert!(file.exists());
+            drop(held);
+            assert!(!file.exists());
+            assert!(super::claim_lock(&name).unwrap().is_some(), "free again");
+        }
+
+        #[test]
+        fn there_is_room_to_tell_of() {
+            let free = super::free_space(&std::env::temp_dir().join("not/there")).unwrap();
+            assert!(free > 1 << 20);
+        }
     }
 }
 

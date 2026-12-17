@@ -376,7 +376,7 @@ pub async fn discover_once(
         },
     )?;
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if let Some(ip) = bind_device.and_then(BindDevice::ipv4) {
         socket2::SockRef::from(socket.socket()).set_multicast_if_v4(&ip)?;
     }
@@ -558,7 +558,7 @@ impl UpnpPortForwarder {
                 Some(Ok(endpoint)) = endpoints.next(), if !endpoints.is_empty() => {
                     let mut local_ip = None;
                     let mut bound = false;
-                    #[cfg(windows)]
+                    #[cfg(any(windows, target_os = "macos"))]
                     if let Some(ip) = self.bind_device.as_ref().and_then(BindDevice::ipv4) {
                         local_ip = Some(IpAddr::V4(ip));
                         bound = true;

@@ -151,7 +151,10 @@ fn what_is_mended_leaves_the_list(cx: &mut TestAppContext) {
 fn a_line_leads_to_its_torrent(cx: &mut TestAppContext) {
     for look in [Look::Tablo, Look::Classic] {
         let mut w = troubled(cx, look);
-        assert_eq!(w.read(|m| m.mode), Kind::Air);
+        w.update_model(|m, cx| {
+            m.edit_tabs(|t| t.merged = false, cx);
+            m.set_mode(Kind::Air, cx);
+        });
         w.click_at("fix-badge");
         let (i, hash) = w.read(|m| {
             let all = fixes::of(m);
@@ -250,8 +253,8 @@ fn a_torrent_goes_to_the_half_it_is_dropped_on(cx: &mut TestAppContext) {
 fn a_folder_is_only_seeded(cx: &mut TestAppContext) {
     let dir = std::env::temp_dir();
     let dir = dir.to_string_lossy();
-    let dir = dir.trim_end_matches('\\');
-    let name = dir.rsplit('\\').next().unwrap().to_owned();
+    let dir = dir.trim_end_matches(['\\', '/']);
+    let name = dir.rsplit(['\\', '/']).next().unwrap().to_owned();
     for look in [Look::Tablo, Look::Classic] {
         let mut w = open(cx, look);
         w.drag_in(dir, left());

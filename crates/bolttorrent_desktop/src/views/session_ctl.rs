@@ -374,11 +374,25 @@ pub fn title_text(m: &AppModel) -> String {
 
 /// Gives the window (and its taskbar button) the title of `title_text`, when it changed.
 pub fn sync_title(window: &mut Window, model: &Entity<AppModel>, cx: &mut App) {
-    let want = title_text(model.read(cx));
+    // A Mac's window shows no title: the speeds stand beside the icon in the menu bar
+    // (`sync_beside`).
+    let want = if cfg!(target_os = "macos") {
+        "BoltTorrent".to_owned()
+    } else {
+        title_text(model.read(cx))
+    };
     let last = window.use_keyed_state("window-title", cx, |_, _| String::new());
     if *last.read(cx) != want {
         window.set_window_title(&want);
         last.update(cx, |s, _| *s = want);
+    }
+}
+
+/// «Speeds in the menu bar» of a Mac reaches its icon there, the window being open or not.
+#[cfg(target_os = "macos")]
+pub fn sync_beside(m: &AppModel, cx: &App) {
+    if let Some(tray) = cx.try_global::<crate::tray::Tray>() {
+        tray.set_beside(m.app.as_ref().is_some_and(|a| a.behaviour.speed_in_title));
     }
 }
 

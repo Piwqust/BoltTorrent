@@ -119,6 +119,12 @@ fn allocated(path: &Path) -> u64 {
     (u64::from(high) << 32) | u64::from(low)
 }
 
+#[cfg(target_os = "macos")]
+fn allocated(path: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).unwrap().blocks() * 512
+}
+
 /// Opens the file as a program does that lets others read it meanwhile (`share` 1) or nobody
 /// at all (0). Windows refuses while somebody holds it open in a way that does not fit.
 #[cfg(windows)]
@@ -134,7 +140,6 @@ fn opens_with_share(path: &Path, share: u32) -> bool {
 /// A skipped file that shares a piece with a chosen one takes the room of that piece, not its
 /// whole length; chosen later, it has its length on disk and still takes no more room until
 /// its pieces come.
-#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_skipped_file_takes_almost_no_room() {
     init_logs();

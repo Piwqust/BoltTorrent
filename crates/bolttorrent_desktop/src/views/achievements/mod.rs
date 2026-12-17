@@ -71,7 +71,22 @@ pub fn greeting(fresh: &[&AwardState]) -> Option<Greeting> {
     })
 }
 
+/// An award that only seeding through a VPN can bring.
+fn of_air(a: Award) -> bool {
+    use Award::*;
+    matches!(a, FirstIncoming | AirDay | AirWeek | AirMonth | Phoenix)
+}
+
 impl AppModel {
+    /// The awards to show: without Air, not those of Air.
+    pub fn awards(&self) -> Vec<AwardState> {
+        let air = self.air_on();
+        (self.achievements.iter())
+            .filter(|s| air || !of_air(s.award))
+            .cloned()
+            .collect()
+    }
+
     /// Asks the engine for the list once (at start); later lists come as events.
     pub fn load_achievements(&mut self, cx: &mut Context<Self>) {
         let call = self.backend().achievements();
@@ -99,8 +114,10 @@ impl AppModel {
             cx.notify();
             return;
         }
+        let air = self.air_on();
         let fresh: Vec<&AwardState> = list
             .iter()
+            .filter(|s| air || !of_air(s.award))
             .filter(|s| s.earned() && !s.seen && !self.achievements_shown.contains(&s.award))
             .collect();
         let greeting = greeting(&fresh);
@@ -549,7 +566,7 @@ impl Render for AchievementsView {
         let Some(at) = self.presence.tick_open(open, window, cx) else {
             return div().into_any_element();
         };
-        let list = self.model.read(cx).achievements.clone();
+        let list = self.model.read(cx).awards();
         if opened {
             self.picked = asked;
             self.picked_at = None;

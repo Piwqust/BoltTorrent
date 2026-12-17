@@ -93,7 +93,7 @@ pub fn ways(kind: Kind) -> Vec<Way> {
         Kind::Air => vec![
             drop(L(
                 "Then point to the folder with its files: Air seeds what is already on the disk",
-                "И\u{a0}укажите папку с\u{a0}его файлами: Эфир раздаёт то, что уже лежит на\u{a0}диске",
+                "И\u{a0}укажите папку с\u{a0}его файлами: через VPN раздаётся то, что уже лежит на\u{a0}диске",
             )),
             link,
             Way {
@@ -102,7 +102,7 @@ pub fn ways(kind: Kind) -> Vec<Way> {
                 title: L("Seed your own files", "Раздайте свои файлы"),
                 text: L(
                     "Make a .torrent of a folder or a file and seed it on Air",
-                    "Сделайте .torrent из\u{a0}папки или файла и\u{a0}раздайте его в\u{a0}Эфире",
+                    "Сделайте .torrent из\u{a0}папки или файла и\u{a0}раздайте его через\u{a0}VPN",
                 ),
                 go: Some((L("Create torrent…", "Создать торрент…"), Open::Create)),
             },

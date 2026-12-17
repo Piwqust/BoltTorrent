@@ -244,6 +244,25 @@ impl DetailsView {
                 .into_any_element();
         };
         (p.k, p.k_ink) = p.accent(t.kind);
+        // Several picked: what they come to together, in place of one torrent's facts.
+        if tab == PaneTab::General {
+            let m = self.model.clone();
+            let picked: Vec<Torrent> = {
+                let m = m.read(cx);
+                let of: std::collections::HashSet<&String> = m.picked.iter().collect();
+                if of.len() > 1 {
+                    let all = m.list_torrents().into_iter();
+                    all.filter(|t| of.contains(&t.info_hash)).cloned().collect()
+                } else {
+                    Vec::new()
+                }
+            };
+            if picked.len() > 1 {
+                let w = self.pane_width(window, cx);
+                let list: Vec<&Torrent> = picked.iter().collect();
+                return crate::views::classic::many::render(&m, &list, w, &p, cx);
+            }
+        }
         if tab == PaneTab::Options {
             self.fill_inputs(&t, window, cx);
             self.take_rename(&t, window, cx);

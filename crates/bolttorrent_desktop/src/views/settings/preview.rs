@@ -19,6 +19,7 @@ use crate::{
     brand,
     i18n::L,
     prefs::Look,
+    tabs::TabId,
     theme::{self, Palette},
 };
 
@@ -141,7 +142,9 @@ fn tablo_title(q: &Palette) -> Div {
                 if on { q.text } else { q.text_2 },
             ))
             .child(name.to_owned())
-            .child(div().text_color(q.text_3).child(n.to_owned()))
+            .when(!n.is_empty(), |d| {
+                d.child(div().text_color(q.text_3).child(n.to_owned()))
+            })
     };
     div()
         .flex_shrink_0()
@@ -159,8 +162,8 @@ fn tablo_title(q: &Palette) -> Div {
                 .gap(px(2.))
                 .rounded(theme::r(7.))
                 .bg(q.raise_2)
-                .child(tab("radio-tower", L("Air", "Эфир"), "5", true))
-                .child(tab("inbox", L("Intake", "Приёмная"), "3", false)),
+                .child(tab(TabId::All.icon(), TabId::All.default_name(), "8", true))
+                .child(tab(TabId::Stats.icon(), TabId::Stats.default_name(), "", false)),
         )
         .child(
             div()
@@ -173,7 +176,7 @@ fn tablo_title(q: &Palette) -> Div {
                 .text_size(theme::fs(10.))
                 .text_color(q.text_2)
                 .child(div().flex_shrink_0().size(px(6.)).rounded_full().bg(q.k))
-                .child(L("TorrentVPN only", "Только через TorrentVPN")),
+                .child(L("Connected", "Подключено")),
         )
 }
 

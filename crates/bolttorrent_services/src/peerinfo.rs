@@ -333,9 +333,27 @@ fn reverse_lookup(ip: IpAddr) -> Option<String> {
     (!name.is_empty() && name.parse::<IpAddr>().is_err()).then_some(name)
 }
 
-#[cfg(not(windows))]
-fn reverse_lookup(_ip: IpAddr) -> Option<String> {
-    None
+#[cfg(unix)]
+fn reverse_lookup(ip: IpAddr) -> Option<String> {
+    let address = socket2::SockAddr::from(std::net::SocketAddr::new(ip, 0));
+    let mut host = [0u8; 1025];
+    // SAFETY: the address is as long as it says, and so is the buffer.
+    let rc = unsafe {
+        libc::getnameinfo(
+            address.as_ptr().cast(),
+            address.len(),
+            host.as_mut_ptr().cast(),
+            host.len() as libc::socklen_t,
+            std::ptr::null_mut(),
+            0,
+            libc::NI_NAMEREQD,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    let name = std::ffi::CStr::from_bytes_until_nul(&host).ok()?.to_str().ok()?;
+    (!name.is_empty() && name.parse::<IpAddr>().is_err()).then(|| name.to_owned())
 }
 
 #[cfg(test)]

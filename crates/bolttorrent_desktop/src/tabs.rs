@@ -1,6 +1,8 @@
-//! The title bar's tabs as the user arranged them: their order, the names they gave them, Air
-//! and Intake merged into one tab, Statistics hidden. Part of the layout (`Layout::tabs`, in
-//! `window.json` under `"layout"."tabs"`), so «Вернуть как было» resets it with the rest.
+//! The title bar's tabs as the user arranged them: their order, the names they gave them, the
+//! two networks as one list (out of the box) or a tab each, Statistics hidden. Part of the
+//! layout (`Layout::tabs`, in `window.json` under `"layout"."tabs"`), so «Вернуть как было»
+//! resets it with the rest. While seeding through a VPN is off (`AppModel::air_on`) there is
+//! one network, so one list whatever is kept here.
 //!
 //! The order holds the three tabs that always exist (Air, Intake, Statistics). Merged, Air and
 //! Intake show as one tab, `All`, in the place of the first of them; hidden, Statistics keeps
@@ -32,9 +34,9 @@ impl TabId {
     pub fn default_name(self) -> &'static str {
         match self {
             TabId::Air => L("Air", "Эфир"),
-            TabId::Intake => L("Intake", "Приёмная"),
+            TabId::Intake => L("Downloads", "Загрузки"),
             TabId::Stats => L("Stats", "Статистика"),
-            TabId::All => L("All torrents", "Все раздачи"),
+            TabId::All => L("Torrents", "Торренты"),
         }
     }
 
@@ -75,7 +77,10 @@ pub struct Tabs {
     pub order: Vec<TabId>,
     /// The names the user gave; a tab missing here has its own.
     pub names: BTreeMap<TabId, String>,
-    /// Air and Intake show as one tab with both lists.
+    /// Air and Intake show as one tab with both lists: the way it is until the user splits
+    /// them. Kept under a key of its own: up to 2.2.0 `"merged"` was false in every file,
+    /// chosen or not, so it says nothing about what the user wants.
+    #[serde(rename = "one_list")]
     pub merged: bool,
     /// Statistics has no tab (Ctrl+3, the palette and the menus still open it).
     pub stats_hidden: bool,
@@ -86,7 +91,7 @@ impl Default for Tabs {
         Tabs {
             order: TabId::BASE.to_vec(),
             names: BTreeMap::new(),
-            merged: false,
+            merged: true,
             stats_hidden: false,
         }
     }
@@ -111,7 +116,7 @@ impl From<Value> for Tabs {
                 }
             }
         }
-        if let Some(b) = m.get("merged").and_then(Value::as_bool) {
+        if let Some(b) = m.get("one_list").and_then(Value::as_bool) {
             t.merged = b;
         }
         if let Some(b) = m.get("stats_hidden").and_then(Value::as_bool) {
@@ -266,30 +271,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_default_is_the_three_tabs() {
+    fn the_default_is_one_list_and_statistics() {
         let t = Tabs::default();
-        assert_eq!(t.shown(), vec![TabId::Air, TabId::Intake, TabId::Stats]);
+        assert_eq!(t.shown(), vec![TabId::All, TabId::Stats]);
         assert_eq!(t.name(TabId::Air), TabId::Air.default_name());
+        assert_eq!(split().shown(), vec![TabId::Air, TabId::Intake, TabId::Stats]);
+    }
+
+    /// The two networks in tabs of their own.
+    fn split() -> Tabs {
+        Tabs {
+            merged: false,
+            ..Tabs::default()
+        }
+    }
+
+    #[test]
+    fn a_file_from_before_the_one_list_gets_it() {
+        let t: Tabs = serde_json::from_str(r#"{"order":["air","intake","stats"],"merged":false}"#)
+            .unwrap();
+        assert!(t.merged);
+        let t: Tabs = serde_json::from_str(r#"{"one_list":false}"#).unwrap();
+        assert!(!t.merged);
     }
 
     #[test]
     fn junk_and_doubles_read_as_a_whole_order() {
         let t: Tabs = serde_json::from_str(
-            r#"{"order":["stats","stats","all","nope","intake"],"names":{"air":"  Раздача  ","bad":"x"},"merged":"yes"}"#,
+            r#"{"order":["stats","stats","all","nope","intake"],"names":{"air":"  Раздача  ","bad":"x"},"one_list":"yes"}"#,
         )
         .unwrap();
         assert_eq!(t.order, vec![TabId::Stats, TabId::Intake, TabId::Air]);
         assert_eq!(t.name(TabId::Air), "Раздача");
-        assert!(!t.merged);
+        assert!(t.merged);
     }
 
     #[test]
     fn reads_what_it_writes() {
         let mut t = Tabs::default();
         t.set_name(TabId::Intake, "Загрузки");
-        t.merged = true;
+        t.merged = false;
         t.stats_hidden = true;
-        t.step(TabId::All, false);
+        t.step(TabId::Air, false);
         let back: Tabs = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
         assert_eq!(back, t);
     }
@@ -326,7 +349,7 @@ mod tests {
     fn a_hidden_statistics_keeps_its_place() {
         let mut t = Tabs {
             stats_hidden: true,
-            ..Tabs::default()
+            ..split()
         };
         assert_eq!(t.shown(), vec![TabId::Air, TabId::Intake]);
         assert_eq!(t.shown_as(TabId::Stats), None);
@@ -338,7 +361,7 @@ mod tests {
 
     #[test]
     fn tabs_move_before_or_after_another() {
-        let mut t = Tabs::default();
+        let mut t = split();
         t.move_to(TabId::Stats, TabId::Air, false);
         assert_eq!(t.shown(), vec![TabId::Stats, TabId::Air, TabId::Intake]);
         t.move_to(TabId::Stats, TabId::Intake, true);

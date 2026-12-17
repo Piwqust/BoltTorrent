@@ -1,4 +1,4 @@
-//! Privacy (the IP blocklist, banned peers and bans by range, Intake's SOCKS5 proxy and
+//! Privacy (the IP blocklist, banned peers and bans by range, the SOCKS5 proxy and
 //! anonymous mode), and the watched folders and categories of Downloads (in the «Группы» rows).
 
 use gpui_kit::{
@@ -30,8 +30,8 @@ impl SettingsView {
         let mut list_warn = None;
         let list_hint = if s.blocklist.is_none() {
             L(
-                "A link or a file of IP ranges (.p2p, .dat, .txt). BoltTorrent doesn't connect to addresses in it, in Air or Intake. Empty: off.",
-                "Ссылка или файл с\u{a0}диапазонами IP (.p2p, .dat, .txt). С\u{a0}адресами из него BoltTorrent не соединяется ни в\u{a0}Эфире, ни в\u{a0}Приёмной. Пусто\u{a0}— выключено.",
+                "A link or a file of IP ranges (.p2p, .dat, .txt). BoltTorrent doesn't connect to addresses in it. Empty: off.",
+                "Ссылка или файл с\u{a0}диапазонами IP (.p2p, .dat, .txt). С\u{a0}адресами из него BoltTorrent не соединяется. Пусто\u{a0}— выключено.",
             )
             .to_owned()
         } else if n > 0 {
@@ -128,8 +128,8 @@ impl SettingsView {
         let lists = ui::Group::new(L("IP blocklist", "Чёрный список IP"))
             .icon("shield-x")
             .about(L(
-                "BoltTorrent never connects to the addresses on this list, in Air or in Intake",
-                "BoltTorrent не соединяется с адресами из этого списка ни в Эфире, ни в Приёмной",
+                "BoltTorrent never connects to the addresses on this list",
+                "BoltTorrent не соединяется с адресами из этого списка",
             ))
             .row(blocklist);
 
@@ -170,7 +170,8 @@ impl SettingsView {
         }
         let banned = banned.row(self.ban_row(p, window, cx));
 
-        // ---- Intake: proxy and anonymous mode -------------------------------------------------
+        // ---- proxy and anonymous mode ---------------------------------------------------------
+        let air = self.air_on(cx);
         let proxy_title = L("SOCKS5 proxy", "Прокси SOCKS5");
         let proxy_state = self.field(
             Key::Proxy,
@@ -183,9 +184,16 @@ impl SettingsView {
         let proxy_focus = proxy_state.read(cx).focus_handle(cx);
         let proxy_error = self.fields.get(&Key::Proxy).and_then(|f| f.error.clone());
         let proxy = ui::Row::new("set-proxy", proxy_title)
-            .hint(L(
-                "Intake's peers and HTTP trackers go through it; with socks5h:// name lookups do too. While it is set, DHT, LSD, UPnP, uTP and UDP trackers are off for Intake. Air never uses it. Empty: off.",
-                "Пиры и HTTP-трекеры Приёмной идут через прокси; с\u{a0}socks5h:// через него идут и запросы имён. Пока прокси задан, у\u{a0}Приёмной выключены DHT, LSD, UPnP, uTP и UDP-трекеры. Эфир прокси не использует. Пусто\u{a0}— выключено.",
+            .hint(ui::and_air(
+                air,
+                L(
+                    "Peers and HTTP trackers go through it; with socks5h:// name lookups do too. While it is set, DHT, LSD, UPnP, uTP and UDP trackers are off. Empty: off.",
+                    "Пиры и HTTP-трекеры идут через прокси; с\u{a0}socks5h:// через него идут и запросы имён. Пока прокси задан, выключены DHT, LSD, UPnP, uTP и UDP-трекеры. Пусто\u{a0}— выключено.",
+                ),
+                L(
+                    "Seeding through the VPN never uses it.",
+                    "Раздача через VPN прокси не использует.",
+                ),
             ))
             .error(proxy_error.clone())
             .keywords("proxy socks socks5 socks5h прокси")
@@ -212,11 +220,11 @@ impl SettingsView {
             );
         let anon = self.anon_row(p, window, cx);
         let intake = ui::Group::new(L("Proxy and anonymity", "Прокси и анонимность"))
-            .intake()
+            .intake(air)
             .icon("glasses")
             .about(L(
-                "How to hide where Intake's downloads come from",
-                "Как скрыть, откуда идут загрузки Приёмной",
+                "How to hide from others where your downloads go",
+                "Как скрыть от других, куда идут ваши загрузки",
             ))
             .row(proxy)
             .row(anon);
@@ -230,7 +238,7 @@ impl SettingsView {
             .child(banned.build(p))
     }
 
-    /// «Папки слежения» (↓ Intake) of Downloads. The app keeps the folders in `watch_dirs` with
+    /// «Папки слежения» of Downloads. The app keeps the folders in `watch_dirs` with
     /// the first also in `watch_dir` (the demo keeps the first apart): the list is both, without
     /// repeats, and a change saves the whole list both ways. The folders, their options and what
     /// happens to the .torrent file depend on the switch: dimmed and inert while it is off.
@@ -257,8 +265,8 @@ impl SettingsView {
             cx,
         )
         .hint(L(
-            "A new .torrent in one of these folders is added to Intake and starts downloading, to the download folder or as that folder says.",
-            "Новый .torrent, появившийся в\u{a0}такой папке, сам добавится в\u{a0}Приёмную и начнёт качаться в\u{a0}папку загрузок или туда, куда задано у\u{a0}папки",
+            "A new .torrent in one of these folders is added by itself and starts downloading, to the download folder or as that folder says.",
+            "Новый .torrent, появившийся в\u{a0}такой папке, сам добавится и начнёт качаться в\u{a0}папку загрузок или туда, куда задано у\u{a0}папки",
         ))
         .keywords(words)
         .help(Term::Watch)
@@ -308,7 +316,7 @@ impl SettingsView {
                     })),
             );
         let mut g = ui::Group::new(L("Watched folders", "Папки слежения"))
-            .intake()
+            .intake(self.air_on(cx))
             .row(switch)
             .row(list);
         for (i, d) in dirs.iter().enumerate() {
@@ -346,7 +354,7 @@ impl SettingsView {
         g.row(self.watch_after(s, on, p, cx))
     }
 
-    /// «Категории» (↓ Intake) of Downloads: a row for each category with its folder, and a row
+    /// «Категории» of Downloads: a row for each category with its folder, and a row
     /// to add one.
     pub(super) fn categories(
         &mut self,
@@ -356,7 +364,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> ui::Group {
         let words = "category categories категория категории";
-        let mut g = ui::Group::new(L("Categories", "Категории")).intake();
+        let mut g = ui::Group::new(L("Categories", "Категории")).intake(self.air_on(cx));
         for (i, c) in list.iter().enumerate() {
             let name = c.name.clone();
             let folder_line: SharedString = c
@@ -528,8 +536,8 @@ impl SettingsView {
         g.row(
             ui::Row::new("set-cat-new", L("New category", "Новая категория"))
                 .hint(L(
-                    "Categories sort Intake downloads into folders: a category with a folder saves its new downloads there.",
-                    "Категории раскладывают загрузки Приёмной по папкам: у\u{a0}категории с\u{a0}папкой новые загрузки сохраняются туда",
+                    "Categories sort downloads into folders: a category with a folder saves its new downloads there.",
+                    "Категории раскладывают загрузки по папкам: у\u{a0}категории с\u{a0}папкой новые загрузки сохраняются туда",
                 ))
                 .error(self.cat_error.clone())
                 .keywords(words)

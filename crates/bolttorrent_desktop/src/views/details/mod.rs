@@ -1216,8 +1216,8 @@ impl DetailsView {
         let tn = tone(t);
         let red = tn == crate::present::Tone::Red;
         let kind_label = match t.kind {
-            Kind::Air => L("AIR", "ЭФИР"),
-            Kind::Intake => L("INTAKE", "ПРИЁМНАЯ"),
+            Kind::Air => L("AIR · VPN · ", "ЭФИР · VPN · "),
+            Kind::Intake => "",
         };
         div()
             .flex()
@@ -1250,7 +1250,7 @@ impl DetailsView {
                             .line_height(theme::fs(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if red { p.red } else { p.text_3 })
-                            .child(format!("{kind_label} · {}", state_word(t).to_uppercase())),
+                            .child(format!("{kind_label}{}", state_word(t).to_uppercase())),
                     )
                     .child(
                         div()

@@ -935,7 +935,7 @@ fn outgoing(f: &Facts) -> Check {
         value,
         parts: plain(format!(
             "{}: {}",
-            L("We connect to peers ourselves, Air and Intake together", "Сами подключаемся к пирам, Эфир и Приёмная вместе"),
+            L("We connect to peers ourselves, both networks together", "Сами подключаемся к пирам, обе сети вместе"),
             facts.join(", ")
         )),
     }

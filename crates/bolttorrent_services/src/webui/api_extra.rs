@@ -680,7 +680,6 @@ pub struct CreatorTask {
     optimize_alignment: bool,
     padded_limit: i64,
     ignore_dotfiles: bool,
-    seed: bool,
     status: &'static str,
     error: String,
     added: u64,
@@ -776,12 +775,12 @@ async fn creator(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
                 "hybrid" => TorrentFormat::Hybrid,
                 other => return Err(bad(format!("Invalid format: {other}"))),
             };
-            // BoltTorrent seeds the owner's own files only in Air, through its VPN adapter, and
-            // nothing from the Web UI may add to Air. Seeding them in Intake instead would show
+            // Which network the owner's own files go to, the regular one or Air's VPN adapter, is
+            // chosen in the window. Nothing from the Web UI may add to Air, and a guess could show
             // them on the regular network, which is what Air exists to prevent: refused.
             if ctx.p.bool("startSeeding").unwrap_or(false) {
                 return Err(conflict(
-                    "BoltTorrent seeds your own files only in Air, and the Web UI cannot add torrents to Air. Create the torrent without startSeeding, then add the .torrent file to Air in BoltTorrent's window.",
+                    "The Web UI cannot seed a torrent it creates: the network your files go to is chosen in BoltTorrent's window. Create the torrent without startSeeding, then add the .torrent file there.",
                 ));
             }
             let id = super::auth::random_token();
@@ -837,8 +836,6 @@ async fn creator(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
                 optimize_alignment: ctx.p.bool("optimizeAlignment").unwrap_or(false),
                 padded_limit: ctx.p.i64("paddedFileSizeLimit").unwrap_or(-1),
                 ignore_dotfiles: ctx.p.bool("ignoreDotfiles").unwrap_or(true),
-                // never true: see above
-                seed: false,
                 status: "Queued",
                 error: String::new(),
                 added: unix_now(),
@@ -885,7 +882,8 @@ async fn creator(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
                         piece_length: (task.piece_size > 0).then_some(task.piece_size),
                         comment: (!task.comment.is_empty()).then(|| task.comment.clone()),
                         output: task.output.clone(),
-                        seed: task.seed,
+                        // Never from here (`startSeeding` above).
+                        seed: None,
                         format: task.format,
                         web_seeds: task.url_seeds.clone(),
                         source: (!task.source_field.is_empty()).then(|| task.source_field.clone()),

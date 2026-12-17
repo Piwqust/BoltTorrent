@@ -17,8 +17,8 @@ impl RssView {
                 glyph::FILTER,
                 L("No rules yet", "Правил пока нет"),
                 L(
-                    "A rule downloads new feed items whose titles match it, straight to Intake, while BoltTorrent runs.",
-                    "Правило само скачивает новые записи лент с подходящим названием прямо в Приёмную, пока BoltTorrent работает.",
+                    "A rule downloads new feed items whose titles match it, while BoltTorrent runs.",
+                    "Правило само скачивает новые записи лент с подходящим названием, пока BoltTorrent работает.",
                 ),
                 Some(
                     div()

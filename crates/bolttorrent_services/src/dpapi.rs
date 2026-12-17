@@ -1,6 +1,7 @@
 //! Secrets kept on disk encrypted for the current Windows user (DPAPI, `CryptProtectData`): the
 //! SMTP password. Only the same user on the same computer can read them back; the files hold
-//! hex text, never the secret itself.
+//! hex text, never the secret itself. On macOS the same with a key kept in the user's login
+//! keychain (`mac::secret_key`).
 
 use anyhow::{Context, bail};
 
@@ -114,14 +115,50 @@ fn take_blob(b: windows_sys::Win32::Security::Cryptography::CRYPT_INTEGER_BLOB) 
     v
 }
 
-#[cfg(not(windows))]
-fn protect_bytes(_plain: &[u8]) -> anyhow::Result<Vec<u8>> {
-    bail!("Saving a password needs Windows")
+#[cfg(target_os = "macos")]
+fn protect_bytes(plain: &[u8]) -> anyhow::Result<Vec<u8>> {
+    use aws_lc_rs::aead;
+    let failed = |_| anyhow::anyhow!("The password could not be encrypted");
+    let key = aead::RandomizedNonceKey::new(&aead::AES_256_GCM, &crate::mac::secret_key()?)
+        .map_err(failed)?;
+    let mut sealed = plain.to_vec();
+    let nonce = key
+        .seal_in_place_append_tag(aead::Aad::from(APP), &mut sealed)
+        .map_err(failed)?;
+    let mut out = nonce.as_ref().to_vec();
+    out.append(&mut sealed);
+    Ok(out)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn unprotect_bytes(blob: &[u8]) -> anyhow::Result<Vec<u8>> {
+    use aws_lc_rs::aead;
+    let damaged = "The saved password is damaged, or was saved on another Mac";
+    let (nonce, sealed) = blob.split_at_checked(aead::NONCE_LEN).context(damaged)?;
+    let nonce = aead::Nonce::try_assume_unique_for_key(nonce).ok().context(damaged)?;
+    let key = aead::RandomizedNonceKey::new(&aead::AES_256_GCM, &crate::mac::secret_key()?)
+        .ok()
+        .context(damaged)?;
+    let mut sealed = sealed.to_vec();
+    let plain = key
+        .open_in_place(nonce, aead::Aad::from(APP), &mut sealed)
+        .ok()
+        .context(damaged)?;
+    Ok(plain.to_vec())
+}
+
+/// What the encrypted text belongs to.
+#[cfg(target_os = "macos")]
+const APP: &[u8] = crate::notify::APP_ID.as_bytes();
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn protect_bytes(_plain: &[u8]) -> anyhow::Result<Vec<u8>> {
+    bail!("Saving a password is not available on this system")
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn unprotect_bytes(_blob: &[u8]) -> anyhow::Result<Vec<u8>> {
-    bail!("Reading a saved password needs Windows")
+    bail!("Reading a saved password is not available on this system")
 }
 
 #[cfg(test)]
@@ -135,14 +172,14 @@ mod tests {
         assert!(from_hex("0").is_err() && from_hex("zz").is_err());
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn round_trip_for_the_current_user() {
         let secret = "pässwörd with spaces & symbols";
         let a = protect(secret).unwrap();
         let b = protect(secret).unwrap();
         assert!(!a.contains("p\u{e4}ss") && !a.is_empty());
-        assert_ne!(a, b, "DPAPI salts each blob");
+        assert_ne!(a, b, "each one is salted");
         assert_eq!(unprotect(&a).unwrap(), secret);
         assert_eq!(unprotect(&b).unwrap(), secret);
         assert_eq!(unprotect(&protect("").unwrap()).unwrap(), "");

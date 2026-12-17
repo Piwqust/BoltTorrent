@@ -18,6 +18,8 @@ pub(super) fn engine() -> &'static bolttorrent_core::EngineSettings {
     &E
 }
 
+/// «Раздавать через VPN» (`AppModel::air_on`): an extra, off until it is wanted.
+pub(super) const AIR: bool = false;
 /// «Защита от нехватки места».
 pub(super) const DISK_GUARD: bool = true;
 /// «Минимум свободного места», GB.

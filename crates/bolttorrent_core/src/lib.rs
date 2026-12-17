@@ -28,7 +28,7 @@ pub use adding::{
     AddOptions, AddingSettings, Carried, ContentLayout, RemoveMode, StopCondition, TmmChange,
     TorrentFileAfter, WatchFolder,
 };
-pub use config::{Config, DnsServer};
+pub use config::{Config, DnsServer, EXAMPLE_DIR};
 /// BEP 52: the format of a torrent being created (v1, v2, hybrid).
 pub use librqbit::TorrentFormat;
 pub use engine::{

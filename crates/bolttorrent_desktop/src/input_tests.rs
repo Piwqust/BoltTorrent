@@ -26,9 +26,12 @@ use crate::{
 /// Round 21: big lists draw only what is in sight.
 mod big;
 /// Round 21: the details, their share limits, boxes, trackers and HTTP sources.
+mod classic;
 mod details;
 /// Round 13: the chart's marks, Classic's empty pane and toasts, Settings' two groups.
 mod marks_and_hints;
+/// Seeding through a VPN, off (nothing of it shows) and on.
+mod vpn;
 /// Round 13, idea 10: the whole window by keyboard.
 mod keyboard;
 /// Selection, filtering and row commands on the demo engine.
@@ -104,6 +107,20 @@ fn open_with(
         theme: ThemePref::Dark,
     });
     open_on(cx, look, Arc::new(backend), prefs, start)
+}
+
+/// Seeding through a VPN turned on before anything was seeded there (`AppModel::air_on`).
+fn air_on() -> Prefs {
+    Prefs {
+        air: Some(true),
+        ..Prefs::default()
+    }
+}
+
+/// `prefs` with a tab for each of the two networks.
+fn split(mut prefs: Prefs) -> Prefs {
+    prefs.layout.tabs.merged = false;
+    prefs
 }
 
 /// `open_with` on a demo engine of the test's own.
@@ -254,7 +271,7 @@ impl Win {
     }
 
     fn keys(&mut self, keys: &str) {
-        self.cx.simulate_keystrokes(keys);
+        self.cx.simulate_keystrokes(&crate::keys::pressed(keys));
         self.settle();
     }
 
@@ -1257,8 +1274,9 @@ fn often_needed_brings_its_row_into_sight(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn every_often_needed_link_has_its_row(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
+    let air = w.read(|m| m.air_on());
     for s in crate::model::SettingsSection::ALL {
-        let ids = crate::views::settings::often_ids(s);
+        let ids = crate::views::settings::often_ids(s, air);
         if ids.is_empty() {
             continue;
         }
@@ -1487,6 +1505,7 @@ fn when_done_is_a_menu_and_sleep_comes_with_undo(cx: &mut TestAppContext) {
 impl Win {
     /// A key down and up: a focused control is pressed when the key comes up.
     fn press(&mut self, key: &'static str) {
+        let key: &'static str = crate::keys::pressed(key).leak();
         self.cx.simulate_keystrokes(key);
         let keystroke = gpui_kit::Keystroke::parse(key).expect("a key");
         self.cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
@@ -1746,8 +1765,11 @@ fn a_first_start_without_an_adapter_shows_the_bar_until_one_is_chosen(cx: &mut T
             cx,
             look,
             Scenario::NoAdapter,
-            Prefs::default(),
-            StartOptions::default(),
+            split(air_on()),
+            StartOptions {
+                mode: Some(Kind::Air),
+                ..StartOptions::default()
+            },
         );
         w.settle();
         assert!(w.read(|m| m.needs_adapter()));
@@ -1789,10 +1811,9 @@ fn airs_adapter_is_picked_from_a_list(cx: &mut TestAppContext) {
     let picked = |m: &AppModel| m.snap.as_ref().unwrap().settings.air_adapter.clone();
     let bound = |m: &AppModel| m.snap.as_ref().unwrap().link.adapter().to_owned();
     let mut w = open(cx, Look::Tablo);
-    w.update_model(|m, cx| {
-        m.open_settings(true, Some(crate::model::SettingsSection::Network), cx)
-    });
-    w.settle();
+    // Its row is at the end of the page: the jump brings it into sight.
+    w.update_model(|m, cx| m.pick_adapter(cx));
+    w.frames(6);
     assert_eq!(w.read(bound), "TorrentVPN");
     // The VPNs come first: the demo's are TorrentVPN and Tailscale, then Wi-Fi, then Ethernet.
     w.click_at("set-air-adapter-list-sel");
@@ -1824,7 +1845,7 @@ fn an_adapter_counts_as_chosen_once_it_was_set_up(cx: &mut TestAppContext) {
     let first = |cx: &mut TestAppContext, prefs: Prefs| {
         open_with(cx, Look::Tablo, Scenario::NoAdapter, prefs, StartOptions::default())
     };
-    let mut w = first(cx, Prefs::default());
+    let mut w = first(cx, air_on());
     w.settle();
     assert!(w.read(|m| m.needs_adapter()));
     let name = |w: &mut Win, name: &str| {
@@ -1860,7 +1881,7 @@ fn an_adapter_counts_as_chosen_once_it_was_set_up(cx: &mut TestAppContext) {
     with_link(&mut w, waiting);
     assert!(w.read(|m| m.prefs.air_worked && !m.needs_adapter()));
     // An upgrade while the VPN is down: window.json has no note yet, the journal tells.
-    let mut w = first(cx, Prefs::default());
+    let mut w = first(cx, air_on());
     w.settle();
     w.update_model(|m, _| {
         let mut e = m.events.first().cloned().unwrap_or(crate::api::EngineEvent {
@@ -1967,7 +1988,7 @@ fn last(tab: Kind, torrent: &str) -> Prefs {
             tab: Some(tab),
             torrent: Some(torrent.to_owned()),
         },
-        ..Prefs::default()
+        ..split(Prefs::default())
     }
 }
 
@@ -1983,10 +2004,14 @@ fn start(cx: &mut TestAppContext, look: Look, prefs: Prefs, start: StartOptions)
 
 #[gpui_kit::test]
 fn the_window_opens_on_the_tab_and_torrent_it_was_left_on(cx: &mut TestAppContext) {
-    let mut w = open(cx, Look::Tablo);
+    let none = StartOptions::default;
+    let in_air = || StartOptions {
+        mode: Some(Kind::Air),
+        ..none()
+    };
+    let mut w = start(cx, Look::Tablo, split(Prefs::default()), in_air());
     let (air, intake) = (hashes(&mut w, Kind::Air), hashes(&mut w, Kind::Intake));
     let first = selected(&mut w);
-    let none = StartOptions::default;
     for look in [Look::Tablo, Look::Classic] {
         let want = intake.last().unwrap();
         let mut w = start(cx, look, last(Kind::Intake, want), none());
@@ -2012,10 +2037,7 @@ fn the_window_opens_on_the_tab_and_torrent_it_was_left_on(cx: &mut TestAppContex
         cx,
         Look::Tablo,
         last(Kind::Intake, intake.last().unwrap()),
-        StartOptions {
-            mode: Some(Kind::Air),
-            ..none()
-        },
+        in_air(),
     );
     assert_eq!(w.read(|m| m.mode), Kind::Air);
     assert!(air.contains(&selected(&mut w).unwrap()));
@@ -2066,7 +2088,12 @@ fn the_open_torrent_is_saved_when_the_clicks_rest(cx: &mut TestAppContext) {
     w.settle();
     let intake = hashes(&mut w, Kind::Intake);
     w.update_model(|m, _| m.keep_prefs_in(file.clone()));
-    let saved = || Prefs::load_from(Some(&file)).last;
+    // The file as it is: `Prefs` takes the tab only from one that knows the one list.
+    let saved = |key: &str| {
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let m: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        m[key].as_str().map(str::to_owned)
+    };
     w.update_model(|m, cx| m.set_mode(Kind::Intake, cx));
     for h in &intake {
         w.update_model(|m, cx| m.select(Some(h.clone()), cx));
@@ -2075,8 +2102,8 @@ fn the_open_torrent_is_saved_when_the_clicks_rest(cx: &mut TestAppContext) {
     }
     w.cx.executor().advance_clock(Duration::from_millis(500));
     w.settle();
-    assert_eq!(saved().tab, Some(Kind::Intake));
-    assert_eq!(saved().torrent.as_ref(), intake.last());
+    assert_eq!(saved("last_tab").as_deref(), Some("intake"));
+    assert_eq!(saved("last_torrent").as_ref(), intake.last());
     // Other changes of the model write nothing.
     std::fs::remove_file(&file).unwrap();
     w.update_model(|m, cx| m.set_search("x".into(), cx));
@@ -2087,7 +2114,7 @@ fn the_open_torrent_is_saved_when_the_clicks_rest(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.select(Some(intake[0].clone()), cx));
     assert!(!file.exists());
     w.cx.quit();
-    assert_eq!(saved().torrent.as_ref(), Some(&intake[0]));
+    assert_eq!(saved("last_torrent").as_ref(), Some(&intake[0]));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2102,7 +2129,7 @@ fn the_trays_add_opens_the_add_dialog(cx: &mut TestAppContext) {
 /// "Ask before quitting" counts what works in both networks, not only in the open tab.
 #[gpui_kit::test]
 fn quitting_asks_about_the_other_tab_too(cx: &mut TestAppContext) {
-    let mut w = open(cx, Look::Tablo);
+    let mut w = start(cx, Look::Tablo, split(Prefs::default()), StartOptions::default());
     w.update_model(|m, cx| {
         m.save_app_settings("", |a| a.behaviour.confirm_exit = true, cx);
         m.set_mode(Kind::Intake, cx);

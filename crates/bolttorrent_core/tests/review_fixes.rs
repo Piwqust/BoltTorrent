@@ -2,7 +2,7 @@
 //! a download's own folder, adding with "skip hash check" while a folder for incomplete
 //! downloads is set, duplicates across Air and Intake. Everything runs on loopback, like
 //! `controls.rs`.
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 mod common;
 

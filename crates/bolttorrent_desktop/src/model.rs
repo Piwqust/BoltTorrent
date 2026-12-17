@@ -627,8 +627,11 @@ pub struct AppModel {
     qb_fresh: Option<(usize, std::time::Instant)>,
 }
 
-/// Settings → Network's first row, where «Выбрать адаптер» leads (`AppModel::pick_adapter`).
+/// Settings → Network's row of Air's adapter, where «Выбрать адаптер» leads
+/// (`AppModel::pick_adapter`).
 pub const ADAPTER_ROW: &str = "set-air-adapter";
+/// Settings → Network's switch that turns seeding through a VPN on (`AppModel::set_air`).
+pub const AIR_ROW: &str = "set-air-on";
 /// Settings → Downloads' row that brings qBittorrent's torrents over (`AppModel::open_qb_import`).
 pub const QB_ROW: &str = "set-qb-import";
 /// How long an answer about free space stands before it is asked again.
@@ -670,7 +673,7 @@ impl AppModel {
             stats_start: None,
             stats_hover: None,
             settings_start: None,
-            mode: start.mode.or(prefs.last.tab).unwrap_or_default(),
+            mode: start.mode.or(prefs.last.tab).unwrap_or(Kind::Intake),
             stats_open: false,
             selected: PerKind::default(),
             details: None,
@@ -799,13 +802,59 @@ impl AppModel {
 
     // ---- the tabs (tabs.rs): names, merged lists ---------------------------------------------
 
-    pub fn tabs(&self) -> &Tabs {
-        &self.prefs.layout.tabs
+    /// The tabs as they show: one list while there is one network (`air_on`).
+    pub fn tabs(&self) -> Tabs {
+        Tabs {
+            merged: self.merged(),
+            ..self.prefs.layout.tabs.clone()
+        }
     }
 
-    /// Air and Intake show as one tab with both lists.
+    /// All torrents show in one list: the way it is until the user gives the two networks a
+    /// tab each, and always while seeding through a VPN is off.
     pub fn merged(&self) -> bool {
-        self.prefs.layout.tabs.merged
+        self.prefs.layout.tabs.merged || !self.air_on()
+    }
+
+    /// Seeding through a VPN adapter (Air) shows in the window: its tiles, its settings, its
+    /// place in the add dialog. A feature for the few who publish torrents, so it is off
+    /// until it is turned on (`set_air`), or until this copy has used it: an adapter that was
+    /// up once, or a torrent that is there. With torrents in it, it cannot hide.
+    pub fn air_on(&self) -> bool {
+        self.prefs.air.unwrap_or(self.prefs.air_worked) || self.air_torrents() > 0
+    }
+
+    /// The torrents seeded through the VPN adapter: with any, the feature stays.
+    pub fn air_torrents(&self) -> usize {
+        self.snap
+            .as_deref()
+            .map_or(0, |s| s.torrents.iter().filter(|t| t.kind == Kind::Air).count())
+    }
+
+    /// Turns seeding through a VPN on or off. While torrents are seeded there it stays on: they
+    /// have nowhere else to go.
+    pub fn set_air(&mut self, on: bool, cx: &mut Context<Self>) {
+        if !on && self.air_torrents() > 0 {
+            return;
+        }
+        let was = self.merged();
+        self.prefs.air = Some(on);
+        self.settle_mode();
+        self.relist(was);
+        if !self.is_demo()
+            && let Some(path) = self.prefs_path.clone()
+        {
+            let saved = crate::prefs::save_air(&path, on);
+            self.prefs_saved(saved, cx);
+        }
+        cx.notify();
+    }
+
+    /// Without Air there is nothing of it to speak of.
+    fn settle_mode(&mut self) {
+        if self.mode == Kind::Air && self.snap.is_some() && !self.air_on() {
+            self.mode = Kind::Intake;
+        }
     }
 
     /// A tab's name: the user's, or its own.
@@ -813,7 +862,7 @@ impl AppModel {
         self.prefs.layout.tabs.name(t)
     }
 
-    /// The name of a network's tab ("Эфир", or what the user called it).
+    /// The name of a network's tab («Загрузки», or what the user called it).
     pub fn kind_name(&self, k: Kind) -> String {
         self.tab_name(TabId::of(k))
     }
@@ -991,6 +1040,7 @@ impl AppModel {
             self.note_air_worked();
         }
         self.snap = Some(Arc::new(snap));
+        self.settle_mode();
         self.history = Some(history);
         crate::format::set_eta_seconds(app.eta_seconds);
         self.app = Some(app.clone());
@@ -1085,7 +1135,10 @@ impl AppModel {
                     self.dismiss(id, cx);
                 }
                 self.drop_missing_targets(&s);
+                let was = self.merged();
                 self.snap = Some(s);
+                self.settle_mode();
+                self.relist(was);
                 self.settle_engine_edits();
                 self.update_alone(cx);
             }
@@ -1293,8 +1346,9 @@ impl AppModel {
 
     /// `receive` for a network chosen otherwise (the half of the window they were dropped on).
     pub fn receive_as(&mut self, kind: Kind, sources: Vec<Source>, cx: &mut Context<Self>) {
+        let kind = self.open_kind(kind);
         if crate::views::dialogs::quick::skips_dialog(self, kind) {
-            // "Show the add dialog" is off: straight to Intake with the defaults.
+            // "Show the add dialog" is off: straight to the list with the defaults.
             crate::views::dialogs::quick::add_now(self, sources, cx);
             return;
         }
@@ -1346,7 +1400,13 @@ impl AppModel {
         }
     }
 
+    /// `kind` while Air is on; with Air off everything belongs to the regular network.
+    pub fn open_kind(&self, kind: Kind) -> Kind {
+        if self.air_on() { kind } else { Kind::Intake }
+    }
+
     pub fn set_mode(&mut self, m: Kind, cx: &mut Context<Self>) {
+        let m = self.open_kind(m);
         // In the merged tab both lists stay: only what the tiles speak of changes.
         if self.merged() {
             self.mode = m;
@@ -1391,14 +1451,26 @@ impl AppModel {
     /// selection over to both lists; splitting gives each list back only its own.
     pub fn edit_tabs(&mut self, edit: impl FnOnce(&mut Tabs), cx: &mut Context<Self>) {
         let was = self.merged();
-        let mut tabs = self.prefs.layout.tabs.clone();
+        // Edited as they show. While one list is all there can be, the choice to split it
+        // stays as it was.
+        let mut tabs = self.tabs();
         edit(&mut tabs);
+        if tabs.merged == was {
+            tabs.merged = self.prefs.layout.tabs.merged;
+        }
         let tabs = tabs.normalized();
         if tabs == self.prefs.layout.tabs {
             return;
         }
-        let now = tabs.merged;
         self.edit_layout(|l| l.tabs = tabs, cx);
+        self.relist(was);
+        cx.notify();
+    }
+
+    /// The lists became one or two (`was`: one before): the selection goes over to both, or
+    /// each list gets back only its own.
+    fn relist(&mut self, was: bool) {
+        let now = self.merged();
         if was != now {
             self.range_anchor = None;
         }
@@ -1423,7 +1495,6 @@ impl AppModel {
             self.picked.clear();
             self.search.clear();
         }
-        cx.notify();
     }
 
     pub fn open_stats(&mut self, cx: &mut Context<Self>) {
@@ -1623,7 +1694,10 @@ impl AppModel {
             }
             g => {
                 self.gate_at = 1;
-                g
+                g.map(|g| Gate {
+                    kind: self.open_kind(g.kind),
+                    ..g
+                })
             }
         };
         cx.notify();
@@ -1834,10 +1908,10 @@ impl AppModel {
         cx.notify();
     }
 
-    /// Opens or closes «Здоровье Эфира»; before any adapter was chosen it leads to the setting
-    /// instead, where everything starts.
+    /// Opens or closes «Здоровье Эфира»; with Air off, or before any adapter was chosen, it
+    /// leads to the setting instead, where everything starts.
     pub fn open_health(&mut self, open: bool, cx: &mut Context<Self>) {
-        if open && self.needs_adapter() {
+        if open && (self.needs_adapter() || !self.air_on()) {
             return self.pick_adapter(cx);
         }
         self.health_open = open;
@@ -2045,6 +2119,10 @@ impl AppModel {
             tray.sync_language();
         }
         crate::shell::sync_language(cx);
+        #[cfg(all(target_os = "macos", not(test)))]
+        if !self.is_demo() {
+            crate::sys::speak(l);
+        }
         self.prefs.lang = l;
         self.save_prefs(cx);
         cx.refresh_windows();
@@ -2173,8 +2251,7 @@ impl AppModel {
             (ThemePref::Dark, Lang::Ru) => "Тема: тёмная",
             (ThemePref::Light, Lang::En) => "Theme: Light",
             (ThemePref::Light, Lang::Ru) => "Тема: светлая",
-            (ThemePref::System, Lang::En) => "Theme: Match Windows",
-            (ThemePref::System, Lang::Ru) => "Тема: как в Windows",
+            (ThemePref::System, _) => L("Theme: Match Windows", "Тема: как в Windows"),
         };
         self.toast(label, ToastTone::Info, None, None, cx);
     }
@@ -2412,19 +2489,24 @@ impl AppModel {
     }
 
     /// The toast of a lost adapter: Air waits for it, and «Выбрать адаптер» opens Settings →
-    /// Network, whose first row is the adapter.
+    /// Network at the adapter's row.
     fn adapter_lost(&mut self, name: String, cx: &mut Context<Self>) {
+        if !self.air_on() {
+            return;
+        }
         let text = match (lang(), name.is_empty()) {
             (Lang::En, false) => {
-                format!("Adapter {name} is gone: Air stopped. It resumes when the adapter is back.")
+                format!("Adapter {name} is gone: seeding through the VPN stopped. It resumes when the adapter is back.")
             }
             (Lang::Ru, false) => {
-                format!("Адаптер {name} пропал: Эфир стоит. Вернётся — продолжим.")
+                format!("Адаптер {name} пропал: раздача через VPN стоит. Вернётся — продолжим.")
             }
             (Lang::En, true) => {
-                "The adapter is gone: Air stopped. It resumes when the adapter is back.".to_owned()
+                "The VPN's adapter is gone: seeding through it stopped. It resumes when the adapter is back.".to_owned()
             }
-            (Lang::Ru, true) => "Адаптер пропал: Эфир стоит. Вернётся — продолжим.".to_owned(),
+            (Lang::Ru, true) => {
+                "Адаптер VPN пропал: раздача через него стоит. Вернётся — продолжим.".to_owned()
+            }
         };
         let pick = ToastAction {
             label: L("Choose adapter", "Выбрать адаптер").to_owned(),
@@ -2466,15 +2548,28 @@ impl AppModel {
     /// Air waits for an adapter that was never chosen: the bar over Air's list, «Адаптер не
     /// выбран» in the title and the status bar. Not while the engine still looks for one.
     pub fn needs_adapter(&self) -> bool {
-        self.snap
-            .as_deref()
-            .is_some_and(|s| matches!(s.link, Link::Waiting { .. }))
+        self.air_on()
+            && self
+                .snap
+                .as_deref()
+                .is_some_and(|s| matches!(s.link, Link::Waiting { .. }))
             && !self.adapter_chosen()
     }
 
-    /// «Выбрать адаптер»: Settings → Network, brought to the adapter's row and lit.
+    /// «Выбрать адаптер»: Settings → Network, brought to the adapter's row and lit; while Air
+    /// is off, to the switch that brings the row there.
     pub fn pick_adapter(&mut self, cx: &mut Context<Self>) {
-        self.settings_start = Some(format!("jump:{ADAPTER_ROW}"));
+        let row = if self.air_on() { ADAPTER_ROW } else { AIR_ROW };
+        self.open_network_at(row, cx);
+    }
+
+    /// «Раздача через VPN…»: Settings → Network, brought to the feature's switch and lit.
+    pub fn open_air_setting(&mut self, cx: &mut Context<Self>) {
+        self.open_network_at(AIR_ROW, cx);
+    }
+
+    fn open_network_at(&mut self, row: &str, cx: &mut Context<Self>) {
+        self.settings_start = Some(format!("jump:{row}"));
         self.open_settings(true, Some(SettingsSection::Network), cx);
     }
 
@@ -2928,6 +3023,7 @@ impl AppModel {
     fn apply_start(&mut self, o: StartOptions, cx: &mut Context<Self>) {
         if let Some(m) = o.mode {
             self.mode = m;
+            self.settle_mode();
         }
         let list = self.torrents_of(self.mode);
         let pick = match &o.pick {
@@ -3075,8 +3171,8 @@ impl AppModel {
         let all = which == "all";
         if all || which == "info" {
             let text = L(
-                "Added to Intake: Arch Linux 2026.12.01",
-                "Добавлено в Приёмную: Arch Linux 2026.12.01",
+                "Added: Arch Linux 2026.12.01",
+                "Добавлено: Arch Linux 2026.12.01",
             );
             self.toast(text, ToastTone::Ok, Some(600), None, cx);
         }

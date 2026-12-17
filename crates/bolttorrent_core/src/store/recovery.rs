@@ -97,11 +97,11 @@ impl Recovery {
         };
         if ru {
             format!(
-                "Не удалось загрузить список раздач.\n\nКопия от {date}\nЗадач — {count}. Эфир — {air}, Приёмная — {intake}.\n{comparison}\n\nПапка данных\n{dir}\n\nЕсли исходный файл сохранился, его копия останется в этой папке под именем «seeds.json.damaged-…». Вернутся настройки движка и старые задачи, включая автоматические действия.\n\nВосстановить список из копии и запустить BoltTorrent?"
+                "Не удалось загрузить список раздач.\n\nКопия от {date}\nТоррентов — {count}: {intake} в обычной сети, {air} через VPN.\n{comparison}\n\nПапка данных\n{dir}\n\nЕсли исходный файл сохранился, его копия останется в этой папке под именем «seeds.json.damaged-…». Вернутся настройки движка и старые задачи, включая автоматические действия.\n\nВосстановить список из копии и запустить BoltTorrent?"
             )
         } else {
             format!(
-                "The torrent list could not be loaded.\n\nBackup from {date}\n{count} tasks. Air: {air}, Intake: {intake}.\n{comparison}\n\nData folder\n{dir}\n\nAny existing file will be kept as seeds.json.damaged-… in this folder. Previous engine settings, tasks and automatic actions will return.\n\nRestore this backup and start BoltTorrent?"
+                "The torrent list could not be loaded.\n\nBackup from {date}\n{count} torrents: {intake} on the regular network, {air} through the VPN.\n{comparison}\n\nData folder\n{dir}\n\nAny existing file will be kept as seeds.json.damaged-… in this folder. Previous engine settings, tasks and automatic actions will return.\n\nRestore this backup and start BoltTorrent?"
             )
         }
     }

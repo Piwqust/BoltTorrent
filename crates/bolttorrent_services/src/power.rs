@@ -1,9 +1,8 @@
-//! Windows power and free-space monitoring for Intake downloads.
+//! Power and free-space monitoring for Intake downloads, on Windows and macOS.
 
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
-    os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -11,10 +10,6 @@ use std::{
 
 use bolttorrent_core::{Kind, PauseReason, SeedState, Snapshot, TorrentRow};
 use tokio::{sync::oneshot, task::JoinHandle};
-use windows_sys::Win32::{
-    Storage::FileSystem::{GetVolumeNameForVolumeMountPointW, GetVolumePathNameW},
-    System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState},
-};
 
 use crate::{ServiceEvent, notify, state::AppState, sys};
 
@@ -42,14 +37,36 @@ impl Monitor {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct Awake(Option<crate::mac::NoSleep>);
+
+#[cfg(target_os = "macos")]
+impl Awake {
+    fn set(&mut self, awake: bool) {
+        if self.0.is_some() == awake {
+            return;
+        }
+        self.0 = awake.then(crate::mac::NoSleep::new).flatten();
+        if self.0.is_some() != awake {
+            tracing::warn!("Could not ask macOS not to sleep");
+        }
+    }
+}
+
+#[cfg(windows)]
 #[derive(Default)]
 struct Awake(bool);
 
+#[cfg(windows)]
 impl Awake {
     fn set(&mut self, awake: bool) {
         if self.0 == awake {
             return;
         }
+        use windows_sys::Win32::System::Power::{
+            ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+        };
         let flags = ES_CONTINUOUS | if awake { ES_SYSTEM_REQUIRED } else { 0 };
         if unsafe { SetThreadExecutionState(flags) } == 0 {
             tracing::warn!("Could not change the Windows system sleep request");
@@ -59,6 +76,7 @@ impl Awake {
     }
 }
 
+#[cfg(windows)]
 impl Drop for Awake {
     fn drop(&mut self) {
         self.set(false);
@@ -179,7 +197,33 @@ async fn check_disks(
     });
 }
 
+#[cfg(target_os = "macos")]
 fn volume_of(folder: &Path) -> Option<(OsString, PathBuf)> {
+    use std::os::unix::{ffi::OsStrExt as _, fs::MetadataExt as _};
+    let path = sys::existing(folder)?.canonicalize().ok()?;
+    let id = path.metadata().ok()?.dev();
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: all zeros is a valid statfs, the path ends with a 0.
+    let mut s: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c_path.as_ptr(), &raw mut s) } != 0 {
+        return None;
+    }
+    // SAFETY: the kernel ends the mount point's name with a 0.
+    let mount = unsafe { std::ffi::CStr::from_ptr(s.f_mntonname.as_ptr()) };
+    // The user's files are on a volume macOS keeps out of sight: "/" is what he knows.
+    let mount = match mount.to_str().ok()? {
+        "/System/Volumes/Data" => "/",
+        other => other,
+    };
+    Some((id.to_string().into(), PathBuf::from(mount)))
+}
+
+#[cfg(windows)]
+fn volume_of(folder: &Path) -> Option<(OsString, PathBuf)> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
+    };
     let path = sys::existing(folder)?.canonicalize().ok()?;
     let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     let mut root = vec![0u16; path.len().max(261)];

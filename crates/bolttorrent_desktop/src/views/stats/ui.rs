@@ -15,6 +15,8 @@ use gpui_kit::{
 };
 
 use crate::{
+    api::Kind,
+    i18n::L,
     motion,
     prefs::Look,
     theme::{self, Palette, mix},
@@ -108,6 +110,9 @@ pub struct Skin {
     pub intake: Hsla,
     /// Traffic of days that kept no split.
     pub unsplit: Hsla,
+    /// Air is on (`AppModel::air_on`): the two networks are told apart. Without it there is
+    /// only what was sent and what was received.
+    pub split: bool,
     /// What grew, what is best.
     pub accent: Hsla,
     /// The size of the big figures.
@@ -115,7 +120,7 @@ pub struct Skin {
 }
 
 impl Skin {
-    pub fn new(p: &Palette) -> Self {
+    pub fn new(p: &Palette, split: bool) -> Self {
         let classic = p.look == Look::Classic;
         // Paper's lime is black: the year grid's olive keeps it a colour on light Tablo.
         let lime = if p.dark {
@@ -136,6 +141,7 @@ impl Skin {
             air,
             intake,
             unsplit: p.text_3.opacity(0.7),
+            split,
             accent: if classic { p.green } else { lime },
             fig: if classic { 28. } else { 38. },
         }
@@ -223,6 +229,15 @@ impl Skin {
                     .bg(color),
             )
             .child(label.to_owned())
+    }
+
+    /// The network before the rest of a line ("Air, 7 Dec"); nothing while there is one.
+    pub fn of_net(&self, kind: Kind, rest: String) -> String {
+        match (self.split, kind) {
+            (false, _) => rest,
+            (true, Kind::Air) => format!("{}, {rest}", L("Air", "Эфир")),
+            (true, Kind::Intake) => format!("{}, {rest}", L("regular", "обычная сеть")),
+        }
     }
 
     /// Text in tabular figures.

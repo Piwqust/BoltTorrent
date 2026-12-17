@@ -48,8 +48,12 @@ impl Group {
 #[derive(Clone)]
 enum PaletteAction {
     Mode(Kind),
+    /// The one list, from Statistics.
+    List,
     /// Air and Intake into one tab, or back into two.
     ToggleMerge,
+    /// Settings → Network at the switch of seeding through a VPN.
+    AirSetting,
     Stats,
     Achievements,
     /// The list «Что починить» (`views::fixes`).
@@ -67,8 +71,9 @@ enum PaletteAction {
     OpenRss,
     OpenLogs,
     OpenSettings(Option<SettingsSection>),
-    PauseAll(Kind),
-    ResumeAll(Kind),
+    /// The open tab's torrents; all of them in the one list.
+    PauseAll(Option<Kind>),
+    ResumeAll(Option<Kind>),
     OpenTorrent(Kind, String),
     SetLook(Look),
     /// A panel into a window of its own, or back (`views::popout`).
@@ -101,8 +106,9 @@ struct PaletteItem {
 
 type Command<A> = (&'static str, String, &'static str, Option<&'static str>, A);
 
-/// Commands that are not about one torrent: several links, the journal, after-done.
-fn more_actions(after: AfterDone) -> Vec<Command<PaletteAction>> {
+/// Commands that are not about one torrent: several links, the journal, after-done. `air`:
+/// seeding through a VPN is on, so it has a health to look at.
+fn more_actions(after: AfterDone, air: bool) -> Vec<Command<PaletteAction>> {
     let mut out: Vec<Command<PaletteAction>> = vec![
         (
             "list-plus",
@@ -119,11 +125,11 @@ fn more_actions(after: AfterDone) -> Vec<Command<PaletteAction>> {
             PaletteAction::Events,
         ),
         (
-            "heart-pulse",
-            L("Air health", "Здоровье Эфира").to_owned(),
-            "health why not seeding adapter port incoming trackers vpn здоровье почему не раздаёт адаптер порт входящие трекеры",
+            "radio-tower",
+            L("Seed through a VPN…", "Раздача через VPN…").to_owned(),
+            "vpn seed air adapter kill switch settings раздача эфир адаптер впн настройки",
             None,
-            PaletteAction::Health,
+            PaletteAction::AirSetting,
         ),
         (
             "package",
@@ -154,6 +160,15 @@ fn more_actions(after: AfterDone) -> Vec<Command<PaletteAction>> {
             PaletteAction::Lock,
         ),
     ];
+    if air {
+        out.push((
+            "heart-pulse",
+            L("Health of Air (VPN seeding)", "Здоровье Эфира (раздачи через VPN)").to_owned(),
+            "health why not seeding adapter port incoming trackers vpn здоровье почему не раздаёт адаптер порт входящие трекеры",
+            None,
+            PaletteAction::Health,
+        ));
+    }
     for (v, title) in [
         (
             AfterDone::Nothing,
@@ -476,6 +491,8 @@ impl PaletteView {
             PaletteAction::Health => m.open_health(true, cx),
             PaletteAction::Updates => m.look_for_updates(cx),
             PaletteAction::Mode(k) => m.set_mode(k, cx),
+            PaletteAction::List => m.close_stats(cx),
+            PaletteAction::AirSetting => m.open_air_setting(cx),
             PaletteAction::ToggleMerge => m.edit_tabs(|t| t.merged = !t.merged, cx),
             PaletteAction::Stats => m.open_stats(cx),
             PaletteAction::Achievements => m.open_achievements(true, None, cx),
@@ -516,7 +533,7 @@ impl PaletteView {
             PaletteAction::PauseAll(k) | PaletteAction::ResumeAll(k) => {
                 let pause = matches!(action, PaletteAction::PauseAll(_));
                 let what = row_actions::pause_what(pause);
-                row_actions::batch_in(m, what, |b| b.pause_all(Some(k), pause), None, cx);
+                row_actions::batch_in(m, what, |b| b.pause_all(k, pause), None, cx);
             }
             PaletteAction::OpenTorrent(k, hash) => {
                 m.set_mode(k, cx);
@@ -527,6 +544,15 @@ impl PaletteView {
             PaletteAction::Detach(p) => cx.defer(move |cx| super::popout::toggle(cx, p)),
             PaletteAction::Arrange(edit) => m.edit_layout(edit, cx),
         });
+    }
+
+    /// Every command and torrent as it reads, for the tests of what the window says.
+    #[cfg(test)]
+    pub fn words(&self, cx: &App) -> Vec<String> {
+        self.build_items(&crate::theme::colors(cx), cx)
+            .into_iter()
+            .map(|i| format!("{} · {}", i.title, i.subtitle.unwrap_or_default()))
+            .collect()
     }
 
     fn build_items(&self, p: &Palette, cx: &App) -> Vec<PaletteItem> {
@@ -552,12 +578,23 @@ impl PaletteView {
                 .get(tabs.index(shown)?)
                 .copied()
         };
-        let go = |t: TabId, what: &str| match lang() {
-            Lang::En => format!("Switch to {} ({what})", tabs.name(t)),
-            Lang::Ru => format!("Перейти: {} ({what})", tabs.name(t)),
+        let air_on = m.air_on();
+        let go = |t: TabId| match lang() {
+            Lang::En => format!("Switch to {}", tabs.name(t)),
+            Lang::Ru => format!("Перейти: {}", tabs.name(t)),
         };
-        let go_air = go(TabId::Air, L("seeding", "раздача"));
-        let go_intake = go(TabId::Intake, L("downloads", "загрузки"));
+        let vpn = L("VPN seeding", "раздача через VPN");
+        let go_all = go(TabId::All);
+        // In the one list the two networks have no tab: the choice is what the tiles tell of.
+        let (go_air, go_intake) = if tabs.merged {
+            let tiles = L("Tiles", "Плитки");
+            (
+                format!("{tiles}: {} ({vpn})", tabs.name(TabId::Air)),
+                format!("{tiles}: {}", tabs.name(TabId::Intake)),
+            )
+        } else {
+            (format!("{} ({vpn})", go(TabId::Air)), go(TabId::Intake))
+        };
         let go_stats = match lang() {
             Lang::En => format!("Open {}", tabs.name(TabId::Stats)),
             Lang::Ru => format!("Открыть: {}", tabs.name(TabId::Stats)),
@@ -575,10 +612,7 @@ impl PaletteView {
             }
         };
         let air_hay = format!("air seed upload эфир отдача {}", air_name.to_lowercase());
-        let intake_hay = format!(
-            "intake download приёмная загрузки {}",
-            intake_name.to_lowercase()
-        );
+        let intake_hay = format!("download загрузки {}", intake_name.to_lowercase());
 
         // 1. Actions
         let (fixes_n, _) = super::fixes::tally(m);
@@ -586,19 +620,40 @@ impl PaletteView {
             Lang::En => format!("What to fix: {}", super::fixes::count_text(fixes_n)),
             Lang::Ru => format!("Что починить: {}", super::fixes::count_text(fixes_n)),
         };
+        let pause_all = match m.scope() {
+            None => L("Pause all", "Поставить всё на паузу").to_owned(),
+            Some(k) => format!(
+                "{}: {}",
+                L("Pause all", "Поставить всё на паузу"),
+                m.kind_name(k)
+            ),
+        };
+        let resume_all = match m.scope() {
+            None => L("Resume all", "Возобновить всё").to_owned(),
+            Some(k) => format!("{}: {}", L("Resume all", "Возобновить всё"), m.kind_name(k)),
+        };
+        // A tab a network has its key; what the tiles tell of has none.
+        let net_key = |t: TabId| if tabs.merged { None } else { key_of(t) };
         let mut action_defs: Vec<(&str, &str, &str, Option<&'static str>, PaletteAction)> = vec![
+            (
+                TabId::All.icon(),
+                &go_all,
+                "list torrents downloads seeds список торренты загрузки раздачи",
+                key_of(TabId::All),
+                PaletteAction::List,
+            ),
             (
                 "radio-tower",
                 &go_air,
                 &air_hay,
-                key_of(TabId::Air),
+                net_key(TabId::Air),
                 PaletteAction::Mode(Kind::Air),
             ),
             (
                 "inbox",
                 &go_intake,
                 &intake_hay,
-                key_of(TabId::Intake),
+                net_key(TabId::Intake),
                 PaletteAction::Mode(Kind::Intake),
             ),
             (
@@ -609,7 +664,7 @@ impl PaletteView {
                 PaletteAction::Stats,
             ),
             (
-                "arrow-up-down",
+                "columns-3",
                 &merge,
                 "merge split tabs together объединить разделить вкладки вместе",
                 None,
@@ -852,26 +907,17 @@ impl PaletteView {
             ),
             (
                 "pause",
-                if mode == Kind::Air {
-                    L("Pause all in Air", "Поставить на паузу всё в Эфире")
-                } else {
-                    L("Pause all in Intake", "Поставить на паузу всё в Приёмной")
-                },
+                &pause_all,
                 "pause stop all пауза все",
-                // The keys pause the tab's list: the same torrents unless the tabs are merged.
-                (!tabs.merged).then_some("Ctrl+Alt+P"),
-                PaletteAction::PauseAll(mode),
+                Some("Ctrl+Alt+P"),
+                PaletteAction::PauseAll(m.scope()),
             ),
             (
                 "play",
-                if mode == Kind::Air {
-                    L("Resume all in Air", "Возобновить всё в Эфире")
-                } else {
-                    L("Resume all in Intake", "Возобновить всё в Приёмной")
-                },
+                &resume_all,
                 "resume start all продолжить возобновить",
-                (!tabs.merged).then_some("Ctrl+Alt+R"),
-                PaletteAction::ResumeAll(mode),
+                Some("Ctrl+Alt+R"),
+                PaletteAction::ResumeAll(m.scope()),
             ),
         ];
 
@@ -896,6 +942,17 @@ impl PaletteView {
             if classic && tablo_only {
                 continue;
             }
+            // One network has nothing to choose, to split or to join; the one list has no tab
+            // of each network, and its tiles are Tablo's.
+            let there = match action {
+                PaletteAction::List => tabs.merged,
+                PaletteAction::Mode(_) => air_on && !(classic && tabs.merged),
+                PaletteAction::ToggleMerge => air_on,
+                _ => true,
+            };
+            if !there {
+                continue;
+            }
             if matches(title) || matches(kw) {
                 items.push(PaletteItem {
                     group: Group::Actions,
@@ -910,7 +967,7 @@ impl PaletteView {
             }
         }
         let after = m.app.as_ref().map_or(AfterDone::Nothing, |a| a.after_done);
-        for (svg, title, kw, sc, action) in more_actions(after) {
+        for (svg, title, kw, sc, action) in more_actions(after, air_on) {
             if matches(&title) || matches(kw) {
                 items.push(PaletteItem {
                     group: Group::Actions,
@@ -971,9 +1028,9 @@ impl PaletteView {
                 .take(cap)
             {
                 let (k_color, _) = p.accent(t.kind);
-                let kind_name = match t.kind {
-                    Kind::Air => L("Air", "Эфир"),
-                    Kind::Intake => L("Intake", "Приёмная"),
+                let through = match t.kind {
+                    Kind::Air => format!("{vpn} · "),
+                    Kind::Intake => String::new(),
                 };
                 let sp = if t.down_bps > 0 {
                     format!("↓ {}", speed(t.down_bps))
@@ -988,7 +1045,7 @@ impl PaletteView {
                     glyph: Some(content_glyph(t.content)),
                     accent: Some(k_color),
                     title: t.name.clone(),
-                    subtitle: Some(format!("{kind_name} · {} · {sp}", bytes(t.total_bytes))),
+                    subtitle: Some(format!("{through}{} · {sp}", bytes(t.total_bytes))),
                     shortcut: None,
                     action: PaletteAction::OpenTorrent(t.kind, t.info_hash.clone()),
                 });
@@ -1253,7 +1310,7 @@ impl gpui_kit::Render for PaletteView {
                                     .font_family(theme::font_mono())
                                     .text_size(theme::fs(10.5))
                                     .text_color(p.text_2)
-                                    .child(sc),
+                                    .child(crate::keys::shown(sc)),
                             )
                         })
                         .when(active && item.shortcut.is_none(), |this| {
@@ -1350,7 +1407,7 @@ impl gpui_kit::Render for PaletteView {
             .child(list)
             .child(footer);
 
-        let caps = 3. * sz::CAPTION_BUTTON;
+        let caps = crate::chrome::CAPTIONS;
         // A command menu is opened many times a day: it opens and closes at once, with no
         // motion to wait for (the `emil-animations` rule for things used a hundred times a day).
         div()

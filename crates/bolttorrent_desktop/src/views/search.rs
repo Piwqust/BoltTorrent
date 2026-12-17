@@ -1004,8 +1004,8 @@ impl Render for SearchView {
                     },
                     if nothing {
                         L(
-                            "Search works through qBittorrent's search plugins or an indexer such as Jackett or Prowlarr. Install plugins or add an indexer, then search here and download what you pick to Intake.",
-                            "Поиск работает через плагины поиска qBittorrent или индексаторы Jackett и Prowlarr. Поставьте плагины или добавьте индексатор, потом ищите здесь и скачивайте выбранное в Приёмную.",
+                            "Search works through qBittorrent's search plugins or an indexer such as Jackett or Prowlarr. Install plugins or add an indexer, then search here and download what you pick.",
+                            "Поиск работает через плагины поиска qBittorrent или индексаторы Jackett и Prowlarr. Поставьте плагины или добавьте индексатор, потом ищите здесь и скачивайте, что выберете.",
                         )
                     } else {
                         L(
@@ -1146,8 +1146,8 @@ impl Render for SearchView {
                 title: L("Search", "Поиск").into(),
                 sub: Some(
                     L(
-                        "Through your search plugins and indexers. What you pick downloads to Intake; Air never searches.",
-                        "Через ваши плагины поиска и индексаторы. Выбранное качается в Приёмную; Эфир в поиске не участвует.",
+                        "Through your search plugins and indexers. What you pick goes to the list.",
+                        "Через ваши плагины поиска и индексаторы. Выбранное попадёт в список.",
                     )
                     .into(),
                 ),

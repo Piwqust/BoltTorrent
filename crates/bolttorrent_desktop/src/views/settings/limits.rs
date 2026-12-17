@@ -278,14 +278,14 @@ impl SettingsView {
             || L("no limit", "без предела").to_owned(),
             |k| k.to_string(),
         );
-        let up_hint = tr(
+        let up_hint = crate::i18n::here(tr(
             format!(
                 "Switch it with the lightning button in the title bar (Classic: the toolbar) or Ctrl+Shift+Q. Empty: {file_value} from config.toml."
             ),
             format!(
                 "Включается кнопкой с\u{a0}молнией в\u{a0}заголовке окна (в\u{a0}Классике\u{a0}— на панели кнопок) или Ctrl+Shift+Q. Пусто\u{a0}— {file_value} из config.toml"
             ),
-        );
+        ));
         vec![
             self.num_row(
                 Num::new(
@@ -333,6 +333,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Vec<ui::Row> {
         type Flag = fn(&mut PeerRules) -> &mut bool;
+        let air = self.air_on(cx);
         let rules: [(&'static str, &str, &str, Flag); 3] = [
             (
                 "set-rule-utp",
@@ -346,10 +347,17 @@ impl SettingsView {
             (
                 "set-rule-lan",
                 L("Peers on your home network", "Пиры в\u{a0}домашней сети"),
-                L(
-                    "Off: peers with local addresses (192.168.x.x, 10.x.x.x and the like) are not limited. Air's limits always apply: its peers come through the VPN and can look local.",
-                    "Выключено: пиры с\u{a0}адресами вроде 192.168.x.x и 10.x.x.x не ограничиваются. В\u{a0}Эфире пределы действуют всегда: его пиры приходят через VPN и могут выглядеть домашними",
-                ),
+                if air {
+                    L(
+                        "Off: peers with local addresses (192.168.x.x, 10.x.x.x and the like) are not limited. Seeding through the VPN is always limited: its peers can look local.",
+                        "Выключено: пиры с\u{a0}адресами вроде 192.168.x.x и 10.x.x.x не ограничиваются. На раздачу через VPN пределы действуют всегда: её пиры могут выглядеть домашними",
+                    )
+                } else {
+                    L(
+                        "Off: peers with local addresses (192.168.x.x, 10.x.x.x and the like) are not limited.",
+                        "Выключено: пиры с\u{a0}адресами вроде 192.168.x.x и 10.x.x.x не ограничиваются",
+                    )
+                },
                 |r| &mut r.limit_lan,
             ),
             (
@@ -591,8 +599,8 @@ impl SettingsView {
             ui::Row::new("set-share-action-row", L("When a limit is reached", "Когда предел достигнут"))
                 .help(Term::SuperSeed)
                 .hint(L(
-                    "“Delete with files” erases what was downloaded. Super seed hands out one piece per peer so a new torrent spreads faster. A torrent can choose otherwise; Air is never removed.",
-                    "«Удалить с\u{a0}файлами» стирает скачанное. Суперсид отдаёт по кусочку разным пирам, чтобы новая раздача быстрее разошлась. У\u{a0}раздачи может быть своё действие; Эфир не удаляется никогда.",
+                    "“Delete with files” erases what was downloaded. Super seed hands out one piece per peer so a new torrent spreads faster. A torrent can choose otherwise.",
+                    "«Удалить с\u{a0}файлами» стирает скачанное. Суперсид отдаёт по кусочку разным пирам, чтобы новая раздача быстрее разошлась. У\u{a0}раздачи может быть своё действие.",
                 ))
                 .control(action)
                 .changed(
@@ -630,9 +638,16 @@ impl SettingsView {
                 window,
                 cx,
             )
-            .hint(L(
-                "Off: Intake's finished downloads only take incoming connections. Air always connects: behind its adapter it would find almost no peers otherwise.",
-                "Выключено\u{a0}— готовые загрузки Приёмной только принимают входящие соединения. Эфир подключается всегда: за своим адаптером он иначе почти не найдёт пиров",
+            .hint(ui::and_air(
+                self.air_on(cx),
+                L(
+                    "Off: finished downloads only take incoming connections.",
+                    "Выключено\u{a0}— готовые загрузки только принимают входящие соединения",
+                ),
+                L(
+                    "Seeding through the VPN always connects: it would find almost no peers otherwise.",
+                    "Раздача через VPN подключается всегда: иначе она почти не найдёт пиров",
+                ),
             ))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.save_rules(cx, |r| r.seeding_outgoing = !r.seeding_outgoing)

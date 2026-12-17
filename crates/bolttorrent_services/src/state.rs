@@ -256,9 +256,9 @@ pub struct AppState {
     pub events: broadcast::Sender<ServiceEvent>,
     pub started: OnceCell<()>,
     pub settings_lock: tokio::sync::Mutex<()>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub power: Mutex<Option<crate::power::Monitor>>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub power_wake: tokio::sync::Notify,
     completion: Mutex<Completion>,
     pub logging: crate::logs::Logging,
@@ -288,8 +288,8 @@ pub struct AppState {
 }
 
 fn default_download_dir() -> String {
-    std::env::var_os("USERPROFILE")
-        .map(|p| PathBuf::from(p).join("Downloads"))
+    std::env::home_dir()
+        .map(|p| p.join("Downloads"))
         .unwrap_or_else(|| PathBuf::from("."))
         .display()
         .to_string()
@@ -327,7 +327,7 @@ impl AppState {
             log_level: saved.log_level.unwrap_or_else(default_log_level),
             tray: saved.tray,
             start_minimized: saved.start_minimized,
-            start_with_windows: crate::winint::autostart(&crate::winint::Root::user()),
+            start_with_windows: crate::automation::starts_with_system(),
             notify_done: saved.notify_done,
             notify_adapter: saved.notify_adapter.unwrap_or_else(enabled),
             keep_awake: saved.keep_awake.unwrap_or_else(enabled),
@@ -381,9 +381,9 @@ impl AppState {
             events,
             started: OnceCell::new(),
             settings_lock: tokio::sync::Mutex::new(()),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             power: Mutex::new(None),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             power_wake: tokio::sync::Notify::new(),
             completion: Mutex::default(),
             logging,

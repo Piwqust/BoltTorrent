@@ -213,8 +213,8 @@ impl SettingsView {
             L("Download folder", "Папка загрузок"),
             (!app.download_dir.is_empty()).then(|| app.download_dir.clone()),
             L(
-                "New Intake downloads are saved here unless their category has a folder of its own.",
-                "Сюда сохраняются новые загрузки Приёмной, если у\u{a0}категории нет своей папки",
+                "New downloads are saved here unless their category has a folder of its own.",
+                "Сюда сохраняются новые загрузки, если у\u{a0}категории нет своей папки",
             ),
             None,
             Rc::new(|this, f, cx| {
@@ -234,8 +234,8 @@ impl SettingsView {
             L("Move finished downloads to", "Переносить готовые загрузки в"),
             s.move_completed_to.clone(),
             L(
-                "A finished download moves here. Air's files stay where they are.",
-                "Готовая загрузка переезжает сюда. Файлы Эфира остаются на месте",
+                "A finished download moves here.",
+                "Готовая загрузка переезжает сюда",
             ),
             Some(L(
                 "Off: files stay where they were downloaded.",
@@ -295,9 +295,10 @@ impl SettingsView {
             .row(guard)
             .row(min_free);
 
-        // ---- while downloading (Intake) -------------------------------------------------
+        // ---- while downloading --------------------------------------------------------------
+        let air = self.air_on(cx);
         let unfinished = ui::Group::new(L("While downloading", "Пока качается"))
-            .intake()
+            .intake(air)
             .icon("timer")
             .about(L(
                 "What happens to files while they download",
@@ -309,9 +310,16 @@ impl SettingsView {
         let dialog = self.adding_switch(
             "set-dl-dialog",
             L("Show the add dialog", "Показывать окно добавления"),
-            L(
-                "Off: a .torrent you open or drop goes straight to Intake with the settings on this page. Air always asks where your files are.",
-                "Выключено: открытый или перетащенный .torrent сразу уходит в\u{a0}Приёмную с\u{a0}настройками этой страницы. Эфир всегда спрашивает, где лежат файлы",
+            &ui::and_air(
+                air,
+                L(
+                    "Off: a .torrent you open or drop is added at once with the settings on this page.",
+                    "Выключено: открытый или перетащенный .torrent добавляется сразу, с\u{a0}настройками этой страницы",
+                ),
+                L(
+                    "Seeding through the VPN always asks where your files are.",
+                    "Раздача через VPN всегда спрашивает, где лежат файлы",
+                ),
             ),
             |a| &mut a.show_dialog,
             &a,
@@ -472,8 +480,8 @@ impl SettingsView {
             "set-dl-tmm",
             L("Default management mode", "Режим по умолчанию"),
             L(
-                "Automatic: in its category's folder (else the download folder), and it moves with it. Manual: the files stay where you put them. Air's files never move.",
-                "Автоматический: в\u{a0}папке своей категории (или в\u{a0}папке загрузок), и\u{a0}переезжает вместе с\u{a0}ней. Ручной: файлы остаются, где вы их положили. Файлы Эфира не переносятся",
+                "Automatic: in its category's folder (else the download folder), and it moves with it. Manual: the files stay where you put them.",
+                "Автоматический: в\u{a0}папке своей категории (или в\u{a0}папке загрузок), и\u{a0}переезжает вместе с\u{a0}ней. Ручной: файлы остаются, где вы их положили",
             ),
             &[
                 (false, L("Manual", "Ручной")),
@@ -536,7 +544,7 @@ impl SettingsView {
             .row(cat_dir)
             .row(save_dir);
 
-        // ---- categories and watched folders (Intake) -------------------------------------
+        // ---- categories and watched folders -------------------------------------------------
         let categories = self.categories(&s.categories, p, window, cx).icon("tag").about(L(
             "Categories sort downloads into folders",
             "Категории раскладывают загрузки по папкам",
@@ -614,8 +622,8 @@ impl SettingsView {
             "set-dl-remove",
             L("Where deleted files go", "Куда уходят удалённые файлы"),
             L(
-                "For “Remove with files”. Files in the Recycle Bin can be restored. If one doesn't fit there, Windows asks before deleting it; at a share limit or from the Web UI it stays. Only a download's own files go; Air's files never do.",
-                "Для команды «Удалить с\u{a0}файлами». Из корзины файлы можно вернуть. Если файл туда не\u{a0}помещается, Windows спросит, удалять ли его, а\u{a0}по пределу раздачи и\u{a0}из Web\u{a0}UI он останется. Удаляются только файлы самой загрузки, файлы Эфира\u{a0}— никогда.",
+                "For “Remove with files”. Files in the Recycle Bin can be restored. If one doesn't fit there, Windows asks before deleting it; at a share limit or from the Web UI it stays. Only a download's own files go.",
+                "Для команды «Удалить с\u{a0}файлами». Из корзины файлы можно вернуть. Если файл туда не\u{a0}помещается, Windows спросит, удалять ли его, а\u{a0}по пределу раздачи и\u{a0}из Web\u{a0}UI он останется. Удаляются только файлы самой загрузки.",
             ),
             &[
                 (RemoveMode::RecycleBin, L("To the Recycle Bin", "В\u{a0}корзину")),

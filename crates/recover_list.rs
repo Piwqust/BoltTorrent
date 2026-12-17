@@ -1,4 +1,5 @@
-//! Shared startup dialog for both Windows executables. Always default to leaving files alone.
+//! The startup question about a damaged list, shared by both windows. Always default to leaving
+//! files alone.
 use bolttorrent_core::{AdapterProbe, Config, Engine, store::recovery::Recovery};
 use std::sync::Arc;
 
@@ -11,7 +12,7 @@ pub fn start(
 ) -> anyhow::Result<Option<Engine>> {
     let error = match Engine::start(cfg.clone(), probe.clone(), handle.clone()) {
         Ok(engine) => return Ok(Some(engine)),
-        Err(e) if !interactive || !cfg!(windows) => return Err(e),
+        Err(e) if !interactive || !cfg!(any(windows, target_os = "macos")) => return Err(e),
         Err(e) => e,
     };
     let root = cfg.data_dir();
@@ -55,7 +56,18 @@ fn confirm(message: &str, ru: bool) -> bool {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn confirm(message: &str, ru: bool) -> bool {
+    use bolttorrent_services::mac::{Alert, alert};
+    let (title, leave, go) = if ru {
+        ("Восстановить список раздач?", "Не трогать", "Восстановить")
+    } else {
+        ("Recover the torrent list?", "Leave it", "Recover")
+    };
+    alert(Alert::Caution, title, message, leave, Some(go))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn confirm(_: &str, _: bool) -> bool {
     false
 }

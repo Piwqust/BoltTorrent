@@ -7,6 +7,34 @@ Updates** before you install a version. The list in Russian: [CHANGELOG.ru.md](C
 in the words of the person using BoltTorrent. bolttorrent-sign puts the items of the released version into
 the signed update file, and the release page is made from them (.github/workflows/release.yml). -->
 
+## 2.3.0 — 2026-12-17
+
+BoltTorrent is an ordinary torrent client first: seeding through a VPN is now an extra for those who
+publish torrents of their own. Please update from 2.2.0: it kept the processor busy all the time.
+
+- BoltTorrent no longer takes about two processor cores while it seeds or waits, as 2.2.0 did.
+- BoltTorrent runs on a Mac too: macOS 13 or later, Apple silicon and Intel, with the menu bar, the Dock
+  and shortcuts with ⌘.
+- Downloads and seeds stand in one list. Two tabs, as before, are a choice in **Settings → Layout** while
+  seeding through a VPN is on.
+- Seeding through a VPN (Air) is turned on in **Settings → Network**. Until then nothing in the window
+  speaks of it. If you have used it, it stays on with everything as it was.
+- "Intake" is no more: its tab is called "Downloads", and its network is simply the regular one. Your
+  torrents, folders and settings stay.
+- A torrent you have just created can be seeded at once on the regular network, from where its files are.
+- Without seeding through a VPN, Statistics show what was sent and received, without a split by network.
+- Classic is rebuilt. Torrents can be shown in groups: by status, category, tracker, folder or day added,
+  and a group folds with a click.
+- Classic has many more columns, and the table can scroll sideways instead of hiding them. The sorting,
+  the columns and the groups are kept.
+- In Classic, categories and tags are made, renamed and removed right in the sidebar; drag torrents onto
+  one to file them. The sidebar also filters by tag, by folder, and by active or stalled torrents.
+- The search understands conditions in both looks: `size:>1gb`, `ratio:<1`, `added:<7d`, `tag:linux`, and
+  a minus before a word to exclude it. In Classic the button in the search box lists them.
+- Select several torrents in Classic, and the panel below sums them up, with buttons for all of them.
+- The buttons of Classic's toolbar are yours to choose: right-click the toolbar. What a double click does
+  is a choice too, for downloads and for finished torrents apart.
+
 ## 2.2.0 — 2026-12-17
 
 Please update from 2.1.0: its updater could leave the program folder to be deleted at the next sign-in.

@@ -159,10 +159,17 @@ impl SettingsView {
                 app.start_with_windows,
                 d.start_with_windows,
                 L("Start with Windows", "Запускать вместе с\u{a0}Windows"),
-                L(
-                    "BoltTorrent starts when you sign in to Windows. Air starts seeding once the VPN adapter is up.",
-                    "BoltTorrent стартует при входе в\u{a0}Windows. Эфир начнёт раздавать, как только появится адаптер VPN",
-                ),
+                if self.air_on(cx) {
+                    L(
+                        "BoltTorrent starts when you sign in to Windows. Seeding through the VPN starts once its adapter is up.",
+                        "BoltTorrent стартует при входе в\u{a0}Windows. Раздача через VPN начнётся, как только появится его адаптер",
+                    )
+                } else {
+                    L(
+                        "BoltTorrent starts when you sign in to Windows.",
+                        "BoltTorrent стартует при входе в\u{a0}Windows",
+                    )
+                },
                 |a| &mut a.start_with_windows,
                 p,
                 window,
@@ -196,8 +203,8 @@ impl SettingsView {
                     "Запрещать сон, пока идут загрузки",
                 ),
                 L(
-                    "While Intake downloads, Windows won't put the PC to sleep. The screen can still turn off.",
-                    "Пока качается Приёмная, Windows не уводит компьютер в\u{a0}сон. Экран может гаснуть",
+                    "While a torrent downloads, Windows won't put the PC to sleep. The screen can still turn off.",
+                    "Пока что-то качается, Windows не уводит компьютер в\u{a0}сон. Экран может гаснуть",
                 ),
                 |a| &mut a.keep_awake,
                 p,
@@ -333,8 +340,8 @@ impl SettingsView {
                     "Помечать скачанное как полученное из интернета",
                 ),
                 L(
-                    "Windows and Office then warn before opening such files (SmartScreen, Protected View). Intake only.",
-                    "Тогда Windows и Office предупредят перед открытием таких файлов (SmartScreen, защищённый просмотр). Только для Приёмной",
+                    "Windows and Office then warn before opening such files (SmartScreen, Protected View).",
+                    "Тогда Windows и Office предупредят перед открытием таких файлов (SmartScreen, защищённый просмотр)",
                 ),
                 |b| &mut b.mark_of_the_web,
                 p,
@@ -367,7 +374,8 @@ impl SettingsView {
                 "Открываются ли .torrent и magnet-ссылки в BoltTorrent",
             ))
             .rows(self.associations(p, window, cx))
-            .row(default_apps);
+            // A Mac keeps no such page of its settings: the switches above are all there is.
+            .rows((!cfg!(target_os = "macos")).then_some(default_apps));
 
         div()
             .flex()

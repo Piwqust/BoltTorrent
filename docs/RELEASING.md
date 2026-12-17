@@ -24,10 +24,10 @@ For maintainers. A release is a tag; GitHub Actions builds it, signs it and leav
      ```
 
 4. The [Release workflow](../.github/workflows/release.yml) checks that the tag, the crates and the
-   changelogs agree, runs the tests, builds and packs, signs, checks the signature with the keys
+   changelogs agree, runs the tests on Windows and on a Mac, builds and packs both, signs, checks the signature with the keys
    built into the app, and makes a **draft** release. If a job fails for a reason outside the code,
    press **Re-run failed jobs**: what is built already stays.
-5. Open the draft, try `bolttorrent-setup.exe` from it, press **Publish release**. Keep **Set as the latest
+5. Open the draft, try `bolttorrent-setup.exe` from it (and the `.dmg` on a Mac), press **Publish release**. Keep **Set as the latest
    release** on: installed copies look only at the latest one.
 
 Published files never change. If something is wrong with a version, release the next one: an app
@@ -48,6 +48,21 @@ never goes back to a lower version by itself.
   are not touched.
 - What happens without a click is the user's choice in **Settings → General → Updates**: install, only
   tell, or never check. A portable copy only tells.
+
+## The Mac app
+
+The job `mac` runs `tools/mac/build.sh --universal --dmg --sign -`: one app for Apple silicon and Intel in
+`bolttorrent-<version>-macos-universal.dmg`. It does not update itself: like a portable copy it reads the same
+signed file and says that a version is out.
+
+The window of the disk image is drawn by `tools/mac/dmg/draw.py` (run it after a change; the pictures are in the
+repository) and laid out by `tools/mac/dmg/make.py`; both take the places from `layout.py`. A release has the English
+words with the line about **Open Anyway**; `--lang ru` takes the Russian ones.
+
+The app is signed ad hoc, so macOS stops its first start until the user presses **Open Anyway**. To end
+that takes an Apple Developer ID: give its name to `--sign` (the hardened runtime and
+`tools/mac/BoltTorrent.entitlements` are then switched on by the script), send the disk image through
+`xcrun notarytool submit --wait` and fix the ticket to it with `xcrun stapler staple`.
 
 ## The signing key
 

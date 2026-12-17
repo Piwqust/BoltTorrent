@@ -75,12 +75,13 @@ impl SettingsView {
             ))
             .rows(self.slot_rows(s, p, window, cx));
 
+        let air = self.air_on(cx);
         let queue = ui::Group::new(L("Download queue", "Очередь загрузок"))
-            .intake()
+            .intake(air)
             .icon("list-ordered")
             .about(L(
-                "How many Intake downloads run at once; the rest wait their turn",
-                "Сколько загрузок Приёмной идёт сразу; остальные ждут своей очереди",
+                "How many downloads run at once; the rest wait their turn",
+                "Сколько загрузок идёт сразу; остальные ждут своей очереди",
             ))
             .row(self.num_row(
                 Num::new(
@@ -106,9 +107,16 @@ impl SettingsView {
                 L("Seed at once", "Раздавать одновременно"),
                 s.max_active_seeds,
             )
-            .hint(L(
-                "Finished downloads over this number wait their turn. Air always seeds everything.",
-                "Готовые загрузки сверх этого числа ждут своей очереди. Эфир раздаёт всё всегда",
+            .hint(ui::and_air(
+                air,
+                L(
+                    "Finished downloads over this number wait their turn.",
+                    "Готовые загрузки сверх этого числа ждут своей очереди",
+                ),
+                L(
+                    "Seeding through the VPN has no queue.",
+                    "У\u{a0}раздачи через VPN очереди нет",
+                ),
             ))
             .default(d.max_active_seeds),
             p,
@@ -135,11 +143,18 @@ impl SettingsView {
         )
         .help(Term::SeedTime);
         let seeding = ui::Group::new(L("Seeding after download", "Раздача после загрузки"))
-            .intake()
+            .intake(air)
             .icon("upload")
-            .about(L(
-                "When a finished download stops seeding. Air is not bound by these: it always seeds",
-                "Когда готовая загрузка перестаёт раздавать. Эфира эти правила не касаются: он раздаёт всегда",
+            .about(ui::and_air(
+                air,
+                L(
+                    "When a finished download stops seeding",
+                    "Когда готовая загрузка перестаёт раздавать",
+                ),
+                L(
+                    "Seeding through the VPN is not bound by these",
+                    "Раздачи через VPN эти правила не касаются",
+                ),
             ))
             .row(seeds)
             .row(ratio)

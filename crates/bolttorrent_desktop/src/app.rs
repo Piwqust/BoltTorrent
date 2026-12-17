@@ -20,7 +20,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, AsyncApp, Bounds, Context, Div, DragMoveEvent, Entity, ExternalPaths,
-    FileDropEvent, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
+    FileDropEvent, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, TitlebarOptions,
     Window, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowOptions, actions,
     div, px, size,
@@ -29,7 +29,9 @@ use gpui_kit::{
 use crate::{
     api::{Backend, Kind, Source, ThemePref},
     appearance::Appearance,
+    chrome,
     i18n::L,
+    keys,
     model::{AppModel, Gate, StartOptions, ViewMode, source_of},
     motion,
     prefs::{Look, Prefs},
@@ -123,28 +125,28 @@ pub const WINDOW: &str = "BoltTorrent";
 pub fn bind_keys(cx: &mut App) {
     let w = Some(WINDOW);
     cx.bind_keys([
-        KeyBinding::new("ctrl-1", ShowTab1, w),
-        KeyBinding::new("ctrl-2", ShowTab2, w),
-        KeyBinding::new("ctrl-3", ShowTab3, w),
-        KeyBinding::new("ctrl-o", AddTorrent, w),
-        KeyBinding::new("ctrl-n", AddTorrent, w),
-        KeyBinding::new("ctrl-f", FindTorrent, w),
-        KeyBinding::new("ctrl-l", OpenLog, w),
-        KeyBinding::new("ctrl-,", OpenSettings, w),
-        KeyBinding::new("ctrl-r", OpenRss, w),
-        KeyBinding::new("ctrl-k", OpenSearch, w),
-        KeyBinding::new("ctrl-shift-n", OpenCreate, w),
-        KeyBinding::new("ctrl-shift-q", ToggleQuiet, w),
-        KeyBinding::new("ctrl-shift-t", CycleTheme, w),
-        KeyBinding::new("ctrl-p", OpenPalette, w),
-        KeyBinding::new("ctrl-shift-p", OpenPalette, w),
-        KeyBinding::new("ctrl-h", ToggleHero, w),
+        keys::bind("ctrl-1", ShowTab1, w),
+        keys::bind("ctrl-2", ShowTab2, w),
+        keys::bind("ctrl-3", ShowTab3, w),
+        keys::bind("ctrl-o", AddTorrent, w),
+        keys::bind("ctrl-n", AddTorrent, w),
+        keys::bind("ctrl-f", FindTorrent, w),
+        keys::bind("ctrl-l", OpenLog, w),
+        keys::bind("ctrl-,", OpenSettings, w),
+        keys::bind("ctrl-r", OpenRss, w),
+        keys::bind("ctrl-k", OpenSearch, w),
+        keys::bind("ctrl-shift-n", OpenCreate, w),
+        keys::bind("ctrl-shift-q", ToggleQuiet, w),
+        keys::bind("ctrl-shift-t", CycleTheme, w),
+        keys::bind("ctrl-p", OpenPalette, w),
+        keys::bind("ctrl-shift-p", OpenPalette, w),
+        keys::bind("ctrl-h", ToggleHero, w),
         // The mini window has no root of this kind: it toggles from there too (`cx.on_action`
         // below), and no text box binds the key.
-        KeyBinding::new("ctrl-shift-m", ToggleMini, None),
-        KeyBinding::new("escape", CloseTop, w),
-        KeyBinding::new("ctrl-v", PasteLink, w),
-        KeyBinding::new("ctrl-shift-l", ToggleAdapter, w),
+        keys::bind("ctrl-shift-m", ToggleMini, None),
+        keys::bind("escape", CloseTop, w),
+        keys::bind("ctrl-v", PasteLink, w),
+        keys::bind("ctrl-shift-l", ToggleAdapter, w),
     ]);
     cx.on_action(|_: &ToggleMini, cx| cx.defer(mini::toggle));
     crate::views::list::bind_keys(cx);
@@ -159,6 +161,9 @@ pub struct AppView {
     mica: bool,
     /// The (dark, tab, look, appearance) the theme was last built for.
     applied: Option<(bool, Kind, Look, Appearance)>,
+    /// The height of the title bar a Mac's window buttons stand in the middle of.
+    bar_height: f32,
+    offscreen: bool,
     title_bar: Entity<TitleBarView>,
     hero: Entity<HeroView>,
     list: Entity<ListView>,
@@ -211,6 +216,7 @@ impl AppView {
     ) -> Self {
         cx.observe_in(&model, window, |this, _, window, cx| {
             this.sync_theme(window, cx);
+            this.sync_menus(cx);
             cx.notify();
         })
         .detach();
@@ -252,6 +258,8 @@ impl AppView {
             focus: cx.focus_handle(),
             mica,
             applied: None,
+            bar_height: 0.,
+            offscreen,
             title_bar: cx.new(|cx| TitleBarView::new(m.clone(), cx)),
             hero: cx.new(|cx| HeroView::new(m.clone(), cx)),
             list: cx.new(|cx| ListView::new(m.clone(), cx)),
@@ -290,7 +298,30 @@ impl AppView {
             save_place: None,
         };
         this.sync_theme(window, cx);
+        this.sync_menus(cx);
         this
+    }
+
+    /// The menus at the top of a Mac's screen say what is so now.
+    #[cfg(target_os = "macos")]
+    fn sync_menus(&self, cx: &App) {
+        use crate::views::classic::menu_bar;
+        if self.offscreen {
+            return;
+        }
+        let m = self.model.read(cx);
+        crate::views::session_ctl::sync_beside(m, cx);
+        let now = if m.look() == Look::Classic {
+            self.classic.read(cx).now(cx)
+        } else {
+            menu_bar::now_in_tablo(m)
+        };
+        menu_bar::sync(&now, cx);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn sync_menus(&self, _: &App) {
+        let _ = self.offscreen;
     }
 
     /// The window moved, was resized, maximised or restored: its place is saved a moment after
@@ -344,6 +375,16 @@ impl AppView {
         // Reduced motion scrolls a step at once, like the rest of the window.
         crate::smooth::set_enabled(smooth && !cx.reduce_motion());
         let m = self.model.read(cx);
+        // The first-start choice of the look has Classic's bar too.
+        let bar_height = if m.picking_look || m.look() == Look::Classic {
+            crate::views::classic::TITLE_H
+        } else {
+            theme::size::TITLE_BAR
+        };
+        if self.bar_height != bar_height {
+            self.bar_height = bar_height;
+            chrome::place_lights(bar_height, window);
+        }
         let dark = match m.prefs.theme {
             ThemePref::Dark => true,
             ThemePref::Light => false,
@@ -853,6 +894,17 @@ impl Render for AppView {
                 this.on_drop(paths, window, cx)
             }))
             .map(|this| crate::views::list::actions::wire(this, &model, cx))
+            .map(|this| {
+                #[cfg(target_os = "macos")]
+                let this = crate::views::classic::menu_bar::wire(
+                    this,
+                    &model,
+                    &self.list,
+                    &self.classic,
+                    cx,
+                );
+                this
+            })
             .child(layout)
             // The drawer, when Tablo has no column for the details (the inspector hidden).
             .when(
@@ -931,6 +983,12 @@ pub struct LiveRun {
     pub win_tx: async_channel::Sender<WindowAction>,
     pub win_rx: async_channel::Receiver<WindowAction>,
     pub starts_minimized: bool,
+    /// Takes the files and links macOS hands over.
+    #[cfg(target_os = "macos")]
+    pub open: std::rc::Rc<dyn Fn(Vec<String>)>,
+    /// Closes the engine: on a Mac `run` never comes back.
+    #[cfg(target_os = "macos")]
+    pub at_exit: Option<Box<dyn FnOnce()>>,
 }
 
 impl LiveRun {
@@ -942,18 +1000,55 @@ impl LiveRun {
 
 static EXIT_CODE: AtomicI32 = AtomicI32::new(0);
 
-/// Opens the window and runs until it closes. Returns the exit code.
-pub fn run(backend: Arc<dyn Backend>, o: RunOptions) -> i32 {
+/// Opens the window and runs until it closes. Returns the exit code; on a Mac it does not return:
+/// the system ends the program once its quit callbacks have run.
+#[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+pub fn run(backend: Arc<dyn Backend>, mut o: RunOptions) -> i32 {
     // A parked `--offscreen` window is layered, and DWM puts no backdrop behind those: it draws
     // the plain background, so the pictures show what a user without Mica sees.
     let mica = !o.offscreen && sys::windows_build() >= MICA_BUILD;
 
-    gpui_kit::application()
-        .with_assets(crate::icons::Assets)
+    let application = gpui_kit::application().with_assets(crate::icons::Assets);
+    // Before `run`: the file or the link the app is opened with comes at once.
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(live) = &o.live {
+            let open = live.open.clone();
+            application.on_open_urls(move |urls| {
+                let items: Vec<String> = urls.iter().filter_map(|u| sys::item_of_url(u)).collect();
+                tracing::info!("macOS opens {} with BoltTorrent", items.len());
+                if !items.is_empty() {
+                    open(items);
+                }
+            });
+        }
+        application.on_reopen(mini::show_main);
+    }
+    application
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
             theme::load_fonts(cx);
             bind_keys(cx);
+            #[cfg(target_os = "macos")]
+            {
+                // Every way out ends here: ⌘Q, the Dock's Quit, logging out.
+                let mut at_exit = o.live.as_mut().and_then(|l| l.at_exit.take());
+                cx.on_app_quit(move |_| {
+                    if let Some(close) = at_exit.take() {
+                        close();
+                    }
+                    let code = EXIT_CODE.load(Ordering::SeqCst);
+                    if code != 0 {
+                        std::process::exit(code);
+                    }
+                    std::future::ready(())
+                })
+                .detach();
+                if o.live.is_some() && !o.offscreen {
+                    bolttorrent_services::mac::no_nap();
+                    show_notifications(cx);
+                }
+            }
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
@@ -976,6 +1071,10 @@ pub fn run(backend: Arc<dyn Backend>, o: RunOptions) -> i32 {
                 .detach();
             }
             let starts_minimized = o.live.as_ref().is_some_and(|l| l.starts_minimized);
+            // Opened by macOS at login: the window waits for a click in the Dock.
+            #[cfg(target_os = "macos")]
+            let starts_minimized = starts_minimized
+                || (o.live.is_some() && !o.offscreen && sys::opened_at_login());
             let show = !o.offscreen && !starts_minimized;
             let open_mini = o.start.open.as_deref() == Some("mini");
             let restore_mini = !o.offscreen && o.prefs.mini.open;
@@ -1049,6 +1148,11 @@ pub fn run(backend: Arc<dyn Backend>, o: RunOptions) -> i32 {
             let (prefs, prefs_path, start) = (o.prefs, o.prefs_path, o.start.clone());
             let model =
                 cx.new(|cx| AppModel::new_with_prefs(backend, prefs, prefs_path, start, cx));
+            #[cfg(target_os = "macos")]
+            if !o.offscreen {
+                let tx = o.live.as_ref().map(|l| l.win_tx.clone());
+                crate::views::classic::menu_bar::install(cx, tx);
+            }
             let view_model = model.clone();
             let offscreen = o.offscreen;
             let opened = cx.open_window(options, move |window, cx| {
@@ -1329,7 +1433,11 @@ pub fn run(backend: Arc<dyn Backend>, o: RunOptions) -> i32 {
                     return;
                 }
                 if let Some(out) = o.shot {
+                    #[cfg(all(target_os = "macos", feature = "pictures"))]
+                    let taken = picture(target, o.shot_delay, &out, cx).await.map(|s| (out, s));
+                    #[cfg(not(all(target_os = "macos", feature = "pictures")))]
                     cx.background_executor().timer(o.shot_delay).await;
+                    #[cfg(not(all(target_os = "macos", feature = "pictures")))]
                     let taken = cx
                         .background_executor()
                         .spawn(async move { sys::capture_window(target, &out).map(|s| (out, s)) })
@@ -1347,6 +1455,94 @@ pub fn run(backend: Arc<dyn Backend>, o: RunOptions) -> i32 {
             .detach();
         });
     EXIT_CODE.load(Ordering::SeqCst)
+}
+
+/// A Mac's picture of a window that is never shown: it is drawn by hand, for the system draws
+/// nothing that cannot be seen, and the renderer gives the last frame.
+#[cfg(all(target_os = "macos", feature = "pictures"))]
+async fn picture(
+    target: Option<sys::WindowTarget>,
+    delay: Duration,
+    out: &std::path::Path,
+    cx: &mut AsyncApp,
+) -> anyhow::Result<(u32, u32)> {
+    use anyhow::Context as _;
+    let window = cx
+        .update(|cx| {
+            cx.windows().into_iter().find(|w| {
+                let of = w.update(cx, |_, window, _| sys::window_target(window));
+                of.ok().flatten() == target
+            })
+        })
+        .context("the window is gone")?;
+    let end = std::time::Instant::now() + delay;
+    loop {
+        window.update(cx, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })?;
+        if std::time::Instant::now() >= end {
+            break;
+        }
+        cx.background_executor().timer(Duration::from_millis(40)).await;
+    }
+    let image = window.update(cx, |_, window, _| window.render_to_image())??;
+    let rgb: Vec<u8> = image.pixels().flat_map(|p| [p.0[0], p.0[1], p.0[2]]).collect();
+    sys::write_png(out, image.width(), image.height(), &rgb)?;
+    Ok((image.width(), image.height()))
+}
+
+/// The notifications of the services, shown by macOS under the app's name; a press on one, or on
+/// its button, goes back to who sent it.
+#[cfg(target_os = "macos")]
+fn show_notifications(cx: &mut App) {
+    use bolttorrent_services::mac::toast::{Toast, taken};
+    use gpui_kit::{SystemNotification, SystemNotificationAction};
+    use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+    /// The oldest are forgotten: a press on one only brings the window up.
+    const KEPT: usize = 64;
+    let shown: Rc<RefCell<VecDeque<(String, Toast)>>> = Rc::default();
+    cx.on_system_notification_response({
+        let shown = shown.clone();
+        move |answer, cx| {
+            let toast = {
+                let mut shown = shown.borrow_mut();
+                let at = shown.iter().position(|(tag, _)| *tag == *answer.tag);
+                at.and_then(|i| shown.remove(i))
+            };
+            match toast {
+                Some((_, toast)) => toast.activate(answer.action_id.map(|id| id.to_string())),
+                None => mini::show_main(cx),
+            }
+        }
+    });
+    let mut taken = taken();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let mut n = 0u64;
+        while let Some(toast) = taken.recv().await {
+            n += 1;
+            let tag = format!("bolttorrent-{}-{n}", std::process::id());
+            let actions = toast.buttons.iter().map(|(label, id)| SystemNotificationAction {
+                id: id.clone().into(),
+                label: label.clone().into(),
+            });
+            let notification = SystemNotification {
+                tag: tag.clone().into(),
+                title: toast.title.clone().into(),
+                body: toast.text.clone().into(),
+                actions: actions.collect(),
+            };
+            {
+                let mut shown = shown.borrow_mut();
+                shown.push_back((tag, toast));
+                while shown.len() > KEPT {
+                    shown.pop_front();
+                }
+            }
+            cx.update(|cx| cx.show_system_notification(notification));
+        }
+    })
+    .detach();
 }
 
 /// What "Pause all" or "Resume all" of the tray and the taskbar could not do: in the window,
@@ -1402,7 +1598,7 @@ pub(crate) fn apply_shell_task(task: Task, m: &mut AppModel, cx: &mut Context<Ap
         Task::Create => m.open_create(true, cx),
         Task::Search => m.open_search(true, cx),
         Task::Rss => m.open_rss(true, cx),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         Task::Quiet => m.toggle_quiet(cx),
         Task::PauseAll | Task::ResumeAll | Task::Quit => {}
     }

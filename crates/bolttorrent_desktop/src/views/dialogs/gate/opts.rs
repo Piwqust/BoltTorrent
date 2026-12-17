@@ -292,7 +292,8 @@ mod tests {
             assert_eq!(folder_of(auto, &cats, "Other", "D:\\dl"), "D:\\dl");
             assert_eq!(folder_of(auto, &cats, "", "D:\\dl"), "D:\\dl");
         }
-        assert_eq!(folder_of(true, &cats, "Films/Old", "D:\\dl"), "D:\\Films\\Old");
+        let old = format!("D:\\Films{}Old", std::path::MAIN_SEPARATOR);
+        assert_eq!(folder_of(true, &cats, "Films/Old", "D:\\dl"), old);
         assert_eq!(folder_of(false, &cats, "Films/Old", "D:\\dl"), "D:\\dl");
     }
     use crate::api::PreviewFile;
@@ -332,7 +333,8 @@ mod tests {
             folder: Some("E:\\Films".into()),
         }];
         assert_eq!(auto_folder(&cats, "Films", "D:\\dl"), "E:\\Films");
-        assert_eq!(auto_folder(&cats, "Films/Old", "D:\\dl"), "E:\\Films\\Old");
+        let old = format!("E:\\Films{}Old", std::path::MAIN_SEPARATOR);
+        assert_eq!(auto_folder(&cats, "Films/Old", "D:\\dl"), old);
         assert_eq!(auto_folder(&cats, "", "D:\\dl"), "D:\\dl");
         let o = Choice::default().options(Some("Films".into()));
         assert!(o.files_chosen && o.category.as_deref() == Some("Films"));

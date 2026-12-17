@@ -395,7 +395,7 @@ mod tests {
         assert_eq!(a.mail.security, MailSecurity::None);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn the_password_is_kept_encrypted_and_never_shown() {
         let dir = tempfile::tempdir().unwrap();

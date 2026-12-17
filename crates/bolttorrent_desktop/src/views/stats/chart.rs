@@ -24,7 +24,7 @@ use gpui_kit::{
     ParentElement as _, Pixels, Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 
-use crate::{api::Kind, format, i18n::L, motion, views::tablo::meters::Snap};
+use crate::{format, i18n::L, motion, views::tablo::meters::Snap};
 
 use super::{
     StatsView,
@@ -40,7 +40,9 @@ const BUBBLE_W: f32 = 244.;
 /// column's growth.
 const STAGGER: f32 = 0.35;
 
-/// Air, Intake and the unsplit rest, in the order they stack from the line.
+/// Air, Intake and the unsplit rest, in the order they stack from the line. Without a split
+/// (`Skin::split`) what was sent stands in Air's place and colour, what was received in
+/// Intake's.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Column {
     up: [f64; 3],
@@ -48,7 +50,13 @@ struct Column {
 }
 
 impl Column {
-    fn of(b: &Bucket) -> Self {
+    fn of(b: &Bucket, split: bool) -> Self {
+        if !split {
+            return Column {
+                up: [b.sum.up as f64, 0., 0.],
+                down: [0., b.sum.down as f64, 0.],
+            };
+        }
         let intake = b.sum.intake();
         Column {
             up: [b.sum.air.up, intake.up, b.sum.unsplit.up].map(|v| v as f64),
@@ -616,7 +624,7 @@ pub fn chart(
     let cols: BTreeMap<i64, Column> = a
         .buckets
         .iter()
-        .map(|b| (key(b.start, a.monthly), Column::of(b)))
+        .map(|b| (key(b.start, a.monthly), Column::of(b, skin.split)))
         .collect();
     let has_unsplit = a
         .buckets
@@ -794,21 +802,28 @@ pub fn chart(
         .flex()
         .items_center()
         .gap(px(12.))
-        .child(skin.key(skin.air, L("Air", "Эфир")))
-        .child(skin.key(skin.intake, L("Intake", "Приёмная")))
-        .when(has_unsplit, |d| {
-            d.child(skin.key(skin.unsplit, L("No split", "Без разбивки")))
-        })
-        .child(
-            div()
-                .text_size(crate::theme::fs(11.5))
-                .text_color(p.text_3)
-                .whitespace_nowrap()
-                .child(L(
-                    "above the line sent, below received",
-                    "над линией отдано, под ней скачано",
-                )),
-        );
+        .map(|d| {
+            if !skin.split {
+                return d
+                    .child(skin.key(skin.air, L("Sent", "Отдано")))
+                    .child(skin.key(skin.down(skin.intake), L("Received", "Скачано")));
+            }
+            d.child(skin.key(skin.air, L("Air · VPN seeding", "Эфир · раздача через VPN")))
+                .child(skin.key(skin.intake, L("Regular network", "Обычная сеть")))
+                .when(has_unsplit, |d| {
+                    d.child(skin.key(skin.unsplit, L("No split", "Без разбивки")))
+                })
+                .child(
+                    div()
+                        .text_size(crate::theme::fs(11.5))
+                        .text_color(p.text_3)
+                        .whitespace_nowrap()
+                        .child(L(
+                            "above the line sent, below received",
+                            "над линией отдано, под ней скачано",
+                        )),
+                )
+        });
 
     // The first day: the plot is the empty frame of the days to come, so it says so where the
     // columns will stand.
@@ -877,25 +892,35 @@ fn tooltip(b: &Bucket, monthly: bool, skin: &Skin) -> Div {
         return card.child(L("Nothing moved", "Ничего не передано"));
     }
     card = card
-        .child(bubble_line(
-            Some(skin.air),
-            L("Air sent", "Эфир отдал"),
-            format::bytes(s.air.up),
-            skin,
-        ))
-        .child(bubble_line(
-            Some(skin.intake),
-            L("Intake sent", "Приёмная отдала"),
-            format::bytes(intake.up),
-            skin,
-        ))
-        .when(s.unsplit.up > 0, |d| {
+        .map(|d| {
+            if !skin.split {
+                return d.child(bubble_line(
+                    Some(skin.air),
+                    L("Sent", "Отдано"),
+                    format::bytes(s.up),
+                    skin,
+                ));
+            }
             d.child(bubble_line(
-                Some(skin.unsplit),
-                L("Sent, no split", "Отдано без разбивки"),
-                format::bytes(s.unsplit.up),
+                Some(skin.air),
+                L("Air sent", "Эфир отдал"),
+                format::bytes(s.air.up),
                 skin,
             ))
+            .child(bubble_line(
+                Some(skin.intake),
+                L("Regular network sent", "Обычная сеть отдала"),
+                format::bytes(intake.up),
+                skin,
+            ))
+            .when(s.unsplit.up > 0, |d| {
+                d.child(bubble_line(
+                    Some(skin.unsplit),
+                    L("Sent, no split", "Отдано без разбивки"),
+                    format::bytes(s.unsplit.up),
+                    skin,
+                ))
+            })
         })
         .child(bubble_line(
             Some(skin.down(skin.intake)),
@@ -911,10 +936,6 @@ fn tooltip(b: &Bucket, monthly: bool, skin: &Skin) -> Div {
             skin,
         ));
     if let Some(peak) = s.peak {
-        let tab = match peak.kind {
-            Kind::Air => L("Air", "Эфир"),
-            Kind::Intake => L("Intake", "Приёмная"),
-        };
         let when = if monthly {
             let at = format::local(peak.at_unix).date_naive();
             format!("{} {}", at.day(), format::month_short(at))
@@ -923,7 +944,7 @@ fn tooltip(b: &Bucket, monthly: bool, skin: &Skin) -> Div {
         };
         card = card.child(bubble_line(
             None,
-            &format!("{} · {tab}, {when}", L("Peak", "Пик")),
+            &format!("{} · {}", L("Peak", "Пик"), skin.of_net(peak.kind, when)),
             format::speed(peak.bytes_per_sec),
             skin,
         ));

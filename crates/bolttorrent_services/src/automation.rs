@@ -4,12 +4,9 @@ use std::{sync::Arc, time::Duration};
 
 use bolttorrent_core::EventKind;
 
-use crate::{
-    ServiceEvent, Services,
-    notify,
-    state::AppState,
-    winint::{self, Assoc, Root},
-};
+use crate::{ServiceEvent, Services, notify, state::AppState, winint::Assoc};
+#[cfg(not(target_os = "macos"))]
+use crate::winint::{self, Root};
 
 pub fn start(state: &Arc<AppState>) {
     let rt = state.rt.clone();
@@ -66,20 +63,22 @@ pub fn apply_settings(
     let (cur, next) = state.update_settings(edit)?;
     let mut problem = None;
     if !state.background && !cfg!(test) {
-        let root = Root::user();
         if next.start_with_windows != cur.start_with_windows {
-            let exe = std::env::current_exe()?;
-            if let Err(e) = winint::set_autostart(&root, next.start_with_windows, &exe) {
-                problem = Some(format!("Could not change \"Start with Windows\": {e}"));
+            if let Err(e) = start_with_system(next.start_with_windows) {
+                problem = Some(if cfg!(target_os = "macos") {
+                    format!("Could not change \"Open at login\": {e}")
+                } else {
+                    format!("Could not change \"Start with Windows\": {e}")
+                });
             }
-            state.settings.lock().start_with_windows = winint::autostart(&root);
+            state.settings.lock().start_with_windows = starts_with_system();
         }
         let alerts = state.alerts.get();
         if notify::wants_sender(&next, &alerts) != notify::wants_sender(&cur, &alerts) {
             notify::sync_sender(state);
         }
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if next.keep_awake != cur.keep_awake
         || next.behaviour.keep_awake_seeding != cur.behaviour.keep_awake_seeding
         || next.disk_guard != cur.disk_guard
@@ -98,6 +97,39 @@ pub fn apply_settings(
     }
 }
 
+/// Whether the system starts BoltTorrent when the user signs in.
+pub(crate) fn starts_with_system() -> bool {
+    #[cfg(target_os = "macos")]
+    return crate::mac::autostart();
+    #[cfg(not(target_os = "macos"))]
+    winint::autostart(&Root::user())
+}
+
+fn start_with_system(on: bool) -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    return crate::mac::set_autostart(on);
+    #[cfg(not(target_os = "macos"))]
+    Ok(winint::set_autostart(&Root::user(), on, &exe()?)?)
+}
+
+#[cfg(target_os = "macos")]
+impl Services {
+    pub fn associations(&self) -> anyhow::Result<Assoc> {
+        Ok(crate::mac::associations())
+    }
+
+    pub fn set_associations(&self, torrent: bool, magnet: bool) -> anyhow::Result<Assoc> {
+        if self.state.background || cfg!(test) {
+            anyhow::bail!("Not changed in a background check");
+        }
+        crate::mac::set_associations(self.state.engine.data_dir(), Assoc { torrent, magnet })
+            .map_err(|e| anyhow::anyhow!("Could not change the file associations: {e}"))?;
+        tracing::info!("File associations: .torrent {torrent}, magnet {magnet}");
+        Ok(crate::mac::associations())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 impl Services {
     pub fn associations(&self) -> anyhow::Result<Assoc> {
         Ok(winint::associations(&Root::user(), &exe()?))
@@ -116,6 +148,7 @@ impl Services {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn exe() -> anyhow::Result<std::path::PathBuf> {
     std::env::current_exe().map_err(|e| anyhow::anyhow!("Could not find BoltTorrent's own file: {e}"))
 }

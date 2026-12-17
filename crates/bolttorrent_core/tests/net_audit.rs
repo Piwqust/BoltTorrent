@@ -3,7 +3,7 @@
 //!
 //! The only test in this file on purpose: tests of one file share a process, and the socket
 //! table checked here is the whole process's.
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 mod common;
 
@@ -132,7 +132,7 @@ async fn dht_and_utp_stay_on_the_adapter_and_close_with_it() {
         }
         let host = local_host_of(line);
         assert!(
-            host == "127.0.0.1" || host == "127.0.0.53",
+            host == "127.0.0.1" || host == DNS_HOST,
             "a socket outside the adapter (or a wildcard): {line}"
         );
     }
@@ -179,7 +179,7 @@ async fn dht_and_utp_stay_on_the_adapter_and_close_with_it() {
         .iter()
         .filter(|l| is_open(l))
         .filter(|l| !intake_sockets.contains(l))
-        .filter(|l| local_host_of(l) != "127.0.0.53") // the fake DNS server
+        .filter(|l| local_addr_of(l) != dns.addr.to_string()) // the fake DNS server
         .filter(|l| !(l.starts_with("TCP Listen") && local_addr_of(l) == tracker_listen))
         .collect();
     assert!(
@@ -224,7 +224,7 @@ async fn dht_and_utp_stay_on_the_adapter_and_close_with_it() {
         }
         let host = local_host_of(line);
         assert!(
-            host == "127.0.0.1" || host == "127.0.0.53",
+            host == "127.0.0.1" || host == DNS_HOST,
             "a socket outside the adapter (or a wildcard): {line}"
         );
     }

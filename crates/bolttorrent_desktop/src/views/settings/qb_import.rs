@@ -190,11 +190,11 @@ impl SettingsView {
                 ),
                 None => tr(
                     format!(
-                        "Found {} that are not here. They go on in Intake from the same folders, with their trackers, categories, limits and counters. Nothing changes in qBittorrent; don't run the same torrents in both programs.",
+                        "Found {} that are not here. They go on here from the same folders, with their trackers, categories, limits and counters. Nothing changes in qBittorrent; don't run the same torrents in both programs.",
                         torrents(look.fresh)
                     ),
                     format!(
-                        "Нашлось: {}. Они продолжатся в\u{a0}Приёмной из\u{a0}тех\u{a0}же папок, со\u{a0}своими трекерами, категориями, лимитами и\u{a0}счётчиками. В\u{a0}qBittorrent ничего не\u{a0}изменится; не\u{a0}держите одни и\u{a0}те\u{a0}же раздачи запущенными в\u{a0}обеих программах",
+                        "Нашлось: {}. Они продолжатся здесь из\u{a0}тех\u{a0}же папок, со\u{a0}своими трекерами, категориями, лимитами и\u{a0}счётчиками. В\u{a0}qBittorrent ничего не\u{a0}изменится; не\u{a0}держите одни и\u{a0}те\u{a0}же раздачи запущенными в\u{a0}обеих программах",
                         torrents(look.fresh)
                     ),
                 ),
@@ -212,11 +212,11 @@ impl SettingsView {
                 look.bound.as_ref().filter(|_| ordinary).map(|name| {
                     tr(
                         format!(
-                            "Found {}. qBittorrent worked only through {name}, and Intake goes through your ordinary network. Choose an adapter for Intake in Network first, or bring them over stopped.",
+                            "Found {}. qBittorrent worked only through {name}, and BoltTorrent goes through your ordinary network. Choose the adapter in Network first, or bring them over stopped.",
                             torrents(look.fresh)
                         ),
                         format!(
-                            "Нашлось: {}. qBittorrent работал только через {name}, а\u{a0}Приёмная ходит через обычную сеть. Сначала выберите ей адаптер в\u{a0}разделе «Сеть» или перенесите раздачи остановленными",
+                            "Нашлось: {}. qBittorrent работал только через {name}, а\u{a0}BoltTorrent ходит через обычную сеть. Сначала выберите этот адаптер в\u{a0}разделе «Сеть» или перенесите раздачи остановленными",
                             torrents(look.fresh)
                         ),
                     )

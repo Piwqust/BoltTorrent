@@ -46,8 +46,10 @@ mod api_error;
 mod bitv;
 mod bitv_factory;
 mod choker;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod bound_net;
+#[cfg(target_os = "macos")]
+mod tls_roots;
 mod chunk_tracker;
 mod create_torrent_file;
 mod dht_utils;

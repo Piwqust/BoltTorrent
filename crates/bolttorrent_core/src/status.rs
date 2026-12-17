@@ -303,7 +303,7 @@ impl Snapshot {
                 reason: reason.to_owned(),
             },
             intake_link: IntakeLink::Starting {
-                reason: "Starting Intake session".to_owned(),
+                reason: "Starting the download session".to_owned(),
             },
             air_reach: AirReach::default(),
             torrents: Vec::new(),

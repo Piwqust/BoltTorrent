@@ -68,8 +68,8 @@ impl SettingsView {
         let up = self.num_row(
             Num::new(Key::Up, L("Upload limit", "Предел отдачи"), normal_up)
             .hint(L(
-                "Air and Intake together. 1,000 KB/s ≈ 8 Mbit/s.",
-                "Эфир и Приёмная вместе. 1 000 КБ/с\u{a0}≈ 8 Мбит/с",
+                "For all torrents together. 1,000 KB/s ≈ 8 Mbit/s.",
+                "На все раздачи вместе. 1 000 КБ/с\u{a0}≈ 8 Мбит/с",
             ))
             .unit(kbs)
             .default(d.upload_limit_kib),
@@ -82,8 +82,8 @@ impl SettingsView {
         let down = self.num_row(
             Num::new(Key::Down, L("Download limit", "Предел загрузки"), normal_down)
                 .hint(L(
-                    "All Intake downloads together.",
-                    "Все загрузки Приёмной вместе",
+                    "For all downloads together.",
+                    "На все загрузки вместе",
                 ))
                 .unit(kbs)
                 .default(d.download_limit_kib),
@@ -156,9 +156,16 @@ impl SettingsView {
             window,
             cx,
         )
-        .hint(L(
-            "At the hours below, these limits replace the full-speed ones. Quiet mode still caps Air's upload.",
-            "В\u{a0}выбранные часы пределы ниже заменяют полную скорость. Тихий режим по-прежнему ограничивает отдачу Эфира",
+        .hint(ui::and_air(
+            self.air_on(cx),
+            L(
+                "At the hours below, these limits replace the full-speed ones.",
+                "В\u{a0}выбранные часы пределы ниже заменяют полную скорость",
+            ),
+            L(
+                "Quiet mode still caps the upload through the VPN.",
+                "Тихий режим по-прежнему ограничивает отдачу через VPN",
+            ),
         ))
         .keywords("calendar hours календарь часы")
         .on_click(cx.listener(|this, _, _, cx| {

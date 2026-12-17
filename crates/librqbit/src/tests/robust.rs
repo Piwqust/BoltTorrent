@@ -624,6 +624,7 @@ async fn incoming_peers_are_called_back_after_choosing_more_files() {
     s.stop().await;
 }
 /// A peer that keeps sending bad data is refused, and the others are not.
+#[cfg_attr(target_os = "macos", ignore = "macOS has no second loopback address")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_peer_that_sends_bad_data_is_refused() {
     const PIECES: usize = 20;

@@ -1,5 +1,6 @@
 //! Taking over the torrents of a qBittorrent installed on this computer: its list is read from
-//! `%LOCALAPPDATA%\qBittorrent\BT_backup` (`bolttorrent_core::qb_import`), and each torrent is
+//! `%LOCALAPPDATA%\qBittorrent\BT_backup`, on macOS from its folder in Application Support
+//! (`bolttorrent_core::qb_import`), and each torrent is
 //! added to Intake where its files are. qBittorrent must be closed: it writes its list on quit,
 //! and two programs must not share one file. Nothing of its is changed, so it can go on with
 //! the same list later.
@@ -57,6 +58,16 @@ struct Places {
 }
 
 impl Places {
+    #[cfg(not(windows))]
+    fn of_user() -> Option<Self> {
+        let home = std::env::home_dir()?;
+        Some(Self {
+            data: home.join("Library/Application Support/qBittorrent"),
+            config: home.join(".config/qBittorrent"),
+        })
+    }
+
+    #[cfg(windows)]
     fn of_user() -> Option<Self> {
         let dir = |var: &str| Some(PathBuf::from(std::env::var_os(var)?).join("qBittorrent"));
         Some(Self {
@@ -94,7 +105,11 @@ impl Places {
         let same = |(n, v): (&String, _)| n.eq_ignore_ascii_case(name).then_some(v);
         let one: &serde_json::Value = all.get(name).or_else(|| all.as_object()?.iter().find_map(same))?;
         let folder = one.get("save_path")?.as_str()?;
-        let folder = PathBuf::from(folder.trim().replace('/', "\\"));
+        let folder = PathBuf::from(if cfg!(windows) {
+            folder.trim().replace('/', "\\")
+        } else {
+            folder.trim().to_owned()
+        });
         folder.is_absolute().then_some(folder)
     }
 }
@@ -314,10 +329,13 @@ fn is_open() -> bool {
 
 #[cfg(not(windows))]
 fn is_open() -> bool {
-    false
+    // The programs of this user, by name only.
+    std::process::Command::new("/bin/ps")
+        .args(["-x", "-c", "-o", "comm="])
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| is_qbittorrent(l.trim())))
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 fn is_qbittorrent(exe: &str) -> bool {
     Path::new(exe)
         .file_stem()

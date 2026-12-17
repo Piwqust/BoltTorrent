@@ -438,8 +438,8 @@ pub fn help(t: Term) -> Help {
         Adapter => h(
             L("Binding to the VPN adapter", "Привязка к адаптеру VPN"),
             L(
-                "Air sends and receives only through the VPN's network adapter. When the adapter goes, Air stops instead of going out directly: a kill switch.",
-                "Эфир принимает и отдаёт только через сетевой адаптер VPN. Пропал адаптер — Эфир останавливается, а не выходит в интернет напрямую. Так работает «аварийный выключатель» (kill switch).",
+                "Air, the network for seeding through a VPN, sends and receives only through the VPN's network adapter. When the adapter goes, Air stops instead of going out directly: a kill switch.",
+                "Эфир — сеть для раздачи через VPN. Он принимает и отдаёт только через сетевой адаптер VPN. Пропал адаптер — Эфир останавливается, а не выходит в интернет напрямую. Так работает «аварийный выключатель» (kill switch).",
             ),
             None,
             Some(L(
@@ -448,10 +448,10 @@ pub fn help(t: Term) -> Help {
             )),
         ),
         Networks => h(
-            L("Air and Intake", "Эфир и Приёмная"),
+            L("The regular network and Air", "Обычная сеть и Эфир"),
             L(
-                "BoltTorrent runs two separate torrent sessions. Air only seeds, through the VPN. Intake downloads, through your ordinary network, so downloads go on when the VPN is off.",
-                "BoltTorrent держит две отдельные торрент-сессии. Эфир только раздаёт, через VPN. Приёмная качает через обычную сеть, поэтому загрузки идут и без VPN.",
+                "BoltTorrent runs two separate torrent sessions. One downloads and seeds through your ordinary network, as any torrent client. The other, Air, only seeds, and only through the VPN. So downloads go on when the VPN is off.",
+                "BoltTorrent держит две отдельные торрент-сессии. Одна качает и раздаёт через обычную сеть, как любой торрент-клиент. Другая, Эфир, только раздаёт и только через VPN. Поэтому загрузки идут и без VPN.",
             ),
             None,
             None,
@@ -468,8 +468,8 @@ pub fn help(t: Term) -> Help {
         Anonymous => h(
             L("Anonymous mode", "Анонимный режим"),
             L(
-                "Intake stops telling peers and trackers which client it is and what your local address is.",
-                "Приёмная перестаёт сообщать пирам и трекерам, какой у вас клиент и какой у вас адрес в домашней сети.",
+                "BoltTorrent stops telling peers and trackers which client it is and what your local address is.",
+                "BoltTorrent перестаёт сообщать пирам и трекерам, какой у вас клиент и какой у вас адрес в домашней сети.",
             ),
             None,
             Some(L(
@@ -480,8 +480,8 @@ pub fn help(t: Term) -> Help {
         Proxy => h(
             L("SOCKS5 proxy", "Прокси SOCKS5"),
             L(
-                "A server Intake connects through, so peers see its address instead of yours. socks5h:// also looks up names on the proxy, so your provider doesn't see which trackers you use.",
-                "Сервер, через который подключается Приёмная: пиры видят его адрес вместо вашего. socks5h:// ещё и узнаёт адреса трекеров через прокси, и провайдер не видит, к каким трекерам вы ходите.",
+                "A server BoltTorrent connects through, so peers see its address instead of yours. socks5h:// also looks up names on the proxy, so your provider doesn't see which trackers you use.",
+                "Сервер, через который подключается BoltTorrent: пиры видят его адрес вместо вашего. socks5h:// ещё и узнаёт адреса трекеров через прокси, и провайдер не видит, к каким трекерам вы ходите.",
             ),
             Some(L(
                 "socks5h://127.0.0.1:9050 for Tor running on this computer.",
@@ -719,8 +719,8 @@ pub fn help(t: Term) -> Help {
             ),
             None,
             Some(L(
-                "Automatic suits those who sort downloads by category. Air's files never move.",
-                "Автоматический подходит тем, кто раскладывает загрузки по категориям. Файлы Эфира не переносятся никогда.",
+                "Automatic suits those who sort downloads by category.",
+                "Автоматический подходит тем, кто раскладывает загрузки по категориям.",
             )),
         ),
         Layout => h(
@@ -877,10 +877,10 @@ mod tests {
     #[test]
     fn hints_split_after_the_first_sentence() {
         assert_eq!(
-            split_first("Выключено: пиры с адресами вроде 192.168.x.x не ограничиваются. В Эфире иначе"),
+            split_first("Выключено: пиры с адресами вроде 192.168.x.x не ограничиваются. У раздачи через VPN иначе"),
             (
                 "Выключено: пиры с адресами вроде 192.168.x.x не ограничиваются".to_owned(),
-                Some("В Эфире иначе".to_owned())
+                Some("У раздачи через VPN иначе".to_owned())
             )
         );
         assert_eq!(split_first("Одно предложение"), ("Одно предложение".to_owned(), None));
@@ -896,7 +896,7 @@ mod tests {
         assert_eq!(nb("Пусто — без предела"), "Пусто\u{a0}— без предела");
         assert_eq!(nb("в сети и с пирами"), "в\u{a0}сети и с\u{a0}пирами");
         // Not after a letter that ends a word.
-        assert_eq!(nb("Приёмной в сети"), "Приёмной в\u{a0}сети");
+        assert_eq!(nb("Загрузкой в сети"), "Загрузкой в\u{a0}сети");
         assert_eq!(nb("порт 6881"), "порт 6881");
     }
 

@@ -1340,8 +1340,11 @@ pub fn font_mono() -> &'static str {
     live().mono.unwrap_or_else(default_mono)
 }
 
-/// The mono font without a choice: Cascadia Mono, else Consolas.
+/// The mono font without a choice: Cascadia Mono, else Consolas; Menlo on a Mac.
 pub fn default_mono() -> &'static str {
+    if cfg!(target_os = "macos") {
+        return "Menlo";
+    }
     static F: OnceLock<&str> = OnceLock::new();
     F.get_or_init(|| {
         first_installed(&[

@@ -339,6 +339,7 @@ async fn a_portable_copy_only_hears_of_it() {
     assert_eq!(lab.files(), ["state.json"]);
 }
 
+#[cfg(windows)]
 #[test]
 fn the_installer_is_told_how_to_start_bolttorrent_again() {
     let usual = bolttorrent_core::Config::default_dir().join("config.toml");

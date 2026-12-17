@@ -4,7 +4,7 @@
 //!
 //! The «Группы» look. A page
 //! is a column of **groups**. A group is a plain semibold heading (13 px, no caps, no dot), with
-//! an optional scope tag such as «↓ Приёмная», over **one rounded card** that holds the group's
+//! an optional scope tag such as «↓ Обычная сеть», over **one rounded card** that holds the group's
 //! **rows**, one under another with hairlines between them. A row is a title (13.5 px medium), an
 //! optional hint under it (12 px, quiet) and its control on the right. There is one row system for
 //! everything: switches, numbers, folders, choices, lists, text areas.
@@ -48,15 +48,15 @@
 //!
 //!     div().flex().flex_col()
 //!         .child(ui::Group::new(L("When adding", "При добавлении")).row(paused).build(p))
-//!         .child(ui::Group::new(L("Download queue", "Очередь загрузок")).intake()
+//!         .child(ui::Group::new(L("Download queue", "Очередь загрузок")).intake(air)
 //!             .row(queue).build(p))
 //! }
 //! ```
 //!
 //! ## The blocks
 //!
-//! * [`Group::new`]`(title)` → `.scope(tag)` / `.intake()` (the «↓ Приёмная» tag; never write
-//!   "ПРИЁМНАЯ · …" into a heading), `.icon(name)` (16 px before the heading; never on rows),
+//! * [`Group::new`]`(title)` → `.scope(tag)` / `.intake(air)` (the «↓ Обычная сеть» tag, only
+//!   while Air is on; never write it into a heading), `.icon(name)` (16 px before the heading; never on rows),
 //!   `.about(text)` (round 12, «Подписи»: one quiet line under the heading saying what the group
 //!   is for, in plain words, no full stop; search finds it too), `.row(r)`, `.rows(iter)`,
 //!   `.row_if(cond, || r)`, then `.build(p)`. Put the groups in order of how often they are
@@ -370,6 +370,14 @@ pub fn search_end(p: &Palette) -> Vec<AnyElement> {
     let drawn = in_card(rows, p);
     PASS.with(|f| f.borrow_mut().take());
     drawn
+}
+
+/// The rows that answered the search, by id; the pass is over.
+#[cfg(test)]
+pub fn search_ids() -> Vec<String> {
+    PASS.with(|f| f.borrow_mut().take())
+        .map(|f| f.found.iter().map(|r| r.id.to_string()).collect())
+        .unwrap_or_default()
 }
 
 /// Rows drawn for one card: the first and the last know they sit in its rounded corners.
@@ -820,6 +828,7 @@ pub fn bar(indent: bool) -> Div {
 /// things in turn ("Tab, ← / →"), " / " alternatives ("Ctrl+O / Ctrl+N"). A bare "," or "/" is
 /// a key ("Ctrl+,").
 pub fn kbd_chord(keys: &str, p: &Palette) -> Div {
+    let keys = &crate::keys::chord(keys);
     let mut row = div().flex().flex_wrap().items_center().gap(px(6.));
     for (gi, group) in keys.split(", ").enumerate() {
         if gi > 0 {
@@ -943,13 +952,17 @@ impl Group {
         self
     }
 
-    /// «↓ Приёмная»: the group is about Intake only.
-    pub fn intake(self) -> Self {
-        self.scope("inbox", L("Intake", "Приёмная"))
+    /// «↓ Обычная сеть»: the group is about the regular network (Intake) only. Said while Air is
+    /// on (`air`): alone, the network needs no name.
+    pub fn intake(self, air: bool) -> Self {
+        if air {
+            self.scope("inbox", L("Regular network", "Обычная сеть"))
+        } else {
+            self
+        }
     }
 
     /// «↑ Эфир»: the group is about Air only.
-    #[allow(dead_code)] // for the pages still to move
     pub fn air(self) -> Self {
         self.scope("radio-tower", L("Air", "Эфир"))
     }
@@ -1169,7 +1182,7 @@ pub fn card(rows: Vec<AnyElement>, p: &Palette) -> Div {
     c
 }
 
-/// `.c-scope`: «↓ Приёмная» after a group's heading.
+/// `.c-scope`: «↓ Обычная сеть» after a group's heading.
 pub fn scope_tag(icon: &'static str, text: impl Into<SharedString>, p: &Palette) -> Div {
     div()
         .flex_shrink_0()
@@ -1920,6 +1933,16 @@ pub(in crate::views) fn help_card(
         .size(px(20.))
         .child(deferred(list).with_priority(3))
         .into_any_element()
+}
+
+/// A hint, and after it what it says of Air (`more`) while that is on: a window without Air
+/// does not mention it.
+pub fn and_air(air: bool, hint: &str, more: &str) -> String {
+    if !air {
+        return hint.to_owned();
+    }
+    let stop = if hint.ends_with(['.', '!', '?']) { "" } else { "." };
+    format!("{hint}{stop} {more}")
 }
 
 /// An on/off setting: the switch on the right, the whole row is the button (attach

@@ -765,7 +765,8 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
                     let p = p.trim();
                     anyhow::ensure!(
                         p.is_empty() || std::path::Path::new(p).is_absolute(),
-                        "Choose a full folder path for the log file, such as D:\\Logs"
+                        "Choose a full folder path for the log file, such as {}Logs",
+                        bolttorrent_core::EXAMPLE_DIR
                     );
                     log.folder = (!p.is_empty()).then(|| p.to_owned());
                 }

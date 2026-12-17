@@ -94,7 +94,7 @@ impl Default for BindOpts<'_> {
 pub struct MaybeDualstackSocket<S> {
     socket: S,
     addr_kind: SocketAddrKind,
-    /// BoltTorrent (UDP on Windows): bound to an adapter, `[::]` becomes the adapter's own IPv6
+    /// BoltTorrent (UDP on Windows and macOS): bound to an adapter, `[::]` becomes the adapter's own IPv6
     /// address, and such a socket cannot send to IPv4. This one, on the adapter's IPv4 address
     /// and the same port, does.
     v4: Option<S>,
@@ -131,9 +131,12 @@ impl<S> MaybeDualstackSocket<S> {
 
 impl MaybeDualstackSocket<Socket> {
     fn bind(addr: SocketAddr, opts: BindOpts, is_udp: bool) -> crate::Result<Self> {
-        // With a bind device on Windows, wildcard addresses become the adapter's address
-        // and foreign addresses are refused (this is a no-op on other platforms).
+        // With a bind device on Windows and macOS, wildcard addresses become the adapter's
+        // address and foreign addresses are refused (this is a no-op on other platforms).
         let addr = match opts.device {
+            // The multicast socket: macOS gives such packets only to the wildcard address. Pinned
+            // below, the socket still hears its own adapter alone.
+            Some(_) if cfg!(target_os = "macos") && opts.reuseport => addr,
             Some(bd) => bd.resolve_bind_addr(addr)?,
             None => addr,
         };
@@ -254,14 +257,15 @@ impl MaybeDualstackSocket<Socket> {
     /// Binds a UDP socket, and a second one for IPv4 where one cannot do both (see `v4`).
     fn bind_udp_pair(addr: SocketAddr, opts: BindOpts) -> crate::Result<Self> {
         let sock = Self::bind(addr, opts, true)?;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if let Some(device) = opts.device
             && device.ipv4().is_some()
+            && !(cfg!(target_os = "macos") && opts.reuseport)
             && opts.request_dualstack
             && addr.ip() == Ipv6Addr::UNSPECIFIED
         {
             let mut sock = sock;
-            // With any port asked for, the one Windows gave may be taken on the other address.
+            // With any port asked for, the one the system gave may be taken on the other address.
             for retry in (0..20).rev() {
                 let v4 = SocketAddr::from((Ipv4Addr::UNSPECIFIED, sock.bind_addr().port()));
                 match Self::bind(v4, opts, true) {

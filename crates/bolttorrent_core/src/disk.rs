@@ -613,9 +613,55 @@ fn send_to_drive(file: &File) -> std::io::Result<()> {
     file.sync_data()
 }
 
-#[cfg(not(windows))]
+/// macOS: `fsync` sends the data to the drive; only `F_FULLFSYNC` (what `sync_data` is there)
+/// also orders the drive to empty its cache.
+#[cfg(target_os = "macos")]
+fn send_to_drive(file: &File) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd as _;
+    // SAFETY: the File owns the live descriptor.
+    if unsafe { libc::fsync(file.as_raw_fd()) } == 0 {
+        return Ok(());
+    }
+    file.sync_data()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn send_to_drive(file: &File) -> std::io::Result<()> {
     file.sync_data()
+}
+
+/// Gives the file its size and the room for it on the drive. Windows does both with the size;
+/// elsewhere a size alone makes a sparse file.
+pub(crate) fn set_len_with_room(file: &File, length: u64) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::{fd::AsRawFd as _, unix::fs::MetadataExt as _};
+        let has = file.metadata()?.blocks() * 512;
+        if length > has {
+            let mut want = libc::fstore_t {
+                fst_flags: libc::F_ALLOCATECONTIG | libc::F_ALLOCATEALL,
+                fst_posmode: libc::F_PEOFPOSMODE,
+                fst_offset: 0,
+                fst_length: i64::try_from(length - has).unwrap_or(i64::MAX),
+                fst_bytesalloc: 0,
+            };
+            // SAFETY: the File owns the live descriptor and `want` outlives both calls.
+            let given = unsafe {
+                libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &raw mut want) == 0 || {
+                    want.fst_flags = libc::F_ALLOCATEALL; // not in one piece
+                    libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &raw mut want) == 0
+                }
+            };
+            if !given {
+                let e = std::io::Error::last_os_error();
+                // exFAT and network drives do not know it: the size alone, as before.
+                if e.kind() == std::io::ErrorKind::StorageFull {
+                    return Err(e);
+                }
+            }
+        }
+    }
+    file.set_len(length)
 }
 
 /// Whether the file can have parts that were never written and take no room.
@@ -628,8 +674,8 @@ pub(crate) fn is_sparse(meta: &std::fs::Metadata) -> bool {
     }
     #[cfg(not(windows))]
     {
-        let _ = meta;
-        false
+        use std::os::unix::fs::MetadataExt as _;
+        meta.blocks() * 512 < meta.len()
     }
 }
 
@@ -652,12 +698,15 @@ pub(crate) fn room_taken(path: &Path, length: u64) -> u64 {
         }
     }
     #[cfg(not(windows))]
-    let _ = path;
+    if let Ok(meta) = std::fs::metadata(path) {
+        use std::os::unix::fs::MetadataExt as _;
+        return length.min(meta.blocks() * 512);
+    }
     length
 }
 
 /// The room left for us on the drive of an existing folder.
-pub(crate) fn free_room(folder: &Path) -> Option<u64> {
+pub fn free_room(folder: &Path) -> Option<u64> {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
@@ -673,7 +722,17 @@ pub(crate) fn free_room(folder: &Path) -> Option<u64> {
         } != 0;
         known.then_some(free)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let path = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
+        // `statfs`, not `statvfs`: the latter counts blocks in 32 bits here.
+        // SAFETY: all zeros is a valid statfs, the path ends with a 0.
+        let mut s: libc::statfs = unsafe { std::mem::zeroed() };
+        let known = unsafe { libc::statfs(path.as_ptr(), &raw mut s) } == 0;
+        known.then(|| s.f_bavail.saturating_mul(u64::from(s.f_bsize)))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = folder;
         None
@@ -696,7 +755,7 @@ pub(crate) fn size_text(bytes: u64) -> String {
     }
 }
 
-/// The destination can appear after preflight. Ask Windows to check at the rename itself.
+/// The destination can appear after preflight. Ask the system to check at the rename itself.
 #[cfg(windows)]
 pub fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -731,7 +790,38 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::{ffi::OsStrExt as _, fs::MetadataExt as _};
+    let c = |p: &Path| {
+        std::ffi::CString::new(p.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+    };
+    let (c_from, c_to) = (c(from)?, c(to)?);
+    // SAFETY: both paths end with a 0 and live through the call.
+    if unsafe { libc::renamex_np(c_from.as_ptr(), c_to.as_ptr(), libc::RENAME_EXCL) } == 0 {
+        return Ok(());
+    }
+    let e = std::io::Error::last_os_error();
+    let same_file = || {
+        let id = |p: &Path| std::fs::symlink_metadata(p).map(|m| (m.dev(), m.ino()));
+        id(from).is_ok_and(|a| id(to).is_ok_and(|b| a == b))
+    };
+    match e.raw_os_error() {
+        // Only the case changes: the "other" file is this one.
+        Some(libc::EEXIST) if same_file() => std::fs::rename(from, to),
+        // A drive that cannot promise it (exFAT, a network share).
+        Some(libc::ENOTSUP | libc::EINVAL) => {
+            if std::fs::symlink_metadata(to).is_ok() {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            std::fs::rename(from, to)
+        }
+        _ => Err(e),
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::hard_link(from, to)?;
     if let Err(e) = std::fs::remove_file(from) {
@@ -742,7 +832,7 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Renames a file, making its folder first. Never over another file; a change of case only
-/// is allowed (the same file on Windows).
+/// is allowed (the same file on Windows and macOS).
 pub(crate) fn rename_file(from: &Path, to: &Path) -> anyhow::Result<()> {
     let same_file = from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
     if !same_file && std::fs::symlink_metadata(to).is_ok() {
@@ -970,7 +1060,15 @@ impl TorrentStorage for DiskStorage {
                 return Ok(());
             }
         }
-        self.write(file_id, |file| Ok(file.set_len(length)?))
+        let reserve = self.layout.preallocate;
+        self.write(file_id, |file| {
+            if reserve {
+                set_len_with_room(file, length)?;
+            } else {
+                file.set_len(length)?;
+            }
+            Ok(())
+        })
     }
 
     fn data_flusher(&self) -> Option<librqbit::storage::DataFlusher> {
@@ -1029,9 +1127,13 @@ mod tests {
         }
         for bad in [
             "", "  ", ".", "..", "a/b", "a\\b", "a:b", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b",
-            "a\u{1}b", "name.", "name ", "CON", "con.txt", "LPT1", "COM9.log", "NUL", "x.!qB",
+            "a\u{1}b", "name.", "name ", "x.!qB",
         ] {
             assert!(validate_file_name(bad).is_err(), "{bad:?} must be refused");
+        }
+        // Names of devices on Windows, ordinary ones elsewhere.
+        for device in ["CON", "con.txt", "LPT1", "COM9.log", "NUL"] {
+            assert_eq!(validate_file_name(device).is_err(), cfg!(windows), "{device:?}");
         }
         // Windows counts UTF-16 units, and ".!qB" must still fit.
         validate_file_name(&"ю".repeat(251)).unwrap();

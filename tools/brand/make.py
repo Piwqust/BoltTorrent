@@ -4,6 +4,8 @@
 
 * `crates/bolttorrent_desktop/icons/icon.ico`: the program's and the installer's icon, 16 to 256 px, the small ones fitted to pixels
 * `crates/bolttorrent_desktop/icons/tray-*.png`: the tray, 16 to 32 px
+* `crates/bolttorrent_desktop/icons/menubar.png`: the menu bar of a Mac, the sign alone (macOS gives it the colour)
+* `tools/mac/AppIcon.icon/`: the Mac's app icon in layers, for `actool` (light, dark and tinted are macOS' own)
 * `crates/bolttorrent_services/icons/icon.png`: the pictures of notifications
 * `crates/bolttorrent_services/src/webui/assets/icon.svg`: the Web UI
 * `crates/bolttorrent_desktop/assets/brand/`: the sign and the name for the title bar (one colour each, the window tints them)
@@ -42,6 +44,32 @@ def icon(size):
     im.paste(Image.new("RGB", (size, size), bolt.INK), mask=mask(size, shapes))
     im.putalpha(mask(size, [base]))
     return im
+
+
+def menubar(size=36):
+    """The sign for a Mac's menu bar: black on nothing, 18 points at two pixels each."""
+    k = size * .94 / 100
+    at = [[((x - 50) * k + size / 2, (y - 50) * k + size / 2, r * k) for x, y, r in s] for s in bolt.sign_small()]
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    im.putalpha(mask(size, at))
+    return im
+
+
+def mac_icon():
+    """Icon Composer's format: a lemon ground that macOS cuts to its own shape, and the sign as one layer over it."""
+    r, g, b = (int(bolt.LEMON[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    ground = f"srgb:{r:.5f},{g:.5f},{b:.5f},1.00000"
+    layer = {"image-name": "sign.svg", "name": "sign", "glass": False}
+    icon = {
+        "fill": {"solid": ground},
+        "groups": [{"layers": [layer], "shadow": {"kind": "none", "opacity": 0}, "translucency": {"enabled": False, "value": 0}}],
+        "supported-platforms": {"squares": ["macOS"]},
+    }
+    k = 1024 * .62 / 100
+    at = [[((x - 50) * k + 512, (y - 50) * k + 512, rr * k) for x, y, rr in s] for s in bolt.sign()]
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">'
+           f'<path fill="{bolt.INK}" d="{bolt.path(at)}"/></svg>\n')
+    return json.dumps(icon, indent=2) + "\n", svg
 
 
 def png(im):
@@ -165,6 +193,10 @@ def main():
     put("crates/bolttorrent_services/icons/icon.png", png(icon(256)))
     for s in (16, 20, 24, 32):
         put(f"crates/bolttorrent_desktop/icons/tray-{s}.png", png(icon(s)))
+    put("crates/bolttorrent_desktop/icons/menubar.png", png(menubar()))
+    layers, sign = mac_icon()
+    put("tools/mac/AppIcon.icon/icon.json", layers)
+    put("tools/mac/AppIcon.icon/Assets/sign.svg", sign)
     put("crates/bolttorrent_services/src/webui/assets/icon.svg", icon_svg())
     sign = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><path d="{bolt.path(bolt.sign_small())}"/></svg>\n'
     tile = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><path d="{bolt.path(bolt.tile(100, .72)[1])}"/></svg>\n'

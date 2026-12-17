@@ -1,10 +1,11 @@
 //! Binding sockets to one network adapter.
 //!
 //! Upstream librqbit-dualstack-sockets supports this on Linux and macOS only.
-//! This vendored copy adds Windows, which works in two layers:
+//! This vendored copy adds Windows, and gives macOS the same two layers:
 //!
-//! 1. `IP_UNICAST_IF` / `IPV6_UNICAST_IF` force every packet of the socket out of the
-//!    adapter's interface index, whatever the routing table says.
+//! 1. `IP_UNICAST_IF` / `IPV6_UNICAST_IF` (Windows), `IP_BOUND_IF` / `IPV6_BOUND_IF` (macOS)
+//!    force every packet of the socket out of the adapter's interface index, whatever the
+//!    routing table says.
 //! 2. Wildcard bind addresses are rewritten to the adapter's own IP address, and
 //!    outgoing connections are bound to it as well. Listeners therefore never accept
 //!    anything that arrives on another adapter, and if the adapter (or its IP) is
@@ -18,7 +19,7 @@ use std::str::FromStr;
 
 use crate::Error;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 mod unix_impl {
     use super::*;
     use std::{ffi::CString, num::NonZeroU32};
@@ -55,18 +56,6 @@ mod unix_impl {
             Ok(addr)
         }
 
-        #[cfg(target_os = "macos")]
-        pub fn bind_sref(&self, sref: &socket2::Socket, is_v6: bool) -> crate::Result<()> {
-            if is_v6 {
-                sref.bind_device_by_index_v6(Some(self.index))
-                    .map_err(Error::BindDeviceSetDeviceError)
-            } else {
-                sref.bind_device_by_index_v4(Some(self.index))
-                    .map_err(Error::BindDeviceSetDeviceError)
-            }
-        }
-
-        #[cfg(not(target_os = "macos"))]
         pub fn bind_sref(&self, sref: &socket2::Socket, _is_v6: bool) -> crate::Result<()> {
             let name = self.name.as_bytes_with_nul();
             sref.bind_device(Some(name))
@@ -75,14 +64,161 @@ mod unix_impl {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub use unix_impl::BindDevice;
 
+/// What is the same wherever an adapter is bound by its index and its address.
+#[cfg(any(windows, target_os = "macos"))]
+mod adapter {
+    use super::{os::list_adapters, *};
+    use std::{
+        net::{IpAddr, Ipv4Addr, Ipv6Addr},
+        num::NonZeroU32,
+    };
+
+    /// What the system reports about one network adapter.
+    #[derive(Debug, Clone)]
+    pub struct AdapterSummary {
+        /// The name people know it by. Windows: the one in "Network Connections". macOS: the
+        /// network service's in System Settings ("Wi-Fi"); a tunnel without a service is called
+        /// by its address ("TUN 172.31.254.1"), because its `utun` number is another one after
+        /// every reconnect.
+        pub name: String,
+        /// The system's own name: the `{GUID}` on Windows, `en0` or `utun4` on macOS.
+        pub guid: String,
+        pub description: String,
+        pub ipv4_metric: u32,
+        pub dns_servers: Vec<SocketAddr>,
+        pub index: u32,
+        pub up: bool,
+        pub ipv4: Vec<Ipv4Addr>,
+        pub ipv6: Vec<Ipv6Addr>,
+        /// Every unicast address, in any state, link-local ones included (what a listener on
+        /// "all addresses" may be reached on through this adapter).
+        pub all_addresses: Vec<std::net::IpAddr>,
+        /// The IPv6 interface index (the scope id of its link-local addresses).
+        pub ipv6_index: u32,
+    }
+
+    impl AdapterSummary {
+        /// Whether `wanted` names this adapter: its name (in any case), or the system's own name
+        /// of it. On macOS also its IPv4 address, the one thing about a tunnel that stays.
+        pub fn is_called(&self, wanted: &str) -> bool {
+            let wanted = wanted.trim();
+            self.name.eq_ignore_ascii_case(wanted)
+                || self.guid.eq_ignore_ascii_case(wanted)
+                || cfg!(target_os = "macos")
+                    && wanted.parse().is_ok_and(|ip: Ipv4Addr| self.ipv4.contains(&ip))
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    pub struct BindDevice {
+        index: NonZeroU32,
+        name: String,
+        system_name: String,
+        v4: Option<Ipv4Addr>,
+        v6: Option<Ipv6Addr>,
+    }
+
+    impl BindDevice {
+        /// Finds the adapter by its name or by the system's own one (`AdapterSummary::is_called`).
+        ///
+        /// Fails when the adapter is missing, down, or has no IP address: callers use
+        /// that as "the VPN is gone".
+        pub fn new_from_name(name: &str) -> crate::Result<Self> {
+            let wanted = name.trim();
+            let adapters = list_adapters()?;
+            let a = adapters
+                .iter()
+                .find(|a| a.is_called(wanted))
+                .ok_or_else(|| Error::AdapterNotFound(name.to_owned()))?;
+            if !a.up {
+                return Err(Error::AdapterDown(a.name.clone()));
+            }
+            let v4 = a.ipv4.first().copied();
+            let v6 = a.ipv6.first().copied();
+            if v4.is_none() && v6.is_none() {
+                return Err(Error::AdapterNoAddress(a.name.clone(), "IP"));
+            }
+            let index = NonZeroU32::new(a.index).ok_or_else(|| Error::AdapterNotFound(name.to_owned()))?;
+            Ok(Self {
+                index,
+                name: a.name.clone(),
+                system_name: a.guid.clone(),
+                v4,
+                v6,
+            })
+        }
+
+        pub fn index(&self) -> NonZeroU32 {
+            self.index
+        }
+
+        pub fn name(&self) -> &str {
+            &self.name
+        }
+
+        /// The `{GUID}` on Windows, `en0` or `utun4` on macOS.
+        pub fn system_name(&self) -> &str {
+            &self.system_name
+        }
+
+        pub fn ipv4(&self) -> Option<Ipv4Addr> {
+            self.v4
+        }
+
+        pub fn ipv6(&self) -> Option<Ipv6Addr> {
+            self.v6
+        }
+
+        /// Replaces a wildcard address with the adapter's address of the same family and
+        /// rejects any other address that does not belong to the adapter.
+        pub fn resolve_bind_addr(&self, addr: SocketAddr) -> crate::Result<SocketAddr> {
+            let own: Option<IpAddr> = match addr {
+                SocketAddr::V4(_) => self.v4.map(IpAddr::V4),
+                SocketAddr::V6(_) => self.v6.map(IpAddr::V6),
+            };
+            let ip = addr.ip();
+            if ip.is_unspecified() {
+                let own = own.ok_or_else(|| {
+                    Error::AdapterNoAddress(
+                        self.name.clone(),
+                        if addr.is_ipv4() { "IPv4" } else { "IPv6" },
+                    )
+                })?;
+                return Ok(SocketAddr::new(own, addr.port()));
+            }
+            if own == Some(ip) || ip.is_multicast() {
+                return Ok(addr);
+            }
+            Err(Error::AddrNotOnAdapter {
+                addr: ip,
+                adapter: self.name.clone(),
+            })
+        }
+
+        /// Pins the socket to the adapter (must be called before bind/connect).
+        pub fn bind_sref(&self, sref: &socket2::Socket, is_v6: bool) -> crate::Result<()> {
+            os::pin(sref, self.index, is_v6).map_err(Error::BindDeviceSetDeviceError)
+        }
+
+        /// Reads the pinned interface index back from the socket (used by tests).
+        pub fn pinned_index(sref: &socket2::Socket, is_v6: bool) -> std::io::Result<u32> {
+            os::pinned_index(sref, is_v6)
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[path = "bind_device/macos.rs"]
+mod os;
+
 #[cfg(windows)]
-mod windows_impl {
+mod os {
     use super::*;
     use std::{
-        net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV6},
+        net::{Ipv4Addr, Ipv6Addr, SocketAddrV6},
         num::NonZeroU32,
         os::windows::io::AsRawSocket,
     };
@@ -100,27 +236,6 @@ mod windows_impl {
 
     const IF_OPER_STATUS_UP: i32 = 1;
     const DAD_PREFERRED: i32 = 4;
-
-    /// What Windows reports about one network adapter.
-    #[derive(Debug, Clone)]
-    pub struct AdapterSummary {
-        /// The name shown in "Network Connections" (the "friendly name").
-        pub name: String,
-        /// The `{GUID}` name of the adapter.
-        pub guid: String,
-        pub description: String,
-        pub ipv4_metric: u32,
-        pub dns_servers: Vec<SocketAddr>,
-        pub index: u32,
-        pub up: bool,
-        pub ipv4: Vec<Ipv4Addr>,
-        pub ipv6: Vec<Ipv6Addr>,
-        /// Every unicast address, in any state, link-local ones included (what a listener on
-        /// "all addresses" may be reached on through this adapter).
-        pub all_addresses: Vec<std::net::IpAddr>,
-        /// The IPv6 interface index (the scope id of its link-local addresses).
-        pub ipv6_index: u32,
-    }
 
     fn wide_to_string(p: *const u16) -> String {
         if p.is_null() {
@@ -354,144 +469,62 @@ mod windows_impl {
         Ok(result)
     }
 
-    #[derive(Debug, Clone)]
-    pub struct BindDevice {
-        index: NonZeroU32,
-        name: String,
-        v4: Option<Ipv4Addr>,
-        v6: Option<Ipv6Addr>,
+    fn set_opt(sock: SOCKET, level: i32, opt: i32, value: u32) -> std::io::Result<()> {
+        let ret = unsafe {
+            setsockopt(
+                sock,
+                level,
+                opt,
+                &value as *const u32 as *const u8,
+                std::mem::size_of::<u32>() as i32,
+            )
+        };
+        if ret != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
     }
 
-    impl BindDevice {
-        /// Finds the adapter by its friendly name (case-insensitive) or by its `{GUID}`.
-        ///
-        /// Fails when the adapter is missing, down, or has no IP address: callers use
-        /// that as "the VPN is gone".
-        pub fn new_from_name(name: &str) -> crate::Result<Self> {
-            let wanted = name.trim();
-            let adapters = list_adapters()?;
-            let a = adapters
-                .iter()
-                .find(|a| a.name.eq_ignore_ascii_case(wanted) || a.guid.eq_ignore_ascii_case(wanted))
-                .ok_or_else(|| Error::AdapterNotFound(name.to_owned()))?;
-            if !a.up {
-                return Err(Error::AdapterDown(a.name.clone()));
-            }
-            let v4 = a.ipv4.first().copied();
-            let v6 = a.ipv6.first().copied();
-            if v4.is_none() && v6.is_none() {
-                return Err(Error::AdapterNoAddress(a.name.clone(), "IP"));
-            }
-            let index = NonZeroU32::new(a.index).ok_or_else(|| Error::AdapterNotFound(name.to_owned()))?;
-            Ok(Self {
-                index,
-                name: a.name.clone(),
-                v4,
-                v6,
-            })
-        }
-
-        pub fn index(&self) -> NonZeroU32 {
-            self.index
-        }
-
-        pub fn name(&self) -> &str {
-            &self.name
-        }
-
-        pub fn ipv4(&self) -> Option<Ipv4Addr> {
-            self.v4
-        }
-
-        pub fn ipv6(&self) -> Option<Ipv6Addr> {
-            self.v6
-        }
-
-        /// Replaces a wildcard address with the adapter's address of the same family and
-        /// rejects any other address that does not belong to the adapter.
-        pub fn resolve_bind_addr(&self, addr: SocketAddr) -> crate::Result<SocketAddr> {
-            let own: Option<IpAddr> = match addr {
-                SocketAddr::V4(_) => self.v4.map(IpAddr::V4),
-                SocketAddr::V6(_) => self.v6.map(IpAddr::V6),
-            };
-            let ip = addr.ip();
-            if ip.is_unspecified() {
-                let own = own.ok_or_else(|| {
-                    Error::AdapterNoAddress(
-                        self.name.clone(),
-                        if addr.is_ipv4() { "IPv4" } else { "IPv6" },
-                    )
-                })?;
-                return Ok(SocketAddr::new(own, addr.port()));
-            }
-            if own == Some(ip) || ip.is_multicast() {
-                return Ok(addr);
-            }
-            Err(Error::AddrNotOnAdapter {
-                addr: ip,
-                adapter: self.name.clone(),
-            })
-        }
-
-        fn set_opt(&self, sock: SOCKET, level: i32, opt: i32, value: u32) -> std::io::Result<()> {
-            let ret = unsafe {
-                setsockopt(
-                    sock,
-                    level,
-                    opt,
-                    &value as *const u32 as *const u8,
-                    std::mem::size_of::<u32>() as i32,
-                )
-            };
-            if ret != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
+    /// Pins the socket's outgoing interface.
+    pub fn pin(sref: &socket2::Socket, index: NonZeroU32, is_v6: bool) -> std::io::Result<()> {
+        let sock = sref.as_raw_socket() as SOCKET;
+        let idx = index.get();
+        if is_v6 {
+            // IPv6 expects the index in host byte order.
+            set_opt(sock, IPPROTO_IPV6, IPV6_UNICAST_IF, idx)?;
+            // A dual-stack socket also sends IPv4 (mapped) packets; pin those too when allowed.
+            let _ = set_opt(sock, IPPROTO_IP, IP_UNICAST_IF, idx.to_be());
             Ok(())
+        } else {
+            // IPv4 expects the index in network byte order.
+            set_opt(sock, IPPROTO_IP, IP_UNICAST_IF, idx.to_be())
         }
+    }
 
-        /// Pins the socket's outgoing interface (must be called before bind/connect).
-        pub fn bind_sref(&self, sref: &socket2::Socket, is_v6: bool) -> crate::Result<()> {
-            let sock = sref.as_raw_socket() as SOCKET;
-            let idx = self.index.get();
-            if is_v6 {
-                // IPv6 expects the index in host byte order.
-                self.set_opt(sock, IPPROTO_IPV6, IPV6_UNICAST_IF, idx)
-                    .map_err(Error::BindDeviceSetDeviceError)?;
-                // A dual-stack socket also sends IPv4 (mapped) packets; pin those too when allowed.
-                let _ = self.set_opt(sock, IPPROTO_IP, IP_UNICAST_IF, idx.to_be());
-                Ok(())
-            } else {
-                // IPv4 expects the index in network byte order.
-                self.set_opt(sock, IPPROTO_IP, IP_UNICAST_IF, idx.to_be())
-                    .map_err(Error::BindDeviceSetDeviceError)
-            }
+    pub fn pinned_index(sref: &socket2::Socket, is_v6: bool) -> std::io::Result<u32> {
+        let sock = sref.as_raw_socket() as SOCKET;
+        let mut value: u32 = 0;
+        let mut len = std::mem::size_of::<u32>() as i32;
+        let (level, opt) = if is_v6 {
+            (IPPROTO_IPV6, IPV6_UNICAST_IF)
+        } else {
+            (IPPROTO_IP, IP_UNICAST_IF)
+        };
+        let ret =
+            unsafe { getsockopt(sock, level, opt, &mut value as *mut u32 as *mut u8, &mut len) };
+        if ret != 0 {
+            return Err(std::io::Error::last_os_error());
         }
-
-        /// Reads the pinned interface index back from the socket (used by tests).
-        pub fn pinned_index(sref: &socket2::Socket, is_v6: bool) -> std::io::Result<u32> {
-            let sock = sref.as_raw_socket() as SOCKET;
-            let mut value: u32 = 0;
-            let mut len = std::mem::size_of::<u32>() as i32;
-            let (level, opt) = if is_v6 {
-                (IPPROTO_IPV6, IPV6_UNICAST_IF)
-            } else {
-                (IPPROTO_IP, IP_UNICAST_IF)
-            };
-            let ret =
-                unsafe { getsockopt(sock, level, opt, &mut value as *mut u32 as *mut u8, &mut len) };
-            if ret != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            // Windows returns the IPv4 value in whichever order it was stored; real interface
-            // indexes are small, so a huge number means a byte-swapped one.
-            Ok(if value > 0xFFFF { value.swap_bytes() } else { value })
-        }
+        // Windows returns the IPv4 value in whichever order it was stored; real interface
+        // indexes are small, so a huge number means a byte-swapped one.
+        Ok(if value > 0xFFFF { value.swap_bytes() } else { value })
     }
 }
 
-#[cfg(windows)]
-pub use windows_impl::{
-    AdapterSummary, BindDevice, ipv4_default_gateway, ipv4_default_route, list_adapters,
+#[cfg(any(windows, target_os = "macos"))]
+pub use {
+    adapter::{AdapterSummary, BindDevice},
+    os::{ipv4_default_gateway, ipv4_default_route, list_adapters},
 };
 
 impl FromStr for BindDevice {

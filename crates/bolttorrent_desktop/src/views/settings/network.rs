@@ -1,9 +1,9 @@
-//! «Сеть» (Network), one page of «Группы»: Air's connection through its adapter (the adapter,
-//! the port for incoming peers, whether peers reach it) and how it finds peers (DHT, uTP,
-//! encryption), then Intake's session on the regular network (its adapter, with the warning
-//! about a VPN) and how it finds peers (DHT, UPnP / NAT-PMP with the router's answer, LSD, uTP,
-//! encryption), then Intake's trackers, embedded tracker and announces (`netx`) and I2P
-//! (`i2p`). Air's groups carry «↑ Эфир», Intake's «↓ Приёмная».
+//! «Сеть» (Network), one page of «Группы»: the regular network (Intake's session: its port and
+//! adapter) and how it finds peers (DHT, UPnP / NAT-PMP with the router's answer, LSD, uTP,
+//! encryption), its trackers, embedded tracker and announces (`netx`) and I2P (`i2p`). Last,
+//! «Раздача через VPN»: the switch of Air and, once it is on, its adapter, the port for incoming
+//! peers, whether peers reach it, and how it finds peers. Only then do the groups say whose they
+//! are («↑ Эфир», «↓ Обычная сеть»).
 //!
 //! The engine calls here (`set_network`, `set_encryption`, `set_ports`, `set_air_adapter`,
 //! `set_intake_adapter`) go through `change_engine`, each with the call that puts the old value
@@ -62,8 +62,8 @@ fn net_of(s: &EngineSettings, kind: Kind) -> NetworkSettings {
 
 fn couldnt_change_air() -> &'static str {
     L(
-        "Couldn't change Air's adapter",
-        "Не удалось сменить адаптер Эфира",
+        "Couldn't change the VPN adapter",
+        "Не удалось сменить адаптер VPN",
     )
 }
 
@@ -189,13 +189,13 @@ impl SettingsView {
         }
         let what = if kind == Kind::Air {
             L(
-                "Couldn't change Air's network",
-                "Не удалось изменить сеть Эфира",
+                "Couldn't change the network of VPN seeding",
+                "Не удалось изменить сеть раздачи через VPN",
             )
         } else {
             L(
-                "Couldn't change the download network",
-                "Не удалось изменить сеть загрузок",
+                "Couldn't change the network settings",
+                "Не удалось изменить настройки сети",
             )
         };
         self.change_engine(
@@ -362,7 +362,7 @@ impl SettingsView {
         )
     }
 
-    /// Intake's adapter (None: as Windows routes); «Отменить» puts `old` back.
+    /// The regular network's adapter (None: as Windows routes); «Отменить» puts `old` back.
     pub(super) fn set_adapter(&mut self, next: Option<String>, old: Option<String>, cx: &mut Context<Self>) {
         if next == old {
             return;
@@ -370,8 +370,8 @@ impl SettingsView {
         let (n, shown) = (next.clone(), next.clone());
         self.change_engine(
             L(
-                "Couldn't change Intake's adapter",
-                "Не удалось сменить адаптер Приёмной",
+                "Couldn't change the network adapter",
+                "Не удалось сменить сетевой адаптер",
             ),
             cx,
             move |s| s.intake_adapter = shown.clone(),
@@ -396,7 +396,7 @@ impl SettingsView {
         );
     }
 
-    /// Intake's port (None: chosen when Intake starts); «Отменить» puts `old` back. Air's stays.
+    /// The regular network's port (None: chosen when it starts); «Отменить» puts `old` back. Air's stays.
     pub(super) fn set_intake(&mut self, next: Option<u16>, old: Option<u16>, cx: &mut Context<Self>) {
         let Some(s) = self.engine(cx) else { return };
         if next == old {
@@ -439,8 +439,8 @@ impl SettingsView {
                 "set-enc-intake",
                 "set-enc-intake-row",
                 L(
-                    "Makes torrent traffic harder for your provider to spot. “Encrypted only” means fewer peers. Intake restarts.",
-                    "Мешает провайдеру распознать торрент-трафик. С\u{a0}«Только с\u{a0}шифрованием» пиров меньше. Приёмная перезапустится",
+                    "Makes torrent traffic harder for your provider to spot. “Encrypted only” means fewer peers. Connections start anew.",
+                    "Мешает провайдеру распознать торрент-трафик. С\u{a0}«Только с\u{a0}шифрованием» пиров меньше. Соединения начнутся заново",
                 ),
                 Encryption::from(defaults::engine().intake_encryption),
             )
@@ -476,7 +476,10 @@ impl SettingsView {
             )
     }
 
-    pub(super) fn network(
+    /// «Раздача через VPN», the last of the page: the switch that turns Air on
+    /// (`AppModel::air_on`) and, once it is on, everything Air has to set. Off, the switch is all
+    /// there is. While torrents are seeded there it can't be turned off: they have nowhere to go.
+    fn air_groups(
         &mut self,
         app: &AppSettings,
         snap: &Snapshot,
@@ -484,11 +487,53 @@ impl SettingsView {
         p: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Vec<ui::Group> {
+        let (on, held) = {
+            let m = self.model.read(cx);
+            (m.air_on(), m.air_torrents())
+        };
+        let title = L("Seed through a VPN", "Раздавать через VPN");
+        let switch = if held > 0 {
+            ui::Row::new(crate::model::AIR_ROW, title)
+                .hint(tr(
+                    format!(
+                        "Torrents seeded through the VPN: {held}. Remove them first, then this can be turned off."
+                    ),
+                    format!(
+                        "Через VPN раздаётся торрентов: {held}. Чтобы выключить, сначала уберите их из\u{a0}списка"
+                    ),
+                ))
+                .control(div().opacity(0.5).child(ui::switch_at(
+                    crate::model::AIR_ROW,
+                    true,
+                    p,
+                    window,
+                    cx,
+                )))
+        } else {
+            ui::switch_row(crate::model::AIR_ROW, on, title, p, window, cx)
+                .hint(L(
+                    "A separate network for your own torrents, “Air”. It uses only the VPN's adapter: if the adapter goes, seeding stops and nothing leaves around the VPN.",
+                    "Отдельная сеть для своих раздач, «Эфир»: только через адаптер VPN. Пропал адаптер\u{a0}— раздача встала, мимо VPN ничего не\u{a0}уходит",
+                ))
+                .on_click(cx.listener(move |this, _, _, cx| this.turn_air(!on, cx)))
+                .changed(
+                    on != defaults::AIR,
+                    cx.listener(|this, _, _, cx| this.turn_air(defaults::AIR, cx)),
+                )
+        }
+        .keywords("air vpn kill switch seed эфир впн раздача свои релизы");
+        let group = ui::Group::new(L("Seeding through a VPN", "Раздача через VPN"))
+            .icon("radio-tower")
+            .about(L(
+                "An extra for those who publish torrents of their own",
+                "Дополнение для тех, кто выкладывает свои торренты",
+            ))
+            .row(switch);
+        if !on {
+            return vec![group];
+        }
 
-        let d = defaults::engine();
-
-        // ---- Air · connection -----------------------------------------------------------
         let unset = self.model.read(cx).needs_adapter();
         let hint = L(
             "Air seeds only through it and stops when it goes. Air restarts on the one you pick.",
@@ -690,17 +735,7 @@ impl SettingsView {
                 r.hint(reach_text)
             }
         });
-        let air_link = ui::Group::new(L("Connection", "Подключение"))
-            .air()
-            .icon("cable")
-            .about(L(
-                "Air seeds only through the VPN's adapter: no adapter, no seeding",
-                "Эфир раздаёт только через адаптер VPN: нет адаптера — нет раздачи",
-            ))
-            .row(adapter)
-            .row(port)
-            .row(reach_row)
-            .row(more);
+        let group = group.row(adapter).row(port).row(reach_row).row(more);
 
         // ---- Air · peers -------------------------------------------------------------------
         // Their defaults come from config.toml: no changed mark; the hints say where they come
@@ -761,15 +796,35 @@ impl SettingsView {
             .row(air_utp)
             .row(air_enc)
             .row(air_local);
+        vec![group, air_peers]
+    }
 
-        // ---- Intake · connection ---------------------------------------------------------
+    /// Turns seeding through a VPN on or off; «Отменить» puts it back.
+    fn turn_air(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.model.update(cx, |m, cx| m.set_air(on, cx));
+        self.saved(move |this, cx| this.turn_air(!on, cx), cx);
+    }
+
+    pub(super) fn network(
+        &mut self,
+        app: &AppSettings,
+        snap: &Snapshot,
+        s: &EngineSettings,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let d = defaults::engine();
+        let air = self.air_on(cx);
+
+        // ---- connection ------------------------------------------------------------------
         let session_note = L(
-            "Intake goes around the VPN and works without Air's adapter. Changes below restart Intake; downloads go on where they were.",
-            "Приёмная ходит мимо VPN и работает без адаптера Эфира. Изменения ниже перезапускают Приёмную, загрузки продолжаются с\u{a0}того же места.",
+            "Changes below start the connections anew; downloads go on where they were.",
+            "После изменений ниже соединения начинаются заново, загрузки продолжаются с\u{a0}того же места.",
         );
         let session = ui::Row::new("set-in-session", L("Status", "Состояние"))
             .keywords("session port restart сессия порт перезапуск")
-            .help(Term::Networks)
+            .when(air, |r| r.help(Term::Networks))
             .map(|r| match &snap.intake_link {
                 IntakeLink::Up { listen_port } => {
                     let state = match listen_port {
@@ -782,8 +837,8 @@ impl SettingsView {
                     r.hint(format!("{state} {session_note}"))
                 }
                 IntakeLink::Error { reason } => r.hint(session_note).error(Some(tr(
-                    format!("Stopped: {reason}"),
-                    format!("Остановлена: {reason}"),
+                    format!("Not working: {reason}"),
+                    format!("Не работает: {reason}"),
                 ))),
                 IntakeLink::Starting { .. } => {
                     r.hint(format!("{} {session_note}", L("Starting…", "Запускается…")))
@@ -800,26 +855,26 @@ impl SettingsView {
         let on_vpn = s.intake_adapter.is_none() && windows_default.as_ref().is_some_and(|a| a.vpn);
         let adapter_text = match (&s.intake_adapter, &windows_default) {
             (Some(name), _) => tr(
-                format!("Intake leaves through {name} only."),
-                format!("Приёмная выходит только через {name}."),
+                format!("Traffic goes through {name} only."),
+                format!("Трафик идёт только через {name}."),
             ),
-            (None, Some(w)) if w.vpn => tr(
+            (None, Some(w)) if w.vpn => crate::i18n::here(tr(
                 format!(
-                    "Windows sends traffic through {}, a VPN, so Intake goes through it too. Pick your Wi-Fi or Ethernet to keep downloads off the VPN.",
+                    "Windows sends traffic through {}, a VPN. Pick your Wi-Fi or Ethernet to keep downloads off the VPN.",
                     w.name
                 ),
                 format!(
-                    "Windows отправляет трафик через {}\u{a0}— это VPN, значит, и Приёмная идёт через него. Выберите Wi-Fi или Ethernet, чтобы загрузки шли мимо VPN.",
+                    "Windows отправляет трафик через {}\u{a0}— это VPN. Выберите Wi-Fi или Ethernet, чтобы загрузки шли мимо VPN.",
                     w.name
                 ),
-            ),
-            (None, Some(w)) => tr(
-                format!("Windows sends Intake through {}.", w.name),
-                format!("Windows отправляет Приёмную через {}.", w.name),
-            ),
+            )),
+            (None, Some(w)) => crate::i18n::here(tr(
+                format!("Windows sends traffic through {}.", w.name),
+                format!("Windows отправляет трафик через {}.", w.name),
+            )),
             (None, None) => L(
-                "Intake follows Windows routing.",
-                "Приёмная идёт так, как решит Windows.",
+                "Windows decides where the traffic goes.",
+                "Куда идёт трафик, решает Windows.",
             )
             .to_owned(),
         };
@@ -867,7 +922,7 @@ impl SettingsView {
         let pick: OnPick<Self> = Rc::new(move |this: &mut Self, i, _, cx| {
             let Some(next) = names.get(i) else { return };
             if i > 0 && next.is_none() {
-                // An adapter without an address can't carry Intake: say so instead of a pick
+                // An adapter without an address can't carry traffic: say so instead of a pick
                 // that silently does nothing.
                 let name = picked_names
                     .get(i)
@@ -896,7 +951,9 @@ impl SettingsView {
             pick,
             adapter_open,
         );
-        let vpn_warn = on_vpn || chosen_vpn;
+        // With Air on, the regular network is there to go around the VPN; without it, a VPN is
+        // the user's own business.
+        let vpn_warn = air && (on_vpn || chosen_vpn);
         let intake_adapter =
             ui::Row::new("set-in-adapter", L("Network adapter", "Сетевой адаптер"))
                 .hint(adapter_text.clone())
@@ -907,7 +964,7 @@ impl SettingsView {
                     current.is_some(),
                     cx.listener(move |this, _, _, cx| this.set_adapter(None, current.clone(), cx)),
                 );
-        // Intake's port: the same row as Air's (a box and «Задать»).
+        // The port: the same row as Air's (a box and «Задать»).
         let in_port_hint = match s.intake_port {
             Some(n) => tr(
                 format!(
@@ -918,8 +975,8 @@ impl SettingsView {
                 ),
             ),
             None => L(
-                "Chosen when Intake starts, then kept. To have another one, enter it and press Set.",
-                "Выбирается при старте Приёмной и дальше не меняется. Нужен другой — впишите его и нажмите «Задать».",
+                "Chosen at the first start, then kept. To have another one, enter it and press Set.",
+                "Выбирается при первом запуске и дальше не меняется. Нужен другой — впишите его и нажмите «Задать».",
             )
             .to_owned(),
         };
@@ -965,17 +1022,24 @@ impl SettingsView {
             )
         };
         let intake_link = ui::Group::new(L("Connection", "Подключение"))
-            .intake()
+            .intake(air)
             .icon("cable")
-            .about(L(
-                "Intake goes around the VPN and downloads even when Air's adapter is not there",
-                "Приёмная ходит мимо VPN и качает, даже когда адаптера Эфира нет",
-            ))
+            .about(if air {
+                L(
+                    "The regular network goes around the VPN and works without its adapter",
+                    "Обычная сеть идёт мимо VPN и работает без его адаптера",
+                )
+            } else {
+                L(
+                    "How BoltTorrent gets to the internet",
+                    "Как BoltTorrent выходит в интернет",
+                )
+            })
             .row(session)
             .row(intake_port)
             .row(intake_adapter);
 
-        // ---- Intake · peers -----------------------------------------------------------------
+        // ---- peers --------------------------------------------------------------------------
         let net = net_of(s, Kind::Intake);
         let dn = NetworkSettings {
             dht: d.intake_dht,
@@ -983,11 +1047,11 @@ impl SettingsView {
             lsd: d.intake_lsd,
             upnp: d.intake_upnp,
         };
-        // While a proxy is set, these are off for Intake whatever the switch says.
+        // While a proxy is set, these are off whatever the switch says.
         let proxied = s.intake_proxy.is_some();
         let by_proxy = L(
-            "Off for now: Intake goes through a proxy (Privacy).",
-            "Сейчас не действует: Приёмная идёт через прокси (Приватность)",
+            "Off for now: a proxy is set (Privacy).",
+            "Сейчас не действует: задан прокси (Приватность)",
         );
         let switch =
             |id: &'static str,
@@ -1085,11 +1149,11 @@ impl SettingsView {
         .help(Term::Utp);
         let in_enc = self.enc_row(Kind::Intake, s.intake_encryption, p, window, cx);
         let intake_peers = ui::Group::new(L("Finding peers", "Поиск пиров"))
-            .intake()
+            .intake(air)
             .icon("user-search")
             .about(L(
-                "How Intake finds peers. Changes here restart Intake; downloads go on",
-                "Как Приёмная находит пиров. Изменения здесь перезапускают Приёмную, загрузки продолжаются",
+                "How the others in a torrent are found",
+                "Как находятся другие участники раздачи",
             ))
             .row(in_dht)
             .row(in_upnp)
@@ -1098,18 +1162,17 @@ impl SettingsView {
             .row(in_utp)
             .row(in_enc);
 
-        // ---- Intake · trackers and I2P --------------------------------------------------------
+        // ---- trackers, I2P, and the VPN last --------------------------------------------------
         let trackers = self.net_groups(p, window, cx);
         let i2p = self.i2p_groups(p, window, cx);
+        let vpn = self.air_groups(app, snap, s, p, window, cx);
 
         let mut page = div()
             .flex()
             .flex_col()
-            .child(air_link.build(p))
-            .child(air_peers.build(p))
             .child(intake_link.build(p))
             .child(intake_peers.build(p));
-        for g in trackers.into_iter().chain(i2p) {
+        for g in trackers.into_iter().chain(i2p).chain(vpn) {
             page = page.child(g.build(p));
         }
         page
@@ -1136,7 +1199,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// «Задать» of Intake's port: the number typed, checked; the box empties.
+    /// «Задать» of the regular network's port: the number typed, checked; the box empties.
     pub(super) fn set_intake_port(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.engine(cx) else { return };
         let text = self.text_of(Key::IntakePort, cx);
@@ -1149,7 +1212,10 @@ impl SettingsView {
             return;
         };
         if Some(n) == s.air_port {
-            let e = L("Air uses this port.", "Этот порт занят Эфиром.");
+            let e = L(
+                "Seeding through the VPN uses this port.",
+                "Этот порт занят раздачей через VPN.",
+            );
             self.set_error(Key::IntakePort, Some(e.to_owned()), cx);
             return;
         }

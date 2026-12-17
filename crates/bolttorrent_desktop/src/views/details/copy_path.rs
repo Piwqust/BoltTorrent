@@ -66,7 +66,7 @@ mod tests {
 
     #[test]
     fn a_files_path_is_its_parts_under_the_torrents_folder() {
-        let p = disk_path(r"D:\Downloads\Show", &["Season 1".into(), "e01.mkv".into()]);
-        assert_eq!(p, PathBuf::from(r"D:\Downloads\Show\Season 1\e01.mkv"));
+        let p = disk_path("Downloads", &["Season 1".into(), "e01.mkv".into()]);
+        assert_eq!(p, ["Downloads", "Season 1", "e01.mkv"].iter().collect::<PathBuf>());
     }
 }

@@ -1,4 +1,4 @@
-//! When a download finishes: a Windows notification and the user's own program, both optional
+//! When a download finishes: a notification of the system and the user's own program, both optional
 //! and both off in background checks (`--offscreen`), so tests never show or start anything.
 
 use std::{
@@ -14,6 +14,9 @@ use crate::{
     state::{AfterDone, AppSettings, AppState},
     update::UpdateMode,
 };
+
+#[cfg(target_os = "macos")]
+use crate::mac::toast as tauri_winrt_notification;
 
 /// The id Windows files our notifications under.
 pub const APP_ID: &str = bolttorrent_winint::APP_ID;
@@ -181,6 +184,21 @@ pub fn check_program(template: &str) -> Result<(), String> {
         .next()
         .unwrap_or_default();
     if is_listed(&stem, SHELLS) || is_wsl_launcher(&stem) {
+        if cfg!(target_os = "macos") {
+            return Err(format!(
+                "{program}: {}",
+                localize(
+                    "BoltTorrent does not start this program for you: it would read the torrent's name as commands. \
+                     Point it at an app or a script file instead; that file gets the values as arguments \
+                     and as BOLTTORRENT_NAME, BOLTTORRENT_FOLDER, BOLTTORRENT_HASH, BOLTTORRENT_CONTENT, \
+                     BOLTTORRENT_CATEGORY and BOLTTORRENT_TAGS",
+                    "BoltTorrent не запускает эту программу: она прочла бы название раздачи как команды. \
+                     Укажите приложение или файл скрипта; он получит значения в аргументах \
+                     и в переменных BOLTTORRENT_NAME, BOLTTORRENT_FOLDER, BOLTTORRENT_HASH, BOLTTORRENT_CONTENT, \
+                     BOLTTORRENT_CATEGORY и BOLTTORRENT_TAGS",
+                )
+            ));
+        }
         return Err(format!(
             "{program}: {}",
             localize(
@@ -245,7 +263,7 @@ fn icon_file(data_dir: &Path) -> PathBuf {
 
 pub const ICON_PNG: &[u8] = include_bytes!("../icons/icon.png");
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn make_toast(title: &str, text: &str, icon: Option<&Path>) -> tauri_winrt_notification::Toast {
     use tauri_winrt_notification::{IconCrop, Toast};
     let mut t = Toast::new(APP_ID).title(title).text1(text);
@@ -255,22 +273,22 @@ fn make_toast(title: &str, text: &str, icon: Option<&Path>) -> tauri_winrt_notif
     t
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn show_toast(t: tauri_winrt_notification::Toast) {
     if let Err(e) = t.show() {
         tracing::warn!("Could not show the notification: {e}");
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn toast(title: &str, text: &str, icon: Option<&Path>) {
     show_toast(make_toast(title, text, icon));
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn toast(_title: &str, _text: &str, _icon: Option<&Path>) {}
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn on_disk_guard(state: &AppState, volume: &str) {
     if !state.alerts.get().show {
         return;
@@ -279,8 +297,8 @@ pub fn on_disk_guard(state: &AppState, volume: &str) {
     let text = format!(
         "{volume} · {}",
         localize(
-            "Intake downloads are paused until there is enough free space.",
-            "Загрузки Приёмной приостановлены, пока не освободится место.",
+            "Downloads are paused until there is enough free space.",
+            "Загрузки приостановлены, пока не освободится место.",
         ),
     );
     let icon = icon_file(state.engine.data_dir());
@@ -310,7 +328,8 @@ pub fn sync_sender(state: &AppState) {
 }
 
 fn register_sender(state: &AppState, on: bool) {
-    if state.background || cfg!(test) {
+    // macOS knows the app by itself, and asks the user about the first notification.
+    if state.background || cfg!(test) || cfg!(target_os = "macos") {
         return;
     }
     let root = crate::winint::Root::user();
@@ -368,7 +387,7 @@ pub fn on_after_done(state: &Arc<AppState>, action: AfterDone, countdown: Arc<()
     if cfg!(test) {
         return;
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let text = match action {
             AfterDone::Nothing => return,
@@ -401,7 +420,7 @@ pub fn on_after_done(state: &Arc<AppState>, action: AfterDone, countdown: Arc<()
             );
         });
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = (action, countdown);
 }
 
@@ -460,7 +479,9 @@ pub fn on_done(state: &Arc<AppState>, e: &Event) {
         (s.notify_done && alerts.show, s.run_on_done.clone())
     };
     if notify {
-        if !crate::winint::notifications(&crate::winint::Root::user(), APP_ID) {
+        if cfg!(windows)
+            && !crate::winint::notifications(&crate::winint::Root::user(), APP_ID)
+        {
             tracing::warn!(
                 "Windows does not know BoltTorrent as a sender and may drop the notification: \
                  switch notifications off and on in Settings"
@@ -470,7 +491,7 @@ pub fn on_done(state: &Arc<AppState>, e: &Event) {
         let icon = icon.exists().then_some(icon);
         let text = name.clone();
         let title = localize("Download complete", "Загрузка завершена");
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         {
             let folder = row.map(|t| t.folder.clone());
             let events = state.events.clone();
@@ -501,7 +522,7 @@ pub fn on_done(state: &Arc<AppState>, e: &Event) {
                 );
             });
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         state
             .rt
             .spawn_blocking(move || toast(title, &text, icon.as_deref()));
@@ -614,10 +635,14 @@ mod tests {
             "pwsh",
         ] {
             let err = check_program(bad).unwrap_err();
-            assert!(
-                err.contains(".exe") && err.contains(".cmd/.bat"),
-                "{bad}: {err}"
-            );
+            if cfg!(target_os = "macos") {
+                assert!(err.contains("BOLTTORRENT_NAME"), "{bad}: {err}");
+            } else {
+                assert!(
+                    err.contains(".exe") && err.contains(".cmd/.bat"),
+                    "{bad}: {err}"
+                );
+            }
             let v = crate::programs::Values::default();
             assert!(crate::programs::run(bad, &v, false).is_err(), "{bad}");
         }

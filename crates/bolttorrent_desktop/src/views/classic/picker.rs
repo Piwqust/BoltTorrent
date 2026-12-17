@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::{
     AsyncApp, Context, Div, Entity, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, WindowControlArea, div,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px, relative,
 };
 
@@ -698,8 +698,8 @@ impl Render for LookPicker {
                             .flex()
                             .items_center()
                             .gap(px(10.))
-                            .pl(px(14.))
-                            .window_control_area(WindowControlArea::Drag)
+                            .pl(px(crate::chrome::lead(14., window)))
+                            .map(|d| crate::chrome::drag(d, window, cx))
                             .child(brand::tile(20.))
                             .child(
                                 div()

@@ -59,8 +59,8 @@ pub fn add_now(m: &mut AppModel, sources: Vec<Source>, cx: &mut Context<AppModel
             let _ = this.update(cx, |m, cx| match result {
                 Ok((name, hash, here)) => {
                     let text = match (lang(), here) {
-                        (Lang::En, false) => format!("“{name}” — added to Intake"),
-                        (Lang::Ru, false) => format!("«{name}» — добавлена в Приёмную"),
+                        (Lang::En, false) => format!("“{name}” — added"),
+                        (Lang::Ru, false) => format!("«{name}» — торрент добавлен"),
                         // "Merge trackers" is on, or the engine would have refused it.
                         (Lang::En, true) => {
                             format!("“{name}” is already here — its trackers were merged")

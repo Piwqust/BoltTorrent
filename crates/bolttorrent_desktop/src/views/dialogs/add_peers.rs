@@ -142,11 +142,11 @@ impl AddPeersView {
             let Some(n) = n else { return };
             let text = match (lang(), air) {
                 (Lang::En, true) => {
-                    format!("Peers accepted: {n} of {total}. They connect through the adapter.")
+                    format!("Peers accepted: {n} of {total}. They connect through the VPN adapter.")
                 }
                 (Lang::En, false) => format!("Peers accepted: {n} of {total}."),
                 (Lang::Ru, true) => {
-                    format!("Пиров принято: {n} из {total}. Соединение пойдёт через адаптер.")
+                    format!("Пиров принято: {n} из {total}. Соединение пойдёт через адаптер VPN.")
                 }
                 (Lang::Ru, false) => format!("Пиров принято: {n} из {total}."),
             };
@@ -218,8 +218,8 @@ impl Render for AddPeersView {
             None => body.child(hint(
                 if t.kind == Kind::Air {
                     L(
-                        "Useful when the tracker is silent but you know a peer's address. Connections go only through the adapter.",
-                        "Пригодится, если трекер молчит, а адрес пира известен. Подключение идёт только через адаптер.",
+                        "Useful when the tracker is silent but you know a peer's address. Connections go only through the VPN adapter.",
+                        "Пригодится, если трекер молчит, а адрес пира известен. Подключение идёт только через адаптер VPN.",
                     )
                 } else {
                     L(

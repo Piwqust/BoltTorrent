@@ -2,7 +2,7 @@
 //! serving two rqbit sessions, anonymous mode on the wire, trackers added to new downloads.
 //! Everything runs on 127.0.0.1. Air's adapter is "down" in these tests, so the loopback
 //! address is Intake's alone.
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 mod common;
 

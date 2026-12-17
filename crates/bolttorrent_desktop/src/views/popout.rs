@@ -18,13 +18,13 @@ use gpui_kit::{
     AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
     FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _, Point, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TitlebarOptions,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowOptions, div,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, div,
     prelude::FluentBuilder as _, px, size,
 };
 
 use crate::theme::KeyStop as _;
 use crate::{
-    brand,
+    brand, chrome,
     i18n::{L, Lang, lang},
     layout::Panel,
     model::{AppModel, PaneTab, RaisePanel},
@@ -236,6 +236,7 @@ fn open_as(
         window_background: WindowBackgroundAppearance::Opaque,
         titlebar: Some(TitlebarOptions {
             title: Some(title(panel).into()),
+            traffic_light_position: Some(chrome::lights(classic::TITLE_H)),
             ..TitleBar::title_bar_options()
         }),
         window_min_size: Some(size(px(min_w), px(min_h))),
@@ -617,8 +618,8 @@ impl Render for PopView {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .pl(px(14.))
-                    .window_control_area(WindowControlArea::Drag)
+                    .pl(px(chrome::lead(14., window)))
+                    .map(|d| chrome::drag(d, window, cx))
                     .child(brand::tile(20.))
                     .child(
                         div()

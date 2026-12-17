@@ -669,7 +669,7 @@ impl DetailsView {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .child(path.join("\\")),
+                                .child(path.join(std::path::MAIN_SEPARATOR_STR)),
                         )
                         .child(self.rename_button("to-rename", path, false, p, cx))
                         .into_any_element(),

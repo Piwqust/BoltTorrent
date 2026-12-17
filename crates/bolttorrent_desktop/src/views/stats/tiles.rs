@@ -32,12 +32,6 @@ fn short_date(date: NaiveDate) -> String {
     format!("{} {}", date.day(), format::month_short(date))
 }
 
-fn tab_name(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Air => L("Air", "Эфир"),
-        Kind::Intake => L("Intake", "Приёмная"),
-    }
-}
 
 // ---- records ---------------------------------------------------------------------------------
 
@@ -89,11 +83,13 @@ pub fn records(r: &Records, skin: &Skin) -> Div {
                 let at = format::local(peak.at_unix);
                 (
                     format::speed(peak.bytes_per_sec),
-                    format!(
-                        "{}, {} {}",
-                        tab_name(peak.kind),
-                        short_date(at.date_naive()),
-                        format::clock(peak.at_unix, false)
+                    skin.of_net(
+                        peak.kind,
+                        format!(
+                            "{} {}",
+                            short_date(at.date_naive()),
+                            format::clock(peak.at_unix, false)
+                        ),
                     ),
                 )
             }),
@@ -621,27 +617,38 @@ pub fn hours(a: HoursArgs, skin: &Skin, window: &mut Window, cx: &mut Context<St
         }))
 }
 
-// ---- Air and Intake --------------------------------------------------------------------------
+// ---- the period and its networks -------------------------------------------------------------
 
-/// Air's and Intake's parts of the period, and how the period went: the days with uploads,
-/// the average day, the most peers at once. `days`: the period's days that have history.
+/// Air's and the regular network's parts of the period (without Air, what was sent and what was
+/// received), and how the period went: the days with uploads, the average day, the most peers at
+/// once. `days`: the period's days that have history.
 pub fn split(sum: &Sum, days: u64, unsplit_until: Option<NaiveDate>, skin: &Skin) -> Div {
     let p = &skin.p;
     let intake = sum.intake();
     let sent = sum.up.max(1) as f64;
     let share = |v: u64| format::percent(v as f64 / sent);
-    let head = skin.head(L("Air and Intake", "Эфир и Приёмная"), None, None);
+    let title = if skin.split {
+        L("Air and the regular network", "Эфир и обычная сеть")
+    } else {
+        L("Sent and received", "Отдано и скачано")
+    };
+    let head = skin.head(title, None, None);
     if sum.up == 0 && sum.down == 0 {
         return skin.panel().child(head).child(skin.empty(L(
             "Nothing moved in this period.",
             "За этот период ничего не передано.",
         )));
     }
-    let parts = [
-        (skin.air, sum.air.up),
-        (skin.intake, intake.up),
-        (skin.unsplit, sum.unsplit.up),
-    ];
+    let down_tone = skin.down(skin.intake);
+    let parts = if skin.split {
+        vec![
+            (skin.air, sum.air.up),
+            (skin.intake, intake.up),
+            (skin.unsplit, sum.unsplit.up),
+        ]
+    } else {
+        vec![(skin.air, sum.up), (down_tone, sum.down)]
+    };
     let bar = canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
@@ -713,7 +720,6 @@ pub fn split(sum: &Sum, days: u64, unsplit_until: Option<NaiveDate>, skin: &Skin
                     .child(note),
             )
     };
-    let down_tone = skin.down(skin.intake);
     let days = days.max(1);
     let fact = |label: &str, value: String| {
         div()
@@ -766,6 +772,22 @@ pub fn split(sum: &Sum, days: u64, unsplit_until: Option<NaiveDate>, skin: &Skin
                 sum.peers.to_string(),
             ))
         });
+    if !skin.split {
+        return skin
+            .panel()
+            .child(head)
+            .child(div().h(px(4.)))
+            .child(bar)
+            .child(div().h(px(2.)))
+            .child(row(skin.air, L("Sent", "Отдано"), sum.up, String::new()))
+            .child(row(
+                down_tone,
+                L("Received", "Скачано"),
+                sum.down,
+                String::new(),
+            ))
+            .child(facts);
+    }
     skin.panel()
         .child(head)
         .child(
@@ -792,7 +814,7 @@ pub fn split(sum: &Sum, days: u64, unsplit_until: Option<NaiveDate>, skin: &Skin
         ))
         .child(row(
             skin.intake,
-            L("Intake sent", "Приёмная отдала"),
+            L("Regular network sent", "Обычная сеть отдала"),
             intake.up,
             share(intake.up),
         ))
@@ -806,7 +828,7 @@ pub fn split(sum: &Sum, days: u64, unsplit_until: Option<NaiveDate>, skin: &Skin
         })
         .child(row(
             down_tone,
-            L("Intake received", "Приёмная скачала"),
+            L("Regular network received", "Обычная сеть скачала"),
             intake.down + sum.unsplit.down,
             String::new(),
         ))

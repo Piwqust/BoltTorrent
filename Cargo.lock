@@ -932,7 +932,7 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "bolttorrent-core",
@@ -952,9 +952,12 @@ dependencies = [
  "chrono",
  "futures",
  "hex 0.4.3",
+ "libc",
  "librqbit",
  "librqbit-i2p-sam",
  "librqbit-upnp",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "parking_lot",
  "rand 0.10.3",
  "reqwest",
@@ -974,7 +977,7 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent-desktop"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -986,6 +989,9 @@ dependencies = [
  "futures-timer",
  "gpui-kit",
  "image",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "parking_lot",
  "png",
  "raw-window-handle",
@@ -1002,11 +1008,12 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent-services"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
  "base64 0.23.1",
+ "block2 0.6.2",
  "bolttorrent-core",
  "bolttorrent-winint",
  "chrono",
@@ -1018,7 +1025,13 @@ dependencies = [
  "hyper",
  "hyper-util",
  "lettre",
+ "libc",
  "maxminddb",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-service-management",
+ "objc2-uniform-type-identifiers",
  "parking_lot",
  "pbkdf2",
  "quick-xml",
@@ -1031,6 +1044,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "socket2",
  "tauri-winrt-notification",
  "tempfile",
  "tokio",
@@ -1043,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent-setup"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "accesskit 0.25.2",
  "async-channel",
@@ -1063,7 +1077,7 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent-winint"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4970,6 +4984,7 @@ dependencies = [
  "regex",
  "reqwest",
  "rlimit",
+ "rustls-native-certs",
  "serde",
  "serde_derive",
  "serde_json",
@@ -5091,10 +5106,12 @@ dependencies = [
  "axum",
  "backon",
  "bstr",
+ "core-foundation 0.9.4",
  "futures",
  "libc",
  "network-interface",
  "socket2",
+ "system-configuration",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -6247,7 +6264,21 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "709fe137109bd1e8b5a99390f77a7d8b2961dafc1a1c5db8f2e60329ad6d895a"
 dependencies = [
+ "bitflags 2.13.2",
+ "objc2 0.6.5",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-service-management"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b213642d6959cc6023ceb1217aa595eaaf09b8094ce95127c103cab611fe65e8"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-security",
 ]
 
 [[package]]

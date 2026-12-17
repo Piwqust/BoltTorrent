@@ -29,6 +29,12 @@ use super::{
 };
 use crate::state::AppState;
 
+const FULL_PATH: &str = if cfg!(target_os = "macos") {
+    "Choose a full folder path, such as /Users/you/Torrents"
+} else {
+    "Choose a full folder path, such as D:\\Torrents"
+};
+
 /// A torrent's name, category and tags as they are.
 fn meta_of(t: &TorrentRow) -> TorrentMeta {
     TorrentMeta {
@@ -232,7 +238,7 @@ pub async fn call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
                 .to_owned();
             let folder = PathBuf::from(&location);
             if !folder.is_absolute() {
-                return Err(bad("Choose a full folder path, such as D:\\Torrents"));
+                return Err(bad(FULL_PATH));
             }
             std::fs::create_dir_all(&folder)
                 .map_err(|e| conflict(format!("Cannot create save path: {e}")))?;
@@ -981,7 +987,7 @@ async fn add(ctx: &mut Ctx<'_>) -> ApiResult {
         Some(s) => {
             let f = PathBuf::from(s);
             if !f.is_absolute() {
-                return Err(bad("Choose a full folder path, such as D:\\Torrents"));
+                return Err(bad(FULL_PATH));
             }
             f
         }
@@ -1308,7 +1314,7 @@ async fn edit_category(ctx: &Ctx<'_>, create: bool) -> ApiResult {
     if let Some(f) = &folder
         && !f.is_absolute()
     {
-        return Err(conflict("Choose a full folder path, such as D:\\Torrents"));
+        return Err(conflict(FULL_PATH));
     }
     let engine = &ctx.state.engine;
     let mut list = engine.snapshot().settings.categories.clone();

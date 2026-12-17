@@ -2047,8 +2047,8 @@ impl Render for RssView {
                 title: L("RSS feeds", "RSS-ленты").into(),
                 sub: Some(
                     L(
-                        "New releases from feeds, and rules that download them to Intake by themselves. Air never uses RSS.",
-                        "Новинки из лент и правила, которые сами качают их в Приёмную. Эфир RSS не использует.",
+                        "New releases from feeds, and rules that download them by themselves.",
+                        "Новинки из лент и правила, которые скачивают их сами.",
                     )
                     .into(),
                 ),
@@ -3044,8 +3044,8 @@ impl RssView {
                 glyph::RSS,
                 L("No feeds yet", "Лент пока нет"),
                 L(
-                    "Paste a feed address on the left, for example a tracker's RSS of new releases. Its items show up here, and rules can download them to Intake by themselves.",
-                    "Вставьте адрес ленты слева — например, RSS новых раздач трекера. Её записи появятся здесь, а правила смогут сами скачивать их в Приёмную.",
+                    "Paste a feed address on the left, for example a tracker's RSS of new releases. Its items show up here, and rules can download them by themselves.",
+                    "Вставьте адрес ленты слева — например, RSS новых раздач трекера. Её записи появятся здесь, а правила смогут сами их скачивать.",
                 ),
                 Some(
                     btn(
@@ -4012,7 +4012,7 @@ pub(crate) mod ui {
         }
 
         pub fn press(&self, cx: &mut TestAppContext, keys: &str) {
-            self.act(cx, |w, cx| w.press(keys, cx));
+            self.act(cx, |w, cx| w.press(&crate::keys::pressed(keys), cx));
         }
 
         pub fn typing(&self, cx: &mut TestAppContext, text: &str) {

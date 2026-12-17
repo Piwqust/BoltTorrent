@@ -110,6 +110,8 @@ pub struct Facts<'a> {
     pub run: u64,
     /// No adapter was ever chosen: the bar over Air's list says that (`views::hints`).
     pub needs_adapter: bool,
+    /// Seeding through a VPN is on: without it nothing of Air is a trouble.
+    pub air: bool,
     /// The disk guard's threshold, GB.
     pub guard_gb: u32,
     /// Free bytes by folder, for what stands on a full disk; asked while the list is open.
@@ -127,6 +129,9 @@ const FIRST_TRY_SECS: u64 = 5 * 60;
 pub fn collect(f: &Facts) -> Vec<Fix> {
     let mut out = Vec::new();
     for net in [Kind::Air, Kind::Intake] {
+        if net == Kind::Air && !f.air {
+            continue;
+        }
         let mut part = Vec::new();
         session(f, net, &mut part);
         trackers(f, net, &mut part);
@@ -217,7 +222,7 @@ fn session(f: &Facts, net: Kind, out: &mut Vec<Fix>) {
         Kind::Intake => {
             if let IntakeLink::Error { reason } = &f.snap.intake_link {
                 let why = reason
-                    .strip_prefix("Could not start Intake session: ")
+                    .strip_prefix("Could not start the download session: ")
                     .unwrap_or(reason);
                 let why = after_colon(engine_text(why).trim_end_matches('.'));
                 let at = newest(f, |e| {
@@ -235,8 +240,8 @@ fn session(f: &Facts, net: Kind, out: &mut Vec<Fix>) {
                     red: true,
                     icon: "server",
                     title: l2(
-                        format!("Intake did not start: {why}"),
-                        format!("Приёмная не запустилась: {why}"),
+                        format!("The network did not start: {why}"),
+                        format!("Сеть не запустилась: {why}"),
                     ),
                     text: if port.is_some() {
                         L(
@@ -321,8 +326,8 @@ fn session(f: &Facts, net: Kind, out: &mut Vec<Fix>) {
                 red: false,
                 icon: "router",
                 title: l2(
-                    format!("Intake listens on another port: {now}"),
-                    format!("Приёмная слушает другой порт: {now}"),
+                    format!("The port for incoming connections changed to {now}"),
+                    format!("Порт для входящих сменился на {now}"),
                 ),
                 text: l2(
                     format!(
@@ -459,21 +464,40 @@ fn trackers(f: &Facts, net: Kind, out: &mut Vec<Fix>) {
     }
 }
 
-/// The number of "(os error 112)".
+/// The number of "(os error 112)", as Windows counts: a Mac's own for the same trouble is turned
+/// into it.
 fn os_code(error: &str) -> Option<u32> {
     let (_, rest) = error.rsplit_once("(os error ")?;
-    rest.split_once(')')?.0.parse().ok()
+    let code = rest.split_once(')')?.0.parse().ok()?;
+    if !cfg!(target_os = "macos") {
+        return Some(code);
+    }
+    Some(match code {
+        1 | 13 => 5,
+        6 | 19 => 21,
+        16 | 26 => 32,
+        20 => 3,
+        28 | 69 => 112,
+        2 => 2,
+        // Its other numbers mean something else on Windows; it has none this big.
+        code if code < 110 => return None,
+        code => code,
+    })
 }
 
 fn disk_full(t: &Torrent) -> bool {
     t.state == StateName::Error && matches!(t.error.as_deref().and_then(os_code), Some(39 | 112))
 }
 
-/// "D:" of a path, or the share it is on.
+/// "D:" of a path, or the share it is on; the disk's name on a Mac.
 fn disk_of(folder: &str) -> String {
     let drive = super::classic::drive_of(folder);
     if !drive.is_empty() {
         return drive;
+    }
+    #[cfg(target_os = "macos")]
+    if folder.starts_with('/') {
+        return crate::sys::startup_disk();
     }
     let parts: Vec<&str> = folder
         .split('\\')
@@ -757,6 +781,7 @@ fn of_with(m: &AppModel, free: &HashMap<String, u64>) -> Vec<Fix> {
         now: crate::model::unix_now(),
         run: m.run_unix,
         needs_adapter: m.needs_adapter(),
+        air: m.air_on(),
         guard_gb: m
             .app
             .as_ref()
@@ -1174,30 +1199,34 @@ impl FixesView {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let names = {
-            let m = self.model.read(cx);
-            [m.kind_name(Kind::Air), m.kind_name(Kind::Intake)]
-        };
+        // One network needs no heading: the list's own says how many there are.
+        let headed = self.model.read(cx).air_on();
+        let names = [
+            L("Air · VPN seeding", "Эфир · раздача через VPN"),
+            L("Regular network", "Обычная сеть"),
+        ];
         let mut body = div().flex().flex_col();
         for (net, name) in [Kind::Air, Kind::Intake].into_iter().zip(names) {
             let n = list.iter().filter(|x| x.net == net).count();
             if n == 0 {
                 continue;
             }
-            body = body.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .pt(px(8.))
-                    .child(theme::caps(&name, p))
-                    .child(
-                        div()
-                            .text_size(theme::fs(10.5))
-                            .text_color(p.text_3)
-                            .child(n.to_string()),
-                    ),
-            );
+            body = body.when(headed, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .pt(px(8.))
+                        .child(theme::caps(name, p))
+                        .child(
+                            div()
+                                .text_size(theme::fs(10.5))
+                                .text_color(p.text_3)
+                                .child(n.to_string()),
+                        ),
+                )
+            });
             let of_net = list.iter().enumerate().filter(|(_, x)| x.net == net);
             for (k, (i, x)) in of_net.enumerate() {
                 body = body.child(self.line(i, x, k + 1 == n, p, cx));
@@ -1409,6 +1438,7 @@ mod tests {
             now: NOW,
             run: NOW - 7200,
             needs_adapter,
+            air: true,
             guard_gb: 5,
             free: &HashMap::new(),
         })
@@ -1564,7 +1594,7 @@ mod tests {
         let mut s = snap(Vec::new());
         let mut with = |reason: &str| {
             s.intake_link = IntakeLink::Error {
-                reason: format!("Could not start Intake session: {reason}"),
+                reason: format!("Could not start the download session: {reason}"),
             };
             let list = read(&s, &[], false);
             assert_eq!(keys(&list), ["intake-session"]);
@@ -1572,7 +1602,7 @@ mod tests {
             list[0].acts[0].act.clone()
         };
         assert_eq!(
-            with("Could not open a free TCP and UDP port for Intake"),
+            with("Could not open a free TCP and UDP port"),
             Act::FreePort(51413)
         );
         assert_eq!(with("Adapter \"Wi-Fi\" not found"), Act::NetworkSettings);
@@ -1650,7 +1680,8 @@ mod tests {
             x.text,
             "Сверено 2,0\u{a0}ГБ из 2,4\u{a0}ГБ. Укажите папку с полными исходными файлами"
         );
-        for code in [112, 39] {
+        let mac = cfg!(target_os = "macos");
+        for code in if mac { [112, 28] } else { [112, 39] } {
             let mut t = broken(
                 "b",
                 Kind::Intake,
@@ -1669,7 +1700,7 @@ mod tests {
                 ]
             );
         }
-        for code in [5, 32, 21] {
+        for code in if mac { [13, 16, 6] } else { [5, 32, 21] } {
             let x = one(broken(
                 "c",
                 Kind::Intake,

@@ -2,7 +2,7 @@
 //! sequential download and first-and-last-pieces-first, preallocation, the folder for
 //! incomplete downloads with the `.!qB` ending, and renaming files and folders. Everything
 //! runs on loopback, like `controls.rs`.
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 mod common;
 
@@ -206,6 +206,13 @@ async fn sequential_download_fetches_pieces_in_order() {
     for source in sources {
         source.stop().await;
     }
+}
+
+#[cfg(target_os = "macos")]
+fn is_sparse(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(path).unwrap();
+    meta.blocks() * 512 < meta.len()
 }
 
 #[cfg(windows)]
@@ -445,7 +452,7 @@ async fn renamed_files_and_folders_survive_recheck_restart_and_move() {
     };
 
     let err = |e: anyhow::Error| format!("{e:#}");
-    for bad in ["bad|name", "CON", "trailing.", ""] {
+    for bad in ["bad|name", if cfg!(windows) { "CON" } else { ".." }, "trailing.", ""] {
         let e = engine
             .rename_path(&hash, vec!["a.bin".into()], bad.into())
             .await

@@ -5,6 +5,7 @@ mod api;
 mod app;
 mod appearance;
 mod brand;
+mod chrome;
 mod cli;
 mod engine_ru;
 mod film;
@@ -12,7 +13,9 @@ mod format;
 mod i18n;
 mod icons;
 mod health;
+mod keys;
 mod layout;
+mod mac_texts;
 mod mark;
 mod model;
 mod model_update;
@@ -46,17 +49,19 @@ use api::{
 use tray::WindowAction;
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    sys::path_of_a_shell();
     let args = match cli::parse(std::env::args_os()) {
         Ok(a) => a,
         Err(e) => {
             sys::attach_console();
-            eprintln!("{e}\n\n{}", cli::HELP);
+            eprintln!("{e}\n\n{}", cli::help());
             std::process::exit(2);
         }
     };
     if args.help {
         sys::attach_console();
-        println!("{}", cli::HELP);
+        println!("{}", cli::help());
         return;
     }
     if let Some(x) = args.slow {
@@ -171,7 +176,11 @@ fn run_live(mut args: cli::Args) -> anyhow::Result<i32> {
             .map_or_else(|_| prefs::Prefs::default(), |t| prefs::Prefs::from_json(&t))
             .lang
     }));
-    #[cfg(windows)]
+    #[cfg(target_os = "macos")]
+    if !args.offscreen {
+        sys::speak(i18n::lang());
+    }
+    #[cfg(any(windows, target_os = "macos"))]
     let Some(server) = rt.block_on(sys::LaunchServer::claim_or_forward(
         &data_dir,
         &items,
@@ -238,7 +247,7 @@ fn run_live(mut args: cli::Args) -> anyhow::Result<i32> {
     let (win_tx, win_rx) = async_channel::unbounded::<WindowAction>();
     let backend = LiveBackend::new(services.clone(), handle.clone(), win_tx.clone());
     let starts_minimized =
-        cfg!(windows)
+        cfg!(any(windows, target_os = "macos"))
             && !offscreen
             && !args.shown
             && (args.minimized || services.app_settings().start_minimized);
@@ -248,7 +257,7 @@ fn run_live(mut args: cli::Args) -> anyhow::Result<i32> {
         rt.block_on(services.start())?;
         // Queued commands are consumed once the window opens.
         route_launch(items, &services, &win_tx, false);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let listener = server.listen(handle, {
             let services = services.clone();
             let win_tx = win_tx.clone();
@@ -261,12 +270,29 @@ fn run_live(mut args: cli::Args) -> anyhow::Result<i32> {
         bolttorrent_services::quit::listen(move || {
             let _ = quit_tx.try_send(WindowAction::Do(shell::Task::Quit));
         });
+        #[cfg(target_os = "macos")]
+        let (open, at_exit) = {
+            let (to, tx) = (services.clone(), win_tx.clone());
+            let (services, rt) = (services.clone(), handle.clone());
+            (
+                std::rc::Rc::new(move |items| route_launch(items, &to, &tx, true)) as _,
+                Some(Box::new(move || {
+                    listener.abort();
+                    let _ = rt.block_on(listener);
+                    rt.block_on(services.shutdown());
+                }) as _),
+            )
+        };
         options.live = Some(app::LiveRun {
             services: services.clone(),
             rt: handle.clone(),
             win_tx,
             win_rx,
             starts_minimized,
+            #[cfg(target_os = "macos")]
+            open,
+            #[cfg(target_os = "macos")]
+            at_exit,
         });
         let code = app::run(backend, options);
         #[cfg(windows)]

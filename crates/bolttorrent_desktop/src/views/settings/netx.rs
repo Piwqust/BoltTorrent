@@ -64,6 +64,11 @@ impl NetPage {
     pub(super) fn view(&self) -> Option<&NetExtrasView> {
         self.view.as_ref()
     }
+
+    /// The engine answered, one way or the other: the groups have the rows they will have.
+    pub(super) fn settled(&self) -> bool {
+        self.view.is_some() || self.failed
+    }
 }
 
 /// The saved value a box shows.
@@ -509,7 +514,7 @@ impl SettingsView {
     }
 
     /// Network, under UPnP / NAT-PMP: the router's answer (dimmed while UPnP is off).
-    /// `direct`: Intake uses no proxy (a proxy turns forwarding off).
+    /// `direct`: there is no proxy (a proxy turns forwarding off).
     pub(super) fn net_router_row(&self, upnp: bool, direct: bool) -> Option<ui::Row> {
         let view = self.net.view.as_ref()?;
         let st = &view.status;
@@ -526,8 +531,8 @@ impl SettingsView {
             ))
         } else if !direct {
             row.hint(L(
-                "Off: Intake goes through a proxy.",
-                "Выключено: Приёмная идёт через прокси.",
+                "Off while a proxy is set.",
+                "Выключено, пока задан прокси",
             ))
         } else if let Some(e) = &st.natpmp_error {
             row.hint(L("The router's answer.", "Ответ роутера."))
@@ -554,13 +559,14 @@ impl SettingsView {
     }
 
     /// Network: trackers added to new downloads, the embedded tracker, announcing to trackers
-    /// (each a group of Intake).
+    /// (each a group of the regular network).
     pub(super) fn net_groups(
         &mut self,
         p: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<ui::Group> {
+        let air = self.air_on(cx);
         let title = L("Trackers for new downloads", "Трекеры для новых загрузок");
         let Some(view) = self.net.view.clone() else {
             let row = if self.net.failed {
@@ -577,7 +583,7 @@ impl SettingsView {
             } else {
                 Self::loading_row("set-net-loading")
             };
-            return vec![ui::Group::new(title).intake().row(row)];
+            return vec![ui::Group::new(title).intake(air).row(row)];
         };
         let (s, st) = (&view.settings, &view.status);
         let d = defaults::engine().net.clone();
@@ -640,8 +646,8 @@ impl SettingsView {
                 "Добавлять трекеры из списка по ссылке",
             ),
             L(
-                "The list is downloaded over Intake's network and refreshed every 6 hours.",
-                "Список скачивается через сеть Приёмной и обновляется раз в\u{a0}6 часов",
+                "The list is downloaded again every 6 hours.",
+                "Список скачивается заново раз в\u{a0}6 часов",
             ),
             p,
             window,
@@ -678,8 +684,8 @@ impl SettingsView {
             )
         } else {
             L(
-                "Loads while Intake is running.",
-                "Загрузится, пока работает Приёмная.",
+                "Loads once the network is up.",
+                "Загрузится, когда появится сеть.",
             )
             .to_owned()
         };
@@ -698,7 +704,7 @@ impl SettingsView {
             )
             .warn(url_warn);
         let trackers = ui::Group::new(title)
-            .intake()
+            .intake(air)
             .icon("satellite-dish")
             .about(L(
                 "Your own list of trackers, added to every new download",
@@ -715,9 +721,16 @@ impl SettingsView {
             |s| &mut s.tracker_enabled,
             s,
             L("A tracker on this computer", "Свой трекер на этом компьютере"),
-            L(
-                "A tracker on this computer for your own torrents: put http://your-address:port/announce in them. It never answers on Air's adapter.",
-                "Трекер на этом компьютере для ваших раздач: укажите в\u{a0}них http://ваш-адрес:порт/announce. На адаптере Эфира он не отвечает",
+            &ui::and_air(
+                air,
+                L(
+                    "A tracker on this computer for your own torrents: put http://your-address:port/announce in them.",
+                    "Трекер на этом компьютере для ваших раздач: укажите в\u{a0}них http://ваш-адрес:порт/announce",
+                ),
+                L(
+                    "It never answers on the VPN's adapter.",
+                    "На адаптере VPN он не отвечает",
+                ),
             ),
             p,
             window,
@@ -773,8 +786,8 @@ impl SettingsView {
                     "Пробрасывать порт трекера на роутере",
                 ),
                 L(
-                    "Through UPnP / NAT-PMP, while it is on for Intake.",
-                    "Через UPnP / NAT-PMP, пока он включён у\u{a0}Приёмной",
+                    "Through UPnP / NAT-PMP, while it is on.",
+                    "Через UPnP / NAT-PMP, пока он включён",
                 ),
                 p,
                 window,
@@ -782,7 +795,7 @@ impl SettingsView {
             )
             .sub(tracker_on);
         let tracker = ui::Group::new(L("Embedded tracker", "Встроенный трекер"))
-            .intake()
+            .intake(air)
             .icon("house")
             .about(L(
                 "A tracker inside BoltTorrent, for your own torrents at home or among friends",
@@ -845,8 +858,8 @@ impl SettingsView {
             NetBox::AnnouncePort,
             L("Port trackers see", "Порт, который видят трекеры"),
             L(
-                "0: the port Intake listens on. Set another when the router forwards a different outside port.",
-                "0\u{a0}— порт, который слушает Приёмная. Другой\u{a0}— если роутер пробрасывает иной внешний порт",
+                "0: the port BoltTorrent listens on. Set another when the router forwards a different outside port.",
+                "0\u{a0}— порт, который слушает BoltTorrent. Другой\u{a0}— если роутер пробрасывает иной внешний порт",
             )
             .to_owned(),
             "0",
@@ -923,7 +936,7 @@ impl SettingsView {
             cx,
         );
         let announce = ui::Group::new(L("Talking to trackers", "Связь с\u{a0}трекерами"))
-            .intake()
+            .intake(air)
             .icon("radio")
             .about(L(
                 "How often and to whom downloads report themselves. Usually left alone",
@@ -941,7 +954,7 @@ impl SettingsView {
         vec![trackers, tracker, announce]
     }
 
-    /// Privacy: anonymous mode for Intake (or why it can't be shown).
+    /// Privacy: anonymous mode (or why it can't be shown).
     pub(super) fn anon_row(
         &mut self,
         p: &Palette,
@@ -969,8 +982,8 @@ impl SettingsView {
             &view.settings,
             L("Anonymous mode", "Анонимный режим"),
             L(
-                "Trackers and peers aren't told the client's name, Intake doesn't look for peers at home and doesn't report its IP. Some private trackers refuse unknown clients. Intake restarts.",
-                "Трекеры и пиры не узнают название клиента, Приёмная не ищет пиров в\u{a0}домашней сети и не сообщает трекерам свой IP. Некоторые закрытые трекеры не пускают неизвестные клиенты. Приёмная перезапустится.",
+                "Trackers and peers aren't told the client's name, BoltTorrent doesn't look for peers at home and doesn't report its IP. Some private trackers refuse unknown clients. Connections start anew.",
+                "Трекеры и пиры не узнают название клиента, BoltTorrent не ищет пиров в\u{a0}домашней сети и не сообщает трекерам свой IP. Некоторые закрытые трекеры не пускают неизвестные клиенты. Соединения начнутся заново.",
             ),
             p,
             window,
