@@ -83,7 +83,12 @@ jobs:
           shared-key: macos
 
       - name: Test the app and the patched torrent libraries
-        run: cargo test --locked --workspace $NOT_HERE --no-fail-fast
+        # GitHub's Macs have no network that carries multicast ("No route to host"): the three tests that
+        # send themselves such a packet run on a real Mac and on Windows.
+        run: >-
+          cargo test --locked --workspace $NOT_HERE --no-fail-fast --
+          --skip multicast::tests::test_v4_received --skip multicast::tests::test_v6_received
+          --skip multicast::tests::bind_multiple_same_port
 
       - name: Clippy
         run: cargo clippy --locked --release --workspace $NOT_HERE --all-targets -- -D warnings
