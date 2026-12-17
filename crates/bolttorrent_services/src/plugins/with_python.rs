@@ -223,7 +223,9 @@ async fn plugins_search_download_and_update() {
         .await
         .unwrap();
     assert_eq!(std::fs::read_to_string(&fetched).unwrap(), "d4:infoe");
-    assert!(fetched.starts_with(&dir.path().join("search").display().to_string()));
+    // Python names the folder in full; the temporary one may have a short name ("RUNNER~1").
+    let full = |p: &std::path::Path| std::fs::canonicalize(p).unwrap();
+    assert!(full(fetched.as_ref()).starts_with(full(&dir.path().join("search"))));
     assert!(p.download("nothere", "x").await.is_err());
     // helpers.download_file fetches only web addresses: a result naming a local file is refused
     let secret = src.path().join("secret.txt");
