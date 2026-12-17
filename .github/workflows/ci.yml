@@ -7,12 +7,18 @@ on:
   pull_request:
     paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
+  # the Release workflow runs the same checks on its tag
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -26,16 +32,20 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      # Actions are pinned to commits: a tag of somebody else's repository can be moved.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
 
       # The toolchain the code is checked with locally; bump it on purpose, so a new clippy lint
       # never turns CI red on its own.
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
         with:
           toolchain: "1.100.0"
           components: clippy, rustfmt
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: windows
 
@@ -44,8 +54,8 @@ jobs:
       # - name: Format
       #   run: cargo fmt --all -- --check
 
-      - name: Tests
-        run: cargo test --locked -p bolttorrent-core -p bolttorrent -p bolttorrent-services -p bolttorrent-desktop -p bolttorrent-winint -p bolttorrent-setup
+      - name: Test the app and the patched torrent libraries
+        run: cargo test --locked --workspace --no-fail-fast
 
       - name: Clippy
         run: cargo clippy --locked --release --all-targets -- -D warnings

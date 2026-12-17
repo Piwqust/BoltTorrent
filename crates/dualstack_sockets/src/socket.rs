@@ -1,6 +1,6 @@
 use std::{
     io,
-    net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
     task::Poll,
 };
 
@@ -94,6 +94,12 @@ impl Default for BindOpts<'_> {
 pub struct MaybeDualstackSocket<S> {
     socket: S,
     addr_kind: SocketAddrKind,
+    /// BoltTorrent (UDP on Windows): bound to an adapter, `[::]` becomes the adapter's own IPv6
+    /// address, and such a socket cannot send to IPv4. This one, on the adapter's IPv4 address
+    /// and the same port, does.
+    v4: Option<S>,
+    /// Which of the two is read first; they take turns.
+    v4_first: std::sync::atomic::AtomicBool,
 }
 
 impl<S> MaybeDualstackSocket<S> {
@@ -237,7 +243,39 @@ impl MaybeDualstackSocket<Socket> {
             .set_nonblocking(true)
             .map_err(Error::SetNonblocking)?;
 
-        Ok(Self { socket, addr_kind })
+        Ok(Self {
+            socket,
+            addr_kind,
+            v4: None,
+            v4_first: Default::default(),
+        })
+    }
+
+    /// Binds a UDP socket, and a second one for IPv4 where one cannot do both (see `v4`).
+    fn bind_udp_pair(addr: SocketAddr, opts: BindOpts) -> crate::Result<Self> {
+        let sock = Self::bind(addr, opts, true)?;
+        #[cfg(windows)]
+        if let Some(device) = opts.device
+            && device.ipv4().is_some()
+            && opts.request_dualstack
+            && addr.ip() == Ipv6Addr::UNSPECIFIED
+        {
+            let mut sock = sock;
+            // With any port asked for, the one Windows gave may be taken on the other address.
+            for retry in (0..20).rev() {
+                let v4 = SocketAddr::from((Ipv4Addr::UNSPECIFIED, sock.bind_addr().port()));
+                match Self::bind(v4, opts, true) {
+                    Ok(v4) => {
+                        sock.v4 = Some(v4.socket);
+                        break;
+                    }
+                    Err(e) if addr.port() != 0 || retry == 0 => return Err(e),
+                    Err(_) => sock = Self::bind(addr, opts, true)?,
+                }
+            }
+            return Ok(sock);
+        }
+        Ok(sock)
     }
 }
 
@@ -291,6 +329,8 @@ impl TryFrom<std::os::fd::OwnedFd> for MaybeDualstackSocket<tokio::net::TcpListe
             addr_kind,
             socket: tokio::net::TcpListener::from_std(std::net::TcpListener::from(sock))
                 .map_err(Error::TokioFromStd)?,
+            v4: None,
+            v4_first: Default::default(),
         })
     }
 }
@@ -306,6 +346,8 @@ impl MaybeDualstackSocket<tokio::net::TcpListener> {
             socket: tokio::net::TcpListener::from_std(std::net::TcpListener::from(sock.socket))
                 .map_err(Error::TokioFromStd)?,
             addr_kind: sock.addr_kind,
+            v4: None,
+            v4_first: Default::default(),
         })
     }
 
@@ -378,25 +420,71 @@ pub mod axum {
 
 impl MaybeDualstackSocket<tokio::net::UdpSocket> {
     pub fn bind_udp(addr: SocketAddr, opts: BindOpts) -> crate::Result<Self> {
-        let sock = MaybeDualstackSocket::bind(addr, opts, true)?;
+        let sock = MaybeDualstackSocket::bind_udp_pair(addr, opts)?;
 
-        debug!(addr=?sock.bind_addr(), requested_addr=?addr, dualstack = sock.is_dualstack(), "listening on UDP");
+        debug!(addr=?sock.bind_addr(), requested_addr=?addr, dualstack = sock.is_dualstack(), also_v4 = sock.v4.is_some(), "listening on UDP");
 
+        let tokio_socket = |s: Socket| {
+            tokio::net::UdpSocket::from_std(std::net::UdpSocket::from(s))
+                .map_err(Error::TokioFromStd)
+        };
         Ok(Self {
-            socket: tokio::net::UdpSocket::from_std(std::net::UdpSocket::from(sock.socket))
-                .map_err(Error::TokioFromStd)?,
+            socket: tokio_socket(sock.socket)?,
             addr_kind: sock.addr_kind,
+            v4: sock.v4.map(tokio_socket).transpose()?,
+            v4_first: Default::default(),
         })
     }
 
+    /// BoltTorrent: whether there is a socket for addresses of this family.
+    pub fn can_send_to(&self, target: &SocketAddr) -> bool {
+        match target {
+            SocketAddr::V4(_) => {
+                self.is_dualstack() || self.v4.is_some() || !self.addr_kind.is_v6()
+            }
+            SocketAddr::V6(_) => self.addr_kind.is_v6(),
+        }
+    }
+
+    fn socket_for(&self, target: &SocketAddr) -> &tokio::net::UdpSocket {
+        match &self.v4 {
+            Some(v4) if target.is_ipv4() => v4,
+            _ => &self.socket,
+        }
+    }
+
     pub async fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr)> {
-        let (size, addr) = self.socket.recv_from(buf).await?;
-        Ok((size, addr.try_to_ipv4()))
+        let Some(v4) = &self.v4 else {
+            let (size, addr) = self.socket.recv_from(buf).await?;
+            return Ok((size, addr.try_to_ipv4()));
+        };
+        loop {
+            let ready = std::future::poll_fn(|cx| {
+                let v4_first = self
+                    .v4_first
+                    .fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+                let mut order = [&self.socket, v4];
+                if v4_first {
+                    order.reverse();
+                }
+                for socket in order {
+                    if let Poll::Ready(r) = socket.poll_recv_ready(cx) {
+                        return Poll::Ready(r.map(|()| socket));
+                    }
+                }
+                Poll::Pending
+            })
+            .await?;
+            match ready.try_recv_from(buf) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
+                r => return r.map(|(size, addr)| (size, addr.try_to_ipv4())),
+            }
+        }
     }
 
     pub async fn send_to(&self, buf: &[u8], target: SocketAddr) -> std::io::Result<usize> {
         let target = self.convert_addr_for_send(target);
-        self.socket.send_to(buf, target).await
+        self.socket_for(&target).send_to(buf, target).await
     }
 
     pub fn poll_send_to(
@@ -406,6 +494,6 @@ impl MaybeDualstackSocket<tokio::net::UdpSocket> {
         target: SocketAddr,
     ) -> Poll<std::io::Result<usize>> {
         let target = self.convert_addr_for_send(target);
-        self.socket.poll_send_to(cx, buf, target)
+        self.socket_for(&target).poll_send_to(cx, buf, target)
     }
 }

@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{Kind, Torrent},
+    api::{Kind, LimitChoice, Torrent},
     i18n::L,
     theme::{Palette, glyph},
 };
@@ -31,18 +31,76 @@ pub fn num(s: &str) -> Result<Option<u32>, ()> {
         return Ok(None);
     }
     match s.parse::<f64>() {
-        Ok(n) if n.is_finite() && n > 0. => Ok(Some(n.round().min(u32::MAX as f64) as u32)),
+        // Less than a half is still a limit: the smallest there is, not "none".
+        Ok(n) if n.is_finite() && n > 0. => {
+            Ok(Some(n.round().clamp(1., u32::MAX as f64) as u32))
+        }
         _ => Err(()),
     }
 }
 
-/// Tags as typed: comma separated, blanks dropped.
+/// Tags as typed: comma separated, blanks and repeats dropped (as the engine keeps them).
 pub fn tag_list(s: &str) -> Vec<String> {
-    s.split(',')
-        .map(str::trim)
-        .filter(|x| !x.is_empty())
-        .map(str::to_owned)
-        .collect()
+    let mut out: Vec<String> = Vec::new();
+    for tag in s.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+        if !out.iter().any(|t| t == tag) {
+            out.push(tag.to_owned());
+        }
+    }
+    out
+}
+
+/// What the boxes of Options say for a torrent as it is now.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Filled {
+    pub name: String,
+    pub tags: String,
+    pub up: String,
+    pub down: String,
+    pub peers: String,
+    pub seed_time: String,
+    pub ratio: String,
+    pub idle: String,
+    pub category: String,
+}
+
+impl Filled {
+    pub fn of(t: &Torrent) -> Self {
+        let num = |n: Option<u32>| n.map(|v| v.to_string()).unwrap_or_default();
+        Self {
+            name: t.display_name.clone().unwrap_or_default(),
+            tags: t.tags.join(", "),
+            up: num(t.up_limit_kib),
+            down: num(t.down_limit_kib),
+            peers: num(t.peer_limit),
+            seed_time: match t.share.seed_time_mins {
+                LimitChoice::Own(m) => m.to_string(),
+                _ => String::new(),
+            },
+            ratio: match t.share.ratio {
+                LimitChoice::Own(r) => super::share::ratio_digits(r),
+                _ => String::new(),
+            },
+            idle: match t.share.inactive_mins {
+                LimitChoice::Own(m) => m.to_string(),
+                _ => String::new(),
+            },
+            category: t.category.clone().unwrap_or_default(),
+        }
+    }
+}
+
+// Whether two texts of a box mean the same.
+pub(super) fn same_text(a: &str, b: &str) -> bool {
+    a.trim() == b.trim()
+}
+
+pub(super) fn same_tags(a: &str, b: &str) -> bool {
+    tag_list(a) == tag_list(b)
+}
+
+pub(super) fn same_num(a: &str, b: &str) -> bool {
+    a.trim() == b.trim() || matches!((num(a), num(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// `.to-f`: a label over a control, with an optional hint under it.
@@ -136,14 +194,16 @@ pub(super) enum EnterIn {
 }
 
 impl DetailsView {
+    /// The torrent the boxes were filled for, as it is now.
+    pub(super) fn boxes_torrent(&self, cx: &Context<Self>) -> Option<Torrent> {
+        let hash = self.hash.as_deref()?;
+        let ours = self.inputs_for.as_ref().is_some_and(|(h, _)| h == hash);
+        ours.then(|| self.model.read(cx).torrent(hash).cloned())?
+    }
+
     /// Enter in an Options field does what its button does, when the button is there.
     pub(super) fn enter_in(&mut self, which: EnterIn, cx: &mut Context<Self>) {
-        let Some(t) = self
-            .hash
-            .as_deref()
-            .and_then(|h| self.model.read(cx).torrent(h))
-            .cloned()
-        else {
+        let Some(t) = self.boxes_torrent(cx) else {
             return;
         };
         match which {
@@ -155,50 +215,87 @@ impl DetailsView {
         }
     }
 
+    /// The name, the category and the tags as Save would leave them: what was changed here,
+    /// and the torrent's own for the rest.
+    fn meta_typed(
+        &self,
+        t: &Torrent,
+        cx: &Context<Self>,
+    ) -> Option<(Option<String>, Option<String>, Vec<String>)> {
+        let i = self.inputs.as_ref()?;
+        let name = value(&i.name, cx);
+        let name = if same_text(&name, &self.filled.name) {
+            t.display_name.clone()
+        } else {
+            // The engine keeps no name of its own for the torrent's.
+            Some(name.trim().to_owned()).filter(|n| !n.is_empty() && *n != t.original_name)
+        };
+        let category = if self.category == self.filled.category {
+            t.category.clone()
+        } else {
+            Some(self.category.clone()).filter(|c| !c.is_empty())
+        };
+        let tags = value(&i.tags, cx);
+        let tags = if same_tags(&tags, &self.filled.tags) {
+            t.tags.clone()
+        } else {
+            tag_list(&tags)
+        };
+        Some((name, category, tags))
+    }
+
+    /// The three limits as Apply would leave them (upload, download, peers), or what is wrong
+    /// with a box.
+    #[allow(clippy::type_complexity)]
+    fn limits_typed(
+        &self,
+        t: &Torrent,
+        cx: &Context<Self>,
+    ) -> Result<(Option<u32>, Option<u32>, Option<u32>), ()> {
+        let Some(i) = &self.inputs else {
+            return Err(());
+        };
+        let one = |s: &Entity<InputState>, filled: &str, now: Option<u32>| {
+            let v = value(s, cx);
+            if same_num(&v, filled) {
+                Ok(now)
+            } else {
+                num(&v)
+            }
+        };
+        Ok((
+            one(&i.up, &self.filled.up, t.up_limit_kib)?,
+            if t.kind == Kind::Intake {
+                one(&i.down, &self.filled.down, t.down_limit_kib)?
+            } else {
+                t.down_limit_kib
+            },
+            one(&i.peers, &self.filled.peers, t.peer_limit)?,
+        ))
+    }
+
     /// Saves the name, the category and the tags as the boxes have them, if they changed.
     fn save_meta(&mut self, t: &Torrent, cx: &mut Context<Self>) {
-        let Some(i) = &self.inputs else { return };
-        let name = value(&i.name, cx);
-        let tags = tag_list(&value(&i.tags, cx));
-        let cat = self.category.clone();
-        let dirty = name != t.display_name.clone().unwrap_or_default()
-            || cat != t.category.clone().unwrap_or_default()
-            || tags != t.tags;
-        if !dirty {
+        let Some((name, cat, tags)) = self.meta_typed(t, cx) else {
+            return;
+        };
+        if name == t.display_name && cat == t.category && tags == t.tags {
             return;
         }
-        let (h, name) = (t.info_hash.clone(), name.trim().to_owned());
+        let h = t.info_hash.clone();
         self.fire(
             L(
                 "Couldn't save the name and category",
                 "Не удалось сохранить название и категорию",
             ),
-            move |b| {
-                b.set_torrent_meta(
-                    &h,
-                    (!name.is_empty()).then_some(name),
-                    (!cat.is_empty()).then_some(cat),
-                    tags,
-                )
-            },
+            move |b| b.set_torrent_meta(&h, name, cat, tags),
             cx,
         );
     }
 
     /// Applies the three limits as the boxes have them, if they are numbers and changed.
     fn apply_limits(&mut self, t: &Torrent, cx: &mut Context<Self>) {
-        let Some(i) = &self.inputs else { return };
-        let intake = t.kind == Kind::Intake;
-        let (up, down, peers) = (
-            num(&value(&i.up, cx)),
-            if intake {
-                num(&value(&i.down, cx))
-            } else {
-                Ok(None)
-            },
-            num(&value(&i.peers, cx)),
-        );
-        let (Ok(up), Ok(down), Ok(peers)) = (up, down, peers) else {
+        let Ok((up, down, peers)) = self.limits_typed(t, cx) else {
             return;
         };
         if up == t.up_limit_kib && down == t.down_limit_kib && peers == t.peer_limit {
@@ -230,24 +327,14 @@ impl DetailsView {
             i.peers.clone(),
         );
         let intake = t.kind == Kind::Intake;
-        let name = value(&name_s, cx);
-        let tags = value(&tags_s, cx);
-        let (up, down, peers) = (
-            num(&value(&up_s, cx)),
-            num(&value(&down_s, cx)),
-            num(&value(&peers_s, cx)),
-        );
-        let tag_v = tag_list(&tags);
-        let meta_dirty = name != t.display_name.clone().unwrap_or_default()
-            || self.category != t.category.clone().unwrap_or_default()
-            || tag_v != t.tags;
-        let down_eff = if intake { down } else { Ok(None) };
-        let limits_dirty = match (up, down_eff, peers) {
-            (Ok(u), Ok(d), Ok(pr)) => {
-                u != t.up_limit_kib || d != t.down_limit_kib || pr != t.peer_limit
-            }
-            _ => true,
-        };
+        let meta_dirty = self.meta_typed(t, cx).is_some_and(|(name, cat, tags)| {
+            name != t.display_name || cat != t.category || tags != t.tags
+        });
+        let limits = self.limits_typed(t, cx);
+        let limits_dirty = limits.map_or(true, |(up, down, peers)| {
+            up != t.up_limit_kib || down != t.down_limit_kib || peers != t.peer_limit
+        });
+        let limits_ok = limits.is_ok();
         let kib_hint = L(
             "KB/s; empty = only the overall limit",
             "КБ/с; пусто — только общий предел",
@@ -371,6 +458,7 @@ impl DetailsView {
                     false,
                     p,
                 )
+                .debug_selector(|| "to-save".into())
                 .on_click(cx.listener(|this, _, _, cx| this.enter_in(EnterIn::Meta, cx))),
             ));
         }
@@ -429,7 +517,7 @@ impl DetailsView {
             );
         }
         if limits_dirty {
-            if let (Ok(_), Ok(_), Ok(_)) = (up, down_eff, peers) {
+            if limits_ok {
                 body = body.child(apply_line(
                     button(
                         "to-limits",
@@ -492,32 +580,33 @@ impl DetailsView {
                 );
         }
 
-        let (h, forced) = (t.info_hash.clone(), t.forced);
-        body = body.child(ui::h4(L("Queue", "Очередь"), 18., p)).child(
-            check_row(
-                "to-force",
-                forced,
-                L("Force start", "Запускать вне очереди"),
-                L(
-                    "Runs now and ignores the download and seeding queues until you pause it.",
-                    "Работает сразу и не ждёт очереди загрузок и раздач, пока вы не поставите паузу.",
-                ),
-                p,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let h = h.clone();
-                this.fire(
-                    L(
-                        "Couldn't change forced start",
-                        "Не удалось изменить принудительный запуск",
-                    ),
-                    move |b| b.set_forced(&h, !forced),
-                    cx,
-                );
-            })),
-        );
-
         if intake {
+            // Air never waits in a queue.
+            let (h, forced) = (t.info_hash.clone(), t.forced);
+            body = body.child(ui::h4(L("Queue", "Очередь"), 18., p)).child(
+                check_row(
+                    "to-force",
+                    forced,
+                    L("Force start", "Запускать вне очереди"),
+                    L(
+                        "Runs now and ignores the download and seeding queues until you pause it.",
+                        "Работает сразу и не ждёт очереди загрузок и раздач, пока вы не поставите паузу.",
+                    ),
+                    p,
+                )
+                .debug_selector(|| "to-force".into())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let h = h.clone();
+                    this.fire(
+                        L(
+                            "Couldn't change forced start",
+                            "Не удалось изменить принудительный запуск",
+                        ),
+                        move |b| b.set_forced(&h, !forced),
+                        cx,
+                    );
+                })),
+            );
             let moving = self.moving;
             let mut mv = button(
                 "to-move",
@@ -706,6 +795,7 @@ mod tests {
         assert_eq!(num("-5"), Err(()));
         assert_eq!(num("abc"), Err(()));
         assert_eq!(num("12.6"), Ok(Some(13)));
+        assert_eq!(num("0.4"), Ok(Some(1)), "a limit, not its absence");
         assert_eq!(num(" 500 "), Ok(Some(500)));
     }
 
@@ -713,5 +803,8 @@ mod tests {
     fn tags_split_on_commas() {
         assert_eq!(tag_list(" linux, iso ,, "), vec!["linux", "iso"]);
         assert!(tag_list("").is_empty());
+        assert_eq!(tag_list("iso, linux, iso"), vec!["iso", "linux"]);
+        assert!(same_tags("iso,linux,", "iso, linux") && !same_tags("iso", "linux"));
+        assert!(same_num(" 13", "12.6") && same_num("", " ") && !same_num("x", "1"));
     }
 }

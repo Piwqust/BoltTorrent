@@ -22,7 +22,7 @@ use crate::{
     views::{
         list::{
             actions as row_actions,
-            menu::{RowAct, can_super_seed, force_label, playable, super_seed_label},
+            menu::{RowAct, can_force, can_super_seed, force_label, playable, super_seed_label},
         },
         smoke,
     },
@@ -223,13 +223,6 @@ fn selection_commands(t: &Torrent) -> Vec<Command<RowAct>> {
             RowAct::Announce,
         ),
         (
-            "fast-forward",
-            force_label(t).to_owned(),
-            "force start queue вне очереди принудительно",
-            Some("Ctrl+Shift+F"),
-            RowAct::Force,
-        ),
-        (
             "folder-open",
             L("Open folder", "Открыть папку").to_owned(),
             "open folder explorer reveal папка",
@@ -319,6 +312,15 @@ fn selection_commands(t: &Torrent) -> Vec<Command<RowAct>> {
             RowAct::CopyHashV2,
         ));
     }
+    if can_force(t) {
+        out.push((
+            "fast-forward",
+            force_label(t).to_owned(),
+            "force start queue вне очереди принудительно",
+            Some("Ctrl+Shift+F"),
+            RowAct::Force,
+        ));
+    }
     if can_super_seed(t) {
         out.push((
             "sprout",
@@ -370,7 +372,7 @@ fn section_keywords(s: SettingsSection) -> &'static str {
         }
         SettingsSection::Notifications => super::settings::ALERTS_KEYWORDS,
         SettingsSection::Downloads => {
-            "add dialog paused stopped stop condition queue top duplicate merge trackers content layout subfolder excluded names extension tmm category watch folders move incomplete unfinished .!qb preallocate disk space guard recycle bin delete добавление папки категории автопапки перенос недокачанные место корзина"
+            "add dialog paused stopped stop condition queue top duplicate merge trackers content layout subfolder excluded names extension tmm category watch folders move incomplete unfinished .!qb preallocate disk space guard recycle bin delete qbittorrent import migrate импорт переход добавление папки категории автопапки перенос недокачанные место корзина"
         }
         SettingsSection::Speed => {
             "limit upload download quiet bandwidth schedule hours days weekdays weekends utp lan overhead скорость лимит тихо расписание часы дни будни выходные"
@@ -406,6 +408,8 @@ pub struct PaletteView {
     was_open: bool,
     selected: usize,
     scroll: ScrollHandle,
+    /// The language of the box's placeholder.
+    input_lang: Option<Lang>,
 }
 
 impl PaletteView {
@@ -421,17 +425,22 @@ impl PaletteView {
             was_open: false,
             selected: 0,
             scroll: ScrollHandle::new(),
+            input_lang: None,
         }
     }
 
     fn ensure_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
-        if let Some(inp) = &self.input {
-            return inp.clone();
-        }
         let ph = L(
             "Type a command, setting, or torrent…",
             "Введите команду, настройку или торрент…",
         );
+        let relabel = self.input_lang.replace(lang()) != Some(lang());
+        if let Some(inp) = &self.input {
+            if relabel {
+                inp.update(cx, |s, cx| s.set_placeholder(ph, window, cx));
+            }
+            return inp.clone();
+        }
         let inp = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
         let sub = cx.subscribe_in(&inp, window, |this, state, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::Change) {
@@ -505,22 +514,9 @@ impl PaletteView {
             PaletteAction::Lock => super::session_ctl::lock_in(m, cx),
             PaletteAction::OpenSettings(sec) => m.open_settings(true, sec, cx),
             PaletteAction::PauseAll(k) | PaletteAction::ResumeAll(k) => {
-                let paused = matches!(action, PaletteAction::PauseAll(_));
-                let what = if paused {
-                    L("Couldn't pause", "Не удалось поставить на паузу")
-                } else {
-                    L("Couldn't resume", "Не удалось продолжить")
-                };
-                let backend = m.backend();
-                let hashes: Vec<String> = m
-                    .torrents_of(k)
-                    .into_iter()
-                    .map(|t| t.info_hash.clone())
-                    .collect();
-                for h in hashes {
-                    let call = backend.set_paused(&h, paused);
-                    m.act(what, call, cx).detach();
-                }
+                let pause = matches!(action, PaletteAction::PauseAll(_));
+                let what = row_actions::pause_what(pause);
+                row_actions::batch_in(m, what, |b| b.pause_all(Some(k), pause), None, cx);
             }
             PaletteAction::OpenTorrent(k, hash) => {
                 m.set_mode(k, cx);
@@ -541,7 +537,7 @@ impl PaletteView {
             .snap
             .as_deref()
             .is_some_and(|s| s.settings.speed_mode == SpeedMode::Quiet);
-        let compact = m.hero_compact;
+        let compact = m.hero_compact();
         let table = m.view == ViewMode::Table;
         let mode = m.mode;
         let arrangement = &m.prefs.layout;
@@ -892,7 +888,14 @@ impl PaletteView {
                 ),
             );
         }
+        // The tiles and the rows are Tablo's: in Classic these would do nothing.
+        let classic = m.look() == Look::Classic;
         for (svg, title, kw, sc, action) in action_defs {
+            let tablo_only =
+                matches!(action, PaletteAction::ToggleHero | PaletteAction::ToggleView);
+            if classic && tablo_only {
+                continue;
+            }
             if matches(title) || matches(kw) {
                 items.push(PaletteItem {
                     group: Group::Actions,

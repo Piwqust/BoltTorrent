@@ -23,6 +23,7 @@ use crate::{
     present::copies,
     theme::{self, Palette, glyph},
     views::explain::{Explain, Term},
+    views::list::sort,
     views::tablo::meters,
 };
 
@@ -158,6 +159,16 @@ pub(super) fn cell_bar(cells: Vec<f32>, color: Hsla, track: Hsla, floor: f32) ->
         },
     )
     .size_full()
+}
+
+/// How much of the pieces is here. The files on their way to another folder are all still the
+/// torrent's: how far the move is stands in the list.
+fn pieces_share(t: &Torrent) -> f64 {
+    if t.state == StateName::Moving {
+        sort::have_of(t)
+    } else {
+        sort::share_of(t).0
+    }
 }
 
 impl DetailsView {
@@ -326,9 +337,7 @@ impl DetailsView {
         match (&self.haves, t.kind) {
             (Some(h), _) => meters::cells_of(h, CELLS),
             (None, Kind::Air) if t.state != StateName::Error => vec![1.; CELLS],
-            (None, _) => {
-                meters::cells_from_left(crate::views::list::sort::share_of(t).0 as f32, CELLS)
-            }
+            (None, _) => meters::cells_from_left(pieces_share(t) as f32, CELLS),
         }
     }
 
@@ -343,12 +352,12 @@ impl DetailsView {
         let track = p.piece_miss;
         let fill_c = match t.state {
             StateName::Seeding | StateName::Done => p.green,
-            StateName::Checking => p.amber,
+            StateName::Checking | StateName::Moving => p.amber,
             StateName::Error => p.red,
             StateName::Paused | StateName::Queued if !t.finished => p.gray,
             _ => p.blue,
         };
-        let share = crate::views::list::sort::share_of(t).0;
+        let share = pieces_share(t);
         let cells = self.piece_cells(t);
         let counts = self.extra.avail.clone().unwrap_or_default();
         let avail = t
@@ -840,7 +849,7 @@ impl DetailsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let body = div().flex().flex_col();
-        let Some(rows) = self.peers.clone() else {
+        let Some(rows) = &self.peers else {
             return body
                 .p(px(16.))
                 .text_color(p.text_3)
@@ -895,7 +904,7 @@ impl DetailsView {
                         this.model.update(cx, |m, cx| m.ask_add_peers(Some(h), cx));
                     })),
             );
-        let shown = sorted(&rows, self.peer_sort, all);
+        let shown = sorted(rows, self.peer_sort, self.peer_back, all);
         if shown.is_empty() {
             let text = if matches!(t.state, StateName::Seeding | StateName::Downloading) {
                 L(
@@ -1057,10 +1066,10 @@ impl DetailsView {
                 header = header.child(
                     c.id(SharedString::from(format!("pane-th-{key:?}")))
                         .active(move |s| s.text_color(press))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.peer_sort = key;
-                            cx.notify();
-                        })),
+                        .debug_selector(move || format!("pane-th-{key:?}"))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.sort_peers(key, on, cx)),
+                        ),
                 );
             } else {
                 header = header.child(c);
@@ -1068,10 +1077,10 @@ impl DetailsView {
         }
         header = header.child(cell(24., false));
 
-        let mut table = div().flex().flex_col().child(header);
-        for (i, x) in shown.into_iter().enumerate() {
-            table = table.child(self.peer_line(i, x, &cols, p, cx, &cell, &line));
-        }
+        let rows = self.peer_list(&shown, 30., window, cx, |i, x, cx| {
+            self.peer_line(i, x, &cols, p, cx, &cell, &line)
+        });
+        let table = div().flex().flex_col().child(header).child(rows);
         let menu = self.peer_menu_layer(window, p, cx);
         body.child(head)
             .child(table)
@@ -1102,6 +1111,7 @@ impl DetailsView {
         let menu_peer = x.clone();
         let mut row = line(div())
             .id(SharedString::from(format!("pane-peer-{i}")))
+            .debug_selector(|| format!("pane-peer-{}", x.addr))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -1414,6 +1424,16 @@ mod tests {
         assert_eq!(fact_cols_for(560.), 2);
         assert_eq!(fact_cols_for(760.), 2);
         assert_eq!(fact_cols_for(200.), 1);
+    }
+
+    #[test]
+    fn the_pieces_stay_while_the_files_are_moved() {
+        let mut t = torrent("t", Kind::Intake, StateName::Moving);
+        (t.selected_bytes, t.progress_bytes) = (100, 100);
+        t.check_fraction = Some(0.43);
+        assert_eq!(pieces_share(&t), 1.0);
+        t.state = StateName::Checking;
+        assert!((pieces_share(&t) - 0.43).abs() < 0.001);
     }
 
     #[test]

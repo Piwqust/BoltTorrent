@@ -6,7 +6,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use bolttorrent_winint::{
@@ -19,11 +19,12 @@ use crate::{
     i18n::L,
     payload::{FileEntry, Payload, sha256_of},
     plan::{Action, Plan, Request, Step},
+    selfremove::{RUN_ONCE, RUN_ONCE_VALUE},
     state::{
         APP_EXE, CLASSIC_EXE, DOCS, LEGACY_UNINSTALL, OLD_ICON_LICENCE, RECORD, Record, SETUP_EXE,
-        SHORTCUT, UNINSTALL_KEY, open_copies, read_record, today,
+        SHORTCUT, UNINSTALL_KEY, data_elsewhere, open_copies, read_record, today,
     },
-    sys::{Shortcut, System, is_under, with_suffix},
+    sys::{Proc, Shortcut, System, is_under, with_suffix},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -156,6 +157,30 @@ fn reg_err(what: &str) -> impl Fn(std::io::Error) -> SetupError + '_ {
     }
 }
 
+/// An antivirus or the search indexer opens a new exe for a moment, and a file or a folder with an
+/// open file in it cannot be renamed meanwhile.
+const RENAME_PAUSES: [u64; 6] = [100, 200, 400, 800, 1500, 2000];
+
+/// `Fs::rename` that waits such a moment out, about five seconds at most.
+fn rename_patiently(sys: &System, from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut r = sys.fs.rename(from, to);
+    for ms in RENAME_PAUSES {
+        // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+        if !matches!(&r, Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33))) {
+            break;
+        }
+        sys.procs.sleep(Duration::from_millis(ms));
+        r = sys.fs.rename(from, to);
+    }
+    r
+}
+
+/// An old or half written file beside the installed ones.
+fn is_remnant(p: &Path) -> bool {
+    let name = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    name.ends_with(".new") || name.ends_with(".tmp") || name.contains(".old")
+}
+
 /// Whether a file in the install folder is one the setup put there (or a leftover of one).
 pub fn ours(name: &str, record: Option<&Record>) -> bool {
     let n = name.to_lowercase();
@@ -196,7 +221,7 @@ impl Run<'_> {
                     true => fs.remove_dir_all(p),
                     false => Ok(()),
                 },
-                Undo::Rename { from, to } => fs.rename(from, to),
+                Undo::Rename { from, to } => rename_patiently(self.sys, from, to),
                 Undo::Bytes { path, bytes } => match bytes {
                     Some(b) => fs.write_atomic(path, b),
                     None if fs.exists(path) => fs.remove_file(path),
@@ -283,26 +308,41 @@ impl Run<'_> {
         let (sys, plan) = (self.sys, self.plan);
         let procs = &*sys.procs;
         let dir = &plan.dir;
+        let wait_all = |left: &mut Vec<Proc>, time: Duration| {
+            let until = Instant::now() + time;
+            left.retain(|p| {
+                !procs.wait_exit(p.pid, until.saturating_duration_since(Instant::now()))
+            });
+        };
         let mut left = open_copies(sys, dir);
         if left.is_empty() {
             return Ok(());
         }
-        // `--do quit`: the open BoltTorrent saves its list and stops announcing, like the tray's Quit
+        // The BoltTorrent that started this update is closing already. It no longer listens to
+        // anybody: asking it would only leave a helper waiting for an answer.
+        if !self.req.leave_wait.is_zero() {
+            wait_all(&mut left, self.req.leave_wait);
+        }
+        // The open BoltTorrent saves its list and stops announcing, like the tray's Quit. One that
+        // does not know its signal (2.1.0) is asked with `--do quit`.
         let app = dir.join(APP_EXE);
-        if left
-            .iter()
-            .any(|p| p.exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case(APP_EXE)))
+        let mut deaf = false;
+        for p in &left {
+            deaf |= !procs.signal_quit(p.pid)
+                && p.exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case(APP_EXE));
+        }
+        if deaf
             && sys.fs.exists(&app)
             && let Err(e) = procs.ask_quit(&app)
         {
             self.note(format!("bolttorrent.exe --do quit: {e}"));
         }
-        left.retain(|p| !procs.wait_exit(p.pid, self.req.close_wait));
+        wait_all(&mut left, self.req.close_wait);
         // the classic window and old builds close on WM_CLOSE
         for p in &left {
             procs.close_windows(p.pid);
         }
-        left.retain(|p| !procs.wait_exit(p.pid, Duration::from_secs(10)));
+        wait_all(&mut left, Duration::from_secs(10));
         if left.is_empty() {
             return Ok(());
         }
@@ -456,7 +496,25 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// An uninstall before this run may have left the folder for the next sign-in to delete
+    /// (`selfremove::finalize`): not with a new BoltTorrent in it.
+    fn keep_folder(&mut self) -> Result<(), SetupError> {
+        let reg = self.sys.reg();
+        let path = self.sys.root.at(RUN_ONCE);
+        if let Some(v) = reg.get_value(&path, RUN_ONCE_VALUE) {
+            self.undo.push(Undo::Value {
+                path: path.clone(),
+                name: RUN_ONCE_VALUE.to_owned(),
+                value: Some(v),
+            });
+            reg.delete_value(&path, RUN_ONCE_VALUE)
+                .map_err(reg_err("RunOnce"))?;
+        }
+        Ok(())
+    }
+
     fn place_files(&mut self) -> Result<(), SetupError> {
+        self.keep_folder()?;
         let fs = &*self.sys.fs;
         let dir = self.plan.dir.clone();
         if let Some(stage) = self.stage_dir.clone() {
@@ -468,7 +526,11 @@ impl Run<'_> {
                 fs.create_dir_all(parent)
                     .map_err(|e| SetupError::io(parent, e))?;
             }
-            fs.rename(&stage, &dir).map_err(|e| SetupError::io(&dir, e))?;
+            rename_patiently(self.sys, &stage, &dir).map_err(|e| match e.raw_os_error() {
+                // writing here was allowed a moment ago: something holds a file
+                Some(5) => SetupError::Locked { path: dir.clone() },
+                _ => SetupError::io(&dir, e),
+            })?;
             self.undo.push(Undo::Rename {
                 from: dir,
                 to: stage,
@@ -480,7 +542,7 @@ impl Run<'_> {
             if fs.exists(&target) {
                 let old = dir.join(format!("{name}.old-{}", self.stamp));
                 // a running exe can be renamed but not overwritten; another program's lock stops it
-                fs.rename(&target, &old)
+                rename_patiently(self.sys, &target, &old)
                     .map_err(|e| SetupError::io(&target, e))?;
                 self.undo.push(Undo::Rename {
                     from: old.clone(),
@@ -488,7 +550,7 @@ impl Run<'_> {
                 });
                 self.olds.push(old);
             }
-            fs.rename(&staged, &target)
+            rename_patiently(self.sys, &staged, &target)
                 .map_err(|e| SetupError::io(&target, e))?;
             self.undo.push(Undo::Rename {
                 from: target,
@@ -624,6 +686,8 @@ impl Run<'_> {
             .list(dir)
             .unwrap_or_default()
             .iter()
+            // the old files are still there: Cleanup comes last
+            .filter(|f| !is_remnant(f))
             .filter_map(|f| sys.fs.len(f).ok())
             .sum::<u64>()
             / 1024;
@@ -663,12 +727,13 @@ impl Run<'_> {
 
     fn autostart(&mut self, on: bool) -> Result<(), SetupError> {
         let root = &self.sys.root;
-        let run = root.run_key();
-        self.undo.push(Undo::Value {
-            path: run.clone(),
-            name: winint::RUN_VALUE.to_owned(),
-            value: root.reg().get_value(&run, winint::RUN_VALUE),
-        });
+        for key in [root.run_key(), root.startup_approved_key()] {
+            self.undo.push(Undo::Value {
+                path: key.clone(),
+                name: winint::RUN_VALUE.to_owned(),
+                value: root.reg().get_value(&key, winint::RUN_VALUE),
+            });
+        }
         winint::set_autostart(root, on, &self.plan.dir.join(APP_EXE))
             .map_err(reg_err("Start with Windows"))
     }
@@ -712,6 +777,7 @@ impl Run<'_> {
     // ---- uninstall ----------------------------------------------------------------------------
 
     fn delete_data(&mut self) -> Result<(), SetupError> {
+        let elsewhere = data_elsewhere(self.sys);
         let data = &self.sys.paths.data;
         if self.sys.fs.exists(data) {
             self.sys.fs.trash(data).map_err(|e| {
@@ -724,6 +790,16 @@ impl Run<'_> {
                     data.display()
                 ))
             })?;
+        }
+        if let Some(dir) = elsewhere {
+            self.note(format!(
+                "{} {}",
+                L(
+                    "config.toml kept your list in another folder, which stays:",
+                    "По config.toml список хранился в\u{a0}другой папке, она осталась:",
+                ),
+                dir.display()
+            ));
         }
         Ok(())
     }
@@ -776,9 +852,8 @@ impl Run<'_> {
         }
         for p in fs.list(&dir).unwrap_or_default() {
             let name = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-            let stale = name == LEGACY_UNINSTALL
-                || (ours(&name, record.as_ref())
-                    && (name.ends_with(".new") || name.ends_with(".tmp") || name.contains(".old")));
+            let stale =
+                name == LEGACY_UNINSTALL || (ours(&name, record.as_ref()) && is_remnant(&p));
             if stale && !self.out.leftovers.contains(&p) {
                 let _ = fs.remove_file(&p);
             }

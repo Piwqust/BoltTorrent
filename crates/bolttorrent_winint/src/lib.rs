@@ -5,11 +5,12 @@
 //! only when the user presses the button; the installer calls the same functions, so a handler the
 //! installer turns off is handed back exactly as the app's own «off» does.
 
+pub mod quit;
 pub mod reg;
 
 use std::{path::Path, sync::Arc};
 
-use reg::{Hkcu, Reg};
+use reg::{Hkcu, Reg, Value};
 
 /// The app's AppUserModelID: toasts, taskbar grouping, the jump list, the Start menu shortcut.
 pub const APP_ID: &str = "dev.bolttorrent.app";
@@ -73,6 +74,11 @@ impl Root {
         self.at("Microsoft\\Windows\\CurrentVersion\\Run")
     }
 
+    /// Where Windows notes what the user switched off in Task Manager › Startup apps.
+    pub fn startup_approved_key(&self) -> String {
+        self.at("Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run")
+    }
+
     pub fn classes(&self, path: &str) -> String {
         self.at(&format!("Classes\\{path}"))
     }
@@ -122,11 +128,36 @@ fn points_to(command: Option<String>, exe: &Path) -> bool {
     command.is_some_and(|c| c.to_lowercase().contains(&exe))
 }
 
+/// Whether the command starts a BoltTorrent, this copy or another one (the portable one beside the
+/// installed one).
+fn starts_bolttorrent(command: &str, exe: &Path) -> bool {
+    if points_to(Some(command.to_owned()), exe) {
+        return true;
+    }
+    let command = command.trim_start().to_lowercase();
+    let program = match command.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or(rest),
+        None => command.split_inclusive(".exe").next().unwrap_or(&command),
+    };
+    let name = program.rsplit(['\\', '/']).next().unwrap_or(program);
+    matches!(name, "bolttorrent.exe" | "bolttorrent-classic.exe")
+}
+
 // ---- start with Windows ----------------------------------------------------------------------
 
 /// Whether BoltTorrent starts with Windows (any BoltTorrent entry counts, even one for an old path).
+/// An entry the user switched off in Task Manager does not.
 pub fn autostart(root: &Root) -> bool {
-    root.reg.get(&root.run_key(), RUN_VALUE).is_some()
+    root.reg.get(&root.run_key(), RUN_VALUE).is_some() && !autostart_refused(root)
+}
+
+/// Switched off in Task Manager or in Settings › Apps › Startup: Windows keeps the Run entry and
+/// notes the refusal here, with an odd first byte (2 or 6: on, 3 or 7: off).
+fn autostart_refused(root: &Root) -> bool {
+    matches!(
+        root.reg.get_value(&root.startup_approved_key(), RUN_VALUE),
+        Some(Value::Raw { data, .. }) if data.first().is_some_and(|b| b % 2 == 1)
+    )
 }
 
 /// The command under the Run key, if there is one.
@@ -139,8 +170,11 @@ pub fn autostart_value(exe: &Path) -> String {
     format!("{} --minimized", quoted(exe))
 }
 
-/// Adds `"<exe>" --minimized` to the Run key, or removes it.
+/// Adds `"<exe>" --minimized` to the Run key, or removes it. A refusal noted by Windows goes either
+/// way: with it, a new entry would not start.
 pub fn set_autostart(root: &Root, on: bool, exe: &Path) -> std::io::Result<()> {
+    root.reg
+        .delete_value(&root.startup_approved_key(), RUN_VALUE)?;
     if on {
         root.reg
             .set(&root.run_key(), RUN_VALUE, &autostart_value(exe))
@@ -163,7 +197,7 @@ fn user_choice(root: &Root, torrent: bool) -> Option<String> {
 
 fn command_of(root: &Root, class: &str) -> Option<String> {
     root.reg
-        .get(&root.classes(&format!("{class}\\shell\\open\\command")), "")
+        .get_text(&root.classes(&format!("{class}\\shell\\open\\command")), "")
 }
 
 /// Whether `.torrent` files and `magnet:` links open in this BoltTorrent now.
@@ -228,9 +262,10 @@ fn write_class(
 /// is already the handler the memory stays; with no handler there is nothing to give back.
 fn remember_torrent(root: &Root) -> std::io::Result<()> {
     let (reg, prev) = (root.reg(), root.prev_assoc());
-    match reg.get(&root.classes(".torrent"), "") {
-        Some(p) if p == PROG_TORRENT => Ok(()),
-        Some(p) if !p.is_empty() => reg.set(&prev, PREV_TORRENT, &p),
+    let key = root.classes(".torrent");
+    match (reg.get_text(&key, ""), reg.get_value(&key, "")) {
+        (Some(p), _) if p == PROG_TORRENT => Ok(()),
+        (Some(p), Some(v)) if !p.is_empty() => reg.set_value(&prev, PREV_TORRENT, &v),
         _ => reg.delete_value(&prev, PREV_TORRENT),
     }
 }
@@ -241,8 +276,8 @@ fn restore_torrent(root: &Root) -> std::io::Result<()> {
     let (reg, prev) = (root.reg(), root.prev_assoc());
     let key = root.classes(".torrent");
     if reg.get(&key, "").is_some_and(|p| p == PROG_TORRENT) {
-        match reg.get(&prev, PREV_TORRENT) {
-            Some(p) => reg.set(&key, "", &p)?,
+        match reg.get_value(&prev, PREV_TORRENT) {
+            Some(v) => reg.set_value(&key, "", &v)?,
             None => reg.delete_value(&key, "")?,
         }
     }
@@ -250,19 +285,20 @@ fn restore_torrent(root: &Root) -> std::io::Result<()> {
 }
 
 /// Remembers another program's `magnet:` handler (its name, URL Protocol, icon and command)
-/// before BoltTorrent writes its own over it.
+/// before BoltTorrent writes its own over it. When another copy of BoltTorrent has the links now,
+/// what that one remembered stays.
 fn remember_magnet(root: &Root, exe: &Path) -> std::io::Result<()> {
     let (reg, prev) = (root.reg(), root.prev_assoc());
     let command = command_of(root, "magnet");
-    if points_to(command.clone(), exe) {
+    if command.as_deref().is_some_and(|c| starts_bolttorrent(c, exe)) {
         return Ok(());
     }
     for (sub, name, kept) in MAGNET_VALUES {
         match command
             .as_ref()
-            .and_then(|_| reg.get(&root.classes(&format!("magnet{sub}")), name))
+            .and_then(|_| reg.get_value(&root.classes(&format!("magnet{sub}")), name))
         {
-            Some(v) => reg.set(&prev, kept, &v)?,
+            Some(v) => reg.set_value(&prev, kept, &v)?,
             None => reg.delete_value(&prev, kept)?,
         }
     }
@@ -270,15 +306,17 @@ fn remember_magnet(root: &Root, exe: &Path) -> std::io::Result<()> {
 }
 
 /// Puts the other program's `magnet:` handler back, or removes BoltTorrent's when there was none.
-/// A handler that is not BoltTorrent's now is left alone. The memory goes either way.
+/// A handler that is not BoltTorrent's now is left alone. The memory goes either way, unless
+/// another copy of BoltTorrent has the links: it will need it.
 fn restore_magnet(root: &Root, exe: &Path) -> std::io::Result<()> {
     let (reg, prev) = (root.reg(), root.prev_assoc());
-    if points_to(command_of(root, "magnet"), exe) {
-        if reg.get(&prev, "magnet.command").is_some() {
+    let command = command_of(root, "magnet");
+    if points_to(command.clone(), exe) {
+        if reg.get_value(&prev, "magnet.command").is_some() {
             for (sub, name, kept) in MAGNET_VALUES {
                 let key = root.classes(&format!("magnet{sub}"));
-                match reg.get(&prev, kept) {
-                    Some(v) => reg.set(&key, name, &v)?,
+                match reg.get_value(&prev, kept) {
+                    Some(v) => reg.set_value(&key, name, &v)?,
                     None => reg.delete_value(&key, name)?,
                 }
             }
@@ -286,6 +324,8 @@ fn restore_magnet(root: &Root, exe: &Path) -> std::io::Result<()> {
         } else {
             reg.delete_tree(&root.classes("magnet"))?;
         }
+    } else if command.is_some_and(|c| starts_bolttorrent(&c, exe)) {
+        return Ok(());
     }
     for (_, _, kept) in MAGNET_VALUES {
         reg.delete_value(&prev, kept)?;
@@ -458,6 +498,96 @@ pub(crate) mod tests {
             assert!(!autostart(r));
             set_autostart(r, false, exe).unwrap();
         });
+    }
+
+    /// Task Manager leaves the Run entry and writes its own note beside it.
+    #[test]
+    fn a_start_refused_in_task_manager_is_off_until_it_is_turned_on_here() {
+        on_both(|r| {
+            let exe = Path::new("C:\\Apps\\BoltTorrent\\bolttorrent.exe");
+            let note = |first: u8| {
+                let mut data = vec![0u8; 12];
+                data[0] = first;
+                let v = Value::Raw { kind: 3, data };
+                r.reg()
+                    .set_value(&r.startup_approved_key(), RUN_VALUE, &v)
+                    .unwrap();
+            };
+            set_autostart(r, true, exe).unwrap();
+            note(2);
+            assert!(autostart(r));
+            note(3);
+            assert!(!autostart(r), "Windows does not start it");
+            set_autostart(r, true, exe).unwrap();
+            assert!(autostart(r), "turned on again here");
+            note(3);
+            set_autostart(r, false, exe).unwrap();
+            assert_eq!(r.reg().get_value(&r.startup_approved_key(), RUN_VALUE), None);
+        });
+    }
+
+    const BOTH: Assoc = Assoc {
+        torrent: true,
+        magnet: true,
+    };
+
+    #[test]
+    fn a_second_copy_of_bolttorrent_keeps_what_the_first_one_replaced() {
+        on_both(|r| {
+            let portable = Path::new("D:\\Tools\\bolttorrent.exe");
+            let installed = Path::new("C:\\Apps\\BoltTorrent\\bolttorrent.exe");
+            let qbt = "\"C:\\qbt\\qbittorrent.exe\" \"%1\"";
+            let command = r.classes("magnet\\shell\\open\\command");
+            r.reg().set(&command, "", qbt).unwrap();
+            set_associations(r, portable, BOTH).unwrap();
+            set_associations(r, installed, BOTH).unwrap();
+            assert_eq!(associations(r, installed), BOTH);
+            set_associations(r, installed, Assoc::default()).unwrap();
+            assert_eq!(command_of(r, "magnet").as_deref(), Some(qbt));
+
+            // the links go to the portable one: removing the installed one leaves them there, and
+            // the portable one still knows whom it replaced
+            set_associations(r, installed, BOTH).unwrap();
+            set_associations(r, portable, BOTH).unwrap();
+            set_associations(r, installed, Assoc::default()).unwrap();
+            assert!(points_to(command_of(r, "magnet"), portable));
+            set_associations(r, portable, Assoc::default()).unwrap();
+            assert_eq!(command_of(r, "magnet").as_deref(), Some(qbt));
+            assert!(!r.reg().exists(&r.at("BoltTorrent")), "nothing is left");
+        });
+    }
+
+    #[test]
+    fn a_handler_with_a_variable_in_its_path_comes_back_as_it_was() {
+        on_both(|r| {
+            let exe = Path::new("C:\\Apps\\BoltTorrent\\bolttorrent.exe");
+            let text = "\"%ProgramFiles%\\qBittorrent\\qbittorrent.exe\" \"%1\"\0";
+            let theirs = Value::Raw {
+                kind: reg::REG_EXPAND_SZ,
+                data: text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            };
+            let command = r.classes("magnet\\shell\\open\\command");
+            r.reg().set_value(&command, "", &theirs).unwrap();
+            set_associations(r, exe, BOTH).unwrap();
+            assert_eq!(associations(r, exe), BOTH);
+            set_associations(r, exe, Assoc::default()).unwrap();
+            assert_eq!(r.reg().get_value(&command, ""), Some(theirs));
+        });
+    }
+
+    #[test]
+    fn which_commands_start_a_bolttorrent() {
+        let exe = Path::new("C:\\Apps\\BT\\bolttorrent.exe");
+        for (command, ours) in [
+            ("\"C:\\Apps\\BT\\bolttorrent.exe\" \"%1\"", true),
+            ("\"D:\\x y\\BoltTorrent.exe\" \"%1\"", true),
+            ("D:\\x\\bolttorrent.exe %1", true),
+            ("\"C:\\bolttorrent.exe\\qbittorrent.exe\" \"%1\"", false),
+            ("\"C:\\Program Files\\qBittorrent\\qbittorrent.exe\" \"%1\"", false),
+            ("", false),
+        ] {
+            assert_eq!(starts_bolttorrent(command, exe), ours, "{command}");
+        }
     }
 
     #[test]

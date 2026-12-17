@@ -29,6 +29,9 @@ const CONNECTION_ID_MAGIC: ConnectionId = 0x41727101980;
 
 pub type TransactionId = u32;
 
+/// How long to wait for an answer before the request is sent again, and after that.
+const REQUEST_WAITS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(10)];
+
 pub fn new_transaction_id() -> TransactionId {
     rand::rng().random()
 }
@@ -300,6 +303,11 @@ impl UdpTrackerClient {
         Ok(client)
     }
 
+    /// BoltTorrent: we have a socket for addresses of this family.
+    pub(crate) fn can_send_to(&self, addr: &SocketAddr) -> bool {
+        self.state.sock.can_send_to(addr)
+    }
+
     async fn run(self) -> anyhow::Result<()> {
         let mut buf = [0u8; 16384];
         loop {
@@ -365,16 +373,21 @@ impl UdpTrackerClient {
 
         let mut write_buf = [0u8; 1024];
         let len = request.serialize(tid_g.tid, &mut write_buf)?;
-        self.state
-            .sock
-            .send_to(&write_buf[..len], addr)
-            .await
-            .with_context(|| format!("error sending to {addr:?}"))?;
-
-        let response = tokio::time::timeout(Duration::from_secs(10), rx)
-            .await
-            .context("timeout connecting")?
-            .context("sender dead")?;
+        let mut rx = rx;
+        let mut answer = None;
+        // BoltTorrent: sent twice if need be, one lost packet is no failure (BEP 15).
+        for wait in REQUEST_WAITS {
+            self.state
+                .sock
+                .send_to(&write_buf[..len], addr)
+                .await
+                .with_context(|| format!("error sending to {addr:?}"))?;
+            if let Ok(r) = tokio::time::timeout(wait, &mut rx).await {
+                answer = Some(r);
+                break;
+            }
+        }
+        let response = answer.context("the tracker timed out")?.context("sender dead")?;
         match &response {
             Response::Error(e) => {
                 anyhow::bail!("remote errored: {e}")
@@ -415,10 +428,15 @@ impl UdpTrackerClient {
     ) -> anyhow::Result<AnnounceResponse> {
         let connection_id = self.get_connection_id(tracker).await?;
         let request = Request::Announce(connection_id, fields);
-        let response = self.request(tracker, request).await?;
+        let response = self.request(tracker, request).await;
         match response {
-            Response::Announce(r) => Ok(r),
-            other => bail!("unexpected response {other:?}, expected announce"),
+            Ok(Response::Announce(r)) => Ok(r),
+            other => {
+                // BoltTorrent: the tracker may have forgotten the connection (it restarted): the
+                // next try makes a new one.
+                self.state.locked.write().connections.remove(&tracker);
+                bail!("unexpected response {:?}, expected announce", other?)
+            }
         }
     }
 }

@@ -10,12 +10,15 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{Kind, StateName, Torrent},
+    api::{Kind, RemoveMode, StateName, Torrent},
     format::bytes,
     i18n::{L, Lang, count, lang},
     model::{AppModel, ToastTone},
     theme::{self, glyph},
-    views::dialogs::{Btn, DialogFocus, Frame, Shown, Size, btn, check, question, rich},
+    views::{
+        dialogs::{Btn, DialogFocus, Frame, Shown, Size, btn, check, question, rich},
+        list::actions::report_batch,
+    },
 };
 
 pub struct RemoveView {
@@ -46,8 +49,10 @@ impl RemoveView {
     fn remove(&mut self, cx: &mut Context<Self>) {
         let model = self.model.clone();
         let with_files = self.with_files;
-        let list: Vec<(String, String, Kind)> = {
+        let recycles;
+        let list: Vec<(String, Kind)> = {
             let m = model.read(cx);
+            recycles = to_bin(m);
             let hashes = m.removing.clone().unwrap_or_default();
             m.snap
                 .as_deref()
@@ -55,7 +60,7 @@ impl RemoveView {
                     s.torrents
                         .iter()
                         .filter(|t| hashes.contains(&t.info_hash))
-                        .map(|t| (t.info_hash.clone(), t.name.clone(), t.kind))
+                        .map(|t| (t.info_hash.clone(), t.kind))
                         .collect()
                 })
                 .unwrap_or_default()
@@ -64,28 +69,26 @@ impl RemoveView {
             m.ask_remove(None, cx);
             m.set_picked(Vec::new(), cx);
         });
+        // What goes with its files (Intake, when asked) and what only leaves the list.
+        let (with, without): (Vec<_>, Vec<_>) = list
+            .into_iter()
+            .partition(|(_, kind)| *kind == Kind::Intake && with_files);
+        let hashes = |l: Vec<(String, Kind)>| l.into_iter().map(|(h, _)| h).collect::<Vec<_>>();
+        let (with, without) = (hashes(with), hashes(without));
+        let backend = model.read(cx).backend();
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
-            // What went with its files (Intake, when asked) and what only left the list.
-            let (mut deleted, mut removed) = (0, 0);
-            for (hash, name, kind) in list {
-                let what = match lang() {
-                    Lang::En => format!("Couldn't remove “{name}”"),
-                    Lang::Ru => format!("Не удалось убрать «{name}»"),
-                };
-                let files = kind == Kind::Intake && with_files;
-                let task = model.update(cx, |m, cx| {
-                    let call = m.backend().remove(&hash, files);
-                    m.act(what, call, cx)
-                });
-                if task.await.is_some() {
-                    if files {
-                        deleted += 1;
-                    } else {
-                        removed += 1;
-                    }
+            let what = L("Couldn't remove", "Не удалось убрать");
+            let mut gone = [0, 0];
+            for (i, hashes) in [with, without].into_iter().enumerate() {
+                if hashes.is_empty() {
+                    continue;
                 }
+                let result = backend.remove_many(hashes, i == 0).await;
+                // Those whose files stayed are told by `report_batch`.
+                gone[i] = result.as_ref().map_or(0, |b| b.done.len() - b.left.len());
+                model.update(cx, |m, cx| report_batch(m, what, result, None, cx));
             }
-            if let Some(text) = removed_text(deleted, removed) {
+            if let Some(text) = removed_text(gone[0], gone[1], recycles) {
                 model.update(cx, |m, cx| {
                     m.toast(text, ToastTone::Ok, None, None, cx);
                 });
@@ -95,12 +98,19 @@ impl RemoveView {
     }
 }
 
-/// The toast after removing: how many went with their files and how many only left the list
-/// (Air's files are never deleted, so a mixed list says both).
-fn removed_text(deleted: usize, removed: usize) -> Option<String> {
-    let with = match lang() {
-        Lang::En => format!("Deleted with files: {deleted}"),
-        Lang::Ru => format!("Удалено с файлами: {deleted}"),
+/// Whether deleted files go to the Recycle Bin (Settings → Downloads).
+fn to_bin(m: &AppModel) -> bool {
+    (m.snap.as_deref()).is_some_and(|s| s.settings.adding.remove_mode == RemoveMode::RecycleBin)
+}
+
+/// The toast after removing: how many went with their files (`bin`: into the Recycle Bin) and
+/// how many only left the list (Air's files are never deleted, so a mixed list says both).
+fn removed_text(deleted: usize, removed: usize, bin: bool) -> Option<String> {
+    let with = match (lang(), bin) {
+        (Lang::En, false) => format!("Deleted with files: {deleted}"),
+        (Lang::Ru, false) => format!("Удалено с файлами: {deleted}"),
+        (Lang::En, true) => format!("Removed, files in the Recycle Bin: {deleted}"),
+        (Lang::Ru, true) => format!("Удалено, файлы в\u{a0}корзине: {deleted}"),
     };
     let only = |first: bool| match (lang(), first) {
         (Lang::En, true) => format!("Removed from the list: {removed}"),
@@ -120,6 +130,7 @@ impl Render for RemoveView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::colors(cx);
         let m = self.model.read(cx);
+        let bin = to_bin(m);
         let hashes = m.removing.clone();
         let list: Vec<_> = m
             .snap
@@ -243,17 +254,23 @@ impl Render for RemoveView {
                     " Файлы раздач Эфира не удаляются никогда.",
                 ));
             }
-            let label = match lang() {
-                Lang::En => format!(
+            let label = match (lang(), bin) {
+                (Lang::En, false) => format!(
                     "Also delete the downloaded files ({size}) — they skip the Recycle Bin and can't be restored"
                 ),
-                Lang::Ru => format!(
+                (Lang::Ru, false) => format!(
                     "Удалить и скачанные файлы ({size}) — без корзины, вернуть будет нельзя"
                 ),
+                (Lang::En, true) => {
+                    format!("Also move the downloaded files ({size}) to the Recycle Bin")
+                }
+                (Lang::Ru, true) => format!("Убрать и скачанные файлы ({size}) в\u{a0}корзину"),
             };
+            // Red is for what cannot be taken back.
+            let for_good = with_files && !bin;
             body = body.child(para.child(text)).child(
                 div()
-                    .when(with_files, |d| {
+                    .when(for_good, |d| {
                         d.px(px(10.))
                             .py(px(8.))
                             .rounded(theme::r(8.))
@@ -268,14 +285,14 @@ impl Render for RemoveView {
                         check("rm-files", with_files, false, label, &p)
                             .flex_1()
                             .min_w_0()
-                            .text_color(if with_files { p.red } else { p.text })
+                            .text_color(if for_good { p.red } else { p.text })
                             .font_weight(FontWeight::SEMIBOLD)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.with_files = !this.with_files;
                                 cx.notify();
                             })),
                     )
-                    .when(with_files, |d| {
+                    .when(for_good, |d| {
                         d.child(
                             crate::theme::svg_icon("triangle-alert", 16., p.red).flex_shrink_0(),
                         )
@@ -299,7 +316,7 @@ impl Render for RemoveView {
                 "rm-go",
                 // Removing takes something away, so it never wears the positive colour; deleting
                 // the files, which cannot be undone, is the solid red.
-                if with_files {
+                if with_files && !bin {
                     Btn::Danger
                 } else {
                     Btn::Caution
@@ -347,14 +364,16 @@ mod tests {
     fn a_mixed_list_says_what_lost_its_files_and_what_only_left() {
         let _g = crate::i18n::TEST_LOCK.lock();
         crate::i18n::set_lang(Lang::Ru);
-        assert_eq!(removed_text(0, 0), None);
-        assert_eq!(removed_text(2, 0).unwrap(), "Удалено с файлами: 2");
-        assert_eq!(removed_text(0, 3).unwrap(), "Убрано из списка: 3");
+        assert_eq!(removed_text(0, 0, false), None);
+        assert_eq!(removed_text(2, 0, false).unwrap(), "Удалено с файлами: 2");
+        assert_eq!(removed_text(0, 3, true).unwrap(), "Убрано из списка: 3");
         // Two Intake downloads with their files and an Air torrent, whose files stay.
         assert_eq!(
-            removed_text(2, 1).unwrap(),
+            removed_text(2, 1, false).unwrap(),
             "Удалено с файлами: 2; убрано из списка: 1"
         );
+        // «В корзину» of Settings: not "deleted", the files can be put back.
+        assert_eq!(removed_text(2, 0, true).unwrap(), "Удалено, файлы в\u{a0}корзине: 2");
         crate::i18n::set_lang(Lang::En);
     }
 }

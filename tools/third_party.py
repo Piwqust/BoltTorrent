@@ -57,9 +57,11 @@ def main():
             if {k["kind"] for k in d["dep_kinds"]} - {"dev"}:
                 stack.append(d["pkg"])
 
-    crates = sorted((pk[i] for i in seen if pk[i]["source"] is not None),
+    # A crate kept in vendor/ with a small change is still somebody else's.
+    theirs = lambda p: p["source"] is not None or "vendor" in Path(p["manifest_path"]).parts
+    crates = sorted((pk[i] for i in seen if theirs(pk[i])),
                     key=lambda p: (p["name"].lower(), p["version"]))
-    local = sorted((pk[i] for i in seen if pk[i]["source"] is None), key=lambda p: p["name"])
+    local = sorted((pk[i] for i in seen if not theirs(pk[i])), key=lambda p: p["name"])
 
     by_text = collections.OrderedDict()   # sha -> (text, [crate names])
     missing = []

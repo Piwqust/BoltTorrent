@@ -703,7 +703,9 @@ pub fn btn(
     p: &Palette,
 ) -> Stateful<Div> {
     let icon = g.map(|g| glyph_el(g, 16.));
-    btn_with(id.into(), v, size, icon, label.into(), disabled, p)
+    let id: SharedString = id.into();
+    let name = id.to_string();
+    btn_with(id, v, size, icon, label.into(), disabled, p).debug_selector(move || name)
 }
 
 /// `btn` with an icon of the set by its name.
@@ -1082,6 +1084,7 @@ pub fn select<V: 'static>(
     });
     let boxed = div()
         .id(SharedString::from(format!("{id}-sel")))
+        .debug_selector(move || format!("{id}-sel"))
         .flex_shrink_0()
         .min_w(px(width))
         .h(px(height))
@@ -1161,6 +1164,7 @@ pub fn select<V: 'static>(
             card = card.child(
                 div()
                     .id(SharedString::from(format!("{id}-opt-{i}")))
+                    .debug_selector(move || format!("{id}-opt-{i}"))
                     .h(px(28.))
                     .px(px(8.))
                     .rounded(theme::r(5.))

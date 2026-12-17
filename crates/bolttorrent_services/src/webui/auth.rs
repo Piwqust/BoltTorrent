@@ -5,6 +5,7 @@
 use std::{
     collections::HashMap,
     net::IpAddr,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -13,8 +14,15 @@ use parking_lot::Mutex;
 
 use super::settings::WebUiSettings;
 
-/// The session cookie's name (qBittorrent 5's default).
+/// The session cookie's name for programs (qBittorrent 5's default: some look for it by name).
 pub const COOKIE: &str = "SID";
+
+/// The session cookie's name for browsers, with the port in it. A browser sends the cookies of
+/// a computer to every port of it: with one name for all, BoltTorrent and a qBittorrent on the
+/// next port would sign each other out.
+pub fn port_cookie(port: u16) -> String {
+    format!("QBT_SID_{port}")
+}
 
 /// What a sync endpoint remembers for one client: the response id and the data it sent.
 #[derive(Default)]
@@ -23,10 +31,15 @@ pub struct Memory {
     pub data: serde_json::Value,
 }
 
+/// Most sync endpoints remembered for one session (or for one address let in without one):
+/// the list, and the peers of the torrents looked at last. The longest unused goes first.
+const MAX_MEMORIES: usize = 24;
+
 pub struct Session {
     pub last_seen: Instant,
-    /// "main" for `sync/maindata`, "peers:<hash>" for `sync/torrentPeers`.
-    pub memory: HashMap<String, Memory>,
+    /// "main" for `sync/maindata`, "peers:<hash>" for `sync/torrentPeers`; when it was last
+    /// asked for. Each has a lock of its own: comparing a long list holds up nobody else.
+    memory: HashMap<String, (Instant, Arc<Mutex<Memory>>)>,
     /// A client that sent Basic credentials: a digest of what it sent and of the stored hash,
     /// so the next request with the same credentials skips the slow PBKDF2 check.
     basic: Option<[u8; 32]>,
@@ -40,15 +53,37 @@ impl Session {
             basic: None,
         }
     }
+
+    fn memory(&mut self, key: String) -> Arc<Mutex<Memory>> {
+        if self.memory.len() >= MAX_MEMORIES
+            && !self.memory.contains_key(&key)
+            && let Some(oldest) = self
+                .memory
+                .iter()
+                .min_by_key(|(_, (used, _))| *used)
+                .map(|(k, _)| k.clone())
+        {
+            self.memory.remove(&oldest);
+        }
+        let entry = self
+            .memory
+            .entry(key)
+            .or_insert_with(|| (Instant::now(), Arc::default()));
+        entry.0 = Instant::now();
+        entry.1.clone()
+    }
 }
 
 /// Who a request belongs to. A signed-in browser has a random session id from its cookie; a
 /// client that needs no sign-in (bypass rules) or sends Basic credentials is known by its
 /// address. The two never mix: no cookie value reaches an address-keyed entry.
+///
+/// A client known by its address may also carry a cookie. It lets nobody in: it only tells the
+/// clients behind one address apart, so that each gets the changes since its own last answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionKey {
     Sid(String),
-    Client(IpAddr),
+    Client(IpAddr, Option<String>),
 }
 
 #[derive(Default)]
@@ -441,8 +476,8 @@ impl Auth {
     }
 
     /// The entry of a client that needs no sign-in (bypass rules): keyed by its address, so
-    /// sync data still works for it.
-    pub fn touch_bypass(&self, ip: IpAddr, timeout_secs: u32) -> SessionKey {
+    /// sync data still works for it. `tab`: the cookie that tells it from others there.
+    pub fn touch_bypass(&self, ip: IpAddr, tab: Option<String>, timeout_secs: u32) -> SessionKey {
         let mut clients = self.clients.lock();
         if clients
             .get(&ip)
@@ -454,7 +489,7 @@ impl Auth {
             .entry(ip)
             .and_modify(|s| s.last_seen = Instant::now())
             .or_insert_with(Session::new);
-        SessionKey::Client(ip)
+        SessionKey::Client(ip, tab)
     }
 
     /// Basic credentials: checked with PBKDF2 once, then remembered for this address (as a
@@ -462,6 +497,7 @@ impl Auth {
     pub async fn basic(
         &self,
         ip: IpAddr,
+        tab: Option<String>,
         settings: &WebUiSettings,
         username: &str,
         password: &str,
@@ -476,7 +512,7 @@ impl Auth {
                 })
             {
                 s.last_seen = Instant::now();
-                return Ok(SessionKey::Client(ip));
+                return Ok(SessionKey::Client(ip, tab));
             }
         }
         self.check_credentials(ip, settings, username, password)
@@ -485,7 +521,7 @@ impl Auth {
         let s = clients.entry(ip).or_insert_with(Session::new);
         s.last_seen = Instant::now();
         s.basic = Some(seen);
-        Ok(SessionKey::Client(ip))
+        Ok(SessionKey::Client(ip, tab))
     }
 
     pub fn logout(&self, sid: &str) {
@@ -517,30 +553,24 @@ impl Auth {
         self.sessions.lock().len()
     }
 
-    /// Runs `f` on a session's memory for `key`.
-    pub fn with_memory<T>(
-        &self,
-        who: Option<&SessionKey>,
-        key: &str,
-        f: impl FnOnce(&mut Memory) -> T,
-    ) -> T {
+    /// A client's memory for `key`; an empty one that nobody keeps when it has no session.
+    pub fn memory(&self, who: Option<&SessionKey>, key: &str) -> Arc<Mutex<Memory>> {
         match who {
-            Some(SessionKey::Sid(sid)) => {
-                let mut sessions = self.sessions.lock();
-                match sessions.get_mut(sid) {
-                    Some(s) => f(s.memory.entry(key.to_owned()).or_default()),
-                    None => f(&mut Memory::default()),
-                }
+            Some(SessionKey::Sid(sid)) => self
+                .sessions
+                .lock()
+                .get_mut(sid)
+                .map(|s| s.memory(key.to_owned())),
+            Some(SessionKey::Client(ip, tab)) => {
+                let key = match tab {
+                    Some(tab) => format!("{tab} {key}"),
+                    None => key.to_owned(),
+                };
+                self.clients.lock().get_mut(ip).map(|s| s.memory(key))
             }
-            Some(SessionKey::Client(ip)) => {
-                let mut clients = self.clients.lock();
-                match clients.get_mut(ip) {
-                    Some(s) => f(s.memory.entry(key.to_owned()).or_default()),
-                    None => f(&mut Memory::default()),
-                }
-            }
-            None => f(&mut Memory::default()),
+            None => None,
         }
+        .unwrap_or_default()
     }
 }
 
@@ -656,8 +686,8 @@ pub fn bypassed(ip: IpAddr, settings: &WebUiSettings) -> bool {
 
 // ---- cross-site requests and the Host header --------------------------------------------------
 
-/// (host, port) of a `Host` header; the port defaults to the scheme's.
-fn split_host(value: &str, default_port: u16) -> Option<(String, u16)> {
+/// (host, port) of a `Host` header; the port only when it is written.
+fn split_host(value: &str) -> Option<(String, Option<u16>)> {
     let value = value.trim();
     if value.is_empty() {
         return None;
@@ -665,49 +695,61 @@ fn split_host(value: &str, default_port: u16) -> Option<(String, u16)> {
     let (host, port) = if let Some(rest) = value.strip_prefix('[') {
         let (h, tail) = rest.split_once(']')?;
         let port = match tail {
-            "" => default_port,
-            t => t.strip_prefix(':')?.parse().ok()?,
+            "" => None,
+            t => Some(t.strip_prefix(':')?.parse().ok()?),
         };
         (h.to_owned(), port)
     } else {
         match value.rsplit_once(':') {
-            Some((h, p)) if !h.contains(':') => (h.to_owned(), p.parse().ok()?),
-            Some(_) => (value.to_owned(), default_port),
-            None => (value.to_owned(), default_port),
+            Some((h, p)) if !h.contains(':') => (h.to_owned(), Some(p.parse().ok()?)),
+            Some(_) | None => (value.to_owned(), None),
         }
     };
     Some((host.to_ascii_lowercase(), port))
 }
 
-/// (host, port) of an `Origin` or `Referer` URL.
-fn url_authority(value: &str) -> Option<(String, u16)> {
-    let url = url::Url::parse(value.trim()).ok()?;
-    let host = match url.host()? {
-        url::Host::Domain(d) => d.to_ascii_lowercase(),
-        url::Host::Ipv4(ip) => ip.to_string(),
-        url::Host::Ipv6(ip) => ip.to_string(),
+/// An `Origin` or `Referer` URL names one of the `targets` (host, port as written). The ports
+/// are compared as they are written, as in qBittorrent: a reverse proxy that ends HTTPS passes
+/// `Host: name` on over plain HTTP while the browser says `https://name`, and neither has one.
+fn names_one_of(value: &str, targets: &[(String, Option<u16>)]) -> bool {
+    let Ok(url) = url::Url::parse(value.trim()) else {
+        return false;
     };
-    Some((host, url.port_or_known_default()?))
+    let host = match url.host() {
+        Some(url::Host::Domain(d)) => d.to_ascii_lowercase(),
+        Some(url::Host::Ipv4(ip)) => ip.to_string(),
+        Some(url::Host::Ipv6(ip)) => ip.to_string(),
+        None => return false,
+    };
+    targets.iter().any(|(target, port)| {
+        *target == host
+            && match (url.port(), port) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a == *b,
+                // "https://name" and "name:443" are one place
+                (None, Some(b)) => url.port_or_known_default() == Some(*b),
+                (Some(_), None) => false,
+            }
+    })
 }
 
 /// qBittorrent's CSRF protection: a browser request from another site is refused. `Origin`
-/// and `Referer`, when sent, must name the same host and port as `Host`; `Sec-Fetch-Site`
+/// and `Referer`, when sent, must name the same host and port as `Host` (or, behind a trusted
+/// reverse proxy, as `X-Forwarded-Host`: `hosts` has all that count); `Sec-Fetch-Site`
 /// (5.3) must not say the request came from another site. A client that sends none of them
 /// (a program, not a page) passes.
 pub fn same_origin(
-    host: Option<&str>,
+    hosts: &[&str],
     origin: Option<&str>,
     referer: Option<&str>,
     fetch_site: Option<&str>,
-    https: bool,
 ) -> bool {
     if let Some(site) = fetch_site
         && matches!(site.trim(), "cross-site" | "same-site")
     {
         return false;
     }
-    let default_port = if https { 443 } else { 80 };
-    let target = host.and_then(|h| split_host(h, default_port));
+    let targets: Vec<_> = hosts.iter().filter_map(|h| split_host(h)).collect();
     for value in [origin, referer].into_iter().flatten() {
         if value.trim().is_empty() || value.trim() == "null" {
             if origin.is_some_and(|o| o.trim() == "null") {
@@ -715,9 +757,8 @@ pub fn same_origin(
             }
             continue;
         }
-        match (url_authority(value), &target) {
-            (Some(a), Some(t)) if a.0 == t.0 && a.1 == t.1 => {}
-            _ => return false,
+        if !names_one_of(value, &targets) {
+            return false;
         }
     }
     true
@@ -755,7 +796,7 @@ pub fn wildcard_match(pattern: &str, text: &str) -> bool {
 /// The Host header names this server: the address the connection came in on, a loopback
 /// name, or one of the server domains.
 pub fn host_valid(host: Option<&str>, local: IpAddr, domains: &str) -> bool {
-    let Some((name, _)) = host.and_then(|h| split_host(h, 0)) else {
+    let Some((name, _)) = host.and_then(split_host) else {
         return false;
     };
     if let Ok(ip) = name.parse::<IpAddr>() {
@@ -835,7 +876,7 @@ pub fn own_host_names() -> &'static [String] {
 /// refused. Signed-in clients are checked as qBittorrent does (`host_valid`).
 pub fn bypass_allows(ip: IpAddr, host: Option<&str>, settings: &WebUiSettings) -> bool {
     let ip = canonical(ip);
-    let Some((name, _)) = host.and_then(|h| split_host(h, 0)) else {
+    let Some((name, _)) = host.and_then(split_host) else {
         return false;
     };
     let name = name.trim_end_matches('.');
@@ -1004,38 +1045,31 @@ mod tests {
 
     #[test]
     fn cross_site_requests() {
-        let h = Some("localhost:8080");
-        assert!(same_origin(h, None, None, None, false));
+        let h = &["localhost:8080"][..];
+        assert!(same_origin(h, None, None, None));
         assert!(same_origin(
             h,
             Some("http://localhost:8080"),
             Some("http://localhost:8080/index.html"),
-            Some("same-origin"),
-            false
+            Some("same-origin")
         ));
-        assert!(!same_origin(
-            h,
-            Some("http://evil.example"),
-            None,
-            None,
-            false
-        ));
-        assert!(!same_origin(
-            h,
-            None,
-            Some("http://localhost:8081/"),
-            None,
-            false
-        ));
-        assert!(!same_origin(h, None, None, Some("cross-site"), false));
-        assert!(!same_origin(h, Some("null"), None, None, false));
-        assert!(same_origin(
-            Some("example.com"),
-            Some("https://example.com"),
-            None,
-            None,
-            true
-        ));
+        assert!(!same_origin(h, Some("http://evil.example"), None, None));
+        assert!(!same_origin(h, None, Some("http://localhost:8081/"), None));
+        assert!(!same_origin(h, None, None, Some("cross-site")));
+        assert!(!same_origin(h, Some("null"), None, None));
+        assert!(!same_origin(&[], Some("http://localhost:8080"), None, None));
+        // ports as they are written: HTTPS here, or ended by a proxy that passes plain HTTP on
+        let qb = &["qb.example.com"][..];
+        assert!(same_origin(qb, Some("https://qb.example.com"), Some("https://qb.example.com/"), None));
+        assert!(same_origin(qb, Some("http://qb.example.com"), None, None));
+        assert!(same_origin(&["qb.example.com:443"], Some("https://qb.example.com"), None, None));
+        assert!(!same_origin(qb, Some("https://evil.example.com"), None, None));
+        assert!(!same_origin(qb, Some("https://qb.example.com:8443"), None, None));
+        assert!(!same_origin(&["qb.example.com:80"], Some("https://qb.example.com"), None, None));
+        // the name a trusted proxy says the browser asked for
+        let proxied = &["127.0.0.1:8080", "qb.example.com"][..];
+        assert!(same_origin(proxied, Some("https://qb.example.com"), None, None));
+        assert!(!same_origin(proxied, Some("https://evil.example"), None, None));
     }
 
     #[test]
@@ -1105,14 +1139,43 @@ mod tests {
     fn bypass_entries_are_never_reached_by_a_cookie() {
         let auth = Auth::default();
         let local = ip("127.0.0.1");
-        assert_eq!(auth.touch_bypass(local, 3600), SessionKey::Client(local));
+        assert_eq!(
+            auth.touch_bypass(local, None, 3600),
+            SessionKey::Client(local, None)
+        );
         for forged in ["bypass:127.0.0.1", "127.0.0.1", "bypass:::1", ""] {
             assert!(!auth.touch(forged, 3600), "{forged}");
         }
+        // nor does the cookie that only tells two bypassed clients apart sign anybody in
+        let tab = new_sid();
+        auth.touch_bypass(local, Some(tab.clone()), 3600);
+        assert!(!auth.touch(&tab, 3600));
         // a lost bypass entry does not live forever with "no timeout"
         assert!(!client_expired(Instant::now(), 0));
         auth.clear_clients();
         assert!(auth.clients.lock().is_empty());
+    }
+
+    #[test]
+    fn clients_behind_one_address_have_memories_of_their_own() {
+        let auth = Auth::default();
+        let home = ip("192.168.1.2");
+        let one = auth.touch_bypass(home, Some("a".repeat(32)), 3600);
+        let two = auth.touch_bypass(home, Some("b".repeat(32)), 3600);
+        let none = auth.touch_bypass(home, None, 3600);
+        for (who, rid) in [(&one, 1), (&two, 2), (&none, 3)] {
+            auth.memory(Some(who), "main").lock().rid = rid;
+        }
+        for (who, rid) in [(&one, 1), (&two, 2), (&none, 3)] {
+            assert_eq!(auth.memory(Some(who), "main").lock().rid, rid);
+        }
+        // a client that comes with a new cookie every time keeps no more than the limit
+        for i in 0..100 {
+            let who = auth.touch_bypass(home, Some(format!("{i:032}")), 3600);
+            auth.memory(Some(&who), "main").lock().rid = 9;
+        }
+        assert_eq!(auth.clients.lock()[&home].memory.len(), MAX_MEMORIES);
+        assert_eq!(auth.memory(Some(&one), "main").lock().rid, 0, "the oldest went");
     }
 
     #[tokio::test(flavor = "multi_thread")]

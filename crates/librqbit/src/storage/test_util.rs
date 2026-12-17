@@ -69,6 +69,10 @@ impl TorrentStorage for Probe {
         self.completed.lock().push(piece_index.get());
         Ok(())
     }
+
+    fn data_flusher(&self) -> Option<crate::storage::DataFlusher> {
+        Some(std::sync::Arc::new(|| Ok(())))
+    }
 }
 
 // Everything a wrapper has to pass through to the storage it wraps and can't decide on
@@ -80,5 +84,10 @@ pub(crate) fn assert_forwards_defaults<S: TorrentStorage>(storage: &S, probe: &P
         vec![1],
         "on_piece_completed() didn't reach the storage: a store that makes a piece \
          visible there never gets told"
+    );
+    assert!(
+        storage.data_flusher().is_some(),
+        "data_flusher() didn't reach the storage: the list of checked pieces would be saved \
+         before their data"
     );
 }

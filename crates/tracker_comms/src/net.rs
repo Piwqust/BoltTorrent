@@ -4,10 +4,15 @@
 //! tracker traffic (including DNS) through one network adapter, which the default
 //! implementation cannot do.
 
-use std::net::IpAddr;
+use std::{net::IpAddr, time::Duration};
 
 use futures::future::BoxFuture;
 use url::Url;
+
+/// The longest an HTTP announce may take in all, and the longest answer (the same as of the
+/// client bound to an adapter).
+const HTTP_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
+const MAX_BODY: usize = 4 * 1024 * 1024;
 
 pub struct HttpResponse {
     pub status: u16,
@@ -67,9 +72,17 @@ impl TrackerNet for SystemTrackerNet {
     fn http_get(&self, url: Url) -> BoxFuture<'static, anyhow::Result<HttpResponse>> {
         let client = self.client.clone();
         Box::pin(async move {
-            let response = client.get(url).send().await?;
+            // BoltTorrent: reqwest has no limits of its own. A tracker that took the connection and
+            // never answered held this announce, and its place among the session's, for ever.
+            let mut response = client.get(url).timeout(HTTP_TIMEOUT).send().await?;
             let status = response.status().as_u16();
-            let body = response.bytes().await?.to_vec();
+            let mut body = Vec::new();
+            while let Some(chunk) = response.chunk().await? {
+                if body.len() + chunk.len() > MAX_BODY {
+                    anyhow::bail!("the answer is longer than {MAX_BODY} bytes");
+                }
+                body.extend_from_slice(&chunk);
+            }
             Ok(HttpResponse { status, body })
         })
     }
@@ -81,5 +94,40 @@ impl TrackerNet for SystemTrackerNet {
                 .map(|a| a.ip())
                 .collect())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Serves `head` and then zeros without an end, or nothing more.
+    async fn server(head: &'static [u8], endless: bool) -> Url {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/announce", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let _ = s.read(&mut [0u8; 4096]).await;
+            let _ = s.write_all(head).await;
+            while endless && s.write_all(&[b'0'; 65536]).await.is_ok() {}
+            std::future::pending::<()>().await;
+        });
+        Url::parse(&url).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_tracker_that_never_ends_its_answer_is_given_up() {
+        let net = SystemTrackerNet::new(reqwest::Client::new());
+        let wait = Duration::from_secs(20);
+        let silent = server(b"", false).await;
+        let r = tokio::time::timeout(wait, net.http_get(silent)).await;
+        assert!(r.expect("no time limit").is_err());
+        let endless = server(b"HTTP/1.1 200 OK\r\n\r\n", true).await;
+        let r = tokio::time::timeout(wait, net.http_get(endless)).await;
+        assert!(r.expect("no limit of size").is_err());
+        let good = server(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nde", false).await;
+        let r = tokio::time::timeout(wait, net.http_get(good)).await;
+        assert_eq!(r.unwrap().unwrap().body, b"de");
     }
 }

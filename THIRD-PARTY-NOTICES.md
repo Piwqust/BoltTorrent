@@ -25,6 +25,12 @@ Downloaded at run time, not part of the repository or the installer:
 
 | Crate | Licence | Origin |
 | --- | --- | --- |
+| bolttorrent 2.2.0 | Apache-2.0 | BoltTorrent |
+| bolttorrent-core 0.1.0 | Apache-2.0 | BoltTorrent |
+| bolttorrent-desktop 2.2.0 | Apache-2.0 | BoltTorrent |
+| bolttorrent-services 2.2.0 | Apache-2.0 | BoltTorrent |
+| bolttorrent-setup 2.2.0 | Apache-2.0 | BoltTorrent |
+| bolttorrent-winint 2.2.0 | Apache-2.0 | BoltTorrent |
 | librqbit 9.1.0 | Apache-2.0 | https://github.com/ikatson/rqbit |
 | librqbit-bencode 9.1.0 | Apache-2.0 | https://github.com/ikatson/rqbit |
 | librqbit-buffers 9.1.0 | Apache-2.0 | BoltTorrent |
@@ -38,12 +44,6 @@ Downloaded at run time, not part of the repository or the installer:
 | librqbit-sha1-wrapper 9.1.0 | Apache-2.0 | https://github.com/ikatson/rqbit |
 | librqbit-tracker-comms 9.1.0 | Apache-2.0 | https://github.com/ikatson/rqbit |
 | librqbit-upnp 9.1.0 | Apache-2.0 | https://github.com/ikatson/rqbit |
-| bolttorrent 0.1.0 | Apache-2.0 | BoltTorrent |
-| bolttorrent-core 0.1.0 | Apache-2.0 | BoltTorrent |
-| bolttorrent-desktop 2.1.0 | Apache-2.0 | BoltTorrent |
-| bolttorrent-services 2.1.0 | Apache-2.0 | BoltTorrent |
-| bolttorrent-setup 2.1.0 | Apache-2.0 | BoltTorrent |
-| bolttorrent-winint 2.1.0 | Apache-2.0 | BoltTorrent |
 
 ## Crates from crates.io (653)
 
@@ -52,10 +52,10 @@ By licence expression (as each crate declares it):
 | Licence | Crates |
 | --- | --- |
 | MIT OR Apache-2.0 | 299 |
-| MIT | 134 |
+| MIT | 133 |
 | Apache-2.0 OR MIT | 51 |
 | Apache-2.0 | 35 |
-| MIT/Apache-2.0 | 28 |
+| MIT/Apache-2.0 | 29 |
 | Unicode-3.0 | 22 |
 | Unlicense OR MIT | 16 |
 | BSD-3-Clause | 11 |
@@ -328,6 +328,7 @@ By licence expression (as each crate declares it):
 | hybrid-array | 0.4.15 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hybrid-array |
 | hyper | 1.12.0 | MIT | https://github.com/hyperium/hyper |
 | hyper-rustls | 0.27.10 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/hyper-rustls |
+| hyper-tls | 0.6.0 | MIT/Apache-2.0 | https://github.com/hyperium/hyper-tls |
 | hyper-util | 0.1.21 | MIT | https://github.com/hyperium/hyper-util |
 | icu_collections | 2.4.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | icu_locale_core | 2.4.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
@@ -410,7 +411,6 @@ By licence expression (as each crate declares it):
 | native-tls | 0.2.18 | MIT OR Apache-2.0 | https://github.com/rust-native-tls/rust-native-tls |
 | network-interface | 2.0.5 | MIT OR Apache-2.0 | https://github.com/EstebanBorai/network-interface |
 | new_debug_unreachable | 1.0.6 | MIT | https://github.com/mbrubeck/rust-debug-unreachable |
-| nix | 0.30.1 | MIT | https://github.com/nix-rust/nix |
 | no_std_io2 | 0.9.4 | Apache-2.0 OR MIT | https://github.com/wcampbell0x2a/no-std-io2 |
 | nohash-hasher | 0.2.0 | Apache-2.0 OR MIT | https://github.com/paritytech/nohash-hasher |
 | nom | 8.0.0 | MIT | https://github.com/rust-bakery/nom |
@@ -985,7 +985,7 @@ limitations under the License.
 
 ### 3. Permission is hereby granted, free of charge, to any
 
-Used by 338 crate(s), with their copyright lines:
+Used by 339 crate(s), with their copyright lines:
 
 - adler2 2.0.1
 - aligned 0.4.3: Copyright (c) 2017 Jorge Aparicio
@@ -1108,6 +1108,7 @@ Used by 338 crate(s), with their copyright lines:
 - hybrid-array 0.4.15: Copyright (c) 2022-2026 The RustCrypto Project Developers
 - hyper 1.12.0: Copyright (c) 2014-2026 Sean McArthur
 - hyper-rustls 0.27.10: Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
+- hyper-tls 0.6.0: Copyright (c) 2017 Sean McArthur
 - hyper-util 0.1.21: Copyright (c) 2023-2025 Sean McArthur
 - idna 1.1.0: Copyright (c) 2013-2025 The rust-url developers
 - idna_adapter 1.2.2: Copyright (c) The rust-url developers
@@ -1382,7 +1383,7 @@ You may use this code under the terms of either license.
 
 ### 5. The MIT License (MIT)
 
-Used by 68 crate(s), with their copyright lines:
+Used by 67 crate(s), with their copyright lines:
 
 - aho-corasick 1.1.5: Copyright (c) 2015 Andrew Gallant
 - arraydeque 0.5.1: Copyright (c) 2018 Andy Lok <andylokandy@hotmail.com>
@@ -1425,7 +1426,6 @@ Used by 68 crate(s), with their copyright lines:
 - lsp-types 0.97.0: Copyright (c) 2016 Markus Westerlind
 - memchr 2.8.3: Copyright (c) 2015 Andrew Gallant
 - mime_guess 2.0.5: Copyright (c) 2015 Austin Bonander
-- nix 0.30.1: Copyright (c) 2015 Carl Lerche + nix-rust Authors
 - nu-ansi-term 0.50.3: Copyright (c) 2014 Benjamin Sago; Copyright (c) 2021-2022 The Nushell Project Developers
 - oorandom 11.1.5: Copyright (c) 2019 Simon Heath
 - quick-xml 0.41.0: Copyright (c) 2016 Johann Tuffe
@@ -1528,7 +1528,7 @@ For more information, please refer to <http://unlicense.org/>
 
 ### 7. Apache License
 
-Used by 285 crate(s), with their copyright lines:
+Used by 286 crate(s), with their copyright lines:
 
 - aligned 0.4.3: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - arc-swap 1.9.3: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
@@ -1641,6 +1641,7 @@ Used by 285 crate(s), with their copyright lines:
 - httpdate 1.0.3: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - hybrid-array 0.4.15: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - hyper-rustls 0.27.10: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
+- hyper-tls 0.6.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - idna 1.1.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - idna_adapter 1.2.2: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - imgref 1.12.3: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]

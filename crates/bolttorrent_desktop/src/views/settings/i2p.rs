@@ -156,7 +156,7 @@ impl SettingsView {
     }
 
     /// Saves the I2P settings with one change; «Отменить» puts the fields that changed back.
-    fn save_i2p(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut I2pSettings)) {
+    pub(super) fn save_i2p(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut I2pSettings)) {
         let Some(view) = &self.i2p.view else { return };
         let old = view.settings.clone();
         let mut next = old.clone();
@@ -174,17 +174,17 @@ impl SettingsView {
         if let Some(job) = self.i2p.turns.ask(next.clone(), newest) {
             self.send_i2p(job, cx);
         }
-        self.i2p_saved(old, next, cx);
+        self.i2p_saved(old, next);
         cx.notify();
     }
 
     /// The I2P settings were saved over `old`: «Отменить» puts back what changed (apart from
     /// `save_i2p`, which is generic).
-    fn i2p_saved(&mut self, old: I2pSettings, new: I2pSettings, cx: &mut Context<Self>) {
-        self.saved(
-            move |this, cx| this.save_i2p(cx, move |s| *s = carry(s, &new, &old)),
-            cx,
-        );
+    fn i2p_saved(&mut self, old: I2pSettings, new: I2pSettings) {
+        let a = self.announce_later(Box::new(move |this: &mut Self, cx: &mut Context<Self>| {
+            this.save_i2p(cx, move |s| *s = carry(s, &new, &old))
+        }));
+        self.i2p.turns.announce(a);
     }
 
     fn send_i2p(&mut self, next: I2pSettings, cx: &mut Context<Self>) {
@@ -200,10 +200,14 @@ impl SettingsView {
             )
         });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            task.await;
-            let _ = this.update(cx, |this, cx| match this.i2p.turns.done() {
-                Some(next) => this.send_i2p(next, cx),
-                None => this.load_i2p(cx),
+            let ok = task.await.is_some();
+            let _ = this.update(cx, |this, cx| {
+                let (next, said) = this.i2p.turns.done(ok);
+                this.say(said, cx);
+                match next {
+                    Some(next) => this.send_i2p(next, cx),
+                    None => this.load_i2p(cx),
+                }
             });
         })
         .detach();

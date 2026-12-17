@@ -359,6 +359,12 @@ impl<'a> History<'a> {
         sum
     }
 
+    /// How many days of `span` have history: what "a day" is an average over. The program may
+    /// be younger than the period, or was not started on some of its days.
+    pub fn kept_days(&self, span: Span) -> u64 {
+        (self.within(span).count() as u64).max(1)
+    }
+
     /// Whether the daily history reaches back to the start of `span`, so its sum is whole.
     pub fn covers(&self, span: Span) -> bool {
         self.first().is_some_and(|first| first <= span.start)
@@ -572,13 +578,6 @@ impl Rank {
     }
 }
 
-/// A torrent's ratio: sent over what it took, or over its size when it took less (Air's
-/// own files, a download not finished).
-pub fn torrent_ratio(t: &Torrent) -> Option<f64> {
-    let base = t.downloaded_bytes.max(t.total_bytes);
-    (base > 0).then(|| t.uploaded_bytes as f64 / base as f64)
-}
-
 /// The first `n` torrents by `rank`, best first, with their value.
 pub fn top(torrents: &[Torrent], rank: Rank, n: usize) -> Vec<(&Torrent, f64)> {
     let mut ranked: Vec<(&Torrent, f64)> = torrents
@@ -586,8 +585,8 @@ pub fn top(torrents: &[Torrent], rank: Rank, n: usize) -> Vec<(&Torrent, f64)> {
         .filter_map(|t| {
             let v = match rank {
                 Rank::Uploaded => t.uploaded_bytes as f64,
-                Rank::Ratio if t.uploaded_bytes > 0 => torrent_ratio(t)?,
-                Rank::Ratio => 0.,
+                // The same number the list and the details show.
+                Rank::Ratio => crate::present::copies(t),
                 Rank::Seeding => t.seeding_secs as f64,
             };
             (v > 0.).then_some((t, v))
@@ -660,11 +659,16 @@ pub fn groups(torrents: &[Torrent], by: Group) -> Vec<GroupRow> {
 
 /// The daily history as CSV, oldest first: bytes, Air's and Intake's parts (empty on days that
 /// kept no split), the peak speed with its local time and tab, the most peers at once.
+///
+/// The first line names the separator for Excel: opened with a double click, it would split by
+/// Windows' list separator, which is a semicolon with Russian settings, and put every row in
+/// one column. Excel does not show the line; a program that reads the file on its own skips it.
 pub fn csv(days: &[DayTotal]) -> String {
     let mut rows: Vec<&DayTotal> = days.iter().collect();
     rows.sort_by(|a, b| a.date.cmp(&b.date));
     let mut out = String::from(
-        "date,uploaded_bytes,downloaded_bytes,air_uploaded_bytes,air_downloaded_bytes,\
+        "sep=,\r\n\
+         date,uploaded_bytes,downloaded_bytes,air_uploaded_bytes,air_downloaded_bytes,\
          intake_uploaded_bytes,intake_downloaded_bytes,peak_bytes_per_sec,peak_at,peak_tab,\
          peers_max\r\n",
     );
@@ -777,6 +781,36 @@ mod tests {
             end: date("2026-12-09")
         }));
         assert!(!h.covers(Period::Week.span(h.today, None)));
+    }
+
+    #[test]
+    fn an_average_day_is_one_that_has_history() {
+        let archive = DailyArchive::default();
+        let days = [
+            day("2026-12-07", 10, 0),
+            day("2026-12-08", 20, 0),
+            day("2026-12-09", 0, 0),
+        ];
+        let h = History::new(&days, &archive, date("2026-12-09"));
+        let span = h.span(Period::Month);
+        assert_eq!((span.days(), h.kept_days(span)), (30, 3));
+        assert_eq!(h.sum(span).up / h.kept_days(span), 10);
+        // Nothing kept yet: no division by zero.
+        assert_eq!(History::new(&[], &archive, h.today).kept_days(span), 1);
+    }
+
+    /// The history keeps two years, so twelve months have twelve to compare with.
+    #[test]
+    fn twelve_months_compare_with_the_twelve_before() {
+        let archive = DailyArchive::default();
+        let today = date("2026-12-31");
+        let days: Vec<DayTotal> = (0..762)
+            .map(|i| day(&(today - Days::new(i)).to_string(), 1, 0))
+            .collect();
+        let h = History::new(&days, &archive, today);
+        let before = h.span(Period::Year).before();
+        assert!(h.covers(before), "{before:?}");
+        assert_eq!(h.sum(before).up, before.days());
     }
 
     #[test]
@@ -932,9 +966,19 @@ mod tests {
             crate::api::StateName::Seeding,
         );
         t.uploaded_bytes = up;
-        t.total_bytes = size;
+        (t.total_bytes, t.selected_bytes) = (size, size);
         t.seeding_secs = secs;
         t
+    }
+
+    /// With a tenth of its files chosen, a torrent's ratio counts the chosen ones, as the list
+    /// and the details do.
+    #[test]
+    fn the_top_shows_the_lists_ratio() {
+        let mut t = torrent("part", 200, 1000, 10);
+        t.selected_bytes = 100;
+        assert_eq!(top(std::slice::from_ref(&t), Rank::Ratio, 5)[0].1, 2.);
+        assert_eq!(crate::present::copies(&t), 2.);
     }
 
     #[test]
@@ -990,7 +1034,8 @@ mod tests {
         });
         days[0].peers_max = 12;
         let text = csv(&days);
-        let lines: Vec<&str> = text.lines().collect();
+        assert!(text.starts_with("sep=,\r\n"), "Excel splits it with any list separator");
+        let lines: Vec<&str> = text.lines().skip(1).collect();
         assert_eq!(lines.len(), 4);
         assert!(lines[0].starts_with("date,uploaded_bytes"));
         assert_eq!(lines[0].split(',').count(), 11);

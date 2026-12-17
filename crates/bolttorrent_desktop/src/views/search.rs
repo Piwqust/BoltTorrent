@@ -30,7 +30,7 @@ use crate::{
     },
     format::{bytes, when},
     i18n::{L, count},
-    model::{AppModel, Gate, SettingsSection},
+    model::{AppModel, Gate, SettingsSection, ToastTone},
     theme::{self, Palette, glyph},
     views::{
         dialogs::{
@@ -38,9 +38,11 @@ use crate::{
             glyph_el, input_frame, scroll_thumb, select, spinner, tinted, tip, wait,
         },
         rss::{
-            cell, empty_state, full_date, fx_title, ibtn, l2, source_of, text_scale, th, thead,
+            cell, empty_state, full_date, fx_title, ibtn, is_web, l2, no_source, open_web,
+            source_of, text_scale, th, thead,
             tint_btn, trow, unix_now,
         },
+        list::viewport::{Lines, line_key},
         search_filter as sf,
     },
 };
@@ -68,18 +70,16 @@ impl SortKey {
 }
 
 /// Biggest, most seeded or newest first (`desc`), else the other way round; unknown values
-/// last either way; ties keep the engines' order.
-pub fn sorted(results: &[SearchResult], key: SortKey, desc: bool) -> Vec<SearchResult> {
-    let mut v = results.to_vec();
+/// last either way; ties keep the engines' order. `rows`: places in `results`.
+fn sort(results: &[SearchResult], rows: &mut [usize], key: SortKey, desc: bool) {
     if desc {
-        v.sort_by_key(|r| std::cmp::Reverse(key.of(r)));
+        rows.sort_by_key(|i| std::cmp::Reverse(key.of(&results[*i])));
     } else {
-        v.sort_by_key(|r| {
-            let k = key.of(r);
+        rows.sort_by_key(|i| {
+            let k = key.of(&results[*i]);
             (k < 0, k)
         });
     }
-    v
 }
 
 /// The filter row's boxes.
@@ -120,6 +120,10 @@ struct Tab {
     max_unit: usize,
     /// Came back from the last run; its results may not have been kept.
     restored: bool,
+    /// No engine that is on knows the category, so none was asked.
+    unasked: bool,
+    /// The engines couldn't be asked (a toast said why).
+    failed: bool,
 }
 
 impl Tab {
@@ -139,6 +143,8 @@ impl Tab {
             min_unit: 1,
             max_unit: 1,
             restored: false,
+            unasked: false,
+            failed: false,
         }
     }
 
@@ -196,6 +202,7 @@ pub struct SearchView {
     /// The demo's query, typed into the box on the next frame.
     pending_text: Option<String>,
     scroll: ScrollHandle,
+    lines: Lines,
     /// The tab strip: a new or picked tab is scrolled into sight (`reveal_tab`).
     tabs_scroll: ScrollHandle,
     reveal_tab: bool,
@@ -240,6 +247,7 @@ impl SearchView {
             focus_query: false,
             pending_text: None,
             scroll: ScrollHandle::new(),
+            lines: Lines::default(),
             tabs_scroll: ScrollHandle::new(),
             reveal_tab: false,
         }
@@ -413,6 +421,18 @@ impl SearchView {
             || (!self.enabled_plugins().is_empty() && self.python_ok())
     }
 
+    /// Whether a plugin that is on would be asked: it knows the category, or doesn't load (the
+    /// search then names it).
+    fn plugins_know(&self, cat: &str) -> bool {
+        self.python_ok()
+            && self
+                .plugins
+                .iter()
+                .flat_map(|v| &v.plugins)
+                .filter(|p| p.enabled)
+                .any(|p| p.error.is_some() || cat == "all" || p.categories.iter().any(|c| c == cat))
+    }
+
     fn tab_index(&self, id: u64) -> Option<usize> {
         self.tabs.iter().position(|t| t.id == id)
     }
@@ -456,7 +476,13 @@ impl SearchView {
         let Some(i) = self.tab_index(id) else { return };
         let (query, cat) = (self.tabs[i].query.clone(), self.tabs[i].category.clone());
         let backend = self.model.read(cx).backend();
-        if !self.enabled_indexers().is_empty() {
+        // Torznab has no pictures: asked without a category, an indexer gives everything.
+        let indexers = !self.enabled_indexers().is_empty()
+            && (cat == "all" || meta::torznab_category(&cat).is_some());
+        let plugins = self.plugins_know(&cat);
+        self.tabs[i].unasked = !indexers && !plugins;
+        self.tabs[i].failed = false;
+        if indexers {
             self.seq += 1;
             let seq = self.seq;
             self.tabs[i].torznab = Some(seq);
@@ -477,13 +503,15 @@ impl SearchView {
                     if let Some(r) = r {
                         t.results.extend(r.results);
                         t.torznab_errors = r.errors;
+                    } else {
+                        t.failed = true;
                     }
                     this.finished(cx);
                 });
             })
             .detach();
         }
-        if !self.enabled_plugins().is_empty() && self.python_ok() {
+        if plugins {
             self.tabs[i].plugins_starting = true;
             let call = backend.plugin_search_start(query, cat);
             let task = self.model.update(cx, |m, cx| {
@@ -517,6 +545,7 @@ impl SearchView {
                         return;
                     }
                     t.plugins_starting = false;
+                    t.failed |= job.is_none();
                     t.job = job;
                     t.next = 0;
                     if job.is_some() {
@@ -744,7 +773,12 @@ impl SearchView {
                     .any(|p| p.id == *pid && p.downloads)
         });
         let Some(pid) = own.map(str::to_owned) else {
-            self.add(source_of(&r.link), cx);
+            match source_of(&r.link) {
+                Some(source) => self.add(source, cx),
+                None => self.model.update(cx, |m, cx| {
+                    m.toast(no_source(), ToastTone::Error, None, None, cx);
+                }),
+            }
             return;
         };
         // The plugin fetches its own result (5.3), then it is added like a file.
@@ -764,8 +798,13 @@ impl SearchView {
             let path = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.fetching = None;
-                if let Some(path) = path {
-                    this.add(Source::File(path), cx);
+                if let Some(got) = path {
+                    // some plugins find a magnet instead of saving a file
+                    let source = match is_magnet(&got) {
+                        true => Source::Magnet(got.trim().to_owned()),
+                        false => Source::File(got),
+                    };
+                    this.add(source, cx);
                 }
                 cx.notify();
             });
@@ -899,12 +938,14 @@ impl Render for SearchView {
         let indexers = self.enabled_indexers();
         let plugins = self.enabled_plugins();
         let tab = self.tabs.get(self.current);
-        let rows: Vec<SearchResult> = tab
+        // The open tab's results that are shown, by their places in it.
+        let rows: Vec<usize> = tab
             .map(|t| {
-                sorted(&t.results, self.sort, self.sort_desc)
-                    .into_iter()
-                    .filter(|r| sf::passes(r, &t.filter, &t.query))
-                    .collect()
+                let mut v: Vec<usize> = (0..t.results.len())
+                    .filter(|i| sf::passes(&t.results[*i], &t.filter, &t.query))
+                    .collect();
+                sort(&t.results, &mut v, self.sort, self.sort_desc);
+                v
             })
             .unwrap_or_default();
         let total = tab.map_or(0, |t| t.results.len());
@@ -1137,7 +1178,7 @@ impl SearchView {
         query: &Entity<InputState>,
         indexers: &[String],
         plugins: &[String],
-        rows: &[SearchResult],
+        rows: &[usize],
         window: &mut Window,
         p: &Palette,
         cx: &mut Context<Self>,
@@ -1175,6 +1216,12 @@ impl SearchView {
             tab.id,
             tab.query.clone(),
         );
+        let (unasked, failed) = (tab.unasked, tab.failed && errors.is_empty());
+        let cat = meta::CATEGORIES
+            .iter()
+            .position(|c| *c == tab.category)
+            .and_then(|i| sf::category_labels().into_iter().nth(i))
+            .unwrap_or_default();
         if !empty {
             out = out.child(self.filter_row(window, p, cx));
         }
@@ -1221,6 +1268,63 @@ impl SearchView {
                     })
                     .into_any_element()
                 }),
+                p,
+            )
+            .into_any_element()
+        } else if empty && unasked {
+            empty_state(
+                glyph::SEARCH,
+                l2(
+                    format!("Nobody to ask about \u{201c}{cat}\u{201d}"),
+                    format!("В категории «{cat}» искать не через что"),
+                ),
+                L(
+                    "None of the indexers and plugins that are on knows this category, so none was asked.",
+                    "Ни один включённый индексатор или плагин её не знает, поэтому никого не спрашивали.",
+                ),
+                Some(
+                    btn(
+                        "sx-everywhere",
+                        Btn::Primary,
+                        Size::Md,
+                        Some(glyph::SEARCH),
+                        L("Search in everything", "Искать во всём"),
+                        false,
+                        p,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(i) = this.tab_index(tid) {
+                            this.tabs[i].category = "all".to_owned();
+                            this.again(tid, cx);
+                        }
+                    }))
+                    .into_any_element(),
+                ),
+                p,
+            )
+            .debug_selector(|| "sx-unasked".into())
+            .into_any_element()
+        } else if empty && failed {
+            empty_state(
+                glyph::WARNING,
+                L("The search failed", "Поиск не удался"),
+                L(
+                    "Not every engine could be asked, so this is not \u{201c}nothing found\u{201d} yet. Try again.",
+                    "Спросить удалось не всех, так что это ещё не «ничего нет». Повторите поиск.",
+                ),
+                Some(
+                    btn(
+                        "sx-retry-tab",
+                        Btn::Primary,
+                        Size::Md,
+                        Some(glyph::REFRESH),
+                        L("Search again", "Искать снова"),
+                        false,
+                        p,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.again(tid, cx)))
+                    .into_any_element(),
+                ),
                 p,
             )
             .into_any_element()
@@ -1276,7 +1380,7 @@ impl SearchView {
             // The card's width less its padding.
             let body_w =
                 (window.viewport_size().width.as_f32() - 2. * DIALOG_EDGE).min(1100.) - 2. * 24.;
-            self.render_table(rows, body_w, p, cx)
+            self.render_table(rows, body_w, window, p, cx)
         };
         out.child(rest).into_any_element()
     }
@@ -1952,8 +2056,9 @@ impl SearchView {
 
     fn render_table(
         &self,
-        rows: &[SearchResult],
+        rows: &[usize],
         body_w: f32,
+        window: &Window,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -2036,16 +2141,19 @@ impl SearchView {
             ))
             .child(div().w(px(w_act)).flex_shrink_0());
         let dash = || "\u{2014}".to_owned();
-        let mut body = div()
-            .id("sx-rows")
-            .track_scroll(&self.scroll)
-            .key_scroll(&self.scroll)
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col();
-        for (i, r) in rows.iter().enumerate() {
+        // Only the results in sight are drawn.
+        let results = self
+            .tabs
+            .get(self.current)
+            .map_or(&[][..], |t| t.results.as_slice());
+        let rows: Vec<&SearchResult> = rows.iter().filter_map(|i| results.get(*i)).collect();
+        let key = |i: usize| line_key((&rows[i].link, &rows[i].title));
+        let part = self
+            .lines
+            .part(&self.scroll, rows.len(), 44., key, None, window);
+        let mut drawn: Vec<(u64, AnyElement)> = Vec::with_capacity(part.range.len());
+        for i in part.range.clone() {
+            let r = rows[i];
             let date = match r.pub_unix {
                 Some(t) => div()
                     .id(("sx-date", i))
@@ -2056,7 +2164,8 @@ impl SearchView {
                 None => div().child(dash()).into_any_element(),
             };
             let fetching = self.fetching.as_deref() == Some(r.link.as_str());
-            let page = r.info_url.clone().map(|url| {
+            // A plugin's own words: only a web page is opened.
+            let page = r.info_url.clone().filter(|u| is_web(u)).map(|url| {
                 ibtn(
                     ("sx-page", i),
                     glyph::OPEN,
@@ -2065,7 +2174,7 @@ impl SearchView {
                     false,
                     p,
                 )
-                .on_click(move |_, _, cx| cx.open_url(&url))
+                .on_click(move |_, _, cx| open_web(&url, cx))
             });
             let hit = r.clone();
             let dl = tint_btn(
@@ -2112,8 +2221,8 @@ impl SearchView {
                         .tooltip(tip(r.indexer.clone())),
                 )
             });
-            body = body.child(
-                trow(("sx-r", i), p)
+            let row = trow(("sx-r", i), p)
+                    .debug_selector(move || format!("sx-r-{i}"))
                     .child(title)
                     .child(
                         cell(Some(w_size), true)
@@ -2159,9 +2268,19 @@ impl SearchView {
                                 .children(page)
                                 .child(dl),
                         ),
-                    ),
-            );
+                    );
+            drawn.push((key(i), row.into_any_element()));
         }
+        let body = div()
+            .id("sx-rows")
+            .track_scroll(&self.scroll)
+            .key_scroll(&self.scroll)
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .child(self.lines.list(part, drawn, &self.scroll, cx.entity_id()));
         div()
             .flex_1()
             .min_h_0()
@@ -2208,10 +2327,9 @@ mod tests {
             r("c", Some(7), Some(2), None),
         ];
         let titles = |k, desc| {
-            sorted(&list, k, desc)
-                .into_iter()
-                .map(|x| x.title)
-                .collect::<Vec<_>>()
+            let mut v = vec![0, 1, 2];
+            sort(&list, &mut v, k, desc);
+            v.into_iter().map(|i| list[i].title.as_str()).collect::<Vec<_>>()
         };
         assert_eq!(titles(SortKey::Seeders, true), ["b", "c", "a"]);
         assert_eq!(titles(SortKey::Size, true), ["c", "a", "b"]);
@@ -2225,10 +2343,11 @@ mod tests {
     #[test]
     fn zero_seeders_sort_above_unknown() {
         let list = vec![r("x", None, None, None), r("y", None, Some(0), None)];
-        let s = sorted(&list, SortKey::Seeders, true);
-        assert_eq!(s[0].title, "y");
-        let s = sorted(&list, SortKey::Seeders, false);
-        assert_eq!(s[0].title, "y");
+        for desc in [true, false] {
+            let mut v = vec![0, 1];
+            sort(&list, &mut v, SortKey::Seeders, desc);
+            assert_eq!(v, [1, 0]);
+        }
     }
 
     /// The search window in a headless window on the demo engine (`rss::ui`).
@@ -2314,6 +2433,42 @@ mod tests {
             });
             let mut vcx = gpui_kit::VisualTestContext::from_window(ui.window, cx);
             assert!(vcx.debug_bounds("sx-none").is_some(), "the note says why");
+        }
+
+        /// No engine that is on knows the category: the tab says so instead of "Nothing found",
+        /// and the Torznab indexers are not asked for everything under that name.
+        #[gpui_kit::test]
+        fn a_category_nobody_knows_is_said_so(cx: &mut TestAppContext) {
+            let (ui, view) = open_search(cx);
+            ui.act(cx, |_, cx| {
+                view.update(cx, |v, cx| {
+                    for p in v.plugins.iter_mut().flat_map(|v| &mut v.plugins) {
+                        p.categories = vec!["all".into(), "movies".into()];
+                    }
+                    v.category = meta::CATEGORIES.iter().position(|c| *c == "pictures").unwrap();
+                    v.run(Some("debian".into()), cx);
+                })
+            });
+            let tab = |cx: &mut TestAppContext| {
+                view.read_with(cx, |v, _| {
+                    let t = &v.tabs[v.current];
+                    (t.unasked, t.busy(), t.results.len())
+                })
+            };
+            assert_eq!(tab(cx), (true, false, 0), "nobody was asked");
+            let mut vcx = gpui_kit::VisualTestContext::from_window(ui.window, cx);
+            assert!(vcx.debug_bounds("sx-unasked").is_some());
+            // «Search in everything» asks them all.
+            ui.act(cx, |_, cx| {
+                view.update(cx, |v, cx| {
+                    let id = v.tabs[v.current].id;
+                    v.tabs[v.current].category = "all".into();
+                    v.again(id, cx);
+                })
+            });
+            assert!(tab(cx).1);
+            ui.wait_engine(cx, 1100);
+            assert!(tab(cx).2 > 0);
         }
 
         #[gpui_kit::test]

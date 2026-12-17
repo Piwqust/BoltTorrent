@@ -11,8 +11,10 @@ use gpui_kit::{
     deferred, div, point, prelude::FluentBuilder as _, px,
 };
 
+use std::sync::Arc;
+
 use crate::{
-    api::{HttpSource, Kind, PeerDetail, Torrent},
+    api::{Backend, Call, HttpSource, Kind, PeerDetail, Torrent},
     i18n::{L, Lang, lang},
     model::ToastTone,
     theme::{self, Palette, glyph},
@@ -37,8 +39,8 @@ pub struct Extra {
     /// The HTTP sources of the torrent, once loaded.
     sources: Option<Vec<HttpSource>>,
     source_box: Option<Entity<InputState>>,
-    /// The source being edited (its place in the list): Save puts the box's address there.
-    editing: Option<usize>,
+    /// The source being edited: Save puts the box's address in its place.
+    editing: Option<HttpSource>,
     /// What the box shows on the next draw (it needs the window).
     fill_box: Option<String>,
 }
@@ -150,6 +152,20 @@ pub fn bar(cells: Vec<f32>, color: Hsla, track: Hsla, h: f32) -> AnyElement {
         .into_any_element()
 }
 
+/// Reads the HTTP sources of a torrent, changes them and saves them.
+fn changed_sources(
+    b: &Arc<dyn Backend>,
+    hash: String,
+    change: impl FnOnce(&mut Vec<HttpSource>) + Send + 'static,
+) -> Call<()> {
+    let b = b.clone();
+    Box::pin(async move {
+        let mut list = b.web_seeds(&hash).await?;
+        change(&mut list);
+        b.set_web_seeds(&hash, list).await
+    })
+}
+
 impl DetailsView {
     // ---- the peer menu ------------------------------------------------------------------------
 
@@ -179,9 +195,9 @@ impl DetailsView {
 
     /// Add (or Save, while one is edited): the box's address goes into the HTTP sources.
     fn submit_source(&mut self, cx: &mut Context<Self>) {
-        let (Some(h), Some(list), Some(state)) = (
+        let (Some(h), Some(_), Some(state)) = (
             self.hash.clone(),
-            self.extra.sources.clone(),
+            &self.extra.sources,
             self.extra.source_box.clone(),
         ) else {
             return;
@@ -190,16 +206,65 @@ impl DetailsView {
         if text.is_empty() {
             return;
         }
-        let next = match self.extra.editing.filter(|&i| i < list.len()) {
-            // The others stay as they are (qBittorrent 5.3 lost them on edit).
-            Some(i) => bolttorrent_core::web_seeds::edit_source(&list, i, &text),
-            None => {
-                let mut next = list;
-                next.push(HttpSource::web(text));
-                next
-            }
-        };
-        self.save_sources(h, next, cx);
+        let editing = self.extra.editing.clone();
+        self.change_sources(
+            h,
+            move |list| match editing {
+                // The others stay as they are (qBittorrent 5.3 lost them on edit).
+                Some(old) => match list.iter().position(|s| *s == old) {
+                    Some(i) => *list = bolttorrent_core::web_seeds::edit_source(list, i, &text),
+                    None => list.push(HttpSource {
+                        url: text,
+                        bep17: old.bep17,
+                    }),
+                },
+                None => list.push(HttpSource::web(text)),
+            },
+            |this, _| {
+                this.extra.editing = None;
+                this.extra.fill_box = Some(String::new());
+            },
+            cx,
+        );
+    }
+
+    /// Takes an HTTP source off the torrent and offers it back in a toast.
+    fn remove_source(&mut self, hash: String, at: usize, src: HttpSource, cx: &mut Context<Self>) {
+        let gone = src.clone();
+        let h = hash.clone();
+        self.change_sources(
+            hash,
+            move |list| list.retain(|s| *s != gone),
+            move |this, cx| {
+                if this.extra.editing.as_ref() == Some(&src) {
+                    this.extra.editing = None;
+                    this.extra.fill_box = Some(String::new());
+                }
+                let host = bolttorrent_core::host_of(&src.url);
+                this.offer_back(
+                    l2(
+                        format!("HTTP source {host} removed"),
+                        format!("HTTP-источник {host} убран"),
+                    ),
+                    L(
+                        "Couldn't put the HTTP source back",
+                        "Не удалось вернуть HTTP-источник",
+                    ),
+                    h.clone(),
+                    move |b| {
+                        let src = src.clone();
+                        changed_sources(b, h.clone(), move |list| {
+                            if !list.contains(&src) {
+                                list.insert(at.min(list.len()), src);
+                            }
+                        })
+                    },
+                    Self::load_sources,
+                    cx,
+                );
+            },
+            cx,
+        );
     }
 
     /// Whether the HTTP sources' box has the focus.
@@ -418,24 +483,36 @@ impl DetailsView {
         .detach();
     }
 
-    fn save_sources(&mut self, hash: String, list: Vec<HttpSource>, cx: &mut Context<Self>) {
+    /// Changes the HTTP sources of a torrent as the engine has them now, not as they were
+    /// drawn (two changes in a row both stay); `done` runs once they are saved, while the
+    /// same torrent is shown.
+    fn change_sources(
+        &mut self,
+        hash: String,
+        change: impl FnOnce(&mut Vec<HttpSource>) + Send + 'static,
+        done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let h = hash.clone();
         let task = self.call(
             L(
                 "Couldn't save the HTTP sources",
                 "Не удалось сохранить HTTP-источники",
             ),
-            move |b| b.set_web_seeds(&hash, list),
+            move |b| changed_sources(b, h, change),
             cx,
         );
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            if task.await.is_some() {
-                let _ = this.update(cx, |this, cx| {
-                    this.extra.editing = None;
-                    this.extra.fill_box = Some(String::new());
+            let saved = task.await.is_some();
+            let _ = this.update(cx, |this, cx| {
+                if this.hash.as_deref() == Some(hash.as_str()) {
+                    if saved {
+                        done(this, cx);
+                    }
                     this.load_sources(cx);
                     cx.notify();
-                });
-            }
+                }
+            });
         })
         .detach();
     }
@@ -494,9 +571,9 @@ impl DetailsView {
         }
         for (i, src) in list.iter().enumerate() {
             let url = &src.url;
-            let editing = self.extra.editing == Some(i);
-            let (url_e, url_r) = (url.clone(), url.clone());
-            let (h_r, list_r) = (h.clone(), list.clone());
+            let editing = self.extra.editing.as_ref() == Some(src);
+            let url_r = url.clone();
+            let (h_r, src_e, src_r) = (h.clone(), src.clone(), src.clone());
             ul = ul.child(
                 div()
                     .flex()
@@ -545,8 +622,8 @@ impl DetailsView {
                             p,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.extra.editing = Some(i);
-                            this.extra.fill_box = Some(url_e.clone());
+                            this.extra.fill_box = Some(src_e.url.clone());
+                            this.extra.editing = Some(src_e.clone());
                             cx.notify();
                         })),
                     )
@@ -558,9 +635,12 @@ impl DetailsView {
                             &l2(format!("Remove {url_r}"), format!("Убрать {url_r}")),
                             p,
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let next = bolttorrent_core::web_seeds::edit_source(&list_r, i, "");
-                            this.save_sources(h_r.clone(), next, cx);
+                        .debug_selector(move || format!("dt-src-rm-{i}"))
+                        .on_click(cx.listener(move |this, ev: &gpui_kit::ClickEvent, _, cx| {
+                            // The second click of a double one lands on the next source.
+                            if ev.click_count() < 2 {
+                                this.remove_source(h_r.clone(), i, src_r.clone(), cx);
+                            }
                         })),
                     ),
             );
@@ -568,7 +648,7 @@ impl DetailsView {
         let text = state.read(cx).value().trim().to_owned();
         let focused = state.read(cx).focus_handle(cx).is_focused(window);
         let empty = text.is_empty();
-        let editing = self.extra.editing.filter(|&i| i < list.len());
+        let editing = self.extra.editing.as_ref().filter(|s| list.contains(s));
         let label = if editing.is_some() {
             L("Save", "Сохранить")
         } else {

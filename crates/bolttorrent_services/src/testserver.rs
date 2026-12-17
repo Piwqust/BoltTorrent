@@ -11,6 +11,8 @@ pub enum Reply {
     Ok(String),
     Status(u16),
     Slow(Duration),
+    /// The status, more header lines (each with its line end) and the body.
+    Full(u16, String, Vec<u8>),
 }
 
 impl Reply {
@@ -25,8 +27,28 @@ impl Reply {
     }
 }
 
+/// The services' state over an engine without network, its data in `dir`.
+pub fn offline_state(dir: &std::path::Path) -> Arc<crate::state::AppState> {
+    use bolttorrent_core::{Config, Engine, SystemProbe};
+    let config = Config {
+        data_dir: Some(dir.join("data")),
+        ..Config::default()
+    };
+    let rt = tokio::runtime::Handle::current();
+    let probe = Arc::new(SystemProbe::new(config.interface.clone()));
+    let engine = Arc::new(Engine::start_offline(config, probe, rt.clone()).unwrap());
+    let logging = crate::logs::Logging::install("info");
+    let config_path = dir.join("config.toml");
+    Arc::new(crate::state::AppState::new(engine, rt, &config_path, true, logging))
+}
+
 /// Serves until the test ends; `handler` gets the path with its query. Returns the base address.
 pub async fn serve(handler: impl Fn(&str) -> Reply + Send + Sync + 'static) -> String {
+    serve_heads(move |head| handler(head.split_whitespace().nth(1).unwrap_or("/"))).await
+}
+
+/// The same; `handler` gets the request's whole head.
+pub async fn serve_heads(handler: impl Fn(&str) -> Reply + Send + Sync + 'static) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let handler = Arc::new(handler);
@@ -45,21 +67,22 @@ pub async fn serve(handler: impl Fn(&str) -> Reply + Send + Sync + 'static) -> S
                         Ok(n) => head.extend_from_slice(&buf[..n]),
                     }
                 }
-                let text = String::from_utf8_lossy(&head);
-                let path = text.split_whitespace().nth(1).unwrap_or("/").to_owned();
-                let (code, body) = match handler(&path) {
-                    Reply::Ok(b) => (200, b),
-                    Reply::Status(c) => (c, String::new()),
+                let text = String::from_utf8_lossy(&head).into_owned();
+                let (code, more, body) = match handler(&text) {
+                    Reply::Ok(b) => (200, String::new(), b.into_bytes()),
+                    Reply::Status(c) => (c, String::new(), Vec::new()),
                     Reply::Slow(d) => {
                         tokio::time::sleep(d).await;
-                        (200, String::new())
+                        (200, String::new(), Vec::new())
                     }
+                    Reply::Full(code, more, body) => (code, more, body),
                 };
                 let resp = format!(
-                    "HTTP/1.1 {code} X\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {code} X\r\nContent-Type: application/xml\r\nContent-Length: {}\r\n{more}Connection: close\r\n\r\n",
                     body.len()
                 );
                 let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.write_all(&body).await;
                 let _ = sock.shutdown().await;
             });
         }

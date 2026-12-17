@@ -170,7 +170,8 @@ pub fn current_options(sys: &System, inst: &Installed) -> Options {
             .read_shortcut(&desktop)
             .is_none_or(|s| is_under(&s.target, &inst.dir));
     let autostart = winint::autostart_command(&sys.root)
-        .is_some_and(|c| c.to_lowercase().contains(&exe.display().to_string().to_lowercase()));
+        .is_some_and(|c| c.to_lowercase().contains(&exe.display().to_string().to_lowercase()))
+        && winint::autostart(&sys.root);
     let assoc = winint::registered(&sys.root, &exe);
     Options {
         desktop_shortcut,
@@ -206,6 +207,18 @@ pub struct DataSummary {
     pub bytes: u64,
     /// Torrents in `seeds.json`, when it can be read.
     pub seeds: Option<usize>,
+}
+
+/// The folder the list lives in when `config.toml` names one of its own (`data_dir`). Uninstall never
+/// touches it: it may be a folder with other things in it.
+pub fn data_elsewhere(sys: &System) -> Option<PathBuf> {
+    let bytes = sys.fs.read(&sys.paths.data.join("config.toml")).ok()?;
+    let text = String::from_utf8(bytes).ok()?;
+    let table: toml::Table = text.trim_start_matches('\u{feff}').parse().ok()?;
+    let dir = PathBuf::from(table.get("data_dir")?.as_str()?);
+    let default = sys.paths.data.to_string_lossy().to_lowercase();
+    let same = dir.to_string_lossy().to_lowercase().trim_end_matches('\\') == default;
+    (!same && sys.fs.is_dir(&dir)).then_some(dir)
 }
 
 /// None when there is no data folder.

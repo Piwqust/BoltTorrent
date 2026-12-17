@@ -2,14 +2,15 @@
 //! anonymous mode), and the watched folders and categories of Downloads (in the «Группы» rows).
 
 use gpui_kit::{
-    AsyncWindowContext, Context, Div, Focusable as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
+    Context, Div, Focusable as _, InteractiveElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::{Key, SettingsView, defaults, fmt_num, help::Term, same_path, tr, ui};
 use crate::{
-    api::{AppSettings, Category, EngineSettings},
+    api::{AppSettings, Category, EngineSettings, Filed},
     i18n::{L, plural},
+    model::Lane,
     theme::Palette,
     views::dialogs::leaf,
 };
@@ -51,8 +52,8 @@ impl SettingsView {
             )
         } else {
             list_warn = Some(L(
-                "No ranges loaded from it yet. If this stays, check that the address opens or the file exists.",
-                "Из него пока ничего не загружено. Если так и останется, проверьте, что адрес открывается или файл на месте",
+                "No ranges loaded from it yet. BoltTorrent keeps trying. If this stays, check that the address opens or the file exists.",
+                "Из него пока ничего не загружено. BoltTorrent пробует снова. Если так и останется, проверьте, что адрес открывается или файл на месте",
             ));
             L(
                 "An address or a file of IP ranges.",
@@ -363,7 +364,45 @@ impl SettingsView {
                 .clone()
                 .unwrap_or_else(|| L("Saved to the download folder", "В\u{a0}папку загрузок").to_owned())
                 .into();
+            if let Some((_, error)) = self.cat_rename.clone().filter(|(n, _)| *n == name) {
+                let state = self.field(Key::CatRename, None, &name, window, cx);
+                let focus = state.read(cx).focus_handle(cx);
+                let focused = focus.is_focused(window);
+                let name_box =
+                    ui::text_box(&state, focus.clone(), focused, error.is_some(), Some(230.), p)
+                        // Esc drops the new name here, not the whole of Settings.
+                        .on_action(cx.listener(|this, _: &crate::app::CloseTop, _, cx| {
+                            this.cat_rename = None;
+                            cx.notify();
+                        }));
+                g = g.row(
+                    ui::Row::new(SharedString::from(format!("set-cat-{i}")), name)
+                        .hint(folder_line)
+                        .error(error)
+                        .keywords(words)
+                        .focus_on_label(focus)
+                        .control(name_box),
+                );
+                continue;
+            }
             let mut acts = div().flex().items_center().gap(px(2.)).child(
+                ui::x_btn(
+                    SharedString::from(format!("set-cat-ren-{i}")),
+                    "pencil",
+                    tr(
+                        format!("Rename {name}"),
+                        format!("Переименовать «{name}»"),
+                    ),
+                    p,
+                )
+                .on_click({
+                    let name = name.clone();
+                    cx.listener(move |this, _, window, cx| {
+                        this.start_cat_rename(name.clone(), window, cx)
+                    })
+                }),
+            );
+            acts = acts.child(
                 ui::x_btn(
                     SharedString::from(format!("set-cat-dir-{i}")),
                     "folder",
@@ -499,24 +538,144 @@ impl SettingsView {
         )
     }
 
-    /// The categories as they are now, with some changed («Отменить» puts the old list back).
-    fn edit_categories(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Vec<Category>)) {
+    /// The categories as they are now, with some changed.
+    pub(super) fn edit_categories(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Vec<Category>)) {
         let Some(s) = self.engine(cx) else { return };
         let mut next = s.categories.clone();
         edit(&mut next);
         self.send_categories(s.categories, next, cx);
     }
 
+    /// Saves the list `new`. «Отменить» puts back what differs from `old`: a category removed
+    /// comes back with its torrents.
     fn send_categories(&mut self, old: Vec<Category>, new: Vec<Category>, cx: &mut Context<Self>) {
-        self.call(
+        if old == new {
+            return;
+        }
+        let filed = self.filed(&old, &new, cx);
+        let (next, shown) = (new.clone(), new.clone());
+        self.change_engine(
             L(
                 "Couldn't save the categories",
                 "Не удалось сохранить категории",
             ),
             cx,
-            move |b| b.set_categories(new),
+            move |s| s.categories = shown.clone(),
+            move |b| b.set_categories(next),
+            move |this, cx| {
+                let Some(s) = this.engine(cx) else { return };
+                let back = categories_back(&s.categories, &new, &old);
+                let (next, shown) = (back.clone(), back);
+                this.change_engine(
+                    L(
+                        "Couldn't save the categories",
+                        "Не удалось сохранить категории",
+                    ),
+                    cx,
+                    move |s| s.categories = shown.clone(),
+                    move |b| b.restore_categories(next, filed),
+                    |_, _| {},
+                );
+            },
         );
-        self.saved(move |this, cx| this.edit_categories(cx, move |l| *l = old), cx);
+    }
+
+    /// The torrents of the categories that go or get another folder between `old` and `new`,
+    /// as they are filed now.
+    fn filed(&self, old: &[Category], new: &[Category], cx: &Context<Self>) -> Vec<Filed> {
+        let gone: Vec<&str> = old
+            .iter()
+            .filter(|c| !new.contains(c))
+            .map(|c| c.name.as_str())
+            .collect();
+        let inside = |c: &str| {
+            gone.iter()
+                .any(|g| c.strip_prefix(g).is_some_and(|r| r.is_empty() || r.starts_with('/')))
+        };
+        let m = self.model.read(cx);
+        m.snap
+            .iter()
+            .flat_map(|s| s.torrents.iter())
+            .filter_map(|t| {
+                let category = t.category.clone().filter(|c| inside(c))?;
+                Some(Filed {
+                    info_hash: t.info_hash.clone(),
+                    category,
+                    auto_tmm: t.auto_tmm,
+                })
+            })
+            .collect()
+    }
+
+    /// The pencil: the category's name becomes a box holding it, all of it selected.
+    fn start_cat_rename(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.field(Key::CatRename, None, &name, window, cx);
+        self.cat_rename = Some((name.clone(), None));
+        state.update(cx, |s, cx| {
+            s.set_value(name, window, cx);
+            s.focus(window, cx);
+            s.select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Enter in the pencil's box: the name is checked, then the category, its torrents, the
+    /// watched folders and the RSS rules take it.
+    pub(super) fn rename_typed(&mut self, cx: &mut Context<Self>) {
+        let (Some((from, _)), Some(s)) = (self.cat_rename.clone(), self.engine(cx)) else {
+            return;
+        };
+        let to = self.text_of(Key::CatRename, cx).trim().to_owned();
+        let error = if to.is_empty() {
+            Some(L("Type a name for the category.", "Введите название категории.").to_owned())
+        } else if s
+            .categories
+            .iter()
+            .any(|c| c.name != from && c.name.to_lowercase() == to.to_lowercase())
+        {
+            Some(tr(
+                format!("There is already a category “{to}”."),
+                format!("Категория «{to}» уже есть."),
+            ))
+        } else {
+            None
+        };
+        if error.is_some() {
+            self.cat_rename = Some((from, error));
+            cx.notify();
+            return;
+        }
+        self.cat_rename = None;
+        ui::touch(to.clone().into());
+        self.rename_category(from, to, cx);
+        cx.notify();
+    }
+
+    pub(super) fn rename_category(&mut self, from: String, to: String, cx: &mut Context<Self>) {
+        if from == to {
+            return;
+        }
+        let (f, t) = (from.clone(), to.clone());
+        self.change_engine(
+            L(
+                "Couldn't rename the category",
+                "Не удалось переименовать категорию",
+            ),
+            cx,
+            {
+                let (f, t) = (from.clone(), to.clone());
+                move |s| {
+                    for c in &mut s.categories {
+                        bolttorrent_core::adding::rename_in(&mut c.name, &f, &t);
+                    }
+                    for c in s.adding.watch.iter_mut().filter_map(|w| w.category.as_mut()) {
+                        bolttorrent_core::adding::rename_in(c, &f, &t);
+                    }
+                }
+            },
+            move |b| b.rename_category(&f, &t),
+            move |this, cx| this.rename_category(to, from, cx),
+        );
     }
 
     /// Adds the typed category; the line empties when the engine took it.
@@ -546,43 +705,68 @@ impl SettingsView {
             return;
         }
         self.cat_error = None;
-        let mut next = s.categories.clone();
-        next.push(Category {
+        let category = Category {
             name: n,
             folder: self.cat_folder.clone(),
-        });
-        let old = s.categories.clone();
+        };
+        let mut next = s.categories.clone();
+        next.push(category.clone());
         ui::touch(L("New category", "Новая категория").into());
-        self.saved(move |this, cx| this.edit_categories(cx, move |l| *l = old), cx);
-        let task = self.model.update(cx, |m, cx| {
-            let call = m.backend().set_categories(next);
-            m.act(
+        let shown = next.clone();
+        let undo = category.clone();
+        let saved = self.model.update(cx, |m, cx| {
+            m.save_engine_settings(
+                Lane::Settings,
                 L(
                     "Couldn't save the categories",
                     "Не удалось сохранить категории",
                 ),
-                call,
+                move |s| s.categories = shown.clone(),
+                move |b| b.set_categories(next),
                 cx,
             )
         });
-        cx.spawn_in(
-            window,
-            async move |this: WeakEntity<Self>, cx: &mut AsyncWindowContext| {
-                if task.await.is_none() {
-                    return;
+        let this = cx.weak_entity();
+        let mut win = window.to_async(cx);
+        self.saved_when(
+            async move {
+                let ok = saved.ok().await;
+                if ok {
+                    let _ = this.update_in(&mut win, |this, window, cx| {
+                        this.cat_folder = None;
+                        if let Some(f) = this.fields.get(&Key::CatName) {
+                            f.state.update(cx, |s, cx| s.set_value("", window, cx));
+                        }
+                        cx.notify();
+                    });
                 }
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.cat_folder = None;
-                    if let Some(f) = this.fields.get(&Key::CatName) {
-                        f.state.update(cx, |s, cx| s.set_value("", window, cx));
-                    }
-                    cx.notify();
-                });
+                ok
             },
-        )
-        .detach();
+            move |this, cx| this.edit_categories(cx, move |l| l.retain(|c| *c != undo)),
+            cx,
+        );
         cx.notify();
     }
+}
+
+/// The list `now` with what a change made of `old` into `new` taken back: a category it
+/// removed returns to its place, one it added goes, a folder it changed is the old one.
+fn categories_back(now: &[Category], new: &[Category], old: &[Category]) -> Vec<Category> {
+    let named = |l: &[Category], n: &str| l.iter().find(|c| c.name == n).cloned();
+    let mut out: Vec<Category> = now
+        .iter()
+        .filter(|c| named(old, &c.name).is_some() || named(new, &c.name).is_none())
+        .map(|c| match (named(old, &c.name), named(new, &c.name)) {
+            (Some(o), Some(n)) if o != n => o,
+            _ => c.clone(),
+        })
+        .collect();
+    for (i, o) in old.iter().enumerate() {
+        if named(new, &o.name).is_none() && named(&out, &o.name).is_none() {
+            out.insert(i.min(out.len()), o.clone());
+        }
+    }
+    out
 }
 
 /// The watched folders: `watch_dir` first, then `watch_dirs`, without empties or repeats.

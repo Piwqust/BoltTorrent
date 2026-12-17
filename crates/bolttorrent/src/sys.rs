@@ -234,9 +234,9 @@ mod imp {
         let name = wide(&format!("Local\\bolttorrent-{h:016x}"));
         unsafe {
             let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
-            // The handle stays open until the process ends: that is the lock.
-            let _ = handle;
-            GetLastError() != ERROR_ALREADY_EXISTS
+            // The handle stays open until the process ends: that is the lock. No handle at all: the
+            // other one runs as administrator and does not share it, so this one is not alone.
+            !handle.is_null() && GetLastError() != ERROR_ALREADY_EXISTS
         }
     }
 }
@@ -261,3 +261,45 @@ mod imp {
 }
 
 pub use imp::*;
+
+#[cfg(all(test, windows))]
+mod tests {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        Security::{
+            ACL, ACL_REVISION, InitializeAcl, InitializeSecurityDescriptor, SECURITY_ATTRIBUTES,
+            SECURITY_DESCRIPTOR, SetSecurityDescriptorDacl,
+        },
+        System::Threading::CreateMutexW,
+    };
+
+    /// A BoltTorrent that runs as administrator holds a lock this one may not even open.
+    #[test]
+    fn a_lock_that_may_not_be_opened_is_held_by_another() {
+        let key = format!("denied-{}", std::process::id());
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in key.bytes() {
+            h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+        }
+        let wide: Vec<u16> = format!("Local\\bolttorrent-{h:016x}\0").encode_utf16().collect();
+        unsafe {
+            let mut acl: ACL = std::mem::zeroed();
+            let mut sd: SECURITY_DESCRIPTOR = std::mem::zeroed();
+            let sd_ptr = (&raw mut sd).cast();
+            // an access list with nobody on it
+            assert_ne!(InitializeAcl(&mut acl, size_of::<ACL>() as u32, ACL_REVISION), 0);
+            assert_ne!(InitializeSecurityDescriptor(sd_ptr, 1), 0);
+            assert_ne!(SetSecurityDescriptorDacl(sd_ptr, 1, &acl, 0), 0);
+            let attributes = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: sd_ptr,
+                bInheritHandle: 0,
+            };
+            let held = CreateMutexW(&attributes, 0, wide.as_ptr());
+            assert!(!held.is_null());
+            assert!(!super::single_instance(&key));
+            CloseHandle(held);
+        }
+        assert!(super::single_instance(&key), "free again");
+    }
+}

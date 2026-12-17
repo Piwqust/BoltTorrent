@@ -9,7 +9,8 @@
 //! as a database is ignored (and fetched again).
 //!
 //! Host names are looked up with the system resolver, so only for Intake's peers: a lookup of
-//! an Air peer would leave the computer outside the adapter. Air's peers get no host name.
+//! an Air peer would leave the computer outside the adapter. Air's peers get no host name, and
+//! Intake's get none while it uses a proxy, which such a lookup would go around.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -23,7 +24,7 @@ use std::{
 };
 
 use parking_lot::{Mutex, RwLock};
-use bolttorrent_core::{Kind, PeerDetail};
+use bolttorrent_core::{Kind, PeerDetail, Snapshot};
 use tracing::{debug, info, warn};
 
 use crate::state::AppState;
@@ -55,22 +56,21 @@ pub(crate) fn enrich(state: &Arc<AppState>, hash: &str, rows: &mut [PeerDetail])
             }
         }
     }
-    if hosts {
-        let intake = state
-            .engine
-            .snapshot()
-            .torrents
-            .iter()
-            .any(|t| t.info_hash == hash && t.kind == Kind::Intake);
-        if intake {
-            let names = rdns();
-            for r in rows.iter_mut() {
-                if let Some(ip) = ip_of(&r.addr) {
-                    r.host = names.name(state, ip);
-                }
+    if hosts && may_ask_dns(&state.engine.snapshot(), hash) {
+        let names = rdns();
+        for r in rows.iter_mut() {
+            if let Some(ip) = ip_of(&r.addr) {
+                r.host = names.name(state, ip);
             }
         }
     }
+}
+
+/// Whether the system's DNS may hear of this torrent's peers.
+fn may_ask_dns(snap: &Snapshot, hash: &str) -> bool {
+    let mut rows = snap.torrents.iter();
+    snap.settings.intake_proxy.is_none()
+        && rows.any(|t| t.info_hash == hash && t.kind == Kind::Intake)
 }
 
 fn ip_of(addr: &str) -> Option<IpAddr> {
@@ -452,6 +452,23 @@ pub(crate) mod tests {
             Some("US")
         );
         assert_eq!(country_of(&reader, "9.9.9.9".parse().unwrap()), None);
+    }
+
+    #[tokio::test]
+    async fn dns_never_hears_of_airs_peers_or_around_a_proxy() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::testserver::offline_state(dir.path());
+        let mut snap = (*state.engine.snapshot()).clone();
+        let row = |hash: &str, kind| bolttorrent_core::TorrentRow {
+            info_hash: hash.into(),
+            kind,
+            ..Default::default()
+        };
+        snap.torrents = vec![row("aa", Kind::Intake), row("bb", Kind::Air)];
+        assert!(may_ask_dns(&snap, "aa"));
+        assert!(!may_ask_dns(&snap, "bb") && !may_ask_dns(&snap, "cc"));
+        snap.settings.intake_proxy = Some("socks5://127.0.0.1:9050".into());
+        assert!(!may_ask_dns(&snap, "aa"));
     }
 
     #[test]

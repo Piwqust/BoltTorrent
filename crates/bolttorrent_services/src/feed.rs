@@ -2,7 +2,7 @@
 //! shape, and fetches them over the regular network. Feeds in the wild are often sloppy, so the
 //! reader forgives unmatched tags and unknown entities, and keeps what it read before an error.
 
-use std::time::Duration;
+use std::{io::Read as _, time::Duration};
 
 use anyhow::{Context, anyhow, bail};
 use quick_xml::{
@@ -110,8 +110,13 @@ impl Raw {
         let content_links = links_in_text(&self.content);
         let content_magnet = content_links.iter().find(|l| is_magnet(l)).cloned();
         let content_file = content_links.iter().find(|l| is_http(l)).cloned();
-        // a magnet anywhere wins (it needs no download), then the enclosure, then a link in the
-        // article's text, then the item's own link
+        // what the item itself says comes first: a magnet, then the enclosure, then its own link
+        // when that names a .torrent. Only an item that has none of them is looked through for a
+        // link in its text, which may well be about another release.
+        let own_file = [&self.link_text, &self.alternate]
+            .into_iter()
+            .find(|s| is_http(s) && names_a_torrent(s))
+            .cloned();
         let link = [
             &self.magnet,
             &self.enclosure,
@@ -123,6 +128,7 @@ impl Raw {
         .find(|s| is_magnet(s))
         .cloned()
         .or_else(|| is_http(&self.enclosure).then(|| self.enclosure.clone()))
+        .or(own_file)
         .or(content_magnet)
         .or(content_file)
         .or_else(|| {
@@ -243,6 +249,25 @@ fn number<T: std::str::FromStr>(s: &str) -> Option<T> {
     s.trim().parse().ok()
 }
 
+/// A size in bytes, or as people write it: "1.2 GiB", "700 MB" (both by 1024, as trackers mean it).
+fn size(s: &str) -> Option<u64> {
+    let s = s.trim();
+    if let Some(n) = number(s) {
+        return Some(n);
+    }
+    let at = s.find(|c: char| c.is_ascii_alphabetic())?;
+    let n: f64 = s[..at].trim().replace(',', ".").parse().ok()?;
+    let power = match s[at..].to_ascii_lowercase().as_str() {
+        "b" | "bytes" => 0,
+        "k" | "kb" | "kib" => 1,
+        "m" | "mb" | "mib" => 2,
+        "g" | "gb" | "gib" => 3,
+        "t" | "tb" | "tib" => 4,
+        _ => return None,
+    };
+    (n.is_finite() && n >= 0.0).then(|| (n * 1024f64.powi(power)) as u64)
+}
+
 /// Reads a feed. Errors when the text is not a feed at all, or is a Torznab `<error>`.
 pub fn parse(text: &str) -> anyhow::Result<ParsedFeed> {
     let mut reader = Reader::from_str(text);
@@ -327,7 +352,8 @@ pub fn parse(text: &str) -> anyhow::Result<ParsedFeed> {
                 stack.truncate(pos);
                 let value = text_buf.trim().to_owned();
                 text_buf.clear();
-                on_text(&name, value, &stack, &mut item, &mut feed);
+                let foreign = e.name().prefix().is_some();
+                on_text(&name, foreign, value, &stack, &mut item, &mut feed);
             }
             _ => {}
         }
@@ -412,8 +438,11 @@ fn on_element(
     }
 }
 
+/// `foreign`: the element has a prefix (`media:title`, `dc:date`). It says something only where
+/// the item's own element says nothing.
 fn on_text(
     name: &str,
+    foreign: bool,
     value: String,
     stack: &[String],
     item: &mut Option<(usize, Raw)>,
@@ -441,15 +470,20 @@ fn on_text(
     if stack.len() != *depth + 1 || value.is_empty() {
         return;
     }
+    let set = |field: &mut String, value: String| {
+        if !foreign || field.is_empty() {
+            *field = value;
+        }
+    };
     match name {
-        "title" => raw.title = value,
-        "link" => raw.link_text = value,
-        "guid" | "id" => raw.guid = value,
-        "pubdate" | "published" | "date" => raw.date = value,
+        "title" => set(&mut raw.title, value),
+        "link" => set(&mut raw.link_text, value),
+        "guid" | "id" => set(&mut raw.guid, value),
+        "pubdate" | "published" | "date" => set(&mut raw.date, value),
         "updated" if raw.date.is_empty() => raw.date = value,
-        "size" | "contentlength" => raw.size = number(&value).or(raw.size),
+        "size" | "contentlength" => raw.size = size(&value).or(raw.size),
         "magneturi" => raw.magnet = value,
-        "comments" => raw.comments = value,
+        "comments" => set(&mut raw.comments, value),
         "seeders" | "seeds" => raw.seeders = number(&value).or(raw.seeders),
         "leechers" => raw.leechers = number(&value).or(raw.leechers),
         "peers" => raw.peers = number(&value).or(raw.peers),
@@ -489,6 +523,13 @@ pub fn http_error(e: reqwest::Error) -> anyhow::Error {
     anyhow!("{kind} ({detail})")
 }
 
+/// Which version of a feed the server sent, in its own words.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Version {
+    etag: Option<String>,
+    modified: Option<String>,
+}
+
 /// Downloads a feed or a Torznab answer (at most 8 MiB) and reads it.
 pub async fn fetch(
     http: &reqwest::Client,
@@ -496,26 +537,62 @@ pub async fn fetch(
     query: &[(&str, &str)],
     timeout: Duration,
 ) -> anyhow::Result<ParsedFeed> {
+    let got = get(http, url, query, None, timeout).await?;
+    Ok(got.context("the server sent no answer")?.0)
+}
+
+/// Downloads a feed, or None when the server says that it is still the `known` version.
+pub async fn fetch_changed(
+    http: &reqwest::Client,
+    url: &str,
+    known: Option<&Version>,
+    timeout: Duration,
+) -> anyhow::Result<Option<(ParsedFeed, Version)>> {
+    get(http, url, &[], known, timeout).await
+}
+
+async fn get(
+    http: &reqwest::Client,
+    url: &str,
+    query: &[(&str, &str)],
+    known: Option<&Version>,
+    timeout: Duration,
+) -> anyhow::Result<Option<(ParsedFeed, Version)>> {
+    use reqwest::{StatusCode, header};
     let mut url =
         reqwest::Url::parse(url.trim()).map_err(|_| anyhow!("the address is not valid"))?;
     if !query.is_empty() {
         url.query_pairs_mut().extend_pairs(query);
     }
-    let mut resp = http
+    // Unpacked here and not by the client: its gzip would be switched on for every client of the
+    // program, the trackers' ones too.
+    let mut req = http
         .get(url)
         .timeout(timeout)
-        .send()
-        .await
-        .map_err(http_error)?;
+        .header(header::ACCEPT_ENCODING, "gzip");
+    if let Some(v) = known.and_then(|k| k.etag.as_deref()) {
+        req = req.header(header::IF_NONE_MATCH, v);
+    }
+    if let Some(v) = known.and_then(|k| k.modified.as_deref()) {
+        req = req.header(header::IF_MODIFIED_SINCE, v);
+    }
+    let mut resp = req.send().await.map_err(http_error)?;
     let status = resp.status();
+    if known.is_some() && status == StatusCode::NOT_MODIFIED {
+        return Ok(None);
+    }
     if !status.is_success() {
         bail!("the server answered {status}");
     }
-    let content_type = resp
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
+    let said = |name: header::HeaderName| {
+        let v = resp.headers().get(name)?;
+        v.to_str().ok().map(str::to_owned)
+    };
+    let content_type = said(header::CONTENT_TYPE);
+    let version = Version {
+        etag: said(header::ETAG),
+        modified: said(header::LAST_MODIFIED),
+    };
     if resp.content_length().is_some_and(|n| n > MAX_BODY as u64) {
         bail!("the answer is larger than 8 MiB");
     }
@@ -526,8 +603,25 @@ pub async fn fetch(
             bail!("the answer is larger than 8 MiB");
         }
     }
+    // by its first bytes: some servers pack without being asked or without saying so
+    if body.starts_with(&[0x1f, 0x8b]) {
+        body = unpack(&body)?;
+    }
     let text = to_utf8(&body, content_type.as_deref());
-    parse(&text).context("could not read the answer")
+    let feed = parse(&text).context("could not read the answer")?;
+    Ok(Some((feed, version)))
+}
+
+fn unpack(packed: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    flate2::read::MultiGzDecoder::new(packed)
+        .take(MAX_BODY as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|_| anyhow!("the answer broke off"))?;
+    if out.len() > MAX_BODY {
+        bail!("the answer is larger than 8 MiB");
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -682,6 +776,27 @@ or &lt;a href='magnet:?xt=urn:btih:ee&amp;amp;dn=One'&gt;magnet&lt;/a&gt;&lt;/p&
         assert!(!f.items[2].page_link, "the link names a .torrent");
         assert_eq!(f.items[3].link, "https://cdn.example/4.TORRENT");
         assert!(!f.items[3].page_link);
+    }
+
+    #[test]
+    fn the_items_own_link_beats_links_in_its_text() {
+        let xml = r#"<rss xmlns:media="m" xmlns:nyaa="n"><channel>
+<item><title>Show 02</title><link>https://site.example/a.torrent</link>
+<description>Before it: magnet:?xt=urn:btih:aa and https://site.example/old.torrent </description></item>
+<item><title>Show 03</title><media:title>A picture</media:title><link>https://site.example/topic/3</link>
+<description>magnet:?xt=urn:btih:bb</description><nyaa:size>1.2 GiB</nyaa:size></item>
+<item><media:title>Only this one</media:title><link>magnet:?xt=urn:btih:cc</link></item>
+</channel></rss>"#;
+        let f = parse(xml).unwrap();
+        assert_eq!(f.items[0].link, "https://site.example/a.torrent");
+        assert!(!f.items[0].page_link);
+        assert_eq!(f.items[1].link, "magnet:?xt=urn:btih:bb", "a page has none");
+        assert_eq!(f.items[1].title, "Show 03");
+        assert_eq!(f.items[1].size, Some(1_288_490_188));
+        assert_eq!(f.items[2].title, "Only this one");
+        assert_eq!(size("700 MB"), Some(700 * 1024 * 1024));
+        assert_eq!(size("12"), Some(12));
+        assert_eq!((size("big"), size("3 apples")), (None, None));
     }
 
     #[test]

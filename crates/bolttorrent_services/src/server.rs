@@ -65,21 +65,25 @@ pub async fn start_player(
     ))
 }
 
-/// Starts the API listener on 127.0.0.1:`port`.
-pub async fn start_api(
-    state: Arc<AppState>,
-    port: u16,
-    token: String,
-) -> anyhow::Result<JoinHandle<()>> {
-    let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+/// Reserve a new port before committing the settings or stopping the old listener.
+pub async fn bind_api(port: u16) -> anyhow::Result<TcpListener> {
+    TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
         .await
-        .with_context(|| format!("Port 127.0.0.1:{port} is in use"))?;
-    Ok(tokio::spawn(serve(listener, state, Door::Api, token)))
+        .with_context(|| format!("Port 127.0.0.1:{port} is in use"))
+}
+
+pub fn start_api(state: Arc<AppState>, listener: TcpListener, token: String) -> JoinHandle<()> {
+    state
+        .rt
+        .clone()
+        .spawn(serve(listener, state, Door::Api, token))
 }
 
 async fn serve(listener: TcpListener, state: Arc<AppState>, door: Door, token: String) {
     loop {
         let Ok((stream, peer)) = listener.accept().await else {
+            // A persistent resource error must not spin on the runtime thread.
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             continue;
         };
         if !peer.ip().is_loopback() {
@@ -194,6 +198,31 @@ async fn reply(
     Ok(())
 }
 
+/// A request that gets no more than a reason: the status and the words. Anything else that goes
+/// wrong ends the connection.
+#[derive(Debug)]
+struct Refused(&'static str, String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.0, self.1)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+const BAD_REQUEST: &str = "400 Bad Request";
+const NOT_FOUND: &str = "404 Not Found";
+const CONFLICT: &str = "409 Conflict";
+
+/// Makes an error the answer to the request.
+fn or_refuse<T>(status: &'static str, r: anyhow::Result<T>) -> anyhow::Result<T> {
+    r.map_err(|e| {
+        let why = bolttorrent_core::status::sanitize(&format!("{e:#}"));
+        anyhow::Error::new(Refused(status, why))
+    })
+}
+
 async fn json(stream: &mut BufReader<TcpStream>, v: &impl serde::Serialize) -> anyhow::Result<()> {
     reply(
         stream,
@@ -271,14 +300,13 @@ async fn stream_file(
     range: Option<(u64, Option<u64>)>,
     head_only: bool,
 ) -> anyhow::Result<()> {
-    let name = state
-        .engine
-        .files(hash)?
+    let name = or_refuse(NOT_FOUND, state.engine.files(hash))?
         .into_iter()
         .find(|f| f.index == index)
-        .and_then(|f| f.path.last().cloned())
-        .unwrap_or_default();
-    let (mut file, len) = state.engine.stream(hash, index)?;
+        .and_then(|f| f.path.last().cloned());
+    let name = or_refuse(NOT_FOUND, name.context("The torrent has no file with this number"))?;
+    // it is there but cannot be read now: still being checked, no session
+    let (mut file, len) = or_refuse(CONFLICT, state.engine.stream(hash, index))?;
     let (start, end) = match range {
         Some((a, b)) if a < len && b.is_none_or(|b| b >= a) => {
             (a, b.unwrap_or(len - 1).min(len - 1))
@@ -333,8 +361,27 @@ async fn handle(
 ) -> anyhow::Result<()> {
     let mut stream = BufReader::new(stream);
     let req = read_request(&mut stream).await?;
+    let head_only = req.method == "HEAD";
+    let done = answer(&mut stream, req, state, door, token).await;
+    match done.as_ref().err().and_then(|e| e.downcast_ref::<Refused>()) {
+        Some(Refused(status, why)) => {
+            tracing::debug!("local http: {status}: {why}");
+            let why = if head_only { "" } else { why };
+            reply(&mut stream, status, "text/plain; charset=utf-8", why.as_bytes()).await
+        }
+        None => done,
+    }
+}
+
+async fn answer(
+    stream: &mut BufReader<TcpStream>,
+    req: Request,
+    state: &Arc<AppState>,
+    door: Door,
+    token: &str,
+) -> anyhow::Result<()> {
     if !req.host_ok {
-        return reply(&mut stream, "403 Forbidden", "text/plain", b"forbidden").await;
+        return reply(stream, "403 Forbidden", "text/plain", b"forbidden").await;
     }
     let path = req.path.split('?').next().unwrap_or("/").to_owned();
     let seg: Vec<&str> = path.trim_matches('/').split('/').collect();
@@ -345,28 +392,26 @@ async fn handle(
     if seg.first() == Some(&"t") && seg.get(1) == Some(&token) && get {
         match &seg[2..] {
             ["stream", hash, idx] => {
-                let idx: usize = idx.parse().context("Invalid file index")?;
-                return stream_file(&mut stream, state, hash, idx, req.range, head_only).await;
+                let idx: usize = or_refuse(BAD_REQUEST, idx.parse().context("Invalid file index"))?;
+                return stream_file(stream, state, hash, idx, req.range, head_only).await;
             }
             ["playlist", name] => {
                 let hash = name.trim_end_matches(".m3u8");
-                let streams = state
-                    .streams
-                    .lock()
-                    .clone()
-                    .context("Player is not ready yet")?;
-                let body = playlist(state, hash, |i| streams.stream_url(hash, i))?;
-                return reply(&mut stream, "200 OK", "audio/x-mpegurl", body.as_bytes()).await;
+                let streams = state.streams.lock().clone();
+                let streams = or_refuse(CONFLICT, streams.context("Player is not ready yet"))?;
+                let body =
+                    or_refuse(NOT_FOUND, playlist(state, hash, |i| streams.stream_url(hash, i)))?;
+                return reply(stream, "200 OK", "audio/x-mpegurl", body.as_bytes()).await;
             }
             _ => {}
         }
     }
     if door != Door::Api {
-        return reply(&mut stream, "404 Not Found", "text/plain", b"not found").await;
+        return reply(stream, "404 Not Found", "text/plain", b"not found").await;
     }
     if req.from_page {
         return reply(
-            &mut stream,
+            stream,
             "403 Forbidden",
             "text/plain",
             b"requests from web pages are not accepted",
@@ -378,7 +423,7 @@ async fn handle(
     match (req.method.as_str(), seg.as_slice()) {
         ("GET", [""]) => {
             json(
-                &mut stream,
+                stream,
                 &serde_json::json!({
                     "server": "bolttorrent",
                     "apis": {
@@ -406,7 +451,7 @@ async fn handle(
                 state.engine.network(),
                 |t| state.content_hint(t),
             );
-            json(&mut stream, &snapshot).await
+            json(stream, &snapshot).await
         }
         ("GET", ["torrents", "playlist"]) => {
             let snap = state.engine.snapshot();
@@ -417,27 +462,25 @@ async fn handle(
                     out.push_str(p.trim_start_matches("#EXTM3U\n"));
                 }
             }
-            reply(&mut stream, "200 OK", "audio/x-mpegurl", out.as_bytes()).await
+            reply(stream, "200 OK", "audio/x-mpegurl", out.as_bytes()).await
         }
         ("GET", ["torrents", hash]) => {
             let snap = state.engine.snapshot();
-            let t = snap
-                .torrents
-                .iter()
-                .find(|t| t.info_hash == *hash)
-                .context("Torrent not found")?;
-            json(&mut stream, &wire::torrent(t, state.content_hint(t))).await
+            let t = snap.torrents.iter().find(|t| t.info_hash == *hash);
+            let t = or_refuse(NOT_FOUND, t.context("Torrent not found"))?;
+            json(stream, &wire::torrent(t, state.content_hint(t))).await
         }
         ("GET" | "HEAD", ["torrents", hash, "stream", idx]) => {
-            let idx: usize = idx.parse().context("Invalid file index")?;
-            stream_file(&mut stream, state, hash, idx, req.range, head_only).await
+            let idx: usize = or_refuse(BAD_REQUEST, idx.parse().context("Invalid file index"))?;
+            stream_file(stream, state, hash, idx, req.range, head_only).await
         }
         ("GET", ["torrents", hash, "playlist"]) => {
             let port = state.settings.lock().api_port;
-            let body = playlist(state, hash, |i| format!("http://127.0.0.1:{port}/torrents/{hash}/stream/{i}"))?;
-            reply(&mut stream, "200 OK", "audio/x-mpegurl", body.as_bytes()).await
+            let body = playlist(state, hash, |i| format!("http://127.0.0.1:{port}/torrents/{hash}/stream/{i}"));
+            let body = or_refuse(NOT_FOUND, body)?;
+            reply(stream, "200 OK", "audio/x-mpegurl", body.as_bytes()).await
         }
-        ("GET", ["stats"]) => json(&mut stream, &wire::stats(&state.engine.session_stats())).await,
+        ("GET", ["stats"]) => json(stream, &wire::stats(&state.engine.session_stats())).await,
         ("GET", ["metrics"]) => {
             let s = state.engine.session_stats();
             let snap = state.engine.snapshot();
@@ -452,7 +495,7 @@ async fn handle(
                     t.info_hash, t.uploaded_bytes, t.info_hash, t.up_speed_bps, t.info_hash, t.down_speed_bps
                 ));
             }
-            reply(&mut stream, "200 OK", "text/plain; version=0.0.4", m.as_bytes()).await
+            reply(stream, "200 OK", "text/plain; version=0.0.4", m.as_bytes()).await
         }
         ("POST", ["torrents"]) => {
             let text = String::from_utf8_lossy(&req.body).trim().to_owned();
@@ -465,6 +508,11 @@ async fn handle(
             };
             let folder = PathBuf::from(state.settings.lock().download_dir.clone());
             let settings = state.engine.snapshot().settings.clone();
+            // an empty body, a file that is not there, a torrent that is in the list already
+            let status = match &source {
+                Source::File(path) if !path.is_file() => BAD_REQUEST,
+                _ => CONFLICT,
+            };
             let hash = state
                 .engine
                 .add_request(AddRequest {
@@ -477,23 +525,24 @@ async fn handle(
                     ratio_limit: settings.default_ratio_limit,
                     opts: Default::default(),
                 })
-                .await?;
-            json(&mut stream, &serde_json::json!({ "info_hash": hash })).await
+                .await;
+            let hash = or_refuse(status, hash)?;
+            json(stream, &serde_json::json!({ "info_hash": hash })).await
         }
         ("POST", ["torrents", hash, action]) => {
             let r = match *action {
                 "pause" => state.engine.set_paused(hash, true).await,
                 "start" => state.engine.set_paused(hash, false).await,
                 "forget" => state.engine.remove(hash, false).await,
-                "delete" => state.engine.remove(hash, true).await,
-                _ => return reply(&mut stream, "404 Not Found", "text/plain", b"not found").await,
+                "delete" => state.engine.remove_unattended(hash, true).await,
+                _ => return reply(stream, "404 Not Found", "text/plain", b"not found").await,
             };
             match r {
-                Ok(()) => json(&mut stream, &serde_json::json!({ "ok": true })).await,
-                Err(e) => reply(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", format!("{e:#}").as_bytes()).await,
+                Ok(()) => json(stream, &serde_json::json!({ "ok": true })).await,
+                Err(e) => reply(stream, "400 Bad Request", "text/plain; charset=utf-8", format!("{e:#}").as_bytes()).await,
             }
         }
-        _ => reply(&mut stream, "404 Not Found", "text/plain", b"not found").await,
+        _ => reply(stream, "404 Not Found", "text/plain", b"not found").await,
     }
 }
 

@@ -312,6 +312,22 @@ impl ChunkTracker {
         }
     }
 
+    /// BoltTorrent: queues every selected piece we neither have nor have queued. Right when no
+    /// piece is in flight or being checked any more (a pause): a piece caught between its last
+    /// block and its hash is in no list.
+    pub(crate) fn queue_missing_pieces(&mut self) {
+        let have = self.have.as_slice();
+        let missing: Vec<ValidPieceIndex> = self
+            .selected
+            .iter_ones()
+            .filter(|id| !have[*id] && !self.queue_pieces[*id])
+            .filter_map(|id| self.lengths.validate_piece_index(id.try_into().ok()?))
+            .collect();
+        for piece in missing {
+            self.mark_piece_broken_if_not_have(piece);
+        }
+    }
+
     pub fn mark_piece_downloaded(&mut self, idx: ValidPieceIndex) {
         let id = idx.get() as usize;
         // While its hash was being checked the piece was neither in-flight nor have, and
@@ -339,6 +355,21 @@ impl ChunkTracker {
 
     pub fn get_remaining_bytes(&self) -> u64 {
         self.hns.needed_bytes
+    }
+
+    /// BoltTorrent: the block is written already (its piece may be incomplete or unchecked).
+    pub(crate) fn is_chunk_written(&self, chunk: &ChunkInfo) -> bool {
+        let range = self.lengths.chunk_range(chunk.piece_index);
+        self.chunk_status
+            .get(range.start + chunk.chunk_index as usize)
+            .is_some_and(|b| *b)
+    }
+
+    /// BoltTorrent: some blocks of the piece are written.
+    pub(crate) fn has_written_chunks(&self, piece: ValidPieceIndex) -> bool {
+        self.chunk_status
+            .get(self.lengths.chunk_range(piece))
+            .is_some_and(|b| b.any())
     }
 
     // return true if the whole piece is marked downloaded

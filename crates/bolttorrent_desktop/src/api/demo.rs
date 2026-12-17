@@ -17,7 +17,7 @@ use chrono::{Datelike as _, TimeZone as _};
 use futures_timer::Delay;
 use parking_lot::Mutex;
 
-use super::{Backend, BackendEvent, Call, ready, types::*};
+use super::{Backend, BackendEvent, Batch, Call, TorrentMeta, ready, types::*};
 
 mod qb;
 use qb::{demo_peer_extra, demo_piece_availability};
@@ -103,6 +103,12 @@ pub struct DemoOptions {
     pub reach_none: bool,
     /// The app settings' theme (`theme=` of the address).
     pub theme: ThemePref,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The answer of the demo's `Backend::moves_running` in a test.
+    pub static MOVES_RUNNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 // ---- seeded randomness --------------------------------------------------------------------
@@ -902,8 +908,20 @@ struct HistF {
     disk: Vec<f64>,
 }
 
+/// Torrents of the demo's qBittorrent.
+const DEMO_QB: usize = 87;
+
 struct State {
+    /// Tests: no snapshot goes out, as while the engine restarts a session.
+    #[cfg(test)]
+    quiet: bool,
+    /// Tests: the next call fails with this.
+    #[cfg(test)]
+    refuse: Option<String>,
     opts: DemoOptions,
+    /// The import from qBittorrent: how far it is, and whether it is over.
+    qb_at: Option<usize>,
+    qb_imported: bool,
     r: Rng,
     hash_n: u32,
     now: u64,
@@ -928,6 +946,8 @@ struct State {
     previews: HashMap<String, MockTorrent>,
     prio: HashMap<String, HashMap<u32, Priority>>,
     extra_trackers: HashMap<String, Vec<String>>,
+    /// Trackers taken off with their state, by their address: "Undo" puts them back.
+    gone_trackers: HashMap<String, Tracker>,
     assoc: Associations,
     feeds: Vec<RssFeed>,
     rss_list: Vec<RssItem>,
@@ -956,6 +976,12 @@ impl State {
         let now = unix_now();
         let scenario = opts.scenario;
         let mut st = State {
+            #[cfg(test)]
+            quiet: false,
+            #[cfg(test)]
+            refuse: None,
+            qb_at: None,
+            qb_imported: false,
             r: Rng::new(20261207),
             hash_n: 0,
             now,
@@ -984,6 +1010,9 @@ impl State {
                 default_ratio_limit: Some(2.0),
                 speed_mode: SpeedMode::Full,
                 quiet_upload_bps: 256 * 1024,
+                schedule_now: None,
+                air_port_fixed: None,
+                intake_port_fixed: None,
                 upload_limit_kib: None,
                 download_limit_kib: None,
                 dht: false,
@@ -1017,6 +1046,7 @@ impl State {
                 intake_port: Some(6881),
                 air_port_lost: None,
                 intake_port_lost: None,
+                air_adapter: None,
                 intake_adapter: None,
                 preallocate: true,
                 incomplete_folder: Some("D:\\Downloads\\Incomplete".into()),
@@ -1085,6 +1115,7 @@ impl State {
             previews: HashMap::new(),
             prio: HashMap::new(),
             extra_trackers: HashMap::new(),
+            gone_trackers: HashMap::new(),
             assoc: Associations {
                 torrent: false,
                 magnet: false,
@@ -1640,7 +1671,7 @@ impl State {
             }
         }
         let quiet_cap = if self.settings.speed_mode == SpeedMode::Quiet {
-            self.settings.quiet_upload_bps as f64
+            f64::from(self.settings.quiet_up_kib()) * 1024.0
         } else {
             f64::INFINITY
         };
@@ -1859,6 +1890,10 @@ impl State {
     }
 
     fn emit(&self) {
+        #[cfg(test)]
+        if self.quiet {
+            return;
+        }
         let _ = self
             .tx
             .try_send(BackendEvent::Snapshot(Arc::new(self.snap())));
@@ -2140,8 +2175,78 @@ impl State {
         Ok(hash)
     }
 
+    /// `Engine::set_paused_many` on the made-up list.
+    fn set_paused_many(&mut self, hashes: &[String], paused: bool) -> Batch {
+        let several = hashes.len() > 1;
+        let some_held = self
+            .torrents
+            .iter()
+            .any(|t| t.t.state == StateName::Paused && hashes.contains(&t.t.info_hash));
+        let mut batch = Batch::default();
+        for h in hashes {
+            let done = self.find(h).is_ok_and(|t| t.t.state == StateName::Done);
+            if several && done && (paused || some_held) {
+                continue;
+            }
+            if done && !paused {
+                batch.unlimited.push(h.clone());
+            }
+            match self.set_paused(h, paused) {
+                Ok(()) => batch.done.push(h.clone()),
+                Err(e) => batch.failed.push((h.clone(), format!("{e:#}"))),
+            }
+        }
+        batch
+    }
+
+    /// `Engine::pause_all` on the made-up list.
+    fn pause_all(&mut self, kind: Option<Kind>, paused: bool) -> Batch {
+        use StateName::{Done, Error, Paused};
+        let hashes = self
+            .torrents
+            .iter()
+            .filter(|t| kind.is_none_or(|k| t.t.kind == k))
+            .filter(|t| match paused {
+                true => !matches!(t.t.state, Paused | Done | Error),
+                false => t.t.state == Paused,
+            })
+            .map(|t| t.t.info_hash.clone());
+        let hashes: Vec<String> = hashes.collect();
+        self.set_paused_many(&hashes, paused)
+    }
+
+    /// One call after another on the made-up list, with the answer of a batch.
+    fn each(
+        &mut self,
+        hashes: Vec<String>,
+        mut act: impl FnMut(&mut Self, &str) -> anyhow::Result<()>,
+    ) -> Batch {
+        let mut batch = Batch::default();
+        for h in hashes {
+            match act(self, &h) {
+                Ok(()) => batch.done.push(h),
+                Err(e) => batch.failed.push((h, format!("{e:#}"))),
+            }
+        }
+        batch
+    }
+
+    fn set_torrent_meta(&mut self, edit: TorrentMeta) -> anyhow::Result<()> {
+        let t = self.find(&edit.hash)?;
+        let name = edit.name.map(|n| n.trim().to_owned());
+        t.t.display_name = name.filter(|n| !n.is_empty());
+        t.t.name = t.t.display_name.clone().unwrap_or_else(|| t.t.original_name.clone());
+        t.t.category = edit.category;
+        t.t.tags = edit.tags;
+        self.emit();
+        Ok(())
+    }
+
     fn set_paused(&mut self, h: &str, paused: bool) -> anyhow::Result<()> {
         let t = self.find(h)?;
+        if !paused {
+            t.t.error = None;
+        }
         if paused {
             t.t.state = StateName::Paused;
             t.t.pause_reason = Some(PauseReason::Manual);
@@ -2443,6 +2548,7 @@ impl State {
             piece_length: piece,
             pieces: total.div_ceil(piece) as u32,
             file: req.output.clone(),
+            seed_error: None,
             // A pure v2 torrent's own hash is its v2 hash cut to 40 digits.
             info_hash_v2: (req.format != TorrentFormat::V1).then(|| {
                 let more = make_hash(&mut self.r, &mut self.hash_n);
@@ -2492,26 +2598,50 @@ impl State {
             .chain(extra)
             .enumerate()
             .map(|(index, url)| TrackerRow {
-                index: index as u32,
+                id: address_id(&url),
                 url,
                 tier: if index < n { 0 } else { 1 },
             })
             .collect())
     }
 
-    fn remove_tracker(&mut self, h: &str, index: u32) -> anyhow::Result<()> {
+    fn remove_tracker(&mut self, h: &str, id: u64) -> anyhow::Result<RemovedTracker> {
+        let rows = self.trackers(h)?;
+        let Some(at) = rows.iter().position(|r| r.id == id) else {
+            bail!("This tracker is not on the list any more");
+        };
+        let url = rows[at].url.clone();
         let t = self.find(h)?;
         let n = t.t.trackers.len();
-        let index = index as usize;
-        if index < n {
+        if at < n {
             if t.t.kind == Kind::Air && n == 1 {
                 bail!("This is the private torrent's only tracker; it can't be removed");
             }
-            t.t.trackers.remove(index);
-        } else if let Some(extra) = self.extra_trackers.get_mut(h)
-            && index - n < extra.len()
-        {
-            extra.remove(index - n);
+            let gone = t.t.trackers.remove(at);
+            self.gone_trackers.insert(url.clone(), gone);
+        } else if let Some(extra) = self.extra_trackers.get_mut(h) {
+            extra.remove(at - n);
+        }
+        self.emit();
+        Ok(RemovedTracker {
+            entry: bolttorrent_core::TrackerEntry {
+                url,
+                tier: rows[at].tier,
+            },
+            at,
+        })
+    }
+
+    fn restore_tracker(&mut self, h: &str, r: RemovedTracker) -> anyhow::Result<()> {
+        let gone = self.gone_trackers.remove(&r.entry.url);
+        let t = self.find(h)?;
+        let n = t.t.trackers.len();
+        match gone {
+            Some(tracker) => t.t.trackers.insert(r.at.min(n), tracker),
+            None => {
+                let extra = self.extra_trackers.entry(h.to_owned()).or_default();
+                extra.insert(r.at.saturating_sub(n).min(extra.len()), r.entry.url);
+            }
         }
         self.emit();
         Ok(())
@@ -2777,6 +2907,14 @@ fn is_peer_addr(s: &str) -> bool {
             .all(|b| b.is_ascii_hexdigit() || b == b'.' || b == b':')
 }
 
+/// What `TrackerRow::id` holds: the address in a number.
+fn address_id(url: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    let mut h = DefaultHasher::new();
+    url.hash(&mut h);
+    h.finish()
+}
+
 fn host_of(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, r)| r);
     rest.split(['/', '?', '#'])
@@ -2817,6 +2955,7 @@ impl State {
                         t.total_bytes
                     },
                     up: t.uploaded_bytes,
+                    added: t.added_unix,
                     downloaded: t.kind == Kind::Intake && t.finished && t.downloaded_bytes > 0,
                     seeding: t.state == StateName::Seeding,
                     seeders: t.seeders,
@@ -2970,6 +3109,9 @@ pub struct DemoBackend {
     net: Arc<Mutex<NetExtrasView>>,
     /// Search plugins, their searches and the saved search tabs.
     plugins: Arc<Mutex<search_plugins::DemoPlugins>>,
+    /// How many times the peers were asked for.
+    #[cfg(test)]
+    pub peers_asked: std::sync::atomic::AtomicUsize,
 }
 
 /// The extras as a fresh install has them, with the router answering NAT-PMP.
@@ -3079,7 +3221,80 @@ impl DemoBackend {
             rx,
             net: Arc::new(Mutex::new(demo_net_extras())),
             plugins: Arc::new(Mutex::new(search_plugins::DemoPlugins::new())),
+            #[cfg(test)]
+            peers_asked: Default::default(),
         }
+    }
+
+    /// Gives the first download `files` files in folders of a hundred, and `peers` peers.
+    /// Returns its hash.
+    #[cfg(test)]
+    pub fn big_torrent(&self, files: usize, peers: usize) -> String {
+        let mut s = self.state.lock();
+        let t = s
+            .torrents
+            .iter_mut()
+            .find(|t| t.t.kind == Kind::Intake && t.t.state == StateName::Downloading)
+            .expect("the demo downloads something");
+        t.files = (0..files)
+            .map(|i| MockFile {
+                path: vec![
+                    "Archive".into(),
+                    format!("Folder {:03}", i / 100),
+                    format!("Chapter {i:05} of the archive.txt"),
+                ],
+                length: 1000 + i as u64,
+            })
+            .collect();
+        t.only = None;
+        if peers > 0 {
+            t.t.peers = (0..peers)
+                .map(|i| Peer {
+                    progress: Some(0.5),
+                    up_bps: i as u64,
+                })
+                .collect();
+            t.t.peers_connected = peers as u32;
+        }
+        t.t.info_hash.clone()
+    }
+
+    /// A .torrent of `files` files, a hundred in a folder, to open in the add dialog.
+    #[cfg(test)]
+    pub fn big_preview(&self, files: usize) -> Source {
+        let source = Source::File("C:\\big.torrent".into());
+        let mut s = self.state.lock();
+        s.preview(&source, None);
+        s.previews.get_mut(source.key()).expect("made just now").files = (0..files)
+            .map(|i| MockFile {
+                path: vec![
+                    "Archive".into(),
+                    format!("Folder {:03}", i / 100),
+                    format!("Chapter {i:05} of the archive.txt"),
+                ],
+                length: 1000 + i as u64,
+            })
+            .collect();
+        source
+    }
+
+    /// Fills the first feed with `n` articles, each a minute older than the one before.
+    #[cfg(test)]
+    pub fn big_feed(&self, n: usize) {
+        let mut s = self.state.lock();
+        s.fill_rss();
+        let one = s.rss_list[1].clone();
+        let newest = one.pub_unix.unwrap_or(0);
+        s.rss_list = (0..n)
+            .map(|i| RssItem {
+                id: format!("big{i}"),
+                title: format!("Article {i:05} of the feed, with a name of the usual length"),
+                link: format!("https://example.org/{i}.torrent"),
+                pub_unix: Some(newest - i as u64 * 60),
+                ..one.clone()
+            })
+            .collect();
+        s.count_rss();
     }
 
     /// One second of the simulation.
@@ -3089,7 +3304,33 @@ impl DemoBackend {
     }
 
     fn now<T: Send + 'static>(&self, f: impl FnOnce(&mut State) -> anyhow::Result<T>) -> Call<T> {
+        #[cfg(test)]
+        if let Some(why) = self.state.lock().refuse.take() {
+            return ready(Err(anyhow!(why)));
+        }
         ready(f(&mut self.state.lock()))
+    }
+
+    /// Holds the snapshots back (`true`), or lets them go and sends one.
+    #[cfg(test)]
+    pub fn hold_snapshots(&self, quiet: bool) {
+        let mut s = self.state.lock();
+        s.quiet = quiet;
+        s.emit();
+    }
+
+    /// Changes the engine's settings behind the window's back.
+    #[cfg(test)]
+    pub fn edit_settings(&self, edit: impl FnOnce(&mut EngineSettings)) {
+        let mut s = self.state.lock();
+        edit(&mut s.settings);
+        s.emit();
+    }
+
+    /// The next call fails with `why`.
+    #[cfg(test)]
+    pub fn refuse_next(&self, why: &str) {
+        self.state.lock().refuse = Some(why.to_owned());
     }
 
     /// Answers after `ms`, like the mock's `await sleep(ms)` before its work.
@@ -3194,19 +3435,36 @@ impl Backend for DemoBackend {
     }
 
     fn add(&self, req: AddRequest) -> Call<String> {
-        self.later(200, move |s| s.add(req))
+        self.later(200, move |s| {
+            let link = req.source.key().to_owned();
+            let hash = s.add(req)?;
+            // As the services do: an article taken by hand is downloaded too.
+            if let Some(x) = s.rss_list.iter_mut().find(|x| x.link == link) {
+                (x.downloaded, x.read) = (true, true);
+                s.rss_changed();
+            }
+            Ok(hash)
+        })
     }
 
-    fn set_paused(&self, hash: &str, paused: bool) -> Call<()> {
-        self.now(|s| s.set_paused(hash, paused))
+    fn set_paused(&self, hashes: Vec<String>, paused: bool) -> Call<Batch> {
+        self.now(|s| Ok(s.set_paused_many(&hashes, paused)))
+    }
+
+    fn pause_all(&self, kind: Option<Kind>, paused: bool) -> Call<Batch> {
+        self.now(|s| Ok(s.pause_all(kind, paused)))
     }
 
     fn recheck(&self, hash: &str) -> Call<()> {
         self.now(|s| s.recheck(hash))
     }
 
-    fn remove(&self, hash: &str, delete_files: bool) -> Call<()> {
-        self.now(|s| s.remove(hash, delete_files))
+    fn recheck_many(&self, hashes: Vec<String>) -> Call<Batch> {
+        self.now(|s| Ok(s.each(hashes, |s, h| s.recheck(h))))
+    }
+
+    fn remove_many(&self, hashes: Vec<String>, delete_files: bool) -> Call<Batch> {
+        self.now(|s| Ok(s.each(hashes, |s, h| s.remove(h, delete_files))))
     }
 
     fn set_files(&self, hash: &str, files: Vec<u32>) -> Call<()> {
@@ -3253,6 +3511,8 @@ impl Backend for DemoBackend {
     }
 
     fn peers(&self, hash: &str) -> Call<Vec<PeerDetail>> {
+        #[cfg(test)]
+        self.peers_asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.now(|s| s.peers(hash))
     }
 
@@ -3264,6 +3524,14 @@ impl Backend for DemoBackend {
         self.now(|s| {
             s.settings.upload_limit_kib = upload_kib;
             s.settings.download_limit_kib = download_kib;
+            s.emit();
+            Ok(())
+        })
+    }
+
+    fn set_normal_limits(&self, upload_kib: Option<u32>, download_kib: Option<u32>) -> Call<()> {
+        self.now(|s| {
+            s.settings.set_normal_limits(upload_kib, download_kib);
             s.emit();
             Ok(())
         })
@@ -3420,8 +3688,12 @@ impl Backend for DemoBackend {
         })
     }
 
-    fn remove_tracker(&self, hash: &str, index: u32) -> Call<()> {
-        self.now(|s| s.remove_tracker(hash, index))
+    fn remove_tracker(&self, hash: &str, id: u64) -> Call<RemovedTracker> {
+        self.now(|s| s.remove_tracker(hash, id))
+    }
+
+    fn restore_tracker(&self, hash: &str, tracker: RemovedTracker) -> Call<()> {
+        self.now(|s| s.restore_tracker(hash, tracker))
     }
 
     fn reannounce(&self, hash: &str) -> Call<()> {
@@ -3442,21 +3714,28 @@ impl Backend for DemoBackend {
     }
 
     fn move_storage(&self, hash: &str, folder: String) -> Call<()> {
-        if let Err(e) = self
+        let before = match self
             .now(|s| {
-                if s.find(hash)?.t.kind == Kind::Air {
+                let t = &mut s.find(hash)?.t;
+                if t.kind == Kind::Air {
                     bail!("Air's files are never moved: they are seeded where they are");
                 }
-                Ok(())
+                let before = t.state;
+                t.state = StateName::Moving;
+                t.check_fraction = Some(0.43);
+                s.emit();
+                Ok(before)
             })
             .now_or_never_result()
         {
-            return ready(Err(e));
-        }
+            Ok(before) => before,
+            Err(e) => return ready(Err(e)),
+        };
         let hash = hash.to_owned();
         self.later(900, move |s| {
             let t = s.find(&hash)?;
             t.t.folder = format!("{folder}\\{}", t.t.original_name);
+            (t.t.state, t.t.check_fraction) = (before, None);
             // It stood on a full disk: from the new place it goes on.
             if t.t.state == StateName::Error {
                 t.t.state = StateName::Downloading;
@@ -3502,23 +3781,6 @@ impl Backend for DemoBackend {
         })
     }
 
-    fn set_seed_limits(
-        &self,
-        hash: &str,
-        ratio: Option<f32>,
-        seed_time_mins: Option<u32>,
-    ) -> Call<()> {
-        self.now(|s| {
-            let t = s.find(hash)?;
-            t.t.ratio_limit = ratio;
-            t.t.seed_time_limit_mins = seed_time_mins;
-            t.t.share.ratio = limits::own_or_none(ratio);
-            t.t.share.seed_time_mins = limits::own_or_none(seed_time_mins);
-            s.emit();
-            Ok(())
-        })
-    }
-
     fn set_forced(&self, hash: &str, forced: bool) -> Call<()> {
         self.now(|s| {
             let t = s.find(hash)?;
@@ -3543,17 +3805,26 @@ impl Backend for DemoBackend {
         category: Option<String>,
         tags: Vec<String>,
     ) -> Call<()> {
+        let edit = TorrentMeta {
+            hash: hash.to_owned(),
+            name,
+            category,
+            tags,
+        };
+        self.now(|s| s.set_torrent_meta(edit))
+    }
+
+    fn set_torrents_meta(&self, edits: Vec<TorrentMeta>) -> Call<Batch> {
         self.now(|s| {
-            let t = s.find(hash)?;
-            t.t.display_name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
-            t.t.name =
-                t.t.display_name
-                    .clone()
-                    .unwrap_or_else(|| t.t.original_name.clone());
-            t.t.category = category;
-            t.t.tags = tags;
-            s.emit();
-            Ok(())
+            let mut batch = Batch::default();
+            for edit in edits {
+                let hash = edit.hash.clone();
+                match s.set_torrent_meta(edit) {
+                    Ok(()) => batch.done.push(hash),
+                    Err(e) => batch.failed.push((hash, format!("{e:#}"))),
+                }
+            }
+            Ok(batch)
         })
     }
 
@@ -3607,7 +3878,43 @@ impl Backend for DemoBackend {
     }
 
     fn set_categories(&self, categories: Vec<Category>) -> Call<()> {
+        self.restore_categories(categories, Vec::new())
+    }
+
+    fn rename_category(&self, from: &str, to: &str) -> Call<()> {
+        use bolttorrent_core::adding::rename_in;
         self.now(|s| {
+            for c in &mut s.settings.categories {
+                rename_in(&mut c.name, from, to);
+            }
+            for w in &mut s.settings.adding.watch {
+                if let Some(c) = &mut w.category {
+                    rename_in(c, from, to);
+                }
+            }
+            for t in &mut s.torrents {
+                if let Some(c) = &mut t.t.category {
+                    rename_in(c, from, to);
+                }
+            }
+            s.emit();
+            Ok(())
+        })
+    }
+
+    fn restore_categories(&self, categories: Vec<Category>, filed: Vec<Filed>) -> Call<()> {
+        self.now(|s| {
+            for t in &mut s.torrents {
+                if let Some(f) = filed.iter().find(|f| f.info_hash == t.t.info_hash)
+                    && t.t.category.as_ref().is_none_or(|c| *c == f.category)
+                {
+                    t.t.category = Some(f.category.clone());
+                    t.t.auto_tmm |= f.auto_tmm;
+                }
+                if t.t.category.as_ref().is_some_and(|c| !categories.iter().any(|x| x.name == *c)) {
+                    t.t.category = None;
+                }
+            }
             s.settings.categories = categories;
             s.emit();
             Ok(())
@@ -3692,43 +3999,71 @@ impl Backend for DemoBackend {
     }
 
     fn adapters(&self) -> Call<Vec<AdapterInfo>> {
-        let a = |name: &str, description: &str, ipv4: Option<&str>, up, default_route, vpn| {
-            AdapterInfo {
-                name: name.into(),
-                description: description.into(),
-                ipv4: ipv4.map(str::to_owned),
-                up,
-                default_route,
-                vpn,
+        self.now(|s| {
+            let air = s.link.adapter().to_owned();
+            // While Air waits for it, the computer has no such adapter.
+            let there = s.link.is_up() || air != DEMO_ADAPTER;
+            Ok(demo_adapters()
+                .into_iter()
+                .filter(|a| there || a.name != DEMO_ADAPTER)
+                .map(|a| AdapterInfo {
+                    air: a.name == air,
+                    ..a
+                })
+                .collect())
+        })
+    }
+
+    fn set_air_adapter(&self, name: Option<String>) -> Call<()> {
+        self.now(|s| {
+            let wanted = name.clone().unwrap_or_else(|| DEMO_ADAPTER.into());
+            if s.settings.intake_adapter.as_ref() == Some(&wanted) {
+                bail!("Intake uses this adapter: choose another one for Intake first");
             }
-        };
-        ready(Ok(vec![
-            a(
-                "TorrentVPN",
-                "sing-tun Tunnel",
-                Some("172.31.254.1"),
-                true,
-                true,
-                true,
-            ),
-            a(
-                "Wi-Fi",
-                "Intel(R) Wi-Fi 6E AX210 160MHz",
-                Some("192.168.1.168"),
-                true,
-                false,
-                false,
-            ),
-            a("Ethernet", "Realtek PCIe 2.5GbE", None, false, false, false),
-            a(
-                "Tailscale",
-                "Tailscale Tunnel",
-                Some("100.101.102.103"),
-                true,
-                false,
-                true,
-            ),
-        ]))
+            s.settings.air_adapter = name;
+            let found = demo_adapters().into_iter().find(|a| a.name == wanted);
+            s.link = match found.and_then(|a| a.ipv4) {
+                Some(address) => Link::Up {
+                    adapter: wanted,
+                    address,
+                    listen_port: s.settings.air_port,
+                },
+                None => Link::Waiting {
+                    reason: format!("Adapter \"{wanted}\" is down"),
+                    adapter: wanted,
+                },
+            };
+            s.emit();
+            Ok(())
+        })
+    }
+
+    fn qb_look(&self) -> Call<QbLook> {
+        self.now(|s| {
+            Ok(QbLook {
+                total: DEMO_QB,
+                fresh: if s.qb_imported { 0 } else { DEMO_QB },
+                ..QbLook::default()
+            })
+        })
+    }
+
+    fn qb_progress(&self) -> Option<(usize, usize)> {
+        self.state.lock().qb_at.map(|i| (i, DEMO_QB))
+    }
+
+    fn qb_import(&self, _stopped: bool) -> Call<QbImported> {
+        self.state.lock().qb_at = Some(DEMO_QB / 3);
+        self.later(900, |s| {
+            s.qb_at = None;
+            s.qb_imported = true;
+            Ok(QbImported {
+                added: DEMO_QB - 1,
+                without_files: 2,
+                already: 0,
+                failed: vec![("Old show".into(), "No file of it is chosen in qBittorrent".into())],
+            })
+        })
     }
 
     fn set_intake_adapter(&self, name: Option<String>) -> Call<()> {
@@ -3769,7 +4104,15 @@ impl Backend for DemoBackend {
             if !(l.starts_with("http://") || l.starts_with("https://")) {
                 bail!("A feed address starts with http:// or https://");
             }
-            let id = format!("f{}", s.feeds.len() + 1);
+            let id = (1u64..)
+                .map(|n| format!("f{n}"))
+                .find(|id| !s.feeds.iter().any(|f| f.id == *id))
+                .unwrap();
+            for f in s.rules.iter_mut().flat_map(|r| &mut r.feeds) {
+                if *f == url {
+                    f.clone_from(&id);
+                }
+            }
             let name = name
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| host_of(&url));
@@ -3792,6 +4135,13 @@ impl Backend for DemoBackend {
 
     fn rss_remove_feed(&self, id: &str) -> Call<()> {
         self.now(|s| {
+            if let Some(removed) = s.feeds.iter().find(|f| f.id == id) {
+                for f in s.rules.iter_mut().flat_map(|r| &mut r.feeds) {
+                    if *f == id {
+                        f.clone_from(&removed.url);
+                    }
+                }
+            }
             s.feeds.retain(|x| x.id != id);
             s.rss_list.retain(|x| x.feed_id != id);
             s.rss_changed();
@@ -4230,6 +4580,21 @@ impl Backend for DemoBackend {
         })
     }
 
+    fn would_remove(&self, limits: ShareTry) -> Call<Vec<(String, bool)>> {
+        self.demo_would_remove(limits)
+    }
+
+    fn keep_at_limit(&self, hashes: Vec<String>) -> Call<()> {
+        self.now(|s| {
+            for t in s.torrents.iter_mut().filter(|t| hashes.contains(&t.t.info_hash)) {
+                t.t.share.action = Some(ShareAction::Stop);
+            }
+            s.resolve_shares();
+            s.emit();
+            Ok(())
+        })
+    }
+
     fn set_share_settings(&self, share: ShareSettings) -> Call<()> {
         self.demo_share_settings(share)
     }
@@ -4252,6 +4617,11 @@ impl Backend for DemoBackend {
 
     fn session_paused(&self, kind: Option<Kind>) -> bool {
         self.demo_session_paused(kind)
+    }
+
+    #[cfg(test)]
+    fn moves_running(&self) -> bool {
+        MOVES_RUNNING.get()
     }
 
     fn set_engine_behaviour(&self, behaviour: EngineBehaviour) -> Call<()> {
@@ -4384,6 +4754,25 @@ fn demo_feed_op(s: &mut State, op: FeedOp) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The network adapters of the demo's computer.
+fn demo_adapters() -> Vec<AdapterInfo> {
+    let a = |name: &str, description: &str, ipv4: Option<&str>, default_route, vpn| AdapterInfo {
+        name: name.into(),
+        description: description.into(),
+        ipv4: ipv4.map(str::to_owned),
+        up: ipv4.is_some(),
+        default_route,
+        vpn,
+        air: false,
+    };
+    vec![
+        a(DEMO_ADAPTER, "sing-tun Tunnel", Some("172.31.254.1"), true, true),
+        a("Wi-Fi", "Intel(R) Wi-Fi 6E AX210 160MHz", Some("192.168.1.168"), false, false),
+        a("Ethernet", "Realtek PCIe 2.5GbE", None, false, false),
+        a("Tailscale", "Tailscale Tunnel", Some("100.101.102.103"), false, true),
+    ]
 }
 
 #[cfg(test)]

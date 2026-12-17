@@ -5,12 +5,15 @@
 
 #[cfg(windows)]
 mod imp {
-    use std::path::Path;
+    use std::{
+        path::Path,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
 
     use anyhow::{Context as _, bail};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::{
-        Foundation::{HWND, LPARAM, POINT, RECT},
+        Foundation::{HWND, POINT, RECT},
         Graphics::{
             Dwm::{
                 DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
@@ -31,10 +34,10 @@ mod imp {
             HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::ReleaseCapture,
             WindowsAndMessaging::{
-                EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW, GetWindowPlacement,
-                GetWindowRect, IsZoomed, SW_SHOWMINIMIZED, WINDOWPLACEMENT,
-                WPF_RESTORETOMAXIMIZED,
-                GetWindowTextW, GetWindowThreadProcessId, HTCAPTION, HWND_BOTTOM, HWND_TOPMOST,
+                GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW, GetWindowPlacement,
+                GetWindowRect, IsWindow, IsWindowVisible, IsZoomed, SW_HIDE, SW_SHOWMINIMIZED, SW_SHOWNA,
+                ShowWindow, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
+                HTCAPTION, HWND_BOTTOM, HWND_TOPMOST,
                 LWA_ALPHA, MB_ICONERROR, MB_OK, MessageBoxW, PostMessageW, SC_MOVE,
                 SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetLayeredWindowAttributes,
                 SetWindowLongPtrW, SetWindowPos, WM_SYSCOMMAND, WS_EX_LAYERED, WS_EX_NOACTIVATE,
@@ -50,38 +53,6 @@ mod imp {
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    /// The main window of this process for the tray's visibility commands.
-    unsafe fn is_own_window(hwnd: HWND) -> bool {
-        unsafe {
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, &mut pid);
-            if pid != std::process::id() {
-                return false;
-            }
-            let mut title = [0u16; 128];
-            let n = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32);
-            String::from_utf16_lossy(&title[..n.max(0) as usize]) == "BoltTorrent"
-        }
-    }
-
-    unsafe extern "system" fn find_each(hwnd: HWND, found: LPARAM) -> i32 {
-        unsafe {
-            if is_own_window(hwnd) {
-                *(found as *mut HWND) = hwnd;
-                return 0;
-            }
-            1
-        }
-    }
-
-    pub fn own_window() -> Option<HWND> {
-        let mut found: HWND = std::ptr::null_mut();
-        unsafe {
-            EnumWindows(Some(find_each), &mut found as *mut HWND as LPARAM);
-        }
-        (!found.is_null()).then_some(found)
     }
 
     // Keep an integer copy so PrintWindow can run off the UI thread.
@@ -100,6 +71,38 @@ mod imp {
         fn hwnd(self) -> HWND {
             self.0 as HWND
         }
+    }
+
+    /// The main window, for the tray's show and hide. Kept by its handle: its title changes
+    /// («Show speed in title bar»), and other windows of the program have titles too.
+    static MAIN: Kept = Kept(AtomicUsize::new(0));
+
+    struct Kept(AtomicUsize);
+
+    impl Kept {
+        fn get(&self) -> Option<HWND> {
+            let hwnd = self.0.load(Ordering::Relaxed) as HWND;
+            (!hwnd.is_null() && unsafe { IsWindow(hwnd) } != 0).then_some(hwnd)
+        }
+    }
+
+    pub fn set_main_window(target: WindowTarget) {
+        MAIN.0.store(target.0, Ordering::Relaxed);
+    }
+
+    /// The main window while it exists.
+    pub fn main_window() -> Option<HWND> {
+        MAIN.get()
+    }
+
+    /// The main window is in the tray: hidden, not merely minimised.
+    pub fn main_in_tray() -> bool {
+        main_window().is_some_and(|hwnd| unsafe { IsWindowVisible(hwnd) } == 0)
+    }
+
+    /// Shows a window that was hidden, as it was and without giving it the focus, or hides it.
+    pub fn set_window_shown(target: WindowTarget, shown: bool) {
+        unsafe { ShowWindow(target.hwnd(), if shown { SW_SHOWNA } else { SW_HIDE }) };
     }
 
     pub fn frame_mini(target: WindowTarget) {
@@ -420,6 +423,35 @@ mod imp {
     }
 
     pub type InstanceLock = bolttorrent_services::sys::InstanceLock;
+
+    /// The tray finds the main window whatever its title is now («Show speed in title bar»).
+    #[test]
+    fn the_main_window_is_known_by_its_handle() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
+        let (class, title) = (wide("STATIC"), wide("[D: 1 MB/s, U: 2 MB/s] BoltTorrent"));
+        // Never shown: no WS_VISIBLE, and nothing here shows it.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                title.as_ptr(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!hwnd.is_null());
+        let main = Kept(AtomicUsize::new(hwnd as usize));
+        assert_eq!(main.get(), Some(hwnd));
+        unsafe { DestroyWindow(hwnd) };
+        assert_eq!(main.get(), None);
+    }
 }
 
 #[cfg(not(windows))]
@@ -435,6 +467,11 @@ mod imp {
     pub fn window_target(_window: &gpui_kit::Window) -> Option<WindowTarget> {
         None
     }
+    pub fn set_main_window(_: WindowTarget) {}
+    pub fn main_in_tray() -> bool {
+        false
+    }
+    pub fn set_window_shown(_: WindowTarget, _: bool) {}
     pub fn frame_mini(_: WindowTarget) {}
     pub fn park_window(_: WindowTarget, _: (f32, f32)) {}
     pub fn show_mini(_: WindowTarget, _: (f32, f32), _: Option<[i32; 2]>) {}
@@ -471,18 +508,24 @@ pub use imp::*;
 mod launches {
     use std::{io, path::Path, time::Duration};
 
-    use anyhow::{Context as _, ensure};
+    use anyhow::{Context as _, bail, ensure};
     use tokio::{
         io::{AsyncReadExt as _, AsyncWriteExt as _},
         net::windows::named_pipe::{ClientOptions, ServerOptions},
-        time::{sleep, timeout},
+        time::{Instant, sleep, timeout},
     };
     use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
 
-    /// Bounds each request and gives a simultaneous first launch time to start its listener.
+    use crate::i18n::L;
+
+    /// Bounds each request.
     const MAX_REQUEST: usize = 256 * 1024;
-    const START_WAIT: Duration = Duration::from_secs(10);
     const REQUEST_WAIT: Duration = Duration::from_secs(2);
+    /// How long a start waits for a BoltTorrent that does not listen: it is still starting, or it is
+    /// closing (then this start takes its place).
+    pub const START_WAIT: Duration = Duration::from_secs(30);
+    /// The same for `--do quit`: one that does not listen is closing as it is.
+    pub const QUIT_WAIT: Duration = Duration::from_secs(5);
 
     pub struct LaunchServer {
         pipe: String,
@@ -490,9 +533,12 @@ mod launches {
     }
 
     impl LaunchServer {
+        /// The place of the one BoltTorrent on this data folder, or None when the open one took
+        /// `items` over.
         pub async fn claim_or_forward(
             dir: &Path,
             items: &[String],
+            wait: Duration,
         ) -> anyhow::Result<Option<Self>> {
             std::fs::create_dir_all(dir)
                 .with_context(|| format!("Could not create {}", dir.display()))?;
@@ -503,14 +549,25 @@ mod launches {
                 &path.to_string_lossy().to_lowercase(),
             );
             let pipe = format!(r"\\.\pipe\{key}");
-            if let Some(lock) = bolttorrent_services::sys::claim_lock(&key)? {
-                return Ok(Some(Self { pipe, _lock: lock }));
+            let until = Instant::now() + wait;
+            loop {
+                // Looked at every time: the other one may have just ended.
+                if let Some(lock) = bolttorrent_services::sys::claim_lock(&key)? {
+                    return Ok(Some(Self { pipe, _lock: lock }));
+                }
+                if forward(&pipe, items).await? {
+                    return Ok(None);
+                }
+                if Instant::now() >= until {
+                    bail!(L(
+                        "BoltTorrent is still starting or closing. It may be finishing a file move. \
+                         Wait a minute and start it again.",
+                        "BoltTorrent ещё запускается или закрывается. Возможно, он заканчивает перенос \
+                         файлов. Подождите минуту и запустите его снова.",
+                    ));
+                }
+                sleep(Duration::from_millis(50)).await;
             }
-
-            timeout(START_WAIT, forward(&pipe, items))
-                .await
-                .context("The open BoltTorrent window did not respond")??;
-            Ok(None)
         }
 
         pub fn listen(
@@ -563,30 +620,121 @@ mod launches {
         }
     }
 
-    async fn forward(pipe: &str, items: &[String]) -> anyhow::Result<()> {
+    /// Hands `items` to the open BoltTorrent. False when it does not listen now, or stopped
+    /// listening before it had taken them.
+    async fn forward(pipe: &str, items: &[String]) -> anyhow::Result<bool> {
         let bytes = serde_json::to_vec(items)?;
         ensure!(bytes.len() <= MAX_REQUEST, "Launch arguments are too large");
-        let mut client = loop {
-            match ClientOptions::new().open(pipe) {
-                Ok(client) => break client,
-                Err(e)
-                    if e.kind() == io::ErrorKind::NotFound
-                        || e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) =>
-                {
-                    sleep(Duration::from_millis(50)).await;
-                }
-                Err(e) => return Err(e).context("Could not contact the open BoltTorrent window"),
+        let mut client = match ClientOptions::new().open(pipe) {
+            Ok(client) => client,
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound
+                    || e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) =>
+            {
+                return Ok(false);
             }
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => bail!(L(
+                "BoltTorrent is already open as administrator. Use that window, or close it and \
+                 start BoltTorrent again.",
+                "BoltTorrent уже открыт от имени администратора. Работайте в том окне или закройте \
+                 его и запустите BoltTorrent снова.",
+            )),
+            Err(e) => return Err(e).context("Could not contact the open BoltTorrent window"),
         };
-        client.write_u32(bytes.len() as u32).await?;
-        client.write_all(&bytes).await?;
-        ensure!(
-            client.read_u8().await? == 1,
-            "The open BoltTorrent window rejected the launch"
-        );
-        Ok(())
+        let exchange = async {
+            client.write_u32(bytes.len() as u32).await?;
+            client.write_all(&bytes).await?;
+            client.read_u8().await
+        };
+        match timeout(REQUEST_WAIT, exchange).await {
+            Ok(Ok(answer)) => {
+                ensure!(answer == 1, "The open BoltTorrent window rejected the launch");
+                Ok(true)
+            }
+            Ok(Err(_)) | Err(_) => Ok(false),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::sync::{Arc, Mutex};
+
+        use super::*;
+
+        fn rt() -> tokio::runtime::Runtime {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap()
+        }
+
+        /// A folder of this test's own, removed at the end.
+        struct Dir(std::path::PathBuf);
+
+        impl Dir {
+            fn new(name: &str) -> Dir {
+                let dir = std::env::temp_dir()
+                    .join(format!("bolttorrent-launch-{}-{name}", std::process::id()));
+                std::fs::create_dir_all(&dir).unwrap();
+                Dir(dir)
+            }
+        }
+
+        impl Drop for Dir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        const SHORT: Duration = Duration::from_millis(200);
+
+        #[test]
+        fn a_start_while_the_other_one_closes_takes_its_place() {
+            let (rt, dir) = (rt(), Dir::new("closing"));
+            rt.block_on(async {
+                let claim = |wait| LaunchServer::claim_or_forward(&dir.0, &[], wait);
+                let closing = claim(SHORT).await.unwrap().expect("the first one");
+                // it holds its place and listens to nobody: first for too long, then it ends
+                let e = claim(SHORT).await.err().expect("no place yet").to_string();
+                assert!(e.contains("starting or closing") || e.contains("закрывается"), "{e}");
+                let ends = async move {
+                    sleep(Duration::from_millis(400)).await;
+                    drop(closing);
+                };
+                let (_, next) = tokio::join!(ends, claim(Duration::from_secs(20)));
+                assert!(next.unwrap().is_some(), "it starts in place of the one that closed");
+            });
+        }
+
+        #[test]
+        fn a_start_while_the_other_one_starts_waits_for_it() {
+            let (rt, dir) = (rt(), Dir::new("starting"));
+            let got: Arc<Mutex<Vec<String>>> = Arc::default();
+            rt.block_on(async {
+                let first = LaunchServer::claim_or_forward(&dir.0, &[], SHORT)
+                    .await
+                    .unwrap()
+                    .expect("the first one");
+                let (seen, handle) = (got.clone(), tokio::runtime::Handle::current());
+                let mut task = None;
+                let listens = async {
+                    sleep(Duration::from_millis(300)).await;
+                    let on_launch = move |items| seen.lock().unwrap().extend(items);
+                    task = Some(first.listen(&handle, on_launch).unwrap());
+                };
+                let items = ["magnet:?xt=1".to_owned()];
+                let ((), second) = tokio::join!(
+                    listens,
+                    LaunchServer::claim_or_forward(&dir.0, &items, Duration::from_secs(20))
+                );
+                assert!(second.unwrap().is_none(), "the open one took it over");
+                task.expect("it listens").abort();
+            });
+            assert_eq!(*got.lock().unwrap(), ["magnet:?xt=1"]);
+        }
     }
 }
 
 #[cfg(windows)]
-pub use launches::LaunchServer;
+pub use launches::{LaunchServer, QUIT_WAIT, START_WAIT};

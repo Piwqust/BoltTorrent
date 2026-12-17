@@ -11,10 +11,11 @@ use std::{
 use gpui_kit::{App, Context, Entity, Window};
 
 use crate::{
-    api::{StateName, Torrent},
+    api::{Snapshot, StateName, Torrent},
     format,
     i18n::{L, Lang, lang},
-    model::{AppModel, SettingsSection, ToastRun, ToastTone},
+    model::{AppModel, Gate, SettingsSection, ToastRun, ToastTone},
+    shell::Task,
 };
 
 /// A question the window asks before doing something (`dialogs::confirm`).
@@ -25,16 +26,45 @@ pub struct Confirm {
     pub ok: String,
     pub danger: bool,
     pub run: ToastRun,
+    /// A second way to go on, between Cancel and `ok`.
+    pub other: Option<(String, ToastRun)>,
+}
+
+/// What was asked for while the window was locked: it goes on once the password is given, so
+/// nothing opens under the lock and takes the keys meant for the password.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Held {
+    /// Files and links opened with BoltTorrent.
+    Items(Vec<String>),
+    /// A command of the tray or the taskbar that opens a dialog.
+    Task(Task),
+    /// Quitting, when "Ask before quitting" has a question to ask.
+    Quit,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Leaving {
+    #[default]
+    No,
+    /// As soon as no file is being moved or deleted.
+    AfterMoves,
+    Now,
 }
 
 #[derive(Default)]
 pub struct WindowState {
     /// The lock is on: the window shows only its password box.
     pub locked: bool,
+    /// What waits for the password, in the order it came.
+    pub held: Vec<Held>,
+    /// A panel in a window of its own is on screen (`popout::sync`).
+    pub panels_up: bool,
     /// The open question, if any.
     pub confirm: Option<Confirm>,
     /// When the window last took the engine's figures (the refresh interval).
     pub snap_at: Option<Instant>,
+    /// Quitting, see `leave`.
+    pub leaving: Leaving,
     /// The log opens on its Peers page, once (`--open logpeers`).
     pub logs_peers: bool,
 }
@@ -46,10 +76,15 @@ pub fn session_paused(m: &AppModel) -> bool {
 }
 
 /// Torrents that are downloading or seeding now (what "active" means when quitting).
-pub fn active(list: &[&Torrent]) -> usize {
+pub fn active(list: &[Torrent]) -> usize {
     list.iter()
         .filter(|t| matches!(t.state, StateName::Downloading | StateName::Seeding))
         .count()
+}
+
+/// `active` over both networks: quitting stops them all, whichever tab is open.
+pub fn active_now(m: &AppModel) -> usize {
+    m.snap.as_deref().map_or(0, |s| active(&s.torrents))
 }
 
 /// Pauses or resumes the session of the open tab (both in the merged one).
@@ -135,13 +170,43 @@ pub fn set_locked(m: &mut AppModel, locked: bool, cx: &mut Context<AppModel>) {
     }
     m.win.locked = locked;
     if locked {
+        // The torrent in the add dialog goes back to those that wait: it comes again first.
+        if let Some(Gate { kind, source: Some(s) }) = m.gate.take() {
+            m.inbox.insert(0, (kind, s));
+        }
         // Nothing of the window shows over the lock.
         m.close_all_dialogs(cx);
     }
+    m.save_locked(locked);
     if let Some(t) = cx.try_global::<crate::tray::Tray>() {
         t.set_locked(locked);
     }
+    if !locked {
+        let held = std::mem::take(&mut m.win.held);
+        if m.gate.is_none() && !m.inbox.is_empty() {
+            m.open_gate(None, cx);
+        }
+        for h in &held {
+            match h {
+                Held::Items(items) => m.take_incoming(items, cx),
+                Held::Task(task) => crate::app::apply_shell_task(*task, m, cx),
+                Held::Quit => {}
+            }
+        }
+        // Over whatever the rest opened.
+        if held.contains(&Held::Quit) {
+            ask_exit(m, cx);
+        }
+    }
     cx.notify();
+}
+
+/// Keeps `what` until the window is unlocked.
+pub fn hold(m: &mut AppModel, what: Held, cx: &mut Context<AppModel>) {
+    if !m.win.held.contains(&what) {
+        m.win.held.push(what);
+        cx.notify();
+    }
 }
 
 /// Asks `c` (one question at a time: a new one replaces the old).
@@ -150,9 +215,72 @@ pub fn ask(m: &mut AppModel, c: Confirm, cx: &mut Context<AppModel>) {
     cx.notify();
 }
 
-/// Whether quitting now should ask first: the option is on and something is active.
+/// Whether quitting now should ask first: the option is on and something is active, or
+/// BoltTorrent could not close at once.
 pub fn exit_needs_asking(m: &AppModel) -> bool {
-    m.app.as_ref().is_some_and(|a| a.behaviour.confirm_exit) && active(&m.list_torrents()) > 0
+    m.backend().moves_running()
+        || m.app.as_ref().is_some_and(|a| a.behaviour.confirm_exit) && active_now(m) > 0
+}
+
+/// Quits. While files are being moved or deleted BoltTorrent stays where it is, on the screen
+/// or in the tray, and quits when that is over: without its window it would look closed, and the
+/// next start would find it still there.
+pub fn leave(m: &mut AppModel, cx: &mut Context<AppModel>) {
+    if !m.backend().moves_running() {
+        m.win.leaving = Leaving::Now;
+        return cx.quit();
+    }
+    if m.win.leaving == Leaving::AfterMoves {
+        return;
+    }
+    m.win.leaving = Leaving::AfterMoves;
+    m.backend().hold_new_moves();
+    m.toast(
+        L(
+            "BoltTorrent closes when the files are moved",
+            "BoltTorrent закроется, когда перенесёт файлы",
+        ),
+        ToastTone::Info,
+        Some(0),
+        None,
+        cx,
+    );
+    cx.spawn(
+        async move |this: gpui_kit::WeakEntity<AppModel>, cx: &mut gpui_kit::AsyncApp| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+                let wait = this.update(cx, |m, cx| {
+                    let wait = m.backend().moves_running();
+                    if !wait {
+                        leave(m, cx);
+                    }
+                    wait
+                });
+                if !matches!(wait, Ok(true)) {
+                    return;
+                }
+            }
+        },
+    )
+    .detach();
+}
+
+/// The question before quitting while files are being moved or deleted.
+fn exit_after_moves(run: ToastRun) -> Confirm {
+    Confirm {
+        title: L("Quit BoltTorrent?", "Закрыть BoltTorrent?").to_owned(),
+        text: L(
+            "Files are being moved or deleted now. BoltTorrent will close by itself when that is done.",
+            "Сейчас переносятся или удаляются файлы. BoltTorrent закроется сам, когда закончит.",
+        )
+        .to_owned(),
+        ok: L("Quit when done", "Выйти потом").to_owned(),
+        danger: false,
+        run,
+        other: None,
+    }
 }
 
 /// The question before quitting with `n` torrents active.
@@ -170,13 +298,22 @@ pub fn exit_question(n: usize, run: ToastRun) -> Confirm {
         ok: L("Quit", "Выйти").to_owned(),
         danger: true,
         run,
+        other: None,
     }
 }
 
-/// Asks whether to quit; "Quit" quits.
+/// Asks whether to quit; "Quit" quits. A locked window asks for its password first.
 pub fn ask_exit(m: &mut AppModel, cx: &mut Context<AppModel>) {
-    let n = active(&m.list_torrents());
-    ask(m, exit_question(n, Rc::new(|_, cx| cx.quit())), cx);
+    if m.win.locked {
+        return hold(m, Held::Quit, cx);
+    }
+    let run: ToastRun = Rc::new(leave);
+    let question = if m.backend().moves_running() {
+        exit_after_moves(run)
+    } else {
+        exit_question(active_now(m), run)
+    };
+    ask(m, question, cx);
 }
 
 /// File → Quit and the like: quits, or asks first when the option says so.
@@ -203,12 +340,20 @@ pub fn recheck_question(n: usize, go: ToastRun) -> Confirm {
         ok: L("Check", "Проверить").to_owned(),
         danger: false,
         run: go,
+        other: None,
     }
 }
 
 /// The window's title: plain, or with the speeds in front (qBittorrent's "Show speed in
 /// title bar").
 pub fn title_text(m: &AppModel) -> String {
+    if m.win.leaving == Leaving::AfterMoves {
+        return L(
+            "BoltTorrent · closes when the files are moved",
+            "BoltTorrent · закроется, когда перенесёт файлы",
+        )
+        .to_owned();
+    }
     let on = m.app.as_ref().is_some_and(|a| a.behaviour.speed_in_title);
     match (&m.snap, on) {
         (Some(s), true) => match lang() {
@@ -249,6 +394,35 @@ pub fn take_snapshot(last: &mut Option<Instant>, every_ms: u32, now: Instant) ->
     true
 }
 
+/// Whether `new` says more than figures that moved: settings, the state of a network, a torrent
+/// that came, went or changed its state or its own options. Such a snapshot is shown whatever
+/// the interval.
+pub fn tells_news(old: &Snapshot, new: &Snapshot) -> bool {
+    old.settings != new.settings
+        || old.link != new.link
+        || old.intake_link != new.intake_link
+        || old.notice != new.notice
+        || old.torrents.len() != new.torrents.len()
+        || old.torrents.iter().zip(&new.torrents).any(|(a, b)| {
+            a.info_hash != b.info_hash
+                || a.state != b.state
+                || a.pause_reason != b.pause_reason
+                || a.name != b.name
+                || a.category != b.category
+                || a.tags != b.tags
+                || a.error != b.error
+                || a.share != b.share
+                || a.forced != b.forced
+                || a.super_seeding != b.super_seeding
+                || a.sequential != b.sequential
+                || a.first_last_pieces != b.first_last_pieces
+                || a.auto_tmm != b.auto_tmm
+                || a.folder != b.folder
+                || (a.up_limit_kib, a.down_limit_kib, a.peer_limit)
+                    != (b.up_limit_kib, b.down_limit_kib, b.peer_limit)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,7 +433,7 @@ mod tests {
         let a = torrent("a", Kind::Air, StateName::Seeding);
         let i = torrent("i", Kind::Intake, StateName::Paused);
         let d = torrent("d", Kind::Intake, StateName::Downloading);
-        assert_eq!(active(&[&a, &i, &d]), 2);
+        assert_eq!(active(&[a, i, d]), 2);
     }
 
     #[test]

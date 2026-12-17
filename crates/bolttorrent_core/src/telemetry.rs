@@ -14,6 +14,13 @@ use crate::{
 
 const COPY_MILESTONES: [u32; 10] = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 const EVENT_CAP: usize = 1000;
+/// What comes by the hundred (a list of dead trackers, the checks of every start) leaves a full
+/// journal before anything else does, until this many of the kind are left.
+const ROUTINE_CAPS: [(EventKind, usize); 3] = [
+    (EventKind::TrackerError, 200),
+    (EventKind::CheckDone, 100),
+    (EventKind::Upload, 400),
+];
 const HISTORY_MINUTES: usize = 30;
 const SECONDS_PER_MINUTE: usize = 60;
 const HISTORY_SECONDS: usize = HISTORY_MINUTES * SECONDS_PER_MINUTE;
@@ -50,6 +57,9 @@ pub(crate) enum Fetching {
 /// The longest step of a counter: the PC slept, or the program hung, for the rest.
 const LONGEST_STEP_SECS: u64 = 60;
 
+/// How far back the clock may step as part of its ordinary correction.
+const CLOCK_SLACK_SECS: u64 = 5;
+
 impl Observation {
     /// Adds the time seeding since the last look to the seed's total.
     pub fn count_seeding(&mut self, seed: &mut Seed, seeding: bool, now: Instant) {
@@ -58,8 +68,10 @@ impl Observation {
             return;
         }
         if let Some(mark) = self.seeding_mark {
-            let ms = self.seeding_carry_ms
-                + u64::try_from(now.saturating_duration_since(mark).as_millis()).unwrap_or(0);
+            // `Instant` runs on while the PC sleeps. A night asleep is neither seeding nor idle
+            // time: counted, it would reach a share limit (and its action) at the first look.
+            let step = u64::try_from(now.saturating_duration_since(mark).as_millis()).unwrap_or(0);
+            let ms = self.seeding_carry_ms + step.min(LONGEST_STEP_SECS * 1000);
             seed.seeding_secs = seed.seeding_secs.saturating_add(ms / 1000);
             self.seeding_carry_ms = ms % 1000;
         }
@@ -137,7 +149,8 @@ impl UploadSpell {
 
 pub(crate) struct Telemetry {
     path: PathBuf,
-    events: VecDeque<Event>,
+    /// Newest first, each with the revision it made.
+    events: VecDeque<(u64, Event)>,
     events_rev: u64,
     dirty: bool,
     history: VecDeque<Frame>,
@@ -167,10 +180,11 @@ impl Telemetry {
             Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
         };
         events.truncate(EVENT_CAP);
+        let events_rev = events.len() as u64;
         Ok(Self {
             path,
-            events_rev: events.len() as u64,
-            events,
+            events_rev,
+            events: (1..=events_rev).rev().zip(events).collect(),
             dirty: false,
             history: VecDeque::new(),
             observed: HashMap::new(),
@@ -206,22 +220,53 @@ impl Telemetry {
         text: &str,
         at_unix: u64,
     ) {
-        self.events.push_front(Event {
+        self.events_rev += 1;
+        let event = Event {
             at_unix,
             kind,
             scope,
             info_hash: torrent.map(|(hash, _)| hash.to_owned()),
             name: torrent.map(|(_, name)| name.to_owned()),
             text: sanitize(text),
-        });
-        self.events.truncate(EVENT_CAP);
-        self.events_rev += 1;
+        };
+        self.events.push_front((self.events_rev, event));
+        if self.events.len() > EVENT_CAP {
+            self.drop_one_event();
+        }
         self.dirty = true;
+    }
+
+    /// Makes room in a full journal: the oldest of a routine kind that has more than its share,
+    /// else the oldest of all.
+    fn drop_one_event(&mut self) {
+        let too_many = |kind: EventKind| {
+            ROUTINE_CAPS.iter().any(|&(routine, cap)| {
+                routine == kind && self.events.iter().filter(|(_, e)| e.kind == kind).count() > cap
+            })
+        };
+        let crowded: Vec<EventKind> = ROUTINE_CAPS
+            .iter()
+            .map(|&(kind, _)| kind)
+            .filter(|&kind| too_many(kind))
+            .collect();
+        match self
+            .events
+            .iter()
+            .rposition(|(_, e)| crowded.contains(&e.kind))
+        {
+            Some(oldest) => {
+                self.events.remove(oldest);
+            }
+            None => {
+                self.events.pop_back();
+            }
+        }
     }
 
     pub fn save_events(&mut self) -> anyhow::Result<()> {
         if self.dirty {
-            save_json(&self.path, &self.events)?;
+            let events: Vec<&Event> = self.events.iter().map(|(_, e)| e).collect();
+            save_json(&self.path, &events)?;
             self.dirty = false;
         }
         Ok(())
@@ -232,18 +277,12 @@ impl Telemetry {
     }
 
     pub fn events(&self) -> Vec<Event> {
-        self.events.iter().cloned().collect()
+        self.events.iter().map(|(_, e)| e.clone()).collect()
     }
 
     pub fn events_since(&self, revision: u64) -> (u64, Vec<Event>) {
-        let count = self
-            .events_rev
-            .saturating_sub(revision)
-            .min(self.events.len() as u64);
-        (
-            self.events_rev,
-            self.events.iter().take(count as usize).cloned().collect(),
-        )
+        let new = self.events.iter().take_while(|(rev, _)| *rev > revision);
+        (self.events_rev, new.map(|(_, e)| e.clone()).collect())
     }
 
     pub fn update_copy_marks(
@@ -403,6 +442,7 @@ impl Telemetry {
     }
 
     pub fn tick(&mut self, at_unix: u64) -> (Sample, TickDetail) {
+        self.follow_clock(at_unix);
         if !self.spells.is_empty() {
             let date = local_date(at_unix);
             let ended: Vec<_> = self
@@ -471,6 +511,27 @@ impl Telemetry {
             self.push_frame(Frame { sample, shares });
         }
         (sample, detail)
+    }
+
+    /// The clock was set back (a PC that started with a wrong time, then asked a time server):
+    /// what was recorded moves with it, so the graph goes on from here. Without this every
+    /// second would be added to the last one until the clock is there again.
+    fn follow_clock(&mut self, at_unix: u64) {
+        let Some(last) = self.sample().map(|s| s.at_unix) else {
+            return;
+        };
+        if at_unix.saturating_add(CLOCK_SLACK_SECS) >= last {
+            return;
+        }
+        let back = last - at_unix + 1;
+        for frame in &mut self.history {
+            frame.sample.at_unix = frame.sample.at_unix.saturating_sub(back);
+        }
+        for spell in self.spells.values_mut() {
+            spell.start = spell.start.saturating_sub(back);
+            spell.last = spell.last.saturating_sub(back);
+            spell.date = local_date(spell.start);
+        }
     }
 
     fn push_frame(&mut self, frame: Frame) {
@@ -720,6 +781,105 @@ mod tests {
         assert_eq!(obs.running_secs(at(161)), 61);
         obs.note_running(false, at(170));
         assert_eq!(obs.running_secs(at(171)), 0);
+    }
+
+    #[test]
+    fn dead_trackers_and_checks_do_not_empty_the_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut telemetry = Telemetry::load(dir.path()).unwrap();
+        let seed = Seed::default();
+        telemetry.record_link_event(EventKind::AdapterLost, Kind::Air, "gone");
+        telemetry.record_event(EventKind::DownloadDone, Some(&seed), "done");
+        for i in 0..1500 {
+            telemetry.record_event(EventKind::TrackerError, Some(&seed), &i.to_string());
+            telemetry.record_event(EventKind::CheckDone, Some(&seed), "");
+        }
+        let events = telemetry.events();
+        assert_eq!(events.len(), EVENT_CAP);
+        let last = &events[EVENT_CAP - 2..];
+        assert_eq!(last[0].kind, EventKind::DownloadDone);
+        assert_eq!(last[1].kind, EventKind::AdapterLost);
+        let newest = events.iter().find(|e| e.kind == EventKind::TrackerError);
+        assert_eq!(newest.unwrap().text, "1499");
+
+        // What is new since a revision is told by the revision, not by the place in the list
+        // or the clock.
+        let rev = telemetry.events_rev();
+        telemetry.record_event_at(EventKind::Added, Some(&seed), "", 5);
+        telemetry.record_event_at(EventKind::TrackerError, Some(&seed), "", 4);
+        let (now, new) = telemetry.events_since(rev);
+        let kinds: Vec<_> = new.iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, [EventKind::TrackerError, EventKind::Added]);
+        assert!(telemetry.events_since(now).1.is_empty());
+        assert!(telemetry.events_since(u64::MAX).1.is_empty());
+
+        // Read back in the same order.
+        telemetry.save_events().unwrap();
+        let back = Telemetry::load(dir.path()).unwrap();
+        let order = |t: &Telemetry| -> Vec<_> {
+            let events = t.events();
+            events.into_iter().map(|e| (e.at_unix, e.kind, e.text)).collect()
+        };
+        assert_eq!(order(&back), order(&telemetry));
+        assert!(back.events_since(back.events_rev()).1.is_empty());
+        assert_eq!(back.events_since(back.events_rev() - 1).1.len(), 1);
+    }
+
+    #[test]
+    fn a_clock_set_back_takes_the_graph_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut telemetry = Telemetry::load(dir.path()).unwrap();
+        let mut seed = Seed {
+            info_hash: "a".into(),
+            ..Seed::default()
+        };
+        for (at_unix, up) in [(20_000, 100), (20_001, 300)] {
+            telemetry.add_traffic(&mut seed, (up, 0, 0), 1, at_unix);
+            telemetry.tick(at_unix);
+        }
+        // Nearly three hours back.
+        for (at_unix, up) in [(10_000, 700), (10_001, 800), (10_002, 800)] {
+            telemetry.add_traffic(&mut seed, (up, 0, 0), 1, at_unix);
+            telemetry.tick(at_unix);
+        }
+        let history = telemetry.history();
+        assert_eq!(history.up, [100, 200, 400, 100, 0], "a second stays a second");
+        assert_eq!(history.end_unix, 10_002);
+        assert_eq!(telemetry.window(9_998, 9_999)[0].up, 300, "the old seconds moved along");
+
+        // An ordinary correction of a second is folded into the last one, as before.
+        telemetry.add_traffic(&mut seed, (850, 0, 0), 1, 10_001);
+        telemetry.tick(10_001);
+        assert_eq!(telemetry.history().up, [100, 200, 400, 100, 50]);
+        assert_eq!(telemetry.history().end_unix, 10_002);
+    }
+
+    #[test]
+    fn a_night_asleep_is_not_seeding_time_and_reaches_no_limit() {
+        let start = Instant::now();
+        let at = |secs: u64| start + std::time::Duration::from_secs(secs);
+        let mut obs = Observation::default();
+        let mut seed = Seed::default();
+        obs.count_seeding(&mut seed, true, at(0));
+        obs.count_seeding(&mut seed, true, at(10));
+        assert_eq!(seed.seeding_secs, 10);
+        // Ten hours of sleep between two looks.
+        let before = seed.seeding_secs;
+        obs.count_seeding(&mut seed, true, at(36_010));
+        assert_eq!(seed.seeding_secs, 10 + LONGEST_STEP_SECS);
+        // The idle time grows by the same step (`collect`): an hour's limit is far away.
+        let step = seed.seeding_secs - before;
+        crate::share::count_idle(&mut seed, step, false);
+        let limits = crate::share::Resolved {
+            ratio: None,
+            seed_time_mins: Some(60),
+            inactive_mins: Some(60),
+            action: crate::share::ShareAction::RemoveWithFiles,
+            match_all: false,
+        };
+        assert_eq!(crate::share::reached(&seed, 1, &limits), None);
+        obs.count_seeding(&mut seed, true, at(36_015));
+        assert_eq!(seed.seeding_secs, 15 + LONGEST_STEP_SECS);
     }
 
     #[test]

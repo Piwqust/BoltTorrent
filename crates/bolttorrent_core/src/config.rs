@@ -114,6 +114,7 @@ const TEMPLATE: &str = r#"# bolttorrent settings. Restart the program after edit
 
 # Air uses this adapter for trackers, DNS and peers. Use the name from "Network Connections".
 # When the adapter disappears, Air waits for it and Intake stays online.
+# This value applies until you pick an adapter in the window (Settings, Network).
 interface = "TorrentVPN"
 
 # Air's TCP port for incoming connections on the adapter. 0 = any free port.

@@ -87,6 +87,16 @@ impl crate::Services {
         self.state.engine.session_paused(kind)
     }
 
+    /// Whether files are being moved or deleted; see `Engine::moves_running`.
+    pub fn moves_running(&self) -> bool {
+        self.state.engine.moves_running()
+    }
+
+    /// Quitting waits only for the move that runs; see `Engine::hold_new_moves`.
+    pub fn hold_new_moves(&self) {
+        self.state.engine.hold_new_moves();
+    }
+
     /// Start paused, Mark-of-the-Web and the Advanced options the engine honours.
     pub async fn set_engine_behaviour(
         &self,

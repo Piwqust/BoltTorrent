@@ -8,6 +8,10 @@ use crate::i18n::{L, size};
 pub enum SetupError {
     /// BoltTorrent is still running from the install folder and did not quit when asked.
     AppRunning { names: Vec<String> },
+    /// Another setup is at work on the same install.
+    Busy,
+    /// The folder picked for a first install holds files of something else.
+    Foreign { dir: PathBuf },
     /// Another program holds a file the setup has to replace or delete.
     Locked { path: PathBuf },
     /// Not enough free space for the files.
@@ -41,6 +45,7 @@ pub mod code {
     pub const DISK: i32 = 6;
     pub const NOT_INSTALLED: i32 = 7;
     pub const LOCKED: i32 = 8;
+    pub const BUSY: i32 = 9;
     pub const CANCELLED: i32 = 10;
 }
 
@@ -66,10 +71,12 @@ impl SetupError {
     pub fn exit_code(&self) -> i32 {
         match self {
             SetupError::AppRunning { .. } => code::APP_RUNNING,
+            SetupError::Busy => code::BUSY,
             SetupError::Locked { .. } => code::LOCKED,
-            SetupError::NoSpace { .. } | SetupError::Access { .. } | SetupError::Disk { .. } => {
-                code::DISK
-            }
+            SetupError::NoSpace { .. }
+            | SetupError::Access { .. }
+            | SetupError::Foreign { .. }
+            | SetupError::Disk { .. } => code::DISK,
             SetupError::Newer { .. } => code::NEWER_INSTALLED,
             SetupError::Damaged { .. } | SetupError::NoPayload => code::DAMAGED,
             SetupError::NotInstalled => code::NOT_INSTALLED,
@@ -84,6 +91,13 @@ impl SetupError {
     pub fn title(&self) -> &'static str {
         match self {
             SetupError::AppRunning { .. } => L("BoltTorrent is still open", "BoltTorrent ещё открыт"),
+            SetupError::Busy => L(
+                "Another BoltTorrent setup is running",
+                "Уже работает другая установка BoltTorrent",
+            ),
+            SetupError::Foreign { .. } => {
+                L("This folder has other files", "В\u{a0}этой папке чужие файлы")
+            }
             SetupError::Locked { .. } => L("A file is in use", "Файл занят"),
             SetupError::NoSpace { .. } => L("Not enough disk space", "Мало места на диске"),
             SetupError::Access { .. } => L("No access to the folder", "Нет доступа к папке"),
@@ -114,11 +128,24 @@ impl SetupError {
             SetupError::AppRunning { names } => format!(
                 "{} {} {}.",
                 L(
-                    "BoltTorrent did not close when asked. Close it from the tray icon and try again, or close it by force: its list was saved less than a minute ago.",
-                    "BoltTorrent не закрылся по просьбе. Закройте его через значок в трее и повторите или закройте принудительно: список раздач сохранён меньше минуты назад.",
+                    "BoltTorrent did not close when asked. It may be finishing a file move: wait a little and try again. Closing it by force cuts the move short.",
+                    "BoltTorrent не закрылся по просьбе. Возможно, он заканчивает перенос файлов: подождите и\u{a0}повторите. Если закрыть принудительно, перенос прервётся.",
                 ),
                 L("Still open:", "Открыт:"),
                 names.join(", ")
+            ),
+            SetupError::Busy => L(
+                "Wait until it has finished and try again.",
+                "Подождите, пока она закончит, и\u{a0}повторите.",
+            )
+            .to_owned(),
+            SetupError::Foreign { dir } => format!(
+                "{} {}",
+                L(
+                    "BoltTorrent would replace some of the files there. Pick another folder instead of",
+                    "BoltTorrent заменил\u{a0}бы часть файлов в\u{a0}ней. Выберите другую папку вместо",
+                ),
+                dir.display()
             ),
             SetupError::Locked { path } => format!(
                 "{} {}",

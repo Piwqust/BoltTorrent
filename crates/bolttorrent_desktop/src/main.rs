@@ -6,6 +6,7 @@ mod app;
 mod appearance;
 mod brand;
 mod cli;
+mod engine_ru;
 mod film;
 mod format;
 mod i18n;
@@ -17,6 +18,8 @@ mod model;
 mod model_update;
 mod motion;
 mod prefs;
+#[path = "../../recover_list.rs"]
+mod recover_list;
 mod present;
 mod prof;
 mod shell;
@@ -33,7 +36,7 @@ mod input_tests;
 
 use std::{ffi::OsString, path::Path, sync::Arc, time::Duration};
 
-use bolttorrent_core::{Config, Engine, SystemProbe};
+use bolttorrent_core::{Config, SystemProbe};
 use bolttorrent_services::{Logging, Services};
 
 use api::{
@@ -64,7 +67,9 @@ fn main() {
         sys::attach_console();
     }
 
-    let offscreen = args.offscreen;
+    // `--do quit` is run by the installer and by scripts: nobody is there to close a message box,
+    // and an open box keeps the exe in use. The exit code says enough.
+    let silent = args.offscreen || args.task == Some(shell::Task::Quit);
     // The services' own texts (program warnings, notifications) follow the window's language in
     // the demo too, so its pictures show what the real window shows.
     bolttorrent_services::set_notification_localizer(i18n::L);
@@ -82,7 +87,7 @@ fn main() {
         match run_live(args) {
             Ok(code) => code,
             Err(e) => {
-                if offscreen {
+                if silent {
                     eprintln!("{e:#}");
                 } else {
                     sys::fatal(&format!("{e:#}"));
@@ -160,8 +165,23 @@ fn run_live(mut args: cli::Args) -> anyhow::Result<i32> {
         .thread_name("bolttorrent-rt")
         .enable_all()
         .build()?;
+    // What is said before the window is there follows its language too.
+    i18n::set_lang(args.lang.unwrap_or_else(|| {
+        std::fs::read_to_string(data_dir.join("window.json"))
+            .map_or_else(|_| prefs::Prefs::default(), |t| prefs::Prefs::from_json(&t))
+            .lang
+    }));
     #[cfg(windows)]
-    let Some(server) = rt.block_on(sys::LaunchServer::claim_or_forward(&data_dir, &items))? else {
+    let Some(server) = rt.block_on(sys::LaunchServer::claim_or_forward(
+        &data_dir,
+        &items,
+        if args.task == Some(shell::Task::Quit) {
+            sys::QUIT_WAIT
+        } else {
+            sys::START_WAIT
+        },
+    ))?
+    else {
         return Ok(0);
     };
     // `--do quit` reached the open BoltTorrent above; with none open there is nothing to start for it
@@ -180,10 +200,22 @@ fn run_live(mut args: cli::Args) -> anyhow::Result<i32> {
     {
         return Ok(0);
     }
-    // The classic/Tauri windows use this lock for the same seed list.
+    // The classic/Tauri windows use this lock for the same seed list. One that has just closed lets
+    // go of it a moment after it has given its place away.
+    let key = data_dir.to_string_lossy().into_owned();
+    let alone = (0..50).any(|i| {
+        if i > 0 {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        bolttorrent_services::sys::single_instance(&key)
+    });
     anyhow::ensure!(
-        bolttorrent_services::sys::single_instance(&data_dir.to_string_lossy()),
-        "BoltTorrent is already using this data folder: {}",
+        alone,
+        "{}: {}",
+        i18n::L(
+            "Another BoltTorrent window already uses this data folder",
+            "Эту папку данных уже использует другое окно BoltTorrent",
+        ),
         data_dir.display()
     );
 
@@ -198,7 +230,9 @@ fn run_live(mut args: cli::Args) -> anyhow::Result<i32> {
     );
     let handle = rt.handle();
     let probe = Arc::new(SystemProbe::new(cfg.interface.clone()));
-    let engine = Arc::new(Engine::start(cfg, probe, handle.clone())?);
+    let Some(engine) = recover_list::start(cfg, probe, handle.clone(), !args.offscreen,
+        args.lang.map(|l| l == i18n::Lang::Ru))? else { return Ok(0) };
+    let engine = Arc::new(engine);
     let offscreen = args.offscreen;
     let services = Services::new(engine, handle.clone(), &config_path, logging, offscreen);
     let (win_tx, win_rx) = async_channel::unbounded::<WindowAction>();
@@ -222,6 +256,11 @@ fn run_live(mut args: cli::Args) -> anyhow::Result<i32> {
                 route_launch(items, &services, &win_tx, !offscreen);
             }
         })?;
+        // The installer asks this very process, whatever config it runs with.
+        let quit_tx = win_tx.clone();
+        bolttorrent_services::quit::listen(move || {
+            let _ = quit_tx.try_send(WindowAction::Do(shell::Task::Quit));
+        });
         options.live = Some(app::LiveRun {
             services: services.clone(),
             rt: handle.clone(),

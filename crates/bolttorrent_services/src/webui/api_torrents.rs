@@ -2,7 +2,11 @@
 //! call (so Air's rules apply as in the window: what Air refuses answers 409 with the engine's
 //! words).
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use hyper::StatusCode;
 use serde_json::{Map, Value, json};
@@ -10,25 +14,56 @@ use serde_json::{Map, Value, json};
 use bolttorrent_core::{
     web_seeds::HttpSource,
     AddOptions, AddRequest, Category, ContentLayout, Kind, LimitChoice, SeedLimits, Source,
-    StopCondition, TorrentRow,
+    StopCondition, TorrentMeta, TorrentRow,
 };
 
 use super::{
     api::{
-        ApiError, ApiResult, Ctx, all_tags, bad, categories_json, conflict, not_found, to_kib,
-        torrents_map,
+        ApiError, ApiResult, Ctx, all_tags, bad, categories_json, conflict, not_found, off_thread,
+        to_kib, torrents_map,
     },
     bencode,
-    form::{Upload, pipe_list},
+    form::{Params, Upload, pipe_list},
     http::Reply,
     qb,
 };
 use crate::state::AppState;
 
+/// A torrent's name, category and tags as they are.
+fn meta_of(t: &TorrentRow) -> TorrentMeta {
+    TorrentMeta {
+        hash: t.info_hash.clone(),
+        name: t.display_name.clone(),
+        category: t.category.clone(),
+        tags: t.tags.clone(),
+    }
+}
+
+/// Gives the torrents of `hashes` the name, category and tags `edit` makes for each, the
+/// changed ones in one go.
+async fn relabel(ctx: &Ctx<'_>, edit: impl Fn(&TorrentRow) -> TorrentMeta) -> ApiResult {
+    let (hashes, all) = ctx.hashes()?;
+    let hashes: HashSet<String> = hashes.into_iter().collect();
+    let edits: Vec<TorrentMeta> = {
+        let snap = ctx.state.engine.snapshot();
+        snap.torrents
+            .iter()
+            .filter(|t| hashes.contains(&t.info_hash))
+            .map(|t| (t, edit(t)))
+            .filter(|(t, e)| e.category != t.category || e.tags != t.tags)
+            .map(|(_, e)| e)
+            .collect()
+    };
+    Ctx::answer(all, ctx.state.engine.set_torrents_meta(edits).await?)
+}
+
 pub async fn call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
     let engine = ctx.state.engine.clone();
     match name {
-        "info" => info(ctx),
+        "info" => {
+            let (state, p) = (ctx.state.clone(), ctx.p.clone());
+            off_thread(move || info(&state, &p)).await
+        }
         "count" => Ok(Reply::text(
             StatusCode::OK,
             engine.snapshot().torrents.len().to_string(),
@@ -59,51 +94,31 @@ pub async fn call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
             let t = ctx.torrent()?;
             let bytes = torrent_bytes(ctx.state, &t.info_hash)?;
             let mut r = Reply::new(StatusCode::OK, "application/x-bittorrent", bytes);
-            let safe: String = t
-                .name
-                .chars()
-                .map(|c| {
-                    if c.is_alphanumeric() || " ._-()[]".contains(c) {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
             r.headers.push((
                 hyper::header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{safe}.torrent\""),
+                attachment(&format!("{}.torrent", t.name)),
             ));
             Ok(r)
         }
-        "stop" | "pause" => {
-            ctx.each(|h| {
-                let e = engine.clone();
-                async move { e.set_paused(&h, true).await }
-            })
-            .await
-        }
-        "start" | "resume" => {
-            ctx.each(|h| {
-                let e = engine.clone();
-                async move { e.set_paused(&h, false).await }
-            })
-            .await
+        "stop" | "pause" | "start" | "resume" => {
+            let paused = matches!(name, "stop" | "pause");
+            let (hashes, all) = ctx.hashes()?;
+            let batch = if all {
+                engine.pause_all(None, paused).await?
+            } else {
+                engine.set_paused_many(hashes, paused).await?
+            };
+            Ctx::answer(all, batch)
         }
         "delete" => {
             let files = ctx.p.bool("deleteFiles").unwrap_or(false);
-            ctx.each(|h| {
-                let e = engine.clone();
-                async move { e.remove(&h, files).await }
-            })
-            .await
+            let (hashes, all) = ctx.hashes()?;
+            // Nobody may be at this computer to answer a question of Windows.
+            Ctx::answer(all, engine.remove_many(hashes, files, false).await?)
         }
         "recheck" => {
-            ctx.each(|h| {
-                let e = engine.clone();
-                async move { e.recheck(&h).await }
-            })
-            .await
+            let (hashes, all) = ctx.hashes()?;
+            Ctx::answer(all, engine.recheck_many(hashes).await?)
         }
         "reannounce" => {
             ctx.each(|h| {
@@ -124,14 +139,9 @@ pub async fn call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
             if ctx.p.get("hash").is_some_and(|h| !is_all(h)) && ctx.hashes()?.0.is_empty() {
                 return Err(not_found("Torrent hash was not found"));
             }
-            let state = ctx.state.clone();
             ctx.each(|h| {
-                let (state, urls) = (state.clone(), urls.clone());
-                async move {
-                    let r = state.engine.add_trackers(&h, urls).await;
-                    qb::forget(&state, &h);
-                    r
-                }
+                let (e, urls) = (engine.clone(), urls.clone());
+                async move { e.add_trackers(&h, urls).await }
             })
             .await
         }
@@ -156,7 +166,7 @@ pub async fn call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
         "increasePrio" | "decreasePrio" | "topPrio" | "bottomPrio" => queue(ctx, name).await,
         "filePrio" => file_prio(ctx).await,
         "downloadLimit" | "uploadLimit" => {
-            let (hashes, _) = ctx.hashes()?;
+            let hashes: HashSet<String> = ctx.hashes()?.0.into_iter().collect();
             let snap = engine.snapshot();
             let mut out = Map::new();
             for t in snap
@@ -226,11 +236,7 @@ pub async fn call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
             }
             std::fs::create_dir_all(&folder)
                 .map_err(|e| conflict(format!("Cannot create save path: {e}")))?;
-            ctx.each(|h| {
-                let (e, f) = (engine.clone(), folder.clone());
-                async move { e.move_storage(&h, f).await }
-            })
-            .await
+            set_location(ctx, folder).await
         }
         "setDownloadPath" => Err(conflict(
             "BoltTorrent keeps unfinished downloads in one folder for all of them (Settings → Downloads)",
@@ -253,31 +259,15 @@ pub async fn call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
         }
         "setCategory" => {
             let cat = ctx.p.get("category").unwrap_or("").trim().to_owned();
-            if !cat.is_empty()
-                && !engine
-                    .snapshot()
-                    .settings
-                    .categories
-                    .iter()
-                    .any(|c| c.name == cat)
-            {
-                return Err(conflict("Category name does not exist"));
-            }
-            let state = ctx.state.clone();
-            ctx.each(|h| {
-                let (state, cat) = (state.clone(), cat.clone());
-                async move {
-                    let t = row(&state, &h)?;
-                    state
-                        .engine
-                        .set_torrent_meta(
-                            &h,
-                            t.display_name.clone(),
-                            (!cat.is_empty()).then_some(cat),
-                            t.tags.clone(),
-                        )
-                        .await
-                }
+            let cat = if cat.is_empty() {
+                cat
+            } else {
+                existing_category(ctx.state, &cat)
+                    .ok_or_else(|| conflict("Category name does not exist"))?
+            };
+            relabel(ctx, |t| TorrentMeta {
+                category: (!cat.is_empty()).then(|| cat.clone()),
+                ..meta_of(t)
             })
             .await
         }
@@ -296,7 +286,7 @@ pub async fn call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
                 .settings
                 .categories
                 .iter()
-                .filter(|c| !gone.contains(&c.name))
+                .filter(|c| !gone.iter().any(|g| g.eq_ignore_ascii_case(&c.name)))
                 .cloned()
                 .collect();
             engine.set_categories(list).await?;
@@ -312,65 +302,37 @@ pub async fn call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
             let gone = tag_list(ctx.need("tags")?);
             ctx.state.webui.tags.lock().retain(|t| !gone.contains(t));
             ctx.state.webui.save_tags();
+            let mut edits: Vec<TorrentMeta> = Vec::new();
             for t in engine.snapshot().torrents.iter() {
                 if t.tags.iter().any(|x| gone.contains(x)) {
-                    let tags = t
-                        .tags
-                        .iter()
-                        .filter(|x| !gone.contains(x))
-                        .cloned()
-                        .collect();
-                    engine
-                        .set_torrent_meta(
-                            &t.info_hash,
-                            t.display_name.clone(),
-                            t.category.clone(),
-                            tags,
-                        )
-                        .await?;
+                    let mut edit = meta_of(t);
+                    edit.tags.retain(|x| !gone.contains(x));
+                    edits.push(edit);
                 }
             }
-            Ok(Reply::ok())
+            Ctx::answer(false, engine.set_torrents_meta(edits).await?)
         }
         "addTags" | "removeTags" | "setTags" => {
             let given = tag_list(ctx.p.get("tags").unwrap_or(""));
             if name != "removeTags" {
                 remember_tags(ctx.state, &given);
             }
-            let state = ctx.state.clone();
-            let mode = name.to_owned();
-            ctx.each(|h| {
-                let (state, given, mode) = (state.clone(), given.clone(), mode.clone());
-                async move {
-                    let t = row(&state, &h)?;
-                    let tags: Vec<String> = match mode.as_str() {
-                        "addTags" => {
-                            let mut tags = t.tags.clone();
-                            for g in &given {
-                                if !tags.contains(g) {
-                                    tags.push(g.clone());
-                                }
+            relabel(ctx, |t| {
+                let mut edit = meta_of(t);
+                match name {
+                    "addTags" => {
+                        for g in &given {
+                            if !edit.tags.contains(g) {
+                                edit.tags.push(g.clone());
                             }
-                            tags
                         }
-                        // an empty list removes every tag
-                        "removeTags" if given.is_empty() => Vec::new(),
-                        "removeTags" => t
-                            .tags
-                            .iter()
-                            .filter(|x| !given.contains(x))
-                            .cloned()
-                            .collect(),
-                        _ => given,
-                    };
-                    if tags == t.tags {
-                        return Ok(());
                     }
-                    state
-                        .engine
-                        .set_torrent_meta(&h, t.display_name.clone(), t.category.clone(), tags)
-                        .await
+                    // an empty list removes every tag
+                    "removeTags" if given.is_empty() => edit.tags.clear(),
+                    "removeTags" => edit.tags.retain(|x| !given.contains(x)),
+                    _ => edit.tags = given.clone(),
                 }
+                edit
             })
             .await
         }
@@ -461,6 +423,25 @@ fn torrent_bytes(state: &AppState, hash: &str) -> Result<Vec<u8>, ApiError> {
     std::fs::read(path).map_err(|e| conflict(format!("Could not read the .torrent file: {e}")))
 }
 
+/// `Content-Disposition` of a file to save: the name in ASCII for old clients, and as it is in
+/// `filename*` (RFC 6266); a header with other letters in it would not be sent at all.
+fn attachment(name: &str) -> String {
+    let name: String = name
+        .chars()
+        .map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c })
+        .collect();
+    let plain: String = name.chars().map(|c| if c.is_ascii() { c } else { '_' }).collect();
+    let mut exact = String::new();
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            exact.push(char::from(b));
+        } else {
+            exact.push_str(&format!("%{b:02X}"));
+        }
+    }
+    format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{exact}")
+}
+
 fn tag_list(text: &str) -> Vec<String> {
     text.split(',')
         .map(str::trim)
@@ -485,13 +466,55 @@ fn remember_tags(state: &AppState, new: &[String]) {
     }
 }
 
+/// One folder written two ways: letter case, the kind of slash and one at the end do not count.
+fn same_folder(a: &str, b: &str) -> bool {
+    Path::new(&a.to_lowercase()) == Path::new(&b.to_lowercase())
+}
+
+/// Moves the torrents' files to `folder`. The answer comes at once, as in qBittorrent: copying
+/// to another disk can take hours. What goes wrong then is written into the journal.
+async fn set_location(ctx: &Ctx<'_>, folder: PathBuf) -> ApiResult {
+    let engine = ctx.state.engine.clone();
+    let (hashes, all) = ctx.hashes()?;
+    let mut refused = None;
+    let mut moves = Vec::new();
+    for h in hashes {
+        let Ok(t) = row(ctx.state, &h) else { continue };
+        if t.kind == Kind::Air {
+            // refused before anything is done, in the engine's own words
+            refused = engine.move_storage(&h, folder.clone()).await.err().or(refused);
+            continue;
+        }
+        let (now_in, ..) = qb::paths(&t, &qb::static_info(ctx.state, &h));
+        // a torrent that is there already has nothing to move
+        if !same_folder(&now_in, &folder.to_string_lossy()) {
+            moves.push(h);
+        }
+    }
+    ctx.state.rt.spawn(async move {
+        for h in moves {
+            if let Err(e) = engine.move_storage(&h, folder.clone()).await {
+                let head = crate::notify::localize(
+                    "The files were not moved",
+                    "Файлы не\u{a0}перенесены",
+                );
+                tracing::warn!("Web UI: could not move {h}: {e:#}");
+                engine.note_torrent_problem(&h, &format!("{head}: {e:#}"));
+            }
+        }
+    });
+    match refused {
+        Some(e) if !all => Err(e.into()),
+        _ => Ok(Reply::ok()),
+    }
+}
+
 // ---- the list and details ---------------------------------------------------------------------
 
-fn info(ctx: &Ctx) -> ApiResult {
-    let map = torrents_map(ctx.state);
-    let p = &ctx.p;
+fn info(state: &AppState, p: &Params) -> ApiResult {
+    let map = torrents_map(state);
     let filter = p.get("filter").unwrap_or("all");
-    let hashes: Option<Vec<String>> = p.text("hashes").map(|h| {
+    let hashes: Option<HashSet<String>> = p.text("hashes").map(|h| {
         pipe_list(h)
             .into_iter()
             .map(|h| h.to_ascii_lowercase())
@@ -506,7 +529,11 @@ fn info(ctx: &Ctx) -> ApiResult {
         .filter(|o| qb::filter_matches(filter, o))
         .filter(|o| match p.get("category") {
             None => true,
-            Some(c) => o.get("category").and_then(Value::as_str) == Some(c),
+            // names that differ only in case are one category, see `existing_category`
+            Some(c) => o
+                .get("category")
+                .and_then(Value::as_str)
+                .is_some_and(|x| x.eq_ignore_ascii_case(c)),
         })
         .filter(|o| match p.get("tag") {
             None => true,
@@ -557,6 +584,7 @@ fn properties(ctx: &Ctx) -> ApiResult {
     let now = qb::unix_now();
     let elapsed = now.saturating_sub(t.added_unix).max(1);
     let have = state_pieces_have(ctx.state, &t, &info);
+    let last = ctx.state.webui.activity.lock().get(&t.info_hash).copied().unwrap_or(0);
     let seeds = t
         .peers
         .iter()
@@ -581,7 +609,10 @@ fn properties(ctx: &Ctx) -> ApiResult {
         "infohash_v2": t.info_hash_v2.clone().unwrap_or_default(),
         "isPrivate": info.private,
         "is_private": info.private,
-        "last_seen": if t.finished || t.kind == Kind::Air { now as i64 } else { -1 },
+        "last_seen": match qb::seen_complete(&t, qb::last_activity(&t, last, now), now) {
+            0 => -1,
+            at => at as i64,
+        },
         "name": t.name,
     });
     let rest = json!({
@@ -842,17 +873,27 @@ fn share_limits(ctx: &Ctx) -> Result<SeedLimits, ApiError> {
     })
 }
 
-async fn ensure_category(state: &AppState, name: &str) -> anyhow::Result<()> {
+/// The category that has this name, as it is written in the list. Two that differ only in case
+/// cannot both exist (the engine refuses them), so Sonarr's "TV" is the "tv" that is there.
+fn existing_category(state: &AppState, name: &str) -> Option<String> {
     let snap = state.engine.snapshot();
-    if snap.settings.categories.iter().any(|c| c.name == name) {
-        return Ok(());
+    let mut all = snap.settings.categories.iter();
+    all.find(|c| c.name.eq_ignore_ascii_case(name)).map(|c| c.name.clone())
+}
+
+/// Adds the category when there is none of this name; the name to give to torrents.
+async fn ensure_category(state: &AppState, name: &str) -> anyhow::Result<String> {
+    if let Some(name) = existing_category(state, name) {
+        return Ok(name);
     }
+    let snap = state.engine.snapshot();
     let mut list = snap.settings.categories.clone();
     list.push(Category {
         name: name.to_owned(),
         folder: None,
     });
-    state.engine.set_categories(list).await
+    state.engine.set_categories(list).await?;
+    Ok(name.to_owned())
 }
 
 /// Adds one source to Intake and applies the options the engine takes after adding.
@@ -874,7 +915,7 @@ async fn add_one(state: Arc<AppState>, source: Source, p: AddParams) -> anyhow::
                 stop_condition: p.stop_condition,
                 add_to_top: p.top,
                 skip_check: p.skip_check,
-                files_chosen: false,
+                ..AddOptions::default()
             },
         })
         .await?;
@@ -931,10 +972,10 @@ async fn add(ctx: &mut Ctx<'_>) -> ApiResult {
     if urls.is_empty() && uploads.is_empty() {
         return Err(bad("Missing required parameter: 'urls' or 'torrents'"));
     }
-    let category = p.text("category").map(str::to_owned);
-    if let Some(c) = &category {
-        ensure_category(ctx.state, c).await?;
-    }
+    let category = match p.text("category") {
+        Some(c) => Some(ensure_category(ctx.state, c).await?),
+        None => None,
+    };
     let save = p.text("savepath").or_else(|| p.text("savePath"));
     let folder = match save {
         Some(s) => {
@@ -1092,10 +1133,10 @@ async fn edit_tracker(ctx: &Ctx<'_>) -> ApiResult {
     let new = ctx.p.text("newUrl");
     let engine = &ctx.state.engine;
     let list = engine.trackers(&t.info_hash)?;
-    let index = list
+    let id = list
         .iter()
         .find(|r| r.url == old)
-        .map(|r| r.index)
+        .map(|r| r.id)
         .ok_or_else(|| conflict("Tracker not found"))?;
     if let Some(new) = new {
         let ok = url::Url::parse(new)
@@ -1109,9 +1150,8 @@ async fn edit_tracker(ctx: &Ctx<'_>) -> ApiResult {
         engine
             .add_trackers(&t.info_hash, vec![new.to_owned()])
             .await?;
-        engine.remove_tracker(&t.info_hash, index).await?;
+        engine.remove_tracker(&t.info_hash, id).await?;
     }
-    qb::forget(ctx.state, &t.info_hash);
     Ok(Reply::new(StatusCode::NO_CONTENT, "text/plain", ""))
 }
 
@@ -1125,17 +1165,17 @@ async fn remove_trackers(ctx: &Ctx<'_>) -> ApiResult {
     let mut removed = 0;
     for h in hashes {
         let list = engine.trackers(&h).unwrap_or_default();
-        let mut idx: Vec<usize> = list
+        let mut ids: Vec<u64> = list
             .iter()
             .filter(|r| urls.contains(&r.url))
-            .map(|r| r.index)
+            .map(|r| r.id)
             .collect();
-        idx.sort_unstable_by(|a, b| b.cmp(a));
-        for i in idx {
-            engine.remove_tracker(&h, i).await?;
+        ids.sort_unstable();
+        ids.dedup();
+        for id in ids {
+            engine.remove_tracker(&h, id).await?;
             removed += 1;
         }
-        qb::forget(ctx.state, &h);
     }
     if removed == 0 {
         return Err(conflict("All urls were not found"));
@@ -1246,7 +1286,6 @@ async fn rename_path(ctx: &Ctx<'_>) -> ApiResult {
         .engine
         .rename_path(&t.info_hash, from, new_name)
         .await?;
-    qb::forget(ctx.state, &t.info_hash);
     Ok(Reply::ok())
 }
 
@@ -1273,7 +1312,13 @@ async fn edit_category(ctx: &Ctx<'_>, create: bool) -> ApiResult {
     }
     let engine = &ctx.state.engine;
     let mut list = engine.snapshot().settings.categories.clone();
-    match list.iter_mut().find(|c| c.name == name) {
+    match list.iter_mut().find(|c| c.name.eq_ignore_ascii_case(&name)) {
+        Some(c) if create && c.name != name => {
+            return Err(conflict(format!(
+                "Category already exists as \"{}\": names that differ only in case are one",
+                c.name
+            )));
+        }
         Some(_) if create => return Err(conflict("Category already exists")),
         Some(c) => {
             if ctx.p.has("savePath") {
@@ -1338,4 +1383,31 @@ async fn web_seeds(ctx: &Ctx<'_>, name: &str) -> ApiResult {
     }
     engine.set_web_seeds(&t.info_hash, list).await?;
     Ok(Reply::ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_written_another_way_is_the_same() {
+        assert!(same_folder("D:\\Фильмы\\TV", "d:/фильмы/tv/"));
+        assert!(!same_folder("D:\\Films", "D:\\Films\\TV"));
+    }
+
+    #[test]
+    fn a_file_name_in_any_alphabet() {
+        assert_eq!(
+            attachment("Debian (12).torrent"),
+            "attachment; filename=\"Debian (12).torrent\"; filename*=UTF-8''Debian%20%2812%29.torrent"
+        );
+        let h = attachment("Фильм: \"1\"\n.torrent");
+        assert_eq!(
+            h,
+            "attachment; filename=\"______ _1__.torrent\"; \
+             filename*=UTF-8''%D0%A4%D0%B8%D0%BB%D1%8C%D0%BC_%20_1__.torrent"
+        );
+        assert!(hyper::header::HeaderValue::from_str(&h).is_ok());
+    }
 }

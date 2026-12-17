@@ -234,7 +234,7 @@ impl SettingsView {
     }
 
     /// Saves the notification settings with one change (`password`: a new SMTP password).
-    fn save_alerts(
+    pub(super) fn save_alerts(
         &mut self,
         cx: &mut Context<Self>,
         password: Option<String>,
@@ -274,10 +274,10 @@ impl SettingsView {
             self.send_alerts(job, cx);
         }
         if undoable {
-            self.saved(
-                move |this, cx| this.save_alerts(cx, None, move |a| *a = carry(a, &next, &cur)),
-                cx,
-            );
+            let a = self.announce_later(Box::new(move |this: &mut Self, cx: &mut Context<Self>| {
+                this.save_alerts(cx, None, move |a| *a = carry(a, &next, &cur))
+            }));
+            self.alerts.turns.announce(a);
         }
         cx.notify();
     }
@@ -295,18 +295,22 @@ impl SettingsView {
             )
         });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            task.await;
-            let _ = this.update(cx, |this, cx| match this.alerts.turns.done() {
-                Some(job) => this.send_alerts(job, cx),
-                None if !this.alerts.rss_turns.busy() => this.load_alerts(cx),
-                None => {}
+            let ok = task.await.is_some();
+            let _ = this.update(cx, |this, cx| {
+                let (next, said) = this.alerts.turns.done(ok);
+                this.say(said, cx);
+                match next {
+                    Some(job) => this.send_alerts(job, cx),
+                    None if !this.alerts.rss_turns.busy() => this.load_alerts(cx),
+                    None => {}
+                }
             });
         })
         .detach();
     }
 
     /// Saves the RSS options with one change.
-    fn save_rss(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut RssOptions)) {
+    pub(super) fn save_rss(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut RssOptions)) {
         let Some(cur) = self.alerts.rss.clone() else {
             return;
         };
@@ -326,10 +330,10 @@ impl SettingsView {
         if let Some(job) = self.alerts.rss_turns.ask(next.clone(), newest) {
             self.send_rss(job, cx);
         }
-        self.saved(
-            move |this, cx| this.save_rss(cx, move |r| *r = carry(r, &next, &cur)),
-            cx,
-        );
+        let a = self.announce_later(Box::new(move |this: &mut Self, cx: &mut Context<Self>| {
+            this.save_rss(cx, move |r| *r = carry(r, &next, &cur))
+        }));
+        self.alerts.rss_turns.announce(a);
         cx.notify();
     }
 
@@ -346,11 +350,15 @@ impl SettingsView {
             )
         });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            task.await;
-            let _ = this.update(cx, |this, cx| match this.alerts.rss_turns.done() {
-                Some(next) => this.send_rss(next, cx),
-                None if !this.alerts.turns.busy() => this.load_alerts(cx),
-                None => {}
+            let ok = task.await.is_some();
+            let _ = this.update(cx, |this, cx| {
+                let (next, said) = this.alerts.rss_turns.done(ok);
+                this.say(said, cx);
+                match next {
+                    Some(next) => this.send_rss(next, cx),
+                    None if !this.alerts.turns.busy() => this.load_alerts(cx),
+                    None => {}
+                }
             });
         })
         .detach();

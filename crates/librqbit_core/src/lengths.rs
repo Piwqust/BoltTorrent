@@ -76,8 +76,8 @@ impl Lengths {
     ) -> crate::Result<Lengths> {
         let total_length = torrent
             .iter_file_details_raw(encoding_rs::UTF_8)?
-            .map(|d| d.len)
-            .sum();
+            .try_fold(0u64, |acc, d| acc.checked_add(d.len))
+            .ok_or(Error::BadTorrentTooLarge)?;
         Lengths::new(total_length, torrent.piece_length)
     }
 
@@ -85,7 +85,16 @@ impl Lengths {
         if total_length == 0 {
             return Err(Error::BadTorrentZeroLength);
         }
-        let total_pieces = total_length.div_ceil(piece_length as u64) as u32;
+        if piece_length == 0 {
+            return Err(Error::BadTorrentZeroPieceLength);
+        }
+        let total_pieces = u32::try_from(total_length.div_ceil(piece_length as u64))
+            .map_err(|_| Error::BadTorrentTooManyPieces)?;
+        // Pieces and blocks are numbered with 32 bits (`absolute_index`).
+        let chunks_per_piece = (piece_length as u64).div_ceil(CHUNK_SIZE as u64);
+        if u64::from(total_pieces) * chunks_per_piece > u64::from(u32::MAX) {
+            return Err(Error::BadTorrentTooLarge);
+        }
         Ok(Self {
             piece_length,
             total_length,

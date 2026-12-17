@@ -624,8 +624,8 @@ pub fn hours(a: HoursArgs, skin: &Skin, window: &mut Window, cx: &mut Context<St
 // ---- Air and Intake --------------------------------------------------------------------------
 
 /// Air's and Intake's parts of the period, and how the period went: the days with uploads,
-/// the average day, the most peers at once.
-pub fn split(sum: &Sum, span: Span, unsplit_until: Option<NaiveDate>, skin: &Skin) -> Div {
+/// the average day, the most peers at once. `days`: the period's days that have history.
+pub fn split(sum: &Sum, days: u64, unsplit_until: Option<NaiveDate>, skin: &Skin) -> Div {
     let p = &skin.p;
     let intake = sum.intake();
     let sent = sum.up.max(1) as f64;
@@ -714,7 +714,7 @@ pub fn split(sum: &Sum, span: Span, unsplit_until: Option<NaiveDate>, skin: &Ski
             )
     };
     let down_tone = skin.down(skin.intake);
-    let days = span.days().max(1);
+    let days = days.max(1);
     let fact = |label: &str, value: String| {
         div()
             .flex()

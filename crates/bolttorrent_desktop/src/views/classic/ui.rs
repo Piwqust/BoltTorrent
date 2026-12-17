@@ -259,6 +259,7 @@ pub fn look_of(t: &Torrent, p: &Palette) -> Look {
         StateName::Paused => l(p.gray, "circle-pause", L("Paused", "Пауза")),
         StateName::Queued => l(p.gray, "clock", L("Queued", "В очереди")),
         StateName::Checking => l(p.amber, "scan-search", L("Checking", "Проверка")),
+        StateName::Moving => l(p.amber, "folder-input", L("Moving", "Перенос")),
         StateName::WaitingAdapter => l(p.gray, "unplug", L("No adapter", "Ждёт адаптер")),
         StateName::WaitingNetwork => l(p.gray, "wifi-off", L("No network", "Ждёт сеть")),
         StateName::Error => {

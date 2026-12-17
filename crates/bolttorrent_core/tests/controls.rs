@@ -10,7 +10,10 @@ use std::{
     num::NonZeroU32,
     path::{Path, PathBuf},
     str::FromStr,
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -378,11 +381,26 @@ async fn trackers_are_added_removed_and_announced_now() {
     })
     .await;
 
-    engine.remove_tracker(&hash, 0).await.unwrap();
+    // Removed by its address: asked twice from one list (a double click), it never takes the
+    // tracker that moved up into its place. What it gives back puts it where it stood.
+    let first_id = list[0].id;
+    assert_ne!(first_id, list[1].id);
+    let gone = engine.remove_tracker(&hash, first_id).await.unwrap();
     let list = engine.trackers(&hash).unwrap();
     assert_eq!(list.len(), 1);
     assert!(list[0].url.starts_with(&second.url()));
-    assert!(engine.remove_tracker(&hash, 5).await.is_err());
+    assert!(engine.remove_tracker(&hash, first_id).await.is_err());
+    assert_eq!(engine.trackers(&hash).unwrap().len(), 1);
+    engine.restore_tracker(&hash, gone.clone()).await.unwrap();
+    engine.restore_tracker(&hash, gone).await.unwrap();
+    let list = engine.trackers(&hash).unwrap();
+    assert_eq!(list.len(), 2, "{list:?}");
+    assert_eq!((list[0].id, list[0].tier), (first_id, 0));
+    assert_eq!(list[1].tier, 1);
+    engine.remove_tracker(&hash, first_id).await.unwrap();
+    let list = engine.trackers(&hash).unwrap();
+    assert_eq!(list.len(), 1);
+    assert!(list[0].url.starts_with(&second.url()));
     tokio::time::sleep(Duration::from_millis(500)).await;
     let (first_count, second_count) = (
         first.announces_for(&hash).len(),
@@ -428,7 +446,8 @@ async fn trackers_are_added_removed_and_announced_now() {
     std::fs::write(&private_torrent, created.as_bytes().unwrap()).unwrap();
     engine.add(&private_torrent, tmp.path()).await.unwrap();
     let private_hash = created.info_hash().as_string();
-    let err = engine.remove_tracker(&private_hash, 0).await.unwrap_err();
+    let only = engine.trackers(&private_hash).unwrap()[0].id;
+    let err = engine.remove_tracker(&private_hash, only).await.err().unwrap();
     assert!(format!("{err:#}").contains("private"), "{err:#}");
     assert!(engine.torrent_info(&private_hash).unwrap().private);
     assert_eq!(engine.trackers(&private_hash).unwrap().len(), 1);
@@ -1168,5 +1187,122 @@ async fn a_banned_peer_is_refused_and_unbanning_lets_it_in() {
     for client in [first, second, third] {
         client.stop().await;
     }
+    engine.shutdown().await;
+}
+
+/// A list server that fails twice, or a computer that is started before its network: the list
+/// is asked for again until it loads, and a copy of it blocks from the first second next time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_blocklist_is_asked_for_until_it_loads_and_kept_on_disk() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    init_logs();
+    let tmp = tempfile::tempdir().unwrap();
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let source = format!("http://{}/list.dat", server.local_addr().unwrap());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let serving = tokio::spawn(async move {
+        loop {
+            let (mut s, _) = server.accept().await.unwrap();
+            let _ = s.read(&mut [0; 4096]).await;
+            let body = match count.fetch_add(1, Ordering::SeqCst) {
+                0 => "<html>Come back later</html>",
+                1 => {
+                    let no = "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = s.write_all(no.as_bytes()).await;
+                    continue;
+                }
+                _ => "010.001.001.000 - 010.001.001.255 , 000 , Some\n010.2.0.0/16\n",
+            };
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n", body.len());
+            let _ = s
+                .write_all(format!("{head}Connection: close\r\n\r\n{body}").as_bytes())
+                .await;
+        }
+    });
+    let cfg = test_config(tmp.path());
+    let mut store =
+        bolttorrent_core::store::Store::load(cfg.data_dir().join("seeds.json")).unwrap();
+    store.settings.blocklist = Some(source.clone());
+    store.save().unwrap();
+
+    let engine = start(&cfg).await;
+    wait_until("the third try works", 40, || {
+        engine.snapshot().blocklist_count == 2
+    })
+    .await;
+    assert_eq!(asked.load(Ordering::SeqCst), 3);
+    let copy = tmp.path().join("bolttorrent-data/blocklist.txt");
+    wait_until("the copy is kept", 10, || copy.exists()).await;
+    engine.shutdown().await;
+
+    // The server is gone: the copy is used.
+    serving.abort();
+    let _ = serving.await;
+    let engine = start(&cfg).await;
+    assert_eq!(engine.snapshot().blocklist_count, 2);
+    // No list: no copy either.
+    engine.set_engine_options(Default::default()).await.unwrap();
+    assert_eq!(engine.snapshot().blocklist_count, 0);
+    assert!(!copy.exists());
+    engine.shutdown().await;
+}
+/// A .torrent of 120 bytes that declares billions of pieces, or pieces of no size, saved by a
+/// version that took it: the program starts, says what is wrong with it, and the rest works.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_crafted_torrent_in_the_saved_list_is_a_fault_of_its_own() {
+    init_logs();
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = test_config(tmp.path());
+    let tracker = FakeTracker::start().await;
+    let good = make_single(tmp.path(), 1, &tracker).await;
+    let engine = start(&cfg).await;
+    engine.add(&good.torrent_file, tmp.path()).await.unwrap();
+    engine.shutdown().await;
+
+    let mut store = bolttorrent_core::store::Store::load(cfg.data_dir().join("seeds.json")).unwrap();
+    let mut bad = Vec::new();
+    for (length, piece_length) in [(4_000_000_000u64, 1), (40_000, 0)] {
+        for kind in [Kind::Air, Kind::Intake] {
+            let bytes = format!(
+                "d4:infod6:lengthi{length}e4:name4:evil12:piece lengthi{piece_length}e6:pieces20:\
+                 aaaaaaaaaaaaaaaaaaaa{}ee",
+                if kind == Kind::Air { "6:source1:x" } else { "" }
+            );
+            let meta = librqbit::torrent_from_bytes(bytes.as_bytes()).unwrap();
+            let hash = meta.info_hash.as_string();
+            let file = tmp.path().join(format!("{hash}.torrent"));
+            std::fs::write(&file, &bytes).unwrap();
+            let mut seed = store.seeds[0].clone();
+            seed.info_hash = hash.clone();
+            seed.torrent_file = file;
+            seed.kind = kind;
+            seed.total_bytes = length;
+            store.seeds.push(seed);
+            bad.push(hash);
+        }
+    }
+    store.save().unwrap();
+
+    let engine = start(&cfg).await;
+    wait_until("the good one seeds", 20, || {
+        row(&engine, &good.hash).state == SeedState::Seeding
+    })
+    .await;
+    wait_until("each bad one says why", 10, || {
+        bad.iter().all(|hash| row(&engine, hash).error.is_some())
+    })
+    .await;
+    for hash in &bad {
+        let r = row(&engine, hash);
+        assert_eq!(r.state, SeedState::Error);
+        assert!(r.error.unwrap().contains("Corrupt .torrent file"));
+        // Whatever is done to it, the program stays.
+        let _ = engine.set_paused(hash, true).await;
+        let _ = engine.set_paused(hash, false).await;
+        let _ = engine.recheck(hash).await;
+        engine.remove(hash, false).await.unwrap();
+    }
+    assert_eq!(row(&engine, &good.hash).state, SeedState::Seeding);
     engine.shutdown().await;
 }

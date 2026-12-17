@@ -19,7 +19,8 @@ bolttorrent-setup: installs BoltTorrent for this Windows user (no administrator 
   --quiet                            no window; progress on the console; the exit code tells:
                                      0 done, 1 failed, 2 bad arguments, 3 BoltTorrent did not close,
                                      4 a newer version is installed, 5 this setup is damaged,
-                                     6 disk or folder error, 7 not installed, 8 a file is in use
+                                     6 disk or folder error, 7 not installed, 8 a file is in use,
+                                     9 another setup is at work
   --desktop-shortcut on|off, --autostart on|off, --torrent on|off, --magnet on|off
                                      the options (install, modify); others stay as they are
   --delete-data                      uninstall: move the list and settings to the Recycle Bin too
@@ -40,7 +41,7 @@ bolttorrent-setup: installs BoltTorrent for this Windows user (no administrator 
                                      welcome, options, ask, closing, progress, stop, done,
                                      done-assoc, updated, maintenance, maintenance-update, change,
                                      repair, repaired, uninstall, uninstall-data,
-                                     uninstall-progress, removed, removed-data, e1 … e7, e3b
+                                     uninstall-progress, removed, removed-data, e1 … e8, e3b, e3c
   --offscreen --film <dir> [--act \"<ms> press <id>; <ms> key <key>\"] [--film-span 0-3000]
               [--slow <x>]           frames of the window while the acts play (with --screen, or
                                      with --root for a real run in a sandbox), then quit
@@ -102,6 +103,11 @@ fn on_off(name: &str, v: Option<OsString>) -> Result<bool, String> {
     }
 }
 
+/// A folder as it is from everywhere: shortcuts, the registry and the uninstall command keep it.
+fn absolute(p: OsString) -> PathBuf {
+    std::path::absolute(&p).unwrap_or_else(|_| p.into())
+}
+
 pub fn parse(args: &[OsString]) -> Result<Cli, String> {
     let mut c = Cli::default();
     let mut it = args.iter().cloned();
@@ -123,8 +129,8 @@ pub fn parse(args: &[OsString]) -> Result<Cli, String> {
             "--modify" => action(&mut c, Action::Modify)?,
             "--uninstall" => action(&mut c, Action::Uninstall)?,
             "--quiet" | "--silent" | "--q" => c.quiet = true,
-            "--root" => c.root = Some(value("--root")?.into()),
-            "--dir" => c.dir = Some(value("--dir")?.into()),
+            "--root" => c.root = Some(absolute(value("--root")?)),
+            "--dir" => c.dir = Some(absolute(value("--dir")?)),
             "--force" => c.force = true,
             "--force-close" => c.force_close = true,
             "--launch" => c.launch = true,
@@ -235,6 +241,14 @@ mod tests {
         assert_eq!(c.launch_args, "--minimized --config \"D:\\my sb\\c.toml\"");
         assert!(p(&["--update", "--uninstall"]).is_err());
         assert!(p(&["--launch-args"]).is_err());
+    }
+
+    #[test]
+    fn folders_are_absolute() {
+        let c = p(&["--install", "--quiet", "--dir", "Apps\\BT", "--root", "sandbox"]).unwrap();
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(c.dir, Some(here.join("Apps\\BT")));
+        assert_eq!(c.root, Some(here.join("sandbox")));
     }
 
     #[test]

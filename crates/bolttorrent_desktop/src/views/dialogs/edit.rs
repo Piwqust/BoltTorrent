@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{Kind, Torrent},
+    api::{Kind, LimitChoice, SeedLimits, Torrent, TorrentMeta},
     i18n::{L, Lang, count, lang},
     model::AppModel,
     theme::{self, glyph},
@@ -87,11 +87,8 @@ pub enum Step {
         down: Option<u32>,
         peers: Option<u32>,
     },
-    Ratio(Option<f32>),
-    SeedLimits {
-        ratio: Option<f32>,
-        mins: Option<u32>,
-    },
+    /// All the share limits: those not changed stay as they were, "as in Settings" too.
+    Share(SeedLimits),
 }
 
 /// What has to be sent to `t` for `c`; nothing for what it already has.
@@ -132,12 +129,15 @@ pub fn steps(t: &Torrent, c: &Change) -> Vec<Step> {
         out.push(Step::Limits { up, down, peers });
     }
     if intake {
-        let ratio = c.ratio.unwrap_or(t.ratio_limit);
-        let mins = c.seed_mins.unwrap_or(t.seed_time_limit_mins);
-        if mins != t.seed_time_limit_mins {
-            out.push(Step::SeedLimits { ratio, mins });
-        } else if ratio != t.ratio_limit {
-            out.push(Step::Ratio(ratio));
+        let mut share = t.share;
+        if let Some(r) = c.ratio {
+            share.ratio = r.map_or(LimitChoice::Unlimited, LimitChoice::Own);
+        }
+        if let Some(m) = c.seed_mins {
+            share.seed_time_mins = m.map_or(LimitChoice::Unlimited, LimitChoice::Own);
+        }
+        if share != t.share {
+            out.push(Step::Share(share));
         }
     }
     out
@@ -267,7 +267,7 @@ impl EditView {
             return;
         }
         let Ok(c) = self.read(cx) else { return };
-        let plan: Vec<(String, Vec<Step>)> = targets
+        let mut plan: Vec<(String, Vec<Step>)> = targets
             .iter()
             .map(|t| (t.info_hash.clone(), steps(t, &c)))
             .filter(|(_, s)| !s.is_empty())
@@ -283,21 +283,25 @@ impl EditView {
         let total = plan.len();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut errors = Vec::new();
+            // Names, categories and tags of all of them in one change of the list.
+            let metas = take_metas(&mut plan);
+            if !metas.is_empty() {
+                let hashes: Vec<String> = metas.iter().map(|e| e.hash.clone()).collect();
+                let failed = match b.set_torrents_meta(metas).await {
+                    Ok(batch) => batch.failed,
+                    Err(e) => hashes.into_iter().map(|h| (h, format!("{e:#}"))).collect(),
+                };
+                plan.retain(|(h, _)| !failed.iter().any(|(f, _)| f == h));
+                errors.extend(failed.into_iter().map(|(_, why)| anyhow::anyhow!(why)));
+            }
             for (h, steps) in plan {
                 for s in steps {
                     let r = match s {
-                        Step::Meta {
-                            name,
-                            category,
-                            tags,
-                        } => b.set_torrent_meta(&h, name, category, tags).await,
+                        Step::Meta { .. } => continue,
                         Step::Limits { up, down, peers } => {
                             b.set_torrent_limits(&h, up, down, peers).await
                         }
-                        Step::Ratio(r) => b.set_ratio(&h, r).await,
-                        Step::SeedLimits { ratio, mins } => {
-                            b.set_seed_limits(&h, ratio, mins).await
-                        }
+                        Step::Share(limits) => b.set_share_limits(&h, limits).await,
                     };
                     if let Err(e) = r {
                         errors.push(e);
@@ -362,6 +366,31 @@ impl EditView {
     }
 }
 
+/// Takes the changes of name, category and tags out of the plan.
+fn take_metas(plan: &mut [(String, Vec<Step>)]) -> Vec<TorrentMeta> {
+    let mut metas = Vec::new();
+    for (hash, steps) in plan {
+        steps.retain(|s| {
+            let Step::Meta {
+                name,
+                category,
+                tags,
+            } = s
+            else {
+                return true;
+            };
+            metas.push(TorrentMeta {
+                hash: hash.clone(),
+                name: name.clone(),
+                category: category.clone(),
+                tags: tags.clone(),
+            });
+            false
+        });
+    }
+    metas
+}
+
 /// "500" when every torrent has 500, "—" when they differ, `none` when none has one.
 fn shared_value(values: &[Option<u32>], none: &str) -> String {
     match values.first() {
@@ -407,8 +436,19 @@ impl Render for EditView {
             // The cursor waits in the first box: tags can be typed or pasted at once.
             super::focus_later(b.add_tags.focus_handle(cx), window, cx);
         }
-        if open && (opened || hashes != self.for_hashes) {
+        // A snapshot can remove part of a group during editing. Keep the draft and any
+        // in-flight Apply while the remaining targets still belong to this dialog.
+        let changed = hashes != self.for_hashes;
+        let shrank = changed
+            && self.for_hashes.as_ref().is_some_and(|old| {
+                hashes
+                    .as_ref()
+                    .is_some_and(|now| now.len() < old.len() && now.iter().all(|h| old.contains(h)))
+            });
+        if open && changed {
             self.for_hashes = hashes;
+        }
+        if open && (opened || (changed && !shrank)) {
             self.category = CatChoice::Keep;
             self.ratio = 0;
             self.busy = false;
@@ -851,25 +891,33 @@ mod tests {
     }
 
     #[test]
-    fn seeding_time_carries_the_ratio_and_a_ratio_alone_goes_by_itself() {
+    fn a_seeding_limit_changed_leaves_the_others_as_they_were() {
         let mut a = torrent("a", Kind::Intake, StateName::Downloading);
+        // The ratio follows Settings (2.0 now); the idle time is the torrent's own.
         a.ratio_limit = Some(2.0);
+        a.share = SeedLimits {
+            inactive_mins: LimitChoice::Own(30),
+            ..SeedLimits::default()
+        };
         let c = Change {
             seed_mins: Some(Some(90)),
             ..keep()
         };
-        assert_eq!(
-            steps(&a, &c),
-            vec![Step::SeedLimits {
-                ratio: Some(2.0),
-                mins: Some(90),
-            }]
-        );
+        let share = SeedLimits {
+            seed_time_mins: LimitChoice::Own(90),
+            ..a.share
+        };
+        assert_eq!(share.ratio, LimitChoice::Global);
+        assert_eq!(steps(&a, &c), vec![Step::Share(share)]);
         let c = Change {
             ratio: Some(None),
             ..keep()
         };
-        assert_eq!(steps(&a, &c), vec![Step::Ratio(None)]);
+        let share = SeedLimits {
+            ratio: LimitChoice::Unlimited,
+            ..a.share
+        };
+        assert_eq!(steps(&a, &c), vec![Step::Share(share)]);
     }
 
     #[test]

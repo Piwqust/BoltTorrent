@@ -7,6 +7,9 @@
 //! Classic's pane in either look: its tabs are `AppModel::pane_tab`, its torrent the one
 //! selected in the main window. While a panel is out, the main window asks it to come forward
 //! instead of showing the panel itself (`model::RaisePanel`).
+//!
+//! The windows go with the main one: into the tray, out of it, and out of sight under the lock
+//! (`sync`).
 
 use std::collections::HashMap;
 
@@ -22,7 +25,7 @@ use gpui_kit::{
 use crate::theme::KeyStop as _;
 use crate::{
     brand,
-    i18n::L,
+    i18n::{L, Lang, lang},
     layout::Panel,
     model::{AppModel, PaneTab, RaisePanel},
     sys,
@@ -38,13 +41,23 @@ use crate::{
 struct Popouts {
     model: Entity<AppModel>,
     offscreen: bool,
-    open: HashMap<Panel, AnyWindowHandle>,
+    open: HashMap<Panel, Pop>,
+    /// They are out of sight now, with the main window or under the lock.
+    away: bool,
+    /// Those of the last run still wait for the main window to come up.
+    waiting: bool,
     _subs: Vec<Subscription>,
+}
+
+#[derive(Clone, Copy)]
+struct Pop {
+    window: AnyWindowHandle,
+    target: Option<sys::WindowTarget>,
 }
 
 impl Global for Popouts {}
 
-/// The title of a panel's window. Not "BoltTorrent" alone: the tray finds the main window by it.
+/// The title of a panel's window.
 fn title(panel: Panel) -> &'static str {
     match panel {
         Panel::Stats => L("Statistics · BoltTorrent", "Статистика · BoltTorrent"),
@@ -76,12 +89,85 @@ pub fn init(cx: &mut App, main: AnyWindowHandle, model: Entity<AppModel>, offscr
             close_all_quietly(cx);
         }
     });
+    // The lock, and the main window coming up.
+    let follow = cx.observe(&model, |_, cx| sync(cx));
+    let away = model.read(cx).win.locked;
     cx.set_global(Popouts {
         model,
         offscreen,
         open: HashMap::new(),
-        _subs: vec![raise, closed],
+        away,
+        waiting: false,
+        _subs: vec![raise, closed, follow],
     });
+}
+
+/// Brings the panels' windows (and, for the lock, the mini window) in line with the main one:
+/// out of sight while it is in the tray or locked, back when it is back. They take no focus.
+pub fn sync(cx: &mut App) {
+    super::mini::sync_lock(cx);
+    let Some(s) = cx.try_global::<Popouts>() else {
+        return;
+    };
+    let m = s.model.read(cx);
+    let shown = m.shown;
+    let away = m.win.locked || (!s.offscreen && sys::main_in_tray());
+    if away != s.away {
+        let s = cx.global_mut::<Popouts>();
+        s.away = away;
+        let targets: Vec<_> = s.open.values().filter_map(|p| p.target).collect();
+        if !s.offscreen && !targets.is_empty() {
+            // Outside the update: Windows calls the windows back at once.
+            cx.spawn(async move |_| {
+                for t in targets {
+                    sys::set_window_shown(t, !away);
+                }
+            })
+            .detach();
+        }
+    }
+    let s = cx.global_mut::<Popouts>();
+    if s.waiting && shown && !away {
+        s.waiting = false;
+        restore(cx);
+    }
+    note_up(cx);
+}
+
+/// Tells the model whether a panel is on screen outside the main window: someone may be looking
+/// at it (`AppModel::update_alone`).
+fn note_up(cx: &mut App) {
+    let s = cx.global::<Popouts>();
+    let (model, up) = (s.model.clone(), !s.open.is_empty() && !s.away);
+    if model.read(cx).win.panels_up != up {
+        model.update(cx, |m, _| m.win.panels_up = up);
+    }
+}
+
+/// `restore` as soon as the main window is on screen: not while it starts in the tray or
+/// minimised, nor under the lock.
+pub fn restore_with_main(cx: &mut App) {
+    if cx.has_global::<Popouts>() {
+        cx.global_mut::<Popouts>().waiting = true;
+        sync(cx);
+    }
+}
+
+/// The display a saved place is on: the one noted with it, or, in a file from before that was
+/// kept, the one its middle is on. GPUI drops a place that is not on the display it is given.
+fn display_of(
+    display: Option<&str>,
+    bounds: Bounds<gpui_kit::Pixels>,
+    cx: &App,
+) -> Option<gpui_kit::DisplayId> {
+    let all = cx.displays();
+    match display {
+        Some(want) => all
+            .iter()
+            .find(|d| d.uuid().ok().is_some_and(|u| u.to_string() == want)),
+        None => all.iter().find(|d| d.bounds().contains(&bounds.center())),
+    }
+    .map(|d| d.id())
 }
 
 pub fn is_open(cx: &App, panel: Panel) -> bool {
@@ -89,16 +175,17 @@ pub fn is_open(cx: &App, panel: Panel) -> bool {
         .is_some_and(|s| s.open.contains_key(&panel))
 }
 
-/// The windows that were open when the app last closed open again.
-pub fn restore(cx: &mut App) {
+/// The windows that were open when the app last closed open again, beside the main one, which
+/// keeps the focus.
+fn restore(cx: &mut App) {
     let Some(s) = cx.try_global::<Popouts>() else {
         return;
     };
     let model = s.model.clone();
-    let w = model.read(cx).prefs.layout.windows;
+    let w = model.read(cx).prefs.layout.windows.clone();
     for panel in [Panel::Stats, Panel::Details] {
         if w.get(panel).open
-            && let Err(e) = open(cx, panel)
+            && let Err(e) = open_as(cx, panel, false)
         {
             tracing::warn!("Could not open a panel's window: {e:#}");
             // Back in the main window, or it would never show.
@@ -111,6 +198,14 @@ pub fn restore(cx: &mut App) {
 
 /// Opens a panel in its own window (or brings the open one forward).
 pub fn open(cx: &mut App, panel: Panel) -> anyhow::Result<Option<sys::WindowTarget>> {
+    open_as(cx, panel, true)
+}
+
+fn open_as(
+    cx: &mut App,
+    panel: Panel,
+    focus: bool,
+) -> anyhow::Result<Option<sys::WindowTarget>> {
     let Some(state) = cx.try_global::<Popouts>() else {
         return Ok(None);
     };
@@ -120,19 +215,23 @@ pub fn open(cx: &mut App, panel: Panel) -> anyhow::Result<Option<sys::WindowTarg
     }
     let model = state.model.clone();
     let offscreen = state.offscreen;
-    let saved = model.read(cx).prefs.layout.windows.get(panel).bounds;
-    let display_id = cx.primary_display().map(|d| d.id());
+    let place = model.read(cx).prefs.layout.windows.get(panel).clone();
     let (w, h) = default_size(panel);
-    let bounds = saved
+    let (display_id, bounds) = place
+        .bounds
+        .filter(|_| !offscreen)
         .map(|[x, y, w, h]| Bounds::new(Point::new(px(x), px(y)), size(px(w), px(h))))
+        .and_then(|b| Some((Some(display_of(place.display.as_deref(), b, cx)?), b)))
         // A place on a screen that is no longer there opens in the middle of the main one.
-        .filter(|b| !offscreen && cx.displays().iter().any(|d| d.bounds().intersects(b)))
-        .unwrap_or_else(|| Bounds::centered(display_id, size(px(w), px(h)), cx));
+        .unwrap_or_else(|| {
+            let id = cx.primary_display().map(|d| d.id());
+            (id, Bounds::centered(id, size(px(w), px(h)), cx))
+        });
     let (min_w, min_h) = min_size(panel);
     let options = WindowOptions {
-        display_id: if saved.is_some() { None } else { display_id },
+        display_id,
         show: !offscreen,
-        focus: !offscreen,
+        focus: focus && !offscreen,
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_background: WindowBackgroundAppearance::Opaque,
         titlebar: Some(TitlebarOptions {
@@ -157,7 +256,12 @@ pub fn open(cx: &mut App, panel: Panel) -> anyhow::Result<Option<sys::WindowTarg
         .update(cx, |_, window, _| sys::window_target(window))
         .ok()
         .flatten();
-    cx.global_mut::<Popouts>().open.insert(panel, any);
+    let pop = Pop {
+        window: any,
+        target,
+    };
+    cx.global_mut::<Popouts>().open.insert(panel, pop);
+    note_up(cx);
     // The panel leaves the main window.
     model.update(cx, |m, cx| {
         match panel {
@@ -185,11 +289,12 @@ pub fn close(cx: &mut App, panel: Panel) {
         return;
     }
     let state = cx.global_mut::<Popouts>();
-    let Some(handle) = state.open.remove(&panel) else {
+    let Some(pop) = state.open.remove(&panel) else {
         return;
     };
     let (model, offscreen) = (state.model.clone(), state.offscreen);
-    let _ = handle.update(cx, |_, window, _| window.remove_window());
+    let _ = pop.window.update(cx, |_, window, _| window.remove_window());
+    note_up(cx);
     if !offscreen {
         model.update(cx, |m, cx| {
             m.edit_layout(|l| l.windows.get_mut(panel).open = false, cx)
@@ -241,7 +346,7 @@ fn close_all_quietly(cx: &mut App) {
         return;
     }
     let state = cx.global_mut::<Popouts>();
-    let open: Vec<AnyWindowHandle> = state.open.drain().map(|(_, h)| h).collect();
+    let open: Vec<AnyWindowHandle> = state.open.drain().map(|(_, p)| p.window).collect();
     for h in open {
         let _ = h.update(cx, |_, window, _| window.remove_window());
     }
@@ -252,11 +357,11 @@ fn raise(cx: &mut App, panel: Panel) {
     let Some(state) = cx.try_global::<Popouts>() else {
         return;
     };
-    if state.offscreen {
+    if state.offscreen || state.away {
         return;
     }
-    if let Some(h) = state.open.get(&panel).copied() {
-        let _ = h.update(cx, |_, window, _| window.activate_window());
+    if let Some(p) = state.open.get(&panel).copied() {
+        let _ = p.window.update(cx, |_, window, _| window.activate_window());
     }
 }
 
@@ -268,6 +373,8 @@ struct PopView {
     /// The details shown (the details' window): its file list gives the Files tab its count.
     details: Option<Entity<DetailsView>>,
     focus: FocusHandle,
+    /// The language of the window's title.
+    lang: Lang,
     _subs: Vec<Subscription>,
 }
 
@@ -289,11 +396,20 @@ impl PopView {
                     b.size.width.as_f32(),
                     b.size.height.as_f32(),
                 ];
+                let display = window
+                    .display(cx)
+                    .and_then(|d| d.uuid().ok())
+                    .map(|u| u.to_string());
                 let panel = this.panel;
                 this.model.update(cx, |m, cx| {
-                    if m.prefs.layout.windows.get(panel).bounds != Some(saved) {
-                        m.edit_layout(|l| l.windows.get_mut(panel).bounds = Some(saved), cx);
-                    }
+                    m.edit_layout(
+                        |l| {
+                            let w = l.windows.get_mut(panel);
+                            w.bounds = Some(saved);
+                            w.display = display;
+                        },
+                        cx,
+                    );
                 });
             }));
         }
@@ -315,6 +431,11 @@ impl PopView {
                 });
                 // The tabs' counts follow what the details load (the file list).
                 subs.push(cx.observe(&d, |_, _, cx| cx.notify()));
+                // Minimized, nobody sees them: their loads wait.
+                let seen = d.clone();
+                subs.push(window.observe_window_visibility(move |v, _, cx| {
+                    seen.update(cx, |d, cx| d.set_own_shown(offscreen || v.is_visible(), cx));
+                }));
                 (d.clone().into(), Some(d))
             }
         };
@@ -324,6 +445,7 @@ impl PopView {
             body,
             details,
             focus: cx.focus_handle(),
+            lang: lang(),
             _subs: subs,
         }
     }
@@ -438,6 +560,10 @@ impl Render for PopView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::colors(cx);
         let panel = self.panel;
+        if self.lang != lang() {
+            self.lang = lang();
+            window.set_window_title(title(panel));
+        }
         let m = self.model.read(cx);
         let sub: Option<String> = match panel {
             Panel::Stats => None,

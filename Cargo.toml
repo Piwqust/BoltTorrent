@@ -21,6 +21,7 @@ members = [
     "crates/bolttorrent_setup",
     "crates/i2p_sam",
 ]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "9.1.0"
@@ -38,6 +39,8 @@ opt-level = 3
 # librqbit-utp, which depends on the crates.io release of this crate.
 [patch.crates-io]
 librqbit-dualstack-sockets = { path = "crates/dualstack_sockets" }
+# Checks certificates without asking anybody over the regular network (see its Cargo.toml).
+schannel = { path = "vendor/schannel" }
 
 [workspace.dependencies]
 # Internal crates - keys are import names used in source code, package is the actual crate name
@@ -111,7 +114,6 @@ rlimit = "0.11"
 serde = "1"
 serde_derive = "1"
 serde_json = "1"
-serde_urlencoded = "0.7"
 serde_with = "3"
 size_format = "1"
 socket2 = "0.6"
@@ -125,6 +127,5 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false }
 url = { version = "2", default-features = false }
 urlencoding = "2"
-uuid = "1"
 walkdir = "2"
 windows = "0.62"

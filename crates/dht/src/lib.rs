@@ -20,8 +20,10 @@ pub type Dht = Arc<DhtState>;
 
 // How long do we wait for a response from a DHT node.
 pub(crate) const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
-// TODO: Not sure if we should re-query tbh.
+// How often a torrent's peers are asked for at first.
 pub(crate) const REQUERY_INTERVAL: Duration = Duration::from_secs(60);
+// BoltTorrent: and after the first rounds. Announced peers are forgotten after 30 minutes.
+pub(crate) const REQUERY_INTERVAL_LATER: Duration = Duration::from_secs(15 * 60);
 // After how long we consider a routing table node questionable.
 pub(crate) const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 

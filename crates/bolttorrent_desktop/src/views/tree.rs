@@ -1,7 +1,7 @@
 //! The grouping of components/FileTree.tsx (rqbit's FileListInput): files by their folders,
 //! folders first, names in natural order, a single top folder unwrapped.
 
-use std::cmp::Ordering;
+use std::{cmp::Ordering, collections::HashMap};
 
 /// A file of the tree: its index in the torrent and where it sits.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +28,28 @@ impl Node {
         let mut out: Vec<&TreeFile> = self.dirs.iter().flat_map(|d| d.all()).collect();
         out.extend(self.files.iter());
         out
+    }
+
+    /// The first of [`Self::all`].
+    pub fn first(&self) -> Option<&TreeFile> {
+        self.dirs
+            .iter()
+            .find_map(Node::first)
+            .or_else(|| self.files.first())
+    }
+
+    /// This folder or the one under it with this id.
+    pub fn find(&self, id: &str) -> Option<&Node> {
+        if self.id == id {
+            return Some(self);
+        }
+        self.dirs
+            .iter()
+            .find(|d| {
+                id.strip_prefix(d.id.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+            })?
+            .find(id)
     }
 }
 
@@ -77,14 +99,19 @@ pub fn natural(a: &str, b: &str) -> Ordering {
 fn inner(name: String, id: String, list: Vec<TreeFile>, depth: usize) -> Node {
     let mut direct: Vec<TreeFile> = Vec::new();
     let mut groups: Vec<(String, Vec<TreeFile>)> = Vec::new();
+    // Where each folder's group stands: looked up once a file, however many folders there are.
+    let mut known: HashMap<String, usize> = HashMap::new();
     for f in list {
         if depth + 1 >= f.path.len() {
             direct.push(f);
         } else {
-            let k = f.path[depth].clone();
-            match groups.iter_mut().find(|(g, _)| *g == k) {
-                Some((_, v)) => v.push(f),
-                None => groups.push((k, vec![f])),
+            match known.get(&f.path[depth]) {
+                Some(i) => groups[*i].1.push(f),
+                None => {
+                    let k = f.path[depth].clone();
+                    known.insert(k.clone(), groups.len());
+                    groups.push((k, vec![f]));
+                }
             }
         }
     }
@@ -147,6 +174,9 @@ mod tests {
         let names: Vec<_> = t.files.iter().map(|x| x.index).collect();
         assert_eq!(names, vec![1, 0]);
         assert_eq!(t.all().len(), 3);
+        assert_eq!(t.first().map(|f| f.index), Some(2));
+        assert_eq!(t.find("root.0.0").map(|d| d.name.as_str()), Some("Extras"));
+        assert!(t.find("root.0.1").is_none() && t.find("root.00").is_none());
         let single = build(vec![f(0, &["one.iso"])]);
         assert_eq!(single.files.len(), 1);
     }

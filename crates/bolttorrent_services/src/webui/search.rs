@@ -3,8 +3,9 @@
 //! Settings → Search (Jackett, Prowlarr), which show up as plugins named `torznab:<indexer>`.
 //! Another provider can take its place with `Services::set_webui_search`.
 
-use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc};
+use std::{future::Future, pin::Pin, sync::Arc};
 
+use bolttorrent_core::Source;
 use parking_lot::Mutex;
 use serde::Serialize;
 
@@ -99,13 +100,14 @@ pub trait SearchProvider: Send + Sync {
     fn uninstall(&self, state: Arc<AppState>, names: Vec<String>) -> SearchFuture<()>;
     fn update(&self, state: Arc<AppState>) -> SearchFuture<()>;
     /// A result's .torrent, when its plugin has to fetch it itself (qBittorrent 5.3's
-    /// `search/downloadTorrent`); None: add `url` as it is.
+    /// `search/downloadTorrent`): the saved file or the magnet link it found; None: add `url`
+    /// as it is.
     fn download(
         &self,
         state: Arc<AppState>,
         plugin: String,
         url: String,
-    ) -> SearchFuture<Option<PathBuf>>;
+    ) -> SearchFuture<Option<Source>>;
 }
 
 const TORZNAB: &str = "torznab:";
@@ -424,7 +426,7 @@ impl SearchProvider for BoltTorrent {
         state: Arc<AppState>,
         plugin: String,
         url: String,
-    ) -> SearchFuture<Option<PathBuf>> {
+    ) -> SearchFuture<Option<Source>> {
         Box::pin(async move {
             if plugin.is_empty() || plugin.starts_with(TORZNAB) {
                 return Ok(None);
@@ -438,8 +440,14 @@ impl SearchProvider for BoltTorrent {
             if url.starts_with("magnet:") || !p.downloads {
                 return Ok(None);
             }
-            let path = state.plugins.download(&p.id, &url).await?;
-            Ok(Some(PathBuf::from(path)))
+            let got = state.plugins.download(&p.id, &url).await?;
+            let magnet = got
+                .get(..7)
+                .is_some_and(|s| s.eq_ignore_ascii_case("magnet:"));
+            Ok(Some(match magnet {
+                true => Source::Magnet(got),
+                false => Source::File(got.into()),
+            }))
         })
     }
 }

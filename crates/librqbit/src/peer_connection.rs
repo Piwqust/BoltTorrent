@@ -42,6 +42,11 @@ pub trait PeerConnectionHandler {
     fn on_connected(&self, _connection_time: Duration) {}
     fn should_send_bitfield(&self) -> bool;
     fn serialize_bitfield_message_to_buf(&self, buf: &mut [u8]) -> anyhow::Result<usize>;
+    /// BoltTorrent: the length of the torrent's bitfield. A megabyte (8 million pieces) while the
+    /// torrent is not known yet.
+    fn bitfield_len(&self) -> usize {
+        1024 * 1024
+    }
     /// `encrypted`: the connection's payload is RC4-encrypted (MSE).
     fn on_handshake(
         &self,
@@ -76,13 +81,19 @@ pub trait PeerConnectionHandler {
     fn choked_by_us(&self) -> bool {
         false
     }
-    /// BoltTorrent upload slots: a chunk request taken at choke epoch `epoch` may still be
-    /// served (we did not choke the peer since: a choke discards outstanding requests).
-    fn upload_still_wanted(&self, _epoch: u32) -> bool {
+    /// BoltTorrent: how long the peer may stay silent when the user set no limit, now that
+    /// nothing came for `waited`. `None`: as long as for a handshake.
+    fn silence_limit(&self, _waited: Duration) -> Option<Duration> {
+        None
+    }
+    /// BoltTorrent: a request for `chunk` taken at choke epoch `epoch` may still be served (we
+    /// did not choke the peer since: a choke discards outstanding requests; and the peer did
+    /// not cancel it).
+    fn upload_still_wanted(&self, _epoch: u32, _chunk: &ChunkInfo) -> bool {
         true
     }
     /// BoltTorrent: a queued chunk request was dropped instead of sent.
-    fn on_upload_dropped(&self) {}
+    fn on_upload_dropped(&self, _chunk: &ChunkInfo) {}
     /// BoltTorrent: a BEP 52 `hashes` or `hash reject` we queued was written.
     fn on_bep52_reply_sent(&self) {}
 }
@@ -92,6 +103,9 @@ pub trait PeerConnectionHandler {
 const CHOKED_READ_TIMEOUT: Duration = Duration::from_secs(150);
 /// BoltTorrent: keep-alives to a peer we choke.
 const CHOKED_KEEP_ALIVE: Duration = Duration::from_secs(4);
+/// BoltTorrent: keep-alives to any other peer. Peers may close a connection that was silent for
+/// two minutes (BEP 3, libtorrent does), so one every two minutes comes too late.
+const KEEP_ALIVE: Duration = Duration::from_secs(60);
 /// BoltTorrent: least time to open a stream to an I2P peer.
 const I2P_CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
 /// BoltTorrent: least read and write timeout over I2P.
@@ -137,6 +151,9 @@ pub(crate) struct PeerConnection<H> {
     info_hash: Id20,
     peer_id: Id20,
     options: PeerConnectionOptions,
+    /// BoltTorrent: the user chose `options.read_write_timeout`: it is the limit for a silent
+    /// peer too.
+    silence_limit_set: bool,
     spawner: BlockingSpawner,
     connector: Arc<StreamConnector>,
     /// BEP 52: a hybrid torrent also accepts incoming peers of its v2 swarm (the v2 hash
@@ -195,6 +212,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         connector: Arc<StreamConnector>,
     ) -> Self {
         let mut options = options.unwrap_or_default();
+        let silence_limit_set = options.read_write_timeout.is_some();
         if crate::i2p::is_i2p_addr(&addr) {
             // BoltTorrent: an I2P stream takes long to open (tunnels, a lease set lookup) and
             // every round trip crosses several hops.
@@ -224,6 +242,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             peer_id,
             spawner,
             options,
+            silence_limit_set,
             connector,
             alt_info_hash: None,
         }
@@ -474,6 +493,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             .options
             .read_write_timeout
             .unwrap_or_else(|| Duration::from_secs(10));
+        read_buf.allow_bitfield(self.handler.bitfield_len());
 
         let extended_handshake: RwLock<Option<PeerExtendedMessageIds>> = RwLock::new(None);
         let extended_handshake_ref = &extended_handshake;
@@ -493,19 +513,35 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             let keep_alive_interval = self
                 .options
                 .keep_alive_interval
-                .unwrap_or_else(|| Duration::from_secs(120));
+                .unwrap_or(KEEP_ALIVE);
 
             if self.handler.should_send_bitfield() {
+                // BoltTorrent: that of a torrent with over 147,000 pieces does not fit the
+                // buffer, and every connection ended here.
+                let mut long = Vec::new();
+                let needed = 5 + self.handler.bitfield_len();
+                let buf = if needed > write_buf.len() {
+                    long.resize(needed, 0);
+                    &mut long[..]
+                } else {
+                    &mut write_buf[..]
+                };
                 let len = self
                     .handler
-                    .serialize_bitfield_message_to_buf(&mut *write_buf)
+                    .serialize_bitfield_message_to_buf(buf)
                     .map_err(Error::Anyhow)?;
-                with_timeout(
-                    "writing bitfield",
-                    rwtimeout,
-                    write.write_all(&write_buf[..len]).map_err(Error::Write),
-                )
-                .await?;
+                // A slow line may need its time for a long one.
+                let mut rest = &buf[..len];
+                while !rest.is_empty() {
+                    let (part, next) = rest.split_at(rest.len().min(MAX_MSG_LEN));
+                    with_timeout(
+                        "writing bitfield",
+                        rwtimeout,
+                        write.write_all(part).map_err(Error::Write),
+                    )
+                    .await?;
+                    rest = next;
+                }
                 trace!("sent bitfield");
             }
 
@@ -521,9 +557,18 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             }
 
             let mut broadcast_closed = false;
+            // BoltTorrent: rqbit counted the keep-alive time anew after every piece we got but
+            // did not tell this peer about, so during a fast download a seed heard nothing.
+            let mut last_sent = tokio::time::Instant::now();
 
             loop {
                 let req = loop {
+                    let keep_alive_at = last_sent
+                        + if self.handler.choked_by_us() {
+                            keep_alive_interval.min(CHOKED_KEEP_ALIVE)
+                        } else {
+                            keep_alive_interval
+                        };
                     break tokio::select! {
                         r = have_broadcast.recv(), if !broadcast_closed => match r {
                             Ok(id) => {
@@ -540,19 +585,14 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                             },
                             _ => continue
                         },
-                        r = timeout(
-                            if self.handler.choked_by_us() {
-                                keep_alive_interval.min(CHOKED_KEEP_ALIVE)
-                            } else {
-                                keep_alive_interval
-                            },
-                            outgoing_chan.recv(),
-                        ) => match r {
-                            Ok(Some(msg)) => msg,
-                            Ok(None) => {
+                        r = outgoing_chan.recv() => match r {
+                            Some(msg) => msg,
+                            None => {
                                 return Err(Error::TorrentIsNotLive);
                             }
-                            Err(_) => WriterRequest::Message(Message::KeepAlive),
+                        },
+                        _ = tokio::time::sleep_until(keep_alive_at) => {
+                            WriterRequest::Message(Message::KeepAlive)
                         }
                     };
                 };
@@ -586,9 +626,9 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                     }
                     WriterRequest::ReadChunkRequest(chunk, epoch) => {
                         // BoltTorrent: we choked the peer since it asked: the request is void.
-                        if !self.handler.upload_still_wanted(epoch) {
-                            trace!(?chunk, "request voided by a choke, not sent");
-                            self.handler.on_upload_dropped();
+                        if !self.handler.upload_still_wanted(epoch, &chunk) {
+                            trace!(?chunk, "request voided by a choke or a cancel, not sent");
+                            self.handler.on_upload_dropped(&chunk);
                             continue;
                         }
                         #[allow(unused_mut)]
@@ -674,6 +714,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                     write.write_all(&write_buf[..len]).map_err(Error::Write),
                 )
                 .await?;
+                last_sent = tokio::time::Instant::now();
 
                 if let Some(uploaded_add) = uploaded_add {
                     self.handler.on_uploaded_bytes(uploaded_add)
@@ -691,11 +732,17 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         let reader = async move {
             // The timeout follows the choke state during the wait: a peer we choke while a
             // read is pending gets the choked grace, not the normal timeout.
-            let read_timeout = || {
+            // rqbit cut off a peer that was silent for 10 s, though a peer with nothing to say
+            // sends a keep-alive every minute or two.
+            let read_timeout = |waited: Duration| {
+                let limit = match self.handler.silence_limit(waited) {
+                    Some(limit) if !self.silence_limit_set => limit.max(rwtimeout),
+                    _ => rwtimeout,
+                };
                 if self.handler.choked_by_us() {
-                    rwtimeout.max(CHOKED_READ_TIMEOUT)
+                    limit.max(CHOKED_READ_TIMEOUT)
                 } else {
-                    rwtimeout
+                    limit
                 }
             };
             loop {
@@ -741,6 +788,100 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                 }
                 r
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{stream_connect::StreamConnectorArgs, vectored_traits::AsyncReadVectoredIntoCompat};
+
+    /// More pieces than the message buffers hold bits for.
+    const BITS: usize = 35_000;
+
+    struct Handler(tokio::sync::mpsc::UnboundedSender<usize>);
+
+    impl PeerConnectionHandler for &'_ Handler {
+        fn should_send_bitfield(&self) -> bool {
+            true
+        }
+        fn serialize_bitfield_message_to_buf(&self, buf: &mut [u8]) -> anyhow::Result<usize> {
+            let bits = vec![0xffu8; BITS];
+            Ok(Message::Bitfield(ByteBuf(&bits)).serialize(buf, &Default::default)?)
+        }
+        fn bitfield_len(&self) -> usize {
+            BITS
+        }
+        fn on_handshake(&self, _: Handshake, _: ConnectionKind, _: bool) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn on_extended_handshake(&self, _: &ExtendedHandshake<ByteBuf>) -> anyhow::Result<()> {
+            Ok(())
+        }
+        async fn on_received_message(&self, msg: Message<'_>) -> anyhow::Result<()> {
+            if let Message::Bitfield(b) = msg {
+                let _ = self.0.send(b.as_ref().iter().map(|b| b.count_ones() as usize).sum());
+            }
+            Ok(())
+        }
+        fn should_transmit_have(&self, _: ValidPieceIndex) -> bool {
+            false
+        }
+        fn on_uploaded_bytes(&self, _: u32) {}
+        fn read_chunk(&self, _: &ChunkInfo, _: &mut [u8]) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Two peers of a torrent with 280,000 pieces tell each other what they have.
+    #[tokio::test]
+    async fn bitfields_longer_than_the_buffers_are_exchanged() {
+        let (a, b) = tokio::io::duplex(4096);
+        let (seen_tx, mut seen) = tokio::sync::mpsc::unbounded_channel();
+        let handler = Handler(seen_tx);
+        let connector = Arc::new(StreamConnector::new(StreamConnectorArgs {
+            enable_tcp: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap());
+        let (have_tx, _) = tokio::sync::broadcast::channel(1);
+        let mut queues = Vec::new();
+        let mut peer = |stream: tokio::io::DuplexStream| {
+            let (r, w) = tokio::io::split(stream);
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            queues.push(tx);
+            let args = ManagePeerArgs {
+                handshake_supports_extended: false,
+                read_buf: ReadBuf::new(),
+                write_buf: Box::new([0u8; MAX_MSG_LEN]),
+                read: Box::new(r.into_vectored_compat()),
+                write: Box::new(w),
+                outgoing_chan: rx,
+                have_broadcast: have_tx.subscribe(),
+            };
+            let conn = PeerConnection::new(
+                ([127, 0, 0, 1], 1).into(),
+                Id20::new([1; 20]),
+                Id20::new([2; 20]),
+                &handler,
+                None,
+                BlockingSpawner::new(1),
+                connector.clone(),
+            );
+            async move { conn.manage_peer(args).await }
+        };
+        let (a, b) = (peer(a), peer(b));
+        let both = async {
+            for _ in 0..2 {
+                assert_eq!(seen.recv().await, Some(BITS * 8));
+            }
+        };
+        tokio::select! {
+            r = a => panic!("{r:?}"),
+            r = b => panic!("{r:?}"),
+            r = timeout(Duration::from_secs(10), both) => r.unwrap(),
         }
     }
 }

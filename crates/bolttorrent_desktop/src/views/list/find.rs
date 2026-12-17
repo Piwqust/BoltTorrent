@@ -8,17 +8,35 @@ use crate::{api::Torrent, i18n::L};
 
 use super::sort::cmp_names;
 
-/// Whether `t` answers the search `q` (already trimmed and lowercased; empty: everything): its
-/// name, or its info hash when `q` looks like one (hex, at least 6 characters: a prefix or a
-/// part copied from somewhere).
-pub fn search_matches(t: &Torrent, q: &str) -> bool {
-    if q.is_empty() || t.name.to_lowercase().contains(q) {
-        return true;
-    }
-    q.len() >= 6
-        && q.bytes().all(|b| b.is_ascii_hexdigit())
-        && t.info_hash.to_ascii_lowercase().contains(q)
+/// Parse pasted magnets and hash prefixes once per edit, not once per torrent.
+pub(crate) struct Query<'a> {
+    text: &'a str,
+    prefix: Option<&'a str>,
+    partial_hash: bool,
 }
+
+impl<'a> Query<'a> {
+    /// Callers already trim and lowercase the query once per frame.
+    pub(crate) fn new(text: &'a str) -> Self {
+        let hash = text.rsplit_once("btmh:1220").or_else(|| text.rsplit_once("btih:"))
+            .map_or(text, |(_, h)| h).split(['&', ' ']).next().unwrap_or_default();
+        let prefix = (hash.len() >= 6 && hash.bytes().all(|b| b.is_ascii_hexdigit())).then_some(hash);
+        Self { text, prefix, partial_hash: hash == text }
+    }
+
+    pub(super) fn prefix_matches(&self, t: &Torrent) -> bool {
+        self.prefix.is_some_and(|q| t.hash_prefix(q))
+    }
+
+    pub(crate) fn matches(&self, t: &Torrent) -> bool {
+        self.text.is_empty() || self.prefix_matches(t)
+            || (self.partial_hash && self.prefix.is_some_and(|q| t.info_hash.as_bytes().windows(q.len()).any(|s| s.eq_ignore_ascii_case(q.as_bytes()))))
+            || t.name.to_lowercase().contains(self.text)
+    }
+}
+
+#[cfg(test)]
+fn search_matches(t: &Torrent, q: &str) -> bool { Query::new(q).matches(t) }
 
 /// A line of the tracker filter.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,8 +105,13 @@ impl TrackerFilter {
 }
 
 /// The lines of the tracker filter with their counts: the four groups (always, as in
-/// qBittorrent), then the sites, the busiest first, at most `sites`.
-pub fn tracker_groups(all: &[&Torrent], sites: usize) -> Vec<(TrackerFilter, usize)> {
+/// qBittorrent), then the sites, the busiest first, at most `sites`, and the chosen one wherever
+/// it stands: a filter that works must be there to switch off.
+pub fn tracker_groups(
+    all: &[&Torrent],
+    sites: usize,
+    chosen: Option<&TrackerFilter>,
+) -> Vec<(TrackerFilter, usize)> {
     let mut out: Vec<(TrackerFilter, usize)> = [
         TrackerFilter::Trackerless,
         TrackerFilter::TrackerError,
@@ -116,10 +139,18 @@ pub fn tracker_groups(all: &[&Torrent], sites: usize) -> Vec<(TrackerFilter, usi
     }
     let mut by_site: Vec<(String, usize)> = by_site.into_iter().collect();
     by_site.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| cmp_names(&a.0, &b.0, false)));
+    let kept = match chosen {
+        Some(TrackerFilter::Site(s)) if !by_site.iter().take(sites).any(|(x, _)| x == s) => {
+            let n = by_site.iter().find(|(x, _)| x == s).map_or(0, |(_, n)| *n);
+            Some((s.clone(), n))
+        }
+        _ => None,
+    };
     out.extend(
         by_site
             .into_iter()
             .take(sites)
+            .chain(kept)
             .map(|(s, n)| (TrackerFilter::Site(s), n)),
     );
     out
@@ -127,6 +158,7 @@ pub fn tracker_groups(all: &[&Torrent], sites: usize) -> Vec<(TrackerFilter, usi
 
 /// The picked rows turned inside out among the shown ones (qBittorrent's "Invert selection").
 pub fn inverted(shown: &[String], picked: &[String]) -> Vec<String> {
+    let picked: std::collections::HashSet<_> = picked.iter().collect();
     shown
         .iter()
         .filter(|h| !picked.contains(h))
@@ -194,7 +226,7 @@ mod tests {
         ];
         let d = torrent("d", Kind::Intake, StateName::Seeding);
         let all = [&a, &b, &c, &d];
-        let g = tracker_groups(&all, 8);
+        let g = tracker_groups(&all, 8, None);
         let count = |f: TrackerFilter| g.iter().find(|(x, _)| *x == f).map(|(_, n)| *n);
         assert_eq!(count(TrackerFilter::Trackerless), Some(1));
         assert_eq!(count(TrackerFilter::TrackerError), Some(1));
@@ -205,7 +237,13 @@ mod tests {
         assert_eq!(count(TrackerFilter::Site("opentrackr.org".into())), Some(1));
         assert_eq!(count(TrackerFilter::Site("demonii.com".into())), Some(1));
         // The four groups stay even when the sites are cut short.
-        assert_eq!(tracker_groups(&all, 1).len(), 5);
+        assert_eq!(tracker_groups(&all, 1, None).len(), 5);
+        // The chosen site stays in the list, also when no torrent has it any more.
+        let gone = TrackerFilter::Site("gone.example".into());
+        let g = tracker_groups(&all, 1, Some(&gone));
+        assert_eq!((g.len(), g.last()), (6, Some(&(gone.clone(), 0))));
+        let first = g[4].0.clone();
+        assert_eq!(tracker_groups(&all, 1, Some(&first)).len(), 5, "once");
         // A warning under an error is the error's.
         let mut e = torrent("e", Kind::Intake, StateName::Seeding);
         e.trackers = vec![tracker("x.org", Some("timed out"), Some("old"))];

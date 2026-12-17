@@ -277,13 +277,26 @@ pub fn ago(unix: u64, now: u64) -> String {
     }
 }
 
-/// Short for a table cell: "14:02" today, "yesterday", "Thu", "3 Dec".
+/// Short for a row of a journal, newest first: the clock for the last day and night, then the
+/// date ("3 Dec").
+pub fn journal_time(unix: u64, now: u64) -> String {
+    if now.saturating_sub(unix) < 24 * 3600 {
+        return clock(unix, false);
+    }
+    let d = local(unix);
+    format!("{}{NB}{}", d.day(), months()[d.month0() as usize])
+}
+
+/// Short for a table cell: "14:02" today, "yesterday", "Thu", "3 Dec", "3 Dec 2025".
 pub fn when(unix: u64, now: u64) -> String {
     let d = local(unix);
     match days_between(unix, now) {
         0 => clock(unix, false),
         1 => L("yesterday", "вчера").to_owned(),
         2..=6 => weekdays()[d.weekday().num_days_from_sunday() as usize].to_owned(),
+        _ if d.year() != local(now).year() => {
+            format!("{} {} {}", d.day(), months()[d.month0() as usize], d.year())
+        }
         _ => format!("{} {}", d.day(), months()[d.month0() as usize]),
     }
 }
@@ -388,6 +401,9 @@ mod tests {
         assert_eq!(when(at(2026, 12, 6, 9, 5), now), "yesterday");
         assert_eq!(when(thu, now), "Thu");
         assert_eq!(when(at(2026, 11, 3, 10, 0), now), "3 Nov");
+        assert_eq!(when(at(2025, 11, 3, 10, 0), now), "3 Nov 2025");
+        assert_eq!(journal_time(now - 86_000, now), clock(now - 86_000, false));
+        assert_eq!(journal_time(at(2026, 11, 3, 10, 0), now), "3\u{a0}Nov");
         let date = parse_ymd("2026-12-08").unwrap();
         assert_eq!(day(date), "Tue, 8 Dec");
         set_lang(Lang::Ru);

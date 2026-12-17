@@ -13,9 +13,8 @@ use crate::ui::{
 };
 use bolttorrent_setup::{Action, i18n::L};
 
-/// Where the download page will be once the repository is public (the owner decides its name);
-/// until then E5 offers only «Close».
-pub const DOWNLOAD_PAGE: Option<&str> = None;
+/// The page of the newest version.
+pub const DOWNLOAD_PAGE: &str = "https://github.com/Piwqust/bolttorrent/releases/latest";
 
 struct Spec {
     icon: &'static str,
@@ -42,6 +41,22 @@ fn spec(s: &State, problem: &Problem) -> Spec {
     let close = || act(|v, window, cx| v.close(window, cx));
     let back = || act(|v, _, cx| v.dismiss(cx));
     let retry = || act(|v, _, cx| v.retry(cx));
+    let pick_another = || {
+        vec![
+            (
+                "choose-dir",
+                L("Choose folder…", "Выбрать папку…"),
+                Kind::Primary,
+                act(|v, window, cx| v.pick_dir(window, cx)),
+            ),
+            (
+                "default-dir",
+                L("Use the default folder", "Вернуть обычную папку"),
+                Kind::Secondary,
+                act(|v, _, cx| v.default_dir(cx)),
+            ),
+        ]
+    };
     let fresh = s.installed.is_none();
     match problem {
         Problem::Running => Spec {
@@ -49,8 +64,8 @@ fn spec(s: &State, problem: &Problem) -> Spec {
             tone: Tone::Warn,
             title: L("BoltTorrent won't close", "BoltTorrent не закрывается").into(),
             text: L(
-                "It didn't respond in 30\u{a0}seconds. Quit it from the tray icon and press Retry, or close it by force: its list was saved less than a minute ago",
-                "Он не ответил за 30\u{a0}секунд. Закройте его через значок в трее и нажмите «Повторить» или закройте принудительно: список сохранён меньше минуты назад",
+                "It didn't respond in 30\u{a0}seconds. It may be finishing a file move: wait a little and press Retry. Closing it by force cuts the move short",
+                "Он не ответил за 30\u{a0}секунд. Возможно, он заканчивает перенос файлов: подождите и\u{a0}нажмите «Повторить». Если закрыть принудительно, перенос прервётся",
             )
             .into(),
             foot: None,
@@ -119,6 +134,40 @@ fn spec(s: &State, problem: &Problem) -> Spec {
                 escape: Some(back()),
             }
         }
+        Problem::Busy => Spec {
+            icon: "info",
+            tone: Tone::Mute,
+            title: L(
+                "Another setup is running",
+                "Уже идёт другая установка",
+            )
+            .into(),
+            text: L(
+                "It may be BoltTorrent updating itself. Wait until it has finished and press Retry",
+                "Возможно, BoltTorrent обновляется сам. Подождите, пока установка закончится, и\u{a0}нажмите «Повторить»",
+            )
+            .into(),
+            foot: None,
+            buttons: vec![
+                ("retry", L("Retry", "Повторить"), Kind::Primary, retry()),
+                ("cancel", L("Cancel", "Отмена"), Kind::Secondary, back()),
+            ],
+            escape: Some(back()),
+        },
+        Problem::Foreign { path } => Spec {
+            icon: "triangle-alert",
+            tone: Tone::Warn,
+            title: L("This folder has other files", "В\u{a0}этой папке чужие файлы").into(),
+            text: format!(
+                "{} {}. {}",
+                L("BoltTorrent would replace some of the files in", "BoltTorrent заменил\u{a0}бы часть файлов в"),
+                words::short_path(path, 3),
+                L("Pick another folder", "Выберите другую папку"),
+            ),
+            foot: Some(nothing_done(s)),
+            buttons: pick_another(),
+            escape: Some(back()),
+        },
         Problem::Locked { file } => Spec {
             icon: "lock",
             tone: Tone::Warn,
@@ -151,20 +200,7 @@ fn spec(s: &State, problem: &Problem) -> Spec {
                 )
             ),
             foot: Some(nothing_done(s)),
-            buttons: vec![
-                (
-                    "choose-dir",
-                    L("Choose folder…", "Выбрать папку…"),
-                    Kind::Primary,
-                    act(|v, window, cx| v.pick_dir(window, cx)),
-                ),
-                (
-                    "default-dir",
-                    L("Use the default folder", "Вернуть обычную папку"),
-                    Kind::Secondary,
-                    act(|v, _, cx| v.default_dir(cx)),
-                ),
-            ],
+            buttons: pick_another(),
             escape: Some(back()),
         },
         Problem::Access { path } => Spec {
@@ -215,21 +251,15 @@ fn spec(s: &State, problem: &Problem) -> Spec {
             escape: Some(close()),
         },
         Problem::Damaged { bare } => {
-            let mut buttons = Vec::new();
-            if DOWNLOAD_PAGE.is_some() {
-                buttons.push((
+            let buttons = vec![
+                (
                     "download-page",
                     L("Open the download page", "Открыть страницу загрузки"),
                     Kind::Primary,
                     act(|v, _, cx| v.open_download_page(cx)),
-                ));
-            }
-            buttons.push((
-                "close",
-                L("Close", "Закрыть"),
-                if buttons.is_empty() { Kind::Primary } else { Kind::Secondary },
-                close(),
-            ));
+                ),
+                ("close", L("Close", "Закрыть"), Kind::Secondary, close()),
+            ];
             Spec {
                 icon: "triangle-alert",
                 tone: Tone::Warn,

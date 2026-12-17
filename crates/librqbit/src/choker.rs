@@ -5,6 +5,7 @@
 //! the data fastest). Every third round each torrent gives one of its slots to a peer picked at
 //! random (the optimistic unchoke), so a newcomer gets a chance to show its speed. Under the
 //! session's cap, optimistic unchokes are sure of at most a fifth of the slots (at least one).
+//! Between two rounds a peer that turns interested only gets a slot that is free.
 //!
 //! Without a cap nothing is choked, as in rqbit: every peer is unchoked when it connects.
 
@@ -16,7 +17,7 @@ use std::{
 };
 
 use librqbit_core::hash_id::Id20;
-use rand::seq::IndexedRandom as _;
+use rand::seq::{IndexedRandom as _, SliceRandom as _};
 
 use crate::{
     Session, TorrentStateLive, peer_rules::PeerRules, torrent_state::live::choke::ChokeCandidate,
@@ -126,15 +127,52 @@ impl Choker {
     }
 }
 
-/// The session's choker: a round every ten seconds, sooner when the rules change or a peer
-/// becomes interested.
+/// Between two rounds: the peers to leave unchoked (the interested ones that are) and those that
+/// get the free slots, picked at random. `None` when more are unchoked than the caps allow, as
+/// after the caps went down: that takes a whole round.
+fn fill_free_slots(
+    torrents: &[TorrentPeers],
+    session_slots: usize,
+    torrent_slots: usize,
+) -> Option<Vec<PeerKey>> {
+    let mut open: Vec<PeerKey> = Vec::new();
+    let mut waiting: Vec<PeerKey> = Vec::new();
+    for t in torrents {
+        let of = |choked: bool| -> Vec<PeerKey> {
+            t.peers
+                .iter()
+                .filter(|p| p.interested && !p.seeder && p.choked == choked)
+                .map(|p| (t.info_hash, p.addr))
+                .collect()
+        };
+        let (has, mut wants) = (of(false), of(true));
+        if torrent_slots > 0 {
+            let free = torrent_slots.checked_sub(has.len())?;
+            wants.shuffle(&mut rand::rng());
+            wants.truncate(free);
+        }
+        open.extend(has);
+        waiting.extend(wants);
+    }
+    if session_slots > 0 {
+        let free = session_slots.checked_sub(open.len())?;
+        waiting.shuffle(&mut rand::rng());
+        waiting.truncate(free);
+    }
+    open.extend(waiting);
+    Some(open)
+}
+
+/// The session's choker: a round every ten seconds; when the rules change or a peer becomes
+/// interested, the free slots are given out sooner.
 pub(crate) async fn run(session: Weak<Session>, rules: Arc<PeerRules>) -> anyhow::Result<()> {
     let mut choker = Choker::default();
+    let mut next_round = tokio::time::Instant::now() + ROUND;
     loop {
         tokio::select! {
-            _ = tokio::time::sleep(ROUND) => {}
+            _ = tokio::time::sleep_until(next_round) => {}
             _ = rules.wake_choker.notified() => {
-                // Several peers often turn interested together: one round for all of them.
+                // Several peers often turn interested together: one look at all of them.
                 tokio::time::sleep(Duration::from_millis(300)).await;
             }
         }
@@ -163,7 +201,14 @@ pub(crate) async fn run(session: Weak<Session>, rules: Arc<PeerRules>) -> anyhow
                 peers: live.choke_candidates(),
             })
             .collect();
-        let unchoke = choker.decide(&torrents, session_slots, torrent_slots);
+        let now = tokio::time::Instant::now();
+        let filled = (now < next_round)
+            .then(|| fill_free_slots(&torrents, session_slots, torrent_slots))
+            .flatten();
+        let unchoke = filled.unwrap_or_else(|| {
+            next_round = now + ROUND;
+            choker.decide(&torrents, session_slots, torrent_slots)
+        });
         for (live, t) in lives.iter().zip(&torrents) {
             for p in &t.peers {
                 let open = unchoke.contains(&(t.info_hash, p.addr));
@@ -288,6 +333,37 @@ mod tests {
                 "torrent {i}'s fast peer: {picked:?}"
             );
         }
+    }
+
+    #[test]
+    fn between_rounds_only_free_slots_are_given() {
+        let hash = Id20::new([1; 20]);
+        let open = |port| ChokeCandidate {
+            choked: false,
+            ..peer(port, true, 0, 0)
+        };
+        let torrent = |peers| {
+            [TorrentPeers {
+                info_hash: hash,
+                finished: true,
+                peers,
+            }]
+        };
+        // Both slots taken: however many peers ask, nothing changes.
+        let full = torrent(vec![open(1), open(2), peer(3, true, 0, 0), peer(4, true, 0, 0)]);
+        for _ in 0..20 {
+            assert_eq!(ports(&fill_free_slots(&full, 0, 2).unwrap()), vec![1, 2]);
+            assert_eq!(ports(&fill_free_slots(&full, 2, 0).unwrap()), vec![1, 2]);
+        }
+        // One lost interest: its slot goes to one of the waiting.
+        let mut gone = open(2);
+        gone.interested = false;
+        let one_free = torrent(vec![open(1), gone, peer(3, true, 0, 0), peer(4, true, 0, 0)]);
+        let got = ports(&fill_free_slots(&one_free, 0, 2).unwrap());
+        assert!(got == vec![1, 3] || got == vec![1, 4], "{got:?}");
+        // The cap went down: a whole round.
+        assert!(fill_free_slots(&full, 0, 1).is_none());
+        assert!(fill_free_slots(&full, 1, 0).is_none());
     }
 
     #[test]

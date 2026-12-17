@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::{
-    Error, INACTIVITY_TIMEOUT, REQUERY_INTERVAL, RESPONSE_TIMEOUT,
+    Error, INACTIVITY_TIMEOUT, REQUERY_INTERVAL, REQUERY_INTERVAL_LATER, RESPONSE_TIMEOUT,
     bprotocol::{
         self, AnnouncePeer, CompactNodeInfo, CompactNodeInfoOwned, ErrorDescription,
         FindNodeRequest, GetPeersRequest, Message, MessageKind, Node, PingRequest, Response, Want,
@@ -19,7 +19,6 @@ use crate::{
     peer_store::PeerStore,
     routing_table::{InsertResult, NodeStatus, RoutingTable},
 };
-use backon::{ExponentialBuilder, Retryable};
 use bencode::ByteBufOwned;
 use dashmap::DashMap;
 use futures::{
@@ -335,6 +334,14 @@ impl RecursiveRequest<RecursiveRequestCallbacksFindNodes> {
     }
 }
 
+/// BoltTorrent: when to ask for a torrent's peers again after `round` rounds: every minute at
+/// first, then every 15 minutes, give or take, as other clients do. Every round asks up to
+/// hundreds of nodes, and a hundred torrents did that each minute.
+fn requery_in(round: u32) -> Duration {
+    let interval = (REQUERY_INTERVAL * 2u32.pow(round.clamp(4, 8) - 4)).min(REQUERY_INTERVAL_LATER);
+    interval.mul_f32(rand::random_range(0.9..1.1))
+}
+
 impl RecursiveRequest<RecursiveRequestCallbacksGetPeers> {
     fn request_peers_forever(
         self: &Arc<Self>,
@@ -347,23 +354,29 @@ impl RecursiveRequest<RecursiveRequestCallbacksGetPeers> {
             "get_peers",
             async move {
                 let this = &this;
-                // Looper adds root nodes to the queue every 60 seconds.
+                // Looper adds root nodes to the queue again and again.
                 let looper = {
                     async move {
-                        let mut iteration = 0;
+                        let mut round = 0;
                         loop {
-                            trace!("iteration {}", iteration);
+                            trace!("round {}", round);
+                            let woken = this.dht.woken.notified();
                             let sleep = match this.get_peers_root(is_v4) {
                                 Ok(0) => Duration::from_secs(1),
                                 Ok(n) if n < 8 => REQUERY_INTERVAL / 8 * (n as u32),
-                                Ok(_) => REQUERY_INTERVAL,
+                                Ok(_) => {
+                                    round += 1;
+                                    requery_in(round)
+                                }
                                 Err(e) => {
                                     error!("dht: error in get_peers_root(): {e:#}");
                                     return Err::<(), crate::Error>(e);
                                 }
                             };
-                            tokio::time::sleep(sleep).await;
-                            iteration += 1;
+                            tokio::select! {
+                                _ = tokio::time::sleep(sleep) => {}
+                                _ = woken => round = 0,
+                            }
                         }
                     }
                 };
@@ -589,6 +602,9 @@ pub struct DhtState {
 
     cancellation_token: CancellationToken,
 
+    /// BoltTorrent: see [`DhtState::wake`].
+    woken: tokio::sync::Notify,
+
     pub(crate) peer_store: PeerStore,
 }
 
@@ -615,6 +631,7 @@ impl DhtState {
             rate_limiter: make_rate_limiter(),
             peer_store,
             cancellation_token,
+            woken: Default::default(),
         }
     }
 
@@ -1054,38 +1071,52 @@ impl DhtWorker {
         v4.or(v6)
     }
 
-    async fn bootstrap_hostname_with_backoff(&self, addr: &str) -> crate::Result<()> {
-        let backoff = ExponentialBuilder::new()
-            .with_max_delay(Duration::from_secs(60))
-            .with_jitter()
-            .with_total_delay(Some(Duration::from_secs(86400)))
-            .without_max_times();
+    /// BoltTorrent: asks the bootstrap nodes until one answers, and again whenever the table has
+    /// run dry (the network was away for hours). Never ends: rqbit gave up after a day without
+    /// the network, and the DHT was dead until the restart.
+    async fn bootstrap(&self, bootstrap_addrs: &[String]) {
+        const FIRST: Duration = Duration::from_secs(1);
+        const LONGEST: Duration = Duration::from_secs(5 * 60);
+        /// Fewer nodes than one bucket holds.
+        const FEW: usize = 8;
 
-        (|| self.bootstrap_hostname(addr))
-            .retry(backoff)
-            .notify(|error, retry_in| {
-                warn!(?retry_in, ?addr, "error in bootstrap: {error:#}");
-            })
-            .instrument(debug_span!("bootstrap", hostname = addr))
-            .await
-    }
-
-    async fn bootstrap(&self, bootstrap_addrs: &[String]) -> crate::Result<()> {
-        let mut futs = FuturesUnordered::new();
-
-        for addr in bootstrap_addrs.iter() {
-            futs.push(self.bootstrap_hostname_with_backoff(addr));
+        if bootstrap_addrs.is_empty() {
+            return std::future::pending().await;
         }
-        let mut successes = 0;
-        while let Some(resp) = futs.next().await {
-            if resp.is_ok() {
-                successes += 1
+        let mut wait = FIRST;
+        loop {
+            let woken = self.dht.woken.notified();
+            tokio::pin!(woken);
+            let round = bootstrap_addrs.iter().map(|addr| {
+                self.bootstrap_hostname(addr)
+                    .map_err(move |error| warn!(?addr, "error in bootstrap: {error:#}"))
+                    .instrument(debug_span!("bootstrap", hostname = addr))
+            });
+            let answers = futures::future::join_all(round).await;
+            if answers.iter().any(|a| a.is_ok()) {
+                wait = FIRST;
+                loop {
+                    tokio::select! {
+                        _ = tokio::time::sleep(REQUERY_INTERVAL) => {}
+                        _ = &mut woken => break,
+                    }
+                    let now = now();
+                    let usable = self
+                        .dht
+                        .with_routing_tables(|v4, v6| v4.usable(now) + v6.usable(now));
+                    if usable < FEW {
+                        debug!(usable, "the DHT has run out of nodes, bootstrapping again");
+                        break;
+                    }
+                }
+            } else {
+                tokio::select! {
+                    _ = tokio::time::sleep(wait.mul_f32(rand::random_range(0.8..1.2))) => {}
+                    _ = &mut woken => {}
+                }
+                wait = (wait * 2).min(LONGEST);
             }
         }
-        if successes == 0 {
-            return Err(Error::BootstrapFailed);
-        }
-        Ok(())
     }
 
     async fn bucket_refresher(&self, is_v4: bool) -> crate::Result<()> {
@@ -1158,6 +1189,11 @@ impl DhtWorker {
             loop {
                 interval.tick().await;
                 let mut found = 0;
+                // Both pingers run for the same store. Sweep once, including on the
+                // immediate first tick after reading the persisted DHT.
+                if is_v4 {
+                    self.dht.peer_store.garbage_collect_peers();
+                }
                 let now = now();
                 for node in table.read().iter() {
                     if matches!(
@@ -1235,6 +1271,7 @@ impl DhtWorker {
         };
         let reader = async {
             let mut buf = vec![0u8; 16384];
+            let mut errors = 0;
             loop {
                 let (size, addr) = match socket.recv_from(&mut buf).await {
                     Ok(r) => r,
@@ -1242,8 +1279,19 @@ impl DhtWorker {
                         debug!("ignoring UDP receive error: {e:#}");
                         continue;
                     }
+                    // BoltTorrent: the network may come back; only a socket that fails for
+                    // minutes on end is dead.
+                    Err(e) if errors < 600 => {
+                        if errors == 0 {
+                            warn!("error receiving: {e:#}");
+                        }
+                        errors += 1;
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        continue;
+                    }
                     Err(e) => return Err(Error::Recv(e)),
                 };
+                errors = 0;
                 match bprotocol::deserialize_message::<ByteBufOwned>(&buf[..size]) {
                     Ok(msg) => match output_tx.send((msg, addr)).await {
                         Ok(_) => {}
@@ -1271,7 +1319,6 @@ impl DhtWorker {
             .instrument(debug_span!("dht_framer"));
 
         let bootstrap = self.bootstrap(bootstrap_addrs);
-        let mut bootstrap_done = false;
 
         let response_reader = {
             let this = &self;
@@ -1309,10 +1356,7 @@ impl DhtWorker {
                 err = &mut framer => {
                     return Error::task_finished(&"framer", err);
                 },
-                result = &mut bootstrap, if !bootstrap_done => {
-                    bootstrap_done = true;
-                    result?;
-                },
+                _ = &mut bootstrap => {},
                 err = &mut pinger_v4 => {
                     return Error::task_finished(&"pinger_v4", err);
                 },
@@ -1427,6 +1471,12 @@ impl DhtState {
 
     pub fn listen_addr(&self) -> SocketAddr {
         self.listen_addr
+    }
+
+    /// BoltTorrent: the computer woke up, or its network changed: bootstrap and ask for the
+    /// peers of every torrent now, not when the next round is due.
+    pub fn wake(&self) {
+        self.woken.notify_waiters();
     }
 
     pub fn stats(&self) -> DhtStats {
@@ -1572,6 +1622,37 @@ mod tests {
             asked.lock().as_slice(),
             ["router.bolttorrent-test.invalid".to_owned()]
         );
+    }
+
+    /// A day without the network used to end the DHT for good.
+    #[tokio::test(start_paused = true)]
+    async fn the_dht_finds_its_first_node_after_days_without_network() {
+        let free = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = free.local_addr().unwrap();
+        let dht = start_dht(addr).await;
+        tokio::time::sleep(Duration::from_secs(50 * 3600)).await;
+        drop(free);
+        tokio::time::resume();
+        let node = UdpSocket::bind(addr).await.unwrap();
+        dht.wake();
+        let mut buf = [0u8; 1500];
+        let (len, _) = tokio::time::timeout(Duration::from_secs(20), node.recv_from(&mut buf))
+            .await
+            .expect("the DHT is dead")
+            .unwrap();
+        let msg = bprotocol::deserialize_message::<ByteBufOwned>(&buf[..len]).unwrap();
+        assert!(matches!(msg.kind, MessageKind::FindNodeRequest(_)));
+        assert_answers_ping(&dht).await;
+    }
+
+    #[test]
+    fn the_rounds_grow_rare() {
+        let mins = |round| (super::requery_in(round).as_secs_f32() / 60.).round() as u32;
+        let rounds: Vec<u32> = [1, 4, 5, 6].into_iter().map(mins).collect();
+        assert_eq!(rounds, [1, 1, 2, 4]);
+        for round in [8, 9, 100, u32::MAX] {
+            assert!((13..=17).contains(&mins(round)), "{}", mins(round));
+        }
     }
 
     #[test]

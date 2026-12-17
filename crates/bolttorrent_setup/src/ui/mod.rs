@@ -43,7 +43,7 @@ use bolttorrent_setup::{
     run::Event,
     selfremove,
     state::{
-        current_options, data_summary, detect, installed_on, open_copies, previous_opener, status,
+        current_options, data_elsewhere, data_summary, detect, installed_on, open_copies, previous_opener, status,
         torrent_opener,
     },
     sys::System,
@@ -146,9 +146,22 @@ pub fn read_facts(s: &mut State, sys: &System) {
         }
     }
     s.data = data_summary(sys);
+    s.data_elsewhere = data_elsewhere(sys);
     s.opener = torrent_opener(sys, &s.dir);
     s.previous = previous_opener(sys);
     s.free = sys.fs.free_space(&s.dir).ok();
+}
+
+/// Starts a BoltTorrent the run had closed again after it failed or was stopped: the version is the
+/// old one, and its torrents should not stay down. In the tray: this window has something to say.
+fn bring_back(s: &State, sys: &System) -> bool {
+    let files = matches!(s.action, Action::Install | Action::Repair);
+    files
+        && s.was_open
+        && open_copies(sys, &s.dir).is_empty()
+        && s.app
+            .as_ref()
+            .is_some_and(|app| sys.fs.exists(app) && sys.shell.launch_in_tray(app).is_ok())
 }
 
 impl SetupView {
@@ -185,7 +198,15 @@ impl SetupView {
 
     // ---- runs -----------------------------------------------------------------------------------
 
-    fn start(&mut self, mut req: Request, cx: &mut Context<Self>) {
+    fn start(&mut self, req: Request, cx: &mut Context<Self>) {
+        if !self.running.get() {
+            self.state.was_open = false;
+        }
+        self.run(req, cx);
+    }
+
+    /// A run, or another try of it: what was open before the first one is open after the last.
+    fn run(&mut self, mut req: Request, cx: &mut Context<Self>) {
         let Some(sys) = self.sys.clone() else {
             return;
         };
@@ -196,7 +217,7 @@ impl SetupView {
         req.cancel = Some(flag.clone());
         self.cancel = Some(flag);
         self.state.open = !open_copies(&sys, &self.state.dir).is_empty();
-        self.state.was_open = self.state.open && self.state.installed.is_some();
+        self.state.was_open |= self.state.open && self.state.installed.is_some();
         if req.action == Action::Repair {
             let st = self.state.status;
             self.state.fixed = (
@@ -230,6 +251,7 @@ impl SetupView {
                 code,
                 &leftovers,
                 &dir,
+                req.action,
             );
             let _ = tx.send_blocking(Msg::Done(r.map(|mut o| {
                 o.notes.extend(notes);
@@ -302,10 +324,17 @@ impl SetupView {
             Msg::Done(Err(e)) => {
                 self.running.set(false);
                 EXIT.store(e.exit_code(), Ordering::SeqCst);
+                let mut back = false;
                 if let Some(sys) = self.sys.clone() {
                     read_facts(&mut self.state, &sys);
+                    back = bring_back(&self.state, &sys);
                 }
                 self.state.failed(&e);
+                if back {
+                    self.state.notes.push(
+                        L("BoltTorrent is running again", "BoltTorrent снова запущен").to_owned(),
+                    );
+                }
                 self.write_log();
             }
         }
@@ -395,7 +424,9 @@ impl SetupView {
 
     pub fn uninstall(&mut self, cx: &mut Context<Self>) {
         let mut req = Request::new(Action::Uninstall, self.state.current);
-        req.delete_data = self.state.delete_data && self.state.data.is_some();
+        req.delete_data = self.state.delete_data
+            && self.state.data.is_some()
+            && self.state.data_elsewhere.is_none();
         self.start(req, cx);
     }
 
@@ -427,14 +458,14 @@ impl SetupView {
                 req.dir = Some(self.state.dir.clone());
             }
             req.force_close = false;
-            self.start(req, cx);
+            self.run(req, cx);
         }
     }
 
     pub fn force_close(&mut self, cx: &mut Context<Self>) {
         if let Some(mut req) = self.last.clone() {
             req.force_close = true;
-            self.start(req, cx);
+            self.run(req, cx);
         }
     }
 
@@ -449,6 +480,10 @@ impl SetupView {
 
     /// Cancel on an error: to where the run began.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        // it was slow to close and has closed by now
+        if let Some(sys) = &self.sys {
+            bring_back(&self.state, sys);
+        }
         let to = self.state.origin;
         self.go(to, cx);
     }
@@ -532,8 +567,8 @@ impl SetupView {
     }
 
     pub fn open_download_page(&mut self, _cx: &mut Context<Self>) {
-        if let (Some(sys), Some(url)) = (&self.sys, screens::problem::DOWNLOAD_PAGE) {
-            let _ = sys.shell.launch(Path::new(url));
+        if let Some(sys) = &self.sys {
+            let _ = sys.shell.launch(Path::new(screens::problem::DOWNLOAD_PAGE));
         }
     }
 
@@ -855,5 +890,31 @@ async fn play_film(
             eprintln!("Could not film the window: {e}");
             EXIT.store(code::FAILED, Ordering::SeqCst);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pretend BoltTorrent that was open when an update began, in a sandbox.
+    #[test]
+    fn a_bolttorrent_closed_by_a_failed_update_is_started_again() {
+        let t = tempfile::tempdir().unwrap();
+        let sys = System::sandbox(t.path()).unwrap();
+        let launches = || std::fs::read_to_string(t.path().join("launches.txt")).unwrap_or_default();
+        let dir = sys.paths.install.clone();
+        let app = dir.join("bolttorrent.exe");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&app, b"old").unwrap();
+        let mut s = State::blank(dir, sys.paths.data.clone());
+        read_facts(&mut s, &sys);
+        s.begin(Action::Install);
+        assert!(!bring_back(&s, &sys), "it was not open before");
+        s.was_open = true;
+        assert!(bring_back(&s, &sys));
+        assert_eq!(launches(), format!("{}\t--minimized\n", app.display()));
+        s.begin(Action::Uninstall);
+        assert!(!bring_back(&s, &sys), "the user wanted it gone");
     }
 }

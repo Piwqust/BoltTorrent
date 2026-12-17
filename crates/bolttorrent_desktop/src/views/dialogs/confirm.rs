@@ -21,7 +21,7 @@ use crate::{
 pub struct ConfirmView {
     model: Entity<AppModel>,
     focus: DialogFocus,
-    shown: Shown<(String, String, String, bool)>,
+    shown: Shown<(String, String, String, bool, Option<String>)>,
 }
 
 impl ConfirmView {
@@ -42,12 +42,20 @@ impl ConfirmView {
     }
 
     fn answer(&mut self, cx: &mut Context<Self>) {
+        self.go(false, cx);
+    }
+
+    /// Runs the answer: `ok`, or the second one.
+    fn go(&mut self, second: bool, cx: &mut Context<Self>) {
         self.model.update(cx, |m, cx| {
-            let Some(Confirm { run, .. }) = m.win.confirm.take() else {
+            let Some(Confirm { run, other, .. }) = m.win.confirm.take() else {
                 return;
             };
             cx.notify();
-            run(m, cx);
+            match other.filter(|_| second) {
+                Some((_, other)) => other(m, cx),
+                None => run(m, cx),
+            }
         });
     }
 }
@@ -61,12 +69,15 @@ impl Render for ConfirmView {
             .win
             .confirm
             .as_ref()
-            .map(|c| (c.title.clone(), c.text.clone(), c.ok.clone(), c.danger));
+            .map(|c| {
+                let other = c.other.as_ref().map(|(label, _)| label.clone());
+                (c.title.clone(), c.text.clone(), c.ok.clone(), c.danger, other)
+            });
         self.focus.sync(now.is_some(), window, cx);
-        let Some(((title, text, ok, danger), at)) = self.shown.tick(now, window, cx) else {
+        let Some(((title, text, ok, danger, other), at)) = self.shown.tick(now, window, cx) else {
             return div().into_any_element();
         };
-        let footer = vec![
+        let mut footer = vec![
             btn(
                 "confirm-cancel",
                 Btn::Ghost,
@@ -90,6 +101,12 @@ impl Render for ConfirmView {
             .on_click(cx.listener(|this, _, _, cx| this.answer(cx)))
             .into_any_element(),
         ];
+        if let Some(label) = other {
+            let second = btn("confirm-other", Btn::Ghost, Size::Md, None, label, false, &p)
+                .on_click(cx.listener(|this, _, _, cx| this.go(true, cx)))
+                .into_any_element();
+            footer.insert(1, second);
+        }
         question(
             Frame {
                 id: "confirm",

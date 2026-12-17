@@ -22,7 +22,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use anyhow::{Context as _, bail};
@@ -39,6 +39,8 @@ pub const OFFICIAL_INDEX: &str =
     "https://raw.githubusercontent.com/qbittorrent/search-plugins/master/nova3/engines/";
 /// How long one plugin may search.
 const SEARCH_LIMIT: Duration = Duration::from_secs(90);
+/// How long the plugins may take to say what they are.
+const INFO_LIMIT: Duration = Duration::from_secs(30);
 /// Results kept per saved tab.
 const KEEP_RESULTS: usize = 500;
 
@@ -139,12 +141,15 @@ pub struct PluginsView {
     pub settings: PluginSettings,
 }
 
-/// A plugin "check for updates" replaced.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+/// A plugin "check for updates" replaced, or tried to.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct PluginUpdated {
     pub id: String,
     pub from: String,
     pub to: String,
+    /// Why the newer version was not installed; None when it was.
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 /// What a running search has found so far.
@@ -220,6 +225,9 @@ struct Job {
 pub struct Plugins {
     root: PathBuf,
     list: Mutex<Vec<SearchPlugin>>,
+    /// The plugins asked about themselves since the start, with the time of the file then. One
+    /// that did not load is asked again when its file changes, after a restart, and by hand.
+    asked: Mutex<HashMap<String, Option<SystemTime>>>,
     settings: Mutex<PluginSettings>,
     /// The last detection, for the path it was made with.
     python: Mutex<Option<(String, python::Detected)>>,
@@ -237,6 +245,7 @@ impl Plugins {
         Self {
             root,
             list: Mutex::new(stored.plugins),
+            asked: Mutex::new(HashMap::new()),
             settings: Mutex::new(settings),
             python: Mutex::new(None),
             jobs: Mutex::new(HashMap::new()),
@@ -352,55 +361,73 @@ impl Plugins {
             script,
             engines: self.engines(),
             tmp: self.root.join("downloads"),
+            info_limit: INFO_LIMIT,
         })
     }
 
     /// The list, brought in line with the plugins' folder: a file put there by hand is added,
     /// one deleted is dropped, one whose version changed is read again.
     pub async fn list(&self) -> Vec<SearchPlugin> {
-        let on_disk = scan(&self.engines());
-        let mut list = self.list.lock().clone();
-        let before = list.clone();
-        list.retain(|p| on_disk.iter().any(|(id, _)| *id == p.id));
-        let mut stale = Vec::new();
-        for (id, version) in &on_disk {
-            match list.iter_mut().find(|p| p.id == *id) {
-                Some(p) if p.version == *version && (!p.name.is_empty() || p.error.is_some()) => {}
-                Some(p) => {
-                    p.version = version.clone();
-                    stale.push(id.clone());
-                }
-                None => {
-                    list.push(SearchPlugin {
-                        id: id.clone(),
-                        version: version.clone(),
-                        enabled: true,
-                        ..Default::default()
-                    });
-                    stale.push(id.clone());
-                }
-            }
-        }
+        self.list_again(false).await
+    }
+
+    /// `broken_too`: the plugins that did not load are read again as well.
+    async fn list_again(&self, broken_too: bool) -> Vec<SearchPlugin> {
+        let stale: Vec<Found> = {
+            let (list, asked) = (self.list.lock(), self.asked.lock());
+            let is_stale = |f: &Found| match list.iter().find(|p| p.id == f.id) {
+                Some(p) if p.version != f.version => true,
+                Some(p) if p.error.is_some() => broken_too || asked.get(&f.id) != Some(&f.time),
+                Some(p) => p.name.is_empty(),
+                None => true,
+            };
+            scan(&self.engines()).into_iter().filter(is_stale).collect()
+        };
+        let mut info = Vec::new();
         if !stale.is_empty()
             && let Ok(r) = self.runner().await
         {
-            apply_info(&mut list, r.info(&stale).await);
+            let ids: Vec<String> = stale.iter().map(|f| f.id.clone()).collect();
+            info = r.info_each(&ids).await;
+            let mut asked = self.asked.lock();
+            asked.extend(stale.iter().map(|f| (f.id.clone(), f.time)));
         }
-        list.sort_by_key(|p| p.display_name().to_lowercase());
-        if list != before {
-            if let Err(e) = self.save_list(&list) {
-                tracing::warn!("Search plugins: couldn't save the list: {e:#}");
+        // Reading them may take a minute. What was switched, installed or removed meanwhile
+        // stays: only what was learnt is laid over the list as it is now.
+        let on_disk = scan(&self.engines());
+        let mut list = self.list.lock();
+        let before = list.clone();
+        list.retain(|p| on_disk.iter().any(|f| f.id == p.id));
+        for f in &on_disk {
+            let read = stale.iter().any(|s| s.id == f.id && s.version == f.version)
+                && info.iter().any(|v| v.get("id").is_some_and(|x| *x == *f.id));
+            match list.iter_mut().find(|p| p.id == f.id) {
+                // without Python it keeps the old version, and is read once there is one
+                Some(p) if read || p.name.is_empty() => p.version = f.version.clone(),
+                Some(_) => {}
+                None => list.push(SearchPlugin {
+                    id: f.id.clone(),
+                    version: f.version.clone(),
+                    enabled: true,
+                    ..Default::default()
+                }),
             }
-            *self.list.lock() = list.clone();
         }
-        list
+        apply_info(&mut list, info);
+        list.sort_by_key(|p| p.display_name().to_lowercase());
+        if *list != before
+            && let Err(e) = self.save_list(&list)
+        {
+            tracing::warn!("Search plugins: couldn't save the list: {e:#}");
+        }
+        list.clone()
     }
 
     pub async fn view(&self, fresh_python: bool) -> PluginsView {
         let python = self.python_status(fresh_python).await;
         PluginsView {
             python,
-            plugins: self.list().await,
+            plugins: self.list_again(fresh_python).await,
             settings: self.settings(),
         }
     }
@@ -506,7 +533,7 @@ impl Plugins {
             id: id.to_owned(),
             ..Default::default()
         }];
-        apply_info(&mut probe, Ok(info));
+        apply_info(&mut probe, info);
         let mut plugin = probe.remove(0);
         if let Some(e) = plugin.error.take() {
             restore();
@@ -530,7 +557,7 @@ impl Plugins {
     }
 
     /// Compares the installed plugins with the official index and installs newer versions of
-    /// those found there.
+    /// those found there. One that fails keeps its old version and does not stop the others.
     pub async fn update_all(&self, http: &reqwest::Client) -> anyhow::Result<Vec<PluginUpdated>> {
         self.update_from(http, OFFICIAL_INDEX).await
     }
@@ -552,12 +579,23 @@ impl Plugins {
             if meta::cmp_versions(newer, &p.version) != std::cmp::Ordering::Greater {
                 continue;
             }
-            let text = fetch_update(http, &format!("{base}{}.py", p.id)).await?;
-            let got = self.install_text(&p.id, &text).await?;
+            let url = format!("{base}{}.py", p.id);
+            let got = match fetch_update(http, &url).await {
+                Ok(text) => self.install_text(&p.id, &text).await,
+                Err(e) => Err(e),
+            };
+            let (to, error) = match got {
+                Ok(got) => (got.version, None),
+                Err(e) => {
+                    tracing::warn!("Search plugins: {} was not updated: {e:#}", p.id);
+                    (newer.clone(), Some(format!("{e:#}")))
+                }
+            };
             done.push(PluginUpdated {
                 id: p.id.clone(),
                 from: p.version.clone(),
-                to: got.version,
+                to,
+                error,
             });
         }
         Ok(done)
@@ -683,15 +721,14 @@ impl Plugins {
         j.finished.get_or_insert_with(Instant::now);
     }
 
-    /// The plugin fetches its own result; returns the saved .torrent's path.
+    /// The plugin fetches its own result; returns the saved .torrent's path, or a magnet link.
     pub async fn download(&self, id: &str, url: &str) -> anyhow::Result<String> {
         if !meta::valid_id(id) || !self.list.lock().iter().any(|p| p.id == id) {
             bail!("The plugin \"{id}\" isn't installed any more");
         }
         let runner = self.runner().await?;
         clean_downloads(&runner.tmp);
-        let path = runner.download(id, url).await?;
-        Ok(path.display().to_string())
+        runner.download(id, url).await
     }
 
     pub fn session(&self) -> SearchSession {
@@ -739,12 +776,21 @@ impl SearchPlugin {
     }
 }
 
-/// `<id>.py` files in the folder with their header versions.
-fn scan(dir: &Path) -> Vec<(String, String)> {
+/// A plugin's file in the folder.
+#[derive(Clone, Debug)]
+struct Found {
+    id: String,
+    /// The version its header names.
+    version: String,
+    time: Option<SystemTime>,
+}
+
+/// `<id>.py` files in the folder.
+fn scan(dir: &Path) -> Vec<Found> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut out: Vec<(String, String)> = rd
+    let mut out: Vec<Found> = rd
         .flatten()
         .filter_map(|e| {
             let path = e.path();
@@ -756,25 +802,19 @@ fn scan(dir: &Path) -> Vec<(String, String)> {
                 return None;
             }
             let text = std::fs::read_to_string(&path).unwrap_or_default();
-            Some((id, meta::header_version(&text).unwrap_or_default()))
+            Some(Found {
+                id,
+                version: meta::header_version(&text).unwrap_or_default(),
+                time: e.metadata().and_then(|m| m.modified()).ok(),
+            })
         })
         .collect();
-    out.sort();
+    out.sort_by(|a, b| a.id.cmp(&b.id));
     out
 }
 
 /// Writes what the runner's `info` said into the list.
-fn apply_info(list: &mut [SearchPlugin], info: anyhow::Result<Vec<serde_json::Value>>) {
-    let info = match info {
-        Ok(v) => v,
-        Err(e) => {
-            let msg = format!("{e:#}");
-            for p in list.iter_mut().filter(|p| p.name.is_empty()) {
-                p.error = Some(msg.clone());
-            }
-            return;
-        }
-    };
+fn apply_info(list: &mut [SearchPlugin], info: Vec<serde_json::Value>) {
     for v in info {
         let Some(id) = v.get("id").and_then(|x| x.as_str()) else {
             continue;
@@ -821,7 +861,11 @@ fn hit(r: meta::ResultLine, p: &SearchPlugin) -> Hit {
         link: r.link,
         indexer: p.display_name().to_owned(),
         pub_unix: r.pub_unix,
-        info_url: r.desc_link,
+        // it is opened in the browser: nothing but a web page
+        info_url: r.desc_link.filter(|u| {
+            let u = u.to_ascii_lowercase();
+            u.starts_with("https://") || u.starts_with("http://")
+        }),
         plugin: Some(p.id.clone()),
     }
 }
@@ -1002,10 +1046,10 @@ mod tests {
         ];
         apply_info(
             &mut list,
-            Ok(vec![
+            vec![
                 serde_json::json!({"id":"a","name":"Site A","url":"https://a","categories":["tv","all","porn","movies"],"downloads":true}),
                 serde_json::json!({"id":"b","error":"SyntaxError: bad"}),
-            ]),
+            ],
         );
         assert_eq!(list[0].name, "Site A");
         assert_eq!(list[0].categories, ["all", "movies", "tv"]);

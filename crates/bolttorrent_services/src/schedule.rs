@@ -105,6 +105,9 @@ pub struct Applied {
     pub normal: Limits,
     /// The limits the window set.
     pub alt: Limits,
+    /// A change is under way: written before the limits change and cleared after. A start that
+    /// finds it makes the change again, and `normal` is right whatever limits it finds.
+    pub pending: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -124,18 +127,21 @@ pub fn step(st: &mut Applied, sched: &Schedule, inside: bool, current: Limits) -
                 active: true,
                 normal: current,
                 alt,
+                pending: false,
             };
             return Step::Apply(alt);
         }
-        if st.alt != alt {
+        if st.alt != alt || st.pending {
             // the window's own limits were edited while it is open
             st.alt = alt;
+            st.pending = false;
             return Step::Apply(alt);
         }
         return Step::Nothing;
     }
     if st.active {
         st.active = false;
+        st.pending = false;
         return Step::Restore(st.normal);
     }
     Step::Nothing
@@ -158,6 +164,40 @@ impl Scheduler {
     }
 }
 
+/// The schedule's hours are on: the limits that come back after them, and when.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScheduleNow {
+    pub normal: Limits,
+    /// "HH:MM"; None when the hours are the whole day.
+    pub until: Option<String>,
+}
+
+impl Scheduler {
+    pub fn now(&self, sched: &Schedule) -> Option<ScheduleNow> {
+        let st = self.applied.lock();
+        st.active.then(|| ScheduleNow {
+            normal: st.normal,
+            until: (sched.from != sched.to).then(|| sched.to.clone()),
+        })
+    }
+
+    /// Keeps `normal` as the limits that come back after the hours. False when the hours are
+    /// not on: then the limits are the engine's to set.
+    pub fn set_normal(&self, normal: Limits) -> anyhow::Result<bool> {
+        let mut st = self.applied.lock();
+        if !st.active {
+            return Ok(false);
+        }
+        let next = Applied {
+            normal,
+            ..st.clone()
+        };
+        files::save(&self.file, &next)?;
+        *st = next;
+        Ok(true)
+    }
+}
+
 fn now_local() -> (u8, u32) {
     let now = chrono::Local::now();
     (
@@ -173,11 +213,16 @@ pub async fn tick(state: &Arc<AppState>) {
     let settings = state.engine.snapshot().settings.clone();
     let current = (settings.upload_limit_kib, settings.download_limit_kib);
     let sc = &state.schedule;
-    let (before, todo) = {
+    let (before, todo, under_way) = {
         let mut st = sc.applied.lock();
         let before = st.clone();
         let todo = step(&mut st, &sched, sched.contains(weekday, minute), current);
-        (before, todo)
+        let under_way = Applied {
+            active: true,
+            pending: true,
+            ..st.clone()
+        };
+        (before, todo, under_way)
     };
     let (limits, what) = match todo {
         Step::Nothing => return,
@@ -185,6 +230,13 @@ pub async fn tick(state: &Arc<AppState>) {
         Step::Restore(l) => (l, "restored the normal limits"),
     };
     let show = |k: Option<u32>| k.map_or("unlimited".to_owned(), |k| format!("{k} KiB/s"));
+    // First the limits to go back to: without them on disk, a crash after the change would make
+    // the window's limits the normal ones for good.
+    if let Err(e) = files::save(&sc.file, &under_way) {
+        tracing::warn!("Speed schedule: the limits stay, as its state could not be saved: {e:#}");
+        *sc.applied.lock() = before;
+        return;
+    }
     match state.engine.set_limits(limits.0, limits.1).await {
         Ok(()) => {
             tracing::info!(
@@ -232,6 +284,33 @@ mod tests {
     }
 
     const H: u32 = 60;
+
+    #[tokio::test]
+    async fn the_normal_limits_are_on_disk_before_they_are_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::testserver::offline_state(dir.path());
+        let limits = || {
+            let s = state.engine.snapshot().settings.clone();
+            (s.upload_limit_kib, s.download_limit_kib)
+        };
+        let normal = (Some(500), Some(2000));
+        state.engine.set_limits(normal.0, normal.1).await.unwrap();
+        state.settings.lock().schedule = sched("00:00", "00:00", &[0, 1, 2, 3, 4, 5, 6]);
+        // the state cannot be saved: nothing is changed
+        let file = &state.schedule.file;
+        std::fs::create_dir(file).unwrap();
+        tick(&state).await;
+        assert_eq!(limits(), normal);
+        std::fs::remove_dir(file).unwrap();
+        tick(&state).await;
+        assert_eq!(limits(), (Some(100), None));
+        let kept: Applied = files::load(file);
+        assert_eq!((kept.active, kept.pending, kept.normal), (true, false, normal));
+        state.settings.lock().schedule.enabled = false;
+        tick(&state).await;
+        assert_eq!(limits(), normal);
+        assert!(!files::load::<Applied>(file).active);
+    }
 
     #[test]
     fn windows_by_day_and_across_midnight() {
@@ -281,6 +360,25 @@ mod tests {
     }
 
     #[test]
+    fn the_normal_limits_are_edited_while_the_hours_are_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = sched("09:00", "18:00", &[1]);
+        let sc = Scheduler::load(dir.path());
+        assert!(!sc.set_normal((Some(1), None)).unwrap(), "the engine has them");
+        assert_eq!(sc.now(&s), None);
+        step(&mut sc.applied.lock(), &s, true, (Some(500), Some(2000)));
+        let now = sc.now(&s).unwrap();
+        assert_eq!((now.normal, now.until.as_deref()), ((Some(500), Some(2000)), Some("18:00")));
+        assert!(sc.set_normal((Some(700), None)).unwrap());
+        assert_eq!(
+            step(&mut sc.applied.lock(), &s, false, (Some(100), None)),
+            Step::Restore((Some(700), None))
+        );
+        // Kept over a restart inside the hours.
+        assert_eq!(Scheduler::load(dir.path()).now(&s).unwrap().normal, (Some(700), None));
+    }
+
+    #[test]
     fn applies_on_entry_restores_on_exit() {
         let s = sched("09:00", "18:00", &[1]);
         let mut st = Applied::default();
@@ -305,6 +403,22 @@ mod tests {
             Step::Restore(normal)
         );
         assert_eq!(step(&mut st, &s2, false, normal), Step::Nothing);
+        // a change that a crash cut short is made again, whatever limits are found
+        for found in [normal, (Some(100), None)] {
+            let cut = Applied {
+                active: true,
+                normal,
+                alt: (Some(100), None),
+                pending: true,
+            };
+            let mut st = cut.clone();
+            assert_eq!(step(&mut st, &s, true, found), Step::Apply((Some(100), None)));
+            assert_eq!((st.normal, st.pending), (normal, false));
+            assert_eq!(step(&mut st, &s, true, found), Step::Nothing);
+            let mut st = cut;
+            assert_eq!(step(&mut st, &s, false, found), Step::Restore(normal));
+            assert_eq!(step(&mut st, &s, false, normal), Step::Nothing);
+        }
         // switching the schedule off inside the window also restores
         assert!(matches!(step(&mut st, &s, true, normal), Step::Apply(_)));
         let mut off = s.clone();

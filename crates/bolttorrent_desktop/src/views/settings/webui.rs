@@ -255,7 +255,7 @@ impl SettingsView {
         .detach();
     }
 
-    fn save_web(
+    pub(super) fn save_web(
         &mut self,
         cx: &mut Context<Self>,
         password: Option<String>,
@@ -283,7 +283,7 @@ impl SettingsView {
         if let Some(job) = self.web.turns.ask((next.clone(), password), merge) {
             self.send_web(job, cx);
         }
-        self.web_saved(old, next, secret, cx);
+        self.web_saved(old, next, secret);
         cx.notify();
     }
 
@@ -294,17 +294,16 @@ impl SettingsView {
         old: WebUiSettings,
         new: WebUiSettings,
         secret: bool,
-        cx: &mut Context<Self>,
     ) {
         let mut probe = old.clone();
         probe.dyndns_password = new.dyndns_password.clone();
         if secret || probe == new {
             return;
         }
-        self.saved(
-            move |this, cx| this.save_web(cx, None, move |s| *s = carry(s, &new, &old)),
-            cx,
-        );
+        let a = self.announce_later(Box::new(move |this: &mut Self, cx: &mut Context<Self>| {
+            this.save_web(cx, None, move |s| *s = carry(s, &new, &old))
+        }));
+        self.web.turns.announce(a);
     }
 
     fn send_web(
@@ -324,10 +323,14 @@ impl SettingsView {
             )
         });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            task.await;
-            let _ = this.update(cx, |this, cx| match this.web.turns.done() {
-                Some(job) => this.send_web(job, cx),
-                None => this.load_webui(cx),
+            let ok = task.await.is_some();
+            let _ = this.update(cx, |this, cx| {
+                let (next, said) = this.web.turns.done(ok);
+                this.say(said, cx);
+                match next {
+                    Some(job) => this.send_web(job, cx),
+                    None => this.load_webui(cx),
+                }
             });
         })
         .detach();
@@ -697,7 +700,18 @@ impl SettingsView {
                 .to_owned(),
                 None,
             )
+        } else if let (Some(e), false) = (&st.error, st.listening.is_empty()) {
+            let e = crate::present::engine_text(e);
+            (
+                L("Works with the old certificate.", "Работает со\u{a0}старым сертификатом.")
+                    .to_owned(),
+                Some(tr(
+                    format!("The new one is not in use: {e}"),
+                    format!("Новый не\u{a0}используется: {e}"),
+                )),
+            )
         } else if let Some(e) = &st.error {
+            let e = crate::present::engine_text(e);
             (
                 L("Not running.", "Не работает.").to_owned(),
                 Some(tr(format!("Not running: {e}"), format!("Не работает: {e}"))),

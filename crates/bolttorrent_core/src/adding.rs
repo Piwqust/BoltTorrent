@@ -7,7 +7,10 @@
 //! keeps the behaviour BoltTorrent had before them. Only Intake writes files: none of this ever
 //! moves, renames or deletes a file Air seeds.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -177,6 +180,57 @@ pub struct AddOptions {
     /// The caller chose the files itself (the add dialog): the excluded names are not applied
     /// again on top of its choice.
     pub files_chosen: bool,
+    /// What the torrent brings along from another client (`qb_import`). Intake only.
+    pub carried: Option<Box<Carried>>,
+}
+
+/// A torrent's past in another client: its dates and counters, its renamed files and its own
+/// settings, so it goes on here as it was there.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Carried {
+    pub added_unix: Option<u64>,
+    /// None for an unfinished download.
+    pub finished_unix: Option<u64>,
+    pub uploaded_total: u64,
+    pub downloaded_total: u64,
+    pub seeding_secs: u64,
+    pub display_name: Option<String>,
+    pub tags: Vec<String>,
+    /// As in `Seed::renames`: the files already have these names on disk.
+    pub renames: BTreeMap<usize, Vec<String>>,
+    pub high_files: Vec<usize>,
+    pub limits: crate::share::SeedLimits,
+    pub up_limit_kib: Option<u32>,
+    pub down_limit_kib: Option<u32>,
+    pub sequential: bool,
+    pub first_last_pieces: bool,
+    pub super_seeding: bool,
+    pub forced: bool,
+    /// Where an unfinished download moves when it is done; None: it stays in its folder.
+    pub final_folder: Option<PathBuf>,
+}
+
+impl Carried {
+    /// Gives the new `seed` its past.
+    pub(crate) fn apply(self, seed: &mut crate::store::Seed) {
+        seed.added_unix = self.added_unix.unwrap_or(seed.added_unix);
+        seed.finished_unix = self.finished_unix;
+        seed.uploaded_total = self.uploaded_total;
+        seed.downloaded_total = self.downloaded_total;
+        seed.seeding_secs = self.seeding_secs;
+        seed.display_name = self.display_name;
+        seed.tags = self.tags;
+        seed.renames = self.renames;
+        seed.high_files = self.high_files;
+        seed.up_limit_kib = self.up_limit_kib;
+        seed.down_limit_kib = self.down_limit_kib;
+        seed.sequential = self.sequential;
+        seed.first_last_pieces = self.first_last_pieces;
+        seed.super_seeding = self.super_seeding;
+        seed.forced = self.forced;
+        seed.final_folder = self.final_folder;
+        seed.set_share_limits(self.limits);
+    }
 }
 
 /// `a` and `b` name the same folder, whatever the case and a trailing slash.
@@ -365,6 +419,28 @@ fn class(p: &[char], c: char) -> Option<(bool, usize)> {
 
 // ---- automatic torrent management ------------------------------------------------------------
 
+/// How a torrent was filed before its category went or changed (`Engine::restore_categories`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Filed {
+    pub info_hash: String,
+    pub category: String,
+    pub auto_tmm: bool,
+}
+
+/// `name` after the category `from` was renamed to `to`: itself, or the one inside it
+/// ("Films/Old" of "Films"). Whether it changed.
+pub fn rename_in(name: &mut String, from: &str, to: &str) -> bool {
+    let new = if name == from {
+        to.to_owned()
+    } else if let Some(rest) = name.strip_prefix(from).and_then(|r| r.strip_prefix('/')) {
+        format!("{to}/{rest}")
+    } else {
+        return false;
+    };
+    *name = new;
+    true
+}
+
 /// The folder of a category in automatic mode: its own folder; a subcategory ("A/B") without
 /// one takes its parent's folder with its last part added; else the download folder.
 pub fn category_folder(
@@ -527,26 +603,81 @@ pub(crate) fn has_recycle_bin(path: &Path) -> bool {
     unsafe { SHQueryRecycleBinW(root.as_ptr(), &mut info) >= 0 }
 }
 
-/// Puts files into the Recycle Bin (`SHFileOperationW` with undo, no dialogs). Refused, with
-/// nothing deleted, for files on a drive without a Recycle Bin, where Windows would delete
-/// them for good without asking; where Windows still cannot recycle a file (larger than the
-/// bin, or the bin set to delete at once), it asks before deleting it for good.
+/// A file that was to be deleted and stays, with the reason.
+#[derive(Debug)]
+pub(crate) struct Kept {
+    pub path: PathBuf,
+    pub why: String,
+}
+
+/// Deletes files for good, as many as it can, and returns the ones that stay.
+pub(crate) fn delete(paths: &[PathBuf]) -> Vec<Kept> {
+    paths
+        .iter()
+        .filter_map(|path| match std::fs::remove_file(path) {
+            Ok(()) => None,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => Some(Kept {
+                path: path.clone(),
+                why: e.to_string(),
+            }),
+        })
+        .collect()
+}
+
+/// Refuses the Recycle Bin for a folder on a drive without one, where Windows would delete the
+/// files for good without asking.
+pub(crate) fn ensure_recycle_bin(folder: &Path) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    anyhow::ensure!(
+        has_recycle_bin(folder),
+        "{} is on a drive without a Recycle Bin, so nothing was deleted. Delete the files by hand, or choose \"Permanently, at once\" in Settings → Downloads",
+        folder.display()
+    );
+    #[cfg(not(windows))]
+    let _ = folder;
+    Ok(())
+}
+
+/// Puts files into the Recycle Bin and returns the ones that stay. Where Windows cannot recycle
+/// a file (larger than the bin, or the bin set to delete at once), it asks before deleting it for
+/// good when somebody is there to answer (`ask`); else the file stays. Waits for Windows, and
+/// for the answer.
 #[cfg(windows)]
-pub(crate) fn recycle(paths: &[PathBuf]) -> anyhow::Result<()> {
+pub(crate) fn recycle(paths: &[PathBuf], ask: bool) -> Vec<Kept> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let done = if ask {
+        recycle_or_ask(paths)
+    } else {
+        // On a thread of its own: the pool's may have been set up for COM in another way.
+        std::thread::scope(|s| s.spawn(|| recycle_quietly(paths)).join())
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("the Recycle Bin worker stopped")))
+    };
+    let mut why = match done {
+        Ok(kept) if !kept.is_empty() => return kept,
+        Ok(_) => "Windows kept it".to_owned(),
+        Err(e) => format!("{e:#}"),
+    };
+    paths
+        .iter()
+        .filter(|p| std::fs::symlink_metadata(p).is_ok())
+        .map(|p| Kept {
+            path: p.clone(),
+            why: std::mem::take(&mut why),
+        })
+        .collect()
+}
+
+/// `SHFileOperationW` with undo and no dialogs but the question before deleting for good.
+#[cfg(windows)]
+fn recycle_or_ask(paths: &[PathBuf]) -> anyhow::Result<Vec<Kept>> {
     use std::os::windows::ffi::OsStrExt as _;
     use windows_sys::Win32::UI::Shell::{
         FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
         FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW,
     };
-    if paths.is_empty() {
-        return Ok(());
-    }
-    if let Some(path) = paths.iter().find(|p| !has_recycle_bin(p)) {
-        anyhow::bail!(
-            "{} is on a drive without a Recycle Bin, so nothing was deleted. Delete the files by hand, or choose Permanently for removed files in the settings",
-            path.display()
-        );
-    }
     // A list of full paths, each ending with a 0, the list with one more.
     let mut list: Vec<u16> = Vec::new();
     for path in paths {
@@ -577,12 +708,265 @@ pub(crate) fn recycle(paths: &[PathBuf]) -> anyhow::Result<()> {
         code == 0 && op.fAnyOperationsAborted == 0,
         "Windows could not move the files to the Recycle Bin (code {code:#x})"
     );
-    Ok(())
+    Ok(Vec::new())
+}
+
+/// The largest file the Recycle Bin of a drive takes: the user's setting, else what Windows
+/// gives a drive nobody changed it for.
+#[cfg(windows)]
+fn recycle_bin_capacity(folder: &Path) -> Option<u64> {
+    use windows_sys::Win32::{
+        Storage::FileSystem::{GetDiskFreeSpaceExW, GetVolumeNameForVolumeMountPointW},
+        System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
+    };
+    let root = volume_root(folder)?;
+    let mut name = [0u16; 64];
+    // SAFETY: `root` ends with a 0 and `name` is as long as we say.
+    let known = unsafe {
+        GetVolumeNameForVolumeMountPointW(root.as_ptr(), name.as_mut_ptr(), name.len() as u32)
+    };
+    if known != 0 {
+        let end = name.iter().position(|&c| c == 0)?;
+        let name = String::from_utf16_lossy(&name[..end]);
+        let guid = &name[name.find('{')?..=name.find('}')?];
+        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        let key = wide(&format!(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume\\{guid}"
+        ));
+        let mut megabytes = 0u32;
+        let mut size = 4u32;
+        // SAFETY: both names end with a 0, and a DWORD goes into 4 writable bytes.
+        let read = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                wide("MaxCapacity").as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                std::ptr::from_mut(&mut megabytes).cast(),
+                &mut size,
+            )
+        };
+        if read == 0 {
+            return Some(u64::from(megabytes) << 20);
+        }
+    }
+    let mut total = 0;
+    // SAFETY: `root` ends with a 0, `total` is writable, the rest is not asked for.
+    let known = unsafe {
+        GetDiskFreeSpaceExW(
+            root.as_ptr(),
+            std::ptr::null_mut(),
+            &mut total,
+            std::ptr::null_mut(),
+        )
+    };
+    // A tenth of the first 40 GB and a twentieth of the rest; a little less, to be sure.
+    (known != 0).then(|| {
+        let first = total.min(40 << 30);
+        (first / 10 + (total - first) / 20) / 10 * 9
+    })
+}
+
+/// Without a question or a window: a file that would be deleted for good stays.
+#[cfg(windows)]
+fn recycle_quietly(paths: &[PathBuf]) -> anyhow::Result<Vec<Kept>> {
+    use windows::Win32::{
+        System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+            CoUninitialize,
+        },
+        UI::Shell::{
+            FOF_ALLOWUNDO, FOF_NO_UI, FOFX_RECYCLEONDELETE, FileOperation, IFileOperation,
+            IFileOperationProgressSink, IShellItem, SHCreateItemFromParsingName,
+        },
+    };
+    use windows_core::HSTRING;
+
+    struct Com;
+    impl Drop for Com {
+        fn drop(&mut self) {
+            // SAFETY: made only after CoInitializeEx succeeded on this thread.
+            unsafe { CoUninitialize() }
+        }
+    }
+    // SAFETY: plain COM calls on a thread of ours; `_com` is dropped last.
+    let _com = unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        Com
+    };
+    let mut kept = Vec::new();
+    // Windows tells the sink about a drive without a bin, or with the bin off, but deletes a
+    // file too large for the bin for good without a word.
+    let capacity = paths.first().and_then(|p| recycle_bin_capacity(p));
+    for path in paths {
+        let Ok(size) = std::fs::symlink_metadata(path).map(|m| m.len()) else {
+            continue;
+        };
+        if capacity.is_none_or(|most| size >= most) {
+            kept.push(Kept {
+                path: path.clone(),
+                why: "it does not fit into the Recycle Bin".to_owned(),
+            });
+            continue;
+        }
+        let recycled = (|| -> windows_core::Result<()> {
+            let sink: IFileOperationProgressSink = keep_unrecyclable::Sink.into();
+            // SAFETY: as above, every interface lives until the end of the block.
+            unsafe {
+                let op: IFileOperation =
+                    CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
+                op.SetOperationFlags(FOF_ALLOWUNDO | FOF_NO_UI | FOFX_RECYCLEONDELETE)?;
+                let item: IShellItem = SHCreateItemFromParsingName(
+                    &HSTRING::from(std::path::absolute(path)?.as_os_str()),
+                    None,
+                )?;
+                op.DeleteItem(&item, &sink)?;
+                op.PerformOperations()
+            }
+        })();
+        if std::fs::symlink_metadata(path).is_ok() {
+            kept.push(Kept {
+                path: path.clone(),
+                why: match recycled {
+                    Err(e) if e.code() != windows::Win32::Foundation::E_ABORT => e.message(),
+                    _ => "it does not fit into the Recycle Bin".to_owned(),
+                },
+            });
+        }
+    }
+    Ok(kept)
+}
+
+/// Told by Windows before each file whether it will go to the Recycle Bin or for good.
+#[cfg(windows)]
+mod keep_unrecyclable {
+    use windows::Win32::{
+        Foundation::E_ABORT,
+        UI::Shell::{
+            IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem,
+            TSF_DELETE_RECYCLE_IF_POSSIBLE,
+        },
+    };
+    use windows_core::{HRESULT, PCWSTR, Ref, Result, implement};
+
+    #[implement(IFileOperationProgressSink)]
+    pub(super) struct Sink;
+
+    impl IFileOperationProgressSink_Impl for Sink_Impl {
+        fn PreDeleteItem(&self, flags: u32, _: Ref<IShellItem>) -> Result<()> {
+            // Not set for a file that cannot be recycled: it would be deleted for good.
+            if flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
+                return Err(E_ABORT.into());
+            }
+            Ok(())
+        }
+        fn StartOperations(&self) -> Result<()> {
+            Ok(())
+        }
+        fn FinishOperations(&self, _: HRESULT) -> Result<()> {
+            Ok(())
+        }
+        fn PreRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> {
+            Ok(())
+        }
+        fn PostRenameItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+            _: HRESULT,
+            _: Ref<IShellItem>,
+        ) -> Result<()> {
+            Ok(())
+        }
+        fn PreMoveItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+        ) -> Result<()> {
+            Ok(())
+        }
+        fn PostMoveItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+            _: HRESULT,
+            _: Ref<IShellItem>,
+        ) -> Result<()> {
+            Ok(())
+        }
+        fn PreCopyItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+        ) -> Result<()> {
+            Ok(())
+        }
+        fn PostCopyItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+            _: HRESULT,
+            _: Ref<IShellItem>,
+        ) -> Result<()> {
+            Ok(())
+        }
+        fn PostDeleteItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: HRESULT,
+            _: Ref<IShellItem>,
+        ) -> Result<()> {
+            Ok(())
+        }
+        fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> {
+            Ok(())
+        }
+        fn PostNewItem(
+            &self,
+            _: u32,
+            _: Ref<IShellItem>,
+            _: &PCWSTR,
+            _: &PCWSTR,
+            _: u32,
+            _: HRESULT,
+            _: Ref<IShellItem>,
+        ) -> Result<()> {
+            Ok(())
+        }
+        fn UpdateProgress(&self, _: u32, _: u32) -> Result<()> {
+            Ok(())
+        }
+        fn ResetTimer(&self) -> Result<()> {
+            Ok(())
+        }
+        fn PauseTimer(&self) -> Result<()> {
+            Ok(())
+        }
+        fn ResumeTimer(&self) -> Result<()> {
+            Ok(())
+        }
+    }
 }
 
 #[cfg(not(windows))]
-pub(crate) fn recycle(_paths: &[PathBuf]) -> anyhow::Result<()> {
-    anyhow::bail!("The Recycle Bin is available only on Windows")
+pub(crate) fn recycle(paths: &[PathBuf], _ask: bool) -> Vec<Kept> {
+    let why = "The Recycle Bin is available only on Windows";
+    let kept = |p: &PathBuf| Kept {
+        path: p.clone(),
+        why: why.to_owned(),
+    };
+    paths.iter().map(kept).collect()
 }
 
 #[cfg(test)]
@@ -680,6 +1064,7 @@ mod tests {
             v2_only: false,
             web_seed_urls: Vec::new(),
             http_seed_urls: Vec::new(),
+            unfit_name: None,
         }
     }
 
@@ -741,7 +1126,7 @@ mod tests {
             .expect("a free drive letter");
         let file = free.join("x.bin");
         assert!(!has_recycle_bin(&file));
-        let err = recycle(std::slice::from_ref(&file)).unwrap_err();
+        let err = ensure_recycle_bin(&file).unwrap_err();
         assert!(format!("{err:#}").contains("without a Recycle Bin"), "{err:#}");
     }
 
@@ -816,8 +1201,36 @@ mod tests {
     fn recycle_moves_a_file_out_of_its_folder() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("bolttorrent-recycle-test.txt");
-        std::fs::write(&file, b"x").unwrap();
-        recycle(std::slice::from_ref(&file)).unwrap();
-        assert!(!file.exists());
+        for ask in [true, false] {
+            std::fs::write(&file, b"x").unwrap();
+            let kept = recycle(std::slice::from_ref(&file), ask);
+            assert!(kept.is_empty() && !file.exists(), "{kept:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_recycle_bin_has_a_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let capacity = recycle_bin_capacity(dir.path()).unwrap();
+        assert!((1 << 20..8 << 40).contains(&capacity), "{capacity}");
+    }
+
+    /// Nobody is there to answer when a share limit removes a download: what would be deleted
+    /// for good stays. A sparse file of 8 TB fits into no Recycle Bin and takes no room.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_too_large_for_the_recycle_bin_stays_without_a_question() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bolttorrent-huge.bin");
+        let file = std::fs::File::create_new(&path).unwrap();
+        librqbit::storage::filesystem::mark_file_sparse(&file);
+        file.set_len(8 << 40).unwrap();
+        drop(file);
+        let kept = recycle(std::slice::from_ref(&path), false);
+        assert!(path.exists(), "deleted for good");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].path, path);
+        assert!(kept[0].why.contains("Recycle Bin"), "{}", kept[0].why);
     }
 }

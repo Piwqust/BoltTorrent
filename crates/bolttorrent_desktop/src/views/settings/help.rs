@@ -443,8 +443,8 @@ pub fn help(t: Term) -> Help {
             ),
             None,
             Some(L(
-                "The adapter's name is set in config.toml; change it when your VPN client names its adapter differently.",
-                "Имя адаптера задаётся в config.toml; меняют, если VPN-клиент назвал адаптер иначе.",
+                "Pick the adapter your VPN made: it is marked “VPN” in the list. Not there? Turn the VPN on first.",
+                "Выберите адаптер, который создал ваш VPN: в списке он помечен «VPN». Его нет — сначала включите VPN.",
             )),
         ),
         Networks => h(
@@ -492,8 +492,8 @@ pub fn help(t: Term) -> Help {
         Blocklist => h(
             L("IP blocklist", "Чёрный список IP"),
             L(
-                "A file of address ranges BoltTorrent never connects to: known spies of rights holders, broken clients. Lists come in eMule (.dat) and PeerGuardian (.p2p) formats.",
-                "Файл с диапазонами адресов, с которыми BoltTorrent не соединяется: известные наблюдатели правообладателей, сломанные клиенты. Бывают в форматах eMule (.dat) и PeerGuardian (.p2p).",
+                "A file of address ranges BoltTorrent never connects to: known spies of rights holders, broken clients. Lists come in eMule (.dat) and PeerGuardian (.p2p) formats. BoltTorrent reads the list again once a day.",
+                "Файл с диапазонами адресов, с которыми BoltTorrent не соединяется: известные наблюдатели правообладателей, сломанные клиенты. Бывают в форматах eMule (.dat) и PeerGuardian (.p2p). BoltTorrent перечитывает список раз в\u{a0}день.",
             ),
             None,
             None,
@@ -714,8 +714,8 @@ pub fn help(t: Term) -> Help {
         Tmm => h(
             L("Automatic and manual", "Автоматический и ручной"),
             L(
-                "Automatic: BoltTorrent keeps a download in its category's folder and moves the files when the category or its folder changes. Manual: the files stay where they were put.",
-                "Автоматический: BoltTorrent сам держит загрузку в папке её категории и переносит файлы, когда меняется категория или её папка. Ручной: файлы лежат там, куда их положили.",
+                "Automatic: a download lies in its category's folder and moves when it gets another category. What to do when the folder itself changes is chosen below. Manual: the files stay where they were put.",
+                "Автоматический: загрузка лежит в папке своей категории и переезжает, когда категория меняется. Что делать, если сменилась сама папка, выбирается ниже. Ручной: файлы лежат там, куда их положили.",
             ),
             None,
             Some(L(

@@ -6,13 +6,18 @@
 //! bolttorrent-sign public <private key file>      the public half of a key
 //! bolttorrent-sign sign --setup <exe> --version 2.1.0 --out bolttorrent-update.json
 //!                    [--changelog CHANGELOG.md] [--changelog-ru CHANGELOG.ru.md] [--key <file>]
+//! bolttorrent-sign prepare --setup <exe> --version 2.1.0 --out manifest.json
+//!                    [--changelog CHANGELOG.md] [--changelog-ru CHANGELOG.ru.md]
+//!                                                what `sign` would sign: needs no key
 //! bolttorrent-sign check <bolttorrent-update.json> --setup <exe>
 //! bolttorrent-sign notes <changelog> <version>    the changes of one version, for the release page
 //! ```
 //!
 //! The private key comes from `--key`, else from the variable BOLTTORRENT_UPDATE_KEY (base64, as the
 //! key file holds it). `sign` checks its own work against the keys built into the app, so a
-//! release signed with the wrong key never leaves the build machine.
+//! release signed with the wrong key never leaves the build machine. The release workflow does not
+//! give the key to this program: it signs what `prepare` wrote with openssl, and `check` looks at
+//! the result.
 
 use std::{collections::HashMap, io::Read as _, path::Path};
 
@@ -46,7 +51,7 @@ fn run(args: &[String]) -> anyhow::Result<()> {
             println!("{public}");
         }
         ["public", file] => println!("{}", public_of(&read_key(Some(file))?)?),
-        ["sign"] => {
+        [what @ ("sign" | "prepare")] => {
             let need = |k: &str| named.get(k).with_context(|| format!("--{k} is missing"));
             let (setup, version, out) = (need("setup")?, need("version")?, need("out")?);
             let notes = |k: &str| -> anyhow::Result<Vec<String>> {
@@ -70,6 +75,11 @@ fn run(args: &[String]) -> anyhow::Result<()> {
                     ru: notes("changelog-ru")?,
                 },
             );
+            if *what == "prepare" {
+                std::fs::write(out, m.text()?).with_context(|| out.clone())?;
+                println!("{out}: {version}, not signed yet");
+                return Ok(());
+            }
             let sealed = m.seal(&read_key(named.get("key").map(String::as_str))?)?;
             Manifest::open(&sealed, PUBLIC_KEYS)
                 .context("the key is not the one this version of BoltTorrent trusts")?;
@@ -89,7 +99,7 @@ fn run(args: &[String]) -> anyhow::Result<()> {
                 println!("- {n}");
             }
         }
-        _ => bail!("what to do? keygen, public, sign, check or notes (see src/bin/bolttorrent-sign.rs)"),
+        _ => bail!("what to do? keygen, public, sign, prepare, check or notes (see src/bin/bolttorrent-sign.rs)"),
     }
     Ok(())
 }

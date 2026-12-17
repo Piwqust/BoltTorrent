@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+use futures::channel::oneshot;
 use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 
 use crate::{
@@ -31,6 +32,37 @@ use crate::{
 pub const SPAN: usize = 1800;
 /// Log lines kept for the log window.
 const LOG_LINES: usize = 2000;
+
+/// Which changes of the engine's settings go one after another: the engine runs calls side by
+/// side, and the older of two could land last. The options go apart from the rest, because a
+/// blocklist behind a slow address may take minutes to load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lane {
+    Settings,
+    Options,
+}
+
+/// The answer to a change sent: whether it was saved. May be left unread.
+pub struct Saving(oneshot::Receiver<bool>);
+
+impl Saving {
+    pub async fn ok(self) -> bool {
+        self.0.await.unwrap_or(false)
+    }
+}
+
+/// A change of the engine's settings no snapshot shows yet (`AppModel::engine_now`).
+struct EngineEdit {
+    id: u64,
+    lane: Lane,
+    shown: Box<dyn Fn(&mut EngineSettings)>,
+    /// Snapshots that came since the engine took it; None while it is on its way.
+    seen: Option<u8>,
+}
+
+/// A change the engine took stays on top of the snapshots for at most this many: by then they
+/// have it, or the engine tidied what was typed.
+const EDIT_SNAPSHOTS: u8 = 4;
 
 /// What a download received in each of the last 30 minutes. The engine keeps per-minute counts
 /// of uploads only, so the window counts this itself, from the bytes the download had at each
@@ -347,8 +379,34 @@ pub struct Toast {
     /// When it came and how many seconds it stays (0: until closed), for its countdown dots.
     pub born: std::time::Instant,
     pub ttl: u32,
+    /// Only power countdowns show live seconds and require an explicit Cancel button.
+    pub power: Option<AfterDone>,
     /// Achievements it announces, with their badges (`views::achievements`); empty for a note.
     pub awards: Vec<Award>,
+}
+
+impl Toast {
+    pub fn message(&self) -> String {
+        match self.power {
+            Some(action) => power_message(
+                action,
+                u64::from(self.ttl).saturating_sub(self.born.elapsed().as_secs()),
+            ),
+            None => self.text.clone(),
+        }
+    }
+}
+
+fn power_message(action: AfterDone, seconds: u64) -> String {
+    let d = duration(seconds);
+    match (lang(), action) {
+        (Lang::En, AfterDone::Shutdown) => {
+            format!("All downloaded. The computer shuts down in {d}.")
+        }
+        (Lang::En, _) => format!("All downloaded. The computer goes to sleep in {d}."),
+        (Lang::Ru, AfterDone::Shutdown) => format!("Всё скачано. Через {d} компьютер выключится."),
+        (Lang::Ru, _) => format!("Всё скачано. Через {d} компьютер уснёт."),
+    }
 }
 
 /// What the window can be asked to show at start: the demo address options of the React window
@@ -419,12 +477,15 @@ pub struct AppModel {
     app_in_flight: bool,
     app_dirty: bool,
     pending_app_what: String,
-    snap_gen: u64,
-    pending_engine: Option<EngineOptions>,
-    engine_in_flight: bool,
-    engine_dirty: bool,
-    pending_engine_what: String,
-    engine_sent_gen: u64,
+    /// Who waits to hear whether the app's settings were saved: with the save on its way, and
+    /// with the one after it.
+    app_sent: Vec<oneshot::Sender<bool>>,
+    app_waiting: Vec<oneshot::Sender<bool>>,
+    /// The engine's settings changed here and not in a snapshot yet, oldest first.
+    engine_edits: Vec<EngineEdit>,
+    engine_edit_id: u64,
+    /// The last call of each lane: the next one waits for its end.
+    engine_turn: [Option<oneshot::Receiver<()>>; 2],
     /// The log as it comes (`logs()` then `BackendEvent::Log`), oldest first.
     pub log_lines: Vec<LogLine>,
     /// Bumped when feeds or their items change: the RSS window reloads them.
@@ -445,6 +506,9 @@ pub struct AppModel {
     pub details: Option<String>,
     /// The tab the drawer opens at next (the row menu asks for Options).
     pub details_tab: Option<DetailsTab>,
+    /// A torrent just shown from anywhere: its row must be in the list, so the list on screen
+    /// drops the search and the filters that hide it, at its next draw.
+    pub reveal_row: Option<String>,
     pub search: String,
     pub brush: Option<Brush>,
     pub shares: Option<Vec<WindowShare>>,
@@ -452,13 +516,18 @@ pub struct AppModel {
     /// Dropped or passed files waiting for the add dialog, one after another, with the network
     /// each was meant for.
     pub inbox: Vec<(Kind, Source)>,
+    /// Which of the things added together the add dialog shows ("2 of 20"), from 1.
+    pub gate_at: usize,
+    /// The last save of the window's own settings failed, and the user knows.
+    prefs_unsaved: bool,
     pub settings_open: bool,
     pub settings_section: SettingsSection,
     pub palette_open: bool,
-    pub hero_compact: bool,
     pub removing: Option<Vec<String>>,
     /// Rows picked with Ctrl/Shift for an action on several at once.
     pub picked: Vec<String>,
+    /// Fixed end of a Shift range. A hash survives a reorder, a row number would not.
+    range_anchor: Option<String>,
     pub filter: PerKind<Filter>,
     pub sort: PerKind<SortKey>,
     /// The merged tab's own filter and order (`cur_filter`, `cur_sort`).
@@ -553,10 +622,15 @@ pub struct AppModel {
     /// The free space of the download folder's disk, for the line over the empty Intake
     /// (`free_space_of`): the folder asked about, the answer once it came, when it was asked.
     free: Option<(String, Option<u64>, std::time::Instant)>,
+    /// Torrents of qBittorrent on this computer that are not here yet, for the line over the
+    /// empty Intake (`qb_waiting`), and when it was asked.
+    qb_fresh: Option<(usize, std::time::Instant)>,
 }
 
 /// Settings → Network's first row, where «Выбрать адаптер» leads (`AppModel::pick_adapter`).
 pub const ADAPTER_ROW: &str = "set-air-adapter";
+/// Settings → Downloads' row that brings qBittorrent's torrents over (`AppModel::open_qb_import`).
+pub const QB_ROW: &str = "set-qb-import";
 /// How long an answer about free space stands before it is asked again.
 const FREE_EVERY: Duration = Duration::from_secs(30);
 
@@ -585,12 +659,11 @@ impl AppModel {
             app_in_flight: false,
             app_dirty: false,
             pending_app_what: String::new(),
-            snap_gen: 0,
-            pending_engine: None,
-            engine_in_flight: false,
-            engine_dirty: false,
-            pending_engine_what: String::new(),
-            engine_sent_gen: 0,
+            app_sent: Vec::new(),
+            app_waiting: Vec::new(),
+            engine_edits: Vec::new(),
+            engine_edit_id: 0,
+            engine_turn: [None, None],
             log_lines: Vec::new(),
             rss_rev: 0,
             rss_start: None,
@@ -602,17 +675,20 @@ impl AppModel {
             selected: PerKind::default(),
             details: None,
             details_tab: None,
+            reveal_row: None,
             search: String::new(),
             brush: None,
             shares: None,
             gate: None,
             inbox: Vec::new(),
+            gate_at: 1,
+            prefs_unsaved: false,
             settings_open: false,
             settings_section: SettingsSection::General,
             palette_open: false,
-            hero_compact: false,
             removing: None,
             picked: Vec::new(),
+            range_anchor: None,
             filter: PerKind::default(),
             sort: PerKind::default(),
             merged_filter: Filter::All,
@@ -664,11 +740,13 @@ impl AppModel {
             last_save: None,
             remembered: None,
             free: None,
+            qb_fresh: None,
         };
+        m.win.locked = m.prefs.locked;
         // A change still waiting for its save is written before the app goes.
-        cx.on_app_quit(|m: &mut AppModel, _| {
+        cx.on_app_quit(|m: &mut AppModel, cx| {
             if m.layout_save.take().is_some() {
-                m.save_prefs();
+                m.save_prefs(cx);
             }
             if m.last_save.take().is_some() {
                 m.save_last_open();
@@ -913,12 +991,18 @@ impl AppModel {
             self.note_air_worked();
         }
         self.snap = Some(Arc::new(snap));
-        self.snap_gen += 1;
         self.history = Some(history);
         crate::format::set_eta_seconds(app.eta_seconds);
         self.app = Some(app.clone());
+        // Locked when it last closed, and there is no password any more: nothing to ask for.
+        if self.prefs.locked && app.behaviour.lock_hash.is_none() {
+            crate::views::session_ctl::set_locked(self, false, cx);
+        }
         self.confirmed_app = Some(app);
         self.log_lines = logs;
+        if let Some(copy) = self.backend.damaged_settings() {
+            self.tell_damaged(copy, cx);
+        }
         self.refresh_events(rev, cx);
         let daily = self.backend.daily();
         let what = L(
@@ -937,8 +1021,11 @@ impl AppModel {
         self.take_update(update, cx);
         if let Some(start) = self.start.take() {
             // What the command line asks to show comes before what was open last time.
-            let plain = start == StartOptions::default();
-            self.apply_start(start, cx);
+            let plain = start == StartOptions::default() || self.win.locked;
+            // Nothing opens under the lock.
+            if !self.win.locked {
+                self.apply_start(start, cx);
+            }
             if plain {
                 self.restore_selected();
             }
@@ -953,18 +1040,24 @@ impl AppModel {
                     self.note_air_worked();
                 }
                 // A refresh interval longer than the engine's (Advanced): the graph keeps
-                // every second, the rest of the window waits.
+                // every second, the figures of the window wait. What a command changed does
+                // not: a switch would stand still under the pointer, and the next edit would
+                // be built on the old settings and put them back.
                 let every = self.app.as_ref().map_or(
                     bolttorrent_services::behaviour::DEFAULT_REFRESH_MS,
                     |a| a.behaviour.refresh_ms,
                 );
-                if self.snap.is_some()
-                    && !crate::views::session_ctl::take_snapshot(
-                        &mut self.win.snap_at,
-                        every,
-                        std::time::Instant::now(),
-                    )
-                {
+                let news = self
+                    .snap
+                    .as_deref()
+                    .is_none_or(|old| crate::views::session_ctl::tells_news(old, &s));
+                let due = crate::views::session_ctl::take_snapshot(
+                    &mut self.win.snap_at,
+                    every,
+                    std::time::Instant::now(),
+                );
+                if !news && !due {
+                    self.settle_engine_edits();
                     self.history = with_sample(self.history.take(), &s);
                     self.note_received(&s);
                     return;
@@ -991,21 +1084,10 @@ impl AppModel {
                     // It is back: the word of its loss is not true any more.
                     self.dismiss(id, cx);
                 }
-                // A drawer whose torrent is gone closes.
-                if let Some(h) = &self.details
-                    && !s.torrents.iter().any(|t| &t.info_hash == h)
-                {
-                    self.details = None;
-                }
+                self.drop_missing_targets(&s);
                 self.snap = Some(s);
-                self.snap_gen += 1;
+                self.settle_engine_edits();
                 self.update_alone(cx);
-                if !self.engine_in_flight
-                    && !self.engine_dirty
-                    && self.snap_gen > self.engine_sent_gen
-                {
-                    self.pending_engine = None;
-                }
             }
             BackendEvent::Log(lines) => {
                 self.log_lines.extend(lines);
@@ -1027,14 +1109,24 @@ impl AppModel {
                 self.toast(text, ToastTone::Error, None, None, cx);
             }
             BackendEvent::AfterDone { action, seconds } => self.countdown(action, seconds, cx),
+            BackendEvent::AfterDoneOver => {
+                if let Some(id) = self.countdown.take() {
+                    self.dismiss(id, cx);
+                }
+                // The saved ones too: the same choice made again differs from them.
+                for app in [&mut self.app, &mut self.confirmed_app].into_iter().flatten() {
+                    app.after_done = AfterDone::Nothing;
+                }
+                cx.notify();
+            }
             BackendEvent::AfterDoneCancelled => {
                 if let Some(id) = self.countdown.take() {
                     self.dismiss(id, cx);
                 }
                 self.toast(
                     L(
-                        "Countdown cancelled: a new download started. BoltTorrent waits for it too.",
-                        "Отсчёт отменён: началась новая загрузка. Подождём и её.",
+                        "Countdown cancelled. The computer will stay on.",
+                        "Отсчёт отменён. Компьютер останется включённым.",
                     ),
                     ToastTone::Info,
                     None,
@@ -1046,6 +1138,49 @@ impl AppModel {
             BackendEvent::Update(v) => self.take_update(*v, cx),
         }
         cx.notify();
+    }
+
+    /// A torrent can disappear while a question is open. An empty dialog draws nothing,
+    /// but would keep blocking shortcuts and could even reopen on a later add of the hash.
+    fn drop_missing_targets(&mut self, s: &Snapshot) {
+        let here = |h: &String| s.torrents.iter().any(|t| &t.info_hash == h);
+        if self.details.as_ref().is_some_and(|h| !here(h)) {
+            self.details = None;
+            self.details_tab = None;
+        }
+        if self.add_peers_for.as_ref().is_some_and(|h| !here(h)) {
+            self.add_peers_for = None;
+        }
+        if !self.picked.is_empty() || self.removing.is_some() || self.editing.is_some() {
+            let live: HashSet<_> = s.torrents.iter().map(|t| &t.info_hash).collect();
+            self.picked.retain(|h| live.contains(h));
+            for dialog in [&mut self.removing, &mut self.editing] {
+                if let Some(hashes) = dialog {
+                    hashes.retain(|h| live.contains(h));
+                    if hashes.is_empty() {
+                        *dialog = None;
+                    }
+                }
+            }
+        }
+        // A newly added torrent may be selected before its first snapshot arrives.
+        for kind in [Kind::Air, Kind::Intake] {
+            if self
+                .selected
+                .get(kind)
+                .as_ref()
+                .is_some_and(|h| !here(h) && self.torrent(h).is_some())
+            {
+                *self.selected.get_mut(kind) = if self.merged() || kind == self.mode {
+                    self.picked.first().cloned()
+                } else {
+                    None
+                };
+            }
+        }
+        if self.range_anchor.as_ref().is_some_and(|h| !here(h)) {
+            self.range_anchor = None;
+        }
     }
 
     fn refresh_events(&mut self, rev: u64, cx: &mut Context<Self>) {
@@ -1076,17 +1211,7 @@ impl AppModel {
     }
 
     fn countdown(&mut self, action: AfterDone, seconds: u64, cx: &mut Context<Self>) {
-        let d = duration(seconds);
-        let text = match (lang(), action) {
-            (Lang::En, AfterDone::Shutdown) => {
-                format!("All downloaded. The computer shuts down in {d}.")
-            }
-            (Lang::En, _) => format!("All downloaded. The computer goes to sleep in {d}."),
-            (Lang::Ru, AfterDone::Shutdown) => {
-                format!("Всё скачано. Через {d} компьютер выключится.")
-            }
-            (Lang::Ru, _) => format!("Всё скачано. Через {d} компьютер уснёт."),
-        };
+        let text = power_message(action, seconds);
         let cancel = ToastAction {
             label: L("Cancel", "Отменить").to_owned(),
             run: Rc::new(|m: &mut AppModel, cx: &mut Context<AppModel>| {
@@ -1106,12 +1231,23 @@ impl AppModel {
             cx,
         );
         self.countdown = Some(id);
+        if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
+            t.power = Some(action);
+        }
     }
 
     // ---- incoming files and links ------------------------------------------------------------
 
-    /// Dropped paths, pasted text or command-line items for the add dialog.
+    /// Dropped paths, pasted text or command-line items for the add dialog. Under the lock
+    /// they wait for the password.
     pub fn take_incoming(&mut self, items: &[String], cx: &mut Context<Self>) {
+        if self.win.locked {
+            use crate::views::session_ctl::{Held, hold};
+            if !items.is_empty() {
+                hold(self, Held::Items(items.to_vec()), cx);
+            }
+            return;
+        }
         let sources: Vec<Source> = items.iter().filter_map(|s| source_of(s)).collect();
         if sources.is_empty() {
             if !items.is_empty() {
@@ -1134,11 +1270,15 @@ impl AppModel {
     /// Things to add to a network: several, or one while the add dialog is open, are announced
     /// (they wait their turn).
     pub fn take_sources(&mut self, kind: Kind, sources: Vec<Source>, cx: &mut Context<Self>) {
-        if sources.len() > 1 || self.gate.is_some() {
+        // Without the dialog they are all added now, and that says so itself.
+        let asks = !crate::views::dialogs::quick::skips_dialog(self, kind);
+        if asks && (sources.len() > 1 || self.gate.is_some()) {
             let n = sources.len();
-            let text = match lang() {
-                Lang::En => format!("Adding {n} one by one, after the current window"),
-                Lang::Ru => format!("Добавим по очереди: {n} — после текущего окна"),
+            let text = match (lang(), self.gate.is_some()) {
+                (Lang::En, true) => format!("Adding {n} one by one, after the current window"),
+                (Lang::Ru, true) => format!("Добавим по очереди: {n} — после текущего окна"),
+                (Lang::En, false) => format!("Adding {n} one by one"),
+                (Lang::Ru, false) => format!("Добавим по очереди: {n}"),
             };
             self.toast(text, ToastTone::Info, None, None, cx);
         }
@@ -1158,17 +1298,30 @@ impl AppModel {
             crate::views::dialogs::quick::add_now(self, sources, cx);
             return;
         }
-        let mut it = sources.into_iter();
-        if self.gate.is_some() {
-            self.inbox.extend(it.map(|s| (kind, s)));
-        } else if let Some(first) = it.next() {
-            self.gate = Some(Gate {
+        for source in sources {
+            // Opened twice (a double click on the same file): once in the dialog is enough.
+            // The dialog would not notice that the next one, equal to the last, is another.
+            let next = Gate {
                 kind,
-                source: Some(first),
-            });
-            self.inbox.extend(it.map(|s| (kind, s)));
+                source: Some(source.clone()),
+            };
+            if self.gate.as_ref() == Some(&next) || self.inbox.contains(&(kind, source.clone())) {
+                continue;
+            }
+            if self.gate.is_some() {
+                self.inbox.push((kind, source));
+            } else {
+                self.gate_at = 1;
+                self.gate = Some(next);
+            }
         }
         cx.notify();
+    }
+
+    /// Closes the add dialog and forgets what waits behind it.
+    pub fn cancel_all_gates(&mut self, cx: &mut Context<Self>) {
+        self.inbox.clear();
+        self.open_gate(None, cx);
     }
 
     // ---- UI state (store.ts setters) -----------------------------------------------------
@@ -1185,6 +1338,9 @@ impl AppModel {
         if self.shown != shown {
             self.shown = shown;
             if shown {
+                // What was earned meanwhile is greeted now.
+                let list = std::mem::take(&mut self.achievements);
+                self.set_achievements(list, cx);
                 cx.notify();
             }
         }
@@ -1203,6 +1359,7 @@ impl AppModel {
         self.details = None;
         self.search.clear();
         self.picked.clear();
+        self.range_anchor = None;
         cx.notify();
     }
 
@@ -1242,6 +1399,9 @@ impl AppModel {
         }
         let now = tabs.merged;
         self.edit_layout(|l| l.tabs = tabs, cx);
+        if was != now {
+            self.range_anchor = None;
+        }
         if now && !was {
             let sel = self.selected.get(self.mode).clone();
             self.selected = PerKind {
@@ -1298,6 +1458,13 @@ impl AppModel {
         cx.notify();
     }
 
+    /// Selects a torrent named elsewhere than in the list, and brings its row into the list
+    /// whatever the list is narrowed to.
+    pub fn show_in_list(&mut self, hash: String, cx: &mut Context<Self>) {
+        self.reveal_row = Some(hash.clone());
+        self.select(Some(hash), cx);
+    }
+
     pub fn select(&mut self, hash: Option<String>, cx: &mut Context<Self>) {
         self.set_selected(hash);
         cx.notify();
@@ -1306,6 +1473,11 @@ impl AppModel {
     /// The selection of the open list; the merged tab has one for both networks, so the
     /// tiles' switch between them keeps it.
     fn set_selected(&mut self, hash: Option<String>) {
+        // E.g. right-clicking outside the old selection must retarget Delete as well.
+        self.range_anchor = None;
+        if hash.as_ref().is_none_or(|h| !self.picked.contains(h)) {
+            self.picked.clear();
+        }
         if self.merged() {
             self.selected = PerKind {
                 air: hash.clone(),
@@ -1355,6 +1527,7 @@ impl AppModel {
     ) {
         if let Some(h) = &hash {
             self.set_selected(Some(h.clone()));
+            self.reveal_row = Some(h.clone());
         }
         let detached = self.prefs.layout.windows.details.open;
         if self.look() == Look::Tablo && !detached && self.tablo_panel_column() {
@@ -1442,12 +1615,16 @@ impl AppModel {
         self.gate = match gate {
             None if !self.inbox.is_empty() => {
                 let (kind, source) = self.inbox.remove(0);
+                self.gate_at += 1;
                 Some(Gate {
                     kind,
                     source: Some(source),
                 })
             }
-            g => g,
+            g => {
+                self.gate_at = 1;
+                g
+            }
         };
         cx.notify();
     }
@@ -1466,6 +1643,7 @@ impl AppModel {
     }
 
     pub fn ask_remove(&mut self, hashes: Option<Vec<String>>, cx: &mut Context<Self>) {
+        let hashes = hashes.filter(|h| !h.is_empty());
         // "Confirm when removing" off (qBittorrent): removed from the list at once, the files
         // stay.
         if let Some(list) = &hashes
@@ -1482,8 +1660,96 @@ impl AppModel {
     }
 
     pub fn set_picked(&mut self, hashes: Vec<String>, cx: &mut Context<Self>) {
+        self.range_anchor = None;
         self.picked = hashes;
+        if !self.picked.is_empty()
+            && self
+                .selected
+                .get(self.mode)
+                .as_ref()
+                .is_none_or(|h| !self.picked.contains(h))
+        {
+            self.set_selected(self.picked.first().cloned());
+        }
         cx.notify();
+    }
+
+    /// Both views know their final rows only after applying their own sidebar/chip filters.
+    /// Drop hidden targets together, including the fallback used by window shortcuts.
+    pub(crate) fn retain_visible(&mut self, rows: &[String], cx: &mut Context<Self>) {
+        let selected = self.selected.get(self.mode).as_ref();
+        let hidden = selected.is_some_and(|h| !rows.contains(h) && self.torrent(h).is_some());
+        let before = self.picked.len();
+        if before > 0 {
+            let visible: HashSet<_> = rows.iter().collect();
+            self.picked.retain(|h| visible.contains(h));
+        }
+        if hidden {
+            self.set_selected(self.picked.first().cloned());
+        }
+        if hidden || before != self.picked.len() {
+            self.range_anchor = None;
+            cx.notify();
+        }
+    }
+
+    /// Mouse and keyboard use the same range in the displayed order of either list.
+    pub(crate) fn pick_row(
+        &mut self,
+        rows: &[String],
+        hash: &str,
+        toggle: bool,
+        extend: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.selected.get(self.mode).as_ref();
+        if toggle {
+            if self.picked.is_empty() {
+                self.picked
+                    .extend(current.filter(|h| rows.contains(h)).cloned());
+            }
+            let next = if let Some(i) = self.picked.iter().position(|h| h == hash) {
+                self.picked.remove(i);
+                current
+                    .filter(|h| self.picked.contains(h))
+                    .or(self.picked.last())
+                    .cloned()
+            } else {
+                self.picked.push(hash.to_owned());
+                Some(hash.to_owned())
+            };
+            self.select(next, cx);
+            return;
+        }
+        let index = |h: &String| rows.iter().position(|r| r == h);
+        let anchor = self.range_anchor.as_ref().or(current).and_then(index);
+        if extend
+            && let Some(a) = anchor
+            && let Some(b) = rows.iter().position(|h| h == hash)
+        {
+            self.picked = rows[a.min(b)..=a.max(b)].to_vec();
+            self.set_selected(Some(hash.to_owned()));
+            self.range_anchor = Some(rows[a].clone());
+        } else {
+            self.picked.clear();
+            self.set_selected(Some(hash.to_owned()));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn invert_picked(&mut self, rows: &[String], cx: &mut Context<Self>) {
+        let picked = if self.picked.is_empty() {
+            self.selected.get(self.mode).as_slice()
+        } else {
+            &self.picked
+        };
+        let next = crate::views::list::find::inverted(rows, picked);
+        if next.is_empty() {
+            // Unlike Esc, inverting all must not leave the cursor as a fallback target.
+            self.select(None, cx);
+        } else {
+            self.set_picked(next, cx);
+        }
     }
 
     pub fn set_filter(&mut self, f: Filter, cx: &mut Context<Self>) {
@@ -1493,6 +1759,7 @@ impl AppModel {
             *self.filter.get_mut(self.mode) = f;
         }
         self.picked.clear();
+        self.range_anchor = None;
         cx.notify();
     }
 
@@ -1588,7 +1855,17 @@ impl AppModel {
     /// Opens "Add links" with this text in it, or closes it (None).
     pub fn open_links(&mut self, text: Option<String>, cx: &mut Context<Self>) {
         self.links = text;
+        if self.links.is_none() {
+            self.after_links(cx);
+        }
         cx.notify();
+    }
+
+    /// «Add links» is gone: what waited for the add dialog before it comes up now.
+    fn after_links(&mut self, cx: &mut Context<Self>) {
+        if self.gate.is_none() && !self.inbox.is_empty() && !self.win.locked {
+            self.open_gate(None, cx);
+        }
     }
 
     /// Opens "Category, tags, limits" for these torrents, or closes it (None).
@@ -1645,9 +1922,16 @@ impl AppModel {
         cx.notify();
     }
 
+    /// Tablo's tiles are folded to one line (Ctrl+H).
+    pub fn hero_compact(&self) -> bool {
+        self.prefs.layout.tablo.compact
+    }
+
+    /// Classic has no tiles: there it does nothing.
     pub fn toggle_hero_compact(&mut self, cx: &mut Context<Self>) {
-        self.hero_compact = !self.hero_compact;
-        cx.notify();
+        if self.look() == Look::Tablo {
+            self.edit_layout(|l| l.tablo.compact = !l.tablo.compact, cx);
+        }
     }
 
     /// Whether a dialog is open: the global shortcuts wait while one is.
@@ -1697,6 +1981,7 @@ impl AppModel {
     /// Closes the dialog on top, if one is open (in the order they are drawn, top first).
     /// Ported dialogs that handle Esc themselves never get here.
     pub fn close_top_dialog(&mut self, cx: &mut Context<Self>) -> bool {
+        let links = self.links.is_some();
         // A question lies over every dialog: it goes first, unanswered.
         if self.win.confirm.take().is_some()
             || std::mem::take(&mut self.palette_open)
@@ -1714,6 +1999,9 @@ impl AppModel {
             || std::mem::take(&mut self.achievements_open)
             || std::mem::take(&mut self.health_open)
         {
+            if links && self.links.is_none() {
+                self.after_links(cx);
+            }
             cx.notify();
             return true;
         }
@@ -1746,6 +2034,7 @@ impl AppModel {
 
     /// Ctrl+F: asks the list to focus its search box.
     pub fn focus_search(&mut self, cx: &mut Context<Self>) {
+        self.close_stats(cx);
         cx.emit(UiEvent::FocusSearch);
     }
 
@@ -1755,8 +2044,9 @@ impl AppModel {
         if let Some(tray) = cx.try_global::<crate::tray::Tray>() {
             tray.sync_language();
         }
+        crate::shell::sync_language(cx);
         self.prefs.lang = l;
-        self.save_prefs();
+        self.save_prefs(cx);
         cx.refresh_windows();
         cx.notify();
     }
@@ -1764,7 +2054,7 @@ impl AppModel {
     /// The theme choice; the root view applies it. Saved unless this is the demo.
     pub fn set_theme(&mut self, t: ThemePref, cx: &mut Context<Self>) {
         self.prefs.theme = t;
-        self.save_prefs();
+        self.save_prefs(cx);
         cx.notify();
     }
 
@@ -1777,7 +2067,7 @@ impl AppModel {
     /// unless this is the demo.
     pub fn set_look(&mut self, look: Look, cx: &mut Context<Self>) {
         self.prefs.look = Some(look);
-        self.save_prefs();
+        self.save_prefs(cx);
         // An open drawer becomes the pane's torrent.
         if look == Look::Classic
             && let Some(h) = self.details.take()
@@ -1793,7 +2083,7 @@ impl AppModel {
     pub fn set_appearance(&mut self, a: Appearance, cx: &mut Context<Self>) {
         if self.prefs.appearance != a {
             self.prefs.appearance = a;
-            self.save_prefs();
+            self.save_prefs(cx);
             cx.notify();
         }
     }
@@ -1811,9 +2101,9 @@ impl AppModel {
                     cx.background_executor()
                         .timer(Duration::from_millis(400))
                         .await;
-                    let _ = this.update(cx, |m, _| {
+                    let _ = this.update(cx, |m, cx| {
                         m.layout_save = None;
-                        m.save_prefs();
+                        m.save_prefs(cx);
                     });
                 },
             ));
@@ -1837,7 +2127,7 @@ impl AppModel {
             SpeedMode::Full => SpeedMode::Quiet,
             SpeedMode::Quiet => SpeedMode::Full,
         };
-        let quiet_bps = s.settings.quiet_upload_bps;
+        let quiet_bps = u64::from(s.settings.quiet_up_kib()) * 1024;
         let call = self.backend.set_speed_mode(next);
         let task = self.act(
             L(
@@ -1889,12 +2179,29 @@ impl AppModel {
         self.toast(label, ToastTone::Info, None, None, cx);
     }
 
-    fn save_prefs(&self) {
+    fn save_prefs(&mut self, cx: &mut Context<Self>) {
         if self.is_demo() {
             return;
         }
-        if let Err(e) = self.prefs.save_to(self.prefs_path.as_deref()) {
-            eprintln!("Could not save the window's settings: {e:#}");
+        let saved = self.prefs.save_to(self.prefs_path.as_deref());
+        self.prefs_saved(saved, cx);
+    }
+
+    /// Says that the window's own settings (the look, the theme, the layout) were not saved:
+    /// once, until they are saved again.
+    pub fn prefs_saved(&mut self, saved: anyhow::Result<()>, cx: &mut Context<Self>) {
+        let told = std::mem::replace(&mut self.prefs_unsaved, saved.is_err());
+        if let Err(e) = saved
+            && !told
+        {
+            self.failed(
+                L(
+                    "Couldn't save the window's settings",
+                    "Не удалось сохранить настройки окна",
+                ),
+                &e,
+                cx,
+            );
         }
     }
 
@@ -1907,6 +2214,19 @@ impl AppModel {
             && let Err(e) = place.save_to(path)
         {
             eprintln!("Could not save the window's place: {e:#}");
+        }
+    }
+
+    /// Whether the window is locked, for the next start; not in the demo.
+    pub fn save_locked(&mut self, locked: bool) {
+        self.prefs.locked = locked;
+        if self.is_demo() {
+            return;
+        }
+        if let Some(path) = &self.prefs_path
+            && let Err(e) = crate::prefs::save_locked(path, locked)
+        {
+            eprintln!("Could not save the window's lock: {e:#}");
         }
     }
 
@@ -2006,34 +2326,82 @@ impl AppModel {
     }
 
     /// Serialises app-settings changes, updating optimistically and rolling back to the last
-    /// server-confirmed copy if a save fails.
+    /// server-confirmed copy if a save fails. The answer says whether they were saved.
     pub fn save_app_settings(
         &mut self,
         what: impl Into<String>,
         edit: impl FnOnce(&mut AppSettings),
         cx: &mut Context<Self>,
-    ) {
+    ) -> Saving {
+        let (tx, saved) = oneshot::channel();
         let Some(mut next) = self.app.clone() else {
-            return;
+            return Saving(saved);
         };
         edit(&mut next);
         crate::format::set_eta_seconds(next.eta_seconds);
         self.app = Some(next);
         self.app_dirty = true;
         self.pending_app_what = what.into();
+        self.app_waiting.push(tx);
         cx.notify();
         self.flush_app_settings(cx);
+        Saving(saved)
+    }
+
+    /// Some of window.json could not be read at this start; `copy` is the file as it was.
+    fn tell_damaged(&mut self, copy: String, cx: &mut Context<Self>) {
+        let text = L(
+            "Some saved settings could not be read and are back to their defaults. The file as it was is kept.",
+            "Часть сохранённых настроек не прочиталась: вместо них стандартные. Прежний файл сохранён",
+        );
+        let show = ToastAction {
+            label: L("Show", "Показать").to_owned(),
+            run: Rc::new(move |m: &mut AppModel, cx: &mut Context<AppModel>| {
+                let call = m.backend.reveal(&copy);
+                let what = L("Couldn't open the folder", "Не удалось открыть папку");
+                m.act(what, call, cx).detach();
+            }),
+        };
+        self.toast(text, ToastTone::Error, None, Some(show), cx);
+    }
+
+    /// The app's settings were changed somewhere else (the Web UI, the local API): they are read
+    /// again, so that the window shows them and does not save the old ones over them. A save on
+    /// its way reads them itself when it is over.
+    pub fn refresh_app_settings(&mut self, cx: &mut Context<Self>) {
+        if self.app_in_flight || self.app_dirty {
+            return;
+        }
+        let call = self.backend.app_settings();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let Ok(fresh) = call.await else { return };
+            let _ = this.update(cx, |m, cx| {
+                if m.app_in_flight || m.app_dirty || m.app.as_ref() == Some(&fresh) {
+                    return;
+                }
+                crate::format::set_eta_seconds(fresh.eta_seconds);
+                m.confirmed_app = Some(fresh.clone());
+                m.app = Some(fresh);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Counts what each unfinished download received since the last snapshot (`Received`);
     /// one that finished or left is forgotten.
-    fn note_received(&mut self, s: &Snapshot) {
+    pub(crate) fn note_received(&mut self, s: &Snapshot) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let fetching = |t: &&Torrent| t.kind == Kind::Intake && !t.finished;
-        self.received
-            .retain(|h, _| s.torrents.iter().filter(fetching).any(|t| &t.info_hash == h));
+        let still: HashSet<&str> = s
+            .torrents
+            .iter()
+            .filter(fetching)
+            .map(|t| t.info_hash.as_str())
+            .collect();
+        self.received.retain(|h, _| still.contains(h.as_str()));
         for t in s.torrents.iter().filter(fetching) {
             self.received.entry(t.info_hash.clone()).or_default().note(
                 t.progress_bytes,
@@ -2066,8 +2434,8 @@ impl AppModel {
     }
 
     /// Air has an adapter the user set up: it is up now, or was up once (window.json, the
-    /// engine's journal), or config.toml names another one than the default, or Air's torrents
-    /// have given something away. False only before any of that, on a first start with the
+    /// engine's journal), or it was chosen in Settings, or config.toml names another one than
+    /// the default, or Air's torrents have given something away. False only before any of that, on a first start with the
     /// default name and no such adapter: the window then says «Адаптер не выбран» instead of
     /// «Нет адаптера» and shows how to choose one (`needs_adapter`).
     fn adapter_chosen(&self) -> bool {
@@ -2075,7 +2443,11 @@ impl AppModel {
             return true;
         };
         // Until the journal is here nothing is known of earlier runs: no hint flashes by.
-        if s.link.is_up() || self.prefs.air_worked || !self.journal_read {
+        if s.link.is_up()
+            || s.settings.air_adapter.is_some()
+            || self.prefs.air_worked
+            || !self.journal_read
+        {
             return true;
         }
         let named = self
@@ -2133,6 +2505,39 @@ impl AppModel {
         {
             eprintln!("Could not save the window's settings: {e:#}");
         }
+    }
+
+    /// How many torrents of qBittorrent could come over, as last answered (0 until the first
+    /// answer); asked again when the answer is half a minute old.
+    pub fn qb_waiting(&mut self, cx: &mut Context<Self>) -> usize {
+        let (known, fresh) = match self.qb_fresh {
+            Some((n, at)) => (n, at.elapsed() < FREE_EVERY),
+            None => (0, false),
+        };
+        if !fresh {
+            self.qb_fresh = Some((known, std::time::Instant::now()));
+            let call = self.backend.qb_look();
+            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                if let Ok(look) = call.await {
+                    let _ = this.update(cx, |m, cx| {
+                        if let Some((n, _)) = m.qb_fresh.as_mut()
+                            && *n != look.fresh
+                        {
+                            *n = look.fresh;
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
+        known
+    }
+
+    /// «Перенести…»: Settings → Downloads, brought to the row that does it and lit.
+    pub fn open_qb_import(&mut self, cx: &mut Context<Self>) {
+        self.settings_start = Some(format!("jump:{QB_ROW}"));
+        self.open_settings(true, Some(SettingsSection::Downloads), cx);
     }
 
     /// The free space on `folder`'s disk as last answered (`None` until the first answer);
@@ -2272,30 +2677,43 @@ impl AppModel {
         };
         self.app_dirty = false;
         self.app_in_flight = true;
+        self.app_sent = std::mem::take(&mut self.app_waiting);
         let what = self.pending_app_what.clone();
+        // Only what was changed here goes: the Web UI may have changed the rest meanwhile.
+        let base = self.confirmed_app.clone().unwrap_or_else(|| sending.clone());
         let backend = self.backend.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let res = backend.set_app_settings(sending.clone()).await;
-            let fresh = if res.is_ok() {
-                backend.app_settings().await.ok()
-            } else {
-                None
-            };
+            let res = backend.edit_app_settings(base, sending.clone()).await;
+            // Read back after a failure too: a part may have been saved (the settings were, the
+            // entry of "Start with Windows" was not).
+            let fresh = backend.app_settings().await.ok();
             let _ = this.update(cx, |m, cx| {
                 m.app_in_flight = false;
+                let ok = res.is_ok();
+                for waits in m.app_sent.drain(..) {
+                    let _ = waits.send(ok);
+                }
                 match res {
+                    // Changed here again meanwhile: the next save is what differs from this one,
+                    // not from what the Web UI may have saved since.
+                    Ok(()) if m.app_dirty => {
+                        m.confirmed_app = Some(sending);
+                        m.flush_app_settings(cx);
+                    }
                     Ok(()) => {
                         let confirmed = fresh.unwrap_or(sending);
                         m.confirmed_app = Some(confirmed.clone());
-                        if m.app_dirty {
-                            m.flush_app_settings(cx);
-                        } else {
-                            m.app = Some(confirmed);
-                        }
+                        m.app = Some(confirmed);
                     }
                     Err(e) => {
+                        if let Some(fresh) = fresh {
+                            m.confirmed_app = Some(fresh);
+                        }
                         m.app_dirty = false;
                         m.app = m.confirmed_app.clone();
+                        for waits in m.app_waiting.drain(..) {
+                            let _ = waits.send(false);
+                        }
                         m.failed(&what, &e, cx);
                     }
                 }
@@ -2305,71 +2723,132 @@ impl AppModel {
         .detach();
     }
 
-    /// Serialises engine-options changes against the latest pending values so quick edits in
-    /// different fields never overwrite each other.
-    /// The engine options as the next save will build on them: a save still on its way, else
-    /// the snapshot's (Settings keeps them to take a change back).
-    pub fn engine_options_now(&self) -> Option<EngineOptions> {
-        self.pending_engine
-            .clone()
-            .or_else(|| self.snap.as_deref().map(|s| engine_options_of(&s.settings)))
+    /// The engine's settings as the last snapshot has them, with every change made here since on
+    /// top. Settings shows these and builds the next change on them: two changes made close
+    /// together (while a session restarts, say) keep each other.
+    pub fn engine_now(&self) -> Option<EngineSettings> {
+        let mut s = self.snap.as_deref()?.settings.clone();
+        for e in &self.engine_edits {
+            (e.shown)(&mut s);
+        }
+        Some(s)
     }
 
+    /// How many changes are not in a snapshot yet.
+    #[cfg(test)]
+    pub fn engine_edits_left(&self) -> usize {
+        self.engine_edits.len()
+    }
+
+    /// The engine options as the next save will build on them.
+    pub fn engine_options_now(&self) -> Option<EngineOptions> {
+        self.engine_now().map(|s| engine_options_of(&s))
+    }
+
+    /// Sends a change of the engine's settings after those of its lane still on their way.
+    /// `shown` is the change as `engine_now` has it until a snapshot does. The answer says
+    /// whether the engine took it; a refusal is told in a toast and the change is dropped.
+    pub fn save_engine_settings(
+        &mut self,
+        lane: Lane,
+        what: impl Into<String>,
+        shown: impl Fn(&mut EngineSettings) + 'static,
+        call: impl FnOnce(&dyn Backend) -> Call<()> + 'static,
+        cx: &mut Context<Self>,
+    ) -> Saving {
+        self.engine_edit_id += 1;
+        let id = self.engine_edit_id;
+        self.engine_edits.push(EngineEdit {
+            id,
+            lane,
+            shown: Box::new(shown),
+            seen: None,
+        });
+        let what = what.into();
+        let (tx, saved) = oneshot::channel();
+        let (over, turn) = oneshot::channel();
+        let before = self.engine_turn[lane as usize].replace(turn);
+        let backend = self.backend.clone();
+        cx.notify();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            if let Some(before) = before {
+                let _ = before.await;
+            }
+            let res = call(backend.as_ref()).await;
+            drop(over);
+            let _ = tx.send(res.is_ok());
+            let _ = this.update(cx, |m, cx| {
+                match res {
+                    Ok(()) => {
+                        if let Some(e) = m.engine_edits.iter_mut().find(|e| e.id == id) {
+                            e.seen = Some(0);
+                        }
+                    }
+                    Err(e) => {
+                        m.engine_edits.retain(|e| e.id != id);
+                        m.failed(&what, &e, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Saving(saved)
+    }
+
+    /// A snapshot came: the changes it has go.
+    fn settle_engine_edits(&mut self) {
+        if self.engine_edits.is_empty() {
+            return;
+        }
+        for e in &mut self.engine_edits {
+            if let Some(n) = &mut e.seen {
+                *n = n.saturating_add(1);
+            }
+        }
+        let taken = self.engine_edits.iter().all(|e| e.seen.is_some());
+        if taken && self.engine_now().as_ref() == self.snap.as_deref().map(|s| &s.settings) {
+            self.engine_edits.clear();
+            return;
+        }
+        // In order: without its newer ones an older change would show through again.
+        let mut held = Vec::new();
+        self.engine_edits.retain(|e| {
+            let keep = held.contains(&e.lane) || e.seen.is_none_or(|n| n < EDIT_SNAPSHOTS);
+            if keep {
+                held.push(e.lane);
+            }
+            keep
+        });
+    }
+
+    /// The engine options with a change on top, sent whole.
     pub fn save_engine_options(
         &mut self,
         what: impl Into<String>,
         edit: impl FnOnce(&mut EngineOptions),
         cx: &mut Context<Self>,
-    ) {
-        let Some(mut opts) = self
-            .pending_engine
-            .clone()
-            .or_else(|| self.snap.as_deref().map(|s| engine_options_of(&s.settings)))
-        else {
-            return;
+    ) -> Saving {
+        let Some(mut opts) = self.engine_options_now() else {
+            return Saving(oneshot::channel().1);
         };
         edit(&mut opts);
-        self.pending_engine = Some(opts);
-        self.engine_dirty = true;
-        self.pending_engine_what = what.into();
-        self.flush_engine_options(cx);
-    }
-
-    fn flush_engine_options(&mut self, cx: &mut Context<Self>) {
-        if self.engine_in_flight || !self.engine_dirty {
-            return;
-        }
-        let Some(sending) = self.pending_engine.clone() else {
-            self.engine_dirty = false;
-            return;
-        };
-        self.engine_dirty = false;
-        self.engine_in_flight = true;
-        self.engine_sent_gen = self.snap_gen;
-        let what = self.pending_engine_what.clone();
-        let backend = self.backend.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let res = backend.set_engine_options(sending).await;
-            let _ = this.update(cx, |m, cx| {
-                m.engine_in_flight = false;
-                match res {
-                    Ok(()) => {
-                        if m.engine_dirty {
-                            m.flush_engine_options(cx);
-                        } else if m.snap_gen > m.engine_sent_gen {
-                            m.pending_engine = None;
-                        }
-                    }
-                    Err(e) => {
-                        m.engine_dirty = false;
-                        m.pending_engine = None;
-                        m.failed(&what, &e, cx);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        let next = opts.clone();
+        self.save_engine_settings(
+            Lane::Options,
+            what,
+            move |s| {
+                s.peer_limit_global = opts.peer_limit_global;
+                s.peer_limit_default = opts.peer_limit_default;
+                s.max_active_seeds = opts.max_active_seeds;
+                s.default_seed_time_mins = opts.default_seed_time_mins;
+                s.move_completed_to = opts.move_completed_to.clone();
+                s.blocklist = opts.blocklist.clone();
+                s.intake_proxy = opts.intake_proxy.clone();
+            },
+            move |b| b.set_engine_options(next),
+            cx,
+        )
     }
 
     // ---- toasts ------------------------------------------------------------------------------
@@ -2393,6 +2872,7 @@ impl AppModel {
             action,
             born: std::time::Instant::now(),
             ttl,
+            power: None,
             awards: Vec::new(),
         });
         // Keep four; drop the oldest plain ones first, so a countdown with its Cancel stays.
@@ -2401,6 +2881,7 @@ impl AppModel {
                 .toasts
                 .iter()
                 .position(|t| t.action.is_none())
+                .or_else(|| self.toasts.iter().position(|t| t.power.is_none()))
                 .unwrap_or(0);
             self.toasts.remove(i);
         }
@@ -2526,7 +3007,7 @@ impl AppModel {
             Some("palette") => self.palette_open = true,
             Some("lock") => self.win.locked = true,
             Some("confirm") => {
-                let n = crate::views::session_ctl::active(&self.list_torrents());
+                let n = crate::views::session_ctl::active_now(self);
                 self.win.confirm = Some(crate::views::session_ctl::exit_question(
                     n,
                     std::rc::Rc::new(|_, _| {}),
@@ -2656,6 +3137,10 @@ pub fn source_of(item: &str) -> Option<Source> {
 pub fn with_sample(h: Option<History>, s: &Snapshot) -> Option<History> {
     let Some(smp) = s.sample else { return h };
     let mut h = h?;
+    // The clock was set back: the engine moved what it has along, and so does this copy.
+    if smp.at_unix + 5 < h.end_unix {
+        h.end_unix = smp.at_unix.saturating_sub(1);
+    }
     if smp.at_unix <= h.end_unix {
         return Some(h);
     }
@@ -2722,6 +3207,15 @@ mod tests {
         assert_eq!(h2.up[SPAN - 1], s.sample.unwrap().up);
         assert_eq!(h2.air_up[SPAN - 1], s.sample.unwrap().air_up);
         assert!(h2.air_up[SPAN - 1] < h2.up[SPAN - 1], "Intake seeds too");
+
+        // The clock was three hours fast and was corrected: the graph goes on.
+        let fast = History {
+            end_unix: h2.end_unix + 3 * 3600,
+            ..h2.clone()
+        };
+        let h3 = with_sample(Some(fast), &s).unwrap();
+        assert_eq!(h3.end_unix, h2.end_unix);
+        assert_eq!(h3.up[..SPAN - 1], h2.up[1..]);
         // An old sample changes nothing.
         assert_eq!(with_sample(Some(h2.clone()), &s), Some(h2));
     }

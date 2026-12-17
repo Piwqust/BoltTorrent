@@ -308,6 +308,10 @@ impl AdapterProbe for FakeProbe {
             Err("Test adapter is down".to_owned())
         }
     }
+
+    fn look_at(&self, name: &str) {
+        self.real.look_at(name);
+    }
 }
 
 pub fn test_config(dir: &Path) -> Config {

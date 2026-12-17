@@ -5,6 +5,8 @@ mod cli;
 mod demo;
 mod fmt;
 mod headless;
+#[path = "../../recover_list.rs"]
+mod recover_list;
 mod sys;
 mod ui;
 
@@ -19,6 +21,8 @@ impl AdapterProbe for NoAdapter {
     fn probe(&self) -> Result<AdapterInfo, String> {
         Err("Demo mode".to_owned())
     }
+
+    fn look_at(&self, _name: &str) {}
 }
 
 fn main() {
@@ -81,7 +85,8 @@ fn real_main() -> anyhow::Result<()> {
     let engine = if demo {
         Engine::start_offline(cfg, probe, rt.handle().clone())?
     } else {
-        Engine::start(cfg, probe, rt.handle().clone())?
+        let Some(engine) = recover_list::start(cfg, probe, rt.handle().clone(), !args.headless, None)? else { return Ok(()) };
+        engine
     };
 
     if args.headless {

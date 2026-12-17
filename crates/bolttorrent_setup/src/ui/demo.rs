@@ -41,10 +41,12 @@ pub const SCREENS: &[(&str, &str, &str)] = &[
     ("e2", "E2", "Мало места на диске"),
     ("e3", "E3", "Файл занят"),
     ("e3b", "E3b", "Нет доступа к папке"),
+    ("e3c", "E3c", "В папке чужие файлы"),
     ("e4", "E4", "Уже стоит более новая версия"),
     ("e5", "E5", "Файл установки повреждён"),
     ("e6", "E6", "Сбой посередине, всё откатано"),
     ("e7", "E7", "BoltTorrent не установлен"),
+    ("e8", "E8", "Работает другая установка"),
 ];
 
 const MB: u64 = 1024 * 1024;
@@ -265,6 +267,17 @@ pub fn demo(screen: &str) -> Option<State> {
             problem(&mut s, p, Action::Install);
         }
         "e7" => problem(&mut s, Problem::NotInstalled, Action::Repair),
+        "e3c" => problem(
+            &mut s,
+            Problem::Foreign {
+                path: PathBuf::from("D:\\Sources\\BoltTorrent"),
+            },
+            Action::Install,
+        ),
+        "e8" => {
+            installed(&mut s, "2.0.0+019c566");
+            problem(&mut s, Problem::Busy, Action::Install);
+        }
         _ => return None,
     }
     // pictures show the screen as it stands, without its entrance

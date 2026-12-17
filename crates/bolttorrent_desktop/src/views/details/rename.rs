@@ -26,6 +26,13 @@ pub(super) struct Renaming {
     _sub: Subscription,
 }
 
+impl Renaming {
+    /// Whether this path's name is being edited.
+    pub(super) fn is_of(&self, path: &[String]) -> bool {
+        self.path == path
+    }
+}
+
 impl DetailsView {
     /// Turns the name of `path` into a field holding it, all of it selected.
     pub(super) fn start_rename(
@@ -100,26 +107,37 @@ impl DetailsView {
             return;
         }
         r.busy = true;
+        let path = r.path.clone();
         let call = self
             .model
             .read(cx)
             .backend()
-            .rename_path(&hash, r.path.clone(), name.clone());
+            .rename_path(&hash, path.clone(), name.clone());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result = call.await;
             let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(()) => {
-                        this.renaming = None;
-                        this.reload_files(cx);
-                    }
-                    Err(e) => {
-                        if let Some(r) = &mut this.renaming {
-                            r.busy = false;
-                            r.error = Some(engine_text(&format!("{e:#}")));
-                            r.refused = name;
+                let ours = this.hash.as_deref() == Some(hash.as_str());
+                // The field this answer is for: another torrent's, or another file's, opened
+                // meanwhile, stays as it is.
+                let field = this.renaming.as_mut().filter(|r| ours && r.path == path);
+                match (result, field) {
+                    (Ok(()), field) => {
+                        if field.is_some() {
+                            this.renaming = None;
+                        }
+                        if ours {
+                            this.reload_files(cx);
                         }
                     }
+                    (Err(e), Some(r)) => {
+                        r.busy = false;
+                        r.error = Some(engine_text(&format!("{e:#}")));
+                        r.refused = name;
+                    }
+                    // Nowhere to say it by the name: in a toast.
+                    (Err(e), None) => this.model.update(cx, |m, cx| {
+                        m.failed(L("Couldn't rename", "Не удалось переименовать"), &e, cx)
+                    }),
                 }
                 cx.notify();
             });

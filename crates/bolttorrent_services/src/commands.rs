@@ -2,14 +2,15 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, atomic::Ordering},
+    sync::Arc,
 };
 
 use anyhow::{Context, Result, anyhow};
 use bolttorrent_core::{
-    AdapterRow, AddRequest, Category, CreateRequest, Created, DailyArchive, DayTotals,
+    AdapterRow, AddRequest, Batch, Category, CreateRequest, Created, DailyArchive, DayTotals,
     EncryptionMode, EngineOptions, Event, FilePriority, FileRow, History, Kind, PeerDetail,
-    Preview, SessionStats, Snapshot, Source, SpeedMode, TorrentInfo, TrackerListRow, WindowShare,
+    Preview, SessionStats, Snapshot, Source, SpeedMode, TorrentInfo, TorrentMeta, TrackerListRow,
+    WindowShare,
 };
 
 use crate::{AppSettings, LogLine, Services, automation, sys};
@@ -78,11 +79,58 @@ impl Services {
     }
 
     pub async fn add(&self, req: AddRequest) -> Result<String> {
-        self.state.engine.add_request(req).await
+        let link = match &req.source {
+            Source::Magnet(l) | Source::Url(l) => Some(l.clone()),
+            _ => None,
+        };
+        let added = self.state.engine.add_request(req).await;
+        // As a rule does it: an article whose torrent was in the list already is done too.
+        let done = match &added {
+            Ok(_) => true,
+            Err(e) => format!("{e:#}").contains("already in the list"),
+        };
+        if let Some(link) = link.filter(|_| done) {
+            let hash = added.as_ref().ok().map(String::as_str);
+            self.state.rss.mark_link_downloaded(&link, hash);
+        }
+        added
     }
 
     pub async fn set_paused(&self, hash: &str, paused: bool) -> Result<()> {
         self.state.engine.set_paused(hash, paused).await
+    }
+
+    /// Pauses or resumes the torrents named (`Engine::set_paused_many`).
+    pub async fn set_paused_many(&self, hashes: Vec<String>, paused: bool) -> Result<Batch> {
+        self.state.engine.set_paused_many(hashes, paused).await
+    }
+
+    /// "Pause all" and "Resume all" of one network, or of both (`Engine::pause_all`).
+    pub async fn pause_all(&self, kind: Option<Kind>, paused: bool) -> Result<Batch> {
+        let batch = self.state.engine.pause_all(kind, paused).await?;
+        tracing::info!(
+            "{} {} torrents",
+            if paused { "Paused" } else { "Resumed" },
+            batch.done.len()
+        );
+        Ok(batch)
+    }
+
+    /// A notification in the window's own words (nothing in background checks).
+    pub fn tell(&self, title: &'static str, text: String) {
+        crate::notify::show(&self.state, title, text);
+    }
+
+    pub async fn recheck_many(&self, hashes: Vec<String>) -> Result<Batch> {
+        self.state.engine.recheck_many(hashes).await
+    }
+
+    pub async fn remove_many(&self, hashes: Vec<String>, delete_files: bool) -> Result<Batch> {
+        self.state.engine.remove_many(hashes, delete_files, true).await
+    }
+
+    pub async fn set_torrents_meta(&self, edits: Vec<TorrentMeta>) -> Result<Batch> {
+        self.state.engine.set_torrents_meta(edits).await
     }
 
     pub async fn recheck(&self, hash: &str) -> Result<()> {
@@ -145,6 +193,22 @@ impl Services {
         self.state.engine.session_stats()
     }
 
+    /// The limits the schedule replaced, while its hours are on.
+    pub fn schedule_now(&self) -> Option<crate::schedule::ScheduleNow> {
+        let sched = self.state.settings.lock().schedule.clone();
+        self.state.schedule.now(&sched)
+    }
+
+    /// The limits outside the schedule's hours. While those are on, they wait for their end;
+    /// else they act at once.
+    pub async fn set_normal_limits(&self, up_kib: Option<u32>, down_kib: Option<u32>) -> Result<()> {
+        let set = |k: Option<u32>| k.filter(|&k| k > 0);
+        if self.state.schedule.set_normal((set(up_kib), set(down_kib)))? {
+            return Ok(());
+        }
+        self.set_limits(up_kib, down_kib).await
+    }
+
     pub async fn set_limits(
         &self,
         upload_kib: Option<u32>,
@@ -159,6 +223,10 @@ impl Services {
 
     pub fn adapters(&self) -> Result<Vec<AdapterRow>> {
         self.state.engine.adapters()
+    }
+
+    pub async fn set_air_adapter(&self, name: Option<String>) -> Result<()> {
+        self.state.engine.set_air_adapter(name).await
     }
 
     pub async fn set_intake_adapter(&self, name: Option<String>) -> Result<()> {
@@ -235,8 +303,20 @@ impl Services {
         self.state.engine.add_trackers(hash, urls).await
     }
 
-    pub async fn remove_tracker(&self, hash: &str, index: usize) -> Result<()> {
-        self.state.engine.remove_tracker(hash, index).await
+    pub async fn remove_tracker(
+        &self,
+        hash: &str,
+        id: u64,
+    ) -> Result<bolttorrent_core::RemovedTracker> {
+        self.state.engine.remove_tracker(hash, id).await
+    }
+
+    pub async fn restore_tracker(
+        &self,
+        hash: &str,
+        tracker: bolttorrent_core::RemovedTracker,
+    ) -> Result<()> {
+        self.state.engine.restore_tracker(hash, tracker).await
     }
 
     pub fn reannounce(&self, hash: &str) -> Result<()> {
@@ -297,6 +377,21 @@ impl Services {
         self.state.engine.set_categories(categories).await
     }
 
+    /// Renames a category for its torrents, the watched folders and the RSS rules.
+    pub async fn rename_category(&self, from: &str, to: &str) -> Result<()> {
+        self.state.engine.rename_category(from, to).await?;
+        self.state.rss.rename_category(from, to.trim())?;
+        Ok(())
+    }
+
+    pub async fn restore_categories(
+        &self,
+        categories: Vec<Category>,
+        filed: Vec<bolttorrent_core::adding::Filed>,
+    ) -> Result<()> {
+        self.state.engine.restore_categories(categories, filed).await
+    }
+
     pub async fn ban_peer(&self, addr: &str) -> Result<()> {
         self.state.engine.ban_peer(addr).await
     }
@@ -323,19 +418,56 @@ impl Services {
         self.edit_app_settings(|_| Ok(settings)).await
     }
 
+    /// Puts what differs between `base` and `next` into the settings as they are now: a window
+    /// that read them earlier changes only what it meant to.
+    pub async fn change_app_settings(&self, base: AppSettings, next: AppSettings) -> Result<()> {
+        self.edit_app_settings(move |now| Ok(crate::state::merged(now, &base, &next)))
+            .await
+    }
+
     /// Updates the latest settings in place, including edits from older clients.
     pub async fn edit_app_settings(
         &self,
         edit: impl FnOnce(&AppSettings) -> Result<AppSettings>,
     ) -> Result<()> {
         let _turn = self.state.settings_lock.lock().await;
-        automation::apply_settings(&self.state, edit)?;
-        crate::sync_save_path(&self.state).await;
-        let state = self.state.clone();
-        self.state
-            .rt
-            .spawn(async move { crate::sync_api(&state).await })
-            .await?
+        let before = self.app_settings();
+        let mut next = edit(&before)?;
+        if next.api_port < 1024 {
+            next.api_port = before.api_port;
+        }
+        let retry = next.api_enabled && self.state.api_task.lock().is_none();
+        let change_api = before.api_enabled != next.api_enabled
+            || (next.api_enabled && before.api_port != next.api_port)
+            || retry;
+        let listener = if change_api && next.api_enabled {
+            match self
+                .state
+                .rt
+                .spawn(crate::server::bind_api(next.api_port))
+                .await?
+            {
+                Ok(listener) => Some(listener),
+                // A port already occupied at startup should not block unrelated edits.
+                Err(_) if before.api_enabled && before.api_port == next.api_port => None,
+                Err(e) => return Err(e),
+            }
+        } else {
+            None
+        };
+        // Windows integration can fail after the settings themselves have been saved.
+        let result = automation::apply_settings(&self.state, |_| Ok(next));
+        let saved = self.app_settings();
+        if saved.api_enabled != before.api_enabled
+            || (saved.api_enabled && saved.api_port != before.api_port)
+            || (saved.api_enabled && retry && listener.is_some() && result.is_ok())
+        {
+            crate::replace_api(&self.state, listener).await;
+        }
+        if saved.download_dir != before.download_dir {
+            crate::sync_save_path(&self.state).await;
+        }
+        result
     }
 
     pub async fn free_space(&self, path: PathBuf) -> Option<u64> {
@@ -356,8 +488,7 @@ impl Services {
     }
 
     pub fn cancel_after_done(&self) {
-        self.state.after_gen.fetch_add(1, Ordering::SeqCst);
-        self.state.counting.store(false, Ordering::SeqCst);
+        self.state.cancel_after_done(None);
     }
 
     pub async fn add_peers(&self, hash: &str, peers: Vec<String>) -> Result<usize> {

@@ -6,7 +6,10 @@
 //! window; [`FixesView`] draws the list and runs the buttons. A trouble is never put away by
 //! hand: once mended it is not in the next snapshot, and its line goes.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use gpui_kit::{
     AnyElement, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight, Hsla,
@@ -174,7 +177,12 @@ fn session(f: &Facts, net: Kind, out: &mut Vec<Fix>) {
             if let Link::Waiting { reason, .. } = &f.snap.link
                 && !f.needs_adapter
             {
-                let lost = newest(f, |e| e.kind == EventKind::AdapterLost).map(|e| e.at_unix);
+                // Only a loss it has not come back from: the journal keeps earlier ones too, and
+                // the engine notes none when it starts without the adapter.
+                let lost = crate::health::losses(f.events, f.snap)
+                    .last()
+                    .filter(|l| l.gone)
+                    .map(|l| l.at);
                 let stands = match lost.map(|at| f.now.saturating_sub(at)) {
                     Some(s) if s >= 60 => l2(
                         format!("Air has stood for {}.", duration(s)),
@@ -342,25 +350,28 @@ fn trackers(f: &Facts, net: Kind, out: &mut Vec<Fix>) {
         .up_since_unix
         .filter(|_| net == Kind::Air)
         .map_or(f.run, |up| up.min(f.run));
-    let checking = |h: &String| {
-        f.snap
-            .torrents
-            .iter()
-            .any(|t| t.info_hash == *h && t.state == StateName::Checking)
-    };
+    let checked: HashSet<&str> = f
+        .snap
+        .torrents
+        .iter()
+        .filter(|t| t.state == StateName::Checking)
+        .map(|t| t.info_hash.as_str())
+        .collect();
+    let checking = |h: &String| checked.contains(h.as_str());
     for b in trouble::bad_trackers(f.snap, net) {
         // What is being checked is not announced yet: the error is an old one.
         if b.hashes.iter().all(checking) {
             continue;
         }
         let first_fail = || {
+            let its: HashSet<&String> = b.hashes.iter().collect();
             f.events
                 .iter()
                 .rev()
                 .find(|e| {
                     e.kind == EventKind::TrackerError
                         && e.at_unix >= run
-                        && e.info_hash.as_ref().is_some_and(|h| b.hashes.contains(h))
+                        && e.info_hash.as_ref().is_some_and(|h| its.contains(h))
                         && e.text.split(" · ").next() == Some(b.host.as_str())
                 })
                 .map(|e| e.at_unix)
@@ -513,6 +524,17 @@ fn torrent(f: &Facts, t: &Torrent) -> Option<Fix> {
             Act::Reveal(t.folder.clone()),
         )
     };
+    if error.contains("iles are not in ") {
+        return Some(fix(
+            "triangle-alert",
+            L("the files are missing", "файлов нет на месте").to_owned(),
+            files_text(error, t.kind),
+            vec![
+                check(Tone::Main),
+                reveal(L("Open folder", "Открыть папку")),
+            ],
+        ));
+    }
     if files_missing(error) {
         return Some(fix(
             "triangle-alert",
@@ -1462,6 +1484,46 @@ mod tests {
             "the first-run bar says it"
         );
         set_lang(Lang::En);
+    }
+
+    /// The adapter was lost three days ago and came back; today BoltTorrent started before the
+    /// VPN. Air has not stood for three days.
+    #[test]
+    fn an_old_loss_does_not_tell_how_long_air_stands_now() {
+        let _g = TEST_LOCK.lock();
+        let mut s = snap(Vec::new());
+        s.link = Link::Waiting {
+            reason: "Adapter \"VPN\" not found".into(),
+            adapter: "VPN".into(),
+        };
+        let was = [
+            event(3 * 86_400 - 60, EventKind::AdapterBack, "", None),
+            event(3 * 86_400, EventKind::AdapterLost, "", None),
+        ];
+        let list = read(&s, &was, false);
+        assert!(list[0].text.starts_with("Air has stopped."), "{}", list[0].text);
+        assert_eq!(list[0].when, None);
+    }
+
+    /// One tracker of a big list goes silent: the tally is made at every draw of the title bar.
+    #[test]
+    fn a_silent_tracker_of_twenty_thousand_torrents_is_counted_at_once() {
+        let _g = TEST_LOCK.lock();
+        let list = (0..20_000)
+            .map(|i| {
+                let mut t = a_torrent("a", Kind::Air, StateName::Seeding);
+                t.info_hash = format!("{i:040x}");
+                t.trackers = vec![tracker("bt.example.org", Some("timed out"), Some(7200))];
+                t
+            })
+            .collect();
+        let s = snap(list);
+        let t = std::time::Instant::now();
+        let found = read(&s, &[], false);
+        let took = t.elapsed();
+        println!("20000 torrents, one silent tracker: {took:?}");
+        assert_eq!(keys(&found), ["tracker-Air-bt.example.org"]);
+        assert!(took < std::time::Duration::from_secs(2), "{took:?}");
     }
 
     #[test]

@@ -57,6 +57,11 @@ pub enum SeedState {
     Checking {
         fraction: f32,
     },
+    /// The files are on their way to another folder: neither seeding nor downloading
+    /// meanwhile. `fraction` is 0.0..=1.0.
+    Moving {
+        fraction: f32,
+    },
     /// Announced to the tracker with everything on disk: this is "seeding".
     Seeding,
     Downloading,
@@ -228,6 +233,8 @@ pub struct TorrentRow {
     pub down_speed_bps: u64,
     pub eta_secs: Option<u64>,
     pub finished: bool,
+    /// Just finished, and its files wait for their turn to move to the folder they stay in.
+    pub move_waits: bool,
     pub finished_unix: Option<u64>,
     pub ratio_limit: Option<f32>,
     pub pause_reason: Option<PauseReason>,
@@ -395,11 +402,21 @@ pub struct FileRow {
 /// One tracker of a torrent, for the tracker list (`Engine::trackers`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrackerListRow {
-    /// Position in the list; `Engine::remove_tracker` takes it.
+    /// Position in the list.
     pub index: usize,
+    /// The address itself in a number; `Engine::remove_tracker` takes it.
+    pub id: u64,
     /// The URL with its personal key masked.
     pub url: String,
     pub tier: u32,
+}
+
+/// A tracker taken off a torrent, with its place in the list (`Engine::restore_tracker`). The
+/// address is whole, personal key and all: it is never shown or logged.
+#[derive(Clone)]
+pub struct RemovedTracker {
+    pub entry: crate::store::TrackerEntry,
+    pub at: usize,
 }
 
 /// What the .torrent file says about itself (`Engine::torrent_info`).
@@ -415,35 +432,75 @@ pub struct TorrentInfo {
     pub info_hash_v2: Option<String>,
 }
 
-/// Removes everything after `?` in URLs inside `text` (trackers put a personal key there) and
-/// shortens the text to its first line.
+/// Removes the personal keys of the links inside `text` (trackers put them after `?` or make them
+/// a part of the path) and shortens the text to its first line.
 pub fn sanitize(text: &str) -> String {
     let first = text.lines().next().unwrap_or("").trim();
     let mut out = String::with_capacity(first.len());
     let mut rest = first;
-    while let Some(pos) = rest.find("http") {
-        let (head, tail) = rest.split_at(pos);
-        out.push_str(head);
-        if tail.starts_with("http://") || tail.starts_with("https://") {
-            let end = tail
-                .find(|c: char| c.is_whitespace() || matches!(c, ')' | '"' | '\'' | '>'))
-                .unwrap_or(tail.len());
-            let url = &tail[..end];
-            match url.split_once('?') {
-                Some((base, _)) => {
-                    out.push_str(base);
-                    out.push_str("?…");
-                }
-                None => out.push_str(url),
-            }
-            rest = &tail[end..];
-        } else {
-            out.push_str("http");
-            rest = &tail[4..];
-        }
+    while let Some((start, scheme_end)) = next_link(rest) {
+        let end = rest[start..]
+            .find(|c: char| c.is_whitespace() || matches!(c, ')' | '"' | '\'' | '>'))
+            .map_or(rest.len(), |n| start + n);
+        out.push_str(&rest[..scheme_end]);
+        out.push_str(&without_keys(&rest[scheme_end..end]));
+        rest = &rest[end..];
     }
     out.push_str(rest);
     out
+}
+
+/// The next link of a kind that can carry a key: where it starts and where its scheme ends.
+fn next_link(text: &str) -> Option<(usize, usize)> {
+    ["http://", "https://", "udp://", "ws://", "wss://", "magnet:"]
+        .iter()
+        .filter_map(|scheme| {
+            let start = text
+                .as_bytes()
+                .windows(scheme.len())
+                .position(|w| w.eq_ignore_ascii_case(scheme.as_bytes()))?;
+            Some((start, start + scheme.len()))
+        })
+        // `https://` and not the `s://` another scheme may find later in the same link.
+        .min_by_key(|&(start, end)| (start, std::cmp::Reverse(end)))
+}
+
+/// A link without its scheme: the query and the sign-in go, and so do the parts of the path
+/// that look like keys. A magnet keeps its first field, the hash.
+fn without_keys(link: &str) -> String {
+    if let Some(magnet) = link.strip_prefix('?') {
+        return match magnet.split_once('&') {
+            Some((first, _)) => format!("?{first}&…"),
+            None => link.to_owned(),
+        };
+    }
+    let (base, query) = match link.split_once('?') {
+        Some((base, _)) => (base, "?…"),
+        None => (link, ""),
+    };
+    let mut parts = base.split('/');
+    let host = parts.next().unwrap_or_default();
+    let mut out = match host.rsplit_once('@') {
+        Some((_, host)) => format!("…@{host}"),
+        None => host.to_owned(),
+    };
+    for part in parts {
+        out.push('/');
+        out.push_str(if looks_like_key(part) { "…" } else { part });
+    }
+    out.push_str(query);
+    out
+}
+
+/// 16 or more letters and digits mixed, or a long hex number (a UUID's dashes do not count).
+fn looks_like_key(part: &str) -> bool {
+    let all = |test: fn(&u8) -> bool| part.bytes().all(|b| test(&b));
+    let hex = part.bytes().filter(u8::is_ascii_hexdigit).count();
+    part.len() >= 16
+        && (hex >= 16 && all(|b| b.is_ascii_hexdigit() || *b == b'-')
+            || all(u8::is_ascii_alphanumeric)
+                && part.bytes().any(|b| b.is_ascii_digit())
+                && part.bytes().any(|b| b.is_ascii_alphabetic()))
 }
 
 pub fn host_of(url: &str) -> String {
@@ -464,6 +521,48 @@ mod tests {
         assert!(!s.contains("SECRETKEY123"), "{s}");
         assert!(s.contains("http://bt.example.org/ann?…"), "{s}");
         assert!(!s.contains("Caused by"), "{s}");
+    }
+
+    #[test]
+    fn personal_keys_are_masked_wherever_trackers_put_them() {
+        const KEY: &str = "0123456789abcdef0123456789abcdef";
+        for (link, shown) in [
+            (format!("https://t.example/{KEY}/announce"), "https://t.example/…/announce"),
+            (format!("http://t.example:8080/announce/{KEY}"), "http://t.example:8080/announce/…"),
+            ("https://t.example/aB3dE5gH7jK9mN1p/ann".to_owned(), "https://t.example/…/ann"),
+            (
+                "https://t.example/550e8400-e29b-41d4-a716-446655440000/ann".to_owned(),
+                "https://t.example/…/ann",
+            ),
+            (format!("udp://t.example:2710/{KEY}"), "udp://t.example:2710/…"),
+            (format!("udp://t.example:2710/ann?key={KEY}"), "udp://t.example:2710/ann?…"),
+            (format!("wss://t.example/{KEY}?x={KEY}"), "wss://t.example/…?…"),
+            (format!("https://me:{KEY}@t.example/ann"), "https://…@t.example/ann"),
+            (
+                format!("magnet:?xt=urn:btih:{KEY}01234567&tr=https%3A%2F%2Ft.example%2F{KEY}"),
+                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&…",
+            ),
+        ] {
+            assert_eq!(sanitize(&link), shown);
+            let error = format!("request for ({link}): timed out, then {link}");
+            assert_eq!(
+                sanitize(&error),
+                format!("request for ({shown}): timed out, then {shown}")
+            );
+        }
+        // Nothing here is a key.
+        for plain in [
+            "http://bt.t-example.org/ann",
+            "udp://tracker.opentrackr.org:1337/announce",
+            "https://example.org/releases/ubuntu-24.04.1-desktop-amd64.iso.torrent",
+            "https://example.org/announcementsoftheyear/x",
+            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+            "The magnet: link has no hash",
+            "httpd failed",
+            "",
+        ] {
+            assert_eq!(sanitize(plain), plain);
+        }
     }
 
     #[test]

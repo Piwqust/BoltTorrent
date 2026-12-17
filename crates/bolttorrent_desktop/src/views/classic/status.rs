@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{IntakeLink, Kind, Link, SpeedMode},
+    api::{IntakeLink, Kind, Link},
     format::{bytes, speed},
     i18n::{L, Lang, lang, plural},
     layout::StatusItem,
@@ -315,15 +315,9 @@ impl ClassicView {
         let (down, up) = snap.map_or((0, 0), |s| (s.down_bps, s.up_bps));
         let totals = w >= NO_TOTALS && shows(StatusItem::Totals);
         let settings = snap.map(|s| &s.settings);
-        let up_limit = settings.and_then(|s| {
-            if s.speed_mode == SpeedMode::Quiet {
-                Some(speed(s.quiet_upload_bps))
-            } else {
-                s.upload_limit_kib.map(|k| speed(k as u64 * 1024))
-            }
-        });
-        let down_limit =
-            settings.and_then(|s| s.download_limit_kib.map(|k| speed(k as u64 * 1024)));
+        let (up_limit, down_limit) = settings.map_or((None, None), |s| s.limits_now());
+        let show = |k: Option<u32>| k.map(|k| speed(u64::from(k) * 1024));
+        let (up_limit, down_limit) = (show(up_limit), show(down_limit));
         let sp = |v: u64| {
             if v > 0 {
                 speed(v)

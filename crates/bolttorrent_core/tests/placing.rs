@@ -457,3 +457,171 @@ async fn completion_checks_again_and_copies_the_torrent_files() {
     engine.shutdown().await;
     source.stop().await;
 }
+
+/// Removing a category by mistake and taking it back: the torrents are filed as before, and one
+/// in automatic mode is in it again. A new name goes to the torrents, the watched folders and
+/// the categories inside.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_category_comes_back_with_its_torrents_and_takes_a_new_name() {
+    use bolttorrent_core::adding::{Filed, WatchFolder};
+    init_logs();
+    let tmp = tempfile::tempdir().unwrap();
+    let tracker = FakeTracker::start().await;
+    let tor = make_single(tmp.path(), 2, &tracker).await;
+    let source = serve(&tor, &tracker).await;
+    let engine = start(&test_config(tmp.path())).await;
+    engine.set_save_path(Some(tmp.path().join("downloads"))).await.unwrap();
+    let films = tmp.path().join("Films");
+    let list = vec![
+        Category { name: "Films".into(), folder: Some(films.clone()) },
+        Category { name: "Films/Old".into(), folder: None },
+    ];
+    engine.set_categories(list.clone()).await.unwrap();
+    engine
+        .set_adding(AddingSettings {
+            watch: vec![WatchFolder {
+                folder: tmp.path().join("watch"),
+                category: Some("Films/Old".into()),
+                ..WatchFolder::default()
+            }],
+            ..adding(&engine)
+        })
+        .await
+        .unwrap();
+    let hash = engine
+        .add_request(bolttorrent_core::AddRequest {
+            opts: AddOptions {
+                auto_tmm: Some(true),
+                category: Some("Films".into()),
+                ..AddOptions::default()
+            },
+            ..intake(Source::File(tor.torrent_file.clone()), tmp.path().join("ignored"))
+        })
+        .await
+        .unwrap();
+    wait_until("downloaded", 30, || row(&engine, &hash).finished).await;
+
+    engine.set_categories(Vec::new()).await.unwrap();
+    let r = row(&engine, &hash);
+    assert_eq!((r.category, r.auto_tmm), (None, false));
+    let filed = Filed { info_hash: hash.clone(), category: "Films".into(), auto_tmm: true };
+    engine.restore_categories(list, vec![filed]).await.unwrap();
+    let r = row(&engine, &hash);
+    assert_eq!((r.category.as_deref(), r.auto_tmm), (Some("Films"), true));
+    assert_eq!(r.folder, films, "the files are where they were");
+
+    engine.rename_category("Films", " Cinema ").await.unwrap();
+    let r = row(&engine, &hash);
+    assert_eq!((r.category.as_deref(), r.auto_tmm), (Some("Cinema"), true));
+    assert_eq!(r.folder, films);
+    let s = engine.snapshot().settings.clone();
+    let names: Vec<&str> = s.categories.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Cinema", "Cinema/Old"]);
+    assert_eq!(s.adding.watch[0].category.as_deref(), Some("Cinema/Old"));
+    assert!(engine.rename_category("Films", "X").await.is_err(), "it has another name now");
+    assert!(engine.rename_category("Cinema", "").await.is_err());
+    engine.shutdown().await;
+    drop(source);
+}
+
+/// A torrent of qBittorrent's that was finished there goes on seeding from the same files: no
+/// full check, no second "download complete", its counters and dates kept (`qb_import`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_torrent_of_qbittorrent_goes_on_from_its_files() {
+    use bolttorrent_core::qb_import::{self, GlobalLimits};
+    init_logs();
+    let tmp = tempfile::tempdir().unwrap();
+    let tracker = FakeTracker::start().await;
+    let release = make_release(tmp.path(), &tracker.url()).await;
+    // Renamed there: the folder, and a file in it.
+    let show = release.parent.join("My show");
+    std::fs::rename(release.parent.join("Release.2026"), &show).unwrap();
+    std::fs::rename(show.join("a.bin"), show.join("First.bin")).unwrap();
+
+    let backup = tmp.path().join("BT_backup");
+    std::fs::create_dir_all(&backup).unwrap();
+    let hash = release.info_hash.clone();
+    std::fs::write(backup.join(format!("{hash}.torrent")), &release.torrent).unwrap();
+    let text = |s: &str| format!("{}:{s}", s.len());
+    let resume = format!(
+        "d10:added_timei1700000000e12:auto_managedi1e14:completed_timei1700000100e\
+         12:mapped_filesl{}{}{}e6:pausedi0e6:pieces8:{}9:save_path{}14:total_uploadedi4008000ee",
+        text("My show\\First.bin"),
+        text("My show\\notes.txt"),
+        text("My show\\sub\\b.bin"),
+        "\u{1}".repeat(8),
+        text(&release.parent.display().to_string()),
+    );
+    std::fs::write(backup.join(format!("{hash}.fastresume")), resume).unwrap();
+    assert_eq!(qb_import::list(&backup).unwrap(), std::slice::from_ref(&hash));
+    let found = qb_import::read(&backup, &hash, GlobalLimits::default()).unwrap();
+    assert!(!found.files_lost());
+
+    let engine = start(&test_config(tmp.path())).await;
+    let file = write_torrent(tmp.path(), &release);
+    let request = bolttorrent_core::AddRequest {
+        source: Source::File(file.clone()),
+        ..found.request
+    };
+    engine.add_request(request).await.unwrap();
+    wait_until("seeding", 20, || {
+        row(&engine, &hash).state == SeedState::Seeding
+    })
+    .await;
+    let r = row(&engine, &hash);
+    assert!(r.finished);
+    assert_eq!(r.folder, show);
+    assert_eq!(r.uploaded_bytes, 4_008_000);
+    assert_eq!((r.added_unix, r.finished_unix), (1_700_000_000, Some(1_700_000_100)));
+    assert_eq!(r.ratio_limit, None, "it followed qBittorrent's global limits: none");
+    let kinds: Vec<EventKind> = engine.events().iter().map(|e| e.kind).collect();
+    assert!(
+        !kinds.contains(&EventKind::DownloadDone) && !kinds.contains(&EventKind::FirstCopy),
+        "nothing was downloaded and no copy given just now: {kinds:?}"
+    );
+    let names: Vec<String> = engine.files(&hash).unwrap().iter().map(|f| f.path.join("/")).collect();
+    assert!(names.contains(&"First.bin".to_owned()), "{names:?}");
+    engine.shutdown().await;
+
+    // After a restart it is still there, from the same files.
+    let engine = start(&test_config(tmp.path())).await;
+    wait_until("seeding again", 20, || {
+        row(&engine, &hash).state == SeedState::Seeding
+    })
+    .await;
+    assert!(show.join("First.bin").is_file() && !show.join("a.bin").exists());
+    engine.remove(&hash, false).await.unwrap();
+
+    // Brought over when its files are gone: it is added stopped, says where they should be, and
+    // starting it downloads nothing. With the files back it seeds.
+    let away = release.parent.join("Elsewhere");
+    std::fs::rename(&show, &away).unwrap();
+    let found = qb_import::read(&backup, &hash, GlobalLimits::default()).unwrap();
+    assert!(found.files_lost());
+    let request = bolttorrent_core::AddRequest {
+        source: Source::File(file),
+        start_paused: true,
+        ..found.request
+    };
+    engine.add_request(request).await.unwrap();
+    for start in [false, true] {
+        if start {
+            engine.set_paused(&hash, false).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        }
+        let r = row(&engine, &hash);
+        assert_eq!(r.state, SeedState::Error);
+        let error = r.error.unwrap();
+        assert!(error.contains("files are not in") && error.contains("My show"), "{error}");
+        assert_eq!(r.downloaded_bytes, 0);
+        assert!(!show.exists(), "nothing is created there");
+    }
+    std::fs::rename(&away, &show).unwrap();
+    engine.set_paused(&hash, false).await.unwrap();
+    wait_until("seeding from the files put back", 20, || {
+        row(&engine, &hash).state == SeedState::Seeding
+    })
+    .await;
+    assert_eq!(row(&engine, &hash).downloaded_bytes, 0);
+    engine.shutdown().await;
+}

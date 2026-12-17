@@ -27,8 +27,13 @@ const MIN_INTERVAL: Duration = Duration::from_secs(60);
 /// Peers silent for this long are forgotten.
 const EXPIRY: Duration = Duration::from_secs(3600);
 const MAX_REQUEST: usize = 8 * 1024;
+const EXPIRE_EVERY: Duration = Duration::from_secs(60);
 const MAX_TORRENTS: usize = 100_000;
 const MAX_PEERS_PER_TORRENT: usize = 5_000;
+/// In all torrents together.
+const MAX_PEERS: usize = 100_000;
+/// Of one torrent: one host could fill it alone with made-up peer ids.
+const MAX_PEERS_PER_IP: usize = 50;
 const DEFAULT_NUMWANT: usize = 50;
 const MAX_NUMWANT: usize = 200;
 
@@ -53,10 +58,39 @@ impl Swarm {
     }
 }
 
-/// The swarms the tracker knows, by info hash.
+#[derive(Default)]
+struct Swarms {
+    /// By info hash.
+    by_hash: HashMap<[u8; 20], Swarm>,
+    /// In all of them.
+    peers: usize,
+    /// When the silent peers were looked for.
+    expired: Option<Instant>,
+}
+
+impl Swarms {
+    /// Forgets the silent peers, once a minute: every torrent is walked for it.
+    fn expire(&mut self, now: Instant) {
+        if self
+            .expired
+            .is_some_and(|t| now.saturating_duration_since(t) < EXPIRE_EVERY)
+        {
+            return;
+        }
+        self.expired = Some(now);
+        for s in self.by_hash.values_mut() {
+            s.peers
+                .retain(|_, p| now.saturating_duration_since(p.last) < EXPIRY);
+        }
+        self.by_hash.retain(|_, s| !s.peers.is_empty());
+        self.peers = self.by_hash.values().map(|s| s.peers.len()).sum();
+    }
+}
+
+/// The swarms the tracker knows.
 #[derive(Default)]
 pub struct TrackerState {
-    swarms: Mutex<HashMap<[u8; 20], Swarm>>,
+    swarms: Mutex<Swarms>,
 }
 
 /// One announce, as read from the query.
@@ -76,31 +110,43 @@ impl TrackerState {
     /// Torrents and peers known now (after dropping the expired ones).
     pub fn counts(&self) -> (usize, usize) {
         let mut swarms = self.swarms.lock();
-        expire(&mut swarms, Instant::now());
-        (swarms.len(), swarms.values().map(|s| s.peers.len()).sum())
+        swarms.expire(Instant::now());
+        (swarms.by_hash.len(), swarms.peers)
     }
 
     /// Records an announce from `from` and answers it (bencoded).
     pub fn announce(&self, a: &Announce, from: IpAddr, now: Instant) -> Vec<u8> {
         let from = from.to_canonical();
         let mut swarms = self.swarms.lock();
-        expire(&mut swarms, now);
-        if !swarms.contains_key(&a.info_hash) && swarms.len() >= MAX_TORRENTS {
+        swarms.expire(now);
+        let swarms = &mut *swarms;
+        let known = swarms.by_hash.get(&a.info_hash);
+        let new_peer = !known.is_some_and(|s| s.peers.contains_key(&a.peer_id));
+        let stopped = a.event.as_deref() == Some("stopped");
+        if known.is_none() && swarms.by_hash.len() >= MAX_TORRENTS
+            || new_peer && !stopped && swarms.peers >= MAX_PEERS
+        {
             return failure("the tracker is full");
         }
-        let swarm = swarms.entry(a.info_hash).or_default();
+        let swarm = swarms.by_hash.entry(a.info_hash).or_default();
         match a.event.as_deref() {
             Some("stopped") => {
-                swarm.peers.remove(&a.peer_id);
+                if swarm.peers.remove(&a.peer_id).is_some() {
+                    swarms.peers -= 1;
+                }
             }
             event => {
                 if event == Some("completed") {
                     swarm.downloaded += 1;
                 }
-                if swarm.peers.len() >= MAX_PEERS_PER_TORRENT
-                    && !swarm.peers.contains_key(&a.peer_id)
-                {
-                    return failure("too many peers in this torrent");
+                if new_peer {
+                    let of_ip = swarm.peers.values().filter(|p| p.addr.ip() == from);
+                    if swarm.peers.len() >= MAX_PEERS_PER_TORRENT
+                        || of_ip.count() >= MAX_PEERS_PER_IP
+                    {
+                        return failure("too many peers in this torrent");
+                    }
+                    swarms.peers += 1;
                 }
                 swarm.peers.insert(
                     a.peer_id,
@@ -175,7 +221,8 @@ impl TrackerState {
     /// Answers a scrape for `hashes` (all known torrents when empty).
     pub fn scrape(&self, hashes: &[[u8; 20]], now: Instant) -> Vec<u8> {
         let mut swarms = self.swarms.lock();
-        expire(&mut swarms, now);
+        swarms.expire(now);
+        let swarms = &swarms.by_hash;
         let mut keys: Vec<[u8; 20]> = if hashes.is_empty() {
             swarms.keys().copied().take(1000).collect()
         } else {
@@ -200,13 +247,6 @@ impl TrackerState {
         out.extend_from_slice(b"ee");
         out
     }
-}
-
-fn expire(swarms: &mut HashMap<[u8; 20], Swarm>, now: Instant) {
-    for s in swarms.values_mut() {
-        s.peers.retain(|_, p| now.duration_since(p.last) < EXPIRY);
-    }
-    swarms.retain(|_, s| !s.peers.is_empty());
 }
 
 fn bkey(out: &mut Vec<u8>, k: &str) {
@@ -518,7 +558,30 @@ mod tests {
         );
         assert!(String::from_utf8_lossy(&answer).contains("8:completei0e10:incompletei1e"));
         let swarms = st.swarms.lock();
-        assert!(!swarms.contains_key(&[1; 20]));
+        assert!(!swarms.by_hash.contains_key(&[1; 20]));
+        assert_eq!(swarms.peers, 1);
+    }
+
+    /// One host cannot fill the tracker, and peers are counted right through it all.
+    #[test]
+    fn a_host_gets_a_few_places_in_a_torrent() {
+        let st = TrackerState::default();
+        let now = Instant::now();
+        let from = |n: u8| IpAddr::from([10, 0, 0, n]);
+        let announce = |peer: u8, ip: u8, extra: &str| {
+            let a = parse_announce(&q(1, peer, 6881, 5, extra)).unwrap();
+            let answer = st.announce(&a, from(ip), now);
+            !String::from_utf8_lossy(&answer).contains("failure reason")
+        };
+        let taken = (0..200).filter(|&peer| announce(peer, 1, "")).count();
+        assert_eq!(taken, MAX_PEERS_PER_IP);
+        assert!(announce(0, 1, ""), "a known peer announces on");
+        assert!(announce(201, 2, ""), "another host has its own places");
+        assert_eq!(st.counts(), (1, MAX_PEERS_PER_IP + 1));
+        assert!(announce(0, 1, "&event=stopped"));
+        assert!(announce(0, 1, "&event=stopped"));
+        assert_eq!(st.counts(), (1, MAX_PEERS_PER_IP));
+        assert!(announce(202, 1, ""), "its place is free again");
     }
 
     #[tokio::test]

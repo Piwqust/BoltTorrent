@@ -262,8 +262,11 @@ impl<'a> Facts<'a> {
         }
     }
 
+    /// Nothing is seeded because the user stopped it. One paused torrent among broken ones is
+    /// not that.
     fn all_paused(&self) -> bool {
-        self.seeding + self.checking == 0 && (self.i.paused || self.paused > 0)
+        self.seeding + self.checking == 0
+            && (self.i.paused || self.paused > 0 && self.errored == 0)
     }
 
     /// Whole hours in a row without a visitor up to now, Air running all the while.
@@ -1250,6 +1253,13 @@ mod tests {
         assert_eq!(of(&s), (Level::Amber, "Эфир на паузе".into()));
         s.torrents[0].state = StateName::Error;
         assert_eq!(of(&s), (Level::Amber, "Сейчас ничего не раздаётся".into()));
+        // One paused by hand does not hide the one that broke.
+        let mut other = s.torrents[0].clone();
+        other.info_hash = "other".into();
+        other.state = StateName::Paused;
+        s.torrents.push(other);
+        assert_eq!(of(&s), (Level::Amber, "Сейчас ничего не раздаётся".into()));
+        s.torrents.pop();
         s.torrents.clear();
         assert_eq!(of(&s), (Level::Calm, "Раздавать пока нечего".into()));
         // Without the adapter the rest does not matter.

@@ -1,0 +1,727 @@
+//! What the engine and the services say in English, in Russian: the reasons the user meets when
+//! something cannot be done. `present::engine_text` cuts a message at ": " and asks here for each
+//! part; a part nobody knows here keeps its English words. `{}` stands for what the message
+//! carries (a name, a path, a number) and goes into the Russian in the same order.
+
+const SAYS: &[(&str, &str)] = &[
+    // ---- torrents and their commands
+    (
+        "The torrent is not running. Start it, then announce again",
+        "Раздача стоит. Запустите её и обновите трекеры снова",
+    ),
+    (
+        "The files of this download are being moved. Wait until the move finishes",
+        "Файлы этой загрузки переносятся. Дождитесь конца переноса",
+    ),
+    (
+        "Files seeded in Air cannot be deleted",
+        "Файлы, которые раздаёт Эфир, не удаляются",
+    ),
+    (
+        "File is not selected for download",
+        "Этот файл не выбран для загрузки",
+    ),
+    ("Could not open file", "Не удалось открыть файл"),
+    (
+        "Could not clear the saved piece verification data",
+        "Не удалось сбросить сохранённую проверку файлов",
+    ),
+    (
+        "File selection is available only for downloads",
+        "Файлы выбираются только у загрузок",
+    ),
+    (
+        "At least one file must be downloaded. To stop the whole download, pause it",
+        "Хотя бы один файл должен качаться. Чтобы остановить всё, поставьте загрузку на паузу",
+    ),
+    (
+        "File priority is available only for downloads. Air seeds every file it has",
+        "Важность файлов задаётся только у загрузок. Эфир раздаёт все свои файлы",
+    ),
+    (
+        "No file at position {} in this torrent. Refresh the file list and try again",
+        "Файла номер {} в раздаче нет. Обновите список файлов и попробуйте снова",
+    ),
+    (
+        "No such file in the torrent",
+        "В торренте нет такого файла",
+    ),
+    (
+        "Only incomplete downloads can be moved in the queue",
+        "В очереди двигаются только недокачанные загрузки",
+    ),
+    (
+        "Force start is available only for downloads. Air torrents never wait in a queue",
+        "Запуск вне очереди есть только у загрузок: в Эфире очереди нет",
+    ),
+    (
+        "The ratio limit is available only for downloads",
+        "Предел раздачи есть только у загрузок",
+    ),
+    (
+        "The ratio limit must be a finite, non-negative number",
+        "Предел раздачи — число не меньше нуля",
+    ),
+    (
+        "Seeding limits are available only for downloads. Air seeds your files until you pause it",
+        "Пределы раздачи есть только у загрузок. Эфир раздаёт, пока вы не поставите его на паузу",
+    ),
+    (
+        "Air never removes your releases. Choose to stop seeding or super seeding",
+        "Эфир не убирает ваши релизы. Выберите остановку раздачи или суперсид",
+    ),
+    (
+        "The peer limit must be at least 1. Leave it empty for no limit",
+        "Предел пиров — не меньше 1. Оставьте поле пустым, если предел не нужен",
+    ),
+    (
+        "Peer limits must be at least 1. Leave the field empty for no limit",
+        "Пределы пиров — не меньше 1. Оставьте поле пустым, если предел не нужен",
+    ),
+    (
+        "Maximum active torrents must be at least 1. Leave it empty for no limit",
+        "Активных раздач — не меньше 1. Оставьте поле пустым, если предел не нужен",
+    ),
+    (
+        "Automatic management is for downloads. Air seeds your files where they are",
+        "Автоматическое размещение — для загрузок. Эфир раздаёт файлы там, где они лежат",
+    ),
+    // ---- trackers and web seeds
+    ("Invalid tracker URL", "Неверный адрес трекера"),
+    (
+        "There is no tracker at position {}. Refresh the tracker list and try again",
+        "Трекера номер {} нет. Обновите список трекеров и попробуйте снова",
+    ),
+    (
+        "This private torrent has only this tracker. Without it, nobody could find your seed, so it stays",
+        "У этой закрытой раздачи один трекер. Без него её никто не найдёт, поэтому он остаётся",
+    ),
+    (
+        "Saved, but the torrent could not switch to the new trackers. Pause and resume it",
+        "Сохранено, но раздача не перешла на новые трекеры. Поставьте её на паузу и продолжите",
+    ),
+    (
+        "Saved, but the torrent could not switch to the new web seeds. Pause and resume it",
+        "Сохранено, но раздача не перешла на новые веб-сиды. Поставьте её на паузу и продолжите",
+    ),
+    ("Air does not use web seeds", "Эфир не берёт веб-сиды"),
+    (
+        "they would go around the adapter",
+        "они пошли бы мимо адаптера",
+    ),
+    (
+        "the server did not answer within 60 seconds",
+        "сервер не ответил за 60 секунд",
+    ),
+    (
+        "the server did not answer within 5 minutes",
+        "сервер не ответил за 5 минут",
+    ),
+    (
+        "the list has no tracker addresses",
+        "в списке нет адресов трекеров",
+    ),
+    // ---- moving files
+    (
+        "Choose a folder to move the files to",
+        "Выберите папку, куда перенести файлы",
+    ),
+    ("The files are already in {}", "Файлы уже лежат в {}"),
+    (
+        "{}. Check the source drive before moving",
+        "{}. Проверьте исходный диск перед переносом",
+    ),
+    (
+        "Could not stop the download to move it. Try again",
+        "Не удалось остановить загрузку для переноса. Попробуйте снова",
+    ),
+    (
+        "The move from {} to {} was interrupted. {} is not connected. Connect the drive and check again",
+        "Перенос из {} в {} прервался. {} не подключён. Подключите диск и проверьте снова",
+    ),
+    (
+        "The move from {} to {} was interrupted. A different disk is mounted at {}. Connect the drive and check again",
+        "Перенос из {} в {} прервался. По пути {} подключён другой диск. Подключите нужный и проверьте снова",
+    ),
+    (
+        "The move from {} to {} was interrupted. Look at both folders, then check again to go on from {}",
+        "Перенос из {} в {} прервался. Посмотрите обе папки и проверьте снова: раздача продолжится из {}",
+    ),
+    (
+        "A move of these files was interrupted. Check again to go on from {}",
+        "Перенос этих файлов прервался. Проверьте снова: раздача продолжится из {}",
+    ),
+    (
+        "The files are being put back after an interrupted move. Try again when that is done",
+        "Файлы возвращаются на место после прерванного переноса. Попробуйте, когда это закончится",
+    ),
+    (
+        "Connect the drive of the interrupted move first",
+        "Сначала подключите диск, на который или с которого шёл перенос",
+    ),
+    ("{} is not connected", "{} не подключён"),
+    (
+        "The files could not be put back ({})",
+        "Вернуть файлы на место не удалось ({})",
+    ),
+    (
+        "Source size changed during the move",
+        "Размер файла изменился во время переноса",
+    ),
+    (
+        "A previous move still needs recovery",
+        "Прошлый перенос ещё не закончен",
+    ),
+    ("File move worker stopped", "Перенос файлов прервался"),
+    ("File recovery worker stopped", "Возврат файлов прервался"),
+    (
+        "Unknown file in move manifest",
+        "В записи о переносе есть чужой файл",
+    ),
+    (
+        "Destination already exists",
+        "На новом месте уже есть такой файл",
+    ),
+    (
+        "A different disk is mounted at {}",
+        "По пути {} подключён другой диск",
+    ),
+    (
+        "File already exists or changed",
+        "Файл уже есть или изменился",
+    ),
+    ("File already exists", "Файл уже есть"),
+    (
+        "File missing from both folders",
+        "Файла нет ни в старой папке, ни в новой",
+    ),
+    ("File changed", "Файл изменился"),
+    (
+        "Source changed during copy",
+        "Файл изменился, пока его копировали",
+    ),
+    (
+        "Destination changed",
+        "Файл на новом месте изменился",
+    ),
+    (
+        "The saved folder has changed",
+        "Сохранённая папка уже другая",
+    ),
+    ("Not a regular file", "Это не обычный файл"),
+    ("Drive unavailable", "Диск недоступен"),
+    (
+        "Choose the folder that holds the files",
+        "Выберите папку, где лежат файлы",
+    ),
+    (
+        "A download's files are moved with \"Move files\", which carries them over",
+        "Файлы загрузки переносит команда «Перенести файлы»",
+    ),
+    (
+        "Could not rename {} to {}",
+        "Не удалось переименовать {} в {}",
+    ),
+    // ---- files that are gone, and removing with files
+    (
+        "Could not open {}. Is its drive connected?",
+        "Не удалось открыть {}. Подключён ли этот диск?",
+    ),
+    (
+        "The files are not in {}. Put them back and check again. A check without them downloads them once more",
+        "Файлов нет в {}. Верните их на место и проверьте снова. Проверка без них скачает их заново",
+    ),
+    (
+        "{} of {} files are not in {}. Put them back and check again. A check without them downloads them once more",
+        "Не хватает файлов ({} из {}) в {}. Верните их на место и проверьте снова. Проверка без них скачает их заново",
+    ),
+    (
+        "{} is gone from the disk. Check the files again to download it once more",
+        "Файла {} больше нет на диске. Проверьте файлы ещё раз, и он скачается заново",
+    ),
+    (
+        "Removed from the list, but {} of {} files could not be deleted and stay in {}",
+        "Убрано из списка, но файлы удалены не все: осталось {} из {} в {}",
+    ),
+    (
+        "Could not remove at its share limit",
+        "Не удалось убрать по пределу раздачи",
+    ),
+    (
+        "it does not fit into the Recycle Bin",
+        "он не помещается в корзину",
+    ),
+    ("Windows kept it", "Windows его оставила"),
+    (
+        "The files of \"{}\" in this folder are still being deleted. Try again when that is done",
+        "Файлы «{}» из этой папки ещё удаляются. Попробуйте, когда это закончится",
+    ),
+    (
+        "Windows could not move the files to the Recycle Bin (code {})",
+        "Windows не смогла перенести файлы в корзину (код {})",
+    ),
+    // ---- adding and creating
+    (
+        "Expected an http:// or https:// link to a .torrent file",
+        "Нужна ссылка http:// или https:// на .torrent-файл",
+    ),
+    ("Invalid file:// link", "Неверная ссылка file://"),
+    (
+        "Unsupported link scheme {}://. Use HTTP(S), a magnet link, or a .torrent file",
+        "Ссылки {}:// не подходят. Нужна http(s)://, magnet-ссылка или .torrent-файл",
+    ),
+    (
+        "Magnet metadata does not match the link",
+        "Данные торрента не совпали с magnet-ссылкой",
+    ),
+    (
+        "The file list for this link is no longer available. Open the link again",
+        "Списка файлов этой ссылки уже нет. Откройте ссылку снова",
+    ),
+    ("Select at least one file", "Выберите хотя бы один файл"),
+    (
+        "No selectable file at index {} in the .torrent file",
+        "Файла номер {} в .torrent-файле нет",
+    ),
+    (
+        "Unsafe name in .torrent file",
+        "Опасное имя в .torrent-файле",
+    ),
+    (
+        "Unsafe Windows name in .torrent file",
+        "Имя в .torrent-файле не годится для Windows",
+    ),
+    ("Unsafe download path", "Опасный путь загрузки"),
+    ("Choose a download folder", "Выберите папку загрузок"),
+    (
+        "Two files in the torrent would use the same path",
+        "Два файла торрента попали бы в одно место",
+    ),
+    (
+        "Two downloads use {}. Remove one from the list and keep its files",
+        "Две загрузки пишут в {}. Уберите одну из списка, оставив файлы",
+    ),
+    (
+        "Could not check the file paths for torrent \"{}\"",
+        "Не удалось проверить пути файлов торрента «{}»",
+    ),
+    (
+        "Every file of \"{}\" matches the excluded file names (Settings → Downloads), so there is nothing to download",
+        "Все файлы «{}» попадают под исключённые имена (Настройки → Загрузки): скачивать нечего",
+    ),
+    ("error downloading the .torrent file", "файл не скачался"),
+    ("invalid URL", "неверный адрес"),
+    ("too many redirects", "слишком много перенаправлений"),
+    (
+        "the server redirected without saying where",
+        "сервер перенаправил, но не сказал куда",
+    ),
+    (
+        "the server redirected to a bad address",
+        "сервер перенаправил по неверному адресу",
+    ),
+    (
+        "the server answered with HTTP status {}",
+        "сервер ответил кодом {}",
+    ),
+    (
+        "the file is larger than {} bytes",
+        "файл больше {} байт",
+    ),
+    (
+        "Another torrent is already being created",
+        "Уже создаётся другой торрент. Дождитесь его",
+    ),
+    (
+        "To seed a file, the torrent name must match the file name",
+        "Чтобы раздавать файл, торрент должен называться так же, как он",
+    ),
+    (
+        "Piece size must be a power of two from 16 KiB to 64 MiB",
+        "Размер куска — степень двойки от 16 КБ до 64 МБ",
+    ),
+    (
+        "Choose an output .torrent file",
+        "Укажите, куда сохранить .torrent-файл",
+    ),
+    (
+        "Choose an output folder for the .torrent file",
+        "Выберите папку для .torrent-файла",
+    ),
+    (
+        "The .torrent file cannot be saved inside the source folder",
+        ".torrent-файл нельзя сохранить внутри раздаваемой папки",
+    ),
+    (
+        "The .torrent file cannot be the source file",
+        ".torrent-файл нельзя сохранить поверх раздаваемого файла",
+    ),
+    (
+        "Could not find a free name for {}.torrent in {}",
+        "Не нашлось свободного имени для {}.torrent в {}",
+    ),
+    (
+        "Path must be valid Unicode",
+        "В пути есть знаки, которые не прочитать",
+    ),
+    // ---- settings
+    (
+        "Port must be between 1024 and 65535",
+        "Порт — число от 1024 до 65535",
+    ),
+    (
+        "Intake cannot use Air's adapter",
+        "Приёмная не может идти через адаптер Эфира",
+    ),
+    (
+        "LSD and UPnP are not available on Air",
+        "LSD и UPnP в Эфире не работают",
+    ),
+    (
+        "they would bypass the adapter",
+        "они пошли бы мимо адаптера",
+    ),
+    (
+        "There is no category \"{}\". Add it in Settings first",
+        "Категории «{}» нет. Сначала добавьте её в настройках",
+    ),
+    ("There is no category \"{}\"", "Категории «{}» нет"),
+    (
+        "The RSS rules still have the category's old name",
+        "В правилах RSS осталось старое имя категории",
+    ),
+    (
+        "The port is set in config.toml ({} = {}). Change it there and restart BoltTorrent",
+        "Порт задан в config.toml ({} = {}). Измените его там и перезапустите BoltTorrent",
+    ),
+    (
+        "{} could not be read when BoltTorrent started. Start it again, so that nothing in the file is lost",
+        "{} не прочитался при запуске BoltTorrent. Перезапустите его, чтобы ничего в файле не пропало",
+    ),
+    ("Give every category a name", "Дайте каждой категории имя"),
+    (
+        "There are two categories named \"{}\". Give them different names",
+        "Две категории называются «{}». Дайте им разные имена",
+    ),
+    (
+        "The folder of category \"{}\" must be a full path, such as D:\\Downloads\\{}",
+        "Папка категории «{}» — это полный путь, например D:\\Downloads\\{}",
+    ),
+    (
+        "Choose a full folder path to move finished downloads to, such as D:\\Done",
+        "Укажите полный путь к папке для готовых загрузок, например D:\\Done",
+    ),
+    (
+        "Could not load the blocklist from {}",
+        "Не удалось загрузить список блокировок {}",
+    ),
+    (
+        "The blocklist at {} did not load within 2 minutes. Check the address",
+        "Список блокировок {} не загрузился за 2 минуты. Проверьте адрес",
+    ),
+    (
+        "{}. Check the address or the file",
+        "{}. Проверьте адрес или файл",
+    ),
+    (
+        "there are no IP ranges in it",
+        "в нём нет диапазонов IP",
+    ),
+    (
+        "Enter the address of the tracker list",
+        "Введите адрес списка трекеров",
+    ),
+    (
+        "The tracker list address must be an http:// or https:// link",
+        "Адрес списка трекеров — ссылка http:// или https://",
+    ),
+    (
+        "The embedded tracker needs a port from 1 to 65535",
+        "Встроенному трекеру нужен порт от 1 до 65535",
+    ),
+    (
+        "Both ends of the range must be IPv4 or both IPv6",
+        "Оба конца диапазона — IPv4 или оба — IPv6",
+    ),
+    (
+        "The range must go from the lower address to the higher one",
+        "Диапазон идёт от меньшего адреса к большему",
+    ),
+    (
+        "An IPv4 prefix is from /0 to /32",
+        "Префикс IPv4 — от /0 до /32",
+    ),
+    (
+        "An IPv6 prefix is from /0 to /128",
+        "Префикс IPv6 — от /0 до /128",
+    ),
+    ("The SAM host is empty", "Не указан адрес SAM"),
+    (
+        "The SAM host must be an address or a name, like 127.0.0.1",
+        "Адрес SAM — это IP или имя, например 127.0.0.1",
+    ),
+    (
+        "The SAM port must be 1 to 65535",
+        "Порт SAM — число от 1 до 65535",
+    ),
+    (
+        "The number of tunnels must be {} to {}",
+        "Число туннелей — от {} до {}",
+    ),
+    (
+        "The tunnel length must be {} to {}",
+        "Длина туннеля — от {} до {}",
+    ),
+    (
+        "The length variance must be {} to {}",
+        "Разброс длины туннеля — от {} до {}",
+    ),
+    (
+        "Use HH:MM (00:00 to 23:59) for the times of the speed schedule",
+        "Время в расписании пишется так: ЧЧ:ММ, от 00:00 до 23:59",
+    ),
+    ("Invalid address", "Неверный адрес"),
+    (
+        "{}. Use an address like 1.2.3.4:51413",
+        "{}. Нужен адрес вида 1.2.3.4:51413",
+    ),
+    (
+        "Could not change the file associations",
+        "Не удалось сменить программу для .torrent и magnet",
+    ),
+    // ---- the Web UI's listener
+    (
+        "Could not read the certificate {}",
+        "Не удалось прочитать сертификат {}",
+    ),
+    (
+        "{} is not a PEM certificate",
+        "{} — не сертификат в формате PEM",
+    ),
+    ("{} has no certificate in it", "В файле {} нет сертификата"),
+    ("Could not read the key {}", "Не удалось прочитать ключ {}"),
+    (
+        "The certificate and the key do not fit together",
+        "Сертификат и ключ не подходят друг к другу",
+    ),
+    (
+        "No network adapter has the address {} now",
+        "Адреса {} сейчас нет ни у одного сетевого адаптера",
+    ),
+    ("Port {} is not available", "Порт {} занят или недоступен"),
+    // ---- the player
+    (
+        "Player is still starting. Try again in a second",
+        "Плеер ещё запускается. Попробуйте через секунду",
+    ),
+    (
+        "Windows could not find an app for .m3u8 files ({}). Install a player such as VLC",
+        "Windows не нашла программу для файлов .m3u8 ({}). Установите плеер, например VLC",
+    ),
+    ("Could not write playlist", "Не удалось записать плейлист"),
+    // ---- mail and passwords
+    (
+        "Write the address the mail comes from",
+        "Укажите адрес, с которого приходит письмо",
+    ),
+    (
+        "Write at least one address to send to",
+        "Укажите хотя бы один адрес, куда слать",
+    ),
+    (
+        "Write the SMTP server, for example smtp.gmail.com",
+        "Укажите сервер SMTP, например smtp.gmail.com",
+    ),
+    (
+        "The server address is not valid",
+        "Адрес сервера неверный",
+    ),
+    (
+        "The port is not a number from 1 to 65535",
+        "Порт — число от 1 до 65535",
+    ),
+    (
+        "Could not build the message",
+        "Не удалось составить письмо",
+    ),
+    (
+        "The saved password is damaged",
+        "Сохранённый пароль повреждён. Введите его снова",
+    ),
+    // ---- RSS and search
+    ("No such feed", "Такой ленты нет"),
+    (
+        "This feed is already in the list",
+        "Эта лента уже в списке",
+    ),
+    (
+        "Use an http:// or https:// address of the feed",
+        "Нужен адрес ленты http:// или https://",
+    ),
+    (
+        "The address gives a web page, not a feed",
+        "По этому адресу веб-страница, а не лента",
+    ),
+    (
+        "The answer is empty or not a feed",
+        "Ответ пустой или это не лента",
+    ),
+    ("The answer is not valid XML", "Ответ не читается как XML"),
+    (
+        "Not an RSS or Atom feed (it starts with <{}>)",
+        "Это не лента RSS или Atom (начинается с <{}>)",
+    ),
+    (
+        "The indexer answered with error {}",
+        "Индексатор ответил ошибкой {}",
+    ),
+    ("the address is not valid", "адрес неверный"),
+    ("the server answered {}", "сервер ответил {}"),
+    (
+        "the answer is larger than 8 MiB",
+        "ответ больше 8 МБ",
+    ),
+    ("could not read the answer", "ответ не прочитать"),
+    (
+        "The episode filter is not valid",
+        "Фильтр серий написан неверно",
+    ),
+    (
+        "write it like 1x2;8-15;5;30-;",
+        "пишите так — 1x2;8-15;5;30-;",
+    ),
+    ("Name the folder", "Назовите папку"),
+    ("No such folder", "Такой папки нет"),
+    (
+        "There is a folder of this name already",
+        "Папка с таким именем уже есть",
+    ),
+    ("Rule \"{}\"", "Правило «{}»"),
+    (
+        "This is not a qBittorrent rules file",
+        "Это не файл правил qBittorrent",
+    ),
+    ("it is not JSON", "это не JSON"),
+    (
+        "it is not a JSON object of rules",
+        "в нём нет списка правил",
+    ),
+    ("\"{}\" is not a rule", "«{}» — не правило"),
+    (
+        "No search indexers are switched on. Add a Jackett or Prowlarr indexer in Settings",
+        "Ни один индексатор не включён. Добавьте Jackett или Prowlarr в настройках",
+    ),
+    (
+        "the indexer did not answer in time",
+        "индексатор не ответил вовремя",
+    ),
+    ("Indexer \"{}\"", "Индексатор «{}»"),
+    (
+        "use the http:// address of its Torznab feed",
+        "нужен адрес http:// его ленты Torznab",
+    ),
+    ("Python didn't start", "Python не запустился"),
+    (
+        "the plugin didn't finish in {} s",
+        "плагин не ответил за {} с",
+    ),
+];
+
+/// `s` by a pattern of `SAYS`: what it has in place of the `{}`s, if it is that message.
+fn parts<'a>(pattern: &str, s: &'a str) -> Option<Vec<&'a str>> {
+    let mut fixed = pattern.split("{}");
+    let mut rest = s.strip_prefix(fixed.next()?)?;
+    let mut found = Vec::new();
+    let fixed: Vec<&str> = fixed.collect();
+    for (i, f) in fixed.iter().enumerate() {
+        // The last piece of the pattern ends the message.
+        let at = if i + 1 == fixed.len() {
+            rest.strip_suffix(f)?.len()
+        } else {
+            rest.find(f)?
+        };
+        found.push(&rest[..at]);
+        rest = &rest[at + f.len()..];
+    }
+    (rest.is_empty() && found.iter().all(|x| !x.is_empty())).then_some(found)
+}
+
+/// A part of the engine's message in Russian, if it is known here.
+pub fn say(s: &str) -> Option<String> {
+    SAYS.iter().find_map(|(en, ru)| {
+        let found = parts(en, s)?;
+        let mut out = String::new();
+        let mut pieces = ru.split("{}");
+        out.push_str(pieces.next().unwrap_or_default());
+        for (piece, x) in pieces.zip(found) {
+            out.push_str(x);
+            out.push_str(piece);
+        }
+        Some(out)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        i18n::{Lang, TEST_LOCK, set_lang},
+        present::engine_text,
+    };
+
+    /// Every message of the table reaches the reader in Russian, whole: no earlier rule of
+    /// `present` takes a piece of it and leaves the rest in English.
+    #[test]
+    fn every_known_message_reads_in_russian() {
+        let _g = TEST_LOCK.lock();
+        set_lang(Lang::Ru);
+        for (en, ru) in SAYS {
+            assert!(!en.contains(": "), "{en:?} would be cut in two");
+            assert_eq!(
+                en.matches("{}").count(),
+                ru.matches("{}").count(),
+                "{en:?}: what it carries must be in both"
+            );
+            let said = engine_text(&en.replace("{}", "D7"));
+            assert_eq!(said, ru.replace("{}", "D7"), "{en:?}");
+            // As it comes: with a full stop, and after another reason.
+            let after = engine_text(&format!("Torrent error: {}.", en.replace("{}", "D7")));
+            let after = after.strip_prefix("Ошибка торрента: ").expect(en);
+            assert!(
+                after.to_lowercase() == said.to_lowercase(),
+                "{en:?}: {after}"
+            );
+        }
+        set_lang(Lang::En);
+    }
+
+    #[test]
+    fn whole_messages_of_the_engine() {
+        let _g = TEST_LOCK.lock();
+        set_lang(Lang::Ru);
+        for (en, ru) in [
+            (
+                "File not found: E:\\Films\\a.mkv. Check the source drive before moving",
+                "Не найден файл: E:\\Films\\a.mkv. Проверьте исходный диск перед переносом",
+            ),
+            (
+                "Invalid address: abc. Use an address like 1.2.3.4:51413",
+                "Неверный адрес: abc. Нужен адрес вида 1.2.3.4:51413",
+            ),
+            (
+                "The folder of category \"Films\" must be a full path, such as D:\\Downloads\\Films",
+                "Папка категории «Films» — это полный путь, например D:\\Downloads\\Films",
+            ),
+            (
+                "LSD and UPnP are not available on Air: they would bypass the adapter",
+                "LSD и UPnP в Эфире не работают: они пошли бы мимо адаптера",
+            ),
+            ("Expected a magnet: link", "Нужна magnet-ссылка"),
+            // Nobody told the table about it: the engine's own words.
+            ("The moon is full", "The moon is full"),
+        ] {
+            assert_eq!(engine_text(en), ru);
+        }
+        set_lang(Lang::En);
+    }
+}

@@ -191,7 +191,7 @@ impl SettingsView {
 
     /// Saves the extras with one change; the box errors stay until the text is right.
     /// «Отменить» puts the fields that changed back.
-    fn save_net(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut NetExtras)) {
+    pub(super) fn save_net(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut NetExtras)) {
         let Some(view) = &self.net.view else { return };
         let old = view.settings.clone();
         let mut next = old.clone();
@@ -208,17 +208,17 @@ impl SettingsView {
         if let Some(job) = self.net.turns.ask(next.clone(), newest) {
             self.send_net(job, cx);
         }
-        self.net_saved(old, next, cx);
+        self.net_saved(old, next);
         cx.notify();
     }
 
     /// The extras were saved over `old`: «Отменить» puts back what changed. (Apart from
     /// `save_net`: a closure made in a generic fn would make the next call generic again.)
-    fn net_saved(&mut self, old: NetExtras, new: NetExtras, cx: &mut Context<Self>) {
-        self.saved(
-            move |this, cx| this.save_net(cx, move |s| *s = carry(s, &new, &old)),
-            cx,
-        );
+    fn net_saved(&mut self, old: NetExtras, new: NetExtras) {
+        let a = self.announce_later(Box::new(move |this: &mut Self, cx: &mut Context<Self>| {
+            this.save_net(cx, move |s| *s = carry(s, &new, &old))
+        }));
+        self.net.turns.announce(a);
     }
 
     /// One save of the extras; the next waiting one follows it, the last reads them back.
@@ -235,10 +235,14 @@ impl SettingsView {
             )
         });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            task.await;
-            let _ = this.update(cx, |this, cx| match this.net.turns.done() {
-                Some(next) => this.send_net(next, cx),
-                None => this.load_net_extras(cx),
+            let ok = task.await.is_some();
+            let _ = this.update(cx, |this, cx| {
+                let (next, said) = this.net.turns.done(ok);
+                this.say(said, cx);
+                match next {
+                    Some(next) => this.send_net(next, cx),
+                    None => this.load_net_extras(cx),
+                }
             });
         })
         .detach();
@@ -1061,8 +1065,15 @@ impl SettingsView {
             format!("Не удалось заблокировать {text}"),
         );
         let t = text.clone();
-        self.call(&what, cx, move |b| b.ban_peer(&t));
-        self.saved(move |this, cx| this.unban(text, cx), cx);
+        let task = self.model.update(cx, |m, cx| {
+            let call = m.backend().ban_peer(&t);
+            m.act(what, call, cx)
+        });
+        self.saved_when(
+            async move { task.await.is_some() },
+            move |this, cx| this.unban(text, cx),
+            cx,
+        );
     }
 
     /// Unbans an address or a range; «Отменить» bans it again.
@@ -1072,8 +1083,15 @@ impl SettingsView {
             format!("Не удалось разблокировать {text}"),
         );
         let t = text.clone();
-        self.call(&what, cx, move |b| b.unban_peer(&t));
-        self.saved(move |this, cx| this.ban(text, cx), cx);
+        let task = self.model.update(cx, |m, cx| {
+            let call = m.backend().unban_peer(&t);
+            m.act(what, call, cx)
+        });
+        self.saved_when(
+            async move { task.await.is_some() },
+            move |this, cx| this.ban(text, cx),
+            cx,
+        );
     }
 }
 

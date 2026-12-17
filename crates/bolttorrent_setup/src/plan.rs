@@ -2,7 +2,7 @@
 //! over an older version), repair, change options, uninstall.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -16,7 +16,11 @@ use crate::{
     error::SetupError,
     i18n::L,
     payload::Payload,
-    state::{Installed, Options, current_options},
+    run::ours,
+    state::{
+        APP_EXE, CLASSIC_EXE, DOCS, Installed, LEGACY_UNINSTALL, OLD_ICON_LICENCE, Options, RECORD,
+        current_options,
+    },
     sys::System,
     version::{Relation, relation},
 };
@@ -35,6 +39,10 @@ pub enum Action {
 /// `Request::close_wait` of a run the user started; an update from the app waits longer.
 pub const CLOSE_WAIT: Duration = Duration::from_secs(30);
 pub const CLOSE_WAIT_UPDATE: Duration = Duration::from_secs(180);
+/// `Request::leave_wait` of an update: the app started it and quits by itself.
+pub const LEAVE_WAIT_UPDATE: Duration = Duration::from_secs(60);
+/// `Request::turn_wait` of a run without a window; the window says at once that another one works.
+pub const TURN_WAIT_QUIET: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -49,6 +57,11 @@ pub struct Request {
     pub force_close: bool,
     /// How long an open BoltTorrent may take to quit once asked: its trackers are told it leaves.
     pub close_wait: Duration,
+    /// How long an open BoltTorrent is left to close by itself before it is asked to (an update
+    /// from the app; zero: it is asked at once).
+    pub leave_wait: Duration,
+    /// How long to wait for another setup that is at work.
+    pub turn_wait: Duration,
     /// Another folder for a first install.
     pub dir: Option<PathBuf>,
     /// Set from another thread (the window's «Stop») to stop an install, repair or change: the
@@ -66,6 +79,8 @@ impl Request {
             force_downgrade: false,
             force_close: false,
             close_wait: CLOSE_WAIT,
+            leave_wait: Duration::ZERO,
+            turn_wait: Duration::ZERO,
             dir: None,
             cancel: None,
         }
@@ -169,6 +184,27 @@ pub struct Plan {
     pub options: Options,
 }
 
+/// Whether `dir` has no BoltTorrent but files of somebody else, one of them under a name this setup
+/// writes or cleans up (`LICENSE`, `uninstall.ps1` in a folder of sources). Files with other names
+/// are no reason to refuse: uninstall leaves them behind too.
+fn has_files_of_others(sys: &System, dir: &Path, p: &Payload) -> bool {
+    let names: Vec<String> = sys
+        .fs
+        .list(dir)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|f| f.file_name())
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .collect();
+    let has = |name: &str| names.contains(&name.to_lowercase());
+    if has(APP_EXE) || has(CLASSIC_EXE) || has(RECORD) {
+        return false;
+    }
+    let written = p.manifest.files.iter().map(|f| f.name.as_str());
+    let removed = DOCS.iter().copied().chain([LEGACY_UNINSTALL, OLD_ICON_LICENCE]);
+    names.iter().any(|n| !ours(n, None)) && written.chain(removed).any(has)
+}
+
 /// The plan for `req`, or why there can be none.
 pub fn make(
     sys: &System,
@@ -200,6 +236,9 @@ pub fn make(
                 .or_else(|| req.dir.clone())
                 .unwrap_or_else(|| sys.paths.install.clone());
             let fresh = sys.fs.list(&dir).map(|l| l.is_empty()).unwrap_or(true);
+            if installed.is_none() && !fresh && has_files_of_others(sys, &dir, p) {
+                return Err(SetupError::Foreign { dir });
+            }
             let repair = req.action == Action::Repair;
             // Repair keeps the options as Windows has them; an update gets what was asked,
             // which the window and the command line fill in from the current state.

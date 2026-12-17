@@ -48,6 +48,27 @@ pub trait Reg: Send + Sync {
         }
     }
 
+    /// A string of either kind, as it is written: `%ProgramFiles%` in a REG_EXPAND_SZ stays.
+    fn get_text(&self, path: &str, name: &str) -> Option<String> {
+        match self.get_value(path, name)? {
+            Value::Str(s) => Some(s),
+            Value::Raw {
+                kind: REG_EXPAND_SZ,
+                data,
+            } => {
+                let units: Vec<u16> = data
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|b| u16::from_le_bytes(*b))
+                    .take_while(|u| *u != 0)
+                    .collect();
+                Some(String::from_utf16_lossy(&units))
+            }
+            _ => None,
+        }
+    }
+
     fn set(&self, path: &str, name: &str, value: &str) -> io::Result<()> {
         self.set_value(path, name, &Value::Str(value.to_owned()))
     }

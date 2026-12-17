@@ -53,7 +53,7 @@ body:
     id: log
     attributes:
       label: Log
-      description: The log around the moment (Ctrl+L, or %APPDATA%\bolttorrent\logs). Check it for anything private before pasting.
+      description: The log around the moment (Ctrl+L; or the files in %APPDATA%\bolttorrent\logs if you switched on Settings → Advanced → Log file). Check it for anything private before pasting.
       render: text
   - type: textarea
     id: pictures

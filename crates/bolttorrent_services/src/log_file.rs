@@ -107,11 +107,31 @@ pub struct Sink {
 impl Sink {
     /// Turns the file on or off, or moves it; old backups are tidied right away.
     pub fn configure(&self, cfg: &LogFileSettings, data_dir: &Path) -> anyhow::Result<()> {
-        let mut open = self.open.lock();
-        if !cfg.enabled {
-            *open = None;
-            return Ok(());
-        }
+        self.prepare(cfg, data_dir)?();
+        Ok(())
+    }
+
+    /// Check the destination now, switch writers and prune only after the settings are saved.
+    pub(crate) fn prepare<'a>(
+        &'a self,
+        cfg: &LogFileSettings,
+        data_dir: &Path,
+    ) -> anyhow::Result<impl FnOnce() + use<'a>> {
+        let next = cfg
+            .enabled
+            .then(|| Self::open_file(cfg, data_dir))
+            .transpose()?;
+        Ok(move || {
+            if let Some(o) = &next
+                && o.cfg.delete_old
+            {
+                delete_old(&o.dir, o.cfg.max_age(), SystemTime::now());
+            }
+            *self.open.lock() = next;
+        })
+    }
+
+    fn open_file(cfg: &LogFileSettings, data_dir: &Path) -> anyhow::Result<Open> {
         let cfg = cfg.clone().tidied();
         let dir = cfg.dir(data_dir);
         std::fs::create_dir_all(&dir)
@@ -123,16 +143,12 @@ impl Sink {
             .open(&path)
             .map_err(|e| anyhow::anyhow!("Could not open {}: {e}", path.display()))?;
         let size = file.metadata().map(|m| m.len()).unwrap_or(0);
-        if cfg.delete_old {
-            delete_old(&dir, cfg.max_age(), SystemTime::now());
-        }
-        *open = Some(Open {
+        Ok(Open {
             dir,
             file,
             size,
             cfg,
-        });
-        Ok(())
+        })
     }
 
     pub fn write(&self, line: &LogLine) {

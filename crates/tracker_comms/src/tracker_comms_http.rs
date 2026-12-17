@@ -16,9 +16,7 @@ use librqbit_core::{
 #[derive(Clone, Copy)]
 pub enum TrackerRequestEvent {
     Started,
-    #[allow(dead_code)]
     Stopped,
-    #[allow(dead_code)]
     Completed,
 }
 
@@ -140,16 +138,18 @@ pub struct TrackerResponse<'a> {
     /// Number of seeders the tracker knows about (absent for some trackers).
     #[serde(default)]
     pub complete: Option<u64>,
+    /// 0 when the tracker names none.
+    #[serde(default)]
     pub interval: u64,
-    #[allow(dead_code)]
-    #[serde(rename = "min interval")]
+    #[serde(default, rename = "min interval")]
     pub min_interval: Option<u64>,
     #[allow(dead_code)]
     pub tracker_id: Option<ByteBuf<'a>>,
     /// Number of leechers the tracker knows about (absent for some trackers).
     #[serde(default)]
     pub incomplete: Option<u64>,
-    #[serde(borrow)]
+    /// Absent in an answer with `peers6` only, or with no peers.
+    #[serde(default, borrow)]
     pub peers: Peers<'a, SocketAddrV4>,
     #[serde(default, borrow)]
     pub peers6: Peers<'a, SocketAddrV6>,
@@ -245,6 +245,14 @@ mod tests {
             ]
         );
         dbg!(response);
+    }
+
+    #[test]
+    fn answers_without_peers_or_interval_are_answers() {
+        let r = bencode::from_bytes::<TrackerResponse>(b"d8:intervali1800ee").unwrap();
+        assert_eq!((r.interval, r.iter_peers().count()), (1800, 0));
+        let r = bencode::from_bytes::<TrackerResponse>(b"d6:peers618:iiiiiiiiiiiiiiiippe").unwrap();
+        assert_eq!((r.interval, r.iter_peers().count()), (0, 1));
     }
 
     #[test]

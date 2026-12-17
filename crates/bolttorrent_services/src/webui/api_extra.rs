@@ -323,43 +323,7 @@ async fn rss(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
             if services.rss_feeds().iter().any(|x| x.url == url) {
                 return Err(conflict("A feed with this URL already exists"));
             }
-            // The feed is made again at the new address, where the old one was; the rules that
-            // named the old one name the new one. Its articles come again from the new address.
-            let feeds = services.rss_feeds();
-            let before = feeds
-                .iter()
-                .skip_while(|x| x.id != f.id)
-                .nth(1)
-                .map(|x| x.id.clone());
-            let id = services
-                .rss_add_feed(&url, Some(f.name.clone()))
-                .map_err(refused)?;
-            services
-                .rss_feed_op(FeedOp::MoveFeed {
-                    id: id.clone(),
-                    folder: f.folder.clone(),
-                    before,
-                })
-                .map_err(refused)?;
-            if !f.enabled {
-                services
-                    .rss_set_feed(&id, Some(f.name.clone()), false)
-                    .map_err(refused)?;
-            }
-            let mut rules = services.rss_rules();
-            let mut changed = false;
-            for r in &mut rules {
-                for x in &mut r.feeds {
-                    if *x == f.id {
-                        *x = id.clone();
-                        changed = true;
-                    }
-                }
-            }
-            if changed {
-                services.rss_set_rules(rules).map_err(refused)?;
-            }
-            services.rss_remove_feed(&f.id).map_err(refused)?;
+            services.rss_set_feed_url(&f.id, &url).map_err(refused)?;
             Ok(Reply::ok())
         }
         "setFeedRefreshInterval" => Err(conflict(
@@ -667,7 +631,7 @@ async fn search(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
             state.rt.spawn(async move {
                 // 5.3: the plugin fetches its own result (it may need the site's cookies).
                 let source = match provider.download(st.clone(), plugin, url.clone()).await {
-                    Ok(Some(path)) => Source::File(path),
+                    Ok(Some(source)) => source,
                     Ok(None) if url.starts_with("magnet:") => Source::Magnet(url),
                     Ok(None) => Source::Url(url),
                     Err(e) => {

@@ -430,9 +430,16 @@ struct Earned {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(default)]
 struct Track {
-    /// The bytes a whole copy is (the chosen files).
+    /// The bytes a whole copy is (the chosen files; the most there have been, so that a file
+    /// unticked later makes no more copies of what was given).
     size: u64,
+    /// Given in all, every time it was in the list.
     up: u64,
+    /// When it was added, which tells one time in the list from the next.
+    added: u64,
+    /// Given since then, and in the times before.
+    now: u64,
+    before: u64,
     /// Downloaded to the end in Intake.
     done: bool,
     /// Gave a whole copy while it had at most one seed.
@@ -447,6 +454,8 @@ pub struct Observed<'a> {
     pub hash: &'a str,
     pub size: u64,
     pub up: u64,
+    /// When it was added to the list.
+    pub added: u64,
     /// Downloaded to the end in Intake (not found complete on disk).
     pub downloaded: bool,
     pub seeding: bool,
@@ -474,10 +483,15 @@ impl Book {
         let key = t.hash.get(..16).unwrap_or(t.hash).to_owned();
         let tr = self.torrents.entry(key).or_default();
         let before = *tr;
-        if t.size > 0 {
-            tr.size = t.size;
+        tr.size = tr.size.max(t.size);
+        if tr.added != 0 && tr.added != t.added {
+            // removed and added again: its counter has started anew
+            tr.before = tr.before.saturating_add(tr.now);
+            tr.now = 0;
         }
-        tr.up = tr.up.max(t.up);
+        tr.added = t.added;
+        tr.now = tr.now.max(t.up);
+        tr.up = tr.up.max(tr.before.saturating_add(tr.now));
         tr.done |= t.downloaded;
         let lonely = t.seeders.is_some_and(|n| n <= 1);
         tr.rare |= lonely && tr.size > 0 && tr.up >= tr.size;
@@ -706,6 +720,7 @@ pub fn measure(book: &mut Book, snap: &Snapshot, inp: &Inputs, dt: u64) -> (Fact
                 hash: &t.info_hash,
                 size,
                 up: t.uploaded_bytes,
+                added: t.added_unix,
                 downloaded: t.kind == Kind::Intake && t.finished && t.downloaded_bytes > 0,
                 seeding: t.state == SeedState::Seeding,
                 seeders: t.seeders,
@@ -1096,6 +1111,7 @@ mod tests {
                 hash: "aaaaaaaaaaaaaaaaaaaaaaaa",
                 size: gb,
                 up: 6 * gb,
+                added: 1,
                 downloaded: false,
                 seeding: true,
                 seeders: Some(4),
@@ -1118,6 +1134,7 @@ mod tests {
                 hash: "bbbbbbbbbbbbbbbbbbbbbbbb",
                 size: gb,
                 up: 4 * gb,
+                added: 1,
                 downloaded: false,
                 seeding: true,
                 seeders: None,
@@ -1132,12 +1149,51 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_stays_as_big_as_it_was_and_every_time_in_the_list_counts() {
+        let mut book = Book::default();
+        let mut t = Observed {
+            hash: "eeeeeeeeeeeeeeee",
+            size: 10 * GIB,
+            up: 10 * GIB,
+            added: 100,
+            downloaded: false,
+            seeding: true,
+            seeders: None,
+        };
+        book.track(t, 0);
+        // all but one file unticked: still one copy, not ten
+        t.size = GIB;
+        book.track(t, 0);
+        let copies = |book: &mut Book| {
+            book.update(&Facts::default(), 1, false, |_| None);
+            book.states()[Award::Copies10 as usize].value
+        };
+        assert_eq!(copies(&mut book), 100);
+        // a list restored from a little earlier is the same time in the list
+        t.up = 9 * GIB;
+        book.track(t, 0);
+        assert_eq!(copies(&mut book), 100);
+        // removed and added again: what it gives now is on top
+        (t.added, t.up) = (200, 0);
+        book.track(t, 0);
+        t.up = 5 * GIB;
+        book.track(t, 0);
+        assert_eq!(copies(&mut book), 150);
+        // a file of 2.1.0 knows only the sum
+        let text = r#"{"torrents": {"eeeeeeeeeeeeeeee": {"size": 10737418240, "up": 21474836480}}}"#;
+        let mut old: Book = serde_json::from_str(text).unwrap();
+        old.track(t, 0);
+        assert_eq!(copies(&mut old), 200);
+    }
+
+    #[test]
     fn rescue_and_last_seed_need_a_lonely_torrent() {
         let mut book = Book::default();
         let mut t = Observed {
             hash: "cccccccccccccccc",
             size: 100,
             up: 99,
+            added: 1,
             downloaded: false,
             seeding: true,
             seeders: Some(1),

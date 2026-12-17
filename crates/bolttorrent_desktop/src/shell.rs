@@ -96,7 +96,7 @@ mod progress {
         if running().next().is_some() {
             return TaskbarState::Normal(done, total);
         }
-        if snap.torrents.iter().any(|t| t.state == StateName::Checking) {
+        if snap.torrents.iter().any(|t| t.state.on_files()) {
             return TaskbarState::Checking;
         }
         if unfinished().next().is_some() && unfinished().all(|t| t.state == StateName::Paused) {
@@ -124,7 +124,10 @@ mod win {
         ffi::c_void,
         mem::{ManuallyDrop, size_of},
         ptr,
-        sync::Arc,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
     };
 
     use async_channel::Sender;
@@ -159,7 +162,8 @@ mod win {
                 },
                 WindowsAndMessaging::{
                     CreateIconFromResourceEx, DestroyIcon, HICON, LR_DEFAULTCOLOR,
-                    RegisterWindowMessageW, WM_COMMAND, WM_NCDESTROY,
+                    RegisterWindowMessageW, WM_COMMAND, WM_ENDSESSION, WM_NCDESTROY,
+                    WM_QUERYENDSESSION,
                 },
             },
         },
@@ -246,10 +250,37 @@ mod win {
         Ok(())
     }
 
+    /// The language changed: the jump list and the buttons of the thumbnail say it anew.
+    pub fn sync_language(cx: &mut App) {
+        if !cx.has_global::<Shell>() {
+            return;
+        }
+        if let Err(e) = write_jump_list() {
+            tracing::warn!("Could not write the BoltTorrent jump list: {e:#}");
+        }
+        let shell = cx.global::<Shell>();
+        let buttons = std::array::from_fn::<_, { BUTTONS.len() }, _>(|i| {
+            shell.toolbar.button(i, shell.quiet)
+        });
+        if let Some(taskbar) = &shell.taskbar
+            && let Err(e) = unsafe { taskbar.ThumbBarUpdateButtons(shell.hwnd, &buttons) }
+        {
+            tracing::debug!("Could not update the taskbar buttons: {e}");
+        }
+    }
+
     pub fn taskbar_created(cx: &mut App) {
         if let Err(e) = cx.global_mut::<Shell>().refresh() {
             tracing::warn!("Could not refresh the BoltTorrent taskbar button: {e}");
         }
+    }
+
+    static ENDING: AtomicBool = AtomicBool::new(false);
+
+    /// The user logs off or Windows shuts down: the program is ended right after its quit
+    /// callbacks (`App::on_app_quit`), and nothing after the window's loop runs.
+    pub fn session_ending() -> bool {
+        ENDING.load(Ordering::Relaxed)
     }
 
     struct Subclass {
@@ -283,6 +314,11 @@ mod win {
             {
                 let _ = callback.tx.try_send(WindowAction::Do(*task));
                 return LRESULT(0);
+            } else if message == WM_QUERYENDSESSION {
+                ENDING.store(true, Ordering::Relaxed);
+            } else if message == WM_ENDSESSION && w.0 == 0 {
+                // Another program held the log-off.
+                ENDING.store(false, Ordering::Relaxed);
             }
         }
         unsafe { DefSubclassProc(hwnd, message, w, l) }
@@ -593,6 +629,10 @@ mod win {
 #[cfg(not(windows))]
 mod win {
     pub fn set_app_id() {}
+    pub fn sync_language(_: &mut gpui_kit::App) {}
+    pub fn session_ending() -> bool {
+        false
+    }
 
     pub fn install(
         _: &gpui_kit::Window,

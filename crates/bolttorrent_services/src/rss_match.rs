@@ -103,7 +103,7 @@ pub fn escape_wildcard(text: &str) -> String {
 }
 
 /// `text` split at each `|` that is not inside a `[...]` set.
-fn split_alternatives(text: &str) -> Vec<&str> {
+pub fn split_alternatives(text: &str) -> Vec<&str> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let mut out = Vec::new();
     let (mut from, mut i) = (0usize, 0usize);

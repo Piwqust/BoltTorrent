@@ -2,13 +2,23 @@
 //! engine (`bolttorrent_core::share`, `bolttorrent_core::speed_rules`).
 
 use anyhow::Result;
-use bolttorrent_core::{PeerRules, SeedLimits, ShareSettings};
+use bolttorrent_core::{PeerRules, SeedLimits, ShareSettings, ShareTry};
 
 use crate::Services;
 
 impl Services {
     pub async fn set_share_settings(&self, share: ShareSettings) -> Result<()> {
         self.state.engine.set_share_settings(share).await
+    }
+
+    /// The downloads these global limits would remove at once (true: with their files).
+    pub fn would_remove(&self, limits: &ShareTry) -> Vec<(String, bool)> {
+        self.state.engine.would_remove(limits)
+    }
+
+    /// Keeps these downloads whatever the global action becomes.
+    pub async fn keep_at_limit(&self, hashes: Vec<String>) -> Result<()> {
+        self.state.engine.keep_at_limit(hashes).await
     }
 
     pub async fn set_peer_rules(&self, rules: PeerRules) -> Result<()> {

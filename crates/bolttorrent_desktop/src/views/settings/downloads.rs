@@ -63,18 +63,16 @@ impl SettingsView {
     }
 
     fn send_adding(&mut self, old: AddingSettings, new: AddingSettings, cx: &mut Context<Self>) {
-        let next = new.clone();
-        self.call(
+        let (next, shown) = (new.clone(), new.clone());
+        self.change_engine(
             L(
                 "Couldn't save the download settings",
                 "Не удалось сохранить настройки загрузок",
             ),
             cx,
+            move |s| s.adding = shown.clone(),
             move |b| b.set_adding(next),
-        );
-        self.saved(
             move |this, cx| this.save_adding(cx, move |a| *a = carry(a, &new, &old)),
-            cx,
         );
     }
 
@@ -616,8 +614,8 @@ impl SettingsView {
             "set-dl-remove",
             L("Where deleted files go", "Куда уходят удалённые файлы"),
             L(
-                "For “Remove with files”. Files in the Recycle Bin can be restored. Only a download's own files go; Air's files never do.",
-                "Для команды «Удалить с\u{a0}файлами». Из корзины файлы можно вернуть. Удаляются только файлы самой загрузки, файлы Эфира\u{a0}— никогда.",
+                "For “Remove with files”. Files in the Recycle Bin can be restored. If one doesn't fit there, Windows asks before deleting it; at a share limit or from the Web UI it stays. Only a download's own files go; Air's files never do.",
+                "Для команды «Удалить с\u{a0}файлами». Из корзины файлы можно вернуть. Если файл туда не\u{a0}помещается, Windows спросит, удалять ли его, а\u{a0}по пределу раздачи и\u{a0}из Web\u{a0}UI он останется. Удаляются только файлы самой загрузки, файлы Эфира\u{a0}— никогда.",
             ),
             &[
                 (RemoveMode::RecycleBin, L("To the Recycle Bin", "В\u{a0}корзину")),
@@ -637,13 +635,17 @@ impl SettingsView {
             ))
             .row(remove);
 
+        let qb = self.qb_group(p, cx);
+
         // By how often people need them: folders, adding and categories first; the
-        // automatic management last.
+        // automatic management last. qBittorrent's torrents are there only until they are
+        // brought over.
         div()
             .flex()
             .flex_col()
             .child(storage.build(p))
             .child(adding.build(p))
+            .children(qb)
             .child(categories.build(p))
             .child(watched.build(p))
             .child(files.build(p))

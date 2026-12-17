@@ -15,20 +15,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, BoxShadow, Context, Div, Entity, FontWeight, HighlightStyle,
+    AnyElement, App, AppContext as _, AsyncApp, BoxShadow, Context, Div, Entity, FontWeight, HighlightStyle,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Window, anchored,
-    deferred, div, point, prelude::FluentBuilder as _, px, rgba,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, WeakEntity, Window,
+    anchored, deferred, div, point, prelude::FluentBuilder as _, px, rgba,
 };
 
 use crate::{
-    api::{AfterDone, ContentHint, Kind, SpeedMode, StateName},
-    format::{ago, bytes, clock, ratio, speed},
+    api::{AfterDone, ContentHint, Kind, ShareTry, SpeedMode, StateName},
+    format::{ago, bytes, journal_time, ratio, speed},
     i18n::{L, Lang, lang},
-    model::AppModel,
+    model::{AppModel, Lane},
     present::{EventTone, content_glyph, event_for, event_text, event_tone},
     theme::{self, Palette, glyph},
-    views::{heatmap::HeatmapView, tablo::anim},
+    views::{heatmap::HeatmapView, removals, tablo::anim},
 };
 
 /// The journal shows the latest this many events.
@@ -417,7 +417,8 @@ impl SideView {
                     .w(px(38.))
                     .flex_shrink_0()
                     .text_color(p.text_3)
-                    .child(clock(r.at_unix, false)),
+                    .whitespace_nowrap()
+                    .child(journal_time(r.at_unix, now_unix())),
             )
             .child(div().flex_1().min_w_0().child(text))
             .map(|this| match r.hash {
@@ -429,7 +430,7 @@ impl SideView {
                     .tooltip(tip(L("Show in the list", "Показать в списке")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let hash = hash.clone();
-                        this.model.update(cx, |m, cx| m.select(Some(hash), cx));
+                        this.model.update(cx, |m, cx| m.show_in_list(hash, cx));
                     })),
                 None => this.tooltip(tip(r.raw)),
             })
@@ -441,7 +442,7 @@ impl SideView {
         let m = self.model.read(cx);
         let settings = m.snap.as_deref().map(|s| &s.settings);
         let mode = settings.map_or(SpeedMode::Full, |s| s.speed_mode);
-        let quiet = speed(settings.map_or(0, |s| s.quiet_upload_bps));
+        let quiet = speed(settings.map_or(0, |s| u64::from(s.quiet_up_kib()) * 1024));
         let explain = match (mode, lang()) {
             (SpeedMode::Full, _) => L(
                 "Sending as fast as the adapter allows.",
@@ -525,7 +526,7 @@ impl SideView {
                 matches!(
                     t.state,
                     StateName::Downloading | StateName::Queued | StateName::Checking
-                )
+                ) || (t.state == StateName::Moving && !t.finished)
             })
             .count();
         let mut done: Vec<_> = list.iter().filter(|t| t.finished).collect();
@@ -713,16 +714,34 @@ impl SideView {
     }
 
     fn pick_ratio(&mut self, r: Option<f32>, cx: &mut Context<Self>) {
-        self.model.update(cx, |m, cx| {
-            let call = m.backend().set_default_ratio(r);
-            m.act(
+        let save = move |m: &mut AppModel, cx: &mut Context<AppModel>| {
+            m.save_engine_settings(
+                Lane::Settings,
                 L(
                     "Couldn't change the ratio limit",
                     "Не удалось сменить предел раздачи",
                 ),
-                call,
+                move |s| s.default_ratio_limit = r,
+                move |b| b.set_default_ratio(r),
                 cx,
-            )
+            );
+        };
+        self.model.update(cx, |m, cx| {
+            let Some(s) = m.engine_now() else { return };
+            let next = ShareTry {
+                share: s.share,
+                ratio: r,
+                seed_time_mins: s.default_seed_time_mins,
+            };
+            if !removals::possible(m, &next) {
+                return save(m, cx);
+            }
+            let answer = removals::ask(m, next, false, cx);
+            cx.spawn(async move |this: WeakEntity<AppModel>, cx: &mut AsyncApp| {
+                if answer.await {
+                    let _ = this.update(cx, save);
+                }
+            })
             .detach();
         });
     }

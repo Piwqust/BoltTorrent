@@ -17,7 +17,6 @@ buffers.workspace = true
 bencode.workspace = true
 clone_to_owned.workspace = true
 librqbit-core.workspace = true
-bitvec.workspace = true
 anyhow.workspace = true
 bytes.workspace = true
 itertools.workspace = true

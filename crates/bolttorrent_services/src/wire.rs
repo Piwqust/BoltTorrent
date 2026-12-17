@@ -197,6 +197,7 @@ fn state_name(s: &SeedState) -> (&'static str, Option<f32>) {
         SeedState::WaitingAdapter => ("waiting_adapter", None),
         SeedState::WaitingNetwork => ("waiting_network", None),
         SeedState::Checking { fraction } => ("checking", Some(*fraction)),
+        SeedState::Moving { fraction } => ("moving", Some(*fraction)),
         SeedState::Seeding => ("seeding", None),
         SeedState::Downloading => ("downloading", None),
         SeedState::Queued => ("queued", None),
@@ -340,7 +341,7 @@ pub fn snapshot(
             blocklist: s.settings.blocklist.clone(),
             blocklist_count: s.blocklist_count,
             banned: s.settings.banned.clone(),
-            intake_proxy: s.settings.intake_proxy.clone(),
+            intake_proxy: s.settings.intake_proxy.as_deref().map(without_login),
             air_encryption: s.settings.air_encryption.as_str(),
             intake_encryption: s.settings.intake_encryption.as_str(),
         },
@@ -352,6 +353,18 @@ pub fn snapshot(
         }),
         events_rev: s.events_rev,
     }
+}
+
+/// A proxy's address without its user name and password: the local API has no token, every
+/// program on this computer may ask it.
+fn without_login(proxy: &str) -> String {
+    let Ok(mut url) = url::Url::parse(proxy) else {
+        return String::new();
+    };
+    if url.set_username("").is_err() || url.set_password(None).is_err() {
+        return String::new();
+    }
+    url.to_string()
 }
 
 #[derive(Serialize)]

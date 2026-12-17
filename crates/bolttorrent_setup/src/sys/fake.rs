@@ -42,6 +42,8 @@ struct Fault {
     os_error: i32,
     /// For `Write`: how many bytes go through before it fails.
     after: u64,
+    /// How many more times it hits (none: until it is cleared).
+    times: Option<u32>,
 }
 
 /// Real files with faults on demand.
@@ -74,7 +76,16 @@ impl TestFs {
             path: path.to_lowercase(),
             os_error,
             after: 0,
+            times: None,
         });
+    }
+
+    /// The same, but only the next `times` times: a scanner that lets go after a moment.
+    pub fn fail_times(&self, op: Op, path: &str, os_error: i32, times: u32) {
+        self.fail(op, path, os_error);
+        if let Some(f) = self.lock().last_mut() {
+            f.times = Some(times);
+        }
     }
 
     /// Writing a file whose path contains `path` fails after `after` bytes (a disk that fills up).
@@ -84,6 +95,7 @@ impl TestFs {
             path: path.to_lowercase(),
             os_error,
             after,
+            times: None,
         });
     }
 
@@ -106,10 +118,12 @@ impl TestFs {
 
     fn fault(&self, op: Op, p: &Path) -> Option<Fault> {
         let text = p.to_string_lossy().to_lowercase();
-        self.lock()
-            .iter()
-            .find(|f| f.op == op && text.contains(&f.path))
-            .cloned()
+        let mut faults = self.lock();
+        let f = faults
+            .iter_mut()
+            .find(|f| f.op == op && text.contains(&f.path) && f.times != Some(0))?;
+        f.times = f.times.map(|n| n - 1);
+        Some(f.clone())
     }
 
     fn check(&self, op: Op, p: &Path) -> io::Result<()> {
@@ -300,6 +314,11 @@ pub enum Behaviour {
     ClosesOnWmClose,
     /// Stays until it is killed (a hung app).
     Stubborn,
+    /// On its way out by itself: gone after it was waited for this many times (the app that
+    /// started its own update; one that finishes a file move first takes longer).
+    Leaves { waits: u32 },
+    /// Listens for its own process id (a BoltTorrent later than 2.1.0).
+    Listens,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -363,6 +382,18 @@ impl Procs for FakeProcs {
             })
             .collect()
     }
+    fn signal_quit(&self, pid: u32) -> bool {
+        let heard = {
+            let mut procs = self.lock();
+            let before = procs.len();
+            procs.retain(|p| !(p.pid == pid && p.behaviour == Behaviour::Listens));
+            procs.len() != before
+        };
+        if heard {
+            self.note(format!("signal-quit {pid}"));
+        }
+        heard
+    }
     fn ask_quit(&self, app: &Path) -> io::Result<()> {
         self.note(format!("ask-quit {}", app.display()));
         let dir = app.parent().unwrap_or(app).to_owned();
@@ -378,6 +409,13 @@ impl Procs for FakeProcs {
         had
     }
     fn wait_exit(&self, pid: u32, _timeout: Duration) -> bool {
+        self.lock().retain_mut(|p| match &mut p.behaviour {
+            Behaviour::Leaves { waits } if p.pid == pid => {
+                *waits = waits.saturating_sub(1);
+                *waits > 0
+            }
+            _ => true,
+        });
         !self.has(pid)
     }
     fn kill(&self, pid: u32) -> io::Result<()> {
@@ -422,6 +460,9 @@ impl Procs for SandboxProcs {
             out.extend(super::real::RealProcs.running_in(dir));
         }
         out
+    }
+    fn signal_quit(&self, pid: u32) -> bool {
+        self.fake.signal_quit(pid)
     }
     fn ask_quit(&self, app: &Path) -> io::Result<()> {
         self.fake.ask_quit(app)

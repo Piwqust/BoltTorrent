@@ -147,6 +147,20 @@ pub fn read_zone_identifier(file: &Path) -> Option<String> {
     std::fs::read_to_string(stream).ok()
 }
 
+/// Gives the copy of a file the mark its original has. A drive without streams keeps none.
+pub(crate) fn copy_zone_identifier(from: &Path, to: &Path) {
+    #[cfg(windows)]
+    if let Some(zone) = read_zone_identifier(from) {
+        let mut stream = to.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        if let Err(e) = std::fs::write(stream, zone) {
+            tracing::debug!("No Mark-of-the-Web on {}: {e}", to.display());
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (from, to);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

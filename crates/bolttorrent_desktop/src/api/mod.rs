@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 
+pub use bolttorrent_core::{Batch, TorrentMeta};
 pub use types::*;
 
 /// What every engine call returns.
@@ -40,8 +41,11 @@ pub enum BackendEvent {
         action: AfterDone,
         seconds: u64,
     },
-    /// The countdown was cancelled: a new download started (`onAfterDone` with seconds 0).
+    /// Downloads, network status or the selected power action changed during the countdown.
     AfterDoneCancelled,
+    /// The power action was used, or its countdown was cancelled by hand: the choice is
+    /// "nothing" again.
+    AfterDoneOver,
     /// Every achievement, after an unlock or a change of progress.
     Achievements(Vec<AwardState>),
     /// What is known of a new version of BoltTorrent changed.
@@ -75,9 +79,14 @@ pub trait Backend: Send + Sync + 'static {
     fn preview(&self, source: Source, air_folder: Option<String>, kind: Kind) -> Call<Preview>;
     /// Returns the info hash of the added torrent.
     fn add(&self, req: AddRequest) -> Call<String>;
-    fn set_paused(&self, hash: &str, paused: bool) -> Call<()>;
+    /// Pauses or resumes one torrent, or several at once (`Engine::set_paused_many`: several
+    /// leave the finished ones at their limits alone when a paused one is among them).
+    fn set_paused(&self, hashes: Vec<String>, paused: bool) -> Call<Batch>;
+    /// "Pause all" and "Resume all" of one network, or of both.
+    fn pause_all(&self, kind: Option<Kind>, paused: bool) -> Call<Batch>;
     fn recheck(&self, hash: &str) -> Call<()>;
-    fn remove(&self, hash: &str, delete_files: bool) -> Call<()>;
+    fn recheck_many(&self, hashes: Vec<String>) -> Call<Batch>;
+    fn remove_many(&self, hashes: Vec<String>, delete_files: bool) -> Call<Batch>;
     fn set_files(&self, hash: &str, files: Vec<u32>) -> Call<()>;
     fn move_in_queue(&self, hash: &str, pos: u32) -> Call<()>;
     fn set_ratio(&self, hash: &str, ratio: Option<f32>) -> Call<()>;
@@ -90,6 +99,8 @@ pub trait Backend: Send + Sync + 'static {
     fn session_stats(&self) -> Call<SessionStats>;
     /// KiB/s; None = no cap.
     fn set_limits(&self, upload_kib: Option<u32>, download_kib: Option<u32>) -> Call<()>;
+    /// The caps outside the schedule's hours; while those are on, they wait for their end.
+    fn set_normal_limits(&self, upload_kib: Option<u32>, download_kib: Option<u32>) -> Call<()>;
     /// LSD and UPnP exist only for Intake; Air refuses them.
     fn set_network(&self, kind: Kind, net: NetworkSettings) -> Call<()>;
     /// "ip:port" per line; returns how many were accepted.
@@ -109,7 +120,16 @@ pub trait Backend: Send + Sync + 'static {
     fn logs(&self) -> Call<Vec<LogLine>>;
 
     fn app_settings(&self) -> Call<AppSettings>;
+    /// Some saved settings could not be read at this start: the copy of the file as it was.
+    fn damaged_settings(&self) -> Option<String> {
+        None
+    }
     fn set_app_settings(&self, s: AppSettings) -> Call<()>;
+    /// Saves only what differs between `base` (the settings as the window last read them) and
+    /// `next`, over the settings as they are now.
+    fn edit_app_settings(&self, _base: AppSettings, next: AppSettings) -> Call<()> {
+        self.set_app_settings(next)
+    }
     fn free_space(&self, path: &str) -> Call<Option<u64>>;
     /// Opens the folder (or selects the file) in Explorer.
     fn reveal(&self, path: &str) -> Call<()>;
@@ -127,19 +147,15 @@ pub trait Backend: Send + Sync + 'static {
     fn set_file_priority(&self, hash: &str, indices: Vec<u32>, priority: Priority) -> Call<()>;
     fn trackers(&self, hash: &str) -> Call<Vec<TrackerRow>>;
     fn add_trackers(&self, hash: &str, urls: Vec<String>) -> Call<()>;
-    fn remove_tracker(&self, hash: &str, index: u32) -> Call<()>;
+    /// By its address (`TrackerRow::id`); gives back what `restore_tracker` puts in its place.
+    fn remove_tracker(&self, hash: &str, id: u64) -> Call<RemovedTracker>;
+    fn restore_tracker(&self, hash: &str, tracker: RemovedTracker) -> Call<()>;
     fn reannounce(&self, hash: &str) -> Call<()>;
     /// Intake only: moves the files and carries on from the new folder.
     fn move_storage(&self, hash: &str, folder: String) -> Call<()>;
     /// Air only: seeds from a folder the owner has already put the files in (nothing is moved;
     /// the files are checked, then verified again).
     fn relocate(&self, hash: &str, folder: String) -> Call<()>;
-    fn set_seed_limits(
-        &self,
-        hash: &str,
-        ratio: Option<f32>,
-        seed_time_mins: Option<u32>,
-    ) -> Call<()>;
     fn set_forced(&self, hash: &str, forced: bool) -> Call<()>;
     fn set_torrent_meta(
         &self,
@@ -148,10 +164,15 @@ pub trait Backend: Send + Sync + 'static {
         category: Option<String>,
         tags: Vec<String>,
     ) -> Call<()>;
+    fn set_torrents_meta(&self, edits: Vec<TorrentMeta>) -> Call<Batch>;
     fn torrent_info(&self, hash: &str) -> Call<TorrentInfo>;
     fn magnet_link(&self, hash: &str) -> Call<String>;
     fn set_engine_options(&self, o: EngineOptions) -> Call<()>;
     fn set_categories(&self, categories: Vec<Category>) -> Call<()>;
+    /// Renames a category for its torrents, the watched folders and the RSS rules.
+    fn rename_category(&self, from: &str, to: &str) -> Call<()>;
+    /// `set_categories`, and the torrents of `filed` go back where they were filed.
+    fn restore_categories(&self, categories: Vec<Category>, filed: Vec<Filed>) -> Call<()>;
     fn ban_peer(&self, addr: &str) -> Call<()>;
     /// Restarts that tab's session.
     fn set_encryption(&self, kind: Kind, mode: Encryption) -> Call<()>;
@@ -160,8 +181,16 @@ pub trait Backend: Send + Sync + 'static {
     fn set_ports(&self, air: Option<u16>, intake: Option<u16>) -> Call<()>;
     fn adapters(&self) -> Call<Vec<AdapterInfo>>;
     /// None = follow Windows routing.
+    /// Binds Air to this adapter (None: the one config.toml names); Air restarts on it.
+    fn set_air_adapter(&self, name: Option<String>) -> Call<()>;
     fn set_intake_adapter(&self, name: Option<String>) -> Call<()>;
     fn unban_peer(&self, ip: &str) -> Call<()>;
+    /// What a qBittorrent on this computer has that is not here yet.
+    fn qb_look(&self) -> Call<QbLook>;
+    /// Torrents done and all of them, while `qb_import` runs.
+    fn qb_progress(&self) -> Option<(usize, usize)>;
+    /// Adds qBittorrent's torrents to Intake where their files are; `stopped`: all stopped.
+    fn qb_import(&self, stopped: bool) -> Call<QbImported>;
 
     // ---- automation --------------------------------------------------------------------------
     fn rss_feeds(&self) -> Call<Vec<RssFeed>>;
@@ -220,6 +249,11 @@ pub trait Backend: Send + Sync + 'static {
     /// The share limit action, inactive seeding time, match all, the overall queue cap and the
     /// slow-torrent exemption.
     fn set_share_settings(&self, share: ShareSettings) -> Call<()>;
+    /// The downloads these global limits would remove at once, though nothing removes them now
+    /// (true: with their files).
+    fn would_remove(&self, limits: ShareTry) -> Call<Vec<(String, bool)>>;
+    /// Keeps these downloads whatever the global action becomes.
+    fn keep_at_limit(&self, hashes: Vec<String>) -> Call<()>;
     /// Rate-limit rules, upload slots, outgoing connections of seeds and requests per peer.
     fn set_peer_rules(&self, rules: PeerRules) -> Call<()>;
     /// The Quiet mode's upload and download limits, KiB/s; None = as before.
@@ -288,6 +322,12 @@ pub trait Backend: Send + Sync + 'static {
     /// Whether the session of `kind` (None: either) is paused: the engine's own state, which
     /// holds also when no torrent waits for the pause.
     fn session_paused(&self, kind: Option<Kind>) -> bool;
+    /// Whether files are being moved or deleted now: quitting waits for that.
+    fn moves_running(&self) -> bool {
+        false
+    }
+    /// Quitting: no finished download starts its move any more.
+    fn hold_new_moves(&self) {}
     // ---- updates of BoltTorrent itself (`bolttorrent_services::update`) ------------------------------
     fn update_view(&self) -> UpdateView;
     /// These three answer at once; how it goes comes as `BackendEvent::Update`.
@@ -297,8 +337,8 @@ pub trait Backend: Send + Sync + 'static {
     /// Starts the installer of the downloaded version; the window then quits. `minimized`: where
     /// BoltTorrent comes back.
     fn install_update(&self, minimized: bool) -> Call<()>;
-    /// A player is being sent a file now.
-    fn streaming(&self) -> bool {
+    /// A restart would cut something off: a file sent to a player, a move of files.
+    fn busy(&self) -> bool {
         false
     }
 }

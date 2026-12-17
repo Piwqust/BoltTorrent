@@ -17,7 +17,7 @@ pub enum Mark {
     /// Nobody has every piece, and the connected peers together lack some. `have`: the share of
     /// the pieces they do have.
     WontFinish { have: f32 },
-    /// Running and receiving nothing for this long; `alone`: without a single peer.
+    /// Running and receiving nothing for this long; `alone`: no peer is connected now.
     Stands { secs: u64, alone: bool, seeders: Option<u32> },
     /// So few sources that one leaving may stop it. `seeders`: in the swarm, when they are the
     /// reason.
@@ -119,13 +119,11 @@ impl Mark {
         match *self {
             Mark::WontFinish { .. } => L("Won't finish", "Не докачается").to_owned(),
             Mark::Few { .. } => L("Few sources", "Мало источников").to_owned(),
-            Mark::Stands { secs, alone, .. } => {
+            Mark::Stands { secs, .. } => {
                 let d = duration(secs);
-                match (lang(), alone) {
-                    (Lang::En, true) => format!("No peers for {d}"),
-                    (Lang::En, false) => format!("Receiving nothing for {d}"),
-                    (Lang::Ru, true) => format!("Стоит без пиров {d}"),
-                    (Lang::Ru, false) => format!("Стоит, ничего не приходит {d}"),
+                match lang() {
+                    Lang::En => format!("Receiving nothing for {d}"),
+                    Lang::Ru => format!("Стоит, ничего не приходит {d}"),
                 }
             }
             Mark::Silent { secs } => {
@@ -153,8 +151,9 @@ impl Mark {
             }
             Mark::Stands { alone, seeders, .. } => {
                 let why = match (alone, ru) {
-                    (true, true) => "За это время ни одного пира",
-                    (true, false) => "Not a single peer in all that time",
+                    // How long there have been none is not known, only that there are none now.
+                    (true, true) => "Сейчас не подключён ни один пир",
+                    (true, false) => "No peer is connected now",
                     (false, true) => "Пиры подключены, но не прислали ни байта",
                     (false, false) => "Peers are connected but have not sent a byte",
                 };
@@ -373,7 +372,7 @@ mod tests {
     #[test]
     fn only_what_runs_is_marked() {
         use StateName::*;
-        for state in [Paused, Queued, Checking, Done, Error, Seeding, WaitingNetwork] {
+        for state in [Paused, Queued, Checking, Moving, Done, Error, Seeding, WaitingNetwork] {
             let mut t = download();
             t.seeders = Some(0);
             t.stalled_secs = 9000;
@@ -396,7 +395,7 @@ mod tests {
         let _g = crate::i18n::TEST_LOCK.lock();
         crate::i18n::set_lang(Lang::Ru);
         let m = Mark::Stands { secs: 7200, alone: true, seeders: Some(0) };
-        assert_eq!(m.title(), "Стоит без пиров 2\u{a0}ч");
+        assert_eq!(m.title(), "Стоит, ничего не приходит 2\u{a0}ч");
         assert!(m.text().contains("раздающих в рое 0"));
         let m = Mark::Few { seeders: Some(1), copies: Some(1.2) };
         assert!(

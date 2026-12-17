@@ -1,12 +1,16 @@
 //! WebAPI v2: dispatch, `auth/*`, `sync/*`, `transfer/*` and `log/*`. The other groups live in
 //! `api_app`, `api_torrents` and `api_extra`.
 
-use std::{collections::HashSet, future::Future, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+    sync::Arc,
+};
 
 use hyper::{Method, StatusCode, header};
 use serde_json::{Map, Value, json};
 
-use bolttorrent_core::{SpeedMode, TorrentRow};
+use bolttorrent_core::{Batch, SpeedMode, TorrentRow};
 
 use super::{
     api_app, api_extra, api_torrents, auth,
@@ -47,7 +51,6 @@ pub struct Ctx<'a> {
     pub state: &'a Arc<AppState>,
     pub settings: &'a WebUiSettings,
     pub caller: &'a Caller,
-    pub conn: &'a Conn,
     pub p: Params,
 }
 
@@ -110,6 +113,14 @@ impl Ctx<'_> {
                 .collect(),
             false,
         ))
+    }
+
+    /// The answer to a command the engine did on all of `hashes` at once, by the rule of `each`.
+    pub fn answer(all: bool, batch: Batch) -> ApiResult {
+        match batch.failed.into_iter().chain(batch.left).next() {
+            Some((_, why)) if !all => Err(anyhow::anyhow!(why).into()),
+            _ => Ok(Reply::ok()),
+        }
     }
 
     /// Runs `f` for each torrent of `hashes`. With `all`, a torrent that refuses is skipped;
@@ -239,6 +250,13 @@ fn post_only(rest: &str) -> bool {
     })
 }
 
+/// A call that changes something is finished even when its client goes away meanwhile. Not the
+/// sign-in: a check whose client left counts nothing (`auth::Attempt`).
+pub fn runs_to_the_end(rest: &str) -> bool {
+    let rest = rest.trim_end_matches('/');
+    post_only(rest) && !rest.starts_with("auth/")
+}
+
 pub async fn dispatch(
     conn: &Conn,
     settings: &WebUiSettings,
@@ -265,14 +283,13 @@ pub async fn dispatch(
         state: &conn.state,
         settings,
         caller,
-        conn,
         p: params,
     };
     let result = match group {
         "auth" => auth_call(&mut ctx, name).await,
         "app" => api_app::call(&mut ctx, name).await,
         "torrents" => api_torrents::call(&mut ctx, name).await,
-        "sync" => sync_call(&ctx, name),
+        "sync" => sync_call(&ctx, name).await,
         "transfer" => transfer_call(&ctx, name).await,
         "log" => log_call(&ctx, name),
         "rss" | "search" | "torrentcreator" => api_extra::call(&mut ctx, group, name).await,
@@ -286,17 +303,6 @@ pub async fn dispatch(
 
 // ---- auth -------------------------------------------------------------------------------------
 
-fn session_cookie(sid: &str, ctx: &Ctx) -> String {
-    let secure = if ctx.conn.https && ctx.settings.secure_cookie {
-        "; Secure"
-    } else {
-        ""
-    };
-    format!(
-        "{}={sid}; HttpOnly; SameSite=Strict; path=/{secure}",
-        auth::COOKIE
-    )
-}
 
 async fn auth_call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
     let web = &ctx.state.webui;
@@ -305,7 +311,7 @@ async fn auth_call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
             let user = ctx.p.get("username").unwrap_or("").to_owned();
             let pass = ctx.p.get("password").unwrap_or("").to_owned();
             if auth::bypassed(ctx.caller.ip, ctx.settings) {
-                if matches!(ctx.caller.session, Some(auth::SessionKey::Client(_))) {
+                if matches!(ctx.caller.session, Some(auth::SessionKey::Client(..))) {
                     // let in without a password: whatever it sent is never checked or counted
                     return Ok(Reply::text(StatusCode::OK, "Ok."));
                 }
@@ -326,8 +332,7 @@ async fn auth_call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
             {
                 Ok(sid) => {
                     let mut r = Reply::text(StatusCode::OK, "Ok.");
-                    r.headers
-                        .push((header::SET_COOKIE, session_cookie(&sid, ctx)));
+                    r.headers.push(ctx.caller.set_cookie(&sid));
                     Ok(r)
                 }
                 Err(auth::LoginError::Banned) => Err(ApiError(
@@ -350,7 +355,7 @@ async fn auth_call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
                 header::SET_COOKIE,
                 format!(
                     "{}=; Max-Age=0; HttpOnly; SameSite=Strict; path=/",
-                    auth::COOKIE
+                    ctx.caller.cookie
                 ),
             ));
             Ok(r)
@@ -401,25 +406,26 @@ pub fn global_limits(state: &AppState) -> (u64, u64, bool) {
     let snap = state.engine.snapshot();
     let s = &snap.settings;
     let quiet = s.speed_mode == SpeedMode::Quiet;
-    let up_kib = if quiet {
-        Some(match s.alt.up_kib {
-            Some(k) => k,
-            None => {
-                let q = state.engine.config().quiet_upload_kib;
-                s.upload_limit_kib
-                    .filter(|&k| k > 0)
-                    .map_or(q, |f| f.min(q))
-            }
-        })
+    let (up, down) = if quiet {
+        quiet_limits(state)
     } else {
-        s.upload_limit_kib
+        (s.upload_limit_kib, s.download_limit_kib)
     };
-    let down_kib = match (quiet, s.alt.down_kib) {
-        (true, Some(k)) => Some(k),
-        _ => s.download_limit_kib,
-    };
-    let b = |k: Option<u32>| k.filter(|&k| k > 0).map_or(0, |k| u64::from(k) * 1024);
-    (b(up_kib), b(down_kib), quiet)
+    let b = |k: Option<u32>| k.map_or(0, |k| u64::from(k) * 1024);
+    (b(up), b(down), quiet)
+}
+
+/// (upload, download) limits of Quiet mode as they act, KiB/s, also while none is set: then the
+/// upload is held to config.toml's `quiet_upload_kib` and the download to its usual limit.
+pub fn quiet_limits(state: &AppState) -> (Option<u32>, Option<u32>) {
+    let snap = state.engine.snapshot();
+    let s = &snap.settings;
+    let some = |k: Option<u32>| k.filter(|&k| k > 0);
+    let up = s.alt.up_kib.unwrap_or_else(|| {
+        let q = state.engine.config().quiet_upload_kib;
+        some(s.upload_limit_kib).map_or(q, |f| f.min(q))
+    });
+    (some(Some(up)), some(s.alt.down_kib.or(s.download_limit_kib)))
 }
 
 /// The status bar data (`transfer/info`, `server_state`).
@@ -489,35 +495,46 @@ pub fn server_state(state: &AppState) -> Map<String, Value> {
     }
 }
 
+/// What the list needs of each torrent besides its row, by info hash.
+type Infos = HashMap<String, Arc<qb::StaticInfo>>;
+
 /// Every torrent as qBittorrent shows it, by hash; also updates `last_activity`.
 pub fn torrents_map(state: &AppState) -> Map<String, Value> {
     let snap = state.engine.snapshot();
-    let now = qb::unix_now();
-    let ranks = qb::queue_ranks(&snap.torrents);
-    let mut activity = state.webui.activity.lock();
-    activity.retain(|h, _| snap.torrents.iter().any(|t| &t.info_hash == h));
+    let infos = qb::static_infos(state, &snap.torrents);
+    list_json(&snap.torrents, &infos, &mut state.webui.activity.lock(), qb::unix_now())
+}
+
+fn list_json(
+    torrents: &[TorrentRow],
+    infos: &Infos,
+    activity: &mut HashMap<String, u64>,
+    now: u64,
+) -> Map<String, Value> {
+    let ranks = qb::queue_ranks(torrents);
+    let here: HashSet<&str> = torrents.iter().map(|t| t.info_hash.as_str()).collect();
+    activity.retain(|h, _| here.contains(h.as_str()));
+    let nothing = Arc::default();
     let mut out = Map::new();
-    for t in &snap.torrents {
-        let last = activity.entry(t.info_hash.clone()).or_insert(t.added_unix);
-        if t.up_speed_bps > 0 || t.down_speed_bps > 0 {
-            *last = now;
-        }
-        let info = qb::static_info(state, &t.info_hash);
+    for t in torrents {
+        let last = activity.entry(t.info_hash.clone()).or_default();
+        *last = qb::last_activity(t, *last, now);
+        let info = infos.get(&t.info_hash).unwrap_or(&nothing);
         let prio = ranks.get(&t.info_hash).copied().unwrap_or(0);
         out.insert(
             t.info_hash.clone(),
-            Value::Object(qb::torrent_json(t, &info, prio, *last, now)),
+            Value::Object(qb::torrent_json(t, info, prio, *last, now)),
         );
     }
     out
 }
 
 /// Tracker URL → hashes of the torrents that use it (`maindata.trackers`).
-fn trackers_map(state: &AppState) -> Map<String, Value> {
+fn trackers_map(torrents: &[TorrentRow], infos: &Infos) -> Map<String, Value> {
     let mut out: Map<String, Value> = Map::new();
-    for t in &state.engine.snapshot().torrents {
-        for url in qb::static_info(state, &t.info_hash).trackers {
-            let entry = out.entry(url).or_insert_with(|| json!([]));
+    for t in torrents {
+        for url in infos.get(&t.info_hash).iter().flat_map(|i| &i.trackers) {
+            let entry = out.entry(url.clone()).or_insert_with(|| json!([]));
             if let Value::Array(a) = entry {
                 a.push(json!(t.info_hash));
             }
@@ -527,13 +544,58 @@ fn trackers_map(state: &AppState) -> Map<String, Value> {
 }
 
 fn main_data(state: &AppState) -> Value {
+    let snap = state.engine.snapshot();
+    let infos = qb::static_infos(state, &snap.torrents);
+    let now = qb::unix_now();
     json!({
-        "torrents": torrents_map(state),
+        "torrents": list_json(&snap.torrents, &infos, &mut state.webui.activity.lock(), now),
         "categories": categories_json(state),
         "tags": all_tags(state),
         "server_state": server_state(state),
-        "trackers": trackers_map(state),
+        "trackers": trackers_map(&snap.torrents, &infos),
     })
+}
+
+/// Fields that only tell the time: they move while nothing happens to the torrent.
+const CLOCKS: [&str; 5] = [
+    "last_activity",
+    "reannounce",
+    "seeding_time",
+    "seen_complete",
+    "time_active",
+];
+/// How far a clock may go before it is worth sending on its own, seconds.
+const CLOCK_SLACK: u64 = 60;
+
+/// A torrent whose clocks alone went on keeps the ones the client has: a long list at rest
+/// would else be sent again with every poll. They go out with the torrent's next real change,
+/// or once they are a minute off.
+fn hold_clocks(old: &Value, new: &mut Value) {
+    let (Some(old), Some(new)) = (
+        old.get("torrents").and_then(Value::as_object),
+        new.get_mut("torrents").and_then(Value::as_object_mut),
+    ) else {
+        return;
+    };
+    for (hash, now) in new {
+        let (Some(Value::Object(was)), Value::Object(now)) = (old.get(hash), now) else {
+            continue;
+        };
+        let close = |k: &str, a: &Value, b: &Value| {
+            CLOCKS.contains(&k)
+                && matches!((a.as_u64(), b.as_u64()), (Some(a), Some(b)) if a.abs_diff(b) < CLOCK_SLACK)
+        };
+        let at_rest = now
+            .iter()
+            .all(|(k, v)| was.get(k).is_some_and(|w| w == v || close(k, w, v)));
+        if at_rest {
+            for k in CLOCKS {
+                if let Some(w) = was.get(k) {
+                    now.insert(k.to_owned(), w.clone());
+                }
+            }
+        }
+    }
 }
 
 /// The fields of `new` that differ from `old`.
@@ -630,35 +692,58 @@ pub fn main_delta(old: &Value, new: &Value) -> Map<String, Value> {
     out
 }
 
+/// Runs `f` on a thread that may take its time: a list of thousands of torrents is built,
+/// compared and written out there, not on the threads every other request needs.
+pub async fn off_thread(f: impl FnOnce() -> ApiResult + Send + 'static) -> ApiResult {
+    tokio::task::spawn_blocking(f).await.unwrap_or_else(|e| {
+        tracing::error!("Web UI: a request failed: {e}");
+        Err(ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error".into(),
+        ))
+    })
+}
+
 /// Answers a sync call from the session's memory: the full data when the client's `rid` is
 /// not the last one sent to it, else only what changed.
-fn sync_reply(
-    ctx: &Ctx,
+async fn sync_reply(
+    ctx: &Ctx<'_>,
     key: &str,
-    data: Value,
-    delta: impl FnOnce(&Value, &Value) -> Map<String, Value>,
-) -> Reply {
+    data: impl FnOnce() -> Value + Send + 'static,
+    delta: fn(&Value, &mut Value) -> Map<String, Value>,
+) -> ApiResult {
     let rid = ctx.p.i64("rid").unwrap_or(0);
-    let who = ctx.caller.session.as_ref();
-    let out = ctx.state.webui.auth.with_memory(who, key, |mem| {
-        let full = rid <= 0 || rid as u64 != mem.rid || mem.data.is_null();
-        let mut out = if full {
-            match data.clone() {
-                Value::Object(m) => m,
-                _ => Map::new(),
-            }
-        } else {
-            delta(&mem.data, &data)
-        };
-        mem.rid = mem.rid.wrapping_add(1).max(1);
-        mem.data = data;
-        out.insert("rid".into(), json!(mem.rid));
-        if full {
-            out.insert("full_update".into(), json!(true));
+    let memory = ctx.state.webui.auth.memory(ctx.caller.session.as_ref(), key);
+    off_thread(move || {
+        // two polls of one client wait for each other; nobody else does
+        let mut mem = memory.lock();
+        Ok(Reply::json(&answer_sync(&mut mem, rid, data(), delta)))
+    })
+    .await
+}
+
+fn answer_sync(
+    mem: &mut auth::Memory,
+    rid: i64,
+    mut data: Value,
+    delta: fn(&Value, &mut Value) -> Map<String, Value>,
+) -> Value {
+    let full = rid <= 0 || rid as u64 != mem.rid || mem.data.is_null();
+    let mut out = if full {
+        match data.clone() {
+            Value::Object(m) => m,
+            _ => Map::new(),
         }
-        out
-    });
-    Reply::json(&Value::Object(out))
+    } else {
+        delta(&mem.data, &mut data)
+    };
+    mem.rid = mem.rid.wrapping_add(1).max(1);
+    mem.data = data;
+    out.insert("rid".into(), json!(mem.rid));
+    if full {
+        out.insert("full_update".into(), json!(true));
+    }
+    Value::Object(out)
 }
 
 /// qBittorrent's words for each peer flag (`flags_desc`).
@@ -737,18 +822,23 @@ fn peers_delta(old: &Value, new: &Value) -> Map<String, Value> {
     out
 }
 
-fn sync_call(ctx: &Ctx, name: &str) -> ApiResult {
+async fn sync_call(ctx: &Ctx<'_>, name: &str) -> ApiResult {
+    let state = ctx.state.clone();
     match name {
-        "maindata" => Ok(sync_reply(ctx, "main", main_data(ctx.state), main_delta)),
+        "maindata" => {
+            sync_reply(ctx, "main", move || main_data(&state), |old, new| {
+                hold_clocks(old, new);
+                main_delta(old, new)
+            })
+            .await
+        }
         "torrentPeers" => {
             let t = ctx.torrent()?;
             let key = format!("peers:{}", t.info_hash);
-            Ok(sync_reply(
-                ctx,
-                &key,
-                peers_data(ctx.state, &t),
-                peers_delta,
-            ))
+            sync_reply(ctx, &key, move || peers_data(&state, &t), |old, new| {
+                peers_delta(old, new)
+            })
+            .await
         }
         _ => Err(not_found("Endpoint does not exist")),
     }
@@ -847,11 +937,12 @@ async fn transfer_call(ctx: &Ctx<'_>, name: &str) -> ApiResult {
         }
         "getSpeedLimits" => {
             let b = |k: Option<u32>| k.map_or(0, |k| u64::from(k) * 1024);
+            let (alt_up, alt_down) = quiet_limits(ctx.state);
             Ok(Reply::json(&json!({
                 "up_limit": b(s.upload_limit_kib),
                 "dl_limit": b(s.download_limit_kib),
-                "alt_up_limit": b(s.alt.up_kib),
-                "alt_dl_limit": b(s.alt.down_kib),
+                "alt_up_limit": b(alt_up),
+                "alt_dl_limit": b(alt_down),
             })))
         }
         "setSpeedLimits" => {
@@ -861,8 +952,11 @@ async fn transfer_call(ctx: &Ctx<'_>, name: &str) -> ApiResult {
             };
             let up = pick("up_limit", s.upload_limit_kib);
             let dn = pick("dl_limit", s.download_limit_kib);
-            let alt_up = pick("alt_up_limit", s.alt.up_kib);
-            let alt_dn = pick("alt_dl_limit", s.alt.down_kib);
+            // the numbers shown sent back: what was not set stays so
+            let (shown_up, shown_dn) = quiet_limits(ctx.state);
+            let keep = |new: Option<u32>, shown, set| if new == shown { set } else { new };
+            let alt_up = keep(pick("alt_up_limit", shown_up), shown_up, s.alt.up_kib);
+            let alt_dn = keep(pick("alt_dl_limit", shown_dn), shown_dn, s.alt.down_kib);
             engine.set_limits(up, dn).await?;
             engine.set_alt_limits(alt_up, alt_dn).await?;
             Ok(Reply::ok())
@@ -935,6 +1029,8 @@ fn log_call(ctx: &Ctx, name: &str) -> ApiResult {
 
 #[cfg(test)]
 mod tests {
+    use bolttorrent_core::{Kind, SeedState, TrackerRow};
+
     use super::*;
 
     #[test]
@@ -967,6 +1063,99 @@ mod tests {
         assert_eq!(d["server_state"], json!({"up_info_speed": 3}));
         assert!(d.get("trackers").is_none());
         assert!(main_delta(&new, &new).is_empty());
+    }
+
+    /// Thousands of torrents at rest: stopped, seeding to nobody, waiting for peers. A poll
+    /// that finds nothing new sends none of them, whatever their clocks say.
+    #[test]
+    fn a_quiet_poll_of_a_long_list_sends_no_torrents() {
+        const N: usize = 4000;
+        const NOW: u64 = 1_800_000_000;
+        // the list as the engine would show it `secs` after the first poll
+        let rows = |secs: u64| -> Vec<TorrentRow> {
+            (0..N)
+                .map(|i| {
+                    let mut t = TorrentRow {
+                        info_hash: format!("{i:040x}"),
+                        name: format!("Torrent number {i}"),
+                        added_unix: NOW - 1_000_000 + i as u64,
+                        total_bytes: 1000,
+                        selected_bytes: 1000,
+                        kind: Kind::Intake,
+                        ..Default::default()
+                    };
+                    match i % 4 {
+                        0 | 1 => {
+                            t.finished = true;
+                            t.finished_unix = Some(t.added_unix + 60);
+                            t.progress_bytes = 1000;
+                            t.uploaded_bytes = 500;
+                            t.seeding_secs = 5000;
+                            t.idle_secs = 900;
+                            t.state = SeedState::Paused;
+                            if i % 4 == 1 {
+                                t.state = SeedState::Seeding;
+                                t.seeding_secs += secs;
+                                t.idle_secs += secs;
+                                t.trackers = vec![TrackerRow {
+                                    host: "tracker.example".into(),
+                                    seeders: None,
+                                    leechers: None,
+                                    last_ok_secs: Some(100 + secs),
+                                    next_announce_secs: Some(1700 - secs),
+                                    error: None,
+                                    contacted: true,
+                                    warning: None,
+                                }];
+                            }
+                        }
+                        2 => t.state = SeedState::Paused,
+                        _ => {
+                            t.state = SeedState::Downloading;
+                            t.stalled_secs = 100 + secs;
+                        }
+                    }
+                    t
+                })
+                .collect()
+        };
+        let infos: Infos = HashMap::new();
+        let mut activity = HashMap::new();
+        let mut mem = auth::Memory::default();
+        let mut poll = |rows: &[TorrentRow], rid: i64, secs: u64| {
+            let data = json!({ "torrents": list_json(rows, &infos, &mut activity, NOW + secs) });
+            answer_sync(&mut mem, rid, data, |old, new| {
+                hold_clocks(old, new);
+                main_delta(old, new)
+            })
+        };
+        let first = poll(&rows(0), 0, 0);
+        assert_eq!(first["full_update"], true);
+        assert_eq!(first["torrents"].as_object().unwrap().len(), N);
+        // quiet polls over a minute: nothing but the answer's number
+        for (n, secs) in (1..).zip([1, 2, 3, 20, 59]) {
+            let quiet = poll(&rows(secs), n, secs);
+            assert_eq!(quiet, json!({ "rid": n + 1 }), "poll {n}");
+        }
+        // one torrent moves: it alone is sent, its clocks with it
+        let mut moved = rows(59);
+        moved[1].up_speed_bps = 10;
+        let one = poll(&moved, 6, 59);
+        let sent = one["torrents"].as_object().unwrap();
+        assert_eq!(sent.len(), 1, "{one}");
+        let sent = &sent[&moved[1].info_hash];
+        assert_eq!(sent["upspeed"], 10);
+        assert_eq!(sent["seeding_time"], 5059);
+        assert!(sent.get("name").is_none());
+        // the clocks of those that run are told once they are a minute off, and only they
+        let later = poll(&rows(90), 7, 90);
+        let sent = later["torrents"].as_object().unwrap();
+        assert_eq!(sent.len(), N / 2, "the running half");
+        for (hash, t) in sent.iter().filter(|(h, _)| **h != moved[1].info_hash) {
+            for k in t.as_object().unwrap().keys() {
+                assert!(CLOCKS.contains(&k.as_str()), "{hash}: {k}");
+            }
+        }
     }
 
     #[test]

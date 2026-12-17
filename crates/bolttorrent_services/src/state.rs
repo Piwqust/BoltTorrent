@@ -4,10 +4,7 @@
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
+    sync::Arc,
     time::Duration,
 };
 
@@ -89,6 +86,30 @@ pub struct AppSettings {
     /// qBittorrent's Behaviour that the window keeps (`behaviour.rs`).
     #[serde(default)]
     pub behaviour: crate::behaviour::WindowBehaviour,
+}
+
+/// `now` with the fields that differ between `base` and `next` as in `next`, those of nested
+/// groups one by one (the lock's password and the title's speeds are both in `behaviour`).
+pub(crate) fn merged(now: &AppSettings, base: &AppSettings, next: &AppSettings) -> AppSettings {
+    use serde_json::Value;
+    fn put(now: &mut Value, base: &Value, next: &Value) {
+        if let (Value::Object(n), Value::Object(b), Value::Object(x)) = (&mut *now, base, next) {
+            for (k, v) in x {
+                let was = b.get(k).unwrap_or(&Value::Null);
+                if was != v {
+                    put(n.entry(k.clone()).or_insert(Value::Null), was, v);
+                }
+            }
+        } else {
+            *now = next.clone();
+        }
+    }
+    let json = |s: &AppSettings| serde_json::to_value(s);
+    let (Ok(mut out), Ok(b), Ok(x)) = (json(now), json(base), json(next)) else {
+        return next.clone();
+    };
+    put(&mut out, &b, &x);
+    serde_json::from_value(out).unwrap_or_else(|_| next.clone())
 }
 
 fn enabled() -> bool {
@@ -191,6 +212,7 @@ pub fn update_window_json(
     edit: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>),
 ) -> anyhow::Result<()> {
     let _guard = WINDOW_JSON_LOCK.lock();
+    crate::files::writable(path)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -204,32 +226,24 @@ pub fn update_window_json(
         Err(e) => return Err(e.into()),
     };
     edit(&mut map);
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(
-        &tmp,
-        serde_json::to_vec_pretty(&serde_json::Value::Object(map))?,
-    )?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    bolttorrent_core::store::save_json(path, &map)
+}
+
+/// `window.json` before the services start, whatever can be read of it.
+fn peek(data_dir: &Path) -> Saved {
+    std::fs::read(data_dir.join("window.json"))
+        .map(|b| crate::files::by_parts(&b).0)
+        .unwrap_or_default()
 }
 
 /// The log level the window last chose, read before anything logs.
 pub fn saved_log_level(data_dir: &Path) -> String {
-    std::fs::read(data_dir.join("window.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Saved>(&b).ok())
-        .and_then(|s| s.log_level)
-        .unwrap_or_else(default_log_level)
+    peek(data_dir).log_level.unwrap_or_else(default_log_level)
 }
 
 /// What to do about new versions, read before the services start (`update::install_at_start`).
 pub fn saved_update_mode(data_dir: &Path) -> crate::update::UpdateMode {
-    std::fs::read(data_dir.join("window.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Saved>(&b).ok())
-        .and_then(|s| s.behaviour)
-        .unwrap_or_default()
-        .updates
+    peek(data_dir).behaviour.unwrap_or_default().updates
 }
 
 pub struct AppState {
@@ -246,16 +260,7 @@ pub struct AppState {
     pub power: Mutex<Option<crate::power::Monitor>>,
     #[cfg(windows)]
     pub power_wake: tokio::sync::Notify,
-    /// Bumped to cancel a running countdown.
-    pub after_gen: AtomicU64,
-    /// Downloads seen under way and not finished yet; the countdown starts when all of them are.
-    pub waiting: Mutex<HashSet<String>>,
-    /// Whether the last snapshot had a download under way (rechecked when the countdown ends).
-    pub busy_now: AtomicBool,
-    /// A countdown is running.
-    pub counting: AtomicBool,
-    /// Serialises turning the local API on and off.
-    pub api_lock: tokio::sync::Mutex<()>,
+    completion: Mutex<Completion>,
     pub logging: crate::logs::Logging,
     /// The loopback server for players: its port and path secret.
     pub streams: Mutex<Option<crate::server::Streams>>,
@@ -270,6 +275,8 @@ pub struct AppState {
     pub schedule: crate::schedule::Scheduler,
     pub achievements: crate::achievements::Achievements,
     settings_file: PathBuf,
+    /// `window.json` as it was found, when some of it could not be read.
+    pub damaged: Option<PathBuf>,
     /// The qBittorrent-compatible Web UI and WebAPI (`webui`).
     pub webui: crate::webui::WebUi,
     /// Notifications, e-mail and the "on added" program (`alerts.json`).
@@ -298,10 +305,10 @@ impl AppState {
     ) -> Self {
         let data_dir = engine.data_dir().to_path_buf();
         let settings_file = data_dir.join("window.json");
-        let saved: Saved = std::fs::read(&settings_file)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let (saved, damaged): (Saved, _) = {
+            let _guard = WINDOW_JSON_LOCK.lock();
+            crate::files::load_by_parts(&settings_file)
+        };
         let cfg = engine.config();
         let watch_dir = saved.watch_dir.unwrap_or_default();
         // one watch folder before there were several
@@ -344,7 +351,14 @@ impl AppState {
             eta_seconds: saved.eta_seconds,
             behaviour: saved
                 .behaviour
-                .and_then(|b| b.tidied().ok())
+                .and_then(|b| {
+                    // Only the lock's password can be refused: no password opens such a lock.
+                    let without_lock = crate::behaviour::WindowBehaviour {
+                        lock_hash: None,
+                        ..b.clone()
+                    };
+                    b.tidied().or_else(|_| without_lock.tidied()).ok()
+                })
                 .unwrap_or_default(),
         };
         if let Err(e) = logging
@@ -371,11 +385,7 @@ impl AppState {
             power: Mutex::new(None),
             #[cfg(windows)]
             power_wake: tokio::sync::Notify::new(),
-            after_gen: AtomicU64::new(0),
-            waiting: Mutex::new(HashSet::new()),
-            busy_now: AtomicBool::new(false),
-            counting: AtomicBool::new(false),
-            api_lock: tokio::sync::Mutex::new(()),
+            completion: Mutex::default(),
             logging,
             streams: Mutex::new(None),
             playing: std::sync::atomic::AtomicUsize::new(0),
@@ -386,6 +396,7 @@ impl AppState {
             schedule: crate::schedule::Scheduler::load(&data_dir),
             achievements: crate::achievements::Achievements::load(&data_dir),
             settings_file,
+            damaged,
             webui: crate::webui::WebUi::load(&data_dir),
             alerts: crate::alerts::AlertStore::load(&data_dir),
             plugins: crate::plugins::Plugins::load(&data_dir),
@@ -407,7 +418,9 @@ impl AppState {
 
     /// Keeps the window's settings. "Start with Windows" is left to the caller: it lives in the
     /// registry, not here.
-    fn store_settings(&self, cur: &mut AppSettings, next: AppSettings) -> anyhow::Result<()> {
+    fn store_settings(&self, active: &mut AppSettings, next: AppSettings) -> anyhow::Result<()> {
+        // A failed save must not change the running watch folders, the API or the power action.
+        let mut cur = active.clone();
         let theme = match next.theme.as_str() {
             "dark" | "light" | "system" => next.theme.clone(),
             _ => "system".to_owned(),
@@ -415,13 +428,6 @@ impl AppState {
         let schedule = next.schedule.clone().normalized()?;
         // Checked before anything changes; a log file that cannot be opened is refused.
         let behaviour = next.behaviour.clone().tidied()?;
-        if behaviour.log_file != cur.behaviour.log_file {
-            let data_dir = PathBuf::from(&cur.data_dir);
-            self.logging
-                .buffer
-                .file
-                .configure(&behaviour.log_file, &data_dir)?;
-        }
         let watch_dirs = clean_dirs(&next.watch_dirs);
         let run_on_done = next
             .run_on_done
@@ -432,10 +438,14 @@ impl AppState {
         {
             crate::notify::check_program(program).map_err(anyhow::Error::msg)?;
         }
-        if cur.after_done != next.after_done {
-            // a new choice starts from scratch: no countdown left from the old one
-            self.after_gen.fetch_add(1, Ordering::SeqCst);
-        }
+        let switch_log = (behaviour.log_file != cur.behaviour.log_file)
+            .then(|| {
+                self.logging
+                    .buffer
+                    .file
+                    .prepare(&behaviour.log_file, Path::new(&cur.data_dir))
+            })
+            .transpose()?;
         cur.theme = theme;
         cur.after_done = next.after_done;
         cur.download_dir = next.download_dir;
@@ -458,10 +468,7 @@ impl AppState {
         if next.api_port >= 1024 {
             cur.api_port = next.api_port;
         }
-        if cur.log_level != next.log_level {
-            self.logging.set_level(&next.log_level)?;
-            cur.log_level = next.log_level;
-        }
+        cur.log_level = next.log_level;
         let saved = Saved {
             theme: Some(cur.theme.clone()),
             download_dir: Some(cur.download_dir.clone()),
@@ -490,15 +497,55 @@ impl AppState {
         let serde_json::Value::Object(fields) = value else {
             anyhow::bail!("unexpected serialized settings");
         };
-        update_window_json(&self.settings_file, |map| {
-            for (k, v) in fields {
-                map.insert(k, v);
+        let change_level = active.log_level != cur.log_level;
+        if change_level {
+            self.logging.set_level(&cur.log_level)?;
+        }
+        if let Err(e) = update_window_json(&self.settings_file, |map| map.extend(fields)) {
+            if change_level {
+                let _ = self.logging.set_level(&active.log_level);
             }
-        })?;
+            return Err(e);
+        }
+        if let Some(apply) = switch_log {
+            apply();
+        }
+        if active.after_done != cur.after_done && self.cancel_countdown() {
+            let _ = self.events.send(ServiceEvent::AfterDoneCancelled);
+        }
         cur.keep_awake = next.keep_awake;
         cur.disk_guard = next.disk_guard;
         cur.disk_guard_min_gb = disk_guard_min_gb;
+        *active = cur;
         Ok(())
+    }
+
+    pub fn cancel_countdown(&self) -> bool {
+        self.completion.lock().timer.take().is_some()
+    }
+
+    /// "Cancel", in the window or in the notification of the countdown `of` (an old notification
+    /// must not stop a later one). The choice goes back to "nothing" with it.
+    pub fn cancel_after_done(&self, of: Option<&Arc<()>>) {
+        {
+            // in the order of `watch_after_done`
+            let mut settings = self.settings.lock();
+            let mut completion = self.completion.lock();
+            let live = completion.timer.as_ref();
+            if !live.is_some_and(|t| of.is_none_or(|o| Arc::ptr_eq(t, o))) {
+                return;
+            }
+            completion.timer = None;
+            settings.after_done = AfterDone::Nothing;
+        }
+        let _ = self.events.send(ServiceEvent::AfterDoneOver);
+    }
+
+    /// The choice is for one time, as in qBittorrent: left on, the next small download would put
+    /// the computer to sleep again.
+    fn after_done_used(&self) {
+        self.settings.lock().after_done = AfterDone::Nothing;
+        let _ = self.events.send(ServiceEvent::AfterDoneOver);
     }
 }
 
@@ -509,78 +556,117 @@ const COUNTDOWN: u64 = 60;
 
 fn busy(t: &TorrentRow) -> bool {
     t.kind == Kind::Intake
-        && matches!(
-            t.state,
-            SeedState::Downloading | SeedState::Queued | SeedState::Checking { .. }
-        )
+        && (t.move_waits
+            || matches!(
+                t.state,
+                SeedState::Downloading
+                    | SeedState::Queued
+                    | SeedState::Checking { .. }
+                    | SeedState::Moving { .. }
+            ))
 }
 
 /// True once every download that was seen under way has really finished. Pausing a download by
 /// hand takes it out of the count; removing it too. One that stopped on an error keeps the
 /// countdown from starting: the computer should not sleep over a failed download.
 pub fn downloads_done(waiting: &mut HashSet<String>, snap: &Snapshot) -> bool {
+    // Visit each row once even when thousands of torrents are queued. Count only
+    // downloads seen in progress, and forget removed or manually paused rows.
+    let mut present = HashSet::with_capacity(waiting.len());
+    let mut ready = true;
     for t in &snap.torrents {
-        if busy(t) && !t.finished {
-            waiting.insert(t.info_hash.clone());
+        if t.kind != Kind::Intake || t.pause_reason == Some(PauseReason::Manual) {
+            continue;
+        }
+        if busy(t) {
+            ready = false;
+            if !t.finished && !waiting.contains(&t.info_hash) {
+                waiting.insert(t.info_hash.clone());
+            }
+        }
+        if waiting.contains(&t.info_hash) {
+            present.insert(t.info_hash.as_str());
+            ready &= t.finished;
         }
     }
-    waiting.retain(|h| {
-        snap.torrents
-            .iter()
-            .any(|t| &t.info_hash == h && t.pause_reason != Some(PauseReason::Manual))
-    });
-    if snap.torrents.iter().any(busy) || waiting.is_empty() {
-        return false;
-    }
-    let all = waiting.iter().all(|h| {
-        snap.torrents
-            .iter()
-            .any(|t| &t.info_hash == h && t.finished)
-    });
-    if all {
+    waiting.retain(|h| present.contains(h.as_str()));
+    if ready && !waiting.is_empty() {
         waiting.clear();
+        return true;
     }
-    all
+    false
+}
+
+#[derive(Default)]
+struct Completion {
+    waiting: HashSet<String>,
+    // A cancelled sleeper can still wake after the next countdown has started.
+    timer: Option<Arc<()>>,
+}
+
+impl Completion {
+    fn start(&mut self) -> Arc<()> {
+        let token = Arc::new(());
+        self.timer = Some(token.clone());
+        token
+    }
+
+    fn finish(&mut self, token: &Arc<()>, snap: &Snapshot) -> bool {
+        if !self.timer.as_ref().is_some_and(|t| Arc::ptr_eq(t, token)) {
+            return false;
+        }
+        self.timer = None;
+        self.waiting.is_empty() && snap.intake_link.is_up() && !snap.torrents.iter().any(busy)
+    }
+
+    /// Stops a countdown that no longer holds; true when there was one. Files on their way to
+    /// another folder only put it off: it starts again once they are there.
+    fn interrupt(&mut self, snap: &Snapshot) -> bool {
+        if self.timer.is_none() || (snap.intake_link.is_up() && !snap.torrents.iter().any(busy)) {
+            return false;
+        }
+        self.timer = None;
+        let moving = |t: &&TorrentRow| matches!(t.state, SeedState::Moving { .. });
+        let moved = snap.torrents.iter().filter(moving);
+        self.waiting.extend(moved.map(|t| t.info_hash.clone()));
+        true
+    }
 }
 
 /// Starts the countdown when Intake is up and the last download has finished.
 pub fn watch_after_done(state: &Arc<AppState>, snap: &Snapshot) {
-    if !snap.intake_link.is_up() {
-        return;
-    }
-    let busy_any = snap.torrents.iter().any(busy);
-    state.busy_now.store(busy_any, Ordering::SeqCst);
-    // a new download during the countdown cancels it: the computer waits for that one too
-    if busy_any && state.counting.swap(false, Ordering::SeqCst) {
-        state.after_gen.fetch_add(1, Ordering::SeqCst);
+    // Settings before completion, as in store_settings. Never hold either across the wait.
+    let settings = state.settings.lock();
+    let action = settings.after_done;
+    let mut completion = state.completion.lock();
+    if completion.interrupt(snap) {
         let _ = state.events.send(ServiceEvent::AfterDoneCancelled);
     }
-    let done = downloads_done(&mut state.waiting.lock(), snap);
-    let action = state.settings.lock().after_done;
-    if !done || action == AfterDone::Nothing {
+    if !snap.intake_link.is_up()
+        || !downloads_done(&mut completion.waiting, snap)
+        || action == AfterDone::Nothing
+    {
         return;
     }
-    let generation = state.after_gen.fetch_add(1, Ordering::SeqCst) + 1;
-    state.counting.store(true, Ordering::SeqCst);
+    let token = completion.start();
     let _ = state.events.send(ServiceEvent::AfterDone {
         action,
         seconds: COUNTDOWN,
     });
+    // the window may be in the tray, where its own countdown is not seen
+    crate::notify::on_after_done(state, action, token.clone());
     let state = state.clone();
     state.rt.clone().spawn(async move {
         tokio::time::sleep(Duration::from_secs(COUNTDOWN)).await;
-        // the last look before acting: nothing started, nothing waiting (a failed download
-        // stays in `waiting`), the choice unchanged
-        let cancelled = state.after_gen.load(Ordering::SeqCst) != generation;
-        state.counting.store(false, Ordering::SeqCst);
-        if cancelled
-            || !state.engine.snapshot().intake_link.is_up()
-            || state.settings.lock().after_done != action
-            || state.busy_now.load(Ordering::SeqCst)
-            || !state.waiting.lock().is_empty()
+        // Check the latest engine snapshot even if its change notification is still queued.
+        if !state
+            .completion
+            .lock()
+            .finish(&token, &state.engine.snapshot())
         {
             return;
         }
+        state.after_done_used();
         match action {
             AfterDone::Sleep => {
                 if !sys::sleep() {
@@ -623,6 +709,59 @@ mod tests {
     }
 
     #[test]
+    fn an_old_timer_cannot_finish_or_disarm_its_replacement() {
+        let mut c = Completion::default();
+        let mut idle = snap(vec![]);
+        idle.intake_link = bolttorrent_core::IntakeLink::Up { listen_port: None };
+        let old = c.start();
+        let new = c.start();
+        assert!(!c.finish(&old, &idle));
+        assert!(c.finish(&new, &idle));
+        assert!(!c.finish(&new, &idle));
+        let pending = c.start();
+        idle.torrents
+            .push(row("new", SeedState::Downloading, false));
+        assert!(!c.finish(&pending, &idle));
+        let disconnected = c.start();
+        assert!(!c.finish(&disconnected, &snap(vec![])));
+    }
+
+    #[tokio::test]
+    async fn the_choice_is_for_one_time_and_cancel_takes_it_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::testserver::offline_state(dir.path());
+        let mut events = state.events.subscribe();
+        let mut over = || {
+            let mut n = 0;
+            while let Ok(e) = events.try_recv() {
+                n += usize::from(matches!(e, ServiceEvent::AfterDoneOver));
+            }
+            n
+        };
+        let chosen = || state.settings.lock().after_done;
+        let set = |v| state.settings.lock().after_done = v;
+        set(AfterDone::Sleep);
+        let old = state.completion.lock().start();
+        let now = state.completion.lock().start();
+        state.cancel_after_done(Some(&old));
+        assert_eq!((chosen(), over()), (AfterDone::Sleep, 0), "an old notification");
+        state.cancel_after_done(Some(&now));
+        assert_eq!((chosen(), over()), (AfterDone::Nothing, 1));
+        assert!(!state.cancel_countdown(), "the countdown is off too");
+        // the window's own button knows no countdown; without one it changes nothing
+        set(AfterDone::Shutdown);
+        state.cancel_after_done(None);
+        assert_eq!((chosen(), over()), (AfterDone::Shutdown, 0));
+        state.completion.lock().start();
+        state.cancel_after_done(None);
+        assert_eq!((chosen(), over()), (AfterDone::Nothing, 1));
+        // the countdown ran out: done once, and over
+        set(AfterDone::Sleep);
+        state.after_done_used();
+        assert_eq!((chosen(), over()), (AfterDone::Nothing, 1));
+    }
+
+    #[test]
     fn fires_once_when_the_downloads_finish() {
         let mut w = HashSet::new();
         assert!(!downloads_done(
@@ -637,6 +776,27 @@ mod tests {
             &mut w,
             &snap(vec![row("a", SeedState::Seeding, true)])
         ));
+    }
+
+    /// The computer does not sleep over files on their way to another drive.
+    #[test]
+    fn a_download_is_done_once_its_files_are_moved() {
+        let mut w = HashSet::new();
+        downloads_done(&mut w, &snap(vec![row("a", SeedState::Downloading, false)]));
+        let mut waits = row("a", SeedState::Seeding, true);
+        waits.move_waits = true;
+        assert!(!downloads_done(&mut w, &snap(vec![waits])), "its turn has not come");
+        let moving = || snap(vec![row("a", SeedState::Moving { fraction: 0.5 }, true)]);
+        assert!(!downloads_done(&mut w, &moving()));
+        let there = || snap(vec![row("a", SeedState::Seeding, true)]);
+        assert!(downloads_done(&mut w, &there()));
+        // A move that starts in the countdown puts it off until the files are there.
+        let mut c = Completion::default();
+        c.start();
+        assert!(c.interrupt(&moving()));
+        assert!(!downloads_done(&mut c.waiting, &moving()));
+        assert!(downloads_done(&mut c.waiting, &there()));
+        assert!(!c.interrupt(&moving()), "nothing was counting down");
     }
 
     #[test]

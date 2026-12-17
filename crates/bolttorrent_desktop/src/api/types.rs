@@ -43,12 +43,21 @@ pub enum StateName {
     /// Intake only: its session on the regular network is not running yet.
     WaitingNetwork,
     Checking,
+    /// Its files are on their way to another folder, or wait for their turn.
+    Moving,
     Seeding,
     Downloading,
     Queued,
     Paused,
     Done,
     Error,
+}
+
+impl StateName {
+    /// Its files are checked or moved: its bar and its percent are of that (`check_fraction`).
+    pub fn on_files(self) -> bool {
+        matches!(self, StateName::Checking | StateName::Moving)
+    }
 }
 
 /// What the biggest file of a torrent is, for the library tiles.
@@ -91,7 +100,7 @@ pub struct Torrent {
     pub name: String,
     pub kind: Kind,
     pub state: StateName,
-    /// 0..1 while state is `Checking`.
+    /// 0..1 while state is `Checking` or `Moving`: how far the check or the move is.
     pub check_fraction: Option<f32>,
     pub total_bytes: u64,
     /// Bytes of the chosen files (all of them for air).
@@ -172,7 +181,9 @@ pub struct Torrent {
 }
 
 /// Share limits, queue extras and rate-limit rules: the engine's own types.
-pub use bolttorrent_core::{AltSpeed, LimitChoice, PeerRules, SeedLimits, ShareAction, ShareSettings};
+pub use bolttorrent_core::{
+    AltSpeed, LimitChoice, PeerRules, SeedLimits, ShareAction, ShareSettings, ShareTry,
+};
 
 /// The copy milestones the engine marks: 1, 2, 5, 10, 20, 50, … ×.
 pub const COPY_MILESTONES: [u32; 10] = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
@@ -207,7 +218,8 @@ pub struct TorrentInfo {
 /// A tracker of a torrent; a personal key in the URL is masked.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackerRow {
-    pub index: u32,
+    /// The address itself in a number: what removing it goes by.
+    pub id: u64,
     pub url: String,
     pub tier: u32,
 }
@@ -290,16 +302,55 @@ pub enum Encryption {
     Off,
 }
 
+pub use bolttorrent_services::ScheduleNow;
+
+impl EngineSettings {
+    /// The quiet mode's upload cap, KiB/s (as the engine's `speed_rules` has it).
+    pub fn quiet_up_kib(&self) -> u32 {
+        let file = (self.quiet_upload_bps / 1024) as u32;
+        self.alt.up_kib.unwrap_or_else(|| {
+            let full = self.upload_limit_kib.filter(|&k| k > 0);
+            full.map_or(file, |full| full.min(file))
+        })
+    }
+
+    /// The caps in effect now, upload and download, KiB/s.
+    pub fn limits_now(&self) -> (Option<u32>, Option<u32>) {
+        if self.speed_mode == SpeedMode::Quiet {
+            (Some(self.quiet_up_kib()), self.alt.down_kib.or(self.download_limit_kib))
+        } else {
+            (self.upload_limit_kib, self.download_limit_kib)
+        }
+    }
+
+    /// The full mode's caps outside the schedule's hours, upload and download.
+    pub fn normal_limits(&self) -> (Option<u32>, Option<u32>) {
+        let now = (self.upload_limit_kib, self.download_limit_kib);
+        self.schedule_now.as_ref().map_or(now, |s| s.normal)
+    }
+
+    pub fn set_normal_limits(&mut self, up: Option<u32>, down: Option<u32>) {
+        if let Some(s) = &mut self.schedule_now {
+            s.normal = (up, down);
+        } else {
+            (self.upload_limit_kib, self.download_limit_kib) = (up, down);
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct EngineSettings {
     pub max_active_downloads: u32,
     pub default_ratio_limit: Option<f32>,
     pub speed_mode: SpeedMode,
-    /// The upload cap of the quiet mode, bytes per second.
+    /// The quiet mode's upload cap in config.toml, bytes per second: the cap while `alt` has
+    /// none (`quiet_up_kib` is the one in effect).
     pub quiet_upload_bps: u64,
-    /// Caps of the full mode, KiB/s; None = no cap. The download cap always applies.
+    /// Caps of the full mode, KiB/s; None = no cap. In the schedule's hours, the schedule's.
     pub upload_limit_kib: Option<u32>,
     pub download_limit_kib: Option<u32>,
+    /// The schedule's hours are on: the caps that come back after them, and when.
+    pub schedule_now: Option<ScheduleNow>,
     /// Air's DHT and uTP, both through the adapter.
     pub dht: bool,
     pub utp: bool,
@@ -330,6 +381,11 @@ pub struct EngineSettings {
     /// The port that was busy when the session started: it listens on `air_port` since.
     pub air_port_lost: Option<u16>,
     pub intake_port_lost: Option<u16>,
+    /// The port config.toml sets; the window cannot change it.
+    pub air_port_fixed: Option<u16>,
+    pub intake_port_fixed: Option<u16>,
+    /// Air's adapter chosen in the window. None = `AppSettings::interface`, config.toml's.
+    pub air_adapter: Option<String>,
     /// None = follow Windows routing.
     pub intake_adapter: Option<String>,
     /// Intake's disk options (qBittorrent: Options → Downloads): reserve wanted files' full size,
@@ -369,7 +425,7 @@ pub struct AirReach {
 /// Who connected in during a clock hour, and how long Air's session ran in it.
 pub use bolttorrent_core::AirHour;
 
-/// A network adapter Intake can be bound to.
+/// A network adapter Air or Intake can be bound to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AdapterInfo {
     pub name: String,
@@ -378,8 +434,10 @@ pub struct AdapterInfo {
     pub up: bool,
     /// Windows sends 0.0.0.0/0 through it.
     pub default_route: bool,
-    /// Air's adapter or a tunnel (TUN, WireGuard, Tailscale…).
+    /// It looks like a VPN or a tunnel (TUN, WireGuard, Tailscale…).
     pub vpn: bool,
+    /// The one Air is bound to.
+    pub air: bool,
 }
 
 /// Everything set_engine_options takes; all fields are sent every time.
@@ -682,7 +740,8 @@ pub struct AppSettings {
     pub theme: ThemePref,
     pub after_done: AfterDone,
     pub download_dir: String,
-    /// Adapter name from config.toml, read-only here.
+    /// Air's adapter as config.toml names it; the window's own choice is
+    /// `EngineSettings::air_adapter`.
     pub interface: String,
     pub config_path: String,
     pub data_dir: String,
@@ -775,6 +834,7 @@ pub struct RssItem {
 
 /// RSS settings besides the interval, feed list changes, and the notification and e-mail
 /// settings, as the services keep them.
+pub use bolttorrent_services::{QbImported, QbLook};
 pub use bolttorrent_services::{Alerts, FeedOp, Mail, MailSecurity, RssOptions};
 
 pub use bolttorrent_services::{
@@ -797,7 +857,8 @@ pub use bolttorrent_services::{AddressChoice, DynDnsService, WebUiSettings, WebU
 pub use bolttorrent_core::{I2pSettings, I2pState, I2pView};
 
 /// One HTTP source of a torrent: a BEP 19 web seed or a BEP 17 HTTP seed.
-pub use bolttorrent_core::web_seeds::HttpSource;
+pub use bolttorrent_core::adding::Filed;
+pub use bolttorrent_core::{RemovedTracker, web_seeds::HttpSource};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Associations {
@@ -919,6 +980,8 @@ pub struct Created {
     pub file: String,
     /// BEP 52: the v2 info hash of a v2 or hybrid torrent.
     pub info_hash_v2: Option<String>,
+    /// The file was made, but Air did not take it: why, in the engine's words.
+    pub seed_error: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -951,20 +1014,9 @@ pub struct LogLine {
 }
 
 impl Torrent {
-    /// The search box finds a torrent by its info hash too: the start of the v1 hash or of
-    /// the v2 one (BEP 52; a hybrid torrent has both), at least 6 hex digits, any case, as
-    /// pasted from a magnet link (`btih:`, `btmh:1220`) or on its own.
-    pub fn hash_matches(&self, query: &str) -> bool {
-        let q = query.trim().to_ascii_lowercase();
-        let q = q
-            .rsplit_once("btmh:1220")
-            .or_else(|| q.rsplit_once("btih:"))
-            .map_or(q.as_str(), |(_, h)| h);
-        let q = q.split(['&', ' ']).next().unwrap_or("");
-        if q.len() < 6 || !q.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return false;
-        }
-        let prefix = |h: &str| h.len() >= q.len() && h[..q.len()].eq_ignore_ascii_case(q);
+    /// Match an already validated prefix of the v1 or v2 info hash (BEP 52).
+    pub(crate) fn hash_prefix(&self, q: &str) -> bool {
+        let prefix = |h: &str| h.get(..q.len()).is_some_and(|p| p.eq_ignore_ascii_case(q));
         prefix(&self.info_hash) || self.info_hash_v2.as_deref().is_some_and(prefix)
     }
 }

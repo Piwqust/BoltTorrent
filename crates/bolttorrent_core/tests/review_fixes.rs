@@ -10,7 +10,7 @@ use std::{path::Path, time::Duration};
 
 use common::*;
 use librqbit::{CreateTorrentOptions, create_torrent, spawn_utils::BlockingSpawner};
-use bolttorrent_core::{AddingSettings, Config, Engine, Kind, SeedState, Source};
+use bolttorrent_core::{AddingSettings, Config, Engine, EventKind, Kind, SeedState, Source};
 use tokio::runtime::Handle;
 
 fn tracker_urls(engine: &Engine, hash: &str) -> Vec<String> {
@@ -382,5 +382,87 @@ async fn app_downloads_go_over_intakes_network() {
     let before = http.hits.lock().len();
     assert!(engine.fetch_over_intake(&url, 1024).await.is_err());
     assert_eq!(http.hits.lock().len(), before, "not around the proxy");
+    engine.shutdown().await;
+}
+
+/// A torrent that failed (its drive came up late) starts again once the cause is gone, from the
+/// pieces it is known to have; while the cause is there, the error comes back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn starting_a_failed_torrent_tries_again() {
+    init_logs();
+    let tmp = tempfile::tempdir().unwrap();
+    let tracker = FakeTracker::start().await;
+    let torrent = make_single(tmp.path(), 20, &tracker).await;
+    let cfg = test_config(tmp.path());
+    let start = || {
+        Engine::start(
+            cfg.clone(),
+            FakeProbe::new(&cfg.interface, true),
+            Handle::current(),
+        )
+        .unwrap()
+    };
+    let engine = start();
+    wait_link(&engine).await;
+    engine
+        .add(torrent.torrent_file.clone(), tmp.path())
+        .await
+        .unwrap();
+    let hash = torrent.hash.clone();
+    let is = |engine: &Engine, state: SeedState| row(engine, &torrent.hash).state == state;
+    wait_until("it seeds", 15, || is(&engine, SeedState::Seeding)).await;
+    engine.shutdown().await;
+
+    let away = tmp.path().join("away.bin");
+    std::fs::rename(&torrent.source_file, &away).unwrap();
+    let engine = start();
+    wait_until("it fails without its file", 15, || is(&engine, SeedState::Error)).await;
+    let errors = || {
+        let events = engine.events();
+        events.iter().filter(|e| e.kind == EventKind::TorrentError).count()
+    };
+    let before = errors();
+    engine.set_paused(&hash, false).await.unwrap();
+    wait_until("it fails again and says so", 15, || {
+        is(&engine, SeedState::Error) && errors() > before
+    })
+    .await;
+    // It was not paused by hand: "Resume all" is not about it.
+    assert!(engine.pause_all(None, false).await.unwrap().done.is_empty());
+    assert!(is(&engine, SeedState::Error));
+
+    std::fs::rename(&away, &torrent.source_file).unwrap();
+    let batch = engine.set_paused_many(vec![hash.clone()], false).await.unwrap();
+    assert_eq!(batch.done, std::slice::from_ref(&hash));
+    wait_until("it seeds again", 15, || is(&engine, SeedState::Seeding)).await;
+    assert_eq!(row(&engine, &hash).error, None);
+    engine.shutdown().await;
+}
+
+/// An antivirus or a backup that holds the journal fails no command that worked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_journal_that_cannot_be_written_fails_no_command() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tracker = FakeTracker::start().await;
+    let torrent = make_single(tmp.path(), 19, &tracker).await;
+    let cfg = test_config(tmp.path());
+    // A folder stands where the journal goes.
+    let journal = cfg.data_dir().join("events.json");
+    let engine = Engine::start(
+        cfg.clone(),
+        FakeProbe::new(&cfg.interface, true),
+        Handle::current(),
+    )
+    .unwrap();
+    wait_link(&engine).await;
+    let _ = std::fs::remove_file(&journal);
+    std::fs::create_dir_all(journal.join("held")).unwrap();
+    let folder = tmp.path().join("downloads");
+    let hash = engine
+        .add_request(intake(Source::File(torrent.torrent_file.clone()), folder))
+        .await
+        .unwrap();
+    engine.set_paused(&hash, true).await.unwrap();
+    assert_eq!(row(&engine, &hash).state, SeedState::Paused);
     engine.shutdown().await;
 }

@@ -151,6 +151,8 @@ pub struct Session {
     blocklist: ArcSwap<IpRanges>,
     /// Single addresses refused next to the blocklist, replaced with `set_banned`.
     banned: RwLock<HashSet<IpAddr>>,
+    /// BoltTorrent: addresses refused until the restart because they sent bad data.
+    bad_senders: RwLock<HashSet<IpAddr>>,
     pub allowlist: Option<IpRanges>,
 
     // Monitoring / tracing / logging
@@ -706,6 +708,17 @@ impl PeerDiscovery {
     }
 }
 
+/// BoltTorrent: the start of a session's HTTP client. On Windows it checks certificates with the
+/// same library as `bound_net` (vendor/schannel). The other one lets Windows look up revocation
+/// and missing issuers by itself, at addresses the server's certificate names: past the proxy and
+/// past the adapter, so a tracker could learn the address they hide.
+pub(crate) fn http_client_builder() -> reqwest::ClientBuilder {
+    let builder = reqwest::Client::builder();
+    #[cfg(windows)]
+    let builder = builder.tls_backend_native();
+    builder
+}
+
 impl Session {
     /// Create a new session with default options.
     /// The passed in folder will be used as a default unless overridden per torrent.
@@ -848,10 +861,10 @@ impl Session {
                 let builder = if let Some(proxy_url) = proxy_url {
                     let proxy = reqwest::Proxy::all(proxy_url)
                         .context("error creating socks5 proxy for HTTP")?;
-                    reqwest::Client::builder().proxy(proxy)
+                    http_client_builder().proxy(proxy)
                 } else {
                     #[allow(unused_mut)]
-                    let mut b = reqwest::Client::builder();
+                    let mut b = http_client_builder();
                     #[cfg(not(windows))]
                     if let Some(bd) = opts.bind_device_name.as_ref() {
                         b = b.interface(bd);
@@ -1068,6 +1081,7 @@ impl Session {
                 _disable_upload: opts.disable_upload,
                 blocklist: ArcSwap::from_pointee(blocklist),
                 banned: RwLock::new(HashSet::new()),
+                bad_senders: Default::default(),
                 allowlist,
                 lsd,
                 peer_sources: Default::default(),
@@ -1330,12 +1344,22 @@ impl Session {
         let mut futs = FuturesUnordered::new();
         let session = Arc::downgrade(&self);
         drop(self);
+        // BoltTorrent: after a failed `accept`, when to call it again: the handshakes under way
+        // go on meanwhile. 100 ms at first, so one connection reset too early is no outage.
+        const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+        let mut accept_at = tokio::time::Instant::now();
+        let mut pause = ACCEPT_PAUSE;
 
         loop {
+            let accept = async {
+                tokio::time::sleep_until(accept_at).await;
+                l.accept().await
+            };
             tokio::select! {
-                r = l.accept(), if futs.len() < max_pending_incoming_handshake_checks => {
+                r = accept, if futs.len() < max_pending_incoming_handshake_checks => {
                     match r {
                         Ok((addr, (read, write))) => {
+                            pause = ACCEPT_PAUSE;
                             trace!("accepted connection from {addr}");
                             let session = session.upgrade().context("session is dead")?;
                             session.stats.counters.incoming.fetch_add(1, Ordering::Relaxed);
@@ -1353,12 +1377,14 @@ impl Session {
                             warn!("error accepting: {e:#}");
                             // Whatever is the reason, ensure we are not stuck trying to
                             // accept indefinitely.
-                            tokio::time::sleep(Duration::from_secs(10)).await;
-                            continue
+                            accept_at = tokio::time::Instant::now() + pause;
+                            pause = (pause * 2).min(Duration::from_secs(10));
                         }
                     }
                 },
-                Some(Ok((live, checked))) = futs.next(), if !futs.is_empty() => {
+                // BoltTorrent: matched also when the check failed. With `Some(Ok(..))` here a
+                // failed one held up the others until the next connection came in.
+                Some(r) = futs.next(), if !futs.is_empty() => if let Ok((live, checked)) = r {
                     let (addr, kind) = (checked.addr, checked.kind);
                     if let Err(e) = live.add_incoming_peer(checked) {
                         warn!(?addr, ?kind, "error handing over incoming connection: {e:#}");
@@ -1434,8 +1460,12 @@ impl Session {
             }
         }
         self.cancellation_token.cancel();
+        let saved = tokio::time::timeout(Duration::from_secs(10), self.bitv_factory.finish_flushing());
         // this sucks, but hopefully will be enough
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        let (saved, ()) = tokio::join!(saved, tokio::time::sleep(Duration::from_secs(1)));
+        if saved.is_err() {
+            warn!("the disk is too slow: pieces downloaded last may be downloaded again");
+        }
     }
 
     /// Run a callback given the currently managed torrents.
@@ -1918,6 +1948,7 @@ impl Session {
                 tracker_status: Default::default(),
                 tracker_failures: Default::default(),
                 traffic: Default::default(),
+                last_hns: Default::default(),
                 super_seeding: std::sync::atomic::AtomicBool::new(opts.super_seeding),
                 web_seeds: parking_lot::RwLock::new(web_seeds),
                 piece_order: std::sync::atomic::AtomicU8::new(opts.piece_order.to_bits()),
@@ -2189,10 +2220,7 @@ impl Session {
         }
         trackers.sort();
 
-        let tracker_rx_stats = PeerRxTorrentInfo {
-            info_hash,
-            session: self.clone(),
-        };
+        let tracker_rx_stats = PeerRxTorrentInfo::new(info_hash, self.clone());
         let tracker_rx = TrackerComms::start(
             info_hash,
             self.peer_id,
@@ -2322,6 +2350,9 @@ impl Session {
     /// Whether connections to and from this address are refused: it is in the blocklist or
     /// banned.
     pub fn is_blocked(&self, ip: IpAddr) -> bool {
+        if self.bad_senders.read().contains(&ip.to_canonical()) {
+            return true;
+        }
         // BoltTorrent: an I2P peer's stand-in is no IP address; only a ban by hand applies.
         if crate::i2p::is_i2p_ip(&ip) {
             return self.banned.read().contains(&ip);
@@ -2397,6 +2428,16 @@ impl Session {
     /// Replaces the blocklist at run time and disconnects the peers it refuses.
     pub fn set_blocklist(&self, list: Arc<IpRanges>) {
         self.blocklist.store(list);
+        self.disconnect_blocked_peers();
+    }
+
+    /// BoltTorrent: refuses a peer that keeps sending bad data, until the restart or until the
+    /// user lifts a ban.
+    pub(crate) fn refuse_bad_sender(&self, ip: IpAddr) {
+        if !self.bad_senders.write().insert(ip.to_canonical()) {
+            return;
+        }
+        warn!(peer = %ip, "this peer keeps sending bad data: refused until the restart");
         self.disconnect_blocked_peers();
     }
 
@@ -2729,10 +2770,39 @@ fn remove_files_and_dirs(infos: &FileInfos, files: &dyn TorrentStorage) {
 struct PeerRxTorrentInfo {
     info_hash: Id20,
     session: Arc<Session>,
+    /// BoltTorrent: (sent, downloaded) when this stream began: trackers are told what came after
+    /// their "started" (BEP 3).
+    before: (u64, u64),
+    /// BoltTorrent: the torrent, kept for the numbers of the "stopped" announce: that one goes
+    /// out when the torrent is paused or gone already (rqbit said "uploaded 0" then).
+    torrent: parking_lot::Mutex<Option<Arc<crate::torrent_state::ManagedTorrentShared>>>,
 }
 
-impl tracker_comms::TorrentStatsProvider for PeerRxTorrentInfo {
-    fn on_tracker_event(&self, tracker: &url::Url, event: tracker_comms::TrackerEvent) {
+impl PeerRxTorrentInfo {
+    fn new(info_hash: Id20, session: Arc<Session>) -> Self {
+        let this = Self {
+            info_hash,
+            session,
+            before: (0, 0),
+            torrent: Default::default(),
+        };
+        let before = this.find().map(|mt| Self::moved(&mt.shared));
+        Self {
+            before: before.unwrap_or_default(),
+            ..this
+        }
+    }
+
+    /// Sent to peers, and downloaded and checked, in this run of the program.
+    fn moved(shared: &crate::torrent_state::ManagedTorrentShared) -> (u64, u64) {
+        (
+            shared.traffic.up.load(Ordering::Relaxed),
+            shared.traffic.disk.load(Ordering::Relaxed),
+        )
+    }
+
+    /// The torrent, while it is in the session (not another one added later with its hash).
+    fn find(&self) -> Option<Arc<ManagedTorrent>> {
         let mt = self.session.with_torrents(|torrents| {
             for (_, mt) in torrents {
                 if mt.info_hash() == self.info_hash {
@@ -2740,44 +2810,66 @@ impl tracker_comms::TorrentStatsProvider for PeerRxTorrentInfo {
                 }
             }
             None
-        });
-        if let Some(mt) = mt {
+        })?;
+        let mut known = self.torrent.lock();
+        match known.as_ref() {
+            Some(shared) if !Arc::ptr_eq(shared, &mt.shared) => return None,
+            Some(_) => {}
+            None => *known = Some(mt.shared.clone()),
+        }
+        drop(known);
+        Some(mt)
+    }
+}
+
+impl tracker_comms::TorrentStatsProvider for PeerRxTorrentInfo {
+    fn on_tracker_event(&self, tracker: &url::Url, event: tracker_comms::TrackerEvent) {
+        if let Some(mt) = self.find() {
             mt.shared.record_tracker_event(tracker, event);
         }
     }
 
     fn get(&self) -> tracker_comms::TrackerCommsStats {
-        let mt = self.session.with_torrents(|torrents| {
-            for (_, mt) in torrents {
-                if mt.info_hash() == self.info_hash {
-                    return Some(mt.clone());
-                }
-            }
-            None
-        });
-        let mt = match mt {
-            Some(mt) => mt,
-            None => {
-                trace!(info_hash=?self.info_hash, "can't find torrent in the session, using default stats");
-                return Default::default();
-            }
-        };
-        let stats = mt.stats();
-
         use crate::torrent_state::stats::TorrentStatsState as TS;
         use tracker_comms::TrackerCommsStatsState as S;
 
-        tracker_comms::TrackerCommsStats {
-            downloaded_bytes: stats.progress_bytes,
-            total_bytes: stats.total_bytes,
-            uploaded_bytes: stats.uploaded_bytes,
-            torrent_state: match stats.state {
+        let mt = self.find();
+        let Some(shared) = self.torrent.lock().clone() else {
+            // A magnet whose metadata is being looked for: the size is not known, only that
+            // nothing is here yet ("left 0" would make us a seed). As libtorrent does.
+            return tracker_comms::TrackerCommsStats {
+                total_bytes: u64::from(librqbit_core::constants::CHUNK_SIZE),
+                ..Default::default()
+            };
+        };
+        let moved = Self::moved(&shared);
+        let mut result = tracker_comms::TrackerCommsStats {
+            uploaded_bytes: moved.0.saturating_sub(self.before.0),
+            fetched_bytes: moved.1.saturating_sub(self.before.1),
+            ..Default::default()
+        };
+        if let Some(mt) = &mt {
+            let stats = mt.stats();
+            result.downloaded_bytes = stats.progress_bytes;
+            result.total_bytes = stats.total_bytes;
+            result.torrent_state = match stats.state {
                 TS::Initializing { .. } => S::Initializing,
                 TS::Live => S::Live,
                 TS::Paused => S::Paused,
                 TS::Error => S::None,
-            },
+            };
         }
+        let now = mt.as_ref().and_then(|mt| {
+            let size = mt.with_metadata(|m| m.info.lengths().total_length()).ok()?;
+            Some((mt.have_needed_selected()?, size))
+        });
+        if let Some((hns, size)) = now.or_else(|| *shared.last_hns.lock()) {
+            result.downloaded_bytes = hns.progress();
+            result.total_bytes = hns.total();
+            // A file left out is not wanted, but the torrent is not complete without it.
+            result.complete = hns.have_bytes >= size;
+        }
+        result
     }
 }
 

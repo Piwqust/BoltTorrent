@@ -1,7 +1,7 @@
 //! `app/*`: versions, preferences mapped to BoltTorrent's real settings, the default folder,
 //! network interfaces, shutdown.
 
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use hyper::StatusCode;
 use serde_json::{Map, Value, json};
@@ -13,12 +13,12 @@ use bolttorrent_core::{
 
 use super::{
     QBT_VERSION, WEBAPI_VERSION,
-    api::{ApiResult, Ctx, bad, not_found, to_kib},
+    api::{ApiResult, Ctx, bad, not_found, quiet_limits, to_kib},
     http::Reply,
     password,
     settings::{DynDnsService, WebUiSettings},
 };
-use crate::{MailSecurity, RssOptions, state::AppState};
+use crate::{MailSecurity, RssOptions, log_file::AgeUnit, state::AppState};
 
 pub async fn call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
     match name {
@@ -179,21 +179,71 @@ fn hm(text: &str) -> (i64, i64) {
 }
 
 /// The proxy of Intake as qBittorrent describes one.
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Proxy {
     host: String,
     port: u16,
     user: String,
     pass: String,
+    /// `socks5h`: the proxy looks names up, so the provider does not see which trackers are
+    /// asked (qBittorrent's "Perform hostname lookup via proxy").
+    names: bool,
+}
+
+/// What `preferences` shows while there is no proxy.
+impl Default for Proxy {
+    fn default() -> Self {
+        Self {
+            host: String::new(),
+            port: 8080,
+            user: String::new(),
+            pass: String::new(),
+            names: true,
+        }
+    }
+}
+
+impl Proxy {
+    fn url(&self) -> String {
+        // not "+" for a space: only a form reads it as one
+        let enc = |s: &str| {
+            url::form_urlencoded::byte_serialize(s.as_bytes())
+                .collect::<String>()
+                .replace('+', "%20")
+        };
+        let login = if self.user.is_empty() && self.pass.is_empty() {
+            String::new()
+        } else {
+            format!("{}:{}@", enc(&self.user), enc(&self.pass))
+        };
+        let scheme = if self.names { "socks5h" } else { "socks5" };
+        let host = &self.host;
+        if host.contains(':') && !host.starts_with('[') {
+            format!("{scheme}://{login}[{host}]:{}", self.port)
+        } else {
+            format!("{scheme}://{login}{host}:{}", self.port)
+        }
+    }
 }
 
 fn proxy_of(url: &Option<String>) -> Option<Proxy> {
+    use crate::plugins::meta::percent_decode;
     let u = url::Url::parse(url.as_deref()?).ok()?;
     Some(Proxy {
         host: u.host_str()?.to_owned(),
         port: u.port().unwrap_or(1080),
-        user: u.username().to_owned(),
-        pass: u.password().unwrap_or("").to_owned(),
+        user: percent_decode(u.username()),
+        pass: percent_decode(u.password().unwrap_or("")),
+        names: u.scheme() == "socks5h",
     })
+}
+
+/// qBittorrent's "no limit" (-1) for downloads at once; the engine always has a number.
+const ANY_DOWNLOADS: u32 = 9999;
+
+/// A fraction as it was typed: 1.1, not 1.100000023841858.
+fn short(v: f32) -> f64 {
+    v.to_string().parse().unwrap_or_else(|_| f64::from(v))
 }
 
 /// `app/preferences`: BoltTorrent's settings under qBittorrent's names; the rest qBittorrent's
@@ -207,8 +257,12 @@ pub fn preferences(state: &AppState) -> Map<String, Value> {
     let web = state.webui.settings.lock().clone();
     let net = &s.net;
     let ad = &s.adding;
+    let log = &app.behaviour.log_file;
+    let i2p = state.engine.i2p().settings;
     let kib = |k: Option<u32>| k.map_or(0, |k| i64::from(k) * 1024);
-    let proxy = proxy_of(&s.intake_proxy);
+    let (alt_up, alt_down) = quiet_limits(state);
+    let proxy_set = proxy_of(&s.intake_proxy);
+    let proxy = proxy_set.clone().unwrap_or_default();
     let (from_h, from_m) = hm(&app.schedule.from);
     let (to_h, to_m) = hm(&app.schedule.to);
     // json! has a recursion limit: the object is built in parts
@@ -219,13 +273,17 @@ pub fn preferences(state: &AppState) -> Map<String, Value> {
     let mut m = obj(json!({
         "locale": locale(state),
         "performance_warning": false,
-        "file_log_enabled": true,
-        "file_log_path": state.engine.data_dir().display().to_string(),
-        "file_log_backup_enabled": false,
-        "file_log_delete_old": false,
-        "file_log_max_size": 65,
-        "file_log_age": 1,
-        "file_log_age_type": 1,
+        "file_log_enabled": log.enabled,
+        "file_log_path": log.dir(state.engine.data_dir()).display().to_string(),
+        "file_log_backup_enabled": log.backup,
+        "file_log_delete_old": log.delete_old,
+        "file_log_max_size": log.backup_kib,
+        "file_log_age": log.keep,
+        "file_log_age_type": match log.unit {
+            AgeUnit::Days => 0,
+            AgeUnit::Months => 1,
+            AgeUnit::Years => 2,
+        },
         "delete_torrent_content_files": false,
     }));
     m.extend(obj(json!({
@@ -301,18 +359,25 @@ pub fn preferences(state: &AppState) -> Map<String, Value> {
         "max_uploads_per_torrent": s.rules.upload_slots_per_torrent.map_or(-1, i64::from),
         "max_outstanding_block_requests": s.rules.max_peer_requests.map_or(0, i64::from),
         "seeding_outgoing_connections": s.rules.seeding_outgoing,
-        "i2p_enabled": false,
+        "i2p_enabled": i2p.enabled,
+        "i2p_address": i2p.sam_host,
+        "i2p_port": i2p.sam_port,
+        "i2p_mixed_mode": i2p.mixed_mode,
+        "i2p_inbound_quantity": i2p.inbound_quantity,
+        "i2p_outbound_quantity": i2p.outbound_quantity,
+        "i2p_inbound_length": i2p.inbound_length,
+        "i2p_outbound_length": i2p.outbound_length,
     })));
     m.extend(obj(json!({
-        "proxy_type": if proxy.is_some() { json!("SOCKS5") } else { json!("None") },
-        "proxy_ip": proxy.as_ref().map(|p| p.host.clone()).unwrap_or_default(),
-        "proxy_port": proxy.as_ref().map_or(8080, |p| p.port),
-        "proxy_auth_enabled": proxy.as_ref().is_some_and(|p| !p.user.is_empty()),
-        "proxy_username": proxy.as_ref().map(|p| p.user.clone()).unwrap_or_default(),
-        "proxy_password": proxy.as_ref().map(|p| p.pass.clone()).unwrap_or_default(),
-        "proxy_hostname_lookup": true,
-        "proxy_bittorrent": proxy.is_some(),
-        "proxy_peer_connections": proxy.is_some(),
+        "proxy_type": if proxy_set.is_some() { "SOCKS5" } else { "None" },
+        "proxy_ip": proxy.host,
+        "proxy_port": proxy.port,
+        "proxy_auth_enabled": !(proxy.user.is_empty() && proxy.pass.is_empty()),
+        "proxy_username": proxy.user,
+        "proxy_password": proxy.pass,
+        "proxy_hostname_lookup": proxy.names,
+        "proxy_bittorrent": proxy_set.is_some(),
+        "proxy_peer_connections": proxy_set.is_some(),
         "proxy_torrents_only": true,
         "proxy_rss": false,
         "proxy_misc": false,
@@ -323,8 +388,8 @@ pub fn preferences(state: &AppState) -> Map<String, Value> {
         // Speed
         "dl_limit": kib(s.download_limit_kib),
         "up_limit": kib(s.upload_limit_kib),
-        "alt_dl_limit": kib(s.alt.down_kib),
-        "alt_up_limit": kib(s.alt.up_kib),
+        "alt_dl_limit": kib(alt_down),
+        "alt_up_limit": kib(alt_up),
         "bittorrent_protocol": if s.intake_utp { 0 } else { 1 },
         "limit_utp_rate": s.rules.limit_utp,
         "limit_tcp_overhead": s.rules.limit_overhead,
@@ -345,7 +410,11 @@ pub fn preferences(state: &AppState) -> Map<String, Value> {
         "anonymous_mode": net.anonymous,
         "max_active_checking_torrents": 1,
         "queueing_enabled": true,
-        "max_active_downloads": s.max_active_downloads,
+        "max_active_downloads": if s.max_active_downloads >= ANY_DOWNLOADS {
+            -1
+        } else {
+            i64::from(s.max_active_downloads)
+        },
         "max_active_torrents": s.share.max_active_torrents.map_or(-1, i64::from),
         "max_active_uploads": s.max_active_seeds.map_or(-1, i64::from),
         "dont_count_slow_torrents": s.share.skip_slow,
@@ -355,7 +424,7 @@ pub fn preferences(state: &AppState) -> Map<String, Value> {
     })));
     m.extend(obj(json!({
         "max_ratio_enabled": s.default_ratio_limit.is_some(),
-        "max_ratio": s.default_ratio_limit.map_or(-1.0, f64::from),
+        "max_ratio": s.default_ratio_limit.map_or(-1.0, short),
         "max_seeding_time_enabled": s.default_seed_time_mins.is_some(),
         "max_seeding_time": s.default_seed_time_mins.map_or(-1, i64::from),
         "max_inactive_seeding_time_enabled": s.share.inactive_mins.is_some(),
@@ -436,8 +505,8 @@ pub fn preferences(state: &AppState) -> Map<String, Value> {
         "enable_embedded_tracker": net.tracker_enabled,
         "embedded_tracker_port": net.tracker_port,
         "embedded_tracker_port_forwarding": net.tracker_port_forwarding,
-        "resolve_peer_countries": false,
-        "resolve_peer_host_names": false,
+        "resolve_peer_countries": app.resolve_peer_countries,
+        "resolve_peer_host_names": app.resolve_peer_hosts,
         "enable_multi_connections_from_same_ip": false,
         "enable_piece_extent_affinity": false,
         "enable_upload_suggestions": false,
@@ -473,17 +542,69 @@ pub fn preferences(state: &AppState) -> Map<String, Value> {
 }
 
 /// Reads typed values out of the `json` of `setPreferences`.
-struct Json<'a>(&'a Map<String, Value>);
+struct Json<'a> {
+    sent: &'a Map<String, Value>,
+    /// `preferences` as they are. Many clients send the whole page back to change one thing on
+    /// it; a value that says what is there already changes nothing. Some of ours cannot be said
+    /// in qBittorrent's terms (a schedule for Monday, Wednesday and Friday, `socks5h`, a limit
+    /// nobody set) and would be lost with the first such save.
+    now: Map<String, Value>,
+    /// The keys asked for: what is left was not understood.
+    known: parking_lot::Mutex<HashSet<&'static str>>,
+}
 
-impl Json<'_> {
-    fn has(&self, k: &str) -> bool {
-        self.0.contains_key(k)
+impl<'a> Json<'a> {
+    fn new(sent: &'a Map<String, Value>, now: Map<String, Value>) -> Self {
+        Self {
+            sent,
+            now,
+            known: parking_lot::Mutex::default(),
+        }
     }
-    fn any(&self, keys: &[&str]) -> bool {
-        keys.iter().any(|k| self.has(k))
+
+    /// Sent, and not what is there already.
+    fn changed(&self, k: &'static str) -> bool {
+        self.known.lock().insert(k);
+        self.differs(k)
     }
-    fn bool(&self, k: &str) -> Option<bool> {
-        match self.0.get(k)? {
+
+    fn differs(&self, k: &str) -> bool {
+        let text = |v: &Value| match v {
+            Value::String(s) => s.clone(),
+            v => v.to_string(),
+        };
+        match (self.sent.get(k), self.now.get(k)) {
+            (None, _) => false,
+            (Some(_), None) => true,
+            (Some(new), Some(now)) => {
+                new != now
+                    && text(new) != text(now)
+                    && !matches!((new.as_f64(), now.as_f64()), (Some(a), Some(b)) if a == b)
+            }
+        }
+    }
+
+    /// One of them was sent with something new.
+    fn any(&self, keys: &[&'static str]) -> bool {
+        keys.iter().filter(|k| self.changed(k)).count() > 0
+    }
+
+    /// Changes to keys nothing here reads.
+    fn not_understood(&self) -> Vec<&str> {
+        let known = self.known.lock();
+        self.sent
+            .keys()
+            .map(String::as_str)
+            .filter(|k| !known.contains(k) && self.differs(k))
+            .collect()
+    }
+
+    fn get(&self, k: &'static str) -> Option<&Value> {
+        self.known.lock().insert(k);
+        self.sent.get(k)
+    }
+    fn bool(&self, k: &'static str) -> Option<bool> {
+        match self.get(k)? {
             Value::Bool(b) => Some(*b),
             Value::Number(n) => n.as_i64().map(|n| n != 0),
             Value::String(s) => match s.as_str() {
@@ -494,22 +615,22 @@ impl Json<'_> {
             _ => None,
         }
     }
-    fn i64(&self, k: &str) -> Option<i64> {
-        match self.0.get(k)? {
+    fn i64(&self, k: &'static str) -> Option<i64> {
+        match self.get(k)? {
             Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
             Value::String(s) => s.trim().parse().ok(),
             _ => None,
         }
     }
-    fn f64(&self, k: &str) -> Option<f64> {
-        match self.0.get(k)? {
+    fn f64(&self, k: &'static str) -> Option<f64> {
+        match self.get(k)? {
             Value::Number(n) => n.as_f64(),
             Value::String(s) => s.trim().parse().ok(),
             _ => None,
         }
     }
-    fn str(&self, k: &str) -> Option<String> {
-        match self.0.get(k)? {
+    fn str(&self, k: &'static str) -> Option<String> {
+        match self.get(k)? {
             Value::String(s) => Some(s.clone()),
             Value::Number(n) => Some(n.to_string()),
             _ => None,
@@ -532,19 +653,39 @@ fn opt_path(enabled: Option<bool>, path: Option<String>, cur: &Option<PathBuf>) 
     }
 }
 
-/// `app/setPreferences`: each group of keys goes to the setting it belongs to through the
-/// same call the window uses. Unknown keys are accepted and ignored.
+/// A list given as text, a line each; the one there is when the text is the same.
+fn lines(text: &str, cur: &[String]) -> Vec<String> {
+    if text == cur.join("\n") {
+        return cur.to_vec();
+    }
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `app/setPreferences`: each group of keys with something new in it goes to the setting it
+/// belongs to through the same call the window uses. Unknown keys are accepted and ignored.
 async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
     let raw = ctx.need("json")?;
     let obj: Map<String, Value> = match serde_json::from_str(raw) {
         Ok(Value::Object(m)) => m,
         _ => return Err(bad("The preferences must be a JSON object")),
     };
-    let j = Json(&obj);
+    let j = Json::new(&obj, preferences(ctx.state));
     let state = ctx.state.clone();
     let engine = state.engine.clone();
     let services = ctx.services();
     let s = engine.snapshot().settings.clone();
+
+    // ---- what may be refused is looked at before anything is changed
+    if j.changed("max_active_downloads") && j.i64("max_active_downloads") == Some(0) {
+        return Err(bad(
+            "\"Downloads at once\" is at least 1, or -1 for no limit",
+        ));
+    }
+    let web = new_web_settings(&state, &j).await?;
 
     // ---- the window's settings
     if j.any(&[
@@ -558,6 +699,15 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
         "schedule_to_hour",
         "schedule_to_min",
         "scheduler_days",
+        "resolve_peer_countries",
+        "resolve_peer_host_names",
+        "file_log_enabled",
+        "file_log_path",
+        "file_log_backup_enabled",
+        "file_log_delete_old",
+        "file_log_max_size",
+        "file_log_age",
+        "file_log_age_type",
     ]) {
         services
             .edit_app_settings(|cur| {
@@ -580,16 +730,63 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
                 let (fh, fm) = hm(&cur.schedule.from);
                 let (th, tm) = hm(&cur.schedule.to);
                 let f = |h: i64, m: i64| format!("{:02}:{:02}", h.clamp(0, 23), m.clamp(0, 59));
-                n.schedule.from = f(
-                    j.i64("schedule_from_hour").unwrap_or(fh),
-                    j.i64("schedule_from_min").unwrap_or(fm),
-                );
-                n.schedule.to = f(
-                    j.i64("schedule_to_hour").unwrap_or(th),
-                    j.i64("schedule_to_min").unwrap_or(tm),
-                );
-                if let Some(d) = j.i64("scheduler_days") {
+                if j.any(&["schedule_from_hour", "schedule_from_min"]) {
+                    n.schedule.from = f(
+                        j.i64("schedule_from_hour").unwrap_or(fh),
+                        j.i64("schedule_from_min").unwrap_or(fm),
+                    );
+                }
+                if j.any(&["schedule_to_hour", "schedule_to_min"]) {
+                    n.schedule.to = f(
+                        j.i64("schedule_to_hour").unwrap_or(th),
+                        j.i64("schedule_to_min").unwrap_or(tm),
+                    );
+                }
+                // days picked one by one in the window read as "every day" here: they stay
+                // until another choice comes
+                if let Some(d) = j.i64("scheduler_days")
+                    && j.changed("scheduler_days")
+                {
                     n.schedule.days = days_from(d);
+                }
+                if let Some(v) = j.bool("resolve_peer_countries") {
+                    n.resolve_peer_countries = v;
+                }
+                if let Some(v) = j.bool("resolve_peer_host_names") {
+                    n.resolve_peer_hosts = v;
+                }
+                let log = &mut n.behaviour.log_file;
+                if let Some(v) = j.bool("file_log_enabled") {
+                    log.enabled = v;
+                }
+                if let Some(p) = j.str("file_log_path")
+                    && j.changed("file_log_path")
+                {
+                    let p = p.trim();
+                    anyhow::ensure!(
+                        p.is_empty() || std::path::Path::new(p).is_absolute(),
+                        "Choose a full folder path for the log file, such as D:\\Logs"
+                    );
+                    log.folder = (!p.is_empty()).then(|| p.to_owned());
+                }
+                if let Some(v) = j.bool("file_log_backup_enabled") {
+                    log.backup = v;
+                }
+                if let Some(v) = j.bool("file_log_delete_old") {
+                    log.delete_old = v;
+                }
+                let at_least_one = |v: i64| u32::try_from(v.max(1)).unwrap_or(u32::MAX);
+                if let Some(v) = j.i64("file_log_max_size") {
+                    log.backup_kib = at_least_one(v);
+                }
+                if let Some(v) = j.i64("file_log_age") {
+                    log.keep = at_least_one(v);
+                }
+                match j.i64("file_log_age_type") {
+                    Some(0) => log.unit = AgeUnit::Days,
+                    Some(1) => log.unit = AgeUnit::Months,
+                    Some(2) => log.unit = AgeUnit::Years,
+                    _ => {}
                 }
                 Ok(n)
             })
@@ -678,13 +875,10 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
             download_repacks: j
                 .bool("rss_download_repack_proper_episodes")
                 .unwrap_or(cur.download_repacks),
-            smart_filters: j.str("rss_smart_episode_filters").map_or(cur.smart_filters, |s| {
-                s.lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            }),
+            smart_filters: match j.str("rss_smart_episode_filters") {
+                Some(s) => lines(&s, &cur.smart_filters),
+                None => cur.smart_filters,
+            },
         };
         services.rss_set_options(next).map_err(err)?;
     }
@@ -696,8 +890,13 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
         engine.set_limits(up, down).await.map_err(err)?;
     }
     if j.any(&["alt_dl_limit", "alt_up_limit"]) {
-        let up = j.i64("alt_up_limit").map_or(s.alt.up_kib, to_kib);
-        let down = j.i64("alt_dl_limit").map_or(s.alt.down_kib, to_kib);
+        // a limit that is not set is shown as it acts (`quiet_limits`)
+        let pick = |k: &'static str, cur: Option<u32>| match j.i64(k) {
+            Some(v) if j.changed(k) => to_kib(v),
+            _ => cur,
+        };
+        let up = pick("alt_up_limit", s.alt.up_kib);
+        let down = pick("alt_dl_limit", s.alt.down_kib);
         engine.set_alt_limits(up, down).await.map_err(err)?;
     }
 
@@ -789,12 +988,7 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
         if j.bool("excluded_file_names_enabled") == Some(false) {
             ad.excluded_names.clear();
         } else if let Some(list) = j.str("excluded_file_names") {
-            ad.excluded_names = list
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .map(str::to_owned)
-                .collect();
+            ad.excluded_names = lines(&list, &ad.excluded_names);
         }
         if let Some(v) = j.bool("exclude_files_without_extension") {
             ad.exclude_no_extension = v;
@@ -843,7 +1037,8 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
         && s.intake_port.map(i64::from) != Some(port)
         && port > 0
     {
-        engine.set_ports(None, Some(port)).await.map_err(err)?;
+        // Intake's port alone: Air keeps its port and goes on seeding
+        engine.set_intake_port(port).await.map_err(err)?;
     }
     if j.any(&["upnp", "dht", "lsd", "bittorrent_protocol"]) {
         let utp = match j.i64("bittorrent_protocol") {
@@ -883,14 +1078,44 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
         }
     }
 
+    if j.any(&[
+        "i2p_enabled",
+        "i2p_address",
+        "i2p_port",
+        "i2p_mixed_mode",
+        "i2p_inbound_quantity",
+        "i2p_outbound_quantity",
+        "i2p_inbound_length",
+        "i2p_outbound_length",
+    ]) {
+        let mut i = engine.i2p().settings;
+        if let Some(v) = j.bool("i2p_enabled") {
+            i.enabled = v;
+        }
+        if let Some(v) = j.str("i2p_address") {
+            i.sam_host = v;
+        }
+        if let Some(v) = j.i64("i2p_port") {
+            i.sam_port = u16::try_from(v).map_err(|_| bad("Invalid port"))?;
+        }
+        if let Some(v) = j.bool("i2p_mixed_mode") {
+            i.mixed_mode = v;
+        }
+        // out of range: the engine says which numbers it takes
+        let n = |k, cur: u8| j.i64(k).map_or(cur, |v| u8::try_from(v).unwrap_or(u8::MAX));
+        i.inbound_quantity = n("i2p_inbound_quantity", i.inbound_quantity);
+        i.outbound_quantity = n("i2p_outbound_quantity", i.outbound_quantity);
+        i.inbound_length = n("i2p_inbound_length", i.inbound_length);
+        i.outbound_length = n("i2p_outbound_length", i.outbound_length);
+        engine.set_i2p(i).await.map_err(err)?;
+    }
+
     // ---- queue and share limits
     if let Some(n) = j.i64("max_active_downloads")
-        && n >= 0
+        && j.changed("max_active_downloads")
     {
-        engine
-            .set_max_active(u32::try_from(n).unwrap_or(u32::MAX))
-            .await
-            .map_err(err)?;
+        let n = u32::try_from(n).map_or(ANY_DOWNLOADS, |n| n.clamp(1, ANY_DOWNLOADS));
+        engine.set_max_active(n).await.map_err(err)?;
     }
     if j.any(&["max_ratio_enabled", "max_ratio"]) {
         let enabled = j.bool("max_ratio_enabled").unwrap_or(true);
@@ -917,6 +1142,7 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
         "proxy_auth_enabled",
         "proxy_username",
         "proxy_password",
+        "proxy_hostname_lookup",
     ];
     if j.any(&opt_keys) {
         let mut o = EngineOptions {
@@ -955,7 +1181,15 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
                 (_, None) => s.blocklist.clone(),
             };
         }
-        if j.any(&["proxy_type", "proxy_ip", "proxy_port"]) {
+        if j.any(&[
+            "proxy_type",
+            "proxy_ip",
+            "proxy_port",
+            "proxy_auth_enabled",
+            "proxy_username",
+            "proxy_password",
+            "proxy_hostname_lookup",
+        ]) {
             let cur = proxy_of(&s.intake_proxy);
             let kind = j
                 .str("proxy_type")
@@ -963,34 +1197,32 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
             o.intake_proxy = match kind.as_str() {
                 "None" | "-1" | "0" => None,
                 "SOCKS5" | "2" | "4" => {
-                    let host = j
-                        .str("proxy_ip")
-                        .or(cur.as_ref().map(|p| p.host.clone()))
-                        .unwrap_or_default();
-                    let port = j
-                        .i64("proxy_port")
-                        .or(cur.as_ref().map(|p| i64::from(p.port)))
-                        .unwrap_or(1080);
-                    let auth = j
-                        .bool("proxy_auth_enabled")
-                        .unwrap_or(cur.as_ref().is_some_and(|p| !p.user.is_empty()));
-                    let user = j
-                        .str("proxy_username")
-                        .or(cur.as_ref().map(|p| p.user.clone()))
-                        .unwrap_or_default();
-                    let pass = j
-                        .str("proxy_password")
-                        .or(cur.as_ref().map(|p| p.pass.clone()))
-                        .unwrap_or_default();
-                    let enc = |s: &str| {
-                        url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>()
-                    };
-                    let creds = if auth && !user.is_empty() {
-                        format!("{}:{}@", enc(&user), enc(&pass))
+                    let mut p = cur.clone().unwrap_or_default();
+                    if let Some(host) = j.str("proxy_ip") {
+                        p.host = host.trim().to_owned();
+                    }
+                    if let Some(port) = j.i64("proxy_port") {
+                        p.port = u16::try_from(port).map_err(|_| bad("Invalid port"))?;
+                    }
+                    if let Some(user) = j.str("proxy_username") {
+                        p.user = user;
+                    }
+                    if let Some(pass) = j.str("proxy_password") {
+                        p.pass = pass;
+                    }
+                    if let Some(names) = j.bool("proxy_hostname_lookup") {
+                        p.names = names;
+                    }
+                    if j.bool("proxy_auth_enabled") == Some(false) {
+                        p.user.clear();
+                        p.pass.clear();
+                    }
+                    // the same proxy stays as it is written
+                    if cur.as_ref() == Some(&p) {
+                        s.intake_proxy.clone()
                     } else {
-                        String::new()
-                    };
-                    Some(format!("socks5://{creds}{host}:{port}"))
+                        Some(p.url())
+                    }
                 }
                 _ => {
                     return Err(bad(
@@ -1044,7 +1276,7 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
         if let Some(v) = j.bool("dont_count_slow_torrents") {
             sh.skip_slow = v;
         }
-        let u = |k: &str, cur: u32| {
+        let u = |k: &'static str, cur: u32| {
             j.i64(k)
                 .map_or(cur, |v| u32::try_from(v.max(0)).unwrap_or(cur))
         };
@@ -1107,7 +1339,7 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
     ];
     if j.any(&net_keys) {
         let mut n = s.net.clone();
-        let b = |k: &str, cur: bool| j.bool(k).unwrap_or(cur);
+        let b = |k: &'static str, cur: bool| j.bool(k).unwrap_or(cur);
         n.add_trackers_enabled = b("add_trackers_enabled", n.add_trackers_enabled);
         if let Some(v) = j.str("add_trackers") {
             n.add_trackers = v;
@@ -1149,7 +1381,9 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
         );
         engine.set_net_extras(n).await.map_err(err)?;
     }
-    if let Some(list) = j.str("banned_IPs") {
+    if let Some(list) = j.str("banned_IPs")
+        && j.changed("banned_IPs")
+    {
         let want: Vec<String> = list
             .split(['\n', ',', ';'])
             .map(str::trim)
@@ -1164,7 +1398,27 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
         }
     }
 
-    // ---- the Web UI itself (restarts after this answer is sent)
+    // ---- the Web UI itself (its listener changes after this answer is sent)
+    if let Some(change) = web {
+        change.save().map_err(|e| bad(format!("{e:#}")))?;
+        change.switch_later(std::time::Duration::from_millis(300));
+    }
+    let left = j.not_understood();
+    if !left.is_empty() {
+        tracing::info!(
+            "Web UI: BoltTorrent has no setting for these, they were left as they are: {}",
+            left.join(", ")
+        );
+    }
+    Ok(Reply::ok())
+}
+
+/// The Web UI's own settings among the preferences, checked and with their listener ready; None
+/// when there is nothing new.
+async fn new_web_settings(
+    state: &Arc<AppState>,
+    j: &Json<'_>,
+) -> Result<Option<super::Change>, super::api::ApiError> {
     let web_keys = [
         "web_ui_domain_list",
         "web_ui_address",
@@ -1198,29 +1452,27 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
         "dyndns_password",
         "dyndns_domain",
     ];
-    if j.any(&web_keys) {
-        // the slow hash first, on a blocking thread; the settings are read after it
-        let new_hash = match j.str("web_ui_password").filter(|p| !p.is_empty()) {
-            Some(p) => {
-                password::validate_new(&p).map_err(|e| bad(format!("{e:#}")))?;
-                Some(password::hash_blocking(p).await.map_err(err)?)
-            }
-            None => None,
-        };
-        let mut w = state.webui.settings.lock().clone();
-        apply_web(&j, &mut w)?;
+    if !j.any(&web_keys) {
+        return Ok(None);
+    }
+    // the slow hash first, on a blocking thread; the settings are read after it
+    let new_hash = match j.str("web_ui_password").filter(|p| !p.is_empty()) {
+        Some(p) => {
+            password::validate_new(&p).map_err(|e| bad(format!("{e:#}")))?;
+            Some(password::hash_blocking(p).await.map_err(err)?)
+        }
+        None => None,
+    };
+    super::prepare(state, super::Origin::Api, |w| {
+        apply_web(j, w).map_err(|e| anyhow::anyhow!(e.1))?;
         if let Some(h) = new_hash {
             w.password_hash = h;
         }
-        let restart = state
-            .webui
-            .store_settings(w)
-            .map_err(|e| bad(format!("{e:#}")))?;
-        if restart {
-            super::restart_later(state.clone(), std::time::Duration::from_millis(300));
-        }
-    }
-    Ok(Reply::ok())
+        Ok(())
+    })
+    .await
+    .map(Some)
+    .map_err(|e| bad(format!("{e:#}")))
 }
 
 fn err(e: anyhow::Error) -> super::api::ApiError {
@@ -1228,9 +1480,9 @@ fn err(e: anyhow::Error) -> super::api::ApiError {
 }
 
 fn apply_web(j: &Json, w: &mut WebUiSettings) -> Result<(), super::api::ApiError> {
-    let b = |k: &str, cur: bool| j.bool(k).unwrap_or(cur);
-    let s = |k: &str, cur: &str| j.str(k).unwrap_or_else(|| cur.to_owned());
-    let u = |k: &str, cur: u32| {
+    let b = |k: &'static str, cur: bool| j.bool(k).unwrap_or(cur);
+    let s = |k: &'static str, cur: &str| j.str(k).unwrap_or_else(|| cur.to_owned());
+    let u = |k: &'static str, cur: u32| {
         j.i64(k)
             .map_or(cur, |v| u32::try_from(v.max(0)).unwrap_or(cur))
     };
@@ -1284,6 +1536,33 @@ fn apply_web(j: &Json, w: &mut WebUiSettings) -> Result<(), super::api::ApiError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_proxy_survives_the_way_to_a_client_and_back() {
+        for url in [
+            "socks5h://127.0.0.1:9050",
+            "socks5://proxy.lan:1080",
+            "socks5h://us%3Aer:p%40s%20s%2B%25@proxy.lan:1080",
+            "socks5://[::1]:1080",
+        ] {
+            let p = proxy_of(&Some(url.into())).unwrap();
+            let back = proxy_of(&Some(p.url())).unwrap();
+            assert_eq!(back, p, "{url}");
+            assert_eq!(p.url(), url);
+        }
+        let p = proxy_of(&Some("socks5h://us%3Aer:p%40s%20s%2B%25@proxy.lan:1080".into())).unwrap();
+        assert_eq!((p.user.as_str(), p.pass.as_str()), ("us:er", "p@s s+%"));
+        assert!(p.names);
+    }
+
+    #[test]
+    fn fractions_are_told_as_they_were_typed() {
+        for v in [1.1f32, 0.1, 1.25, 2.0, 1.2345] {
+            assert_eq!(short(v) as f32, v);
+            assert_eq!(short(v).to_string(), v.to_string());
+        }
+        assert_eq!(short(1.1), 1.1);
+    }
 
     #[test]
     fn schedule_days_round_trip() {

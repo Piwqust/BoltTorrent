@@ -541,6 +541,116 @@ async fn query_tcp(
 mod tests {
     use super::*;
 
+    /// A certificate names addresses where more about it can be had: its issuer's certificate,
+    /// its revocation. Windows fetched the first by itself over the regular network, so a tracker
+    /// could see the address Air hides. Nobody may be asked.
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn checking_a_certificate_asks_nobody_outside_the_adapter() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::net::TcpListener;
+        use tokio_rustls::rustls::{self, pki_types::PrivateKeyDer};
+
+        fn der(tag: u8, content: &[u8]) -> Vec<u8> {
+            let mut out = vec![tag, u8::try_from(content.len()).unwrap()];
+            out.extend_from_slice(content);
+            out
+        }
+        let outside = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/ca.crt", outside.local_addr().unwrap());
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = outside.accept().await {
+                count.fetch_add(1, Ordering::SeqCst);
+                let no = b"HTTP/1.1 404 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = s.read(&mut [0u8; 2048]).await;
+                let _ = s.write_all(no).await;
+            }
+        });
+
+        // A server that does not send its issuer's certificate.
+        let ca_key = rcgen::KeyPair::generate().unwrap();
+        let mut ca = rcgen::CertificateParams::new(vec![]).unwrap();
+        ca.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        ca.distinguished_name
+            .push(rcgen::DnType::CommonName, format!("Test issuer of {url}"));
+        let ca = ca.self_signed(&ca_key).unwrap();
+        let key = rcgen::KeyPair::generate().unwrap();
+        let mut leaf = rcgen::CertificateParams::new(vec!["127.0.0.1".to_owned()]).unwrap();
+        let access: Vec<u8> = [1u8, 2]
+            .into_iter()
+            .flat_map(|method| {
+                let oid = [0x2b, 6, 1, 5, 5, 7, 0x30, method];
+                der(0x30, &[der(6, &oid), der(0x86, url.as_bytes())].concat())
+            })
+            .collect();
+        leaf.custom_extensions
+            .push(rcgen::CustomExtension::from_oid_content(
+                &[1, 3, 6, 1, 5, 5, 7, 1, 1],
+                der(0x30, &access),
+            ));
+        leaf.crl_distribution_points
+            .push(rcgen::CrlDistributionPoint {
+                uris: vec![url.clone()],
+            });
+        let leaf = leaf.signed_by(&key, &ca, &ca_key).unwrap();
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![leaf.der().clone()],
+            PrivateKeyDer::Pkcs8(key.serialize_der().into()),
+        )
+        .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let tracker = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tracker_url = format!("https://{}/announce", tracker.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((s, _)) = tracker.accept().await {
+                let Ok(mut s) = acceptor.accept(s).await else {
+                    continue;
+                };
+                let _ = s.read(&mut [0u8; 2048]).await;
+                let ok = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nde";
+                let _ = s.write_all(ok).await;
+                let _ = s.shutdown().await;
+            }
+        });
+
+        let device = librqbit_dualstack_sockets::list_adapters()
+            .unwrap()
+            .into_iter()
+            .find(|a| a.ipv4.iter().any(|ip| ip.is_loopback()))
+            .unwrap();
+        let device = BindDevice::new_from_name(&device.name).unwrap();
+        for insecure in [false, true] {
+            let net = BoundTrackerNet::new_with_tracker_tls(
+                device.clone(),
+                vec![],
+                "test".to_owned(),
+                None,
+                insecure,
+            );
+            let url = Url::parse(&tracker_url).unwrap();
+            let answer = TrackerNet::http_get(&*net, url).await;
+            assert_eq!(answer.is_ok(), insecure, "{:?}", answer.err());
+
+            // The session's other client: Intake's trackers behind a proxy, web seeds.
+            let client = crate::session::http_client_builder()
+                .no_proxy()
+                .danger_accept_invalid_certs(insecure)
+                .build()
+                .unwrap();
+            let answer = client.get(&tracker_url).send().await;
+            assert_eq!(answer.is_ok(), insecure, "{:?}", answer.err());
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "asked outside the adapter");
+    }
+
     #[test]
     fn query_roundtrip_parses_a_records_with_compression() {
         let q = build_query(0x1234, "bt.example.org", QTYPE_A).unwrap();

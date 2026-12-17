@@ -3,14 +3,13 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::Instant,
 };
 
 use anyhow::Context;
 
 use rand::{RngExt, seq::IteratorRandom};
 use size_format::SizeFormatterBinary as SF;
-use tracing::{info, trace, warn};
+use tracing::{info, warn};
 
 use crate::{
     api::TorrentIdOrHash,
@@ -23,7 +22,10 @@ use crate::{
 
 const MAX_FASTRESUME_CHECKS: usize = 64;
 
-use super::{ManagedTorrentShared, TorrentMetadata, paused::TorrentStatePaused};
+use super::{
+    ManagedTorrentShared, TorrentMetadata,
+    paused::{TorrentStatePaused, size_chosen_files},
+};
 
 pub struct TorrentStateInitializing {
     pub(crate) files: FileStorage,
@@ -211,7 +213,7 @@ impl TorrentStateInitializing {
 
         let have_pieces = self.validate_fastresume(&*bitv_factory, have_pieces).await;
 
-        let have_pieces = match have_pieces {
+        let mut have_pieces = match have_pieces {
             Some(h) => h,
             None => {
                 info!("Doing initial checksum validation, this might take a while...");
@@ -229,6 +231,10 @@ impl TorrentStateInitializing {
                     .context("error storing initial check bitfield")?
             }
         };
+
+        if let Some(flusher) = self.files.data_flusher() {
+            have_pieces.flush_data_first(flusher);
+        }
 
         let selected_pieces = compute_selected_pieces(
             self.metadata.lengths(),
@@ -259,40 +265,15 @@ impl TorrentStateInitializing {
             SF::new(hns.selected_bytes)
         );
 
-        // Ensure file lengths are correct, and reopen read-only.
+        // Ensure file lengths are correct.
         self.shared
             .spawner
             .block_in_place_with_semaphore(|| {
-                for (idx, fi) in self.metadata.file_infos.iter().enumerate() {
-                    if self
-                        .only_files
-                        .as_ref()
-                        .map(|v| v.contains(&idx))
-                        .unwrap_or(true)
-                    {
-                        let now = Instant::now();
-                        if fi.attrs.padding {
-                            continue;
-                        }
-                        if let Err(err) = self.files.ensure_file_length(idx, fi.len) {
-                            warn!(
-                                id=?self.shared.id, info_hash = ?self.shared.info_hash,
-                                "Error setting length for file {:?} to {}: {:#?}",
-                                fi.relative_filename, fi.len, err
-                            );
-                        } else {
-                            trace!(
-                                "Set length for file {:?} to {} in {:?}",
-                                fi.relative_filename,
-                                SF::new(fi.len),
-                                now.elapsed()
-                            );
-                        }
-                    }
-                }
-                Ok::<_, anyhow::Error>(())
+                let chosen = (0..self.metadata.file_infos.len())
+                    .filter(|idx| self.only_files.as_ref().is_none_or(|v| v.contains(idx)));
+                size_chosen_files(&self.shared, &self.metadata, &*self.files, chosen);
             })
-            .await?;
+            .await;
 
         let paused = TorrentStatePaused {
             shared: self.shared.clone(),

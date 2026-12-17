@@ -104,6 +104,8 @@ pub enum UpdateFault {
     Untrusted(String),
     NoSpace,
     Disk(String),
+    /// Files are on their way to another folder: BoltTorrent could not close before that is over.
+    Moving,
     /// The installer ended with this exit code (None: it never reported).
     Install(Option<i32>),
 }
@@ -830,7 +832,8 @@ fn tell(state: &AppState) {
     let Some(version) = state.updates.view().found.map(|f| f.version) else {
         return;
     };
-    if state.updates.memo.lock().told.as_ref() == Some(&version) {
+    // Not marked as told either: with notifications on again it is still news.
+    if !state.alerts.get().show || state.updates.memo.lock().told.as_ref() == Some(&version) {
         return;
     }
     state.updates.remember(|m| m.told = Some(version.clone()));
@@ -902,13 +905,17 @@ impl crate::Services {
         self.state.updates.cancel();
     }
 
-    /// A player is being sent a file now: a restart would cut it off.
-    pub fn streaming(&self) -> bool {
-        self.state.playing.load(Ordering::SeqCst) > 0
+    /// A restart would cut something off: a player is being sent a file, or files are on their way
+    /// to another folder (BoltTorrent would stay closed until that is over).
+    pub fn busy(&self) -> bool {
+        self.state.playing.load(Ordering::SeqCst) > 0 || self.state.engine.moves_running()
     }
 
     /// Starts the installer of the downloaded version; the caller then quits BoltTorrent.
     pub async fn install_update(&self, again: Relaunch) -> Result<(), UpdateFault> {
+        if self.state.engine.moves_running() {
+            return Err(UpdateFault::Moving);
+        }
         self.state.updates.install(Some(&again)).await
     }
 

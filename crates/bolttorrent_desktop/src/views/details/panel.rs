@@ -98,6 +98,12 @@ fn status(t: &Torrent, place: Option<u32>, p: &Palette) -> (Hsla, bool, String, 
             L("Checking the files", "Проверка файлов").into(),
             percent(f64::from(t.check_fraction.unwrap_or(0.))),
         ),
+        StateName::Moving => (
+            p.text_2,
+            false,
+            L("Moving the files", "Перенос файлов").into(),
+            percent(f64::from(t.check_fraction.unwrap_or(0.))),
+        ),
         StateName::WaitingAdapter => (
             p.amber,
             false,
@@ -640,8 +646,9 @@ impl DetailsView {
         let (dot, glow, word, rest) = status(t, place, p);
         let red = t.error.is_some();
 
-        // The big figure: the copies given away, or the share while it downloads or checks.
-        let checking = t.state == StateName::Checking;
+        // The big figure: the copies given away, or the share while it downloads, or while its
+        // files are checked or moved.
+        let checking = t.state.on_files();
         let share_view = checking || (!air && !t.finished);
         let (digits, unit) = if share_view {
             let f = if checking {
@@ -1106,16 +1113,7 @@ impl DetailsView {
                 let (hp, paused) = (h.clone(), act == MainAct::Resume);
                 wide.debug_selector(|| "panel-pause".into())
                     .on_click(cx.listener(move |this, _, _, cx| {
-                    let h = hp.clone();
-                    this.fire(
-                        if paused {
-                            L("Couldn't resume", "Не удалось продолжить")
-                        } else {
-                            L("Couldn't pause", "Не удалось поставить на паузу")
-                        },
-                        move |b| b.set_paused(&h, !paused),
-                        cx,
-                    );
+                    crate::views::list::actions::set_paused(&this.model, vec![hp.clone()], !paused, cx);
                 }))
             }
         };
@@ -1170,7 +1168,7 @@ impl DetailsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let body = div().px(px(16.)).pt(px(12.)).pb(px(16.)).flex().flex_col();
-        let Some(rows) = self.peers.clone() else {
+        let Some(rows) = &self.peers else {
             return body
                 .child(ui::note(L("Loading peers…", "Загружаем пиров…"), p).mt_0())
                 .into_any_element();
@@ -1245,7 +1243,7 @@ impl DetailsView {
         } else {
             super::peers::PeerSort::Up
         };
-        let shown = super::peers::sorted(&rows, key, all);
+        let shown = super::peers::sorted(rows, key, false, all);
         if shown.is_empty() {
             let text = if matches!(t.state, StateName::Seeding | StateName::Downloading) {
                 L(
@@ -1267,7 +1265,7 @@ impl DetailsView {
                 .when(w.is_none(), |d| d.flex_1().min_w_0())
                 .child(s.to_owned())
         };
-        let mut table = div().flex().flex_col().child(
+        let table = div().flex().flex_col().child(
             div()
                 .flex()
                 .gap(px(8.))
@@ -1288,7 +1286,7 @@ impl DetailsView {
                 ))
                 .child(div().w(px(24.)).flex_shrink_0()),
         );
-        for (i, x) in shown.into_iter().enumerate() {
+        let rows = self.peer_list(&shown, 46., window, cx, |i, x, cx| {
             let live = x.state == "live";
             // TCP as is, uTP in its own spelling.
             let kind = x
@@ -1365,9 +1363,9 @@ impl DetailsView {
             let addr = x.addr.clone();
             let (ban_hover, ban_fg) = (p.raise_2, p.red);
             let menu_peer = x.clone();
-            table = table.child(
                 div()
                     .id(SharedString::from(format!("panel-peer-{i}")))
+                    .debug_selector(move || format!("panel-peer-{i}"))
                     .group(SharedString::from(format!("panel-peer-{i}")))
                     .on_mouse_down(
                         MouseButton::Right,
@@ -1480,11 +1478,11 @@ impl DetailsView {
                                     cx,
                                 );
                             }))),
-                    ),
-            );
-        }
+                    )
+                    .into_any_element()
+        });
         body.child(head)
-            .child(table)
+            .child(table.child(rows))
             .children(self.peer_menu_layer(window, p, cx))
             .into_any_element()
     }

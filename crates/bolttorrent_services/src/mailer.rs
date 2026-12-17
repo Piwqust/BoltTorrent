@@ -12,6 +12,7 @@ use lettre::{
     transport::smtp::{
         authentication::Credentials,
         client::{Tls, TlsParameters},
+        extension::ClientId,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -98,13 +99,34 @@ fn mailbox(addr: &str, what: &str) -> anyhow::Result<Mailbox> {
         .with_context(|| format!("\"{addr}\" is not a valid {what} address"))
 }
 
+/// How we greet the server: this computer's name, or its address when the name has letters that
+/// SMTP does not know (Cyrillic ones): some servers end the talk at them.
+fn greeting(own: ClientId) -> ClientId {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.';
+    match own {
+        ClientId::Domain(name) if name.is_empty() || !name.chars().all(plain) => {
+            ClientId::Ipv4(std::net::Ipv4Addr::LOCALHOST)
+        }
+        own => own,
+    }
+}
+
+/// An id no other message has. Spam filters distrust mail without one.
+fn message_id(from: &Mailbox) -> String {
+    let unique = [crate::files::new_id("mail"), crate::files::new_id("id")].join(".");
+    let domain = Some(from.email.domain()).filter(|d| d.is_ascii());
+    format!("<{unique}@{}>", domain.unwrap_or("localhost"))
+}
+
 /// Sends a plain text message; the error says what went wrong in plain words.
 pub async fn send(o: &Outgoing, subject: &str, body: &str) -> anyhow::Result<()> {
     if o.to.is_empty() {
         bail!("Write at least one address to send to");
     }
+    let from = mailbox(&o.from, "sender")?;
     let mut b = Message::builder()
-        .from(mailbox(&o.from, "sender")?)
+        .message_id(Some(message_id(&from)))
+        .from(from)
         .subject(subject)
         .header(ContentType::TEXT_PLAIN);
     for t in &o.to {
@@ -127,6 +149,7 @@ pub async fn send(o: &Outgoing, subject: &str, body: &str) -> anyhow::Result<()>
     };
     let mut t = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(o.host.as_str())
         .port(o.port)
+        .hello_name(greeting(ClientId::default()))
         .tls(tls)
         .timeout(Some(Duration::from_secs(30)));
     if let Some((user, pass)) = &o.login {
@@ -285,6 +308,18 @@ pub(crate) mod fake {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_greeting_is_plain_and_every_message_has_an_id() {
+        let own = |s: &str| greeting(ClientId::Domain(s.into())).to_string();
+        assert_eq!(own("DESKTOP-1.lan"), "DESKTOP-1.lan");
+        assert_eq!(own("ПК-Анны"), "[127.0.0.1]");
+        assert_eq!(own("my pc"), "[127.0.0.1]");
+        let from = mailbox("Bolt <a@example.org>", "sender").unwrap();
+        let id = message_id(&from);
+        assert!(id.starts_with('<') && id.ends_with("@example.org>"), "{id}");
+        assert_ne!(id, message_id(&from));
+    }
 
     fn outgoing(port: u16, security: MailSecurity) -> Outgoing {
         Outgoing {

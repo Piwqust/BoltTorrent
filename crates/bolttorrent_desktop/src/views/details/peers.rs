@@ -16,6 +16,7 @@ use crate::{
     format::{bytes, percent, speed},
     i18n::L,
     theme::{self, Palette, glyph},
+    views::list::viewport::line_key,
 };
 
 use super::{
@@ -71,49 +72,58 @@ fn state_word(s: &str) -> String {
     .to_owned()
 }
 
-/// The peers in the table's order: the chosen column, biggest first for numbers.
-pub fn sorted(rows: &[PeerDetail], key: PeerSort, all: bool) -> Vec<PeerDetail> {
-    let mut v: Vec<PeerDetail> = rows
-        .iter()
-        .filter(|p| all || p.state == "live")
-        .cloned()
-        .collect();
-    let num = |p: &PeerDetail| -> f64 {
+/// The peers in the table's order: the chosen column, biggest first for numbers; `back` turns
+/// it round. A value the peer has not told is last either way.
+pub fn sorted(rows: &[PeerDetail], key: PeerSort, back: bool, all: bool) -> Vec<&PeerDetail> {
+    fn order<T>(
+        a: &Option<T>,
+        b: &Option<T>,
+        back: bool,
+        cmp: impl Fn(&T, &T) -> Ordering,
+    ) -> Ordering {
+        match (a, b) {
+            (Some(a), Some(b)) if back => cmp(b, a),
+            (Some(a), Some(b)) => cmp(a, b),
+            (a, b) => b.is_some().cmp(&a.is_some()),
+        }
+    }
+    let shown = rows.iter().filter(|p| all || p.state == "live");
+    let text = |p: &PeerDetail| -> Option<String> {
         match key {
-            PeerSort::Progress => -(p.progress.map(|x| x as f64).unwrap_or(-1.)),
-            PeerSort::Down => -(p.down_bps as f64),
-            PeerSort::Up => -(p.up_bps as f64),
-            PeerSort::Got => -(p.downloaded_bytes as f64),
-            PeerSort::Sent => -(p.uploaded_bytes as f64),
-            PeerSort::Relevance => -(p.relevance.map(|x| x as f64).unwrap_or(-1.)),
-            PeerSort::Contribution => -(p.contribution as f64),
-            PeerSort::Addr
-            | PeerSort::Client
-            | PeerSort::Country
-            | PeerSort::Flags
-            | PeerSort::Files => 0.,
+            PeerSort::Addr => Some(p.addr.to_lowercase()),
+            PeerSort::Client => Some(p.client.as_deref().unwrap_or("").to_lowercase()),
+            PeerSort::Country => p.country.clone(),
+            PeerSort::Flags => Some(p.flags.clone()),
+            _ => Some(p.files.join(", ").to_lowercase()),
         }
     };
-    let text = |p: &PeerDetail| -> String {
+    let num = |p: &PeerDetail| -> Option<f64> {
         match key {
-            PeerSort::Country => p.country.clone().unwrap_or_else(|| "~".to_owned()),
-            PeerSort::Flags => p.flags.clone(),
-            PeerSort::Files => p.files.join(", ").to_lowercase(),
-            _ => String::new(),
+            PeerSort::Progress => p.progress.map(f64::from),
+            PeerSort::Down => Some(p.down_bps as f64),
+            PeerSort::Up => Some(p.up_bps as f64),
+            PeerSort::Got => Some(p.downloaded_bytes as f64),
+            PeerSort::Sent => Some(p.uploaded_bytes as f64),
+            PeerSort::Relevance => p.relevance.map(f64::from),
+            _ => Some(f64::from(p.contribution)),
         }
     };
-    v.sort_by(|a, b| match key {
-        PeerSort::Addr => a.addr.to_lowercase().cmp(&b.addr.to_lowercase()),
-        PeerSort::Country | PeerSort::Flags | PeerSort::Files => text(a).cmp(&text(b)),
-        PeerSort::Client => a
-            .client
-            .as_deref()
-            .unwrap_or("")
-            .to_lowercase()
-            .cmp(&b.client.as_deref().unwrap_or("").to_lowercase()),
-        _ => num(a).partial_cmp(&num(b)).unwrap_or(Ordering::Equal),
-    });
-    v
+    match key {
+        PeerSort::Addr
+        | PeerSort::Client
+        | PeerSort::Country
+        | PeerSort::Flags
+        | PeerSort::Files => {
+            let mut v: Vec<_> = shown.map(|p| (text(p), p)).collect();
+            v.sort_by(|a, b| order(&a.0, &b.0, back, String::cmp));
+            v.into_iter().map(|x| x.1).collect()
+        }
+        _ => {
+            let mut v: Vec<_> = shown.map(|p| (num(p), p)).collect();
+            v.sort_by(|a, b| order(&a.0, &b.0, back, |a, b| b.total_cmp(a)));
+            v.into_iter().map(|x| x.1).collect()
+        }
+    }
 }
 
 fn cell(width: f32, right: bool) -> Div {
@@ -137,6 +147,35 @@ fn sub(text: String, p: &Palette) -> Div {
 }
 
 impl DetailsView {
+    /// A click on a column's heading: the table goes by it, a second one turns it round.
+    pub(super) fn sort_peers(&mut self, key: PeerSort, on: bool, cx: &mut Context<Self>) {
+        self.peer_back = on && !self.peer_back;
+        self.peer_sort = key;
+        cx.notify();
+    }
+
+    /// The rows of a peer table that are in sight, with the room of the others.
+    pub(super) fn peer_list(
+        &self,
+        shown: &[&PeerDetail],
+        guess: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+        row: impl Fn(usize, PeerDetail, &mut Context<Self>) -> AnyElement,
+    ) -> Div {
+        let key = |i: usize| line_key(&shown[i].addr);
+        let part = self
+            .peer_lines
+            .part(&self.scroll, shown.len(), guess, key, None, window);
+        let drawn = part
+            .range
+            .clone()
+            .map(|i| (key(i), row(i, shown[i].clone(), cx)))
+            .collect();
+        self.peer_lines
+            .list(part, drawn, &self.scroll, cx.entity_id())
+    }
+
     pub(super) fn render_peers(
         &mut self,
         t: &Torrent,
@@ -145,7 +184,7 @@ impl DetailsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let body = div().pt(px(14.)).px(px(16.)).pb(px(20.)).flex().flex_col();
-        let Some(rows) = self.peers.clone() else {
+        let Some(rows) = &self.peers else {
             return body
                 .child(ui::note(L("Loading peers…", "Загружаем пиров…"), p))
                 .into_any_element();
@@ -208,7 +247,17 @@ impl DetailsView {
                     this.model.update(cx, |m, cx| m.ask_add_peers(Some(h), cx));
                 })),
             );
-        let shown = sorted(&rows, self.peer_sort, all);
+        let intake = t.kind == Kind::Intake;
+        // «Speed» and «Total» are the download's for Intake and the upload's for Air: the
+        // chosen column stays the same one with another torrent.
+        let sort = match (self.peer_sort, intake) {
+            (PeerSort::Down, false) => PeerSort::Up,
+            (PeerSort::Up, true) => PeerSort::Down,
+            (PeerSort::Got, false) => PeerSort::Sent,
+            (PeerSort::Sent, true) => PeerSort::Got,
+            (key, _) => key,
+        };
+        let shown = sorted(rows, sort, self.peer_back, all);
         if shown.is_empty() {
             let text = if matches!(t.state, StateName::Seeding | StateName::Downloading) {
                 L(
@@ -221,8 +270,6 @@ impl DetailsView {
             return body.child(head).child(ui::note(text, p)).into_any_element();
         }
 
-        let intake = t.kind == Kind::Intake;
-        let sort = self.peer_sort;
         let th = |key: PeerSort, label: &str, width: f32, right: bool, cx: &mut Context<Self>| {
             let on = sort == key;
             cell(width, right).child(
@@ -233,10 +280,8 @@ impl DetailsView {
                     .cursor_pointer()
                     .text_color(if on { p.text } else { p.text_3 })
                     .child(label.to_owned())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.peer_sort = key;
-                        cx.notify();
-                    })),
+                    .debug_selector(move || format!("dt-th-{key:?}"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.sort_peers(key, on, cx))),
             )
         };
         let speed_key = if intake { PeerSort::Down } else { PeerSort::Up };
@@ -293,16 +338,16 @@ impl DetailsView {
             .child(cell(W_ACT, true));
         let extra_w = w(W_FLAGS + W_PCT * 2. + 14. + W_FILES + if countries { W_CC } else { 0. });
 
-        let mut table = div()
+        let table = div()
             .w(px(w(W_ADDR + W_CLIENT + W_HAS + W_SPEED + W_TOTAL) + W_ACT + extra_w))
             .flex()
             .flex_col()
             .text_size(theme::fs(12.))
             .line_height(theme::fs(17.))
-            .child(header);
-        for (i, x) in shown.into_iter().enumerate() {
-            table = table.child(self.peer_row(i, x, countries, p, cx));
-        }
+            .child(header)
+            .child(self.peer_list(&shown, 45., window, cx, |i, x, cx| {
+                self.peer_row(i, x, countries, p, cx)
+            }));
         let body = body.children(self.peer_menu_layer(window, p, cx));
         body.child(head)
             .child(
@@ -428,6 +473,7 @@ impl DetailsView {
             );
         div()
             .id(SharedString::from(format!("dt-peer-{i}")))
+            .debug_selector(move || format!("dt-peer-{i}"))
             .flex()
             .py(px(5.))
             .border_b_1()
@@ -538,7 +584,7 @@ mod tests {
         let c = peer("3.3.3.3:3", "live", 0);
         let rows = vec![a, b, c];
         let by =
-            |k| -> Vec<String> { sorted(&rows, k, true).into_iter().map(|p| p.addr).collect() };
+            |k| -> Vec<&str> { sorted(&rows, k, false, true).iter().map(|p| p.addr.as_str()).collect() };
         assert_eq!(
             by(PeerSort::Relevance),
             ["2.2.2.2:2", "1.1.1.1:1", "3.3.3.3:3"]
@@ -548,6 +594,13 @@ mod tests {
             by(PeerSort::Country),
             ["2.2.2.2:2", "1.1.1.1:1", "3.3.3.3:3"]
         );
+        // Turned round, what is not known stays last.
+        let back =
+            |k| -> Vec<&str> { sorted(&rows, k, true, true).iter().map(|p| p.addr.as_str()).collect() };
+        for key in [PeerSort::Relevance, PeerSort::Country] {
+            assert_eq!(back(key), ["1.1.1.1:1", "2.2.2.2:2", "3.3.3.3:3"]);
+        }
+        assert_eq!(back(PeerSort::Addr)[0], "3.3.3.3:3");
     }
 
     #[test]
@@ -557,10 +610,10 @@ mod tests {
             peer("2.2.2.2:2", "live", 30),
             peer("3.3.3.3:3", "dead", 99),
         ];
-        let v = sorted(&rows, PeerSort::Up, false);
+        let v = sorted(&rows, PeerSort::Up, false, false);
         assert_eq!(v.len(), 2);
         assert_eq!(v[0].addr, "2.2.2.2:2");
-        assert_eq!(sorted(&rows, PeerSort::Up, true)[0].addr, "3.3.3.3:3");
-        assert_eq!(sorted(&rows, PeerSort::Addr, true)[0].addr, "1.1.1.1:1");
+        assert_eq!(sorted(&rows, PeerSort::Up, false, true)[0].addr, "3.3.3.3:3");
+        assert_eq!(sorted(&rows, PeerSort::Addr, false, true)[0].addr, "1.1.1.1:1");
     }
 }

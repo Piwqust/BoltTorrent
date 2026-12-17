@@ -79,6 +79,31 @@ pub(crate) struct StreamConnectorArgs {
     pub i2p: Option<Arc<crate::i2p::I2pRuntime>>,
 }
 
+/// `p%40ss` as it was typed: `p@ss`. A URL keeps such characters encoded, the proxy must get the
+/// real ones. Text that is not an encoding of UTF-8 stays as it is.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let hex = |i: usize| {
+        let digit = b.get(i).and_then(|c| char::from(*c).to_digit(16))?;
+        u8::try_from(digit).ok()
+    };
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match (b[i], hex(i + 1), hex(i + 2)) {
+            (b'%', Some(h), Some(l)) => {
+                out.push(h * 16 + l);
+                i += 3;
+            }
+            (c, ..) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
+}
+
 impl SocksProxyConfig {
     /// socks5h:// resolves hostnames via the proxy; socks5:// resolves them locally.
     pub fn parse(url: &str) -> anyhow::Result<Self> {
@@ -94,7 +119,7 @@ impl SocksProxyConfig {
         let port = url.port().context("missing port")?;
         let up = url
             .password()
-            .map(|p| (url.username().to_owned(), p.to_owned()));
+            .map(|p| (percent_decode(url.username()), percent_decode(p)));
         Ok(Self {
             host: host.to_owned(),
             port,
@@ -412,6 +437,19 @@ mod tests {
             c.username_password,
             Some(("user".to_owned(), "pass".to_owned()))
         );
+    }
+
+    #[test]
+    fn test_parse_decodes_the_login() {
+        let login = |url: &str| SocksProxyConfig::parse(url).unwrap().username_password;
+        let both = |u: &str, p: &str| Some((u.to_owned(), p.to_owned()));
+        assert_eq!(
+            login("socks5://us%3Aer:p%40s%20s%2F%D1%8F@myhost:1234"),
+            both("us:er", "p@s s/я")
+        );
+        // not an encoding: left alone
+        assert_eq!(login("socks5://u:100%@myhost:1234"), both("u", "100%"));
+        assert_eq!(login("socks5://u:a%zzb@myhost:1234"), both("u", "a%zzb"));
     }
 
     #[test]

@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     files,
-    rss::{RULE_SYNTAX, Rule},
+    rss::{NO_FEEDS, RULE_SYNTAX, Rule, validate_rule},
     rss_match,
 };
 
@@ -56,17 +56,77 @@ fn boxes_for_qb(r: &Rule) -> (bool, String, String) {
         if rss_match::is_slashed(t) {
             return t[1..t.len() - 1].to_owned();
         }
-        // alternatives of words that must all be there: lookaheads (qBittorrent uses PCRE)
-        t.split('|')
-            .map(|alt| {
-                alt.split_whitespace()
-                    .map(|w| format!("(?=.*{})", rss_match::wildcard_to_regex(w)))
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("|")
+        lookaheads(t)
     };
     (true, as_regex(c), as_regex(n))
+}
+
+const AHEAD: &str = "(?=.*";
+
+/// Alternatives of words that must all be there, as one expression: lookaheads, which
+/// qBittorrent's PCRE knows and the expressions here do not.
+fn lookaheads(words: &str) -> String {
+    rss_match::split_alternatives(words)
+        .into_iter()
+        .map(|alt| {
+            alt.split_whitespace()
+                .map(|w| format!("{AHEAD}{})", rss_match::wildcard_to_regex(w)))
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// The words behind an expression of `lookaheads`, so that a rule of ours comes back as it was;
+/// None for any other expression.
+fn words_of(expr: &str) -> Option<String> {
+    let mut alts: Vec<String> = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    let mut rest = expr;
+    while !rest.is_empty() {
+        if let Some(r) = rest.strip_prefix('|') {
+            alts.push(std::mem::take(&mut words).join(" "));
+            rest = r;
+            continue;
+        }
+        let r = rest.strip_prefix(AHEAD)?;
+        // up to the bracket that closes it: not an escaped one, nor one inside a set
+        let (mut in_set, mut escaped) = (false, false);
+        let end = r.char_indices().find_map(|(at, c)| {
+            if std::mem::take(&mut escaped) {
+                return None;
+            }
+            match c {
+                '\\' => escaped = true,
+                '[' => in_set = true,
+                ']' => in_set = false,
+                ')' if !in_set => return Some(at),
+                _ => {}
+            }
+            None
+        })?;
+        words.push(wildcard_of(&r[..end]));
+        rest = &r[end + 1..];
+    }
+    alts.push(words.join(" "));
+    let text = alts.join("|");
+    (expr.starts_with(AHEAD) && lookaheads(&text) == expr).then_some(text)
+}
+
+/// `rss_match::wildcard_to_regex` backwards, as far as it goes: `words_of` checks the result.
+fn wildcard_of(expr: &str) -> String {
+    let mut out = String::new();
+    let mut chars = expr.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '.' if chars.next_if_eq(&'*').is_some() => out.push('*'),
+            '.' => out.push('?'),
+            '\\' => out.extend(chars.next()),
+            '[' if chars.next_if_eq(&'^').is_some() => out.push_str("[!"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// The rules as qBittorrent's `download_rules.json`. `feeds`: (id, address) of every feed; a
@@ -169,7 +229,9 @@ fn strings(v: Option<&Value>) -> Vec<String> {
 }
 
 /// Rules from qBittorrent's JSON, in its priority order, with new ids; feeds known here by
-/// their address get their ids, others keep the address until such a feed is added.
+/// their address get their ids, others keep the address until such a feed is added. A rule
+/// without feeds takes nothing, as there. One whose expression cannot be read here comes
+/// switched off.
 pub fn import(json_text: &str, feeds: &[(String, String)]) -> anyhow::Result<Vec<Rule>> {
     let v: Value = serde_json::from_str(json_text.trim_start_matches('\u{feff}'))
         .context("This is not a qBittorrent rules file: it is not JSON")?;
@@ -182,7 +244,7 @@ pub fn import(json_text: &str, feeds: &[(String, String)]) -> anyhow::Result<Vec
             bail!("This is not a qBittorrent rules file: \"{name}\" is not a rule");
         };
         let urls = strings(o.get("affectedFeeds"));
-        let feed_ids = urls
+        let mut feed_ids: Vec<String> = urls
             .iter()
             .map(|u| {
                 feeds
@@ -191,6 +253,21 @@ pub fn import(json_text: &str, feeds: &[(String, String)]) -> anyhow::Result<Vec
                     .map_or_else(|| u.clone(), |(id, _)| id.clone())
             })
             .collect();
+        if feed_ids.is_empty() {
+            feed_ids.push(NO_FEEDS.to_owned());
+        }
+        let mut use_regex = o.get("useRegex").and_then(Value::as_bool).unwrap_or(false);
+        let (mut must, mut not) = (text(&o, "mustContain"), text(&o, "mustNotContain"));
+        if use_regex {
+            // a rule of ours with an expression in one box and words in the other
+            let (m, n) = (words_of(&must), words_of(&not));
+            if m.is_some() || n.is_some() {
+                let slashed = |t: String| if t.is_empty() { t } else { format!("/{t}/") };
+                must = m.unwrap_or_else(|| slashed(must));
+                not = n.unwrap_or_else(|| slashed(not));
+                use_regex = false;
+            }
+        }
         let last_match = o
             .get("lastMatch")
             .and_then(Value::as_str)
@@ -221,17 +298,17 @@ pub fn import(json_text: &str, feeds: &[(String, String)]) -> anyhow::Result<Vec
                 },
             ),
         };
-        let rule = Rule {
+        let mut rule = Rule {
             id: files::new_id(&name),
             name: name.clone(),
             enabled: o.get("enabled").and_then(Value::as_bool).unwrap_or(true),
             feeds: feed_ids,
-            must_contain: text(&o, "mustContain"),
-            must_not_contain: text(&o, "mustNotContain"),
+            must_contain: must,
+            must_not_contain: not,
             category: Some(category).filter(|c| !c.is_empty()),
             folder: Some(save_path).filter(|c| !c.is_empty()),
             paused,
-            use_regex: o.get("useRegex").and_then(Value::as_bool).unwrap_or(false),
+            use_regex,
             episode_filter: text(&o, "episodeFilter"),
             smart_filter: o
                 .get("smartFilter")
@@ -248,6 +325,10 @@ pub fn import(json_text: &str, feeds: &[(String, String)]) -> anyhow::Result<Vec
             syntax: RULE_SYNTAX,
             take_state: true,
         };
+        if rule.enabled && let Err(e) = validate_rule(&rule) {
+            tracing::warn!("RSS: the rule \"{name}\" is imported switched off: {e:#}");
+            rule.enabled = false;
+        }
         let priority = o.get("priority").and_then(Value::as_i64).unwrap_or(0);
         out.push((priority, rule));
     }
@@ -445,6 +526,42 @@ mod tests {
         );
         assert_eq!(r["lastMatch"], json!(""));
         assert_eq!(r["addPaused"], Value::Null);
+    }
+
+    #[test]
+    fn a_rule_without_feeds_takes_none_and_goes_out_without_any() {
+        for def in ["{}", r#"{"affectedFeeds": [], "enabled": true}"#] {
+            let rules = import(&format!("{{\"New\": {def}}}"), &feeds()).unwrap();
+            assert!(rules[0].has_no_feeds() && rules[0].enabled, "{def}");
+            let v: Value = serde_json::from_str(&export(&rules, &feeds()).unwrap()).unwrap();
+            assert_eq!(v["New"]["affectedFeeds"], json!([]));
+        }
+    }
+
+    #[test]
+    fn our_own_mixed_rules_come_back_and_unknown_expressions_come_switched_off() {
+        for (must, not) in [
+            (r"/show\.s01/", "720p|cam [sb]d* a?c x(1)"),
+            ("the show [!a-z]1080p [|]", "/x265/"),
+            ("[Group] a.b", "/x/"),
+        ] {
+            let rule = Rule {
+                name: "R".into(),
+                enabled: true,
+                must_contain: must.into(),
+                must_not_contain: not.into(),
+                ..Default::default()
+            };
+            let back = import(&export(&[rule], &feeds()).unwrap(), &feeds()).unwrap();
+            let r = &back[0];
+            assert_eq!((r.must_contain.as_str(), r.must_not_contain.as_str()), (must, not));
+            assert!(r.enabled && !r.use_regex);
+        }
+        let theirs = r#"{"R": {"affectedFeeds": ["https://x.example/"], "useRegex": true,
+            "mustContain": "show(?!.*cam)", "enabled": true}}"#;
+        let r = &import(theirs, &feeds()).unwrap()[0];
+        assert!(!r.enabled && r.use_regex);
+        assert_eq!(r.must_contain, "show(?!.*cam)", "kept as it was written");
     }
 
     #[test]

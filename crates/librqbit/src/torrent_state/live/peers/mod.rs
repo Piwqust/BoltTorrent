@@ -1,8 +1,13 @@
-use std::{collections::HashSet, net::SocketAddr, sync::Arc};
+use std::{
+    collections::HashSet,
+    net::SocketAddr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use dashmap::DashMap;
 use librqbit_core::lengths::ValidPieceIndex;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 
 use crate::{
     Error,
@@ -23,7 +28,13 @@ pub(crate) struct PeerStates {
     pub live_outgoing_peers: RwLock<HashSet<PeerHandle>>,
     pub stats: AggregatePeerStatsAtomic,
     pub states: DashMap<PeerHandle, Peer>,
+    /// BoltTorrent: when [`Self::make_room`] last found nobody to forget.
+    pub no_room_since: Mutex<Option<Instant>>,
 }
+
+/// BoltTorrent: the most peers one torrent remembers (libtorrent keeps 3000). A peer can name
+/// very many made-up addresses, and every incoming connection is an address of its own.
+pub(crate) const MAX_KNOWN_PEERS: usize = 4000;
 
 impl Drop for PeerStates {
     fn drop(&mut self) {
@@ -38,8 +49,39 @@ impl PeerStates {
         self.stats.snapshot()
     }
 
+    /// BoltTorrent: makes room for one more peer by forgetting those least worth keeping.
+    /// Returns false when all the peers are connected or wait for their turn. Not to be called
+    /// with an entry of `states` held.
+    pub fn make_room(&self) -> bool {
+        if self.states.len() < MAX_KNOWN_PEERS {
+            return true;
+        }
+        let mut no_room_since = self.no_room_since.lock();
+        if no_room_since.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+            return false;
+        }
+        let mut idle: Vec<(u8, Instant, PeerHandle)> = self
+            .states
+            .iter()
+            .filter_map(|e| e.value().worth().map(|(worth, since)| (worth, since, *e.key())))
+            .collect();
+        idle.sort_unstable();
+        // Many at once, not to go through the list for every new address.
+        for (_, _, addr) in idle.iter().take(MAX_KNOWN_PEERS / 10) {
+            if let Some((_, peer)) = self.states.remove_if(addr, |_, p| p.is_idle()) {
+                peer.destroy(self);
+            }
+        }
+        let room = self.states.len() < MAX_KNOWN_PEERS;
+        *no_room_since = (!room).then(Instant::now);
+        room
+    }
+
     pub fn add_if_not_seen(&self, addr: SocketAddr) -> Option<PeerHandle> {
         use dashmap::mapref::entry::Entry;
+        if !self.states.contains_key(&addr) && !self.make_room() {
+            return None;
+        }
         match self.states.entry(addr) {
             Entry::Occupied(_) => None,
             Entry::Vacant(vac) => {
@@ -204,7 +246,55 @@ mod tests {
             live_outgoing_peers: Default::default(),
             stats: Default::default(),
             states: Default::default(),
+            no_room_since: Default::default(),
         }
+    }
+
+    #[test]
+    fn the_list_of_known_peers_is_bounded() {
+        let peers = make_peer_states();
+        let addr = |i: usize| {
+            let i = u32::try_from(i).unwrap();
+            SocketAddr::from((std::net::Ipv4Addr::from_bits((10 << 24) + i), 6881))
+        };
+        for i in 0..MAX_KNOWN_PEERS {
+            assert!(peers.add_if_not_seen(addr(i)).is_some());
+        }
+        // All of them wait for their turn: no room for one more, and a known one is known.
+        assert!(peers.add_if_not_seen(addr(MAX_KNOWN_PEERS)).is_none());
+        assert!(peers.add_if_not_seen(addr(0)).is_none());
+        // Two did not answer, one sent data before it went away.
+        for i in 0..3 {
+            peers.with_peer_mut(addr(i), "test", |p| {
+                p.set_state(PeerState::Dead, &peers);
+                if i == 1 {
+                    atomic_inc(&p.stats.counters.outgoing_connections);
+                }
+            });
+        }
+        *peers.no_room_since.lock() = None;
+        assert!(peers.add_if_not_seen(addr(MAX_KNOWN_PEERS)).is_some());
+        assert!(peers.states.len() < MAX_KNOWN_PEERS);
+        assert!(!peers.states.contains_key(&addr(0)) && !peers.states.contains_key(&addr(2)));
+        let stats = peers.stats();
+        assert_eq!((stats.dead + stats.queued) as usize, peers.states.len());
+
+        // With many gone ones, those that never answered go first.
+        let peers = make_peer_states();
+        for i in 0..MAX_KNOWN_PEERS {
+            peers.add_if_not_seen(addr(i)).unwrap();
+            peers.with_peer_mut(addr(i), "test", |p| {
+                p.set_state(PeerState::NotNeeded, &peers);
+                if i < 100 {
+                    atomic_inc(&p.stats.counters.outgoing_connections);
+                }
+            });
+        }
+        for i in 0..1000 {
+            assert!(peers.add_if_not_seen(addr(MAX_KNOWN_PEERS + i)).is_some());
+        }
+        assert!(peers.states.len() <= MAX_KNOWN_PEERS);
+        assert!((0..100).all(|i| peers.states.contains_key(&addr(i))));
     }
 
     // Returns the peer handle, keeping the receiving end of the peer channel alive.

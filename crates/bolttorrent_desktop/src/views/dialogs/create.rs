@@ -434,22 +434,41 @@ impl CreateView {
                 this.progress = None;
                 match res {
                     Ok(done) => {
-                        let text = match (lang(), seed) {
-                            (Lang::En, true) => {
-                                format!("“{}” created and seeding in Air", done.name)
-                            }
-                            (Lang::Ru, true) => format!("«{}» создан и раздаётся в Эфире", done.name),
-                            (Lang::En, false) => format!("“{}” created", done.name),
-                            (Lang::Ru, false) => format!("«{}» создан", done.name),
+                        let refused = done.seed_error.is_some();
+                        let up = (model.read(cx).snap.as_deref()).is_some_and(|s| s.link.is_up());
+                        let text = match &done.seed_error {
+                            Some(_) => format!("{} {}", made(&done.name), not_seeded(&done)),
+                            None if !seed => made(&done.name),
+                            None => match (lang(), up) {
+                                (Lang::En, true) => {
+                                    format!("“{}” created and seeding in Air", done.name)
+                                }
+                                (Lang::Ru, true) => {
+                                    format!("«{}» создан и раздаётся в Эфире", done.name)
+                                }
+                                (Lang::En, false) => format!(
+                                    "“{}” created. Air will seed it once its adapter is back.",
+                                    done.name
+                                ),
+                                (Lang::Ru, false) => format!(
+                                    "«{}» создан. Эфир начнёт раздавать, когда вернётся адаптер.",
+                                    done.name
+                                ),
+                            },
                         };
                         let hash = done.info_hash.clone();
                         this.done = Some(done);
                         model.update(cx, |m, cx| {
-                            if seed {
+                            if seed && !refused {
                                 m.set_mode(Kind::Air, cx);
                                 m.select(Some(hash), cx);
                             }
-                            m.toast(text, ToastTone::Ok, None, None, cx);
+                            // The page of the dialog says what is wrong, while it is open.
+                            if !refused {
+                                m.toast(text, ToastTone::Ok, None, None, cx);
+                            } else if !m.create_open {
+                                m.toast(text, ToastTone::Error, None, None, cx);
+                            }
                         });
                     }
                     Err(err) if format!("{err:#}").contains("cancelled") => {
@@ -493,6 +512,19 @@ impl CreateView {
     }
 
     fn render_done(&self, done: &Created, p: &theme::Palette) -> AnyElement {
+        let made = Self::made_line(done, p);
+        match &done.seed_error {
+            Some(_) => div()
+                .flex()
+                .flex_col()
+                .child(made)
+                .child(note(false, not_seeded(done), p))
+                .into_any_element(),
+            None => made,
+        }
+    }
+
+    fn made_line(done: &Created, p: &theme::Palette) -> AnyElement {
         div()
             .flex()
             .items_start()
@@ -548,6 +580,27 @@ impl CreateView {
                     .child(div().text_color(p.text_3).child(done.file.clone())),
             )
             .into_any_element()
+    }
+}
+
+fn made(name: &str) -> String {
+    match lang() {
+        Lang::En => format!("“{name}” created."),
+        Lang::Ru => format!("«{name}» создан."),
+    }
+}
+
+/// Why Air does not seed the torrent just made, and what to do.
+fn not_seeded(done: &Created) -> String {
+    let why = crate::present::engine_text(done.seed_error.as_deref().unwrap_or_default());
+    let why = why.trim_end_matches('.');
+    match lang() {
+        Lang::En => format!(
+            "Air didn't take it: {why}. The .torrent file is ready: add it to Air by hand."
+        ),
+        Lang::Ru => format!(
+            "В\u{a0}Эфир он не добавился: {why}. Файл .torrent готов: добавьте его в\u{a0}Эфир вручную."
+        ),
     }
 }
 

@@ -1,7 +1,7 @@
 //! BoltTorrent's torrents as qBittorrent's WebAPI shows them: the state strings, the fields of
 //! `torrents/info` and `sync/maindata`, the state filters and sorting.
 
-use std::{cmp::Ordering, path::Path};
+use std::{cmp::Ordering, collections::HashMap, path::Path, sync::Arc};
 
 use serde_json::{Map, Value, json};
 
@@ -15,7 +15,7 @@ use crate::state::AppState;
 pub const MAX_ETA: u64 = 8_640_000;
 const MAX_RATIO: f64 = 9999.0;
 
-/// What does not change for a torrent, read once from the engine.
+/// What seldom changes for a torrent, read from the engine when its mark changed.
 #[derive(Clone, Debug, Default)]
 pub struct StaticInfo {
     /// A single-file torrent: its file name.
@@ -37,11 +37,46 @@ pub fn unix_now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// The cached static info of a torrent, read from the engine the first time.
-pub fn static_info(state: &AppState, hash: &str) -> StaticInfo {
-    if let Some(i) = state.webui.info.lock().get(hash) {
-        return i.clone();
+/// The static info of a torrent.
+pub fn static_info(state: &AppState, hash: &str) -> Arc<StaticInfo> {
+    kept_info(state, hash, state.engine.info_mark(hash))
+}
+
+/// The same for the whole list, by info hash. What was kept for torrents that are gone is
+/// dropped.
+pub fn static_infos(
+    state: &AppState,
+    torrents: &[TorrentRow],
+) -> HashMap<String, Arc<StaticInfo>> {
+    let marks = state.engine.info_marks();
+    state.webui.info.lock().retain(|h, _| marks.contains_key(h));
+    torrents
+        .iter()
+        .map(|t| {
+            let mark = marks.get(&t.info_hash).copied().unwrap_or(0);
+            (t.info_hash.clone(), kept_info(state, &t.info_hash, mark))
+        })
+        .collect()
+}
+
+/// What is kept for a torrent if it was read at `mark`, else what the engine says now. The mark
+/// is asked for before the reading, so a change in between is seen the next time.
+fn kept_info(state: &AppState, hash: &str, mark: u64) -> Arc<StaticInfo> {
+    if let Some((at, info)) = state.webui.info.lock().get(hash)
+        && *at == mark
+    {
+        return info.clone();
     }
+    let info = Arc::new(read_info(state, hash));
+    state
+        .webui
+        .info
+        .lock()
+        .insert(hash.to_owned(), (mark, info.clone()));
+    info
+}
+
+fn read_info(state: &AppState, hash: &str) -> StaticInfo {
     let mut info = StaticInfo::default();
     if let Ok(files) = state.engine.files(hash)
         && files.len() == 1
@@ -63,17 +98,7 @@ pub fn static_info(state: &AppState, hash: &str) -> StaticInfo {
         .trackers(hash)
         .map(|l| l.into_iter().map(|t| t.url).collect())
         .unwrap_or_default();
-    state
-        .webui
-        .info
-        .lock()
-        .insert(hash.to_owned(), info.clone());
     info
-}
-
-/// Forgets what was cached for a torrent (its trackers or files changed).
-pub fn forget(state: &AppState, hash: &str) {
-    state.webui.info.lock().remove(hash);
 }
 
 fn is_missing_files(error: &str) -> bool {
@@ -102,6 +127,7 @@ pub fn state_name(t: &TorrentRow) -> &'static str {
                 "checkingDL"
             }
         }
+        SeedState::Moving { .. } => "moving",
         SeedState::Paused | SeedState::Done => {
             if done || t.pause_reason == Some(PauseReason::Ratio) {
                 "stoppedUP"
@@ -186,20 +212,62 @@ fn round(v: f64) -> f64 {
     (v * 10_000.0).round() / 10_000.0
 }
 
-/// qBittorrent's share ratio: uploaded over downloaded, where a torrent that downloaded next
-/// to nothing (a seed of one's own files) counts its size on disk instead.
+/// Uploaded over the size of the chosen files: the ratio the engine stops a torrent at
+/// (`reached` in core's `share.rs`) and the one the window shows. qBittorrent divides by what was
+/// downloaded, with blocks that came twice or damaged. Said here, that ratio could stay below
+/// the limit of a torrent that was stopped by it, and Sonarr and Radarr, which remove a finished
+/// download only once its ratio has reached the limit, would keep it for good.
 pub fn ratio(t: &TorrentRow) -> f64 {
     let up = t.uploaded_bytes as f64;
-    let done = t.progress_bytes as f64;
-    let down = if (t.downloaded_bytes as f64) < done * 0.01 {
-        done
+    let size = if t.selected_bytes > 0 {
+        t.selected_bytes
     } else {
-        t.downloaded_bytes as f64
+        t.total_bytes
     };
-    if down <= 0.0 {
+    if size == 0 {
         return if up > 0.0 { MAX_RATIO } else { 0.0 };
     }
-    round((up / down).min(MAX_RATIO))
+    round((up / size as f64).min(MAX_RATIO))
+}
+
+/// Connected to its swarm now: its times run.
+fn running(t: &TorrentRow) -> bool {
+    matches!(t.state, SeedState::Seeding | SeedState::Downloading)
+}
+
+/// When the torrent last moved data (qBittorrent's `last_activity`). `known`: the latest answer
+/// so far in this run of the app (0: none). What the engine keeps across restarts is enough to
+/// tell it later: how long a running torrent has been idle, the hours it uploaded in, when it
+/// was finished.
+pub fn last_activity(t: &TorrentRow, known: u64, now: u64) -> u64 {
+    if t.up_speed_bps > 0 || t.down_speed_bps > 0 {
+        return now;
+    }
+    let idle = match t.state {
+        SeedState::Seeding => now.saturating_sub(t.idle_secs),
+        SeedState::Downloading => now.saturating_sub(t.stalled_secs),
+        _ => 0,
+    };
+    // the start of the last hour it uploaded in (the row's last hour is the present one)
+    let hour = t
+        .up_hours
+        .iter()
+        .rev()
+        .position(|b| *b > 0)
+        .map_or(0, |ago| (now / 3600).saturating_sub(ago as u64) * 3600);
+    [known, idle, hour, t.finished_unix.unwrap_or(0), t.added_unix]
+        .into_iter()
+        .max()
+        .unwrap_or(0)
+}
+
+/// When a full copy was last there: now while it seeds, its last activity when it is stopped.
+pub fn seen_complete(t: &TorrentRow, last_activity: u64, now: u64) -> u64 {
+    match (t.finished || t.kind == Kind::Air, running(t)) {
+        (false, _) => 0,
+        (true, true) => now,
+        (true, false) => last_activity,
+    }
 }
 
 pub fn progress(t: &TorrentRow) -> f64 {
@@ -297,10 +365,12 @@ pub fn torrent_json(
     let has_tracker_error =
         !t.trackers.is_empty() && t.trackers.iter().all(|tr| tr.error.is_some());
     let amount_left = t.selected_bytes.saturating_sub(t.progress_bytes);
-    let time_active = if t.finished {
+    let time_active = if t.finished || t.kind == Kind::Air {
         t.seeding_secs
     } else {
-        now.saturating_sub(t.added_unix)
+        // stopped or queued, its clock stands still
+        let until = if running(t) { now } else { last_activity };
+        until.saturating_sub(t.added_unix)
     };
     let kib = |k: Option<u32>| k.map_or(0, |k| i64::from(k) * 1024);
     let mut m = Map::new();
@@ -382,14 +452,7 @@ pub fn torrent_json(
         "seeding_time_limit",
         json!(limit_choice_u(t.share.seed_time_mins)),
     );
-    put(
-        "seen_complete",
-        json!(if t.finished || t.kind == Kind::Air {
-            now
-        } else {
-            0
-        }),
-    );
+    put("seen_complete", json!(seen_complete(t, last_activity, now)));
     put("seq_dl", json!(t.sequential));
     put("share_limit_action", json!(action_name(t.share.action)));
     put("share_limits_mode", json!("Default"));
@@ -465,7 +528,7 @@ pub fn filter_matches(filter: &str, obj: &Map<String, Value>) -> bool {
             | "pausedUP"
             | "queuedUP"
             | "forcedUP"
-    );
+    ) || state == "moving" && obj.get("progress").and_then(Value::as_f64) == Some(1.0);
     let stopped = matches!(state, "stoppedDL" | "stoppedUP" | "pausedDL" | "pausedUP");
     let active = up > 0
         || down > 0
@@ -563,6 +626,10 @@ mod tests {
         assert_eq!(state_name(&air), "checkingUP");
         air.state = SeedState::WaitingAdapter;
         assert_eq!(state_name(&air), "stalledUP");
+        assert_eq!(
+            state_name(&row(SeedState::Moving { fraction: 0.5 })),
+            "moving"
+        );
         let mut e = row(SeedState::Error);
         e.error = Some("File not found: D:\\x".into());
         assert_eq!(state_name(&e), "missingFiles");
@@ -594,10 +661,71 @@ mod tests {
     fn ratio_of_an_own_seed_counts_its_size() {
         let mut t = row(SeedState::Seeding);
         t.kind = Kind::Air;
+        t.total_bytes = 1000;
+        t.selected_bytes = 1000;
         t.progress_bytes = 1000;
         t.uploaded_bytes = 2500;
         assert_eq!(ratio(&t), 2.5);
-        t.progress_bytes = 0;
+        t.total_bytes = 0;
+        t.selected_bytes = 0;
         assert_eq!(ratio(&t), MAX_RATIO);
+    }
+
+    #[test]
+    fn ratio_is_the_one_the_limit_is_judged_by() {
+        // 3 % came twice; the engine stops it when the size of the chosen files is uploaded
+        let mut t = row(SeedState::Done);
+        t.finished = true;
+        t.total_bytes = 20_000;
+        t.selected_bytes = 10_000;
+        t.progress_bytes = 10_000;
+        t.downloaded_bytes = 10_300;
+        t.uploaded_bytes = 10_000;
+        t.ratio_limit = Some(1.0);
+        assert_eq!(ratio(&t), 1.0);
+        // half of the files were there already: not twice the window's ratio
+        t.downloaded_bytes = 5_000;
+        assert_eq!(ratio(&t), 1.0);
+    }
+
+    #[test]
+    fn the_last_activity_outlives_a_restart() {
+        const NOW: u64 = 1_800_000_000;
+        let mut t = row(SeedState::Seeding);
+        t.finished = true;
+        t.added_unix = NOW - 90 * 86_400;
+        t.finished_unix = Some(NOW - 80 * 86_400);
+        t.idle_secs = 60;
+        assert_eq!(last_activity(&t, 0, NOW), NOW - 60);
+        // stopped: the last hour it uploaded in, else when it was finished
+        t.state = SeedState::Paused;
+        t.up_hours = vec![0; 24];
+        assert_eq!(last_activity(&t, 0, NOW), NOW - 80 * 86_400);
+        t.up_hours[20] = 5;
+        let hour = (NOW / 3600 - 3) * 3600;
+        assert_eq!(last_activity(&t, 0, NOW), hour);
+        // what was seen since the start counts when it is later, and data moving is now
+        assert_eq!(last_activity(&t, NOW - 5, NOW), NOW - 5);
+        t.up_speed_bps = 1;
+        assert_eq!(last_activity(&t, 0, NOW), NOW);
+        // a download that gets nothing
+        let mut t = row(SeedState::Downloading);
+        t.added_unix = NOW - 1000;
+        t.stalled_secs = 300;
+        assert_eq!(last_activity(&t, 0, NOW), NOW - 300);
+    }
+
+    #[test]
+    fn the_times_of_a_stopped_torrent_stand_still() {
+        let info = StaticInfo::default();
+        let mut t = row(SeedState::Paused);
+        t.added_unix = 1000;
+        let at = |t: &TorrentRow, now| torrent_json(t, &info, 0, last_activity(t, 0, now), now);
+        assert_eq!(at(&t, 5000), at(&t, 9000));
+        t.finished = true;
+        t.finished_unix = Some(3000);
+        assert_eq!(at(&t, 5000), at(&t, 9000));
+        t.state = SeedState::Seeding;
+        assert_eq!(at(&t, 9000)["seen_complete"], 9000);
     }
 }

@@ -39,6 +39,16 @@ pub(super) struct Extras {
     poke: tokio::sync::Notify,
     /// TCP ports of the app's own servers (the Web UI) to forward with Intake's port.
     app_ports: Mutex<Vec<u16>>,
+    /// How many times the computer woke up: NAT-PMP starts again each time.
+    woken: std::sync::atomic::AtomicU32,
+}
+
+impl Extras {
+    /// The router may have dropped the forwarding while the computer slept.
+    pub(super) fn forward_again(&self) {
+        self.woken.fetch_add(1, Ordering::Relaxed);
+        self.poke.notify_one();
+    }
 }
 
 impl Engine {
@@ -304,6 +314,7 @@ struct NatKey {
     local: Ipv4Addr,
     gateway: Ipv4Addr,
     ports: Vec<(Protocol, u16)>,
+    woken: u32,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -463,11 +474,12 @@ async fn run(sh: Weak<Shared>, shutdown: CancellationToken) {
         let app_ports = shared.extras.app_ports.lock().clone();
         ports.extend(app_ports.iter().map(|&p| (Protocol::Tcp, p)));
         let want_nat = if forwarding && !ports.is_empty() {
-            match natpmp_route(&binding, air.as_ref(), &shared.cfg.interface) {
+            match natpmp_route(&binding, air.as_ref(), &shared.air_adapter()) {
                 Ok((local, gateway)) => Some(NatKey {
                     local,
                     gateway,
                     ports,
+                    woken: shared.extras.woken.load(Ordering::Relaxed),
                 }),
                 Err(why) => {
                     let mut s = shared.extras.status.lock();
@@ -558,9 +570,12 @@ async fn run(sh: Weak<Shared>, shutdown: CancellationToken) {
         let external = shared.extras.status.lock().natpmp_external_ip.clone();
         let address = (intake_ipv4(&binding), external, listen_port);
         if session.is_some() {
+            let changed = last_address.as_ref().is_some_and(|before| *before != address);
+            if changed && let Some(dht) = session.as_ref().and_then(|s| s.get_dht()) {
+                dht.wake();
+            }
             if net.reannounce_on_address_change
-                && let Some(before) = &last_address
-                && *before != address
+                && changed
                 && let Some(session) = &session
             {
                 tracing::info!(
@@ -787,6 +802,7 @@ mod tests {
                 ipv6: None,
             },
             dns: Vec::new(),
+            addresses: Vec::new(),
         });
         assert_eq!(tracker_binds(&binding, None), vec![lan[0]]);
     }
@@ -796,6 +812,8 @@ mod tests {
         fn probe(&self) -> Result<AdapterInfo, String> {
             self.0.lock().clone().ok_or_else(|| "down".to_owned())
         }
+
+        fn look_at(&self, _name: &str) {}
     }
 
     #[test]

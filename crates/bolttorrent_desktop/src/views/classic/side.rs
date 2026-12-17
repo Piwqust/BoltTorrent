@@ -490,10 +490,10 @@ impl ClassicView {
         // Trackers (qBittorrent's tracker filter): trackerless, tracker error, other error and
         // warning, then the sites, the busiest first. The groups show once a torrent has a
         // tracker; a group without torrents is faint but there, as in qBittorrent.
-        let refs: Vec<&crate::api::Torrent> = f.all.iter().collect();
+        let refs: Vec<&crate::api::Torrent> = f.all.to_vec();
         let any_tracker = f.all.iter().any(|t| !t.trackers.is_empty());
         let tracker_items: Vec<Item> = if any_tracker {
-            find::tracker_groups(&refs, 8)
+            find::tracker_groups(&refs, 8, self.tracker.as_ref())
         } else {
             Vec::new()
         }

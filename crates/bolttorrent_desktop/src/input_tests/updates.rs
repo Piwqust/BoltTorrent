@@ -36,7 +36,9 @@ impl Win {
     }
 
     fn mode(&mut self, mode: UpdateMode) {
-        self.update_model(|m, cx| m.save_app_settings("", |a| a.behaviour.updates = mode, cx));
+        self.update_model(|m, cx| {
+            m.save_app_settings("", |a| a.behaviour.updates = mode, cx);
+        });
     }
 
     fn toasts(&mut self) -> Vec<(String, bool)> {

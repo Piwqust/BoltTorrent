@@ -10,7 +10,7 @@ use gpui_kit::{
 use super::{Key, Num, SettingsView, defaults, tr, ui};
 use crate::{
     api::{AppSettings, EngineSettings},
-    format::weekday_short,
+    format::{speed, weekday_short},
     i18n::L,
     theme::Palette,
 };
@@ -29,6 +29,30 @@ fn day_sets() -> [(&'static str, &'static str, Vec<u8>); 3] {
 pub(super) const LIMIT_WORDS: &str =
     "limit limits rate bandwidth speed throttle лимит лимиты ограничение ограничить скорость";
 
+/// While the schedule's hours are on: the limits that act now and until when. The boxes hold the
+/// ones that come back after that.
+fn scheduled_now(s: &EngineSettings) -> Option<String> {
+    let now = s.schedule_now.as_ref()?;
+    let (up, down) = s.limits_now();
+    let show = |k: Option<u32>| {
+        k.map_or_else(
+            || L("no limit", "без предела").to_owned(),
+            |k| speed(u64::from(k) * 1024),
+        )
+    };
+    let (up, down) = (show(up), show(down));
+    Some(match &now.until {
+        Some(t) => tr(
+            format!("Until {t} the schedule's limits apply: ↑ {up}, ↓ {down}. Then the limits in these boxes return."),
+            format!("До\u{a0}{t} действуют пределы расписания: ↑\u{a0}{up}, ↓\u{a0}{down}. Потом вернутся пределы из этих полей"),
+        ),
+        None => tr(
+            format!("Today the schedule's limits apply: ↑ {up}, ↓ {down}. Then the limits in these boxes return."),
+            format!("Сегодня действуют пределы расписания: ↑\u{a0}{up}, ↓\u{a0}{down}. Потом вернутся пределы из этих полей"),
+        ),
+    })
+}
+
 impl SettingsView {
     pub(super) fn speed(
         &mut self,
@@ -40,12 +64,9 @@ impl SettingsView {
     ) -> Div {
         let d = defaults::engine();
         let kbs = L("KB/s", "КБ/с");
+        let (normal_up, normal_down) = s.normal_limits();
         let up = self.num_row(
-            Num::new(
-                Key::Up,
-                L("Upload limit", "Предел отдачи"),
-                s.upload_limit_kib,
-            )
+            Num::new(Key::Up, L("Upload limit", "Предел отдачи"), normal_up)
             .hint(L(
                 "Air and Intake together. 1,000 KB/s ≈ 8 Mbit/s.",
                 "Эфир и Приёмная вместе. 1 000 КБ/с\u{a0}≈ 8 Мбит/с",
@@ -56,9 +77,10 @@ impl SettingsView {
             window,
             cx,
         )
+        .warn(scheduled_now(s))
         .keywords(LIMIT_WORDS);
         let down = self.num_row(
-            Num::new(Key::Down, L("Download limit", "Предел загрузки"), s.download_limit_kib)
+            Num::new(Key::Down, L("Download limit", "Предел загрузки"), normal_down)
                 .hint(L(
                     "All Intake downloads together.",
                     "Все загрузки Приёмной вместе",

@@ -259,6 +259,14 @@ impl UpnpEndpoint {
         Ok(local_ip)
     }
 
+    /// Where the ports are forwarded to.
+    fn local(&self, ip: IpAddr, bound: bool) -> LocalIp {
+        LocalIp {
+            router: (!bound).then_some(self.discover_response.received_from),
+            last: ip,
+        }
+    }
+
     fn get_wan_ip_control_urls(&self) -> impl Iterator<Item = (tracing::Span, Url)> + '_ {
         self.iter_services()
             .filter(|(_, s)| s.service_type == SERVICE_TYPE_WAN_IP_CONNECTION)
@@ -270,6 +278,29 @@ impl UpnpEndpoint {
                     None
                 }
             })
+    }
+}
+
+/// BoltTorrent: this computer's address, asked again at each renewal: after a new DHCP lease, or a
+/// cable in place of Wi-Fi, the router was told the old one until the restart.
+#[derive(Clone, Copy, Debug)]
+struct LocalIp {
+    /// The router it is looked up for; None: bound to an adapter, the address is that one's.
+    router: Option<SocketAddr>,
+    last: IpAddr,
+}
+
+impl LocalIp {
+    fn now(&mut self) -> IpAddr {
+        if let Some(router) = self.router
+            && let Ok(nics) = NetworkInterface::show()
+            && let Ok(ip) = get_local_ip_relative_to(router, &nics)
+            && ip != self.last
+        {
+            debug!(old = %self.last, new = %ip, "this computer's address changed");
+            self.last = ip;
+        }
+        self.last
     }
 }
 
@@ -472,7 +503,7 @@ impl UpnpPortForwarder {
         }
     }
 
-    async fn manage_port(&self, control_url: Url, local_ip: IpAddr, port: u16) -> ! {
+    async fn manage_port(&self, control_url: Url, mut local_ip: LocalIp, port: u16) -> ! {
         let lease_duration = self.opts.lease_duration;
         let mut interval = tokio::time::interval(lease_duration / 2);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -481,7 +512,7 @@ impl UpnpPortForwarder {
             interval.tick().await;
             if let Err(e) = forward_port(
                 control_url.clone(),
-                local_ip,
+                local_ip.now(),
                 port,
                 lease_duration,
                 self.http.as_deref(),
@@ -493,7 +524,7 @@ impl UpnpPortForwarder {
         }
     }
 
-    async fn manage_service(&self, control_url: Url, local_ip: IpAddr) -> anyhow::Result<()> {
+    async fn manage_service(&self, control_url: Url, local_ip: LocalIp) -> anyhow::Result<()> {
         futures::future::join_all(self.ports.iter().cloned().map(|port| {
             self.manage_port(control_url.clone(), local_ip, port)
                 .instrument(debug_span!("manage_port", port = port))
@@ -526,9 +557,11 @@ impl UpnpPortForwarder {
                 },
                 Some(Ok(endpoint)) = endpoints.next(), if !endpoints.is_empty() => {
                     let mut local_ip = None;
+                    let mut bound = false;
                     #[cfg(windows)]
                     if let Some(ip) = self.bind_device.as_ref().and_then(BindDevice::ipv4) {
                         local_ip = Some(IpAddr::V4(ip));
+                        bound = true;
                     }
                     for (span, control_url) in endpoint.get_wan_ip_control_urls() {
                         if spawned_tasks.contains(&control_url) {
@@ -551,7 +584,8 @@ impl UpnpPortForwarder {
                             }
                         };
                         spawned_tasks.insert(control_url.clone());
-                        service_managers.push(self.manage_service(control_url, ip).instrument(span))
+                        let local = endpoint.local(ip, bound);
+                        service_managers.push(self.manage_service(control_url, local).instrument(span))
                     }
                 },
                 _ = service_managers.next(), if !service_managers.is_empty() => {

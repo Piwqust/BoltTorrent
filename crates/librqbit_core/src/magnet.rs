@@ -4,6 +4,10 @@ use anyhow::Context;
 
 use crate::hash_id::{Id20, Id32};
 
+/// The most file indexes taken from a link's `so=`, and the highest one. A range is written in a
+/// few characters (`so=0-9999999999`), so the link must not decide how much memory it takes.
+const MAX_SELECT_ONLY: usize = 1_000_000;
+
 /// A parsed magnet link.
 pub struct Magnet {
     id20: Option<Id20>,
@@ -139,7 +143,8 @@ impl Magnet {
                             let maybe_start_idx: Result<usize, _> = start.parse();
                             let maybe_end_idx: Result<usize, _> = end.parse();
                             if let (Ok(start_idx), Ok(end_idx)) = (maybe_start_idx, maybe_end_idx) {
-                                files.extend(start_idx..=end_idx);
+                                let room = MAX_SELECT_ONLY.saturating_sub(files.len());
+                                files.extend((start_idx..=end_idx.min(MAX_SELECT_ONLY)).take(room));
                             }
                         } else {
                             // Handling single file index
@@ -279,6 +284,43 @@ mod tests {
         let again = Magnet::parse(&m.to_string()).unwrap();
         assert_eq!(again.web_seeds, m.web_seeds);
         assert_eq!(again.peer_addrs, m.peer_addrs);
+    }
+
+    #[test]
+    fn a_huge_select_only_range_takes_little_memory() {
+        let parse = |so: &str| {
+            Magnet::parse(&format!(
+                "magnet:?xt=urn:btih:a621779b5e3d486e127c3efbca9b6f8d135f52e5&so={so}"
+            ))
+            .unwrap()
+            .get_select_only()
+        };
+        for so in [
+            "0-9999999999",
+            "0-18446744073709551615",
+            "0-999999,0-999999,0-999999",
+        ] {
+            let files = parse(so).unwrap();
+            assert!(files.len() <= super::MAX_SELECT_ONLY, "{so}: {}", files.len());
+            assert_eq!(files[..3], [0, 1, 2], "{so}");
+        }
+        assert_eq!(parse("9999999998-9999999999"), None);
+        assert_eq!(parse("5-2"), None);
+        assert_eq!(parse("3,1-2"), Some(vec![3, 1, 2]));
+    }
+
+    #[test]
+    fn base32_hashes_in_any_case() {
+        let hex = "a621779b5e3d486e127c3efbca9b6f8d135f52e5";
+        let b32 = data_encoding::BASE32.encode(&Id20::from_str(hex).unwrap().0);
+        assert_eq!(b32.len(), 32);
+        for text in [b32.clone(), b32.to_lowercase()] {
+            let m = Magnet::parse(&format!("magnet:?xt=urn:btih:{text}")).unwrap();
+            assert_eq!(m.as_id20().unwrap().as_string(), hex);
+        }
+        // 56 base32 characters of a v2 hash: 35 bytes, not a hash of 32.
+        let bad = format!("magnet:?xt=urn:btmh:1220{}", "A".repeat(56));
+        assert!(Magnet::parse(&bad).is_err());
     }
 
     #[test]

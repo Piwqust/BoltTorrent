@@ -1,6 +1,7 @@
 //! The hints of the first start («Вид и подсказки», round 13): the bar over Air's list while no
 //! adapter was ever chosen (`AppModel::needs_adapter`), and the line with the download folder
-//! over the empty Intake. Both looks draw them, each with its own button and at its own size
+//! over the empty Intake, with the offer to bring qBittorrent's torrents over when there are
+//! some on this computer. Both looks draw them, each with its own button and at its own size
 //! (`dense`: Classic); the texts and what the buttons do live here.
 
 use gpui_kit::{
@@ -11,7 +12,7 @@ use gpui_kit::{
 
 use crate::{
     format::bytes,
-    i18n::{L, Lang, lang},
+    i18n::{L, Lang, count, lang},
     model::AppModel,
     theme::{self, Palette},
 };
@@ -157,6 +158,38 @@ pub fn folder_line(
         .child(button)
 }
 
+/// «Из qBittorrent можно перенести 87 раздач».
+pub fn qb_text(n: usize) -> String {
+    let n = count(
+        n as u64,
+        ["torrent", "torrents"],
+        ["раздачу", "раздачи", "раздач"],
+    );
+    match lang() {
+        Lang::En => format!("{n} can be brought over from qBittorrent"),
+        Lang::Ru => format!("Из\u{a0}qBittorrent можно перенести {n}"),
+    }
+}
+
+/// The line's button.
+pub fn qb_button() -> &'static str {
+    L("Bring over…", "Перенести…")
+}
+
+/// The line under the folder's while a qBittorrent on this computer has torrents that are not
+/// here; the look's button opens the row in Settings that does it (`AppModel::open_qb_import`).
+pub fn qb_line(n: usize, button: AnyElement, dense: bool, p: &Palette) -> Stateful<Div> {
+    card("intake-qb-line", false, dense, p)
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(p.text_2)
+                .child(theme::svg_icon_inherit("log-in", 16.)),
+        )
+        .child(div().flex_1().min_w_0().truncate().child(qb_text(n)))
+        .child(button)
+}
+
 /// «Изменить»: the folder picker Settings uses; the folder chosen is saved with «Отменить»
 /// in the toast (`AppModel::set_download_dir`).
 pub fn pick_download_dir(model: Entity<AppModel>, cx: &mut App) {
@@ -208,6 +241,8 @@ mod tests {
             adapter_text(),
             "Эфиру нужен адаптер VPN: без него раздача не начнётся"
         );
+        assert_eq!(qb_text(1), "Из\u{a0}qBittorrent можно перенести 1 раздачу");
+        assert_eq!(qb_text(87), "Из\u{a0}qBittorrent можно перенести 87 раздач");
         crate::i18n::set_lang(Lang::En);
     }
 }

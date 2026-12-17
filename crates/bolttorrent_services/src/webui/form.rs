@@ -141,12 +141,13 @@ fn multipart_parts(boundary: &str, body: &[u8]) -> Vec<Part> {
         let Some(next) = find(body, delim, data_start) else {
             break;
         };
-        let mut data_end = next;
-        if data_end >= 2 && &body[data_end - 2..data_end] == b"\r\n" {
-            data_end -= 2;
-        } else if data_end >= 1 && body[data_end - 1] == b'\n' {
-            data_end -= 1;
-        }
+        // the line break before the next delimiter belongs to it; a part with nothing in it may
+        // have none, and the one above ends its head
+        let data = &body[data_start..next];
+        let data = data
+            .strip_suffix(b"\r\n")
+            .or_else(|| data.strip_suffix(b"\n"))
+            .unwrap_or(data);
         let (mut name, mut filename) = (None, None);
         for line in head.lines() {
             let Some((k, v)) = line.split_once(':') else {
@@ -171,7 +172,7 @@ fn multipart_parts(boundary: &str, body: &[u8]) -> Vec<Part> {
             out.push(Part {
                 name,
                 filename,
-                data: body[data_start..data_end].to_vec(),
+                data: data.to_vec(),
             });
         }
         pos = next;
@@ -204,6 +205,22 @@ mod tests {
         assert_eq!(p.get("name"), Some("My name"));
         assert_eq!(p.bool("enable"), Some(true));
         assert_eq!(pipe_list("a|b||c"), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn an_empty_part_is_no_panic() {
+        for body in [
+            "--X\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n--X--",
+            "--X\nContent-Disposition: form-data; name=\"a\"\n\n--X--",
+            "--X\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n\r\n--X--\r\n",
+        ] {
+            let p = Params::parse(None, Some("multipart/form-data; boundary=X"), body.as_bytes());
+            assert_eq!(p.get("a"), Some(""), "{body:?}");
+        }
+        // a boundary cut short, a head without an end
+        for body in ["--X", "--X\r\n", "--X\r\nname\r\n\r\n", "--X\r\n\r\n--X", "X--X\r\n\r\n"] {
+            Params::parse(None, Some("multipart/form-data; boundary=X"), body.as_bytes());
+        }
     }
 
     #[test]

@@ -33,7 +33,12 @@ use super::{TorrentStateLive, TorrentStateLocked};
 
 /// Workers per web seed, i.e. pieces fetched from it at once.
 const WORKERS: usize = 3;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a web seed may send nothing: before its answer and between the parts of it. Not a
+/// limit for the whole piece, which a slow server needs minutes for.
+const SILENCE_TIMEOUT: Duration = Duration::from_secs(60);
+/// A worker keeps a whole piece in memory. A torrent with larger pieces (nobody makes them, the
+/// usual maximum is 16 to 64 MiB) goes without web seeds.
+const MAX_PIECE: u32 = 256 * 1024 * 1024;
 const FIRST_BACKOFF: Duration = Duration::from_secs(5);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 
@@ -81,6 +86,19 @@ impl WebSeed {
 /// Only the host goes to the log: the rest of a URL can hold a personal key.
 fn host_of(url: &url::Url) -> String {
     url.host_str().unwrap_or_default().to_owned()
+}
+
+async fn not_silent<T>(
+    what: &'static str,
+    timeout: Duration,
+    f: impl Future<Output = reqwest::Result<T>>,
+) -> anyhow::Result<T> {
+    tokio::time::timeout(timeout, f)
+        .await
+        .map_err(|_| anyhow::anyhow!("{what}: nothing came for {timeout:?}"))?
+        // The URL stays out of the log (see `host_of`).
+        .map_err(|e| e.without_url())
+        .context(what)
 }
 
 fn without_i2p_hosts(urls: Vec<url::Url>) -> Vec<url::Url> {
@@ -140,6 +158,10 @@ impl TorrentStateLive {
             return;
         }
         drop(session);
+        if self.lengths.default_piece_length() > MAX_PIECE {
+            debug!("web seeds are not used: the pieces are too large");
+            return;
+        }
         // `.i2p` web seeds would need I2P HTTP; their names must never reach a DNS server.
         let (web_seeds, http_seeds) = (
             without_i2p_hosts(web_seeds),
@@ -227,26 +249,34 @@ impl TorrentStateLive {
     }
 
     fn webseed_acquire(&self, addr: PeerHandle) -> crate::Result<Option<ValidPieceIndex>> {
-        let mut g = self.lock_write("webseed_acquire");
-        let TorrentStateLocked {
-            pieces,
-            file_priorities,
-            ..
-        } = &mut **g;
-        let pieces = pieces.as_mut().ok_or(Error::ChunkTrackerEmpty)?;
-        let result = pieces.acquire_piece(AcquireRequest {
-            peer: addr,
-            // Never steals: a web seed only takes pieces nobody is fetching.
-            peer_avg_time: None,
-            priority_pieces: self.streams.iter_next_pieces(&self.lengths),
-            file_priorities,
-            file_infos: &self.metadata.file_infos,
-            peer_has_piece: |_| true,
-            can_steal: |_| false,
-        });
+        let result = {
+            let mut g = self.lock_write("webseed_acquire");
+            let TorrentStateLocked {
+                pieces,
+                file_priorities,
+                ..
+            } = &mut **g;
+            let pieces = pieces.as_mut().ok_or(Error::ChunkTrackerEmpty)?;
+            pieces.acquire_piece(AcquireRequest {
+                peer: addr,
+                // Never steals from a peer that sends: a web seed only takes pieces nobody is
+                // fetching, or a peer that chokes us holds.
+                peer_avg_time: None,
+                priority_pieces: self.streams.iter_next_pieces(&self.lengths),
+                file_priorities,
+                file_infos: &self.metadata.file_infos,
+                peer_has_piece: |_| true,
+                can_steal: |p| self.per_piece_locks[p.get_usize()].try_write().is_some(),
+            })
+        };
         Ok(match result {
             AcquireResult::Reserved(piece) => Some(piece),
-            AcquireResult::Stolen { .. } | AcquireResult::NoneAvailable => None,
+            AcquireResult::Stolen { piece, from_peer } => {
+                // With the state lock released (lock order: peers, then state).
+                self.peers.on_steal(from_peer, addr, piece);
+                Some(piece)
+            }
+            AcquireResult::NoneAvailable => None,
         })
     }
 
@@ -280,12 +310,15 @@ impl TorrentStateLive {
         let piece_len = self.lengths.piece_length(piece) as usize;
         let mut data = vec![0u8; piece_len];
         if ws.bep17 {
-            tokio::time::timeout(
-                REQUEST_TIMEOUT,
-                fetch_piece_bep17(&ws.client, &ws.url, self.shared.info_hash, piece.get(), &mut data),
+            fetch_piece_bep17(
+                &ws.client,
+                &ws.url,
+                self.shared.info_hash,
+                piece.get(),
+                &mut data,
+                SILENCE_TIMEOUT,
             )
-            .await
-            .context("the HTTP seed did not answer in time")??;
+            .await?;
             self.add_fetched_bytes(piece_len as u64);
             let addr = ws.addr;
             return self
@@ -308,12 +341,14 @@ impl TorrentStateLive {
             let len = usize::try_from((file_end - absolute).min((piece_len - filled) as u64))?;
             if let Some(url) = ws.file_urls.get(file_idx).and_then(|u| u.as_ref()) {
                 let started = Instant::now();
-                tokio::time::timeout(
-                    REQUEST_TIMEOUT,
-                    fetch_range(&ws.client, url, in_file, &mut data[filled..filled + len]),
+                fetch_range(
+                    &ws.client,
+                    url,
+                    in_file,
+                    &mut data[filled..filled + len],
+                    SILENCE_TIMEOUT,
                 )
-                .await
-                .context("the web seed did not answer in time")??;
+                .await?;
                 debug!(file_idx, len, elapsed = ?started.elapsed(), "fetched from web seed");
                 self.add_fetched_bytes(len as u64);
             }
@@ -380,11 +415,7 @@ impl TorrentStateLive {
             return Ok(());
         };
 
-        if self
-            .file_ops()
-            .check_piece(piece)
-            .with_context(|| format!("error checking piece={piece}"))?
-        {
+        if self.check_written_piece(piece)? {
             self.on_piece_verified(piece, download_time)
         } else {
             self.lock_write("webseed_hash_failed")
@@ -402,19 +433,16 @@ async fn fetch_range(
     url: &url::Url,
     offset: u64,
     out: &mut [u8],
+    silence: Duration,
 ) -> anyhow::Result<()> {
     if out.is_empty() {
         return Ok(());
     }
     let last = offset + out.len() as u64 - 1;
-    let mut response = client
+    let request = client
         .get(url.clone())
-        .header(http::header::RANGE, format!("bytes={offset}-{last}"))
-        .send()
-        .await
-        // The URL stays out of the log (see `host_of`).
-        .map_err(|e| e.without_url())
-        .context("request failed")?;
+        .header(http::header::RANGE, format!("bytes={offset}-{last}"));
+    let mut response = not_silent("request failed", silence, request.send()).await?;
     let status = response.status();
     match status {
         http::StatusCode::PARTIAL_CONTENT => {}
@@ -424,11 +452,8 @@ async fn fetch_range(
     }
     let mut filled = 0;
     while filled < out.len() {
-        let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| e.without_url())
-            .context("error reading the answer")?
+        let Some(chunk) =
+            not_silent("error reading the answer", silence, response.chunk()).await?
         else {
             bail!("the web seed sent {filled} of {} bytes", out.len());
         };
@@ -459,27 +484,25 @@ async fn fetch_piece_bep17(
     info_hash: librqbit_core::hash_id::Id20,
     piece: u32,
     out: &mut [u8],
+    silence: Duration,
 ) -> anyhow::Result<()> {
-    let mut response = client
-        .get(bep17_url(base, info_hash, piece))
-        .send()
-        .await
-        .map_err(|e| e.without_url())
-        .context("request failed")?;
+    let request = client.get(bep17_url(base, info_hash, piece));
+    let mut response = not_silent("request failed", silence, request.send()).await?;
     let status = response.status();
     if status == http::StatusCode::SERVICE_UNAVAILABLE {
-        let body = response.text().await.unwrap_or_default();
-        bail!("the HTTP seed is busy, it asks to wait {} s", body.trim());
+        // The seconds to wait are its first few bytes; no more of the answer is read.
+        let body = not_silent("error reading the answer", silence, response.chunk())
+            .await?
+            .unwrap_or_default();
+        let wait = String::from_utf8_lossy(&body[..body.len().min(32)]).into_owned();
+        bail!("the HTTP seed is busy, it asks to wait {} s", wait.trim());
     }
     if status != http::StatusCode::OK {
         bail!("the HTTP seed answered {status}");
     }
     let mut filled = 0;
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| e.without_url())
-        .context("error reading the answer")?
+    while let Some(chunk) =
+        not_silent("error reading the answer", silence, response.chunk()).await?
     {
         if filled + chunk.len() > out.len() {
             bail!("the HTTP seed sent more than the piece");
@@ -495,7 +518,54 @@ async fn fetch_piece_bep17(
 
 #[cfg(test)]
 mod tests {
-    use super::{bep17_url, file_url, without_i2p_hosts};
+    use std::time::Duration;
+
+    use super::{bep17_url, fetch_range, file_url, without_i2p_hosts};
+
+    /// Serves `parts` of an answer with a pause before each, then keeps the connection open.
+    async fn slow_server(parts: Vec<&'static [u8]>, pause: Duration) -> url::Url {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/f", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf).await;
+            let len: usize = parts.iter().map(|p| p.len()).sum();
+            let head = format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {len}\r\n\r\n");
+            s.write_all(head.as_bytes()).await.unwrap();
+            for p in parts {
+                tokio::time::sleep(pause).await;
+                s.write_all(p).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        });
+        url::Url::parse(&url).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_slow_web_seed_is_waited_for_and_a_silent_one_is_not() {
+        let client = reqwest::Client::new();
+        let pause = Duration::from_millis(200);
+        // Twice as long as the limit in all, but never silent for that long.
+        let url = slow_server(vec![b"ab"; 10], pause).await;
+        let mut out = [0u8; 20];
+        fetch_range(&client, &url, 0, &mut out, Duration::from_secs(1))
+            .await
+            .unwrap();
+        assert_eq!(&out[..4], b"abab");
+
+        let url = slow_server(vec![b"ab", b""], pause).await;
+        let mut out = [0u8; 20];
+        let e = tokio::time::timeout(
+            Duration::from_secs(10),
+            fetch_range(&client, &url, 0, &mut out, Duration::from_millis(50)),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert!(format!("{e:#}").contains("nothing came"), "{e:#}");
+    }
 
     #[test]
     fn i2p_web_seeds_are_left_out() {

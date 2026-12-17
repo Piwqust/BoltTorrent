@@ -1,5 +1,5 @@
 //! The setup exe's resources: the app's icon and version information for Explorer's Properties;
-//! and the linker's manifest set to `asInvoker` (Windows never asks for administrator rights, even
+//! where Windows may look for its DLLs; and the linker's manifest set to `asInvoker` (Windows never asks for administrator rights, even
 //! though the name says "setup"). DPI awareness is GPUI's own, as in the app.
 
 use std::{
@@ -77,6 +77,11 @@ END
     assert!(status.success(), "rc.exe failed with {status}");
     // only the installer carries them; the packer is a build tool
     println!("cargo:rustc-link-arg-bin=bolttorrent-setup={}", res_file.display());
+    // The DLLs it is linked with come from System32 only (LOAD_LIBRARY_SEARCH_SYSTEM32), never from
+    // the Downloads folder it is started in (tests/planted_dll.rs). What is loaded later: `main`.
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bin=bolttorrent-setup=/DEPENDENTLOADFLAG:0x800");
+    }
     // no manifest of our own: the linker embeds one that already says asInvoker (a second one
     // would clash with it: CVT1100)
 }

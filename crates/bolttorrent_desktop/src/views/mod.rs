@@ -42,6 +42,7 @@ pub mod list;
 pub mod mini;
 pub mod palette;
 pub mod popout;
+pub mod removals;
 pub mod session_ctl;
 pub mod rss;
 pub mod search;

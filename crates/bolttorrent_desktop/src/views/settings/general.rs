@@ -595,15 +595,21 @@ impl SettingsView {
                 cx,
             )
         });
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            if task.await.is_none() {
-                let _ = this.update(cx, |this, cx| {
-                    this.assoc = Some(Load::Ready(prev));
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-        self.saved(move |this, cx| this.put_associations(next, prev, cx), cx);
+        let this = cx.weak_entity();
+        let mut app = cx.to_async();
+        self.saved_when(
+            async move {
+                let ok = task.await.is_some();
+                if !ok {
+                    let _ = this.update(&mut app, |this, cx| {
+                        this.assoc = Some(Load::Ready(prev));
+                        cx.notify();
+                    });
+                }
+                ok
+            },
+            move |this, cx| this.put_associations(next, prev, cx),
+            cx,
+        );
     }
 }

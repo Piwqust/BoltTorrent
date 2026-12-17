@@ -51,9 +51,11 @@ use crate::{
         drop_halves::{DropHalves, FileDrag},
         fixes::FixesView,
         palette::PaletteView,
+        popout,
         rss::RssView,
         search::SearchView,
         search_plugins::PluginsDialog,
+        session_ctl::{Held, hold},
         settings::SettingsView,
         side::SideView,
         stats::StatsView,
@@ -218,7 +220,11 @@ impl AppView {
         if !offscreen && model.read(cx).prefs.look.is_none() {
             model.update(cx, |m, _| m.picking_look = true);
         }
-        // Off screen (pictures, films) the window counts as shown whatever Windows says.
+        // Off screen (pictures, films) the window counts as shown whatever Windows says. Started
+        // in the tray it is not, until it comes up.
+        model.update(cx, |m, _| {
+            m.shown = offscreen || window.visibility().is_visible();
+        });
         let visibility = {
             let model = model.clone();
             window.observe_window_visibility(move |v, _, cx| {
@@ -484,7 +490,7 @@ impl AppView {
             .gap(px(10.))
             .when(hero, |d| {
                 // The tiles have a height of their own (compact or not): cached too.
-                let h = if m.hero_compact {
+                let h = if m.hero_compact() {
                     crate::views::hero::COMPACT_H
                 } else {
                     theme::size::HERO
@@ -958,6 +964,16 @@ pub fn run(backend: Arc<dyn Backend>, o: RunOptions) -> i32 {
             if let Some(live) = &o.live {
                 cx.set_global(tray::Tray::default());
                 live.sync_tray(o.offscreen, cx);
+                // Windows ends the program at log-off before `main` can close the engine: the
+                // list is saved and the trackers are told here, in the few seconds it gives.
+                let (services, rt) = (live.services.clone(), live.rt.clone());
+                cx.on_app_quit(move |_| {
+                    if shell::session_ending() {
+                        rt.block_on(services.shutdown_within(Duration::from_secs(3)));
+                    }
+                    std::future::ready(())
+                })
+                .detach();
             }
             let starts_minimized = o.live.as_ref().is_some_and(|l| l.starts_minimized);
             let show = !o.offscreen && !starts_minimized;
@@ -1065,7 +1081,12 @@ pub fn run(backend: Arc<dyn Backend>, o: RunOptions) -> i32 {
             };
 
             mini::init(cx, opened.into(), model.clone(), o.offscreen);
-            crate::views::popout::init(cx, opened.into(), model.clone(), o.offscreen);
+            popout::init(cx, opened.into(), model.clone(), o.offscreen);
+            if model.read(cx).win.locked
+                && let Some(tray) = cx.try_global::<tray::Tray>()
+            {
+                tray.set_locked(true);
+            }
             let close_model = model.clone();
             let main_target = opened
                 .update(cx, |_, window, cx| {
@@ -1075,8 +1096,12 @@ pub fn run(backend: Arc<dyn Backend>, o: RunOptions) -> i32 {
                                 .try_global::<tray::Tray>()
                                 .is_some_and(tray::Tray::active);
                             if mini::keep_after_main_close(cx, tray_active) {
-                                cx.spawn(async |_: &mut AsyncApp| tray::hide_window())
-                                    .detach();
+                                cx.spawn(async |cx: &mut AsyncApp| {
+                                    tray::hide_window();
+                                    // The panels' windows go into the tray with it.
+                                    cx.update(popout::sync);
+                                })
+                                .detach();
                                 return false;
                             }
                             // Closing quits here: "Confirm on exit" asks first.
@@ -1091,6 +1116,9 @@ pub fn run(backend: Arc<dyn Backend>, o: RunOptions) -> i32 {
                 })
                 .ok()
                 .flatten();
+            if let Some(main) = main_target {
+                sys::set_main_window(main);
+            }
             let mini_target = if open_mini || restore_mini {
                 match mini::open(cx, o.start.mode) {
                     Ok(target) => target,
@@ -1110,7 +1138,7 @@ pub fn run(backend: Arc<dyn Backend>, o: RunOptions) -> i32 {
             };
             // The panels that were in windows of their own open there again.
             let pop_target = match open_pop {
-                Some(panel) => match crate::views::popout::open(cx, panel) {
+                Some(panel) => match popout::open(cx, panel) {
                     Ok(target) => target,
                     Err(e) => {
                         eprintln!("Could not open the panel's window: {e:#}");
@@ -1121,7 +1149,8 @@ pub fn run(backend: Arc<dyn Backend>, o: RunOptions) -> i32 {
                 },
                 None => {
                     if !o.offscreen {
-                        crate::views::popout::restore(cx);
+                        // Started in the tray (or minimised), they come with the main window.
+                        popout::restore_with_main(cx);
                     }
                     None
                 }
@@ -1156,18 +1185,23 @@ pub fn run(backend: Arc<dyn Backend>, o: RunOptions) -> i32 {
                                     // The installer and deploy.ps1 ask this way: they are about
                                     // to change the files themselves.
                                     live.services.hold_update();
-                                    cx.update(|cx| cx.quit());
-                                    break;
+                                    model.update(cx, crate::views::session_ctl::leave);
                                 }
                                 Task::PauseAll | Task::ResumeAll => {
+                                    let pause = task == Task::PauseAll;
                                     let services = live.services.clone();
-                                    live.rt.spawn(async move {
-                                        if task == Task::PauseAll {
-                                            services.pause_all().await;
-                                        } else {
-                                            services.resume_all().await;
-                                        }
+                                    let work = live.rt.spawn({
+                                        let services = services.clone();
+                                        async move { services.pause_all(None, pause).await }
                                     });
+                                    let model = model.clone();
+                                    cx.spawn(async move |cx: &mut AsyncApp| {
+                                        let Ok(result) = work.await else { return };
+                                        model.update(cx, |m, cx| {
+                                            paused_from_the_tray(m, &services, pause, result, cx)
+                                        });
+                                    })
+                                    .detach();
                                 }
                                 _ => {
                                     model.update(cx, |m, cx| apply_shell_task(task, m, cx));
@@ -1177,12 +1211,18 @@ pub fn run(backend: Arc<dyn Backend>, o: RunOptions) -> i32 {
                                 model.update(cx, |m, cx| m.install_update(cx));
                             }
                             WindowAction::OpenFolder(hash) => {
-                                model.update(cx, |m, cx| m.open_folder_of(&hash, cx));
+                                model.update(cx, |m, cx| {
+                                    // The menu was open when the lock came.
+                                    if !m.win.locked {
+                                        m.open_folder_of(&hash, cx);
+                                    }
+                                });
                             }
                             #[cfg(windows)]
                             WindowAction::TaskbarCreated => cx.update(shell::taskbar_created),
                             WindowAction::SettingsChanged => {
                                 cx.update(|cx| live.sync_tray(offscreen, cx));
+                                model.update(cx, |m, cx| m.refresh_app_settings(cx));
                             }
                             WindowAction::Quit => {
                                 // "Confirm on exit" (Behaviour): the window comes up and asks.
@@ -1196,6 +1236,9 @@ pub fn run(backend: Arc<dyn Backend>, o: RunOptions) -> i32 {
                                 }
                                 cx.update(|cx| cx.quit());
                                 break;
+                            }
+                            WindowAction::Exit => {
+                                model.update(cx, crate::views::session_ctl::leave);
                             }
                         }
                     }
@@ -1306,13 +1349,45 @@ pub fn run(backend: Arc<dyn Backend>, o: RunOptions) -> i32 {
     EXIT_CODE.load(Ordering::SeqCst)
 }
 
+/// What "Pause all" or "Resume all" of the tray and the taskbar could not do: in the window,
+/// or in a notification while there is no window to see it in.
+fn paused_from_the_tray(
+    m: &mut AppModel,
+    services: &bolttorrent_services::Services,
+    pause: bool,
+    result: anyhow::Result<crate::api::Batch>,
+    cx: &mut Context<AppModel>,
+) {
+    use crate::views::list::actions::{batch_trouble, pause_what, report_batch};
+    let what = pause_what(pause);
+    if !m.shown {
+        let trouble = match &result {
+            Ok(batch) => batch_trouble(m, what, batch),
+            Err(e) => Some(format!("{what}: {}", crate::present::engine_text(&format!("{e:#}")))),
+        };
+        if let Some(text) = trouble {
+            services.tell("BoltTorrent", text);
+        }
+    }
+    report_batch(m, what, result, None, cx);
+}
+
 pub(crate) fn apply_shell_task(task: Task, m: &mut AppModel, cx: &mut Context<AppModel>) {
+    let magnet = (task == Task::Magnet)
+        .then(|| cx.read_from_clipboard().and_then(|item| item.text()))
+        .flatten()
+        .filter(|text| matches!(source_of(text), Some(Source::Magnet(_))));
+    if m.win.locked && task.opens_window() {
+        // The link as it is now: the clipboard may hold something else by then.
+        let what = match magnet {
+            Some(link) => Held::Items(vec![link]),
+            None => Held::Task(task),
+        };
+        return hold(m, what, cx);
+    }
     match task {
         Task::Add | Task::Magnet => {
-            if task == Task::Magnet
-                && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
-                && let Some(source @ Source::Magnet(_)) = source_of(&text)
-            {
+            if let Some(source) = magnet.as_deref().and_then(source_of) {
                 m.receive(vec![source], cx);
             } else if m.gate.is_none() {
                 m.open_gate(

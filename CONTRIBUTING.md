@@ -11,8 +11,9 @@ Use the **Bug report** form. The most useful reports say:
   version;
 - which look (Tablo or Classic) and which network (Air or Intake);
 - what you did, what you expected and what happened;
-- the log around the moment (**Ctrl+L**, or `%APPDATA%\bolttorrent\logs\`). Personal tracker keys are
-  masked in the log, but check what you paste anyway.
+- the log around the moment (**Ctrl+L**; the files in `%APPDATA%\bolttorrent\logs\` are there only if you
+  switched on **Settings → Advanced → Log file**). Personal tracker keys are masked in the log, but
+  check what you paste anyway.
 
 Security problems go through [SECURITY.md](SECURITY.md), not public issues.
 
@@ -28,6 +29,9 @@ target\release\bolttorrent.exe --demo               # the window on a demo engin
 
 If the linker fails with `LNK1104`, the path to `target` is too long:
 `$env:CARGO_TARGET_DIR = "C:\sb-target"`.
+
+If PowerShell says that running scripts is disabled on this system (the default of Windows), allow the
+`tools\*.ps1` in the window you work in: `Set-ExecutionPolicy -Scope Process Bypass`.
 
 ## Before you open a pull request
 

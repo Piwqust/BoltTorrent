@@ -352,7 +352,7 @@ impl Group {
         match t.state {
             SeedState::Error => Group::Attention,
             SeedState::Seeding if trackers_broken(t) => Group::Attention,
-            SeedState::Checking { .. } => Group::Checking,
+            SeedState::Checking { .. } | SeedState::Moving { .. } => Group::Checking,
             SeedState::Seeding | SeedState::Downloading => Group::Seeding,
             SeedState::WaitingAdapter | SeedState::WaitingNetwork | SeedState::Queued => {
                 Group::Waiting
@@ -430,6 +430,11 @@ fn status_of(f: &Fluent, t: &TorrentRow) -> Status {
             f.attention,
             format!("Checking files · {}", fmt::percent(*fraction)),
         ),
+        SeedState::Moving { fraction } => (
+            glyph::REFRESH,
+            f.attention,
+            format!("Moving files · {}", fmt::percent(*fraction)),
+        ),
         SeedState::Error => (glyph::ERROR, f.critical, "Seeding error".to_owned()),
         SeedState::Paused => (glyph::PAUSE, f.neutral, "Paused".to_owned()),
         SeedState::WaitingAdapter => (glyph::CLOCK, f.caution, "Waiting for adapter".to_owned()),
@@ -476,6 +481,9 @@ fn row_line(t: &TorrentRow) -> String {
             "Verifying file hashes · {} · read-only",
             fmt::bytes(t.total_bytes)
         ),
+        SeedState::Moving { .. } => {
+            format!("Moving to another folder · {}", fmt::bytes(t.selected_bytes))
+        }
         SeedState::Error => t.error.clone().unwrap_or_else(|| "Error".to_owned()),
         SeedState::Paused => format!("Paused · {}", uploaded_text(t)),
         SeedState::WaitingAdapter => format!("Waiting for adapter · {}", uploaded_text(t)),
@@ -1397,7 +1405,7 @@ impl AppView {
                 .on_click(cx.listener(move |this, _, _, cx| this.set_paused(h.clone(), false, cx)))
                 .into_any_element()
             }
-            SeedState::Checking { fraction } => body(fmt::percent(*fraction), f.text2)
+            SeedState::Checking { fraction } | SeedState::Moving { fraction } => body(fmt::percent(*fraction), f.text2)
                 .flex_shrink_0()
                 .into_any_element(),
             SeedState::WaitingAdapter

@@ -34,6 +34,7 @@ pub fn state_svg(state: StateName) -> &'static str {
     match state {
         StateName::Error => "triangle-alert",
         StateName::Checking => "scan-search",
+        StateName::Moving => "folder-input",
         StateName::Paused => "circle-pause",
         StateName::Queued => "clock",
         StateName::WaitingAdapter => "unplug",
@@ -49,7 +50,11 @@ pub fn state_svg(state: StateName) -> &'static str {
 pub fn state_solid(state: StateName) -> bool {
     matches!(
         state,
-        StateName::Downloading | StateName::Seeding | StateName::Checking | StateName::Error
+        StateName::Downloading
+            | StateName::Seeding
+            | StateName::Checking
+            | StateName::Moving
+            | StateName::Error
     )
 }
 
@@ -68,6 +73,7 @@ mod tests {
         for s in [
             Error,
             Checking,
+            Moving,
             Paused,
             Queued,
             WaitingAdapter,

@@ -252,6 +252,7 @@ impl DemoPlugins {
             id: p.id.clone(),
             from,
             to: "2.2".into(),
+            error: None,
         }]
     }
 

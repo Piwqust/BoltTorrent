@@ -39,7 +39,7 @@ use crate::{
             ResumeAll, SaveTorrentFile, LookForUpdates, SetLocation, ShowEvents, ShowHealth, SuperSeed, ToggleSession,
             OpenSearchPlugins,
         },
-        menu::{can_order, can_super_seed, force_label, playable, super_seed_label},
+        menu::{can_force, can_order, can_super_seed, force_label, playable, super_seed_label},
     },
 };
 
@@ -283,7 +283,7 @@ fn lines(which: Menu, n: &Now) -> Vec<Line> {
                 t.map_or(L("Force start", "Запустить вне очереди"), force_label),
                 "fast-forward",
                 ForceStart,
-                any,
+                any && t.is_none_or(can_force),
             ),
             item_if(L("Remove…", "Удалить…"), "trash", RemoveSelected, n.can_remove),
             Line::Sep,

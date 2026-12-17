@@ -17,7 +17,8 @@ const T = {
     trackers: "Trackers", peers: "Peers", files: "Files", savePath: "Save path", links: "Links (one a line)",
     torrentFiles: ".torrent files", startStopped: "Add stopped", skipCheck: "Skip the file check",
     sequential: "Download in order", cancel: "Cancel", save: "Save", ok: "OK",
-    deleteFiles: "Also delete the downloaded files", removeQ: "Remove the selected torrents?",
+    deleteFiles: "Also delete the downloaded files", removeOne: "Remove this torrent?",
+    removeMany: (n) => `Remove ${n} torrents?`, more: (n) => `and ${n} more`,
     newCategory: "New category", catName: "Name", catFolder: "Folder (optional)",
     setCategory: "Category…", setTags: "Tags…", tagsHint: "Tags, separated by commas",
     rename: "Rename", newName: "New name", priority: "Priority", skip: "Skip", normal: "Normal",
@@ -32,6 +33,10 @@ const T = {
     msg: "Message", client: "Client", conn: "Connection", air: "Air", disconnected: "Disconnected",
     connected: "Connected", firewalled: "No incoming connections", dhtNodes: "DHT nodes",
     free: "Free space", empty: "No torrents here", shown: "shown",
+    keepCategory: "Different: leave as they are",
+    otherTags: "Some of them have other tags as well: those stay",
+    lost: "BoltTorrent doesn't answer: the list is not up to date. This page goes on by itself once it is back",
+    refused: "BoltTorrent refused this page: it doesn't know the address in your browser. On the computer with BoltTorrent, look at Settings, Web UI: Server domains and Behind a reverse proxy",
   },
   ru: {
     signIn: "Войти", user: "Имя пользователя", pass: "Пароль", wrong: "Неверное имя или пароль",
@@ -48,7 +53,9 @@ const T = {
     links: "Ссылки (по одной в строке)", torrentFiles: "Файлы .torrent", startStopped: "Добавить остановленными",
     skipCheck: "Не проверять файлы", sequential: "Загружать по порядку", cancel: "Отмена",
     save: "Сохранить", ok: "ОК", deleteFiles: "Удалить и скачанные файлы",
-    removeQ: "Убрать выбранные торренты?", newCategory: "Новая категория", catName: "Название",
+    removeOne: "Убрать этот торрент?",
+    removeMany: (n) => `Убрать ${n} ${plural(n, "торрент", "торрента", "торрентов")}?`,
+    more: (n) => `и ещё ${n}`, newCategory: "Новая категория", catName: "Название",
     catFolder: "Папка (необязательно)", setCategory: "Категория…", setTags: "Метки…",
     tagsHint: "Метки через запятую", rename: "Переименовать", newName: "Новое имя",
     priority: "Приоритет", skip: "Не загружать", normal: "Обычный", high: "Высокий",
@@ -63,8 +70,18 @@ const T = {
     msg: "Сообщение", client: "Клиент", conn: "Соединение", air: "Эфир", disconnected: "Нет связи",
     connected: "Есть связь", firewalled: "Нет входящих соединений", dhtNodes: "Узлов DHT",
     free: "Свободно", empty: "Здесь пусто", shown: "показано",
+    keepCategory: "Разные: оставить как есть",
+    otherTags: "У некоторых есть и другие метки: они останутся",
+    lost: "BoltTorrent не отвечает: список устарел. Когда он вернётся, страница продолжит сама",
+    refused: "BoltTorrent не принял эту страницу: адрес в вашем браузере ему не знаком. На компьютере с BoltTorrent проверьте Настройки, Веб-интерфейс: «Домены сервера» и «За обратным прокси»",
   },
 };
+
+function plural(n, one, few, many) {
+  const d = n % 10; const h = n % 100;
+  if (d === 1 && h !== 11) return one;
+  return d >= 2 && d <= 4 && (h < 12 || h > 14) ? few : many;
+}
 
 let lang = (navigator.language || "en").toLowerCase().startsWith("ru") ? "ru" : "en";
 const t = (k) => (T[lang] && T[lang][k]) || T.en[k] || k;
@@ -153,6 +170,8 @@ async function api(path, params, opts) {
     showLogin();
     throw new Error("signed out");
   }
+  // not a sign-in that is missing: the request itself was taken for another site's
+  if (r.status === 401) throw new Error(t("refused"));
   const text = await r.text();
   if (!r.ok) throw new Error(text || r.statusText);
   if ((r.headers.get("content-type") || "").includes("json")) return JSON.parse(text);
@@ -176,18 +195,21 @@ async function act(fn) {
 const S = {
   rid: 0, torrents: {}, categories: {}, tags: [], server: {}, filter: "all", category: null,
   tag: null, query: "", sort: "added_on", reverse: true, selected: new Set(), anchor: null,
-  tab: "general", timer: null, prefs: {},
+  tab: "general", timer: null, prefs: {}, trouble: "",
 };
 
 const root = () => document.getElementById("app");
 
-function showLogin(errorText) {
+function showLogin() {
   clearTimeout(S.timer);
+  clearTimeout(detailsTimer);
   S.timer = null;
   S.rid = 0;
+  // a late answer to the page that was here must not wipe what is being typed
+  if (root().querySelector("form.login")) return;
   const user = el("input", { type: "text", autocomplete: "username", value: "admin" });
   const pass = el("input", { type: "password", autocomplete: "current-password" });
-  const err = el("div", { class: "error", role: "alert" }, errorText || "");
+  const err = el("div", { class: "error", role: "alert" });
   const submit = async (ev) => {
     ev.preventDefault();
     try {
@@ -196,7 +218,7 @@ function showLogin(errorText) {
         body: new URLSearchParams({ username: user.value, password: pass.value }),
       });
       if (r.status === 403) { err.textContent = t("banned"); return; }
-      if (!r.ok) { err.textContent = t("wrong"); return; }
+      if (!r.ok) { err.textContent = (await r.text()) === "Fails." ? t("wrong") : t("refused"); return; }
       start();
     } catch (e) { err.textContent = e.message; }
   };
@@ -207,6 +229,13 @@ function showLogin(errorText) {
     err,
     el("button", { class: "primary", type: "submit" }, t("signIn"))));
   pass.focus();
+}
+
+// The page cannot begin: only the reason is shown, and it tries again.
+function showTrouble(text) {
+  root().replaceChildren(el("div", { class: "login" },
+    el("h1", {}, "BoltTorrent"), el("div", { class: "error", role: "alert" }, text)));
+  S.timer = setTimeout(boot, 5000);
 }
 
 // ---- sync -----------------------------------------------------------------------------------
@@ -227,10 +256,15 @@ function merge(d) {
 
 async function tick() {
   try {
-    merge(await get(`sync/maindata?rid=${S.rid}`));
+    const d = await get(`sync/maindata?rid=${S.rid}`);
+    S.trouble = "";
+    merge(d);
     render();
   } catch (e) {
     if (e.message === "signed out") return;
+    // fetch fails with a TypeError when nobody answers; what was answered has its own words
+    S.trouble = e instanceof TypeError ? t("lost") : e.message;
+    renderStatus();
   }
   S.timer = setTimeout(tick, 1500);
 }
@@ -298,7 +332,7 @@ function stateMatches(f, x) {
   switch (f) {
     case "downloading": return dl;
     case "seeding": return ul;
-    case "completed": return ul || s === "stoppedUP";
+    case "completed": return ul || s === "stoppedUP" || (s === "moving" && x.progress === 1);
     case "running": return !stopped;
     case "stopped": return stopped;
     case "active": return active;
@@ -406,6 +440,11 @@ function renderStatus() {
   const s = S.server;
   V.quiet.className = s.use_alt_speed_limits ? "primary" : "";
   V.quiet.setAttribute("aria-pressed", s.use_alt_speed_limits ? "true" : "false");
+  if (S.trouble) {
+    // speeds and counts from before it went away would look like live ones
+    V.status.replaceChildren(el("span", { class: "state err", role: "alert" }, S.trouble));
+    return;
+  }
   V.status.replaceChildren(
     el("span", {}, `↓ ${speed(s.dl_info_speed) || "0"} (${size(s.dl_info_data)})`),
     el("span", {}, `↑ ${speed(s.up_info_speed) || "0"} (${size(s.up_info_data)})`),
@@ -535,19 +574,25 @@ function dialog(title, body, onOk, okLabel) {
   if (first) first.focus();
 }
 
-function hashes() {
-  return [...S.selected].join("|");
+// The selected torrents that are on screen. A filter chosen after the selection hides some of
+// them, and nothing may happen to a torrent nobody sees.
+function chosen() {
+  return visible().filter((x) => S.selected.has(x.hash));
 }
 
-function bulk(path, extra) {
-  if (!S.selected.size) return;
-  act(async () => { await api(path, { hashes: hashes(), ...(extra || {}) }); });
+const hashesOf = (list) => list.map((x) => x.hash).join("|");
+
+function bulk(path) {
+  const list = chosen();
+  if (!list.length) return;
+  act(async () => { await api(path, { hashes: hashesOf(list) }); });
 }
 
 function addDialog() {
   const links = el("textarea", { placeholder: "magnet:?xt=…\nhttps://…/file.torrent" });
   const file = el("input", { type: "file", accept: ".torrent,application/x-bittorrent", multiple: true });
-  const path = el("input", { type: "text", value: S.prefs.save_path || "" });
+  const usual = S.prefs.save_path || "";
+  const path = el("input", { type: "text", value: usual });
   const cat = el("select", {}, el("option", { value: "" }, "—"), Object.keys(S.categories).map((c) => el("option", { value: c }, c)));
   const stopped = el("input", { type: "checkbox", checked: !!S.prefs.add_stopped_enabled });
   const skip = el("input", { type: "checkbox" });
@@ -562,7 +607,8 @@ function addDialog() {
     const fd = new FormData();
     if (links.value.trim()) fd.append("urls", links.value.trim());
     for (const f of file.files) fd.append("torrents", f, f.name);
-    if (path.value.trim()) fd.append("savepath", path.value.trim());
+    // the usual folder is not sent: named, it would go before the category's own
+    if (path.value.trim() && path.value.trim() !== usual) fd.append("savepath", path.value.trim());
     if (cat.value) fd.append("category", cat.value);
     fd.append("stopped", stopped.checked ? "true" : "false");
     fd.append("skip_checking", skip.checked ? "true" : "false");
@@ -571,31 +617,56 @@ function addDialog() {
   }, t("add"));
 }
 
+const NAMES_SHOWN = 5;
+
 function removeDialog() {
-  if (!S.selected.size) return;
+  const list = chosen();
+  if (!list.length) return;
   const del = el("input", { type: "checkbox" });
-  dialog(t("remove"), el("div", {}, el("p", {}, t("removeQ")), el("label", { class: "check" }, del, t("deleteFiles"))),
+  const question = list.length === 1 ? t("removeOne") : t("removeMany")(list.length);
+  const names = list.slice(0, NAMES_SHOWN).map((x) => el("li", {}, x.name));
+  if (list.length > NAMES_SHOWN) names.push(el("li", { class: "muted" }, t("more")(list.length - NAMES_SHOWN)));
+  dialog(t("remove"), el("div", {}, el("p", {}, question), el("ul", {}, names), el("label", { class: "check" }, del, t("deleteFiles"))),
     async () => {
-      await api("torrents/delete", { hashes: hashes(), deleteFiles: del.checked ? "true" : "false" });
-      S.selected.clear();
+      await api("torrents/delete", { hashes: hashesOf(list), deleteFiles: del.checked ? "true" : "false" });
+      for (const x of list) S.selected.delete(x.hash);
       renderDetails();
     }, t("remove"));
 }
 
 function categoryDialog() {
-  if (!S.selected.size) return;
-  const cat = el("select", {}, el("option", { value: "" }, t("none")), Object.keys(S.categories).sort().map((c) => el("option", { value: c }, c)));
+  const list = chosen();
+  if (!list.length) return;
+  const now = list[0].category || "";
+  const same = list.every((x) => (x.category || "") === now);
+  // the choice is sent only when it is one: "leave as they are" has no name a category could have
+  const choices = [["", t("none")], ...Object.keys(S.categories).sort().map((c) => [c, c])];
+  if (!same) choices.unshift([null, t("keepCategory")]);
+  const cat = el("select", {}, choices.map(([, label], i) => el("option", { value: String(i) }, label)));
+  cat.value = String(same ? Math.max(0, choices.findIndex(([c]) => c === now)) : 0);
   dialog(t("category"), el("label", {}, t("category"), cat), async () => {
-    await api("torrents/setCategory", { hashes: hashes(), category: cat.value });
+    const [category] = choices[Number(cat.value)];
+    if (category === null || (same && category === now)) return;
+    await api("torrents/setCategory", { hashes: hashesOf(list), category });
   });
 }
 
+const tagsOf = (text) => [...new Set((text || "").split(",").map((x) => x.trim()).filter(Boolean))];
+
 function tagsDialog() {
-  if (!S.selected.size) return;
-  const first = S.torrents[[...S.selected][0]] || {};
-  const tags = el("input", { type: "text", value: first.tags || "", placeholder: t("tagsHint") });
-  dialog(t("tags"), el("label", {}, t("tagsHint"), tags), async () => {
-    await api("torrents/setTags", { hashes: hashes(), tags: tags.value.split(",").map((x) => x.trim()).filter(Boolean).join(",") });
+  const list = chosen();
+  if (!list.length) return;
+  // what all of them have; the rest is shown as a line of words and left alone
+  const each = list.map((x) => tagsOf(x.tags));
+  const common = each[0].filter((g) => each.every((l) => l.includes(g)));
+  const more = each.some((l) => l.length > common.length);
+  const tags = el("input", { type: "text", value: common.join(", "), placeholder: t("tagsHint") });
+  dialog(t("tags"), el("div", {}, el("label", {}, t("tagsHint"), tags), more ? el("p", { class: "muted" }, t("otherTags")) : null), async () => {
+    const want = tagsOf(tags.value);
+    const added = want.filter((g) => !common.includes(g));
+    const gone = common.filter((g) => !want.includes(g));
+    if (added.length) await api("torrents/addTags", { hashes: hashesOf(list), tags: added.join(",") });
+    if (gone.length) await api("torrents/removeTags", { hashes: hashesOf(list), tags: gone.join(",") });
   });
 }
 
@@ -643,8 +714,13 @@ async function settingsDialog() {
     const p = await get("app/preferences");
     S.prefs = p;
     const folder = el("input", { type: "text", value: p.save_path || "" });
-    const active = el("input", { type: "number", min: "0", value: String(p.max_active_downloads) });
-    const ratio = el("input", { type: "number", min: "0", step: "0.1", value: p.max_ratio_enabled ? String(p.max_ratio) : "" });
+    // -1: no limit. Emptied, the box would say nothing, so the browser asks for a number.
+    const limited = p.max_active_downloads > 0;
+    const active = el("input", {
+      type: "number", min: "1", required: limited, placeholder: "∞",
+      value: limited ? String(p.max_active_downloads) : "",
+    });
+    const ratio = el("input", { type: "number", min: "0", step: "any", value: p.max_ratio_enabled ? String(p.max_ratio) : "" });
     const port = el("input", { type: "number", min: "0", max: "65535", value: String(p.listen_port || "") });
     const paused = el("input", { type: "checkbox", checked: !!p.add_stopped_enabled });
     const dht = el("input", { type: "checkbox", checked: !!p.dht });
@@ -660,12 +736,12 @@ async function settingsDialog() {
       el("label", { class: "check" }, upnp, t("upnp"))), async () => {
       const json = {
         save_path: folder.value.trim(),
-        max_active_downloads: Number(active.value) || 0,
         max_ratio_enabled: ratio.value.trim() !== "",
         max_ratio: ratio.value.trim() === "" ? -1 : Number(ratio.value),
         add_stopped_enabled: paused.checked,
         dht: dht.checked, lsd: lsd.checked, upnp: upnp.checked,
       };
+      if (Number(active.value) > 0) json.max_active_downloads = Number(active.value);
       if (Number(port.value) > 0) json.listen_port = Number(port.value);
       await api("app/setPreferences", { json: JSON.stringify(json) });
       toast(t("saved"));
@@ -685,12 +761,15 @@ document.addEventListener("keydown", (e) => {
 
 // ---- go -------------------------------------------------------------------------------------
 
-(async () => {
+async function boot() {
   try {
     const r = await fetch("api/v2/app/version", { credentials: "same-origin" });
-    if (r.status === 403) { showLogin(); return; }
-    start();
+    if (r.status === 403) showLogin();
+    else if (r.status === 401) showTrouble(t("refused"));
+    else start();
   } catch (e) {
-    showLogin(e.message);
+    showTrouble(t("lost"));
   }
-})();
+}
+
+boot();

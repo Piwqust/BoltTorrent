@@ -149,6 +149,59 @@ async fn incoming_accept_counts_for_air_and_resets_only_when_air_restarts() {
     assert_eq!(intake_port(&engine), intake);
     assert_ne!(air_port(&engine), port);
     assert_eq!(engine.snapshot().air_reach.incoming, 0);
+
+    // Intake's port alone: Air keeps its port and its session (its count of connections too).
+    let port = air_port(&engine);
+    let up_since = engine.snapshot().air_reach.up_since_unix;
+    let peer = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    wait_until("Air counts the accepted connection", 5, || {
+        engine.snapshot().air_reach.incoming == 1
+    })
+    .await;
+    drop(peer);
+    let mut next = 0;
+    for _ in 0..5 {
+        next = free_port();
+        engine.set_intake_port(i64::from(next)).await.unwrap();
+        if intake_port(&engine) == next {
+            break;
+        }
+        // A connection of a test beside this one took the port meanwhile.
+    }
+    assert_eq!(intake_port(&engine), next);
+    assert_eq!(air_port(&engine), port);
+    assert_eq!(engine.snapshot().settings.air_port, Some(port));
+    assert_eq!(engine.snapshot().air_reach.incoming, 1);
+    assert_eq!(engine.snapshot().air_reach.up_since_unix, up_since);
+    // Air's own port and a port out of range are refused.
+    assert!(engine.set_intake_port(i64::from(port)).await.is_err());
+    assert!(engine.set_intake_port(80).await.is_err());
+    assert_eq!(intake_port(&engine), next);
+    engine.shutdown().await;
+}
+
+/// Intake's port of config.toml is the one that is open: another one is refused, not saved and
+/// never opened.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn intakes_port_of_config_toml_is_not_changed_alone_either() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = test_config(tmp.path());
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    cfg.intake_listen_port = free.local_addr().unwrap().port();
+    drop(free);
+    let fixed = cfg.intake_listen_port;
+    let engine = Engine::start(
+        cfg.clone(),
+        FakeProbe::new(&cfg.interface, true),
+        tokio::runtime::Handle::current(),
+    )
+    .unwrap();
+    let before = engine.snapshot().settings.intake_port;
+    let other = if fixed == 50_000 { 50_001 } else { 50_000 };
+    let err = engine.set_intake_port(other).await.unwrap_err();
+    assert!(err.to_string().contains("config.toml"), "{err:#}");
+    engine.set_intake_port(i64::from(fixed)).await.unwrap();
+    assert_eq!(engine.snapshot().settings.intake_port, before);
     engine.shutdown().await;
 }
 
@@ -200,6 +253,66 @@ async fn intake_accepts_on_the_selected_loopback_and_rejects_the_air_adapter() {
     })
     .await;
     drop(peer);
+    engine.shutdown().await;
+}
+
+/// The adapter chosen in the window: Air leaves the old one, waits for one that is not there,
+/// starts on one that is, and the choice holds after a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn airs_adapter_is_chosen_while_running_and_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = test_config(tmp.path());
+    let loopback = cfg.interface.clone();
+    cfg.interface = "Adapter of config.toml".to_owned();
+    let start = || {
+        Engine::start(
+            cfg.clone(),
+            FakeProbe::new(&cfg.interface, true),
+            tokio::runtime::Handle::current(),
+        )
+        .unwrap()
+    };
+    let engine = start();
+    wait_until("Air waits for config.toml's adapter", 5, || {
+        matches!(&engine.snapshot().link, Link::Waiting { reason } if reason.contains("config.toml"))
+    })
+    .await;
+    assert_eq!(engine.air_adapter(), cfg.interface);
+    assert!(engine.adapters().unwrap().iter().all(|a| !a.air));
+
+    // One that is up: Air runs on it at once, without waiting for the next look.
+    engine.set_air_adapter(Some(loopback.clone())).await.unwrap();
+    assert!(engine.snapshot().link.is_up());
+    assert_eq!(engine.air_adapter(), loopback);
+    assert!(engine.adapters().unwrap().iter().any(|a| a.air && a.name == loopback));
+    let port = air_port(&engine);
+    drop(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
+    // Intake can't take it now.
+    assert!(engine.set_intake_adapter(Some(loopback.clone())).await.is_err());
+
+    // One that is not there: Air stops, its port closes, and it stays stopped.
+    engine.set_air_adapter(Some("Gone adapter".to_owned())).await.unwrap();
+    assert!(matches!(&engine.snapshot().link, Link::Waiting { reason } if reason.contains("Gone adapter")));
+    assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!engine.snapshot().link.is_up());
+    // The old one is free for Intake, and then not for Air.
+    engine.set_intake_adapter(Some(loopback.clone())).await.unwrap();
+    assert!(engine.set_air_adapter(Some(loopback.clone())).await.is_err());
+    assert_eq!(engine.air_adapter(), "Gone adapter");
+    engine.set_intake_adapter(None).await.unwrap();
+    assert!(engine.set_air_adapter(Some("  ".to_owned())).await.is_err());
+
+    engine.set_air_adapter(Some(loopback.clone())).await.unwrap();
+    engine.shutdown().await;
+    drop(engine);
+    let engine = start();
+    assert_eq!(engine.air_adapter(), loopback);
+    wait_link(&engine).await;
+    // config.toml's own adapter is kept as "no choice".
+    engine.set_air_adapter(Some(cfg.interface.to_uppercase())).await.unwrap();
+    assert_eq!(engine.snapshot().settings.air_adapter, None);
+    assert_eq!(engine.air_adapter(), cfg.interface);
     engine.shutdown().await;
 }
 
@@ -897,7 +1010,10 @@ async fn real_adapter_end_to_end_and_socket_audit() {
     let torrent_path = write_torrent(tmp.path(), &rel);
     let mut cfg = test_config(tmp.path());
     cfg.interface = name.clone();
-    let engine = Engine::start(cfg, Arc::new(probe), tokio::runtime::Handle::current()).unwrap();
+    // The test can withhold the real probe's result from this engine alone. The Windows
+    // adapter and the user's running seeding session stay up throughout the test.
+    let gate = FakeProbe::new(&name, true);
+    let engine = Engine::start(cfg, gate.clone(), tokio::runtime::Handle::current()).unwrap();
     wait_link(&engine).await;
     engine.add(torrent_path, rel.parent.clone()).await.unwrap();
     wait_until("seeding", 30, || {
@@ -961,6 +1077,30 @@ async fn real_adapter_end_to_end_and_socket_audit() {
         );
     }
     assert_eq!(wildcard_udp, 1, "Intake's UDP tracker client");
+    gate.up.store(false, Ordering::SeqCst);
+    wait_until("Air waits for the real adapter", 12, || {
+        matches!(engine.snapshot().link, Link::Waiting { .. })
+            && row(&engine, &rel.info_hash).state == SeedState::WaitingAdapter
+    }).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(TcpStream::connect(listen).await.is_err(), "old socket still open");
+    let stopped = tracker.announces_for(&rel.info_hash).len();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(tracker.announces_for(&rel.info_hash).len(), stopped);
+    assert_eq!(self::intake_port(&engine), intake_port);
+    probe.probe().expect("Windows adapter remained present");
+    gate.up.store(true, Ordering::SeqCst);
+    wait_until("Air restored on the same adapter", 30, || {
+        row(&engine, &rel.info_hash).state == SeedState::Seeding
+            && tracker.announces_for(&rel.info_hash).len() > stopped
+    }).await;
+    let Link::Up { listen: Some(back), .. } = engine.snapshot().link else {
+        panic!("Air did not resume listening")
+    };
+    assert_eq!(back.ip(), ip);
+    TcpStream::connect(back).await.expect("restored listener");
+    assert!(tracker.announces_for(&rel.info_hash).iter().all(|a| a.from.ip() == ip));
+    assert_eq!(self::intake_port(&engine), intake_port);
     engine.shutdown().await;
 }
 
@@ -1505,4 +1645,53 @@ async fn explicit_session_restore_reuses_fastresume_without_auto_adding_torrents
         "an unchanged bitmap should have been read rather than recomputed"
     );
     restored.stop().await;
+}
+
+/// A port nobody has, and below those Windows gives to outgoing connections: the other tests of
+/// this file make hundreds of them, and one took the port before the engine opened it.
+fn free_port() -> u16 {
+    use std::sync::atomic::AtomicU16;
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let start = 20_000 + (std::process::id() % 20_000) as u16;
+    loop {
+        let port = start + NEXT.fetch_add(1, Ordering::SeqCst);
+        if std::net::TcpListener::bind(("0.0.0.0", port)).is_ok() {
+            return port;
+        }
+    }
+}
+
+/// A port set in config.toml is the one that is open: the window's box used to say "saved"
+/// about another one that nothing ever opened.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_port_of_config_toml_is_not_changed_by_the_window() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = test_config(tmp.path());
+    cfg.intake_listen_port = free_port();
+    let engine = Engine::start(
+        cfg.clone(),
+        FakeProbe::new(&cfg.interface, true),
+        tokio::runtime::Handle::current(),
+    )
+    .unwrap();
+    wait_link(&engine).await;
+    let (air, intake) = (air_port(&engine), cfg.intake_listen_port);
+    assert_eq!(engine.fixed_ports(), (None, Some(intake)));
+    let before = engine.snapshot().settings.clone();
+    let err = engine
+        .set_ports(Some(i64::from(air)), Some(i64::from(free_port())))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("config.toml (intake_listen_port"), "{err:#}");
+    assert_eq!(engine.snapshot().settings.intake_port, before.intake_port);
+    // The other session's port still changes.
+    let next = free_port();
+    engine
+        .set_ports(Some(i64::from(next)), before.intake_port.map(i64::from).or(Some(intake.into())))
+        .await
+        .unwrap();
+    wait_link(&engine).await;
+    assert_eq!(air_port(&engine), next);
+    assert_eq!(intake_port(&engine), intake);
+    engine.shutdown().await;
 }

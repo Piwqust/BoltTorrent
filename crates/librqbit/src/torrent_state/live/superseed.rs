@@ -48,6 +48,21 @@ impl TorrentStateLive {
         if !self.super_seeding_active() {
             return;
         }
+        // Looked at first: counting every peer's pieces is much work for a HAVE that needs no
+        // answer.
+        let total = self.lengths.total_pieces();
+        let wants_offer = self.peers.with_live(addr, |live| {
+            live.superseed_hidden
+                && live.superseed_offer.is_none()
+                && live.bitfield_known
+                && (0..total).any(|i| {
+                    !live.bitfield.get(i as usize).is_some_and(|b| *b)
+                        && !live.superseed_announced.contains(&i)
+                })
+        });
+        if wants_offer != Some(true) {
+            return;
+        }
         let counts = self.superseed_availability();
         let offer = self
             .peers

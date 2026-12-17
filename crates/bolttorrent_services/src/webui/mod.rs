@@ -70,14 +70,17 @@ pub struct WebUi {
     pub settings: Mutex<WebUiSettings>,
     pub tags: Mutex<Vec<String>>,
     file: PathBuf,
+    /// Settings and tags share a file. Serialize taking their snapshots and committing them.
+    writer: Mutex<()>,
     pub(crate) auth: auth::Auth,
     pub(crate) status: Mutex<WebUiStatus>,
     /// The running listener: stopping the token ends it and every connection.
     running: Mutex<Option<http::Running>>,
-    /// One start or stop at a time.
-    turn: tokio::sync::Mutex<()>,
-    /// What does not change for a torrent (file layout, privacy, pieces), by info hash.
-    pub(crate) info: Mutex<HashMap<String, qb::StaticInfo>>,
+    /// One start, stop or change of the settings at a time.
+    turn: Arc<tokio::sync::Mutex<()>>,
+    /// What seldom changes for a torrent (file layout, trackers, pieces), by info hash, with
+    /// the engine's mark it was read at (`Engine::info_marks`).
+    pub(crate) info: Mutex<HashMap<String, (u64, Arc<qb::StaticInfo>)>>,
     /// When each torrent last moved data, by info hash (qBittorrent's `last_activity`).
     pub(crate) activity: Mutex<HashMap<String, u64>>,
     pub(crate) search: Mutex<Arc<dyn SearchProvider>>,
@@ -92,10 +95,8 @@ pub struct WebUi {
 impl WebUi {
     pub fn load(data_dir: &Path) -> Self {
         let file = data_dir.join("webui.json");
-        let saved: Saved = std::fs::read(&file)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        // a damaged one is set aside and the version before it is read
+        let saved: Saved = crate::files::load(&file);
         let mut settings = saved.settings.normalized();
         // an older file kept the DynDNS password in plain text: encrypt it and rewrite the file.
         // When DPAPI fails the password stays as it was, in memory and in the file, and the
@@ -111,10 +112,11 @@ impl WebUi {
             settings: Mutex::new(settings),
             tags: Mutex::new(saved.tags),
             file,
+            writer: Mutex::new(()),
             auth: auth::Auth::default(),
             status: Mutex::new(WebUiStatus::default()),
             running: Mutex::new(None),
-            turn: tokio::sync::Mutex::new(()),
+            turn: Arc::default(),
             info: Mutex::new(HashMap::new()),
             activity: Mutex::new(HashMap::new()),
             search: Mutex::new(Arc::new(search::BoltTorrent)),
@@ -130,8 +132,14 @@ impl WebUi {
     }
 
     fn save(&self) -> anyhow::Result<()> {
+        let _writer = self.writer.lock();
+        let settings = self.settings.lock().clone();
+        self.write(&settings)
+    }
+
+    fn write(&self, settings: &WebUiSettings) -> anyhow::Result<()> {
         let saved = Saved {
-            settings: self.settings.lock().clone(),
+            settings: settings.clone(),
             tags: self.tags.lock().clone(),
         };
         if let Some(dir) = self.file.parent() {
@@ -143,14 +151,21 @@ impl WebUi {
             // was rather than lost
             json["settings"]["dyndns_password"] = serde_json::Value::String(plain.to_owned());
         }
-        let tmp = self.file.with_extension("json.tmp");
+        crate::files::save(&self.file, &json)?;
+        // The version before is kept beside it. An old one with the DynDNS password in plain text
+        // is not: once the password is encrypted, the copy is made again from the new file.
+        let backup = self.file.with_extension("json.bak");
+        if saved.settings.dyndns_unsealed().is_none()
+            && std::fs::read(&backup)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                .is_some_and(|v| {
+                    let plain = v["settings"]["dyndns_password"].as_str();
+                    plain.is_some_and(|p| !p.is_empty())
+                })
         {
-            use std::io::Write as _;
-            let mut f = std::fs::File::create(&tmp)?;
-            f.write_all(&serde_json::to_vec_pretty(&json)?)?;
-            f.sync_all()?;
+            bolttorrent_core::store::save_json(&backup, &json)?;
         }
-        std::fs::rename(&tmp, &self.file)?;
         Ok(())
     }
 
@@ -159,6 +174,7 @@ impl WebUi {
     pub(crate) fn store_settings(&self, next: WebUiSettings) -> anyhow::Result<bool> {
         let mut next = next.normalized();
         next.validate()?;
+        let _writer = self.writer.lock();
         let (saved, unsealed) = {
             let cur = self.settings.lock();
             (
@@ -179,15 +195,12 @@ impl WebUi {
             }
             _ => next.seal_dyndns_password(&saved)?,
         }
+        self.write(&next)?;
         let mut cur = self.settings.lock();
         let restart = cur.listener_changed(&next);
         let bypass_changed = cur.bypass_changed(&next);
-        let before = std::mem::replace(&mut *cur, next);
+        *cur = next;
         drop(cur);
-        if let Err(e) = self.save() {
-            *self.settings.lock() = before;
-            return Err(e);
-        }
         if bypass_changed {
             // clients let in by the old rules keep nothing
             self.auth.clear_clients();
@@ -236,7 +249,7 @@ impl WebUi {
         {
             return true;
         }
-        let air_name = state.engine.config().interface.clone();
+        let air_name = state.engine.air_adapter();
         let key = AirLinkKey {
             interface: air_name.clone(),
             up: up.map(|a| (a.name, a.index, a.ipv4, a.ipv6)),
@@ -294,7 +307,7 @@ fn air_addresses_now(state: &AppState) -> Vec<IpAddr> {
         ips.extend(adapter.ipv4.map(IpAddr::V4));
         ips.extend(adapter.ipv6.map(IpAddr::V6));
     }
-    let air_name = state.engine.config().interface.trim().to_owned();
+    let air_name = state.engine.air_adapter().trim().to_owned();
     if let Some(all) = bolttorrent_core::adapter::adapter_addresses(&air_name) {
         for ip in all.addresses {
             if !ips.contains(&ip) {
@@ -317,73 +330,259 @@ fn air_addresses_now(state: &AppState) -> Vec<IpAddr> {
     ips
 }
 
-/// Turns the Web UI on or off to match its settings (also after a change of address, port or
-/// certificate). Errors are kept in the status for Settings.
+/// What the listener has to become, with everything that can fail already done: the
+/// certificate is read, the address and the port are taken.
+enum Ready {
+    /// The listener goes on as it is.
+    AsIs,
+    Off,
+    /// It stays where it is, with this certificate (or without HTTPS).
+    Here(http::Tls),
+    Elsewhere(http::Bound),
+    /// The new certificate and key do not work (yet): it goes on with the ones it has.
+    OldCertificate(anyhow::Error),
+    Failed(anyhow::Error),
+}
+
+/// Where new settings come from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// The window saves every box on its own: of a new certificate and its key, the first one
+    /// alone never fits the old other one.
+    Window,
+    /// The WebAPI sends what belongs together in one call.
+    Api,
+}
+
+async fn get_ready(web: &WebUi, settings: &WebUiSettings) -> Ready {
+    if !settings.enabled {
+        return Ready::Off;
+    }
+    let tls = match http::Tls::load(settings) {
+        Ok(tls) => tls,
+        Err(e) => return Ready::Failed(e),
+    };
+    if web.running.lock().as_ref().is_some_and(|r| r.is_at(settings)) {
+        return Ready::Here(tls);
+    }
+    match http::bind(settings, tls).await {
+        Ok(bound) => Ready::Elsewhere(bound),
+        Err(e) => Ready::Failed(e),
+    }
+}
+
+/// New settings on their way in: checked, with the listener they need ready. Nothing is saved
+/// and nothing has changed until `save` and `switch`; dropped, it leaves everything as it was.
+pub(crate) struct Change {
+    state: Arc<AppState>,
+    next: WebUiSettings,
+    ready: Ready,
+    /// Everybody signs in again (a new address, password or certificate).
+    sign_out: bool,
+    _turn: tokio::sync::OwnedMutexGuard<()>,
+}
+
+/// Lays an edit over the settings and gets what they need ready. Refused when the listener
+/// would not work with them, so a mistyped port or certificate sent from afar does not shut the
+/// Web UI off for good: it goes on as it was. Only one that does not work now anyway takes any
+/// settings, and keeps trying (`upkeep`).
+pub(crate) async fn prepare(
+    state: &Arc<AppState>,
+    from: Origin,
+    edit: impl FnOnce(&mut WebUiSettings) -> anyhow::Result<()>,
+) -> anyhow::Result<Change> {
+    let web = &state.webui;
+    let turn = web.turn.clone().lock_owned().await;
+    let cur = web.settings.lock().clone();
+    let mut next = cur.clone();
+    edit(&mut next)?;
+    let next = next.normalized();
+    next.validate()?;
+    let ready = if cur.listener_changed(&next) {
+        let same_files = WebUiSettings {
+            cert_path: cur.cert_path.clone(),
+            key_path: cur.key_path.clone(),
+            ..next.clone()
+        };
+        let running = web.running.lock().is_some();
+        match get_ready(web, &next).await {
+            Ready::Failed(e)
+                if running && from == Origin::Window && !cur.listener_changed(&same_files) =>
+            {
+                Ready::OldCertificate(e)
+            }
+            Ready::Failed(e) if running || !cur.enabled => return Err(e),
+            ready => ready,
+        }
+    } else {
+        Ready::AsIs
+    };
+    let same_port_forwarding = WebUiSettings {
+        upnp: cur.upnp,
+        ..next.clone()
+    };
+    Ok(Change {
+        state: state.clone(),
+        sign_out: cur.listener_changed(&same_port_forwarding),
+        next,
+        ready,
+        _turn: turn,
+    })
+}
+
+impl Change {
+    pub(crate) fn save(&self) -> anyhow::Result<()> {
+        self.state.webui.store_settings(self.next.clone())?;
+        Ok(())
+    }
+
+    /// Puts the listener in place. What went wrong is kept in the status for Settings.
+    pub(crate) async fn switch(self) {
+        let web = &self.state.webui;
+        match self.ready {
+            Ready::AsIs => return,
+            Ready::OldCertificate(e) => {
+                web.status.lock().error = Some(format!("{e:#}"));
+                return;
+            }
+            Ready::Here(tls) => {
+                if let Some(running) = web.running.lock().as_mut() {
+                    running.set_tls(tls);
+                    if self.sign_out {
+                        web.auth.clear();
+                        running.hang_up();
+                    }
+                }
+                web.status.lock().error = None;
+            }
+            ready => {
+                let old = web.running.lock().take();
+                if let Some(old) = old {
+                    old.stop().await;
+                    // a new address, port or password: everybody signs in again
+                    web.auth.clear();
+                }
+                web.status.lock().listening.clear();
+                match ready {
+                    Ready::Elsewhere(bound) => {
+                        let running = http::serve_on(&self.state, bound);
+                        let addrs = running.addresses();
+                        tracing::info!(
+                            "Web UI: listening on {}",
+                            addrs
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        );
+                        *web.running.lock() = Some(running);
+                        let mut st = web.status.lock();
+                        st.listening = addrs;
+                        st.error = None;
+                    }
+                    Ready::Failed(e) => {
+                        let text = format!("{e:#}");
+                        let mut st = web.status.lock();
+                        // told once, not at every new attempt
+                        if st.error.as_ref() != Some(&text) {
+                            tracing::warn!("Web UI: could not start: {text}");
+                        }
+                        st.error = Some(text);
+                    }
+                    _ => web.status.lock().error = None,
+                }
+            }
+        }
+        let forward = self.next.upnp && web.running.lock().is_some();
+        self.state
+            .engine
+            .set_app_ports(if forward { vec![self.next.port] } else { Vec::new() });
+    }
+
+    /// Switches after `delay`: the WebAPI call that asked for it gets its answer first. A plain
+    /// function with a boxed future: the listener's own future type contains the call that asks
+    /// for this, so it cannot be awaited there.
+    pub(crate) fn switch_later(self, delay: Duration) {
+        let rt = self.state.rt.clone();
+        let fut: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
+            Box::pin(async move {
+                tokio::time::sleep(delay).await;
+                self.switch().await;
+            });
+        rt.spawn(fut);
+    }
+}
+
+/// Turns the Web UI on or off to match its settings. Errors are kept in the status for Settings.
 pub(crate) async fn sync(state: &Arc<AppState>) {
     let web = &state.webui;
-    let _turn = web.turn.lock().await;
+    let turn = web.turn.clone().lock_owned().await;
+    let next = web.settings.lock().clone();
+    let ready = get_ready(web, &next).await;
+    Change {
+        state: state.clone(),
+        next,
+        ready,
+        sign_out: false,
+        _turn: turn,
+    }
+    .switch()
+    .await;
+}
+
+/// How often the Web UI looks after itself (`upkeep`).
+const UPKEEP_EVERY: Duration = Duration::from_secs(15);
+
+/// Forgets old sessions; tries again while the Web UI is on but does not listen (Wi-Fi gets its
+/// address after BoltTorrent started with Windows, another program gives the port back); takes
+/// a renewed certificate.
+async fn upkeep(state: &Arc<AppState>) {
+    let web = &state.webui;
     let settings = web.settings.lock().clone();
-    let old = web.running.lock().take();
-    if let Some(old) = old {
-        old.stop().await;
-        // a new address, port or password: everybody signs in again
-        web.auth.clear();
-    }
-    state.engine.set_app_ports(Vec::new());
-    {
-        let mut st = web.status.lock();
-        st.listening.clear();
-        st.error = None;
-    }
+    web.auth.expire(settings.session_timeout_secs);
     if !settings.enabled {
         return;
     }
-    match http::start(state.clone(), &settings).await {
-        Ok(running) => {
-            let addrs = running.addresses();
-            tracing::info!(
-                "Web UI: listening on {}",
-                addrs
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            );
-            web.status.lock().listening = addrs;
-            *web.running.lock() = Some(running);
-            if settings.upnp {
-                state.engine.set_app_ports(vec![settings.port]);
-            }
+    if web.running.lock().is_none() {
+        sync(state).await;
+        return;
+    }
+    // the settings change right now: the new ones read the files themselves
+    let Ok(_turn) = web.turn.try_lock() else {
+        return;
+    };
+    let settings = web.settings.lock().clone();
+    let mut running = web.running.lock();
+    let Some(running) = running.as_mut() else {
+        return;
+    };
+    if !running.certificate_changed(&settings) {
+        return;
+    }
+    match http::Tls::load(&settings) {
+        Ok(tls) => {
+            running.set_tls(tls);
+            web.status.lock().error = None;
+            tracing::info!("Web UI: the certificate was renewed, {}", settings.cert_path);
         }
+        // the two files are written one after the other: it is tried again when they change
         Err(e) => {
-            tracing::warn!("Web UI: could not start: {e:#}");
             web.status.lock().error = Some(format!("{e:#}"));
+            tracing::warn!(
+                "Web UI: the certificate files changed, but the old certificate stays in use: {e:#}"
+            );
         }
     }
 }
 
-/// Restarts the listener after `delay` (a WebAPI call that changed it gets its answer first).
-/// A plain function with a boxed future: the listener's own future type contains the call that
-/// asks for this, so it cannot be awaited there.
-pub(crate) fn restart_later(state: Arc<AppState>, delay: Duration) {
-    let rt = state.rt.clone();
-    let fut: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
-        Box::pin(async move {
-            tokio::time::sleep(delay).await;
-            sync(&state).await;
-        });
-    rt.spawn(fut);
-}
-
-/// Background work of the Web UI: Dynamic DNS and the expiry of old sessions.
+/// Background work of the Web UI: Dynamic DNS and `upkeep`.
 pub(crate) fn start_jobs(state: &Arc<AppState>) {
     state.rt.spawn(dyndns::run(state.clone()));
     let st = state.clone();
     state.rt.spawn(async move {
         loop {
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            let timeout = st.webui.settings.lock().session_timeout_secs;
-            st.webui.auth.expire(timeout);
+            tokio::time::sleep(UPKEEP_EVERY).await;
+            upkeep(&st).await;
         }
     });
 }
@@ -399,30 +598,35 @@ impl crate::Services {
     }
 
     /// Saves the Web UI's settings. `password`: a new password to keep (as its hash only);
-    /// None keeps the current one. The listener restarts when its address, port, HTTPS or
-    /// folder changed.
+    /// None keeps the current one. A new address, port or certificate is tried first: while
+    /// the Web UI works, one that would not is refused and it goes on as it was.
     pub async fn set_webui(
         &self,
         mut settings: WebUiSettings,
         password: Option<String>,
     ) -> anyhow::Result<()> {
-        let web = &self.state.webui;
-        settings.password_hash = match password {
+        let new_hash = match password {
             Some(p) => {
                 password::validate_new(&p)?;
-                password::hash_blocking(p).await?
+                Some(password::hash_blocking(p).await?)
             }
-            None => web.settings.lock().password_hash.clone(),
+            None => None,
         };
-        let restart = web.store_settings(settings)?;
-        if restart {
-            let state = self.state.clone();
-            self.state
-                .rt
-                .spawn(async move { sync(&state).await })
+        let state = self.state.clone();
+        self.state
+            .rt
+            .spawn(async move {
+                let change = prepare(&state, Origin::Window, |cur| {
+                    settings.password_hash = new_hash.unwrap_or_else(|| cur.password_hash.clone());
+                    *cur = settings;
+                    Ok(())
+                })
                 .await?;
-        }
-        Ok(())
+                change.save()?;
+                change.switch().await;
+                anyhow::Ok(())
+            })
+            .await?
     }
 
     /// Replaces what the Web UI's `search/*` searches with.

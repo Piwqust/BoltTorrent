@@ -83,8 +83,9 @@ pub struct ToastsView {
     shown: Vec<Entry>,
     /// Each toast's height as last laid out.
     heights: Rc<RefCell<HashMap<u64, f32>>>,
-    /// Low-rate (~16 FPS) timer for the TTL bar while a toast sits resting.
+    /// Low-rate timer for the TTL bar and remaining power countdown seconds.
     bar_tick: Option<Task<()>>,
+    tick_interval: Duration,
 }
 
 impl ToastsView {
@@ -95,21 +96,23 @@ impl ToastsView {
             shown: Vec::new(),
             heights: Rc::new(RefCell::new(HashMap::new())),
             bar_tick: None,
+            tick_interval: Duration::ZERO,
         }
     }
 
-    fn sync_bar_tick(&mut self, active: bool, cx: &mut Context<Self>) {
-        if !active {
-            self.bar_tick = None;
+    fn sync_bar_tick(&mut self, interval: Duration, cx: &mut Context<Self>) {
+        if self.tick_interval == interval {
             return;
         }
-        if self.bar_tick.is_some() {
+        self.tick_interval = interval;
+        if interval.is_zero() {
+            self.bar_tick = None;
             return;
         }
         self.bar_tick = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(60))
+                    .timer(interval)
                     .await;
                 if this.update(cx, |_, cx| cx.notify()).is_err() {
                     break;
@@ -219,7 +222,7 @@ fn card(
                     } else {
                         p.text
                     })
-                    .child(t.text.clone()),
+                    .child(t.message()),
             )
             .children(action)
     } else {
@@ -239,13 +242,16 @@ fn card(
         p.text,
         p,
     );
-    line = line.child(if live {
-        close.on_click(cx.listener(move |this, _, _, cx| {
-            this.model.update(cx, |m, cx| m.dismiss(id, cx));
-        }))
-    } else {
-        close
-    });
+    // Hiding the only Cancel control would leave a pending shutdown invisible.
+    if t.power.is_none() {
+        line = line.child(if live {
+            close.on_click(cx.listener(move |this, _, _, cx| {
+                this.model.update(cx, |m, cx| m.dismiss(id, cx));
+            }))
+        } else {
+            close
+        });
+    }
     div()
         .id(SharedString::from(format!("toast-{id}")))
         .debug_selector(|| "toast".to_owned())
@@ -269,7 +275,7 @@ fn card(
                 div()
                     // In line with the words: past the dot, or under the badges.
                     .pl(px(if narrow && !t.awards.is_empty() { 0. } else { 17. }))
-                    .pr(px(34.))
+                    .pr(px(if t.power.is_some() { 6. } else { 34. }))
                     .child(meters::meter(l, 3., p.text_3, p.piece_miss).w_full()),
             )
         })
@@ -381,7 +387,14 @@ impl Render for ToastsView {
             keep.push(e);
         }
         self.shown = keep;
-        self.sync_bar_tick(ticking && !still, cx);
+        let tick = if ticking && !still {
+            Duration::from_millis(60)
+        } else if ticking && toasts.iter().any(|t| t.power.is_some()) {
+            Duration::from_secs(1)
+        } else {
+            Duration::ZERO
+        };
+        self.sync_bar_tick(tick, cx);
 
         // Just over the status bar, above everything but clear of the details (their buttons
         // sit at the bottom). The leaving ones are drawn first, so the others slide over them.

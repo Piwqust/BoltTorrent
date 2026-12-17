@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{Kind, Torrent},
+    api::{Kind, ShareAction, Torrent},
     format::{ago, bytes, count, day, local, percent, ratio, speed},
     i18n::L,
     present::{copies, line, state_word, tone},
@@ -28,6 +28,43 @@ fn ratio_label(r: Option<f32>) -> String {
         None => L("no limit", "без предела").to_owned(),
         Some(r) => ratio(r as f64),
     }
+}
+
+/// What happens at the ratio limit, by the action in effect. `every`: only once every limit
+/// that is set is reached.
+fn ratio_note(t: &Torrent, every: bool) -> String {
+    let r = ratio_label(t.ratio_limit);
+    let more = every && (t.seed_time_limit_mins.is_some() || t.inactive_limit_mins.is_some());
+    let (then, en, ru) = match t.share_action {
+        ShareAction::Stop => ("seeding stops", "by itself", "раздача остановится сама"),
+        ShareAction::Remove => (
+            "the torrent leaves the list",
+            "by itself; its files stay",
+            "раздача сама уйдёт из списка, файлы останутся",
+        ),
+        ShareAction::RemoveWithFiles => (
+            "the torrent leaves the list",
+            "by itself, together with its files",
+            "раздача сама уйдёт из списка вместе с файлами",
+        ),
+        ShareAction::SuperSeed => (
+            "super seeding switches on",
+            "by itself",
+            "суперсид включится сам",
+        ),
+    };
+    let (when_en, when_ru) = if more {
+        (
+            "once this much is uploaded and the other limits are reached too",
+            "когда отдадим столько и достигнем остальных пределов",
+        )
+    } else {
+        ("once this much is uploaded", "когда отдадим столько")
+    };
+    l2(
+        format!("Ratio limit {r}: {when_en}, {then} {en}."),
+        format!("Предел {r}: {when_ru}, {ru}."),
+    )
 }
 
 /// The rows of the numbers list, in Details.tsx's order.
@@ -345,14 +382,13 @@ impl DetailsView {
         body = body.children(self.render_info(t, p, cx));
 
         if t.kind == Kind::Intake && t.finished && t.ratio_limit.is_some() {
-            let r = ratio_label(t.ratio_limit);
-            body = body.child(ui::note(
-                l2(
-                    format!("Ratio limit {r}: seeding stops by itself once this much is uploaded."),
-                    format!("Предел {r}: когда отдадим столько, раздача остановится сама."),
-                ),
-                p,
-            ));
+            let every = self
+                .model
+                .read(cx)
+                .snap
+                .as_deref()
+                .is_some_and(|s| s.settings.share.match_all);
+            body = body.child(ui::note(ratio_note(t, every), p));
         }
         body.into_any_element()
     }
@@ -593,5 +629,24 @@ mod tests {
                 .any(|r| r.0 == "Peers" && r.1.starts_with("5 connected · "))
         );
         assert_eq!(ratio_label(None), "no limit");
+    }
+
+    /// The note under a finished download names what its limit does to it.
+    #[test]
+    fn the_ratio_note_tells_of_a_removal() {
+        use crate::{api::StateName, views::list::sort::tests::torrent};
+        let _g = TEST_LOCK.lock();
+        set_lang(Lang::Ru);
+        let mut t = torrent("t", Kind::Intake, StateName::Seeding);
+        t.ratio_limit = Some(2.);
+        (t.seed_time_limit_mins, t.inactive_limit_mins) = (Some(60), None);
+        t.share_action = ShareAction::Stop;
+        assert!(ratio_note(&t, false).contains("остановится"));
+        t.share_action = ShareAction::RemoveWithFiles;
+        let note = ratio_note(&t, false);
+        assert!(note.contains("уйдёт из списка вместе с файлами"), "{note}");
+        assert!(!note.contains("остальных"), "{note}");
+        assert!(ratio_note(&t, true).contains("остальных пределов"));
+        set_lang(Lang::En);
     }
 }

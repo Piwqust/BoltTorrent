@@ -133,6 +133,10 @@ impl<U: TorrentStorage> TorrentStorage for SlowStorage<U> {
     fn on_piece_completed(&self, piece_index: ValidPieceIndex) -> anyhow::Result<()> {
         self.underlying.on_piece_completed(piece_index)
     }
+
+    fn data_flusher(&self) -> Option<crate::storage::DataFlusher> {
+        self.underlying.data_flusher()
+    }
 }
 
 #[cfg(test)]

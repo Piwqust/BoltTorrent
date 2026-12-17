@@ -56,10 +56,23 @@ impl RateLimiter {
 }
 
 struct Announce {
+    id: u64,
     tx: UnboundedSender<SocketAddr>,
     port: Option<u16>,
     last_reply_ipv4: RateLimiter,
     last_reply_ipv6: RateLimiter,
+}
+
+// Windows fails recv_from on a UDP socket with these for a single datagram (longer than the
+// buffer; an ICMP answer to an earlier send), and the socket keeps working afterwards.
+fn is_datagram_error(e: &anyhow::Error) -> bool {
+    const WSAEMSGSIZE: i32 = 10040;
+    const WSAENETRESET: i32 = 10052;
+    const WSAECONNRESET: i32 = 10054;
+    cfg!(windows)
+        && e.downcast_ref::<std::io::Error>()
+            .and_then(|e| e.raw_os_error())
+            .is_some_and(|e| matches!(e, WSAEMSGSIZE | WSAENETRESET | WSAECONNRESET))
 }
 
 struct LocalServiceDiscoveryInner {
@@ -210,8 +223,15 @@ cookie: {cookie}\r
     async fn task_monitor_recv(self) -> anyhow::Result<()> {
         let mut buf = [0u8; 4096];
 
+        // BoltTorrent: one bad datagram, or a network that is away, ended local discovery until
+        // the restart.
         loop {
-            self.recv_and_process_one(&mut buf).await?;
+            if let Err(e) = self.recv_and_process_one(&mut buf).await {
+                debug!("error receiving: {e:#}");
+                if !is_datagram_error(&e) {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+            }
         }
     }
 
@@ -241,6 +261,7 @@ cookie: {cookie}\r
 
         struct AddrStream {
             info_hash: Id20,
+            id: u64,
             rx: UnboundedReceiver<SocketAddr>,
             lsd: LocalServiceDiscovery,
             announcer_cancel_token: CancellationToken,
@@ -260,13 +281,20 @@ cookie: {cookie}\r
         impl Drop for AddrStream {
             fn drop(&mut self) {
                 self.announcer_cancel_token.cancel();
-                let _ = self.lsd.inner.receivers.write().remove(&self.info_hash);
+                // BoltTorrent: the torrent may have started again already: not its new entry.
+                let mut receivers = self.lsd.inner.receivers.write();
+                if receivers.get(&self.info_hash).is_some_and(|a| a.id == self.id) {
+                    receivers.remove(&self.info_hash);
+                }
             }
         }
 
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.inner.receivers.write().insert(
             info_hash,
             Announce {
+                id,
                 tx,
                 port: announce_port,
                 last_reply_ipv4: Default::default(),
@@ -287,6 +315,7 @@ cookie: {cookie}\r
 
         AddrStream {
             info_hash,
+            id,
             rx,
             lsd: self.clone(),
             announcer_cancel_token: cancel_token,

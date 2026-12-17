@@ -8,7 +8,10 @@ use std::ops::Range;
 use std::path::Path;
 use std::str::FromStr;
 use tokio::io::{AsyncBufRead, AsyncRead};
-use tokio::{io::AsyncBufReadExt, io::BufReader};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt},
+    io::BufReader,
+};
 use tokio_util::io::StreamReader;
 use tracing::trace;
 use url::Url;
@@ -60,6 +63,26 @@ impl IpRanges {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// BoltTorrent: the ranges as a list [`Self::load_from_bytes`] reads, a line for each.
+    pub fn to_text(&self) -> String {
+        use std::fmt::Write;
+        let mut s = String::with_capacity(self.len() * 32);
+        for e in self.v4.t.iter() {
+            let last = Ipv4Addr::from_bits(e.range.end.to_bits().saturating_sub(1));
+            let _ = writeln!(s, "{}-{last}", e.range.start);
+        }
+        for e in self.v6.t.iter() {
+            let last = Ipv6Addr::from_bits(e.range.end.to_bits().saturating_sub(1));
+            let _ = writeln!(s, "{}-{last}", e.range.start);
+        }
+        s
+    }
+
+    /// BoltTorrent: reads a list from memory.
+    pub async fn load_from_bytes(mut bytes: &[u8]) -> Result<Self> {
+        Self::create_from_stream(&mut bytes).await
     }
 
     /// Loads a list from an http(s) or file:// URL or a local path. The HTTP request uses a
@@ -141,10 +164,12 @@ impl IpRanges {
     ) -> Result<Self> {
         let mut v4 = Vec::new();
         let mut v6 = Vec::new();
+        // BoltTorrent: not endless.
+        let reader = &mut BufReader::new(reader.take(MAX_LIST as u64));
 
         let mut line = String::new();
 
-        while reader.read_line(&mut line).await? > 0 {
+        while read_line_lossy(reader, &mut line).await? {
             match parse_ip_range(&line) {
                 Some(IpRange::V4(r)) => {
                     v4.push(r);
@@ -170,9 +195,98 @@ impl IpRanges {
     }
 }
 
+/// BoltTorrent: the most of a list that is read (unpacked).
+const MAX_LIST: usize = 256 * 1024 * 1024;
+/// BoltTorrent: the most of a line that is read.
+const MAX_LINE: usize = 64 * 1024;
+
+/// BoltTorrent: the next line; false at the end. Many lists hold names that are not UTF-8, and
+/// `read_line` refused the whole list for one of them.
+async fn read_line_lossy(
+    reader: &mut (dyn AsyncBufRead + Unpin + Send),
+    line: &mut String,
+) -> Result<bool> {
+    let mut bytes = Vec::new();
+    let n = reader
+        .take(MAX_LINE as u64)
+        .read_until(b'\n', &mut bytes)
+        .await?;
+    if n == MAX_LINE {
+        anyhow::bail!("this is not a list of addresses: a line is longer than {MAX_LINE} bytes");
+    }
+    line.push_str(&String::from_utf8_lossy(&bytes));
+    Ok(n > 0)
+}
+
+#[derive(Debug, PartialEq, Eq)]
 enum IpRange {
     V4(Range<Ipv4Addr>),
     V6(Range<Ipv6Addr>),
+}
+
+impl IpRange {
+    /// From the first to the last address, both included.
+    fn new(first: IpAddr, last: IpAddr) -> Option<Self> {
+        match (first, last) {
+            (IpAddr::V4(a), IpAddr::V4(b)) if a <= b => {
+                let end = Ipv4Addr::from_bits(b.to_bits().saturating_add(1));
+                Some(IpRange::V4(a..end))
+            }
+            (IpAddr::V6(a), IpAddr::V6(b)) if a <= b => {
+                let end = Ipv6Addr::from_bits(b.to_bits().saturating_add(1));
+                Some(IpRange::V6(a..end))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// An address; the numbers of an IPv4 one may have leading zeros (eMule's lists write
+/// `001.002.004.000`).
+fn parse_ip(s: &str) -> Option<IpAddr> {
+    let s = s.trim();
+    if let Ok(ip) = IpAddr::from_str(s) {
+        return Some(ip);
+    }
+    let mut octets = [0u8; 4];
+    let mut parts = s.split('.');
+    for octet in &mut octets {
+        let part = parts.next().filter(|p| p.len() <= 3)?;
+        *octet = part.parse::<u8>().ok()?;
+    }
+    parts.next().is_none().then_some(IpAddr::from(octets))
+}
+
+/// `a-b`, with or without spaces.
+fn parse_from_to(s: &str) -> Option<IpRange> {
+    let (first, last) = s.split_once('-')?;
+    IpRange::new(parse_ip(first)?, parse_ip(last)?)
+}
+
+/// `a-b`, `a/24` or a single address.
+fn parse_addresses(s: &str) -> Option<IpRange> {
+    if let Some(range) = parse_from_to(s) {
+        return Some(range);
+    }
+    let Some((ip, prefix)) = s.split_once('/') else {
+        let ip = parse_ip(s)?;
+        return IpRange::new(ip, ip);
+    };
+    let prefix: u32 = prefix.trim().parse().ok()?;
+    match parse_ip(ip)? {
+        IpAddr::V4(ip) => {
+            let host = u32::MAX.checked_shr(prefix).unwrap_or(0);
+            let first = ip.to_bits() & !host;
+            let last = Ipv4Addr::from_bits(first | host);
+            (prefix <= 32).then(|| IpRange::new(Ipv4Addr::from_bits(first).into(), last.into()))?
+        }
+        IpAddr::V6(ip) => {
+            let host = u128::MAX.checked_shr(prefix).unwrap_or(0);
+            let first = ip.to_bits() & !host;
+            let last = Ipv6Addr::from_bits(first | host);
+            (prefix <= 128).then(|| IpRange::new(Ipv6Addr::from_bits(first).into(), last.into()))?
+        }
+    }
 }
 
 fn parse_ip_range(line: &str) -> Option<IpRange> {
@@ -181,26 +295,16 @@ fn parse_ip_range(line: &str) -> Option<IpRange> {
         return None;
     }
 
-    let (_name, ips) = {
-        let is_ipv6 = line.matches(":").count() > 2;
-        if is_ipv6 {
-            line.split_once(':')?
-        } else {
-            line.rsplit_once(':')?
-        }
-    };
-    let (start, end) = ips.split_once('-')?;
-    match (IpAddr::from_str(start).ok()?, IpAddr::from_str(end).ok()?) {
-        (IpAddr::V4(start), IpAddr::V4(end)) => {
-            let end = Ipv4Addr::from_bits(end.to_bits().saturating_add(1));
-            Some(IpRange::V4(start..end))
-        }
-        (IpAddr::V6(start), IpAddr::V6(end)) => {
-            let end = Ipv6Addr::from_bits(end.to_bits().saturating_add(1));
-            Some(IpRange::V6(start..end))
-        }
-        _ => None,
+    // eMule's ipfilter.dat: "a - b , access level , name"; a level over 127 lets them through.
+    // Or addresses alone.
+    let mut fields = line.split(',');
+    if let Some(range) = fields.next().and_then(parse_addresses) {
+        let level = fields.next().and_then(|l| l.trim().parse::<u32>().ok());
+        return (level.unwrap_or(0) <= 127).then_some(range);
     }
+    // P2P (PeerGuardian): "name:a-b". The name may have colons, and so do IPv6 addresses.
+    line.match_indices(':')
+        .find_map(|(i, _)| parse_from_to(&line[i + 1..]))
 }
 
 #[cfg(test)]
@@ -249,6 +353,8 @@ mod tests {
         // Create a temporary file
         let mut temp_file = tokio::fs::File::create("temp_list.txt").await?;
         tokio::io::AsyncWriteExt::write_all(&mut temp_file, LIST).await?;
+        // the write goes on in the background until it is flushed
+        tokio::io::AsyncWriteExt::flush(&mut temp_file).await?;
         drop(temp_file); // Close the file
 
         // Load the list from the file
@@ -264,6 +370,69 @@ mod tests {
         tokio::fs::remove_file("temp_list.txt").await?;
 
         Ok(())
+    }
+
+    #[test]
+    fn every_kind_of_line_is_read() {
+        let v4 = |line: &str, first: &str, after: &str| {
+            let want = IpRange::V4(first.parse().unwrap()..after.parse().unwrap());
+            assert_eq!(parse_ip_range(line), Some(want), "{line}");
+        };
+        v4("Some: name - x:1.2.4.0-1.2.4.255", "1.2.4.0", "1.2.5.0");
+        v4(
+            "001.002.004.000 - 001.002.004.255 , 000 , Some name",
+            "1.2.4.0",
+            "1.2.5.0",
+        );
+        v4("1.2.4.0-1.2.4.9", "1.2.4.0", "1.2.4.10");
+        v4("1.2.4.7/24", "1.2.4.0", "1.2.5.0");
+        v4("1.2.4.7", "1.2.4.7", "1.2.4.8");
+        assert!(matches!(parse_ip_range("0.0.0.0/0"), Some(IpRange::V4(_))));
+        let v6 = |line: &str| {
+            let want = IpRange::V6("2001:db8::".parse().unwrap()..("2001:db8::1:0".parse().unwrap()));
+            assert_eq!(parse_ip_range(line), Some(want), "{line}");
+        };
+        v6("name:2001:db8::-2001:db8::ffff");
+        v6("2001:db8:: - 2001:db8::ffff , 100 , name");
+        v6("2001:db8::/112");
+        for none in [
+            "",
+            "# 1.2.3.4",
+            "name",
+            "name:",
+            "1.2.3",
+            "1.2.3.4.5",
+            "1.2.3.256",
+            "1.2.3.9-1.2.3.4",
+            "1.2.3.4/33",
+            // eMule lets these through.
+            "001.002.004.000 - 001.002.004.255 , 128 , friends",
+        ] {
+            assert_eq!(parse_ip_range(none), None, "{none}");
+        }
+    }
+
+    /// One name in Latin-1 does not refuse the list, and the list written out again is the same.
+    #[tokio::test]
+    async fn a_list_with_odd_bytes_is_read_and_written_again() {
+        let list = b"Universit\xe9:1.2.4.0-1.2.4.255\r\nv6:2001:db8::1-2001:db8::2\r\n10.0.0.0/8";
+        let list = IpRanges::load_from_bytes(list).await.unwrap();
+        assert_eq!(list.len(), 3);
+        let again = IpRanges::load_from_bytes(list.to_text().as_bytes()).await.unwrap();
+        for list in [list, again] {
+            assert_eq!(list.len(), 3);
+            for (ip, has) in [
+                ("1.2.4.255", true),
+                ("1.2.5.0", false),
+                ("10.255.255.255", true),
+                ("11.0.0.0", false),
+                ("2001:db8::2", true),
+                ("2001:db8::3", false),
+            ] {
+                assert_eq!(list.has(ip.parse().unwrap()), has, "{ip}");
+            }
+        }
+        assert!(IpRanges::load_from_bytes(&[b'a'; 100_000]).await.is_err());
     }
 
     #[test]

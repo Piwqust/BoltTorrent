@@ -2,12 +2,15 @@
 //! sessions are rebuilt from it when they start.
 
 use std::{collections::BTreeMap, path::PathBuf};
+pub mod recovery;
+mod reserve;
+mod writer;
 
 use anyhow::Context;
 pub use librqbit::EncryptionMode;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     #[default]
@@ -87,6 +90,8 @@ pub struct EngineSettings {
     /// one now), and a VPN or a router may still forward this one. None once a port is set.
     pub air_port_lost: Option<u16>,
     pub intake_port_lost: Option<u16>,
+    /// Air's adapter, chosen in the window. None = `interface` of config.toml.
+    pub air_adapter: Option<String>,
     pub intake_adapter: Option<String>,
     pub intake_dht: bool,
     pub intake_utp: bool,
@@ -150,6 +155,7 @@ impl Default for EngineSettings {
             intake_port: None,
             air_port_lost: None,
             intake_port_lost: None,
+            air_adapter: None,
             intake_adapter: None,
             intake_dht: true,
             intake_utp: false,
@@ -239,6 +245,12 @@ pub struct UpDown {
     pub up: u64,
     pub down: u64,
 }
+
+/// Days of the history kept one by one: two years and a month, so that twelve months can be
+/// compared with the twelve before them. Older ones are added up in the archive.
+const DAYS_KEPT: usize = 762;
+/// Days that keep their hours too (they take most of a day's room in the file).
+const HOURS_KEPT: usize = 400;
 
 /// A day's traffic by local hour. Each row is saved as one string of 24 numbers, so 400 days
 /// of hours stay a few lines each in seeds.json.
@@ -560,6 +572,14 @@ pub struct Seed {
     /// moves to when finished (multi-file torrents keep their own folder inside it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub final_folder: Option<PathBuf>,
+    /// Intake: finished, and its move to the folder for finished downloads
+    /// (`EngineSettings::move_completed_to`) is still to be made. Kept here so that a failed
+    /// move, or one the program's end came before, is made later.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub move_due: bool,
+    /// Intake: "Download complete" is said after that move.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub done_due: bool,
     /// Which share limits follow the global ones, the inactive seeding time and the action
     /// (`share`).
     #[serde(default, skip_serializing_if = "crate::share::SeedShare::is_default")]
@@ -608,8 +628,10 @@ impl Seed {
     }
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Store {
+    #[serde(skip)]
+    writer: Option<writer::Writer>,
     #[serde(skip)]
     path: PathBuf,
     pub seeds: Vec<Seed>,
@@ -634,10 +656,22 @@ pub struct Store {
 
 impl Store {
     pub fn load(path: PathBuf) -> anyhow::Result<Self> {
-        let damaged = || format!("{} is damaged", path.display());
-        let mut store = match std::fs::read_to_string(&path) {
+        let damaged = || {
+            let backup = path.with_extension("json.bak");
+            if backup.is_file() {
+                format!(
+                    "{} is damaged. The list was not changed. Check the previous copy at {} before restoring it.",
+                    path.display(),
+                    backup.display()
+                )
+            } else {
+                format!("{} is damaged", path.display())
+            }
+        };
+        let mut store = match std::fs::read(&path) {
             Ok(text) => {
-                let value: serde_json::Value = serde_json::from_str(&text).with_context(damaged)?;
+                let value: serde_json::Value =
+                    serde_json::from_slice(&text).with_context(damaged)?;
                 let has_limit = value
                     .get("settings")
                     .and_then(|s| s.get("upload_limit_kib"))
@@ -646,10 +680,19 @@ impl Store {
                 store.upload_limit_unset = !has_limit;
                 store
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self {
-                upload_limit_unset: true,
-                ..Self::default()
-            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let backup = path.with_extension("json.bak");
+                anyhow::ensure!(
+                    !backup.try_exists()?,
+                    "{} is missing. Check the previous copy at {} before starting a new list.",
+                    path.display(),
+                    backup.display()
+                );
+                Self {
+                    upload_limit_unset: true,
+                    ..Self::default()
+                }
+            }
             Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
         };
         store.path = path;
@@ -666,11 +709,20 @@ impl Store {
     }
 
     /// Writes through a temporary file so a crash cannot leave half a file.
-    pub fn save(&self) -> anyhow::Result<()> {
+    fn write_direct(&self) -> anyhow::Result<()> {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        save_json(&self.path, self)
+        // Avoid megabytes of indentation in the selected-file arrays of large libraries.
+        // Both forms use the same schema and are accepted by every previous version.
+        let bytes = if self.seeds.len() >= 1_000 {
+            serde_json::to_vec(self)?
+        } else {
+            serde_json::to_vec_pretty(self)?
+        };
+        reserve::with_reserve(&self.path, bytes.len() as u64, || {
+            write_generation::<Self>(&self.path, &bytes)
+        })
     }
 
     pub fn find(&self, info_hash: &str) -> Option<&Seed> {
@@ -682,34 +734,147 @@ impl Store {
     }
 
     pub(crate) fn trim_daily(&mut self) {
-        for _ in 0..self.daily.len().saturating_sub(400) {
+        for _ in 0..self.daily.len().saturating_sub(DAYS_KEPT) {
             let (date, day) = self
                 .daily
                 .pop_first()
                 .expect("daily history is over capacity");
             self.daily_archive.add_totals(&date, &day);
         }
+        // Called every second: the days past the limit lost their hours before, so the walk
+        // ends at the first one that has none.
+        for day in self.daily.values_mut().rev().skip(HOURS_KEPT) {
+            if day.hours.take().is_none() {
+                break;
+            }
+        }
     }
 }
 
-pub(crate) fn save_json(path: &std::path::Path, value: &impl Serialize) -> anyhow::Result<()> {
-    use std::io::Write as _;
-    let tmp = path.with_extension("json.tmp");
-    let bytes = serde_json::to_vec_pretty(value)?;
-    {
-        let mut file = std::fs::File::create(&tmp)?;
-        file.write_all(&bytes)?;
-        // The data has to be on the disk before the rename is: after a power cut a renamed file
-        // whose data was never flushed reads back as zeros ("seeds.json is damaged", 2026-12-10).
-        file.sync_all()?;
+/// Flush a complete JSON document before replacing the destination in the same folder.
+pub fn save_json(path: &std::path::Path, value: &impl Serialize) -> anyhow::Result<()> {
+    write_atomic(path, &serde_json::to_vec_pretty(value)?)
+}
+
+/// Keep one independently flushed, readable generation. Never rotate truncated JSON or
+/// a document of the wrong shape into the backup, even if the primary changed after load.
+pub fn save_json_with_backup<T: Serialize + serde::de::DeserializeOwned>(
+    path: &std::path::Path,
+    value: &T,
+) -> anyhow::Result<()> {
+    write_generation::<T>(path, &serde_json::to_vec_pretty(value)?)
+}
+
+fn write_generation<T: serde::de::DeserializeOwned>(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let backup = path.with_extension("json.bak");
+    match std::fs::read(path) {
+        Ok(old) => {
+            if old == bytes && backup.is_file() {
+                return Ok(());
+            }
+            if serde_json::from_slice::<T>(&old).is_ok()
+                && let Err(e) = write_atomic(&backup, &old)
+            {
+                // A read-only backup must never block saving the running session.
+                tracing::warn!("Cannot save {}: {e:#}", backup.display());
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            write_atomic(path, bytes)?;
+            if !backup.exists()
+                && let Err(e) = write_atomic(&backup, bytes)
+            {
+                tracing::warn!("Cannot save {}: {e:#}", backup.display());
+            }
+            return Ok(());
+        }
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     }
-    std::fs::rename(tmp, path)?;
+    write_atomic(path, bytes)
+}
+
+/// Writes a complete document to a separate file before publishing its name.
+pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+    use std::io::Write as _;
+    let dir = path.parent().context("missing JSON file name")?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(bytes)?;
+    // After a power cut a renamed file whose data was never flushed can read back as zeros.
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|e| e.error)?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "manual large-library disk benchmark"]
+    fn large_library_writes() {
+        use std::time::Instant;
+        for count in [5000, 20000] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("seeds.json");
+            let mut store = Store::load(path.clone()).unwrap();
+            store.seeds = (0..count).map(|i| Seed {
+                info_hash: format!("{i:040x}"),
+                name: format!("Archive {i}"),
+                folder: dir.path().join(format!("data-{i}")),
+                torrent_file: dir.path().join(format!("{i}.torrent")),
+                only_files: Some((0..100).collect()),
+                ..Seed::default()
+            }).collect();
+            store.save().unwrap();
+            store.start_writer().unwrap();
+            let mut samples = Vec::new();
+            let mut locks = Vec::new();
+            for n in 1..=5 {
+                store.seeds[0].uploaded_total = n;
+                let t = Instant::now();
+                let receipt = store.enqueue().unwrap();
+                locks.push(t.elapsed().as_micros());
+                receipt.blocking_recv().unwrap().unwrap();
+                samples.push(t.elapsed().as_micros());
+            }
+            locks.sort();
+            println!("{count} rows, median lock {} us", locks[2]);
+            samples.sort();
+            println!("{count} rows, {} bytes, median save {} us", std::fs::metadata(&path).unwrap().len(), samples[2]);
+            assert_eq!(Store::load(path).unwrap().seeds[0].uploaded_total, 5);
+        }
+    }
+
+    #[test]
+    fn recovery_copy_is_validated_and_never_resumed_silently() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("seeds.json");
+        let backup = dir.path().join("seeds.json.bak");
+        let mut store = Store::load(path.clone()).unwrap();
+        store.seeds.push(Seed {
+            name: "original".into(),
+            ..Seed::default()
+        });
+        store.save().unwrap();
+        let first = std::fs::read(&path).unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(), first);
+        store.seeds[0].name = "renamed".into();
+        store.save().unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(), first);
+        for bad in [br#"{"seeds":"#.as_slice(), b"{}", &[0; 20], &[0xff]] {
+            std::fs::write(&path, bad).unwrap();
+            let err = Store::load(path.clone()).unwrap_err().to_string();
+            assert!(err.contains("seeds.json.bak"), "{err}");
+            assert_eq!(std::fs::read(&path).unwrap(), bad);
+            // A running instance still has a good in-memory list.
+            store.save().unwrap();
+            assert_eq!(std::fs::read(&backup).unwrap(), first);
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert!(Store::load(path.clone()).is_err());
+        assert!(!path.exists());
+        assert_eq!(Store::load(backup).unwrap().seeds[0].name, "original");
+    }
 
     #[test]
     fn legacy_daily_history_rolls_into_the_archive_and_peaks_round_trip() {
@@ -728,7 +893,7 @@ mod tests {
             at_unix: 1,
             kind: Kind::Air,
         };
-        for offset in 1..=400 {
+        for offset in 1..=DAYS_KEPT as u64 {
             let date = first + chrono::Days::new(offset);
             store.daily.insert(
                 date.to_string(),
@@ -736,6 +901,7 @@ mod tests {
                     up: 1,
                     down: 0,
                     peak: Some(peak),
+                    hours: Some(DayHours::default()),
                     ..DayTotals::default()
                 },
             );
@@ -743,7 +909,10 @@ mod tests {
         store.trim_daily();
         store.save().unwrap();
         let store = Store::load(path).unwrap();
-        assert_eq!(store.daily.len(), 400);
+        assert_eq!(store.daily.len(), DAYS_KEPT);
+        let with_hours = store.daily.values().filter(|d| d.hours.is_some()).count();
+        assert_eq!(with_hours, HOURS_KEPT, "the newest keep their hours");
+        assert!(store.daily.values().next_back().unwrap().hours.is_some());
         assert_eq!(store.daily["2025-01-02"].peak, Some(peak));
         assert_eq!((store.daily_archive.up, store.daily_archive.down), (7, 11));
         assert_eq!(store.daily_archive.first_day.as_deref(), Some("2025-01-01"));

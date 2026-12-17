@@ -16,7 +16,7 @@ use crate::{
     api::SpeedMode,
     format::speed,
     i18n::{L, Lang, lang},
-    model::{Gate, SettingsSection, UiEvent},
+    model::{Gate, Lane, SettingsSection, UiEvent},
     prefs::Look,
     theme,
     views::list::SearchEscape,
@@ -79,21 +79,21 @@ impl ClassicView {
         cx: &mut Context<Self>,
     ) {
         self.model.update(cx, |m, cx| {
-            let Some(s) = m.snap.as_deref().map(|s| &s.settings) else {
+            let Some(s) = m.engine_now() else {
                 return;
             };
             let up = up.unwrap_or(s.upload_limit_kib);
             let down = down.unwrap_or(s.download_limit_kib);
-            let call = m.backend().set_limits(up, down);
-            m.act(
+            m.save_engine_settings(
+                Lane::Settings,
                 L(
                     "Couldn't change the speed limits",
                     "Не удалось сменить пределы скорости",
                 ),
-                call,
+                move |s| (s.upload_limit_kib, s.download_limit_kib) = (up, down),
+                move |b| b.set_limits(up, down),
                 cx,
-            )
-            .detach();
+            );
         });
     }
 
@@ -179,7 +179,7 @@ impl ClassicView {
             s
         });
         self.subs.push(
-            cx.subscribe_in(&state, window, |this, state, ev: &InputEvent, _, cx| {
+            cx.subscribe_in(&state, window, |this, state, ev: &InputEvent, window, cx| {
                 if matches!(ev, InputEvent::Change) {
                     let v = state.read(cx).value().to_string();
                     this.model.update(cx, |m, cx| {
@@ -187,6 +187,9 @@ impl ClassicView {
                             m.set_search(v, cx)
                         }
                     });
+                } else if matches!(ev, InputEvent::PressEnter { .. }) && !this.rows.is_empty() {
+                    this.select_at(0, false, cx);
+                    window.focus(&this.table_focus, cx);
                 }
             }),
         );
@@ -219,7 +222,10 @@ impl ClassicView {
                         return;
                     }
                     if let Some(s) = this.search.clone() {
-                        s.update(cx, |s, cx| s.focus(window, cx));
+                        s.update(cx, |s, cx| {
+                            s.focus(window, cx);
+                            s.select_all(window, cx);
+                        });
                     }
                 }
                 UiEvent::RowMenu(..) => {}
@@ -439,13 +445,9 @@ impl ClassicView {
 
         // The speed limits; a click opens them in Settings.
         let kib = |k: Option<u32>| k.map_or_else(|| "∞".to_owned(), |k| speed(k as u64 * 1024));
-        let (down_l, up_l, quiet) = match &settings {
-            Some(s) if s.speed_mode == SpeedMode::Quiet => {
-                (kib(s.download_limit_kib), speed(s.quiet_upload_bps), true)
-            }
-            Some(s) => (kib(s.download_limit_kib), kib(s.upload_limit_kib), false),
-            None => ("∞".to_owned(), "∞".to_owned(), false),
-        };
+        let (up_l, down_l) = settings.as_ref().map_or((None, None), |s| s.limits_now());
+        let (up_l, down_l) = (kib(up_l), kib(down_l));
+        let quiet = settings.as_ref().is_some_and(|s| s.speed_mode == SpeedMode::Quiet);
         let (hover_bg, press_bg) = (p.raise_2, p.raise_3);
         let open = self.menu_is(pop::LIMITS) && self.row_menu.as_ref().is_some_and(|m| m.is_open());
         let value = |text: String, c| {

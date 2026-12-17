@@ -7,7 +7,10 @@
 
 use crate::theme::KeyStop as _;
 use crate::views::list::actions::RenameTorrent;
-use std::{collections::BTreeSet, rc::Rc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    rc::Rc,
+};
 
 use gpui_kit::{
     AnyElement, Context, Div, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
@@ -26,7 +29,10 @@ use super::{
     DetailsView, OnPick, Popup, l2,
     ui::{self, Variant, button, check_box, icon, icon_button},
 };
-use crate::views::tree::{Node, TreeFile, build};
+use crate::views::{
+    list::viewport::line_key,
+    tree::{Node, TreeFile, build},
+};
 
 fn file_svg(name: &str) -> &'static str {
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
@@ -37,9 +43,117 @@ fn file_svg(name: &str) -> &'static str {
     }
 }
 
+/// The file list by folders, kept from draw to draw: it is put together again only when the
+/// files' names change, its sums when the ticks or the progress do.
+pub(super) struct FileTree {
+    top: Node,
+    /// Where each file (by its index) stands in the list.
+    at: HashMap<u32, usize>,
+    /// Something in it plays.
+    media: bool,
+    /// What each folder has ticked, by the folder's id. None: to be added up.
+    sums: Option<HashMap<String, Ticked>>,
+    /// What the filter finds, and the words it was asked for.
+    found: Option<(String, Rc<Vec<u32>>)>,
+}
+
+/// The files of a folder, and the ticked ones among them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Ticked {
+    files: usize,
+    on: usize,
+    size: u64,
+    have: u64,
+}
+
+impl FileTree {
+    fn new(rows: &[FileRow]) -> Self {
+        let files = rows
+            .iter()
+            .map(|f| TreeFile {
+                index: f.index,
+                path: f.path.clone(),
+                length: f.length,
+                have: None,
+            })
+            .collect();
+        Self {
+            top: build(files),
+            at: rows.iter().enumerate().map(|(i, f)| (f.index, i)).collect(),
+            media: rows.iter().any(|f| {
+                f.path
+                    .last()
+                    .is_some_and(|n| bolttorrent_services::is_media(n))
+            }),
+            sums: None,
+            found: None,
+        }
+    }
+
+    fn add_up(
+        node: &Node,
+        row: &dyn Fn(u32) -> Option<FileRowSize>,
+        sel: &BTreeSet<u32>,
+        out: &mut HashMap<String, Ticked>,
+    ) -> Ticked {
+        let mut sum = Ticked {
+            files: node.files.len(),
+            ..Ticked::default()
+        };
+        for f in node.files.iter().filter(|f| sel.contains(&f.index)) {
+            sum.on += 1;
+            if let Some((length, have)) = row(f.index) {
+                sum.size += length;
+                sum.have += have;
+            }
+        }
+        for d in &node.dirs {
+            let x = Self::add_up(d, row, sel, out);
+            sum.files += x.files;
+            sum.on += x.on;
+            sum.size += x.size;
+            sum.have += x.have;
+        }
+        out.insert(node.id.clone(), sum);
+        sum
+    }
+}
+
+/// A file's size and how much of it is here.
+type FileRowSize = (u64, u64);
+
+/// One line of the tree as it is unfolded now, or a file the filter found.
+enum Line<'a> {
+    Dir(&'a Node, usize),
+    File(&'a TreeFile, usize),
+    Found(&'a FileRow),
+}
+
+impl Line<'_> {
+    fn key(&self) -> u64 {
+        match self {
+            Line::Dir(d, _) => line_key(&d.id),
+            Line::File(f, _) => line_key(f.index),
+            Line::Found(f) => line_key(f.index),
+        }
+    }
+}
+
+/// The folder's path in the torrent: its id counts the folders down to it.
+fn folder_path(node: &Node) -> Option<Vec<String>> {
+    let depth = node.id.matches('.').count();
+    node.first()
+        .and_then(|f| f.path.get(..depth))
+        .filter(|p| p.last() == Some(&node.name))
+        .map(<[String]>::to_vec)
+}
+
 /// The files whose path holds every word of the filter (any case, in any order).
 pub fn matching(rows: &[FileRow], q: &str) -> Vec<u32> {
     let words: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return rows.iter().map(|f| f.index).collect();
+    }
     rows.iter()
         .filter(|f| {
             let path = f.path.join("/").to_lowercase();
@@ -51,9 +165,8 @@ pub fn matching(rows: &[FileRow], q: &str) -> Vec<u32> {
 
 /// What one frame of the tree reads.
 struct TreeCtx<'a> {
-    /// The rows by file index: a row looks its file up once, not through the whole list
-    /// (which made a torrent of thousands of files quadratic).
-    rows: std::collections::HashMap<u32, &'a FileRow>,
+    rows: &'a [FileRow],
+    tree: &'a FileTree,
     sel: &'a BTreeSet<u32>,
     editable: bool,
     hash: String,
@@ -76,7 +189,59 @@ struct TreeCtx<'a> {
     play_slot: bool,
 }
 
+impl<'a> TreeCtx<'a> {
+    /// The engine's row of a file, without a walk through the list.
+    fn row(&self, index: u32) -> Option<&'a FileRow> {
+        self.tree.at.get(&index).and_then(|i| self.rows.get(*i))
+    }
+}
+
 impl DetailsView {
+    /// Puts together what the Files tab reads: the tree, its sums and what the filter finds.
+    /// Nothing to do while the files, the ticks and the filter are the same.
+    fn group_files(&mut self, q: &str) {
+        let (Some(rows), Some(sel)) = (&self.files, &self.sel) else {
+            return;
+        };
+        let tree = self.file_tree.get_or_insert_with(|| FileTree::new(rows));
+        if tree.sums.is_none() {
+            let row = |i: u32| {
+                let f = tree.at.get(&i).and_then(|i| rows.get(*i))?;
+                Some((f.length, f.have_bytes))
+            };
+            let mut sums = HashMap::new();
+            FileTree::add_up(&tree.top, &row, sel, &mut sums);
+            tree.sums = Some(sums);
+        }
+        if tree.found.as_ref().is_none_or(|(of, _)| of != q) {
+            tree.found = Some((q.to_owned(), Rc::new(matching(rows, q))));
+        }
+    }
+
+    /// The ticks or the progress changed: the folders' sums are added up anew. Other files:
+    /// the whole tree goes.
+    pub(super) fn files_changed(&mut self, same_files: bool) {
+        match &mut self.file_tree {
+            Some(t) if same_files => t.sums = None,
+            t => *t = None,
+        }
+    }
+
+    fn dir_open(&self, node: &Node, depth: usize) -> bool {
+        self.open_dirs.get(&node.id).copied().unwrap_or(depth < 2)
+    }
+
+    /// The lines under `node` as its folders are open now.
+    fn unfold<'a>(&self, node: &'a Node, depth: usize, out: &mut Vec<Line<'a>>) {
+        for d in &node.dirs {
+            out.push(Line::Dir(d, depth));
+            if self.dir_open(d, depth) {
+                self.unfold(d, depth + 1, out);
+            }
+        }
+        out.extend(node.files.iter().map(|f| Line::File(f, depth)));
+    }
+
     pub(super) fn render_files(
         &mut self,
         t: &Torrent,
@@ -95,7 +260,9 @@ impl DetailsView {
             .as_ref()
             .map(|q| q.read(cx).value().trim().to_lowercase())
             .unwrap_or_default();
-        let (Some(rows), Some(sel)) = (self.files.clone(), self.sel.clone()) else {
+        self.group_files(&q);
+        let (Some(rows), Some(sel), Some(file_tree)) = (&self.files, &self.sel, &self.file_tree)
+        else {
             return div()
                 .pt(px(14.))
                 .px(px(16.))
@@ -107,21 +274,7 @@ impl DetailsView {
                 .into_any_element();
         };
         let editable = t.kind == Kind::Intake;
-        let files: Vec<TreeFile> = rows
-            .iter()
-            .map(|f| TreeFile {
-                index: f.index,
-                path: f.path.clone(),
-                length: f.length,
-                have: Some(f.have_bytes),
-            })
-            .collect();
-        let any_media = files.iter().any(|f| {
-            f.path
-                .last()
-                .is_some_and(|n| bolttorrent_services::is_media(n))
-        });
-        let top = build(files);
+        let any_media = file_tree.media;
         // Below ~540 px (at 100 %) the name would get no room beside the bar, the priority,
         // Play and the size.
         let narrow = self
@@ -187,10 +340,14 @@ impl DetailsView {
 
         // Many files: a filter, and ticks for what it shows. A filter shows the matches as a
         // flat list of paths, so none hides in a closed folder.
-        let found = matching(&rows, &q);
+        let found = file_tree
+            .found
+            .as_ref()
+            .map(|f| f.1.clone())
+            .unwrap_or_default();
         let tools = (rows.len() > 1).then(|| {
             self.files_tools(
-                &rows,
+                rows,
                 &found,
                 &q,
                 editable,
@@ -203,8 +360,9 @@ impl DetailsView {
         });
 
         let tc = TreeCtx {
-            rows: rows.iter().map(|r| (r.index, r)).collect(),
-            sel: &sel,
+            rows,
+            tree: file_tree,
+            sel,
             editable,
             hash: t.info_hash.clone(),
             folder: t.folder.clone(),
@@ -218,35 +376,58 @@ impl DetailsView {
             },
             play_slot: any_media,
         };
-        let mut tree = div().flex().flex_col().text_size(crate::theme::fs(13.));
+        let mut lines: Vec<Line> = Vec::new();
         if q.is_empty() {
-            for d in &top.dirs {
-                for row in self.folder_rows(d, 0, &tc, window, cx) {
-                    tree = tree.child(row);
-                }
-            }
-            for f in &top.files {
-                tree = tree.child(self.file_row(f, 0, &tc, window, cx));
-            }
-        } else if found.is_empty() {
-            tree = tree.child(
-                div()
-                    .px(px(16.))
-                    .pt(px(6.))
-                    .child(ui::note(L("No file matches.", "Таких файлов нет."), p)),
-            );
+            self.unfold(&file_tree.top, 0, &mut lines);
         } else {
-            let found: std::collections::HashSet<u32> = found.iter().copied().collect();
-            for f in rows.iter().filter(|f| found.contains(&f.index)) {
-                let flat = TreeFile {
-                    index: f.index,
-                    path: vec![f.path.join("/")],
-                    length: f.length,
-                    have: Some(f.have_bytes),
-                };
-                tree = tree.child(self.file_row(&flat, 0, &tc, window, cx));
-            }
+            lines.extend(found.iter().filter_map(|i| tc.row(*i)).map(Line::Found));
         }
+        let tree = if lines.is_empty() && !q.is_empty() {
+            div()
+                .px(px(16.))
+                .pt(px(6.))
+                .child(ui::note(L("No file matches.", "Таких файлов нет."), p))
+        } else {
+            // Only the lines in sight, and the one being renamed wherever it is: its box keeps
+            // the focus and what was typed.
+            let renamed = self.renaming.as_ref().and_then(|r| {
+                lines.iter().position(|l| match l {
+                    Line::Dir(d, _) => r.is_of(&folder_path(d).unwrap_or_default()),
+                    Line::File(f, _) => r.is_of(&f.path),
+                    Line::Found(f) => r.is_of(&f.path),
+                })
+            });
+            let part = self.file_lines.part(
+                &self.scroll,
+                lines.len(),
+                if compact { 32. } else { 30. },
+                |i| lines[i].key(),
+                renamed,
+                window,
+            );
+            let drawn = lines[part.range.clone()]
+                .iter()
+                .map(|l| {
+                    let row = match l {
+                        Line::Dir(d, depth) => self.folder_row(d, *depth, &tc, window, cx),
+                        Line::File(f, depth) => self.file_row(f, *depth, &tc, window, cx),
+                        Line::Found(f) => {
+                            let flat = TreeFile {
+                                index: f.index,
+                                path: vec![f.path.join("/")],
+                                length: f.length,
+                                have: None,
+                            };
+                            self.file_row(&flat, 0, &tc, window, cx)
+                        }
+                    };
+                    (l.key(), row)
+                })
+                .collect();
+            self.file_lines
+                .list(part, drawn, &self.scroll, cx.entity_id())
+        }
+        .text_size(crate::theme::fs(13.));
         div()
             .pt(px(4.))
             .flex()
@@ -262,7 +443,7 @@ impl DetailsView {
     fn files_tools(
         &self,
         rows: &[FileRow],
-        found: &[u32],
+        found: &Rc<Vec<u32>>,
         q: &str,
         editable: bool,
         narrow: bool,
@@ -319,7 +500,7 @@ impl DetailsView {
                 .child(shown),
         );
         if editable && !found.is_empty() {
-            let (on, off) = (found.to_vec(), found.to_vec());
+            let (on, off) = (found.clone(), found.clone());
             let (tick, untick) = if q.is_empty() {
                 (L("Tick all", "Отметить все"), L("Untick all", "Снять все"))
             } else {
@@ -336,13 +517,13 @@ impl DetailsView {
                     .gap(px(8.))
                     .child(
                         button("ft-all", Variant::Ghost, true, None, tick, false, p).on_click(
-                            cx.listener(move |this, _, _, cx| this.set_ticks(on.clone(), true, cx)),
+                            cx.listener(move |this, _, _, cx| this.set_ticks(&on, true, cx)),
                         ),
                     )
                     .child(
                         button("ft-none", Variant::Ghost, true, None, untick, false, p).on_click(
                             cx.listener(move |this, _, _, cx| {
-                                this.set_ticks(off.clone(), false, cx)
+                                this.set_ticks(&off, false, cx)
                             }),
                         ),
                     ),
@@ -370,12 +551,8 @@ impl DetailsView {
             return None;
         }
         let sel = self.sel.as_ref()?;
-        let rows = self.files.as_ref()?;
-        let size: u64 = rows
-            .iter()
-            .filter(|f| sel.contains(&f.index))
-            .map(|f| f.length)
-            .sum();
+        let tree = self.file_tree.as_ref()?;
+        let size = tree.sums.as_ref()?.get(&tree.top.id)?.size;
         let n = count(
             sel.len() as u64,
             ["file", "files"],
@@ -384,7 +561,6 @@ impl DetailsView {
         let s = bytes(size);
         let empty = sel.is_empty();
         let h = t.info_hash.clone();
-        let pick: Vec<u32> = sel.iter().copied().collect();
         let mut apply = button(
             "dt-apply",
             Variant::Primary,
@@ -396,7 +572,8 @@ impl DetailsView {
         );
         if !empty {
             apply = apply.on_click(cx.listener(move |this, _, _, cx| {
-                let (h, pick) = (h.clone(), pick.clone());
+                let (hash, h) = (h.clone(), h.clone());
+                let pick: Vec<u32> = this.sel.iter().flatten().copied().collect();
                 let task = this.call(
                     L(
                         "Couldn't change the file selection",
@@ -409,8 +586,11 @@ impl DetailsView {
                     async move |this: gpui_kit::WeakEntity<Self>, cx: &mut gpui_kit::AsyncApp| {
                         if task.await.is_some() {
                             let _ = this.update(cx, |this, cx| {
-                                this.dirty = false;
-                                this.reload_files(cx);
+                                // Another torrent's ticks by now are not applied yet.
+                                if this.hash.as_deref() == Some(hash.as_str()) {
+                                    this.dirty = false;
+                                    this.reload_files(cx);
+                                }
                             });
                         }
                     },
@@ -449,6 +629,7 @@ impl DetailsView {
                             .files
                             .as_ref()
                             .map(|r| r.iter().filter(|f| f.included).map(|f| f.index).collect());
+                        this.files_changed(true);
                         this.reload_files(cx);
                         cx.notify();
                     })),
@@ -458,52 +639,49 @@ impl DetailsView {
         )
     }
 
-    fn set_ticks(&mut self, files: Vec<u32>, on: bool, cx: &mut Context<Self>) {
+    fn set_ticks(&mut self, files: &[u32], on: bool, cx: &mut Context<Self>) {
         let Some(sel) = &mut self.sel else { return };
         for i in files {
             if on {
-                sel.insert(i);
+                sel.insert(*i);
             } else {
-                sel.remove(&i);
+                sel.remove(i);
             }
         }
         self.dirty = true;
+        self.files_changed(true);
         cx.notify();
     }
 
-    fn folder_rows(
+    fn folder_row(
         &self,
         node: &Node,
         depth: usize,
         tc: &TreeCtx,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> AnyElement {
         let p = tc.p;
-        let open = self.open_dirs.get(&node.id).copied().unwrap_or(depth < 2);
-        let files = node.all();
-        let on: Vec<&TreeFile> = files
-            .iter()
+        let open = self.dir_open(node, depth);
+        let Ticked {
+            files,
+            on,
+            size,
+            have,
+        } = tc
+            .tree
+            .sums
+            .as_ref()
+            .and_then(|s| s.get(&node.id))
             .copied()
-            .filter(|f| tc.sel.contains(&f.index))
-            .collect();
-        let size: u64 = on.iter().map(|f| f.length).sum();
-        let have: u64 = on.iter().map(|f| f.have.unwrap_or(0)).sum();
-        let show_progress = files.iter().any(|f| f.have.is_some());
-        let all_on = on.len() == files.len();
-        let some_on = !on.is_empty();
-        let indices: Vec<u32> = files.iter().map(|f| f.index).collect();
-        let id = node.id.clone();
+            .unwrap_or_default();
+        let all_on = on == files;
+        let some_on = on > 0;
+        let (id, id_tick) = (node.id.clone(), node.id.clone());
         let hover = p.raise;
         let tw_hover = p.raise_2;
 
-        // The folder's path in the torrent: its id counts the folders down to it.
-        let depth_in_torrent = node.id.matches('.').count();
-        let folder_path: Option<Vec<String>> = files
-            .first()
-            .and_then(|f| f.path.get(..depth_in_torrent))
-            .filter(|p| p.last() == Some(&node.name))
-            .map(<[String]>::to_vec);
+        let folder_path = folder_path(node);
         let renaming = folder_path
             .as_ref()
             .filter(|_| tc.editable)
@@ -595,14 +773,18 @@ impl DetailsView {
                 .key_stop()
                 .child(check_box(all_on, some_on, p))
                 .child(name)
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.set_ticks(indices.clone(), !all_on, cx)),
-                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let dir = this.file_tree.as_ref().and_then(|t| t.top.find(&id_tick));
+                    let files: Vec<u32> = dir
+                        .map(|d| d.all().iter().map(|f| f.index).collect())
+                        .unwrap_or_default();
+                    this.set_ticks(&files, !all_on, cx)
+                }))
                 .into_any_element()
         } else {
             name.flex_1().into_any_element()
         };
-        let share = (show_progress && size > 0).then(|| have as f64 / size as f64);
+        let share = (size > 0).then(|| have as f64 / size as f64);
         let row = div()
             .id(SharedString::from(format!("ft-d-{}", node.id)))
             .flex()
@@ -627,7 +809,7 @@ impl DetailsView {
             })
             .children(twisty)
             .child(label);
-        let row = if tc.compact {
+        if tc.compact {
             row.child(size_cell(bytes(size), p).min_w(px(56. * scale())))
                 .child(progress_cell(
                     format!("ft-dp-{}", node.id),
@@ -642,17 +824,7 @@ impl DetailsView {
                 None => bytes(size),
             };
             row.child(size_cell(sz, p).min_w(px(64.))).into_any_element()
-        };
-        let mut out = vec![row];
-        if open {
-            for d in &node.dirs {
-                out.extend(self.folder_rows(d, depth + 1, tc, window, cx));
-            }
-            for f in &node.files {
-                out.push(self.file_row(f, depth + 1, tc, window, cx));
-            }
         }
-        out
     }
 
     fn file_row(
@@ -669,13 +841,12 @@ impl DetailsView {
         let p = tc.p;
         let name = f.path.last().cloned().unwrap_or_default();
         let on = tc.sel.contains(&f.index);
-        let share = file_share(f);
+        let share = file_share(tc.row(f.index));
         let hover = p.raise;
         let idx = f.index;
         // The file's own path (a filtered list shows it flattened).
         let real = tc
-            .rows
-            .get(&idx)
+            .row(idx)
             .map_or_else(|| f.path.clone(), |r| r.path.clone());
         let renaming = tc
             .editable
@@ -728,7 +899,7 @@ impl DetailsView {
                         .child(pencil)
                         .child(copy),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| this.set_ticks(vec![idx], !on, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_ticks(&[idx], !on, cx)))
                 .into_any_element()
         } else {
             div()
@@ -816,8 +987,7 @@ impl DetailsView {
         let hover = p.raise;
         // The file's own path (a filtered list shows it flattened).
         let real = tc
-            .rows
-            .get(&idx)
+            .row(idx)
             .map_or_else(|| f.path.clone(), |r| r.path.clone());
         let renaming = tc
             .editable
@@ -883,7 +1053,7 @@ impl DetailsView {
                     .child(check_box(on, false, p))
                     .child(words)
                     .on_click(
-                        cx.listener(move |this, _, _, cx| this.set_ticks(vec![idx], !on, cx)),
+                        cx.listener(move |this, _, _, cx| this.set_ticks(&[idx], !on, cx)),
                     )
                     .into_any_element()
             } else {
@@ -891,8 +1061,7 @@ impl DetailsView {
             }
         };
         let high = tc
-            .rows
-            .get(&idx)
+            .row(idx)
             .is_some_and(|r| r.priority == Priority::High)
             && tc.editable
             && on;
@@ -940,7 +1109,12 @@ impl DetailsView {
                 )
             })
             .child(size)
-            .child(progress_cell(format!("ft-p-{idx}"), file_share(f), on || !tc.editable, p))
+            .child(progress_cell(
+                format!("ft-p-{idx}"),
+                file_share(tc.row(idx)),
+                on || !tc.editable,
+                p,
+            ))
         };
         row.into_any_element()
     }
@@ -1010,7 +1184,7 @@ impl DetailsView {
     ) -> Option<AnyElement> {
         let p = tc.p;
         let media = on && bolttorrent_services::is_media(name);
-        let row = tc.rows.get(&f.index).copied();
+        let row = tc.row(f.index);
         let prio = (tc.editable && on).then_some(()).and(row).map(|r| {
             let hi = r.priority == Priority::High;
             let idx = f.index;
@@ -1104,11 +1278,9 @@ impl DetailsView {
 }
 
 /// How much of a file is here (None: the engine did not say, or the file is empty).
-fn file_share(f: &TreeFile) -> Option<f64> {
-    match f.have {
-        Some(h) if f.length > 0 => Some(h as f64 / f.length as f64),
-        _ => None,
-    }
+fn file_share(f: Option<&FileRow>) -> Option<f64> {
+    f.filter(|f| f.length > 0)
+        .map(|f| f.have_bytes as f64 / f.length as f64)
 }
 
 /// The user's text size against the design's.
@@ -1227,6 +1399,39 @@ mod tests {
         assert_eq!(matching(&rows, "mkv season 2"), vec![2]);
         assert_eq!(matching(&rows, "SRT"), vec![1]);
         assert!(matching(&rows, "flac").is_empty());
+    }
+
+    #[test]
+    fn folders_add_up_what_is_ticked_in_them() {
+        let row = |i: u32, path: &[&str]| FileRow {
+            index: i,
+            path: path.iter().map(|s| s.to_string()).collect(),
+            length: 10,
+            have_bytes: u64::from(i),
+            included: true,
+            priority: Priority::Normal,
+        };
+        let rows = [
+            row(1, &["Show", "a.mkv"]),
+            row(2, &["Show", "Extras", "b.txt"]),
+            row(3, &["Show", "Extras", "Deep", "c.txt"]),
+        ];
+        let t = FileTree::new(&rows);
+        assert!(t.media);
+        let one = |i: u32| rows.iter().find(|f| f.index == i).map(|f| (f.length, f.have_bytes));
+        let mut sums = HashMap::new();
+        FileTree::add_up(&t.top, &one, &BTreeSet::from([1, 3]), &mut sums);
+        let sum = |files, on, size, have| Ticked {
+            files,
+            on,
+            size,
+            have,
+        };
+        assert_eq!(sums[&t.top.id], sum(3, 2, 20, 4));
+        let extras = &t.top.dirs[0];
+        assert_eq!(sums[&extras.id], sum(2, 1, 10, 3));
+        assert_eq!(folder_path(extras), Some(vec!["Show".into(), "Extras".into()]));
+        assert_eq!(folder_path(&extras.dirs[0]).unwrap().last().unwrap(), "Deep");
     }
 
     /// Round 13, «Файлы» in one line: a bar only where something is left to download.

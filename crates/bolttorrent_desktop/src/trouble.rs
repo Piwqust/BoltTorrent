@@ -173,15 +173,16 @@ pub fn remove_tracker(
         for h in &hashes {
             let one = async {
                 let rows = b.trackers(h).await?;
-                // From the last: removing one moves those after it up.
-                let mut at: Vec<u32> = rows
+                let mut ids: Vec<u64> = rows
                     .iter()
                     .filter(|r| bolttorrent_core::host_of(&r.url) == host)
-                    .map(|r| r.index)
+                    .map(|r| r.id)
                     .collect();
-                at.sort_unstable();
-                for i in at.into_iter().rev() {
-                    b.remove_tracker(h, i).await?;
+                // A file may list one address twice.
+                ids.sort_unstable();
+                ids.dedup();
+                for id in ids {
+                    b.remove_tracker(h, id).await?;
                 }
                 anyhow::Ok(())
             };

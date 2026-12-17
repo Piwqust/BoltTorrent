@@ -1,8 +1,8 @@
-use std::{any::TypeId, collections::HashMap, path::PathBuf};
+use std::{any::TypeId, collections::HashMap, path::PathBuf, sync::Arc};
 
 use crate::{
     api::TorrentIdOrHash,
-    bitv::{BitV, DiskBackedBitV},
+    bitv::{BitV, DiskBackedBitV, PendingFlushes},
     bitv_factory::BitVFactory,
     session::TorrentId,
     spawn_utils::BlockingSpawner,
@@ -21,6 +21,9 @@ use tracing::{debug, trace, warn};
 
 use super::{SerializedTorrent, SessionPersistenceStore};
 
+/// How long a slow disk may take to save the last pieces of a torrent.
+const LONGEST_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 #[derive(Serialize, Deserialize, Default)]
 struct SerializedSessionDatabase {
     torrents: HashMap<usize, SerializedTorrent>,
@@ -31,6 +34,10 @@ pub struct JsonSessionPersistenceStore {
     db_filename: PathBuf,
     db_content: tokio::sync::RwLock<SerializedSessionDatabase>,
     spawner: BlockingSpawner,
+    /// By torrent, the bitfields on their way to the disk.
+    flushes: parking_lot::Mutex<HashMap<Id20, Arc<PendingFlushes>>>,
+    /// The caller keeps the list of torrents: nothing but the bitfields goes to the disk.
+    bitfields_only: bool,
 }
 
 impl std::fmt::Debug for JsonSessionPersistenceStore {
@@ -53,7 +60,9 @@ impl JsonSessionPersistenceStore {
             })?;
 
         let db = if !restore_torrents {
-            // The bitfields are keyed by info hash and don't need the old ID mapping.
+            // The bitfields are keyed by info hash and don't need the old ID mapping. The list
+            // an older version wrote here is of no use to anybody.
+            let _ = tokio::fs::remove_file(&db_filename).await;
             Default::default()
         } else {
             match tokio::fs::File::open(&db_filename).await {
@@ -77,6 +86,8 @@ impl JsonSessionPersistenceStore {
             output_folder,
             db_content: tokio::sync::RwLock::new(db),
             spawner,
+            flushes: Default::default(),
+            bitfields_only: !restore_torrents,
         })
     }
 
@@ -94,7 +105,23 @@ impl JsonSessionPersistenceStore {
         }
     }
 
+    /// What counts the flushes of this torrent's bitfield from now on. Waits for those of the
+    /// one before, so that what is read next from the disk is the last state.
+    async fn new_flushes(&self, hash: Id20) -> Arc<PendingFlushes> {
+        let new = Arc::new(PendingFlushes::default());
+        let old = self.flushes.lock().insert(hash, new.clone());
+        if let Some(old) = old
+            && tokio::time::timeout(LONGEST_WAIT, old.finish()).await.is_err()
+        {
+            warn!(?hash, "the last pieces of the torrent are not saved yet");
+        }
+        new
+    }
+
     async fn flush(&self) -> anyhow::Result<()> {
+        if self.bitfields_only {
+            return Ok(());
+        }
         // we don't need the write lock technically, but we need to stop concurrent modifications
         let db_content = self.db_content.write().await;
         let tmp_filename = format!("{}.tmp", self.db_filename.to_str().unwrap());
@@ -169,7 +196,7 @@ impl JsonSessionPersistenceStore {
             .map(|i| i.torrent_bytes.clone())
             .unwrap_or_default();
 
-        if write_torrent_file && !torrent_bytes.is_empty() {
+        if write_torrent_file && !self.bitfields_only && !torrent_bytes.is_empty() {
             let torrent_bytes_file = self.torrent_bytes_filename(&torrent.info_hash());
             match tokio::fs::OpenOptions::new()
                 .create(true)
@@ -209,6 +236,9 @@ impl JsonSessionPersistenceStore {
             }
             for tf in files {
                 if let Err(e) = tokio::fs::remove_file(&tf).await {
+                    if self.bitfields_only && e.kind() == std::io::ErrorKind::NotFound {
+                        continue;
+                    }
                     warn!(error=?e, filename=?tf, "error removing");
                 } else {
                     debug!(filename=?tf, "removed");
@@ -227,7 +257,8 @@ impl BitVFactory for JsonSessionPersistenceStore {
     async fn load(&self, id: TorrentIdOrHash) -> anyhow::Result<Option<Box<dyn BitV>>> {
         let h = self.to_hash(id).await?;
         let filename = self.bitv_filename(&h);
-        match DiskBackedBitV::new(filename, self.spawner.clone()).await {
+        let flushes = self.new_flushes(h).await;
+        match DiskBackedBitV::new(filename, self.spawner.clone(), flushes).await {
             Ok(bitv) => Ok(Some(bitv.into_dyn())),
             Err(e) => {
                 if let Some(e) = e.downcast_ref::<std::io::Error>()
@@ -255,6 +286,7 @@ impl BitVFactory for JsonSessionPersistenceStore {
     ) -> anyhow::Result<Box<dyn BitV>> {
         let h = self.to_hash(id).await?;
         let filename = self.bitv_filename(&h);
+        let flushes = self.new_flushes(h).await;
         let tmp_filename = format!("{}.tmp", filename.to_str().context("bug")?);
         let mut dst = tokio::fs::OpenOptions::new()
             .write(true)
@@ -270,10 +302,17 @@ impl BitVFactory for JsonSessionPersistenceStore {
             .await
             .with_context(|| format!("error renaming {tmp_filename:?} to {filename:?}"))?;
         trace!(?filename, "stored initial check bitfield");
-        Ok(DiskBackedBitV::new(filename.clone(), self.spawner.clone())
-            .await
-            .with_context(|| format!("error constructing MmapBitV from file {filename:?}"))?
-            .into_dyn())
+        Ok(
+            DiskBackedBitV::new(filename.clone(), self.spawner.clone(), flushes)
+                .await
+                .with_context(|| format!("error constructing MmapBitV from file {filename:?}"))?
+                .into_dyn(),
+        )
+    }
+
+    async fn finish_flushing(&self) {
+        let all: Vec<_> = self.flushes.lock().values().cloned().collect();
+        futures::future::join_all(all.iter().map(|f| f.finish())).await;
     }
 }
 

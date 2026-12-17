@@ -123,6 +123,10 @@ pub trait Shell: Send + Sync {
     }
     /// The same with a command line as it is (the caller quotes what needs quotes).
     fn launch_with(&self, exe: &Path, args: &str) -> io::Result<()>;
+    /// Starts it in the tray, behind this window.
+    fn launch_in_tray(&self, exe: &Path) -> io::Result<()> {
+        self.launch_with(exe, "--minimized")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,8 +138,12 @@ pub struct Proc {
 pub trait Procs: Send + Sync {
     /// Processes started from files inside `dir`, not this one.
     fn running_in(&self, dir: &Path) -> Vec<Proc>;
-    /// Runs `<app> --do quit` hidden, which asks the open BoltTorrent to quit as the tray menu's
-    /// Quit does (it saves its list and stops announcing); waits for that helper to end.
+    /// Asks one BoltTorrent to quit as the tray menu's Quit does (it saves its list and stops
+    /// announcing). False when it does not listen: BoltTorrent 2.1.0, the classic window.
+    fn signal_quit(&self, pid: u32) -> bool;
+    /// The way to ask BoltTorrent 2.1.0: runs `<app> --do quit` hidden and waits for that helper to
+    /// end. One that finds nobody to talk to is ended here: left alone it shows a message box and
+    /// keeps the exe in use.
     fn ask_quit(&self, app: &Path) -> io::Result<()>;
     /// Sends WM_CLOSE to the process's top-level windows; false when it has none.
     fn close_windows(&self, pid: u32) -> bool;
@@ -151,6 +159,25 @@ pub trait Procs: Send + Sync {
     fn own_pid(&self) -> u32;
     fn sleep(&self, d: Duration);
 }
+
+/// The one setup that may change the install in `dir` now; held until it is dropped. None when
+/// another one is still at work after `wait`.
+pub fn take_turn(dir: &Path, wait: Duration) -> Option<Turn> {
+    #[cfg(windows)]
+    {
+        real::take_turn(dir, wait).map(Turn)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (dir, wait);
+        Some(Turn(()))
+    }
+}
+
+#[cfg(windows)]
+pub struct Turn(#[expect(dead_code, reason = "held, not read")] real::Turn);
+#[cfg(not(windows))]
+pub struct Turn(#[expect(dead_code, reason = "held, not read")] ());
 
 /// The folders the setup works with.
 #[derive(Clone, Debug, PartialEq, Eq)]

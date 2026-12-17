@@ -35,6 +35,8 @@ pub struct Prefs {
     pub air_worked: bool,
     /// The tab and the torrent open when the window was last used.
     pub last: LastOpen,
+    /// The window was locked when BoltTorrent closed: it opens locked.
+    pub locked: bool,
 }
 
 /// The network's tab and the torrent selected in it, for the next start
@@ -57,6 +59,13 @@ impl LastOpen {
             m.insert("last_torrent".into(), serde_json::json!(self.torrent));
         })
     }
+}
+
+/// Keeps in window.json whether the window is locked (`Prefs::locked`).
+pub fn save_locked(path: &std::path::Path, locked: bool) -> anyhow::Result<()> {
+    bolttorrent_services::update_window_json(path, |m| {
+        m.insert("locked".into(), locked.into());
+    })
 }
 
 /// Notes in window.json that Air's adapter was up once (`Prefs::air_worked`).
@@ -158,7 +167,7 @@ fn object(text: Option<&str>) -> Map<String, Value> {
 }
 
 impl Prefs {
-    fn from_json(text: &str) -> Prefs {
+    pub(crate) fn from_json(text: &str) -> Prefs {
         let m = object(Some(text));
         let key = |k: &str| m.get(k).and_then(Value::as_str);
         Prefs {
@@ -190,6 +199,7 @@ impl Prefs {
                     .filter(|h| !h.is_empty())
                     .map(str::to_owned),
             },
+            locked: m.get("locked").and_then(Value::as_bool).unwrap_or_default(),
         }
     }
 
@@ -197,6 +207,7 @@ impl Prefs {
     pub fn forget_use(&mut self) {
         self.air_worked = false;
         self.last = LastOpen::default();
+        self.locked = false;
     }
 
     /// The saved choices; the file is created with the defaults when it is missing.
@@ -356,7 +367,11 @@ mod tests {
         assert!(p.air_worked);
         assert_eq!(p.lang, Lang::Ru, "the other keys stay");
         assert!(text.contains("download_dir"));
+        save_locked(&file, true).unwrap();
+        p = Prefs::from_json(&std::fs::read_to_string(&file).unwrap());
+        assert!(p.locked && p.last == last);
         p.forget_use();
+        assert!(!p.locked, "the demo is never locked by the user's lock");
         assert!(!p.air_worked && p.last == LastOpen::default());
         let _ = std::fs::remove_dir_all(&dir);
     }

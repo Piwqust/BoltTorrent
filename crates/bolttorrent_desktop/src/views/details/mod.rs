@@ -45,10 +45,13 @@ use crate::{
         TrackerRow,
     },
     i18n::{L, Lang, lang},
-    model::{AppModel, DetailsTab, ToastTone},
+    model::{AppModel, DetailsTab, ToastAction, ToastTone},
     present::{state_word, tone},
     theme::{self, Palette, glyph, size},
-    views::tablo::{anim, state_icon},
+    views::{
+        list::viewport::Lines,
+        tablo::{anim, state_icon},
+    },
 };
 
 use peers::PeerSort;
@@ -81,6 +84,9 @@ type OnPick = Rc<dyn Fn(&mut DetailsView, usize, &mut Context<DetailsView>)>;
 /// How far the drawer travels from the window's right edge as it comes and goes: enough to
 /// say where it lives, short of a full slide.
 const DRAWER_TRAVEL: f32 = 36.;
+
+/// How long «Undo» stands after a tracker or an HTTP source was removed, in seconds.
+const UNDO_FOR: u32 = 6;
 
 /// A select whose choices are open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,18 +160,37 @@ pub struct DetailsView {
     /// The line of the file list Tab brought the focus to: it shows its controls too.
     file_key: Option<String>,
 
+    /// The files by folders (`files.rs`); None until the tab is drawn.
+    file_tree: Option<files::FileTree>,
+    /// The file list's and the peer table's rows as they were measured.
+    file_lines: Lines,
+    peer_lines: Lines,
+
     peers: Option<Vec<PeerDetail>>,
+    /// The peers' order. It stays from torrent to torrent.
     peer_sort: PeerSort,
+    /// A second click turned it round.
+    peer_back: bool,
     peers_all: bool,
 
     tracker_rows: Option<Vec<TrackerRow>>,
-    /// The added addresses went in: empty the box on the next draw (it needs the window).
+    /// The added addresses went in, or another torrent opened: empty the box on the next draw
+    /// (it needs the window).
     clear_trackers_box: bool,
 
     inputs: Option<Inputs>,
     /// The torrent and language the boxes were filled for.
     inputs_for: Option<(String, Lang)>,
+    /// What the boxes were filled with: a box that still says it was not touched, and follows
+    /// the torrent when it changes elsewhere.
+    filled: options::Filled,
     category: String,
+    /// «Own» was pressed and its value is not in effect yet, by limit: what its box started
+    /// with. Nothing is sent to the engine before the value is confirmed (`share.rs`).
+    own_open: [Option<String>; 3],
+    /// The share limit's box loses the focus without its value being meant (Esc, a press of
+    /// another choice): leaving it applies nothing this once.
+    skip_blur: bool,
     moving: bool,
     popup: Option<Popup>,
     subs: Vec<Subscription>,
@@ -185,6 +210,10 @@ pub struct DetailsView {
     chart_day: bool,
     /// Always drawn as the pane, whatever the look: the details' own window (`views::popout`).
     pub always_docked: bool,
+    /// That window is on screen (not minimized).
+    pub own_shown: bool,
+    /// What `on_screen` said last: back on screen, the loads start at once.
+    seen: bool,
     /// The peer menu, the availability counts and the HTTP sources (`peer_extra.rs`).
     extra: peer_extra::Extra,
     /// A file or folder being renamed in place (`rename.rs`).
@@ -263,14 +292,11 @@ fn l2(en: String, ru: String) -> String {
     }
 }
 
-/// Waits while the main window is off screen (in the tray, minimized, covered): the loads of
-/// the open tab do not run for nobody. The details in a window of their own go on whatever the
-/// main window does. False once the view is gone.
+/// Waits while the details are not on screen (`DetailsView::on_screen`): the loads of the open
+/// tab do not run for nobody. False once the view is gone.
 async fn wait_shown(this: &WeakEntity<DetailsView>, cx: &mut AsyncApp) -> bool {
     loop {
-        match this.read_with(cx, |this, cx| {
-            this.always_docked || this.model.read(cx).shown
-        }) {
+        match this.read_with(cx, |this, cx| this.on_screen(cx)) {
             Ok(true) => return true,
             Ok(false) => {
                 cx.background_executor()
@@ -283,8 +309,41 @@ async fn wait_shown(this: &WeakEntity<DetailsView>, cx: &mut AsyncApp) -> bool {
 }
 
 impl DetailsView {
+    /// Whether somebody can see the details: in a window of their own, while that one is not
+    /// minimized; in the main window, while it is on screen and, in Classic, the pane is
+    /// unfolded and Statistics is not over it. (Tablo's panel drops its torrent when it goes,
+    /// see `new`; its drawer has none while it is closed.)
+    fn on_screen(&self, cx: &gpui_kit::App) -> bool {
+        if self.always_docked {
+            return self.own_shown;
+        }
+        let m = self.model.read(cx);
+        let covered = m.look() == crate::prefs::Look::Classic
+            && (m.stats_open
+                || m.pane_folded
+                || m.prefs.layout.classic.pane == crate::layout::PaneDock::Hidden
+                || crate::views::popout::is_open(cx, crate::layout::Panel::Details));
+        m.shown && !covered
+    }
+
+    /// The window of their own came on screen or left it.
+    pub fn set_own_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.own_shown = shown;
+        self.follow_screen(cx);
+    }
+
+    /// Back on screen, the open tab loads now and not at the next look of `wait_shown`.
+    fn follow_screen(&mut self, cx: &mut Context<Self>) {
+        let seen = self.on_screen(cx);
+        if seen && !self.seen && self.hash.is_some() {
+            self.restart(cx);
+        }
+        self.seen = seen;
+    }
+
     pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |this, model, cx| {
+            this.follow_screen(cx);
             // Tablo's panel left the screen (the selection went, Statistics opened, the column
             // closed): its loads stop now, not at its next draw, which may never come. It
             // loads afresh when it shows again.
@@ -328,13 +387,20 @@ impl DetailsView {
             file_hover: None,
             file_key: None,
             peers: None,
+            file_tree: None,
+            file_lines: Lines::default(),
+            peer_lines: Lines::default(),
             peer_sort: PeerSort::Up,
+            peer_back: false,
             peers_all: false,
             tracker_rows: None,
             clear_trackers_box: false,
             inputs: None,
             inputs_for: None,
+            filled: Default::default(),
             category: String::new(),
+            own_open: Default::default(),
+            skip_blur: false,
             moving: false,
             popup: None,
             subs: Vec::new(),
@@ -344,6 +410,8 @@ impl DetailsView {
             minutes: None,
             chart_day: false,
             always_docked: false,
+            own_shown: true,
+            seen: true,
             extra: Default::default(),
             renaming: None,
             panel_tab_kbd: false,
@@ -395,6 +463,41 @@ impl DetailsView {
             }
         })
         .detach();
+    }
+
+    /// "… removed" with «Undo» in a toast: `back` puts the thing back (it works after this
+    /// view is gone too), then `reload` reads the list again if the torrent is still shown.
+    /// `failed` is what the toast says when it could not.
+    fn offer_back(
+        &self,
+        said: String,
+        failed: &'static str,
+        hash: String,
+        back: impl Fn(&Arc<dyn Backend>) -> Call<()> + 'static,
+        reload: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
+        let weak = cx.entity().downgrade();
+        let undo = ToastAction {
+            label: L("Undo", "Вернуть").to_owned(),
+            run: Rc::new(move |m: &mut AppModel, cx: &mut Context<AppModel>| {
+                let call = back(&m.backend());
+                let task = m.act(failed, call, cx);
+                let (weak, hash) = (weak.clone(), hash.clone());
+                cx.spawn(async move |_: WeakEntity<AppModel>, cx: &mut AsyncApp| {
+                    task.await;
+                    let _ = weak.update(cx, |this, cx| {
+                        if this.hash.as_deref() == Some(hash.as_str()) {
+                            reload(this, cx);
+                        }
+                    });
+                })
+                .detach();
+            }),
+        };
+        self.model.update(cx, |m, cx| {
+            m.toast(said, ToastTone::Info, Some(UNDO_FOR), Some(undo), cx);
+        });
     }
 
     // ---- a torrent in error ------------------------------------------------------------------
@@ -465,15 +568,18 @@ impl DetailsView {
         self.path_copied = false;
         self.files = None;
         self.sel = None;
+        self.files_changed(false);
         self.dirty = false;
         self.open_dirs.clear();
         self.clear_files_q = true;
         self.file_hover = None;
         self.file_key = None;
         self.peers = None;
-        self.peer_sort = PeerSort::Up;
         self.peers_all = false;
         self.tracker_rows = None;
+        self.clear_trackers_box = true;
+        self.own_open = Default::default();
+        self.skip_blur = false;
         self.minutes = None;
         self.moving = false;
         self.popup = None;
@@ -653,6 +759,14 @@ impl DetailsView {
                     .collect(),
             );
         }
+        let same = self.files.as_ref().is_some_and(|old| {
+            old.len() == rows.len()
+                && old
+                    .iter()
+                    .zip(&rows)
+                    .all(|(a, b)| a.index == b.index && a.path == b.path)
+        });
+        self.files_changed(same);
         self.files = Some(rows);
         cx.notify();
     }
@@ -824,6 +938,22 @@ impl DetailsView {
                     }
                 }));
         }
+        // Leaving the box of an own share limit applies it too.
+        for (s, which) in [
+            (&ratio, share::Which::Ratio),
+            (&seed_time, share::Which::Time),
+            (&idle, share::Which::Idle),
+        ] {
+            self.subs.push(cx.subscribe_in(
+                s,
+                window,
+                move |this, _, ev: &InputEvent, window, cx| {
+                    if matches!(ev, InputEvent::Blur) {
+                        this.left_own_limit(which, window, cx);
+                    }
+                },
+            ));
+        }
         let trackers = cx.new(|cx| {
             TextareaState::new(window, cx).placeholder("udp://tracker.example.org:1337/announce")
         });
@@ -874,6 +1004,7 @@ impl DetailsView {
             i.trackers.focus_handle(cx),
         ];
         if boxes.iter().any(|f| f.is_focused(window)) || self.source_box_focused(window, cx) {
+            self.skip_blur = self.own_limit_focused(window, cx);
             window.focus(&self.focus, cx);
             cx.notify();
             return true;
@@ -881,56 +1012,72 @@ impl DetailsView {
         false
     }
 
-    /// Fills the boxes from the torrent when another one opens; the placeholders follow the
-    /// language.
+    /// Fills the boxes from the torrent when another one opens, and the boxes nobody touched
+    /// when this one changes elsewhere (the edit window, a rule, the Web UI); the placeholders
+    /// follow the language.
     fn fill_inputs(&mut self, t: &Torrent, window: &mut Window, cx: &mut Context<Self>) {
         self.ensure_inputs(window, cx);
         let want = (t.info_hash.clone(), lang());
-        if self.inputs_for.as_ref() == Some(&want) {
+        let now = options::Filled::of(t);
+        let same_for = self.inputs_for.as_ref() == Some(&want);
+        if same_for && self.filled == now {
             return;
         }
         let new_torrent = self.inputs_for.as_ref().map(|x| &x.0) != Some(&t.info_hash);
         self.inputs_for = Some(want);
+        let was = std::mem::replace(&mut self.filled, now.clone());
         let Some(i) = &self.inputs else { return };
-        let num = |n: Option<u32>| n.map(|v| v.to_string()).unwrap_or_default();
-        let own_ratio = match t.share.ratio {
-            crate::api::LimitChoice::Own(r) => format!("{r:.1}"),
-            _ => String::new(),
-        };
-        let own_idle = match t.share.inactive_mins {
-            crate::api::LimitChoice::Own(m) => m.to_string(),
-            _ => String::new(),
-        };
-        let fields: [(&Entity<InputState>, String, String); 8] = [
+        type Same = fn(&str, &str) -> bool;
+        let fields: [(&Entity<InputState>, String, String, Same, String); 8] = [
             (
                 &i.name,
-                t.display_name.clone().unwrap_or_default(),
+                was.name,
+                now.name,
+                options::same_text,
                 t.original_name.clone(),
             ),
             (
                 &i.tags,
-                t.tags.join(", "),
+                was.tags,
+                now.tags,
+                options::same_tags,
                 L("e.g. linux, iso", "например, linux, iso").to_owned(),
             ),
-            (&i.up, num(t.up_limit_kib), "∞".into()),
-            (&i.down, num(t.down_limit_kib), "∞".into()),
-            (&i.peers, num(t.peer_limit), "∞".into()),
-            (&i.seed_time, num(t.seed_time_limit_mins), "∞".into()),
-            (&i.ratio, own_ratio, "2.0".into()),
-            (&i.idle, own_idle, "60".into()),
+            (&i.up, was.up, now.up, options::same_num, "∞".into()),
+            (&i.down, was.down, now.down, options::same_num, "∞".into()),
+            (&i.peers, was.peers, now.peers, options::same_num, "∞".into()),
+            (
+                &i.seed_time,
+                was.seed_time,
+                now.seed_time,
+                options::same_num,
+                "∞".into(),
+            ),
+            (
+                &i.ratio,
+                was.ratio,
+                now.ratio,
+                share::same_ratio,
+                "2.0".into(),
+            ),
+            (&i.idle, was.idle, now.idle, options::same_num, "60".into()),
         ];
-        for (s, value, placeholder) in fields {
+        for (s, was, now, same, placeholder) in fields {
             s.update(cx, |s, cx| {
-                if new_torrent {
-                    s.set_value(value, window, cx);
+                let untouched = was != now && {
+                    let v = s.value();
+                    same(&v, &was) || same(&v, &now)
+                };
+                if new_torrent || untouched {
+                    s.set_value(now, window, cx);
                 }
-                s.set_placeholder(placeholder, window, cx);
+                if !same_for {
+                    s.set_placeholder(placeholder, window, cx);
+                }
             });
         }
-        if new_torrent {
-            i.trackers
-                .update(cx, |s, cx| s.set_value(String::new(), window, cx));
-            self.category = t.category.clone().unwrap_or_default();
+        if new_torrent || self.category == was.category {
+            self.category = now.category;
         }
     }
 
@@ -1167,15 +1314,7 @@ impl DetailsView {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let h = h.clone();
-                    this.fire(
-                        if paused {
-                            L("Couldn't resume", "Не удалось продолжить")
-                        } else {
-                            L("Couldn't pause", "Не удалось поставить на паузу")
-                        },
-                        move |b| b.set_paused(&h, !paused),
-                        cx,
-                    );
+                    crate::views::list::actions::set_paused(&this.model, vec![h], !paused, cx);
                 })),
             )
             .child(

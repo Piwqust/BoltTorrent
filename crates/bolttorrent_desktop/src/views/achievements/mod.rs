@@ -90,8 +90,15 @@ impl AppModel {
         cx.notify();
     }
 
-    /// Keeps a fresh list and greets what it unlocked that this window has not shown.
+    /// Keeps a fresh list and greets what it unlocked that this window has not shown. While the
+    /// window is in the tray nobody would see the greeting: it waits, and the awards stay new,
+    /// until the window is back (`set_shown`).
     pub fn set_achievements(&mut self, list: Vec<AwardState>, cx: &mut Context<Self>) {
+        if !self.shown {
+            self.achievements = list;
+            cx.notify();
+            return;
+        }
         let fresh: Vec<&AwardState> = list
             .iter()
             .filter(|s| s.earned() && !s.seen && !self.achievements_shown.contains(&s.award))

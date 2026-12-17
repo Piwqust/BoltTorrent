@@ -304,7 +304,7 @@ impl StatusItem {
             StatusItem::Down => L("Download speed", "Скорость приёма"),
             StatusItem::Up => L("Upload speed", "Скорость отдачи"),
             StatusItem::Totals => L("Session totals", "Итоги сессии"),
-            StatusItem::Vpn => L("TorrentVPN address", "Адрес TorrentVPN"),
+            StatusItem::Vpn => L("Adapter address", "Адрес адаптера"),
             StatusItem::Free => L("Free space", "Свободное место"),
         }
     }
@@ -665,8 +665,10 @@ pub const LIST_MIN: f32 = 690.;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(from = "Value")]
 pub struct TabloLayout {
-    /// The row of tiles shows (Ctrl+H still makes it compact for a while).
+    /// The row of tiles shows.
     pub hero: bool,
+    /// The tiles are folded to one line (Ctrl+H).
+    pub compact: bool,
     /// Every tile once, in the row's order.
     pub tiles: Vec<Tile>,
     pub hidden_tiles: Vec<Tile>,
@@ -679,6 +681,7 @@ impl Default for TabloLayout {
     fn default() -> Self {
         Self {
             hero: true,
+            compact: false,
             tiles: Tile::ALL.to_vec(),
             hidden_tiles: Vec::new(),
             inspector: InspectorDock::Right,
@@ -692,6 +695,7 @@ impl From<Value> for TabloLayout {
         let m = object(v);
         let mut l = Self::default();
         pick(&m, "hero", &mut l.hero);
+        pick(&m, "compact", &mut l.compact);
         pick_list(&m, "tiles", &mut l.tiles);
         pick_list(&m, "hidden_tiles", &mut l.hidden_tiles);
         pick(&m, "inspector", &mut l.inspector);
@@ -749,12 +753,14 @@ impl TabloLayout {
 // ---- windows taken out of the main one ----------------------------------------------------------
 
 /// A panel that opens in its own window: whether it was open and where.
-#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(from = "Value")]
 pub struct Detached {
     pub open: bool,
     /// Logical pixels: x, y, width, height.
     pub bounds: Option<[f32; 4]>,
+    /// The id of the display it is on (`PlatformDisplay::uuid`); none in older files.
+    pub display: Option<String>,
 }
 
 impl From<Value> for Detached {
@@ -766,6 +772,7 @@ impl From<Value> for Detached {
             .get("bounds")
             .and_then(|b| <[f32; 4]>::deserialize(b).ok())
             .filter(|b| b.iter().all(|x| x.is_finite()) && b[2] >= 200. && b[3] >= 150.);
+        pick(&m, "display", &mut d.display);
         d
     }
 }
@@ -777,7 +784,7 @@ pub enum Panel {
     Details,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(from = "Value")]
 pub struct Windows {
     pub stats: Detached,
@@ -862,7 +869,7 @@ impl Layout {
     /// The arrangement without the windows' places: «Сбросить раскладку» keeps those.
     pub fn reset(&self) -> Layout {
         Layout {
-            windows: self.windows,
+            windows: self.windows.clone(),
             ..Layout::default()
         }
     }
@@ -896,11 +903,13 @@ mod tests {
         l.classic.toggle_fold(Section::Trackers);
         l.classic.labels = false;
         l.tablo.inspector = InspectorDock::Left;
+        l.tablo.compact = true;
         l.tablo.inspector_w = Some(360.);
         l.tablo.toggle_tile(Tile::Today);
         l.windows.stats = Detached {
             open: true,
             bounds: Some([100., 80., 900., 640.]),
+            display: Some("a-b".into()),
         };
         let text = serde_json::to_string(&l).unwrap();
         assert_eq!(read(&text), l);

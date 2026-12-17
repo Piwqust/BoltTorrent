@@ -13,14 +13,26 @@ use bolttorrent_setup::{
     error::code,
     i18n::{self, L},
     payload::Payload,
-    perform, plan,
+    perform, perform_update, plan,
     selfremove::{self, Start},
     starting_options,
     state,
     sys::System,
 };
 
+/// DLLs loaded from here on come from System32 only: the setup runs in the Downloads folder, where a
+/// web page can put a file. (For those loaded before `main` the linker does the same: build.rs.)
+#[cfg(windows)]
+fn dlls_from_system32_only() {
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+    };
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
+
 fn main() {
+    #[cfg(windows)]
+    dlls_from_system32_only();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let cli = match cli::parse(&args) {
         Ok(c) => c,
@@ -219,6 +231,10 @@ fn request(sys: &System, cli: &cli::Cli, action: Action) -> Request {
     req.force_close = cli.force_close;
     if cli.update {
         req.close_wait = plan::CLOSE_WAIT_UPDATE;
+        req.leave_wait = plan::LEAVE_WAIT_UPDATE;
+    }
+    if cli.quiet {
+        req.turn_wait = plan::TURN_WAIT_QUIET;
     }
     req.dir = cli.dir.clone();
     req
@@ -241,13 +257,14 @@ fn quiet(
         Err(e) if needs_files => {
             eprintln!("{e}");
             let c = e.exit_code();
-            selfremove::finalize(sys, finish.result.as_deref(), finish.wait_pid, c, &[], dir);
+            selfremove::finalize(sys, finish.result.as_deref(), finish.wait_pid, c, &[], dir, action);
             return c;
         }
         Err(_) => None,
     };
     let req = request(sys, cli, action);
     let mut last_pct = u64::MAX;
+    let perform = if cli.update { perform_update } else { perform };
     let result = perform(sys, payload.as_ref(), &req, &mut |e| match e {
         Event::Step { step, .. } => println!("{}", step.label()),
         Event::Bytes { done, total } if total > 0 => {
@@ -268,7 +285,7 @@ fn quiet(
             (e.exit_code(), Vec::new(), None)
         }
     };
-    for n in selfremove::finalize(sys, finish.result.as_deref(), finish.wait_pid, c, &leftovers, dir) {
+    for n in selfremove::finalize(sys, finish.result.as_deref(), finish.wait_pid, c, &leftovers, dir, action) {
         println!("  ! {n}");
     }
     if c == code::OK {
@@ -284,6 +301,7 @@ fn quiet(
 
 /// What `--launch` starts after a quiet run: the app just installed; after a failed update the
 /// one that was there before (everything was put back), so an update never leaves BoltTorrent closed.
+/// One that is still open needs no second start.
 fn app_to_start(
     sys: &System,
     cli: &cli::Cli,
@@ -296,7 +314,8 @@ fn app_to_start(
     }
     installed.or_else(|| {
         let old = dir.join(state::APP_EXE);
-        (cli.update && sys.fs.exists(&old)).then_some(old)
+        (cli.update && sys.fs.exists(&old) && state::open_copies(sys, dir).is_empty())
+            .then_some(old)
     })
 }
 
@@ -327,7 +346,7 @@ fn window(
     } else {
         starting_options(sys)
     });
-    state.delete_data = cli.delete_data;
+    state.delete_data = cli.delete_data && state.data_elsewhere.is_none();
     state.first_screen(
         cli,
         installed.is_some(),

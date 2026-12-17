@@ -62,6 +62,10 @@ pub enum Problem {
         drive: Option<String>,
         writing: bool,
     },
+    /// [E8] Another setup is at work.
+    Busy,
+    /// [E3c] A first install into a folder with files of something else.
+    Foreign { path: PathBuf },
     /// [E3] Another program holds a file.
     Locked { file: String },
     /// [E3b] Windows refused to write there.
@@ -81,6 +85,8 @@ impl Problem {
     pub fn of(e: &SetupError) -> Option<Problem> {
         Some(match e {
             SetupError::AppRunning { .. } => Problem::Running,
+            SetupError::Busy => Problem::Busy,
+            SetupError::Foreign { dir } => Problem::Foreign { path: dir.clone() },
             SetupError::NoSpace { need, free, dir } => Problem::Space {
                 need: *need,
                 free: *free,
@@ -200,6 +206,8 @@ pub struct State {
     /// Free bytes where it would install.
     pub free: Option<u64>,
     pub data: Option<DataSummary>,
+    /// The folder of the list when `config.toml` names one of its own: it always stays.
+    pub data_elsewhere: Option<PathBuf>,
     pub status: Option<Status>,
     /// The program that opens .torrent now (not BoltTorrent).
     pub opener: Option<String>,
@@ -207,7 +215,8 @@ pub struct State {
     pub previous: Option<String>,
     /// A BoltTorrent runs from the install folder now.
     pub open: bool,
-    /// It ran when the run began (it is started again after the update).
+    /// It ran when the run began, or when the first try of it did: it is started again after the
+    /// update, and after a failed one.
     pub was_open: bool,
     /// The run installs over an installed BoltTorrent (an update).
     pub upgrade: bool,
@@ -259,6 +268,7 @@ impl State {
             installed_size: 0,
             free: None,
             data: None,
+            data_elsewhere: None,
             status: None,
             opener: None,
             previous: None,

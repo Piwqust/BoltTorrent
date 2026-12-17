@@ -256,7 +256,7 @@ pub(super) mod tests {
             pex_started: AtomicBool::new(false),
             i2p_pex_started: AtomicBool::new(false),
             bep52_queued: AtomicUsize::new(0),
-            i2p_pex_taken_at: Mutex::new(None),
+            pex_taken_at: Mutex::new(None),
         };
         (src, session, state, handler, rx)
     }

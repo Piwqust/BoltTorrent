@@ -17,9 +17,9 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{Kind, PluginSettings, PluginsView, PythonState, SearchPlugin},
+    api::{Kind, PluginSettings, PluginUpdated, PluginsView, PythonState, SearchPlugin},
     app::CloseTop,
-    i18n::{L, Lang, lang},
+    i18n::L,
     model::{AppModel, ToastAction, ToastTone},
     theme::{self, Palette, glyph},
     views::{
@@ -43,6 +43,38 @@ enum Pending {
 /// hold).
 const W_VERSION: f32 = 84.;
 const W_SITE: f32 = 260.;
+
+/// What "Check for updates" came to: the note about what is updated (or that nothing is newer),
+/// and the one about what could not be.
+fn update_texts(done: &[PluginUpdated], plugins: &[SearchPlugin]) -> (Option<String>, Option<String>) {
+    let name = |u: &PluginUpdated| {
+        let p = plugins.iter().find(|p| p.id == u.id);
+        p.map_or(u.id.clone(), |p| p.display_name().to_owned())
+    };
+    let (failed, updated): (Vec<_>, Vec<_>) = done.iter().partition(|u| u.error.is_some());
+    let list: Vec<String> = updated
+        .iter()
+        .map(|u| format!("{} {} \u{2192} {}", name(u), u.from, u.to))
+        .collect();
+    let updated = match (list.is_empty(), failed.is_empty()) {
+        (true, true) => Some(L("All plugins are up to date", "Все плагины свежие").to_owned()),
+        (true, false) => None,
+        _ => {
+            let list = list.join(", ");
+            Some(l2(format!("Updated: {list}"), format!("Обновлено: {list}")))
+        }
+    };
+    let names: Vec<String> = failed.iter().map(|u| name(u)).collect();
+    let failed = failed.first().and_then(|u| u.error.as_deref()).map(|e| {
+        let names = names.join(", ");
+        let why = crate::present::engine_text(e);
+        l2(
+            format!("Not updated: {names}. {why}"),
+            format!("Не обновлено: {names}. {why}"),
+        )
+    });
+    (updated, failed)
+}
 
 /// A column as wide as its longest text (about 0.57 em a letter at 13 px), within limits.
 pub fn fit_width(texts: &[&str], header: &str, min: f32, max: f32) -> f32 {
@@ -90,6 +122,19 @@ const UNDO_FOR: u32 = 6;
 impl PluginsDialog {
     pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
+        // A plugin that only waits for its «Undo» to pass goes before the app does.
+        cx.on_app_quit(|this, cx| {
+            let call = this
+                .going
+                .take()
+                .map(|(plugin, _)| this.model.read(cx).backend().uninstall_plugin(&plugin.id));
+            async move {
+                if let Some(call) = call {
+                    let _ = call.await;
+                }
+            }
+        })
+        .detach();
         Self {
             model,
             focus: DialogFocus::new(cx),
@@ -351,6 +396,8 @@ impl PluginsDialog {
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 if let Some(p) = got {
+                    // Removed a moment ago and installed again: it stays.
+                    this.going.take_if(|(old, _)| old.id == p.id);
                     let (name, v) = (p.display_name().to_owned(), p.version.clone());
                     this.toast(
                         l2(
@@ -379,7 +426,8 @@ impl PluginsDialog {
             .map(|s| s.read(cx).value().trim().to_owned())
             .unwrap_or_default();
         let lower = url.to_ascii_lowercase();
-        if !(lower.starts_with("http://") || lower.starts_with("https://"))
+        // Only https: a plugin is a program, and nothing in between may swap it.
+        if !lower.starts_with("https://")
             || !lower
                 .split(['?', '#'])
                 .next()
@@ -388,8 +436,8 @@ impl PluginsDialog {
         {
             self.link_err = Some(
                 L(
-                    "Paste an http:// or https:// link to the plugin's .py file.",
-                    "Вставьте ссылку http:// или https:// на файл плагина .py.",
+                    "Paste an https:// link to the plugin's .py file.",
+                    "Вставьте ссылку https:// на файл плагина .py.",
                 )
                 .to_owned(),
             );
@@ -418,26 +466,14 @@ impl PluginsDialog {
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 if let Some(done) = done {
-                    let text = if done.is_empty() {
-                        L("All plugins are up to date", "Все плагины свежие").to_owned()
-                    } else {
-                        let names = this.view.as_ref();
-                        let list: Vec<String> = done
-                            .iter()
-                            .map(|u| {
-                                let name = names
-                                    .and_then(|v| v.plugins.iter().find(|p| p.id == u.id))
-                                    .map_or(u.id.as_str(), |p| p.display_name());
-                                format!("{name} {} \u{2192} {}", u.from, u.to)
-                            })
-                            .collect();
-                        let list = list.join(", ");
-                        match lang() {
-                            Lang::En => format!("Updated: {list}"),
-                            Lang::Ru => format!("Обновлено: {list}"),
-                        }
-                    };
-                    this.toast(text, ToastTone::Ok, cx);
+                    let plugins = this.view.as_ref().map_or(&[][..], |v| v.plugins.as_slice());
+                    let (updated, failed) = update_texts(&done, plugins);
+                    if let Some(text) = updated {
+                        this.toast(text, ToastTone::Ok, cx);
+                    }
+                    if let Some(text) = failed {
+                        this.toast(text, ToastTone::Error, cx);
+                    }
                 }
                 this.load(false, cx);
             });
@@ -1195,6 +1231,30 @@ mod tests {
         assert_eq!(fit_width(&[&"x".repeat(500)], "Site", 80., 420.), 420.);
     }
 
+    /// What was updated is told also when another plugin failed.
+    #[test]
+    fn updates_and_failures_are_told_apart() {
+        let one = |id: &str, error: Option<&str>| PluginUpdated {
+            id: id.into(),
+            from: "1.0".into(),
+            to: "2.0".into(),
+            error: error.map(str::to_owned),
+        };
+        let plugins = [SearchPlugin {
+            id: "eztv".into(),
+            name: "EZTV".into(),
+            ..Default::default()
+        }];
+        let (updated, failed) = update_texts(&[], &plugins);
+        assert!(updated.is_some() && failed.is_none());
+        let bad = one("jackett", Some("no answer"));
+        let (updated, failed) = update_texts(&[one("eztv", None), bad.clone()], &plugins);
+        assert!(updated.unwrap().ends_with("EZTV 1.0 \u{2192} 2.0"));
+        let failed = failed.unwrap();
+        assert!(failed.contains("jackett") && !failed.contains("EZTV"), "{failed}");
+        assert!(update_texts(&[bad], &plugins).0.is_none());
+    }
+
     /// The plugins window in a headless window on the demo engine (`rss::ui`).
     mod ui {
         use gpui_kit::{ClipboardItem, TestAppContext};
@@ -1286,6 +1346,38 @@ mod tests {
             ui.settle(cx);
             assert!(view.read_with(cx, |v, _| v.going.is_none()));
             assert_eq!(installed(cx), before - 1, "uninstalled when the toast was done");
+        }
+
+        /// Removed and installed again before the toast is over: it stays. Quitting before
+        /// that: it goes, as the toast said.
+        #[gpui_kit::test]
+        fn a_pending_removal_neither_takes_a_new_copy_nor_gets_lost(cx: &mut TestAppContext) {
+            let ui = open(cx);
+            let view = ui.h.read_with(cx, |h, _| h.plugins.clone());
+            let model = ui.model(cx);
+            ui.act(cx, |_, cx| {
+                model.update(cx, |m, cx| m.open_plugins(true, cx))
+            });
+            let plugins = |v: &PluginsDialog| v.view.as_ref().unwrap().plugins.clone();
+            let first = view.read_with(cx, |v, _| plugins(v)[0].clone());
+            let has = |cx: &mut TestAppContext| {
+                view.read_with(cx, |v, _| plugins(v).iter().any(|p| p.id == first.id))
+            };
+            ui.act(cx, |_, cx| view.update(cx, |v, cx| v.remove(first.clone(), cx)));
+            let link = format!("https://example.org/{}.py", first.id);
+            ui.act(cx, |_, cx| view.update(cx, |v, cx| v.install(link, cx)));
+            ui.wait_engine(cx, 1500);
+            assert!(view.read_with(cx, |v, _| v.going.is_none() && !v.busy), "shown again");
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(u64::from(UNDO_FOR) + 1));
+            ui.settle(cx);
+            assert!(has(cx), "the new copy stays");
+
+            ui.act(cx, |_, cx| view.update(cx, |v, cx| v.remove(first.clone(), cx)));
+            let backend = model.read_with(cx, |m, _| m.backend());
+            cx.quit();
+            let left = futures::executor::block_on(backend.search_plugins(false)).unwrap();
+            assert!(left.plugins.iter().all(|p| p.id != first.id), "gone with the app");
         }
     }
 

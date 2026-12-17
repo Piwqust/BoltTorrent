@@ -1,12 +1,13 @@
 //! Finding Python for the search plugins, never installing it. With a path in the settings only
 //! that one counts (quotes around it are dropped, as qBittorrent 5.3 does); otherwise the `py`
 //! launcher, `python.exe` on PATH and the installs Windows lists in its registry (PEP 514) are
-//! asked in turn. Each candidate runs a two-line script that prints its version and its real
-//! executable, which the runner then uses directly.
+//! asked in turn, and the Microsoft Store's Python last. Each candidate runs a two-line script that
+//! prints its version and its real executable, which the runner then uses directly.
 
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 /// qBittorrent 5's minimum.
@@ -152,12 +153,17 @@ pub fn detect_with(
     {
         list.push(Candidate::Launcher(py));
     }
+    let mut store: Vec<Candidate> = Vec::new();
     for d in &dirs {
-        // The Microsoft Store's stand-in only opens the Store; it is skipped.
+        // The Microsoft Store's stand-ins `python.exe` and `python3.exe` only open the Store. A
+        // name with the version is there only when that version is installed.
         if d.to_string_lossy()
             .to_ascii_lowercase()
+            .trim_end_matches('\\')
             .ends_with("microsoft\\windowsapps")
         {
+            let named = |minor: u32| Candidate::Exe(d.join(format!("python3.{minor}.exe")));
+            store.extend((MIN.1..40).rev().map(named));
             continue;
         }
         for name in ["python.exe", "python3.exe"] {
@@ -165,6 +171,7 @@ pub fn detect_with(
         }
     }
     list.extend(registry.iter().cloned().map(Candidate::Exe));
+    list.extend(store);
     let mut old: Option<Found> = None;
     for c in &list {
         match ask(c, probe) {
@@ -174,6 +181,33 @@ pub fn detect_with(
         }
     }
     old.map_or(Detected::Missing, Detected::TooOld)
+}
+
+/// How long a program may take to say which Python it is.
+const ANSWER_LIMIT: Duration = Duration::from_secs(15);
+
+/// A program's stdout when it ends well within the limit (it prints little: the pipe holds it).
+fn answer(mut cmd: std::process::Command, limit: Duration) -> Option<String> {
+    use std::io::Read as _;
+    let mut child = cmd.stdout(std::process::Stdio::piped()).spawn().ok()?;
+    let until = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait().ok()? {
+            Some(status) => break status,
+            None if Instant::now() >= until => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    let mut out = Vec::new();
+    let pipe = child.stdout.take()?;
+    pipe.take(64 * 1024).read_to_end(&mut out).ok()?;
+    status
+        .success()
+        .then(|| String::from_utf8_lossy(&out).into_owned())
 }
 
 /// The real machine: processes without a window.
@@ -190,10 +224,7 @@ impl Probe for System {
             use std::os::windows::process::CommandExt as _;
             cmd.creation_flags(super::run::CREATE_NO_WINDOW);
         }
-        let out = cmd.output().ok()?;
-        out.status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        answer(cmd, ANSWER_LIMIT)
     }
 
     fn is_file(&self, path: &Path) -> bool {
@@ -480,11 +511,47 @@ mod tests {
             detect_with("", Some(&p), &[], &fake),
             Detected::TooOld(f) if f.version == (3, 7, 9)
         ));
+        // Only the Store's own: its versioned name is a real one, after everything else.
+        let store = "C:\\U\\AppData\\Local\\Microsoft\\WindowsApps";
+        let real = format!("{store}\\python3.12.exe");
+        let fake = Fake::new(&[
+            (&format!("{store}\\python.exe"), None),
+            (&real, Some("3.12.10\nC:\\Store\\python.exe\n")),
+            ("C:\\Py311\\python.exe", Some("3.11.2\nC:\\Py311\\python.exe\n")),
+        ]);
+        let p = path(&[store]);
+        assert!(matches!(
+            detect_with("", Some(&p), &[], &fake),
+            Detected::Ok(f) if f.version == (3, 12, 10)
+        ));
+        assert!(matches!(
+            detect_with("", Some(&p), &["C:\\Py311\\python.exe".into()], &fake),
+            Detected::Ok(f) if f.version == (3, 11, 2)
+        ));
         // A python.exe that doesn't run is no Python.
         let fake = Fake::new(&[("C:\\Broken\\python.exe", None)]);
         let p = path(&["C:\\Broken"]);
         assert_eq!(detect_with("", Some(&p), &[], &fake), Detected::Missing);
         assert_eq!(detect_with("", None, &[], &fake), Detected::Missing);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_program_that_does_not_answer_is_given_up() {
+        use std::os::windows::process::CommandExt as _;
+        let cmd = |line: &str| {
+            let mut c = std::process::Command::new("cmd.exe");
+            c.args(["/d", "/c", line]).stdin(std::process::Stdio::null());
+            c.creation_flags(crate::plugins::run::CREATE_NO_WINDOW);
+            c
+        };
+        let long = Duration::from_secs(20);
+        assert_eq!(answer(cmd("echo hi"), long).as_deref(), Some("hi\r\n"));
+        assert_eq!(answer(cmd("exit 1"), long), None);
+        let t = Instant::now();
+        let wait = cmd("ping -n 30 127.0.0.1 >nul");
+        assert_eq!(answer(wait, Duration::from_millis(300)), None);
+        assert!(t.elapsed() < long);
     }
 
     #[test]

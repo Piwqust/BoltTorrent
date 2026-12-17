@@ -39,6 +39,7 @@
 // > so don't lock them both at the same time at all, or at the worst lock them in the
 // > same order (peers one first, then the global one).
 
+mod bad_senders;
 pub mod peer;
 pub mod peers;
 pub mod stats;
@@ -96,7 +97,9 @@ use crate::{
     peer_connection::{
         PeerConnection, PeerConnectionHandler, PeerConnectionOptions, WriterRequest,
     },
-    piece_tracker::{AcquireRequest, AcquireResult, PieceTracker, file_priority_order_for},
+    piece_tracker::{
+        AcquireRequest, AcquireResult, BlockNeed, PieceTracker, file_priority_order_for,
+    },
     session::CheckedIncomingConnection,
     session_stats::SessionStats,
     stream_connect::ConnectionKind,
@@ -118,7 +121,7 @@ use self::{
 
 use super::{
     ManagedTorrentShared, TorrentMetadata,
-    paused::TorrentStatePaused,
+    paused::{TorrentStatePaused, size_chosen_files},
     streaming::TorrentStreams,
     utils::{TimedExistence, timeit},
 };
@@ -225,6 +228,39 @@ pub struct TorrentStateLive {
 
     /// BoltTorrent: BEP 52 trees of the files, built when a peer first asks for hashes.
     piece_trees: v2_hashes::PieceTreeCache,
+
+    /// BoltTorrent: since when written pieces could not be read back for their hash check, and
+    /// how many ([`Self::check_written_piece`]). `None` while the checks work.
+    unreadable_since: Mutex<Option<(Instant, u32)>>,
+
+    /// BoltTorrent: who sent pieces that do not match their hashes.
+    bad_senders: bad_senders::BadSenders,
+}
+
+/// BoltTorrent: pieces that cannot be read back are fetched again for at least this long and at
+/// least this many times; then the torrent stops with an error.
+const UNREADABLE_FOR: Duration = Duration::from_secs(60);
+const UNREADABLE_PIECES: u32 = 5;
+
+/// BoltTorrent: how long a peer that owes us blocks may stay silent (libtorrent's request
+/// timeout). A seed that shares a slow line between many peers needs its time.
+const SILENCE_OWING: Duration = Duration::from_secs(60);
+/// BoltTorrent: how long any other peer may stay silent. Peers send a keep-alive every two
+/// minutes at most (BEP 3), so one that missed it is gone.
+const SILENCE_IDLE: Duration = Duration::from_secs(150);
+/// BoltTorrent: the same when the torrent has no place left for new peers. Libtorrent sends a
+/// keep-alive every minute.
+const SILENCE_IDLE_FULL: Duration = Duration::from_secs(75);
+
+/// How long a peer may stay silent now that nothing came for `waited`; `owes_since` is the age of
+/// its oldest unanswered request.
+fn silence_limit(waited: Duration, owes_since: Option<Duration>, full: bool) -> Duration {
+    match owes_since {
+        // A request made after a long silence gets its whole minute.
+        Some(age) => waited.saturating_sub(age) + SILENCE_OWING,
+        None if full => SILENCE_IDLE_FULL,
+        None => SILENCE_IDLE,
+    }
 }
 
 /// What a connected peer holds: a place under the torrent's cap and, when the session has
@@ -288,6 +324,7 @@ impl TorrentStateLive {
                 stats: Default::default(),
                 states: Default::default(),
                 live_outgoing_peers: Default::default(),
+                no_room_since: Default::default(),
             },
             _locked: RwLock::new(TorrentStateLocked {
                 pieces: Some(PieceTracker::new(paused.chunk_tracker)),
@@ -317,6 +354,8 @@ impl TorrentStateLive {
             ratelimit_upload_tx,
             held_back_outgoing: Default::default(),
             piece_trees: Default::default(),
+            unreadable_since: Default::default(),
+            bad_senders: Default::default(),
         });
 
         state.spawn(
@@ -410,6 +449,8 @@ impl TorrentStateLive {
             }
         };
 
+        // BoltTorrent: the connected peers have their own limit, so this one is taken anyway.
+        self.peers.make_room();
         let counters = match self.peers.states.entry(checked_peer.addr) {
             Entry::Occupied(mut occ) => {
                 let peer = occ.get_mut();
@@ -494,9 +535,10 @@ impl TorrentStateLive {
                 addr,
                 epoch,
             } = up;
-            if !self.upload_still_wanted(addr, epoch) {
-                // We choked the peer since it asked: the request is void. Its writer drops it
-                // (and counts it off the peer's waiting requests) without spending the limit.
+            if !self.upload_still_wanted(addr, epoch, &ci) {
+                // We choked the peer since it asked, or it does not want the block any more: the
+                // request is void. Its writer drops it (and counts it off the peer's waiting
+                // requests) without spending the limit.
                 let _ = tx.send(WriterRequest::ReadChunkRequest(ci, epoch));
                 continue;
             }
@@ -556,7 +598,7 @@ impl TorrentStateLive {
             pex_started: AtomicBool::new(false),
             i2p_pex_started: AtomicBool::new(false),
             bep52_queued: AtomicUsize::new(0),
-            i2p_pex_taken_at: Mutex::new(None),
+            pex_taken_at: Mutex::new(None),
         };
         let _token_guard = handler.cancel_token.clone().drop_guard();
         let options = PeerConnectionOptions {
@@ -627,7 +669,7 @@ impl TorrentStateLive {
             pex_started: AtomicBool::new(false),
             i2p_pex_started: AtomicBool::new(false),
             bep52_queued: AtomicUsize::new(0),
-            i2p_pex_taken_at: Mutex::new(None),
+            pex_taken_at: Mutex::new(None),
         };
         let _token_guard = handler.cancel_token.clone().drop_guard();
 
@@ -700,6 +742,7 @@ impl TorrentStateLive {
 
             if session.ipv4_only && addr.is_ipv6() {
                 debug!(?addr, "skipping ipv6 peer (ipv4_only=true)");
+                state.peers.mark_peer_not_needed(addr);
                 continue;
             }
 
@@ -713,6 +756,7 @@ impl TorrentStateLive {
                     ?addr,
                     "skipping a peer of a network this torrent does not use"
                 );
+                state.peers.mark_peer_not_needed(addr);
                 continue;
             }
 
@@ -721,12 +765,16 @@ impl TorrentStateLive {
             {
                 debug!(?addr, "not connecting out: the torrent is finished");
                 state.peers.mark_peer_not_needed(addr);
-                state.held_back_outgoing.lock().insert(addr);
+                let mut held = state.held_back_outgoing.lock();
+                if held.len() < peers::MAX_KNOWN_PEERS {
+                    held.insert(addr);
+                }
                 continue;
             }
 
             if addr.port() == 0 {
                 debug!(?addr, "skipping peer with port 0");
+                state.peers.mark_peer_not_needed(addr);
                 continue;
             }
 
@@ -738,6 +786,8 @@ impl TorrentStateLive {
                     .fetch_add(1, Ordering::Relaxed);
                 debug!(?addr, "blocked outgoing connection (by the blacklist)");
                 session.log_ban(addr.ip(), "not connecting to it");
+                // Looked at again if it is named after the ban is lifted.
+                state.peers.mark_peer_not_needed(addr);
                 continue;
             }
 
@@ -752,6 +802,7 @@ impl TorrentStateLive {
                     .blocked_outgoing
                     .fetch_add(1, Ordering::Relaxed);
                 debug!(?addr, "blocked outgoing connection (by the allowlist)");
+                state.peers.mark_peer_not_needed(addr);
                 continue;
             }
 
@@ -834,13 +885,19 @@ impl TorrentStateLive {
         let _ = self.have_broadcast_tx.send(index);
     }
 
-    /// Queues a connection to `addr` unless the peer is already known. Returns whether it was
-    /// new.
+    /// Queues a connection to `addr` unless the peer is already known and needs no call
+    /// ([`peer::Peer::call_back`]). Returns whether it was queued.
     pub fn add_peer_if_not_seen(&self, addr: SocketAddr) -> crate::Result<bool> {
-        match self.peers.add_if_not_seen(addr) {
-            Some(handle) => handle,
-            None => return Ok(false),
-        };
+        if self.peers.add_if_not_seen(addr).is_none()
+            && !self
+                .peers
+                .with_peer_mut(addr, "call_back", |p| {
+                    p.call_back(&self.peers, || self.is_finished_and_no_active_streams())
+                })
+                .unwrap_or(false)
+        {
+            return Ok(false);
+        }
 
         self.peer_queue_tx
             .send(addr)
@@ -946,6 +1003,7 @@ impl TorrentStateLive {
 
         // It should be impossible to make a fatal error after pausing.
         g.fatal_errors_tx.take();
+        g.try_flush_bitv(&self.shared, false);
 
         let piece_tracker = g
             .pieces
@@ -953,6 +1011,7 @@ impl TorrentStateLive {
             .context("bug: pausing already paused torrent")?;
         // into_chunks() will requeue any in-flight pieces
         let chunk_tracker = piece_tracker.into_chunks();
+        *self.shared.last_hns.lock() = Some((*chunk_tracker.get_hns(), self.lengths.total_length()));
 
         Ok(TorrentStatePaused {
             shared: self.shared.clone(),
@@ -976,7 +1035,18 @@ impl TorrentStateLive {
         Err(res)
     }
 
-    pub(crate) fn update_only_files(&self, only_files: &HashSet<usize>) -> anyhow::Result<()> {
+    pub(crate) fn update_only_files(
+        &self,
+        only_files: &HashSet<usize>,
+        added: &[usize],
+    ) -> anyhow::Result<()> {
+        // Before their pieces are asked for.
+        size_chosen_files(
+            &self.shared,
+            &self.metadata,
+            &*self.files,
+            added.iter().copied(),
+        );
         let hns = self
             .lock_write("update_only_files")
             .get_pieces_mut()?
@@ -1107,6 +1177,8 @@ impl TorrentStateLive {
             if chunks.get_selected_pieces()[id.get_usize()] {
                 locked.try_flush_bitv(&self.shared, false);
                 info!(id=self.shared.id, info_hash=?self.shared.info_hash, "torrent finished downloading");
+                // BoltTorrent: the trackers hear of it now, not at the next interval.
+                self.shared.reannounce.notify_waiters();
             }
             self.finished_notify.notify_waiters();
 
@@ -1119,6 +1191,40 @@ impl TorrentStateLive {
             }
         }
         Ok(())
+    }
+
+    /// BoltTorrent: checks the hash of a piece that was just written and is not in flight any
+    /// more. If it cannot be read back (an antivirus or a backup holds the file for a moment),
+    /// it is queued again: it is in no list by now, so nobody would ever fetch it. A file that
+    /// stays unreadable stops the torrent, or it would download the same pieces for ever.
+    fn check_written_piece(&self, piece: ValidPieceIndex) -> anyhow::Result<bool> {
+        let e = match self.file_ops().check_piece(piece) {
+            Ok(matches) => {
+                *self.unreadable_since.lock() = None;
+                return Ok(matches);
+            }
+            Err(e) => e.context(format!("error checking piece={piece}")),
+        };
+        self.lock_write("piece_not_checked")
+            .get_pieces_mut()?
+            .mark_piece_hash_failed(piece);
+        self.new_pieces_notify.notify_waiters();
+        let for_good = {
+            let mut g = self.unreadable_since.lock();
+            let (since, times) = g.get_or_insert((Instant::now(), 0));
+            *times += 1;
+            *times >= UNREADABLE_PIECES && since.elapsed() >= UNREADABLE_FOR
+        };
+        if for_good {
+            error!(
+                id = self.shared.id,
+                info_hash = ?self.shared.info_hash,
+                "FATAL: downloaded pieces cannot be read back: {e:#}"
+            );
+            self.on_fatal_error(e)?;
+            bail!("downloaded pieces cannot be read back");
+        }
+        Err(e)
     }
 
     /// Records a downloaded piece whose hash matched and tells the peers about it.
@@ -1185,13 +1291,26 @@ impl TorrentStateLive {
     }
 
     pub(crate) fn reconnect_all_not_needed_peers(&self) {
-        self.peers
-            .states
-            .iter_mut()
-            .filter_map(|mut p| p.value_mut().reconnect_not_needed_peer(&self.peers))
-            .map(|socket_addr| self.peer_queue_tx.send(socket_addr))
-            .take_while(|r| r.is_ok())
-            .last();
+        // BoltTorrent: a peer that came in from another port than it listens on is a new entry
+        // of the table, made after the walk (rqbit queued the address without one, and the
+        // connection failed).
+        let mut other_addresses = Vec::new();
+        for mut p in self.peers.states.iter_mut() {
+            match p.value_mut().reconnect_not_needed_peer(&self.peers) {
+                Some(addr) if addr == *p.key() => {
+                    if self.peer_queue_tx.send(addr).is_err() {
+                        return;
+                    }
+                }
+                Some(addr) => other_addresses.push(addr),
+                None => {}
+            }
+        }
+        for addr in other_addresses {
+            if self.add_peer_if_not_seen(addr).is_err() {
+                return;
+            }
+        }
     }
 
     /// BoltTorrent: "seeding outgoing connections" was turned back on: the peers not connected to
@@ -1225,6 +1344,17 @@ impl TorrentStateLive {
         let mut dropped = Vec::with_capacity(MAX_SENT_PEERS);
         let mut peer_view_of_live_peers = HashSet::new();
 
+        let peer_ip_non_local = match this_peer_addr.ip() {
+            IpAddr::V4(a) => !a.is_loopback() && !a.is_private(),
+            IpAddr::V6(a) => !a.is_loopback() && !a.is_unique_local(),
+        };
+        let other_ip_is_local = |addr: &IpAddr| match addr {
+            IpAddr::V4(a) => a.is_loopback() || a.is_private(),
+            IpAddr::V6(a) => a.is_loopback() || a.is_unicast_link_local() || a.is_unique_local(),
+        };
+        // The addresses of our own network mean nothing outside it.
+        let filter = |addr: &SocketAddr| !(peer_ip_non_local && other_ip_is_local(&addr.ip()));
+
         // Wait 10 seconds before sending the first message to assure that peer will stay with us
         tokio::time::sleep(Duration::from_secs(10)).await;
 
@@ -1247,7 +1377,7 @@ impl TorrentStateLive {
                     live_peers
                         .difference(&peer_view_of_live_peers)
                         // BoltTorrent: I2P peers go only into I2P PEX.
-                        .filter(|a| !crate::i2p::is_i2p_addr(a))
+                        .filter(|a| !crate::i2p::is_i2p_addr(a) && filter(a))
                         .take(MAX_SENT_PEERS)
                         .copied(),
                 );
@@ -1260,20 +1390,6 @@ impl TorrentStateLive {
             }
 
             trace!(connected_len = connected.len(), dropped_len = dropped.len());
-
-            let peer_ip_non_local = match this_peer_addr.ip() {
-                IpAddr::V4(a) => !a.is_loopback() && !a.is_private(),
-                IpAddr::V6(a) => !a.is_loopback() && !a.is_unique_local(),
-            };
-
-            let other_ip_is_local = |addr: &IpAddr| match addr {
-                IpAddr::V4(a) => a.is_loopback() || a.is_private(),
-                IpAddr::V6(a) => {
-                    a.is_loopback() || a.is_unicast_link_local() || a.is_unique_local()
-                }
-            };
-
-            let filter = |addr: &SocketAddr| !(peer_ip_non_local && other_ip_is_local(&addr.ip()));
 
             // BEP 11 - Dont send closed if they are now in live
             // it's assured by mutual exclusion of two  above sets  if in sent_peers_live, it cannot be in addrs_live_to_sent,
@@ -1291,7 +1407,7 @@ impl TorrentStateLive {
                 for addr in &dropped {
                     peer_view_of_live_peers.remove(addr);
                 }
-                peer_view_of_live_peers.extend(connected.iter().filter(|a| filter(a)).copied());
+                peer_view_of_live_peers.extend(connected.iter().copied());
             }
         }
     }
@@ -1350,8 +1466,8 @@ struct PeerHandler {
     i2p_pex_started: AtomicBool,
     /// BoltTorrent: BEP 52 replies queued to this peer and not written yet (`v2_hashes`).
     bep52_queued: AtomicUsize,
-    /// BoltTorrent: when an I2P PEX message from this peer was last taken (`i2p_pex`).
-    i2p_pex_taken_at: Mutex<Option<Instant>>,
+    /// BoltTorrent: when a PEX message from this peer was last taken ([`Self::take_pex_message`]).
+    pex_taken_at: Mutex<Option<Instant>>,
 }
 
 impl PeerConnectionHandler for &'_ PeerHandler {
@@ -1393,9 +1509,7 @@ impl PeerConnectionHandler for &'_ PeerHandler {
                 // Only the upload slots use it (see choke.rs).
                 self.state.on_peer_interest(self.addr, false);
             }
-            Message::Cancel(_) => {
-                trace!("received \"cancel\", but we don't process it yet")
-            }
+            Message::Cancel(request) => self.on_cancel(&request),
             Message::Extended(ExtendedMessage::UtMetadata(UtMetadata::Request(
                 metadata_piece_id,
             ))) => {
@@ -1451,6 +1565,10 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         let len = msg.serialize(buf, &Default::default)?;
         trace!("sending: {:?}, length={}", &msg, len);
         Ok(len)
+    }
+
+    fn bitfield_len(&self) -> usize {
+        self.state.lengths.piece_bitfield_bytes()
     }
 
     fn on_handshake(
@@ -1675,15 +1793,30 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         self.state.is_peer_choked(self.addr)
     }
 
-    fn upload_still_wanted(&self, epoch: u32) -> bool {
-        self.state.upload_still_wanted(self.addr, epoch)
+    fn silence_limit(&self, waited: Duration) -> Option<Duration> {
+        let owes_since = self
+            .state
+            .peers
+            .with_live(self.addr, |live| live.oldest_request_age())
+            .flatten();
+        let full = self.state.peer_semaphore.available_permits() == 0;
+        Some(silence_limit(waited, owes_since, full))
+    }
+
+    fn upload_still_wanted(&self, epoch: u32, chunk: &ChunkInfo) -> bool {
+        self.state.upload_still_wanted(self.addr, epoch, chunk)
     }
 
     fn on_bep52_reply_sent(&self) {
         PeerHandler::on_bep52_reply_sent(self)
     }
 
-    fn on_upload_dropped(&self) {
+    fn on_upload_dropped(&self, chunk: &ChunkInfo) {
+        self.state
+            .peers
+            .with_live_mut(self.addr, "cancelled_uploads", |live| {
+                live.cancelled_uploads.remove(chunk)
+            });
         // Only the writer takes from the count, so it cannot go below zero.
         if self.queued_uploads.load(Ordering::Relaxed) > 0 {
             self.queued_uploads.fetch_sub(1, Ordering::Relaxed);
@@ -1795,6 +1928,9 @@ impl PeerHandler {
             if cfg!(feature = "_disable_reconnect_test") {
                 return Ok(());
             }
+            self.state
+                .peers
+                .with_peer_mut(handle, "retrying", |p| p.retrying = p.is_idle());
             self.state.clone().spawn(
                 debug_span!(
                     parent: self.state.shared.span.clone(),
@@ -1847,6 +1983,12 @@ impl PeerHandler {
             self.state.peers.drop_peer(handle);
         };
         Ok(())
+    }
+
+    /// BoltTorrent: whether this peer should still ask for `chunk` of the piece it was given.
+    fn block_need(&self, chunk: &ChunkInfo) -> crate::Result<BlockNeed> {
+        let g = self.state.lock_read("block_need");
+        Ok(g.get_pieces()?.block_need(self.addr, chunk))
     }
 
     /// Acquire a piece for this peer: try steal (10x) → reserve → steal (3x).
@@ -1969,6 +2111,12 @@ impl PeerHandler {
             return Ok(());
         }
         self.queued_uploads.fetch_add(1, Ordering::Relaxed);
+        // Asked for again after a cancel.
+        self.state
+            .peers
+            .with_live_mut(self.addr, "cancelled_uploads", |live| {
+                live.cancelled_uploads.remove(&chunk_info)
+            });
 
         if self.rate_unlimited() {
             // BoltTorrent: "apply rate limit to µTP / to peers on LAN" is off for this peer.
@@ -1992,6 +2140,35 @@ impl PeerHandler {
             },
         ))?;
         Ok(())
+    }
+
+    /// BoltTorrent: the peer does not want a block any more (it came from another peer). rqbit sent
+    /// it all the same, which costs most under an upload limit.
+    fn on_cancel(&self, request: &Request) {
+        let chunk = self
+            .state
+            .lengths
+            .validate_piece_index(request.index)
+            .and_then(|piece| {
+                self.state.lengths.chunk_info_from_received_data(
+                    piece,
+                    request.begin,
+                    request.length,
+                )
+            });
+        let waiting = self.queued_uploads.load(Ordering::Relaxed);
+        self.state
+            .peers
+            .with_live_mut(self.addr, "cancelled_uploads", |live| {
+                if waiting == 0 {
+                    // All that it asked for is sent: nothing to cancel.
+                    live.cancelled_uploads.clear();
+                } else if let Some(chunk) = chunk
+                    && live.cancelled_uploads.len() < waiting
+                {
+                    live.cancelled_uploads.insert(chunk);
+                }
+            });
     }
 
     /// BoltTorrent: the session's peer rules exempt this peer from the rate limits.
@@ -2194,13 +2371,15 @@ impl PeerHandler {
             };
 
             for chunk in self.state.lengths.iter_chunk_infos(next) {
-                let request = Request {
-                    index: next.get(),
-                    begin: chunk.offset,
-                    length: chunk.size,
-                };
-
                 aframe!(self.wait_for_request_slot()).await;
+
+                // BoltTorrent: the piece may have gone to another peer while this one waited,
+                // and a piece taken from a peer has some of its blocks already.
+                match self.block_need(&chunk)? {
+                    BlockNeed::Needed => {}
+                    BlockNeed::Written => continue,
+                    BlockNeed::NotOurs => break,
+                }
 
                 // BoltTorrent: a peer the rules exempt is not rate limited.
                 let limited = !self.rate_unlimited();
@@ -2208,14 +2387,14 @@ impl PeerHandler {
                     self.state
                         .shared
                         .ratelimits
-                        .prepare_for_download(NonZeroU32::new(request.length).unwrap())
+                        .prepare_for_download(NonZeroU32::new(chunk.size).unwrap())
                         .await?;
                 }
 
                 if limited && let Some(session) = self.state.torrent().session.upgrade() {
                     session
                         .ratelimits
-                        .prepare_for_download(NonZeroU32::new(request.length).unwrap())
+                        .prepare_for_download(NonZeroU32::new(chunk.size).unwrap())
                         .await?;
                     if session.peer_rules.count_overhead() {
                         // The block's piece header comes in, our request goes out.
@@ -2239,12 +2418,15 @@ impl PeerHandler {
                 }
 
                 aframe!(self.wait_for_request_slot()).await;
+                if self.block_need(&chunk)? == BlockNeed::NotOurs {
+                    break;
+                }
 
                 match self
                     .state
                     .peers
                     .with_live_mut(handle, "add chunk request", |live| {
-                        live.add_inflight_request(chunk)
+                        live.request_block(chunk)
                     }) {
                     Some(true) => {}
                     Some(false) => {
@@ -2266,24 +2448,29 @@ impl PeerHandler {
                     // peer died
                     None => return Ok(()),
                 };
-
-                if self
-                    .tx
-                    .send(WriterRequest::Message(Message::Request(request)))
-                    .is_err()
-                {
-                    return Ok(());
-                }
             }
         }
     }
 
     fn on_i_am_choked(&self) {
         self.lock_flow_control("i_am_choked = true").i_am_choked = true;
+        self.set_peer_choking(true);
+    }
+
+    /// BoltTorrent: moves the requests the choke dropped, and opens the pieces of this peer to
+    /// the others or closes them again.
+    fn set_peer_choking(&self, choking: bool) {
+        let holds_pieces = self
+            .state
+            .lock_write("peer_choking")
+            .get_pieces_mut()
+            .is_ok_and(|p| p.set_choking(self.addr, choking));
         self.state
             .peers
-            .with_live_mut(self.addr, "peer_choking", |l| l.peer_choking = true);
-        self.notify_request_slots_changed();
+            .with_live_mut(self.addr, "peer_choking", |l| l.set_peer_choking(choking));
+        if choking && holds_pieces {
+            self.state.new_pieces_notify.notify_waiters();
+        }
     }
 
     fn on_peer_interested(&self) {
@@ -2296,10 +2483,7 @@ impl PeerHandler {
     fn on_i_am_unchoked(&self) {
         trace!("we are unchoked");
         self.lock_flow_control("i_am_choked = false").i_am_choked = false;
-        self.state
-            .peers
-            .with_live_mut(self.addr, "peer_choking", |l| l.peer_choking = false);
-        self.notify_request_slots_changed();
+        self.set_peer_choking(false);
     }
 
     async fn on_received_piece(&self, piece: Piece<ByteBuf<'_>>) -> anyhow::Result<()> {
@@ -2432,7 +2616,11 @@ impl PeerHandler {
                     Some(ChunkMarkingResult::Completed) => {
                         trace!("piece={} done, will write and checksum", piece.index);
                         // Remove from inflight to prevent others from stealing it during hash check.
-                        g.get_pieces_mut()?.take_inflight(chunk_info.piece_index)
+                        let pieces = g.get_pieces_mut()?;
+                        let mixed = pieces.is_mixed(chunk_info.piece_index);
+                        pieces
+                            .take_inflight(chunk_info.piece_index)
+                            .map(|time| (time, mixed))
                     }
                     Some(ChunkMarkingResult::PreviouslyCompleted) => {
                         // TODO: we might need to send cancellations here.
@@ -2454,21 +2642,20 @@ impl PeerHandler {
             // It shouldn't impact perf anyway, but dropping just in case.
             drop(ppl_guard);
 
-            let full_piece_download_time = match full_piece_download_time {
+            let (full_piece_download_time, mixed) = match full_piece_download_time {
                 Some(t) => t,
                 None => return Ok(()),
             };
 
-            match state
-                .file_ops()
-                .check_piece(chunk_info.piece_index)
-                .with_context(|| format!("error checking piece={index}"))?
-            {
+            match state.check_written_piece(chunk_info.piece_index)? {
                 true => {
                     // Per-peer piece counters.
                     let piece_len = state.lengths.piece_length(chunk_info.piece_index) as u64;
                     counters.on_piece_completed(piece_len, full_piece_download_time);
                     state.peers.reset_peer_backoff(addr);
+                    if !mixed {
+                        state.bad_senders.good_piece(addr.ip());
+                    }
 
                     trace!(piece = index, "successfully downloaded and verified");
 
@@ -2479,7 +2666,8 @@ impl PeerHandler {
                         id = state.shared.id,
                         info_hash = ?state.shared.info_hash,
                         ?addr,
-                        "checksum for piece={} did not validate. disconnecting peer.", index
+                        mixed,
+                        "checksum for piece={} did not validate", index
                     );
                     let piece_len = state.lengths.piece_length(chunk_info.piece_index) as u64;
                     state.on_session_counters(|c| c.wasted_bytes(piece_len));
@@ -2488,6 +2676,20 @@ impl PeerHandler {
                         .get_pieces_mut()?
                         .mark_piece_hash_failed(chunk_info.piece_index);
                     state.new_pieces_notify.notify_waiters();
+                    if mixed {
+                        // BoltTorrent: the bad block may be from the peer the piece was taken
+                        // from. Whoever sent it will send a whole bad piece some day.
+                        return Ok(());
+                    }
+                    let verified = state
+                        .stats
+                        .downloaded_and_checked_pieces
+                        .load(Ordering::Relaxed);
+                    if state.bad_senders.bad_piece(addr.ip(), verified)
+                        && let Some(session) = state.shared.session.upgrade()
+                    {
+                        session.refuse_bad_sender(addr.ip());
+                    }
                     anyhow::bail!("i am probably a bogus peer. dying.")
                 }
             };
@@ -2536,9 +2738,28 @@ impl PeerHandler {
         Ok(())
     }
 
+    /// BoltTorrent: whether a PEX message (of either kind: a peer uses one) may be taken from
+    /// this peer now. They come once a minute (BEP 11); more than that is a flood.
+    fn take_pex_message(&self) -> bool {
+        let mut last = self.pex_taken_at.lock();
+        let now = Instant::now();
+        if last.is_some_and(|t| now.duration_since(t) < i2p_pex::MIN_INTERVAL) {
+            debug!("PEX: a message too soon after the last one, ignored");
+            return false;
+        }
+        *last = Some(now);
+        true
+    }
+
     fn on_pex_message(&self, msg: UtPex<ByteBuf<'_>>) {
-        msg.dropped_peers()
-            .chain(msg.added_peers())
+        /// BEP 11: at most 50 in a message, here for each of IPv4 and IPv6.
+        const MAX_TAKEN: usize = 100;
+        if !self.take_pex_message() {
+            return;
+        }
+        // The "dropped" ones are those the peer lost: no news for us.
+        msg.added_peers()
+            .take(MAX_TAKEN)
             .for_each(|peer| {
                 self.state
                     .add_peer_if_not_seen(peer.addr)
@@ -2674,7 +2895,7 @@ mod tests {
             pex_started: AtomicBool::new(false),
             i2p_pex_started: AtomicBool::new(false),
             bep52_queued: AtomicUsize::new(0),
-            i2p_pex_taken_at: Mutex::new(None),
+            pex_taken_at: Mutex::new(None),
         };
         let addr = addr.to_string();
         let progress = || state.per_peer_stats_snapshot(Default::default()).peers[&addr].progress;
@@ -2686,6 +2907,20 @@ mod tests {
         assert_eq!(progress(), Some(1.0));
 
         session.stop().await;
+    }
+
+    #[test]
+    fn how_long_a_peer_may_stay_silent() {
+        let s = Duration::from_secs;
+        // Nothing to say: until a keep-alive is overdue, less when places are short.
+        assert_eq!(silence_limit(s(0), None, false), s(150));
+        assert_eq!(silence_limit(s(70), None, true), s(75));
+        // It owes us blocks since the silence began.
+        assert_eq!(silence_limit(s(5), Some(s(5)), false), s(60));
+        assert_eq!(silence_limit(s(5), Some(s(30)), false), s(60));
+        // Asked after 100 s of rightful silence: a minute from the request.
+        assert_eq!(silence_limit(s(101), Some(s(1)), false), s(160));
+        assert_eq!(silence_limit(s(130), Some(s(30)), true), s(160));
     }
 
     /// A peer refused by a new ban or blocklist is disconnected, and the piece it was
@@ -2769,7 +3004,7 @@ mod tests {
             pex_started: AtomicBool::new(false),
             i2p_pex_started: AtomicBool::new(false),
             bep52_queued: AtomicUsize::new(0),
-            i2p_pex_taken_at: Mutex::new(None),
+            pex_taken_at: Mutex::new(None),
         };
         let piece = {
             let mut g = state.lock_write("test");

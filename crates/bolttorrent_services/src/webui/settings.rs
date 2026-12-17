@@ -115,7 +115,8 @@ impl Default for WebUiSettings {
 }
 
 impl WebUiSettings {
-    /// Trimmed text fields, an empty address read as "*".
+    /// Trimmed text fields; an empty address and the addresses that mean "every one"
+    /// (`0.0.0.0`, `::`) read as "*".
     pub fn normalized(mut self) -> Self {
         for s in [
             &mut self.address,
@@ -128,7 +129,7 @@ impl WebUiSettings {
         ] {
             *s = s.trim().to_owned();
         }
-        if self.address.is_empty() {
+        if self.address.is_empty() || every_address(&self.address) {
             self.address = "*".to_owned();
         }
         self
@@ -189,7 +190,7 @@ impl WebUiSettings {
         Ok(())
     }
 
-    /// The listener has to start again for this change.
+    /// The listener has something to do for this change.
     pub fn listener_changed(&self, next: &Self) -> bool {
         self.enabled != next.enabled
             || self.address != next.address
@@ -273,12 +274,22 @@ impl WebUiSettings {
     }
 }
 
+/// "*", and what listens on every address all the same: `0.0.0.0` and `::`. Air's adapter is
+/// among them, so the listener turns away what comes in there.
+pub fn every_address(address: &str) -> bool {
+    address == "*"
+        || address
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| super::auth::canonical(ip).is_unspecified())
+}
+
 /// What the Web UI is doing now.
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct WebUiStatus {
     /// Addresses it listens on.
     pub listening: Vec<std::net::SocketAddr>,
-    /// Why it could not start.
+    /// Why it could not start; while it listens: why the new certificate is not in use and the
+    /// old one goes on.
     pub error: Option<String>,
     /// The last Dynamic DNS update: when, the address sent, and an error.
     pub dyndns_unix: Option<u64>,
@@ -358,7 +369,7 @@ pub(crate) fn address_choices(state: &AppState, air: &[IpAddr]) -> Vec<AddressCh
             air: false,
         },
     ];
-    let air_name = state.engine.config().interface.trim().to_owned();
+    let air_name = state.engine.air_adapter().trim().to_owned();
     if let Ok(rows) = state.engine.adapters() {
         for row in rows {
             let Some(ip) = row.ipv4 else { continue };
@@ -381,6 +392,32 @@ pub(crate) fn address_choices(state: &AppState, air: &[IpAddr]) -> Vec<AddressCh
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_way_to_write_all_addresses_is_a_star() {
+        for address in ["", "*", " 0.0.0.0 ", "::", "0:0:0:0:0:0:0:0", "::ffff:0.0.0.0"] {
+            let s = WebUiSettings {
+                address: address.into(),
+                ..Default::default()
+            }
+            .normalized();
+            assert_eq!(s.address, "*", "{address:?}");
+        }
+        for address in ["127.0.0.1", "::1", "192.168.1.5"] {
+            let s = WebUiSettings {
+                address: address.into(),
+                ..Default::default()
+            }
+            .normalized();
+            assert_eq!(s.address, address);
+            assert!(!every_address(address));
+        }
+    }
 }
 
 /// Lets a test make DPAPI fail on its own thread.

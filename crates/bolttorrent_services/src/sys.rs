@@ -19,7 +19,9 @@ mod imp {
     use std::{os::windows::process::CommandExt, path::Path, process::Command};
 
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE},
+        Foundation::{
+            CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE,
+        },
         Storage::FileSystem::GetDiskFreeSpaceExW,
         System::{Power::SetSuspendState, Threading::CreateMutexW},
     };
@@ -119,13 +121,17 @@ mod imp {
         format!("{prefix}-{h:016x}")
     }
 
-    /// Acquires a named Windows local mutex (`Local\<name>`). Returns `None` if already held.
+    /// Acquires a named Windows local mutex (`Local\<name>`). Returns `None` if already held, also
+    /// by a BoltTorrent that runs as administrator and does not let this one open its lock.
     pub fn claim_lock(name: &str) -> anyhow::Result<Option<InstanceLock>> {
         let wide_name = wide(&format!("Local\\{name}"));
         let (handle, status) = unsafe {
             let handle = CreateMutexW(std::ptr::null(), 0, wide_name.as_ptr());
             (handle, GetLastError())
         };
+        if handle.is_null() && status == ERROR_ACCESS_DENIED {
+            return Ok(None);
+        }
         if handle.is_null() {
             return Err(std::io::Error::from_raw_os_error(status as i32).into());
         }
@@ -187,3 +193,43 @@ mod imp {
 }
 
 pub use imp::*;
+
+#[cfg(all(test, windows))]
+mod tests {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        Security::{
+            ACL, ACL_REVISION, InitializeAcl, InitializeSecurityDescriptor, SECURITY_ATTRIBUTES,
+            SECURITY_DESCRIPTOR, SetSecurityDescriptorDacl,
+        },
+        System::Threading::CreateMutexW,
+    };
+
+    /// A BoltTorrent that runs as administrator holds a lock this one may not even open.
+    #[test]
+    fn a_lock_that_may_not_be_opened_is_held_by_another() {
+        let key = format!("denied-{}", std::process::id());
+        let name = super::instance_key("bolttorrent", &key);
+        let wide: Vec<u16> = format!("Local\\{name}\0").encode_utf16().collect();
+        unsafe {
+            let mut acl: ACL = std::mem::zeroed();
+            let mut sd: SECURITY_DESCRIPTOR = std::mem::zeroed();
+            let sd_ptr = (&raw mut sd).cast();
+            // an access list with nobody on it
+            assert_ne!(InitializeAcl(&mut acl, size_of::<ACL>() as u32, ACL_REVISION), 0);
+            assert_ne!(InitializeSecurityDescriptor(sd_ptr, 1), 0);
+            assert_ne!(SetSecurityDescriptorDacl(sd_ptr, 1, &acl, 0), 0);
+            let attributes = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: sd_ptr,
+                bInheritHandle: 0,
+            };
+            let held = CreateMutexW(&attributes, 0, wide.as_ptr());
+            assert!(!held.is_null());
+            assert!(!super::single_instance(&key));
+            assert!(matches!(super::claim_lock(&name), Ok(None)));
+            CloseHandle(held);
+        }
+        assert!(super::single_instance(&key), "free again");
+    }
+}

@@ -58,4 +58,10 @@ pub enum Error {
     BadTorrentMissingPieces,
     #[error("torrent has too many pieces")]
     BadTorrentTooManyPieces,
+    #[error("the piece length is 0")]
+    BadTorrentZeroPieceLength,
+    #[error("the number of piece hashes does not match the size of the files")]
+    BadTorrentPieceCount,
+    #[error("the size of the files is impossible")]
+    BadTorrentTooLarge,
 }

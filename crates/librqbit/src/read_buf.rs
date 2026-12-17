@@ -6,20 +6,20 @@ use crate::{
     vectored_traits::AsyncReadVectoredExt,
 };
 use futures::TryFutureExt;
-use peer_binary_protocol::{Handshake, Message, MessageDeserializeError};
+use peer_binary_protocol::{Handshake, MSGID_BITFIELD, Message, MessageDeserializeError};
 use tokio::io::AsyncReadExt;
 
 // This should be greater than MAX_MSG_LEN
 const BUFLEN: usize = 0x8000; // 32kb
 
-/// BoltTorrent: runs `fut` until it ends or until it has run longer than `timeout()` says at
-/// that moment. `timeout()` is asked again when the deadline it gave passes and at least every
-/// `recheck`, so a timeout that grows or shrinks during the wait takes effect. The future is
-/// never dropped and polled again, so a read in it loses no data.
+/// BoltTorrent: runs `fut` until it ends or until it has run longer than `timeout` says at
+/// that moment, given how long it has run. `timeout` is asked again when the deadline it gave
+/// passes and at least every `recheck`, so a timeout that grows or shrinks during the wait
+/// takes effect. The future is never dropped and polled again, so a read in it loses no data.
 #[cfg(not(feature = "miri"))]
 async fn with_changing_timeout<T>(
     name: &'static str,
-    timeout: &impl Fn() -> Duration,
+    timeout: &impl Fn(Duration) -> Duration,
     recheck: Duration,
     fut: impl std::future::Future<Output = Result<T>>,
 ) -> Result<T> {
@@ -28,7 +28,7 @@ async fn with_changing_timeout<T>(
     let mut fut = std::pin::pin!(fut);
     loop {
         let now = tokio::time::Instant::now();
-        let deadline = start + timeout();
+        let deadline = start + timeout(now - start);
         if now >= deadline {
             return Err(Error::Timeout(name));
         }
@@ -43,7 +43,7 @@ async fn with_changing_timeout<T>(
 #[cfg(feature = "miri")]
 async fn with_changing_timeout<T>(
     _name: &'static str,
-    _timeout: &impl Fn() -> Duration,
+    _timeout: &impl Fn(Duration) -> Duration,
     _recheck: Duration,
     fut: impl std::future::Future<Output = Result<T>>,
 ) -> Result<T> {
@@ -56,6 +56,10 @@ pub struct ReadBuf {
     buf: Box<[u8; BUFLEN]>,
     start: usize,
     len: usize,
+    /// BoltTorrent: the longest bitfield to take, and the message when it is longer than `buf`
+    /// (a torrent with over 262,000 pieces).
+    max_bitfield: usize,
+    long_bitfield: Vec<u8>,
 }
 
 /// Advance by N bytes. A macro so that existing field-level
@@ -82,7 +86,25 @@ impl ReadBuf {
             buf: Box::new([0u8; BUFLEN]),
             start: 0,
             len: 0,
+            max_bitfield: 0,
+            long_bitfield: Vec::new(),
         }
+    }
+
+    /// BoltTorrent: takes a bitfield of up to `bytes` bytes even if it does not fit the buffer.
+    pub fn allow_bitfield(&mut self, bytes: usize) {
+        self.max_bitfield = bytes;
+    }
+
+    /// The whole length of the message at the start of the buffer if it is a bitfield to take
+    /// that does not fit the buffer.
+    fn long_bitfield_len(&self) -> Option<usize> {
+        let at = |i: usize| self.buf[(self.start + i) % BUFLEN];
+        if self.len < 5 || at(4) != MSGID_BITFIELD {
+            return None;
+        }
+        let payload = u32::from_be_bytes([at(0), at(1), at(2), at(3)]) as usize;
+        (payload + 4 > BUFLEN && payload - 1 <= self.max_bitfield).then_some(payload + 4)
     }
 
     // Read the BT handshake.
@@ -196,21 +218,50 @@ impl ReadBuf {
         conn: &mut BoxAsyncReadVectored,
         timeout: Duration,
     ) -> Result<Message<'_>> {
-        self.read_message_with(conn, &|| timeout, timeout).await
+        self.read_message_with(conn, &|_| timeout, timeout).await
     }
 
     /// BoltTorrent: like [`Self::read_message`], but the timeout of a wait for data may change
     /// while the wait goes on (a peer we choke while a read is pending gets the longer
-    /// timeout of a choked peer, and the other way round). `timeout()` is asked again at
-    /// least every `recheck`; a wait ends with a timeout once it has lasted longer than
-    /// what `timeout()` says now.
+    /// timeout of a choked peer, and the other way round). `timeout`, given how long the wait
+    /// has lasted, is asked again at least every `recheck`; a wait ends with a timeout once it
+    /// has lasted longer than what `timeout` says now.
     pub async fn read_message_with(
         &mut self,
         conn: &mut BoxAsyncReadVectored,
-        timeout: &impl Fn() -> Duration,
+        timeout: &impl Fn(Duration) -> Duration,
         recheck: Duration,
     ) -> Result<Message<'_>> {
+        self.long_bitfield = Vec::new();
         loop {
+            if let Some(total) = self.long_bitfield_len() {
+                let mut whole = vec![0u8; total];
+                let mut filled = self.len;
+                {
+                    let (first, second) = as_slices!(self);
+                    whole[..first.len()].copy_from_slice(first);
+                    whole[first.len()..filled].copy_from_slice(second);
+                }
+                self.advance(filled);
+                while filled < total {
+                    let size = with_changing_timeout(
+                        "reading",
+                        timeout,
+                        recheck,
+                        conn.read(&mut whole[filled..]).map_err(Error::Write),
+                    )
+                    .await?;
+                    if size == 0 {
+                        return Err(Error::PeerDisconnected);
+                    }
+                    filled += size;
+                }
+                self.long_bitfield = whole;
+                let (msg, _) =
+                    Message::deserialize(&self.long_bitfield, &[]).map_err(Error::Deserialize)?;
+                return Ok(msg);
+            }
+
             let err = {
                 // A workaround for borrow-checker not understanding early returns.
                 //
@@ -238,6 +289,10 @@ impl ReadBuf {
 
             match err {
                 MessageDeserializeError::NotEnoughData(mut need_additional_bytes, ..) => {
+                    if self.len < 5 {
+                        // Its length and kind first: a long bitfield is read another way.
+                        need_additional_bytes = need_additional_bytes.min(5 - self.len);
+                    }
                     while need_additional_bytes > 0 {
                         if self.is_full() {
                             return Err(Error::ReadBufFull {
@@ -537,6 +592,48 @@ mod tests {
         tokio::join!(reader, writer);
     }
 
+    /// BoltTorrent: a bitfield longer than the buffer, with other messages around it.
+    #[tokio::test]
+    async fn a_bitfield_longer_than_the_buffer_is_read() {
+        use crate::vectored_traits::AsyncReadVectoredIntoCompat;
+        for (allowed, piece) in [(100_000, 7), (100_000, 4000), (99_999, 7)] {
+            let bits: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+            let mut sent = Vec::new();
+            let mut add = |m: Message<'_>| {
+                let mut buf = vec![0u8; 120_000];
+                let len = m.serialize(&mut buf, &Default::default).unwrap();
+                sent.extend_from_slice(&buf[..len]);
+            };
+            // A first message moves the start of the ring.
+            add(Message::Piece(Piece::from_data(0, 0, &bits[..piece])));
+            add(Message::Bitfield(bits[..].into()));
+            add(Message::Have(5));
+            let (mut w, r) = tokio::io::duplex(3000);
+            let mut r: BoxAsyncReadVectored = Box::new(r.into_vectored_compat());
+            let writer = tokio::spawn(async move {
+                let _ = w.write_all(&sent).await;
+                w
+            });
+            let mut rb = ReadBuf::new();
+            rb.allow_bitfield(allowed);
+            let wait = Duration::from_secs(5);
+            let m = rb.read_message(&mut r, wait).await.unwrap();
+            assert!(matches!(m, Message::Piece(_)));
+            let m = rb.read_message(&mut r, wait).await;
+            if allowed < bits.len() {
+                assert!(matches!(m, Err(crate::Error::ReadBufFull { .. })), "{m:?}");
+                continue;
+            }
+            match m.unwrap() {
+                Message::Bitfield(b) => assert!(b.as_ref() == bits),
+                other => panic!("{other:?}"),
+            }
+            let m = rb.read_message(&mut r, wait).await.unwrap();
+            assert!(matches!(m, Message::Have(5)), "{m:?}");
+            writer.await.unwrap();
+        }
+    }
+
     /// BoltTorrent: a read that started with the short timeout is not cut off at that timeout
     /// when the timeout grows during the wait (a peer we choke while a read is pending), and
     /// one that started with the long timeout ends soon after the timeout shrinks.
@@ -567,7 +664,7 @@ mod tests {
                 w
             }
         };
-        let timeout = || if long.load(Ordering::Relaxed) { LONG } else { SHORT };
+        let timeout = |_| if long.load(Ordering::Relaxed) { LONG } else { SHORT };
         let mut rb = ReadBuf::new();
         let (res, _w) = tokio::join!(rb.read_message_with(&mut r, &timeout, SHORT), flip);
         assert!(matches!(res, Ok(Message::KeepAlive)), "{res:?}");
@@ -584,7 +681,7 @@ mod tests {
                 long.store(false, Ordering::Relaxed);
             }
         };
-        let timeout = || if long.load(Ordering::Relaxed) { LONG } else { SHORT };
+        let timeout = |_| if long.load(Ordering::Relaxed) { LONG } else { SHORT };
         let mut rb = ReadBuf::new();
         let (res, ()) = tokio::join!(rb.read_message_with(&mut r, &timeout, SHORT), flip);
         assert!(matches!(res, Err(crate::Error::Timeout(_))), "{res:?}");

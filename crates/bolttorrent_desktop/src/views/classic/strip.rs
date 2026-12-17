@@ -55,7 +55,7 @@ impl ClassicView {
         let t = f
             .selected
             .as_deref()
-            .and_then(|h| f.all.iter().find(|t| t.info_hash == h));
+            .and_then(|h| f.all.iter().copied().find(|t| t.info_hash == h));
         let files = t.and_then(|t| self.details.read(cx).pane_files_count(&t.info_hash));
         let count_of = |tab: PaneTab| {
             t.and_then(|t| match tab {

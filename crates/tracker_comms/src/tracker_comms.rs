@@ -10,14 +10,13 @@ use std::time::Duration;
 
 use anyhow::Context;
 use anyhow::bail;
-use backon::ExponentialBuilder;
-use backon::Retryable;
 use futures::FutureExt;
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use futures::stream::FuturesUnordered;
 use tokio::sync::futures::Notified;
+use tokio::time::Instant;
 use tracing::Instrument;
 use tracing::debug;
 use tracing::debug_span;
@@ -70,8 +69,84 @@ pub struct TrackerComms {
     /// Cuts the wait before the next announce short ("reannounce now").
     reannounce: Option<Arc<tokio::sync::Notify>>,
     opts: TrackerOptions,
-    /// Trackers that answered at least once: they are told "stopped" when the torrent stops.
-    announced: parking_lot::Mutex<HashSet<Url>>,
+    /// Trackers that answered at least once, and what they know: they are told "stopped" when the
+    /// torrent stops.
+    announced: parking_lot::Mutex<HashMap<Url, Told>>,
+}
+
+/// BoltTorrent: what an announce tells the tracker (BEP 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AnnounceEvent {
+    Started,
+    Completed,
+    Stopped,
+}
+
+/// BoltTorrent: what a tracker that was told "started" knows.
+#[derive(Clone, Copy, Debug)]
+struct Told {
+    /// The torrent has every piece: it was so at the start, or "completed" was sent.
+    completed: bool,
+}
+
+impl Told {
+    /// The download ended since, and the tracker was not told. Files that were there all along
+    /// and had only to be checked were not downloaded.
+    fn owes_completed(&self, stats: &TrackerCommsStats) -> bool {
+        stats.complete && !self.completed && stats.fetched_bytes > 0
+    }
+}
+
+/// BoltTorrent: a tracker's answer.
+struct Announced {
+    interval: Duration,
+    /// How soon it allows the next announce at most.
+    min_interval: Duration,
+    seeders: Option<u32>,
+    leechers: Option<u32>,
+    peers: Vec<SocketAddr>,
+    warning: Option<String>,
+}
+
+/// BoltTorrent: when one tracker is asked next.
+#[derive(Clone, Copy, Default)]
+struct Schedule {
+    /// When the next announce is due; None = now.
+    due: Option<Instant>,
+    /// The tracker asked not to be announced to before.
+    not_before: Option<Instant>,
+    failures: u32,
+    /// The last announce was answered.
+    ok: bool,
+    /// A UDP tracker's addresses at the last lookup.
+    addrs: Option<UdpTrackerResolveResult>,
+}
+
+impl Schedule {
+    fn is_due(&self, now: Instant) -> bool {
+        self.due.is_none_or(|d| d <= now)
+    }
+}
+
+/// A tracker on this very computer may ask for less.
+const MIN_INTERVAL: Duration = Duration::from_secs(60);
+const MAX_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+/// When the tracker names none (libtorrent's default).
+const DEFAULT_INTERVAL: Duration = Duration::from_secs(30 * 60);
+
+/// The wait until the next announce for the interval a tracker named: within reason, so a tracker
+/// that names none is not asked in a loop and a huge number is not an endless wait.
+fn announce_interval(tracker: &Url, secs: u64) -> Duration {
+    if secs == 0 {
+        return DEFAULT_INTERVAL;
+    }
+    let local = match tracker.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        _ => false,
+    };
+    let least = if local { Duration::from_secs(1) } else { MIN_INTERVAL };
+    Duration::from_secs(secs).clamp(least, MAX_INTERVAL)
 }
 
 /// What happened on the last contact with one tracker.
@@ -99,9 +174,15 @@ pub enum TrackerCommsStatsState {
 
 #[derive(Default)]
 pub struct TrackerCommsStats {
+    /// Sent to peers since the trackers were told "started".
     pub uploaded_bytes: u64,
+    /// BoltTorrent: downloaded and checked since then; not what was there before.
+    pub fetched_bytes: u64,
+    /// The wanted bytes that are here.
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
+    /// BoltTorrent: every piece of the torrent is here.
+    pub complete: bool,
     pub torrent_state: TrackerCommsStatsState,
 }
 
@@ -303,7 +384,7 @@ impl Drop for StopGuard {
         if timeout.is_zero() {
             return;
         }
-        let announced: Vec<Url> = self.comms.announced.lock().drain().collect();
+        let announced: Vec<(Url, Told)> = self.comms.announced.lock().drain().collect();
         if announced.is_empty() {
             return;
         }
@@ -316,14 +397,14 @@ impl Drop for StopGuard {
         // them.
         let in_flight: Vec<StopInFlight> = announced
             .iter()
-            .map(|url| StopInFlight::start(comms.stop_key(url)))
+            .map(|(url, _)| StopInFlight::start(comms.stop_key(url)))
             .collect();
         rt.spawn(async move {
-            let all = announced.iter().zip(in_flight).map(|(url, guard)| {
+            let all = announced.iter().zip(in_flight).map(|((url, told), guard)| {
                 let comms = &comms;
                 let udp = &udp;
                 async move {
-                    comms.send_stopped(url, udp).await;
+                    comms.send_stopped(url, *told, udp).await;
                     drop(guard);
                 }
             });
@@ -425,25 +506,11 @@ impl TrackerComms {
         client: &UdpTrackerClient,
     ) -> BoxFuture<'a, anyhow::Result<()>> {
         let info_hash = self.info_hash;
-        match url {
-            SupportedTracker::Udp(url) => {
-                let span = debug_span!(parent: None, "udp_tracker", tracker = %url, info_hash = ?info_hash);
-                self.task_single_tracker_monitor_udp(url, client.clone())
-                    .instrument(span)
-                    .boxed()
-            }
-            SupportedTracker::Http(url) => {
-                let span = debug_span!(
-                    parent: None,
-                    "http_tracker",
-                    tracker = %url,
-                    info_hash = ?info_hash
-                );
-                self.task_single_tracker_monitor_http(url)
-                    .instrument(span)
-                    .boxed()
-            }
-        }
+        let span =
+            debug_span!(parent: None, "tracker", tracker = %url.url(), info_hash = ?info_hash);
+        self.task_single_tracker_monitor(url, client.clone())
+            .instrument(span)
+            .boxed()
     }
 
     fn stop_key(&self, tracker: &Url) -> StopKey {
@@ -484,58 +551,172 @@ impl TrackerComms {
         }
     }
 
-    async fn task_single_tracker_monitor_http(&self, tracker_url: Url) -> anyhow::Result<()> {
-        trace!(url=%tracker_url, "starting monitor");
-        let mut event = Some(tracker_comms_http::TrackerRequestEvent::Started);
-        let mut failures = 0u32;
-
-        loop {
-            // Armed before the request: "reannounce now" also ends a wait after a failure,
-            // which used to sit out up to 10 minutes of back-off.
-            let armed = self.arm();
-            let wait = match self.tracker_one_request_http(&tracker_url, event).await {
-                Ok(interval) => {
-                    event = None;
-                    failures = 0;
-                    self.force_tracker_interval.unwrap_or(interval)
-                }
-                Err(err) => {
-                    failures = failures.saturating_add(1);
-                    let retry_in = retry_delay(failures);
-                    debug!(?retry_in, "error calling tracker: {err:#}");
-                    self.stats
-                        .on_tracker_event(&tracker_url, TrackerEvent::Failed(format!("{err:#}")));
-                    retry_in
-                }
-            };
-            debug!("sleeping for {:?} after calling tracker", wait);
-            self.wait(wait, armed).await;
+    /// What to tell a tracker now: "started" first; "completed" once, when the download was
+    /// finished since (BEP 3); otherwise nothing.
+    fn next_event(&self, tracker: &Url, stats: &TrackerCommsStats) -> Option<AnnounceEvent> {
+        match self.announced.lock().get(tracker) {
+            None => Some(AnnounceEvent::Started),
+            Some(told) if told.owes_completed(stats) => Some(AnnounceEvent::Completed),
+            Some(_) => None,
         }
     }
 
-    async fn tracker_one_request_http(
+    /// "Reannounce now" came for a tracker that may not be asked before `not_before`: when to
+    /// announce. The end of the download is told at once.
+    fn due_when_asked(&self, tracker: &Url, not_before: Option<Instant>) -> Option<Instant> {
+        let now = Instant::now();
+        let floor = not_before.filter(|t| *t > now)?;
+        let finished =
+            self.next_event(tracker, &self.stats.get()) == Some(AnnounceEvent::Completed);
+        (!finished).then_some(floor)
+    }
+
+    async fn task_single_tracker_monitor(
+        &self,
+        tracker: SupportedTracker,
+        client: UdpTrackerClient,
+    ) -> anyhow::Result<()> {
+        trace!(?tracker, "starting monitor");
+        let mut s = Schedule::default();
+        loop {
+            // Armed before the request: "reannounce now" also ends a wait after a failure,
+            // which used to sit out up to 10 minutes of back-off.
+            let mut armed = self.arm();
+            s.due = Some(self.announce_once(&tracker, &client, &mut s).await);
+            while let Some(due) = s.due {
+                let wait = due.saturating_duration_since(Instant::now());
+                debug!("sleeping for {:?} after calling tracker", wait);
+                if !self.wait(wait, armed).await {
+                    break;
+                }
+                armed = self.arm();
+                s.due = self
+                    .due_when_asked(tracker.url(), s.not_before)
+                    .map(|floor| floor.min(due));
+            }
+        }
+    }
+
+    /// One announce to one tracker, without retries. Returns when the next one is due: after the
+    /// interval it asked for, or after the tracker's own back-off when it failed.
+    async fn announce_once(
+        &self,
+        tracker: &SupportedTracker,
+        client: &UdpTrackerClient,
+        s: &mut Schedule,
+    ) -> Instant {
+        let url = tracker.url();
+        wait_for_stopped(&self.stop_key(url)).await;
+        let stats = self.stats.get();
+        let event = self.next_event(url, &stats);
+        if event == Some(AnnounceEvent::Completed) {
+            self.set_completed(url, true);
+        }
+        let result = self
+            .request(tracker, client, event, &stats, &mut s.addrs)
+            .await;
+        match result {
+            Ok(a) => {
+                s.ok = true;
+                s.failures = 0;
+                if event == Some(AnnounceEvent::Started) {
+                    let told = Told {
+                        completed: stats.complete,
+                    };
+                    self.announced.lock().insert(url.clone(), told);
+                }
+                let interval = self.force_tracker_interval.unwrap_or(a.interval);
+                self.stats.on_tracker_event(
+                    url,
+                    TrackerEvent::Announced {
+                        seeders: a.seeders,
+                        leechers: a.leechers,
+                        peers: a.peers.len(),
+                        interval,
+                        warning: a.warning,
+                    },
+                );
+                for peer in a.peers {
+                    // Closed: the stream is over, and this future with it.
+                    let _ = self.tx.send(peer).await;
+                }
+                let now = Instant::now();
+                s.not_before = Some(now + a.min_interval.min(interval));
+                now + interval
+            }
+            Err(err) => {
+                if event == Some(AnnounceEvent::Completed) {
+                    self.set_completed(url, false);
+                }
+                s.ok = false;
+                s.failures = s.failures.saturating_add(1);
+                s.not_before = None;
+                let retry_in = retry_delay(s.failures);
+                debug!(?retry_in, "error calling tracker: {err:#}");
+                self.stats
+                    .on_tracker_event(url, TrackerEvent::Failed(format!("{err:#}")));
+                Instant::now() + retry_in
+            }
+        }
+    }
+
+    fn set_completed(&self, tracker: &Url, completed: bool) {
+        if let Some(told) = self.announced.lock().get_mut(tracker) {
+            told.completed = completed;
+        }
+    }
+
+    /// Sends one announce and reads the answer. `addrs`: the UDP tracker's addresses at the last
+    /// lookup, used while its name does not resolve.
+    async fn request(
+        &self,
+        tracker: &SupportedTracker,
+        client: &UdpTrackerClient,
+        event: Option<AnnounceEvent>,
+        stats: &TrackerCommsStats,
+        addrs: &mut Option<UdpTrackerResolveResult>,
+    ) -> anyhow::Result<Announced> {
+        let _in_flight = crate::AnnounceInFlight::start();
+        match tracker {
+            SupportedTracker::Http(url) => self.request_http(url, event, stats).await,
+            SupportedTracker::Udp(url) => {
+                let host = url.host().context("missing host")?;
+                let port = url.port().context("missing port")?;
+                let resolved = udp_tracker_to_socket_addrs(host, port, self.net.as_ref())
+                    .instrument(trace_span!("resolve"))
+                    .await;
+                let found = match (resolved, *addrs) {
+                    (Ok(found), _) | (Err(_), Some(found)) => found,
+                    (Err(err), None) => return Err(err),
+                };
+                *addrs = Some(found);
+                let mut a = self.request_udp(found, client, event, stats).await?;
+                a.interval = announce_interval(url, a.interval.as_secs());
+                Ok(a)
+            }
+        }
+    }
+
+    async fn request_http(
         &self,
         tracker_url: &Url,
-        event: Option<tracker_comms_http::TrackerRequestEvent>,
-    ) -> anyhow::Result<Duration> {
-        if !matches!(
-            event,
-            Some(tracker_comms_http::TrackerRequestEvent::Stopped)
-        ) {
-            wait_for_stopped(&self.stop_key(tracker_url)).await;
-        }
-        let _in_flight = crate::AnnounceInFlight::start();
-        let stats = self.stats.get();
+        event: Option<AnnounceEvent>,
+        stats: &TrackerCommsStats,
+    ) -> anyhow::Result<Announced> {
         let request = tracker_comms_http::TrackerRequest {
             info_hash: &self.info_hash,
             peer_id: &self.peer_id,
             port: self.announce_port,
             uploaded: stats.uploaded_bytes,
-            downloaded: stats.downloaded_bytes,
+            downloaded: stats.fetched_bytes,
             left: stats.get_left_to_download_bytes(),
             compact: true,
             no_peer_id: false,
-            event,
+            event: event.map(|e| match e {
+                AnnounceEvent::Started => tracker_comms_http::TrackerRequestEvent::Started,
+                AnnounceEvent::Completed => tracker_comms_http::TrackerRequestEvent::Completed,
+                AnnounceEvent::Stopped => tracker_comms_http::TrackerRequestEvent::Stopped,
+            }),
             ip: self.opts.announce_ip,
             numwant: None,
             key: Some(self.key),
@@ -570,146 +751,80 @@ impl TrackerComms {
             })?
             .0;
 
-        let interval = Duration::from_secs(response.min_interval.unwrap_or(response.interval));
-        self.announced.lock().insert(tracker_url.clone());
-        if matches!(
-            event,
-            Some(tracker_comms_http::TrackerRequestEvent::Stopped)
-        ) {
-            return Ok(interval);
-        }
-        let mut peers = 0;
-        for peer in response.iter_peers() {
-            peers += 1;
-            self.tx.send(peer).await?;
-        }
-        self.stats.on_tracker_event(
-            tracker_url,
-            TrackerEvent::Announced {
-                seeders: response.complete.map(|v| v.min(u32::MAX as u64) as u32),
-                leechers: response.incomplete.map(|v| v.min(u32::MAX as u64) as u32),
-                peers,
-                interval,
-                warning: response
-                    .warning_message
-                    .as_ref()
-                    .map(|w| String::from_utf8_lossy(w.0).trim().to_owned())
-                    .filter(|w| !w.is_empty()),
-            },
-        );
-        Ok(interval)
+        Ok(Announced {
+            interval: announce_interval(tracker_url, response.interval),
+            min_interval: Duration::from_secs(
+                response.min_interval.unwrap_or(0).min(MAX_INTERVAL.as_secs()),
+            ),
+            seeders: response.complete.map(|v| v.min(u32::MAX as u64) as u32),
+            leechers: response.incomplete.map(|v| v.min(u32::MAX as u64) as u32),
+            peers: response.iter_peers().collect(),
+            warning: response
+                .warning_message
+                .as_ref()
+                .map(|w| String::from_utf8_lossy(w.0).trim().to_owned())
+                .filter(|w| !w.is_empty()),
+        })
     }
 
-    async fn task_single_tracker_monitor_udp(
+    /// One UDP announce to the tracker's addresses (both families at once when it has both and
+    /// we do). It worked if one of them answered.
+    async fn request_udp(
         &self,
-        url: Url,
-        client: UdpTrackerClient,
-    ) -> anyhow::Result<()> {
-        if url.scheme() != "udp" {
-            bail!("expected UDP scheme in {}", url);
-        }
-        let (host, port) = (
-            url.host().context("missing host")?,
-            url.port().context("missing port")?,
-        );
-
-        let mut sleep_interval: Option<Duration> = None;
-        let mut prev_addrs: Option<UdpTrackerResolveResult> = None;
-        let mut armed = None;
-        loop {
-            if let Some(i) = sleep_interval {
-                trace!(interval=?sleep_interval, "sleeping");
-                self.wait(i, armed.take()).await;
-            }
-            armed = self.arm();
-
-            // This should retry forever until the addrs are resolved.
-            let addrs = (async || {
-                udp_tracker_to_socket_addrs(host.clone(), port, self.net.as_ref())
-                    .instrument(trace_span!("resolve", ?host))
-                    .await
-                    .or_else(|err| prev_addrs.ok_or(err))
-            })
-            .retry(
-                ExponentialBuilder::new()
-                    .without_max_times()
-                    .with_max_delay(Duration::from_secs(60))
-                    .with_jitter(),
-            )
-            .notify(|err, retry| debug!(retry_in=?retry, "error resolving tracker: {err:#}"))
-            .await
-            .context("this shouldn't happen: failed resolving tracker addrs")?;
-
-            prev_addrs = Some(addrs);
-
-            let result = self.udp_announce_to(&url, addrs, &client, None).await;
-            sleep_interval = Some(match result {
-                Ok(sleep) => self.force_tracker_interval.unwrap_or(sleep),
-                Err(_) => sleep_interval.unwrap_or(Duration::from_secs(60)),
-            });
-        }
-    }
-
-    /// One UDP announce to the tracker's addresses (both families at once when it has both);
-    /// the interval of the first that answered.
-    async fn udp_announce_to(
-        &self,
-        url: &Url,
         addrs: UdpTrackerResolveResult,
         client: &UdpTrackerClient,
-        event: Option<u32>,
-    ) -> anyhow::Result<Duration> {
-        match addrs {
-            UdpTrackerResolveResult::One(addr) => {
-                self.tracker_one_request_udp(url, addr, client, event)
-                    .instrument(trace_span!("udp request", ?addr))
-                    .await
+        event: Option<AnnounceEvent>,
+        stats: &TrackerCommsStats,
+    ) -> anyhow::Result<Announced> {
+        let one = async |addr: SocketAddr| {
+            if !client.can_send_to(&addr) {
+                let kind = if addr.is_ipv6() { "IPv6" } else { "IPv4" };
+                bail!("the tracker at {addr} is unreachable: there is no {kind} here");
             }
+            self.request_udp_addr(addr, client, event, stats)
+                .instrument(trace_span!("udp request", ?addr))
+                .await
+                .inspect_err(|e| debug!(?addr, "error reading announce response: {e:#}"))
+        };
+        match addrs {
+            UdpTrackerResolveResult::One(addr) => one(addr).await,
             UdpTrackerResolveResult::Two(v4, v6) => {
-                let (r4, r6) = tokio::join!(
-                    self.tracker_one_request_udp(url, v4.into(), client, event)
-                        .instrument(trace_span!("udp request", addr=?v4)),
-                    self.tracker_one_request_udp(url, v6.into(), client, event)
-                        .instrument(trace_span!("udp request", addr=?v6))
-                );
-                r4.or(r6)
+                match tokio::join!(one(v4.into()), one(v6.into())) {
+                    (Ok(mut a), Ok(b)) => {
+                        a.interval = a.interval.min(b.interval);
+                        a.seeders = a.seeders.max(b.seeders);
+                        a.leechers = a.leechers.max(b.leechers);
+                        a.peers.extend(b.peers);
+                        Ok(a)
+                    }
+                    (Ok(a), Err(_)) | (Err(_), Ok(a)) => Ok(a),
+                    (Err(e4), Err(_)) => Err(e4),
+                }
             }
         }
     }
 
-    async fn tracker_one_request_udp(
+    async fn request_udp_addr(
         &self,
-        tracker_url: &Url,
         addr: SocketAddr,
         client: &UdpTrackerClient,
-        event: Option<u32>,
-    ) -> anyhow::Result<Duration> {
+        event: Option<AnnounceEvent>,
+        stats: &TrackerCommsStats,
+    ) -> anyhow::Result<Announced> {
         use tracker_comms_udp::*;
 
-        let stopping = event == Some(EVENT_STOPPED);
-        if !stopping {
-            wait_for_stopped(&self.stop_key(tracker_url)).await;
-        }
-        let _in_flight = crate::AnnounceInFlight::start();
-        let stats = self.stats.get();
         let request = AnnounceFields {
             info_hash: self.info_hash,
             peer_id: self.peer_id,
-            downloaded: stats.downloaded_bytes,
+            downloaded: stats.fetched_bytes,
             left: stats.get_left_to_download_bytes(),
             uploaded: stats.uploaded_bytes,
-            event: event.unwrap_or(match stats.torrent_state {
-                TrackerCommsStatsState::None => EVENT_NONE,
-                TrackerCommsStatsState::Initializing => EVENT_STARTED,
-                TrackerCommsStatsState::Paused => EVENT_STOPPED,
-                TrackerCommsStatsState::Live => {
-                    if stats.is_completed() {
-                        EVENT_COMPLETED
-                    } else {
-                        EVENT_STARTED
-                    }
-                }
-            }),
+            event: match event {
+                None => EVENT_NONE,
+                Some(AnnounceEvent::Started) => EVENT_STARTED,
+                Some(AnnounceEvent::Completed) => EVENT_COMPLETED,
+                Some(AnnounceEvent::Stopped) => EVENT_STOPPED,
+            },
             key: self.key,
             port: self.announce_port,
             ip: match self.opts.announce_ip {
@@ -717,74 +832,16 @@ impl TrackerComms {
                 _ => 0,
             },
         };
-
-        match client.announce(addr, request).await {
-            Ok(response) => {
-                trace!(len = response.addrs.len(), "received announce response");
-                let sleep = response.interval.max(5);
-                let sleep = Duration::from_secs(sleep as u64);
-                self.announced.lock().insert(tracker_url.clone());
-                if stopping {
-                    return Ok(sleep);
-                }
-                self.stats.on_tracker_event(
-                    tracker_url,
-                    TrackerEvent::Announced {
-                        seeders: Some(response.seeders),
-                        leechers: Some(response.leechers),
-                        peers: response.addrs.len(),
-                        interval: sleep,
-                        warning: None,
-                    },
-                );
-                for addr in response.addrs {
-                    self.tx.send(addr).await.context("rx closed")?;
-                }
-                Ok(sleep)
-            }
-            Err(e) => {
-                debug!(?addr, "error reading announce response: {e:#}");
-                if !stopping {
-                    self.stats
-                        .on_tracker_event(tracker_url, TrackerEvent::Failed(format!("{e:#}")));
-                }
-                Err(e)
-            }
-        }
-    }
-
-    /// One announce to one tracker, without retries; the interval it asked for.
-    async fn announce_once(
-        &self,
-        tracker: &SupportedTracker,
-        client: &UdpTrackerClient,
-        first: bool,
-    ) -> anyhow::Result<Duration> {
-        match tracker {
-            SupportedTracker::Http(url) => {
-                let event = first.then_some(tracker_comms_http::TrackerRequestEvent::Started);
-                let result = self.tracker_one_request_http(url, event).await;
-                if let Err(err) = &result {
-                    self.stats
-                        .on_tracker_event(url, TrackerEvent::Failed(format!("{err:#}")));
-                }
-                result
-            }
-            SupportedTracker::Udp(url) => {
-                let host = url.host().context("missing host")?;
-                let port = url.port().context("missing port")?;
-                let addrs = match udp_tracker_to_socket_addrs(host, port, self.net.as_ref()).await
-                {
-                    Ok(addrs) => addrs,
-                    Err(err) => {
-                        self.stats
-                            .on_tracker_event(url, TrackerEvent::Failed(format!("{err:#}")));
-                        return Err(err);
-                    }
-                };
-                self.udp_announce_to(url, addrs, client, None).await
-            }
-        }
+        let response = client.announce(addr, request).await?;
+        trace!(len = response.addrs.len(), "received announce response");
+        Ok(Announced {
+            interval: Duration::from_secs(response.interval.into()),
+            min_interval: Duration::ZERO,
+            seeders: Some(response.seeders),
+            leechers: Some(response.leechers),
+            peers: response.addrs,
+            warning: None,
+        })
     }
 
     /// Tiers as libtorrent has them when "announce to all trackers in a tier" or "to all
@@ -798,42 +855,6 @@ impl TrackerComms {
         tiers: Vec<Vec<SupportedTracker>>,
         client: UdpTrackerClient,
     ) -> anyhow::Result<()> {
-        use tokio::time::Instant;
-
-        #[derive(Clone, Copy, Default)]
-        struct Schedule {
-            /// When the next announce is due; None = now.
-            due: Option<Instant>,
-            failures: u32,
-            /// The last announce was answered.
-            ok: bool,
-            /// It was told "started".
-            started: bool,
-        }
-
-        impl Schedule {
-            fn is_due(&self, now: Instant) -> bool {
-                self.due.is_none_or(|d| d <= now)
-            }
-        }
-
-        let record = |s: &mut Schedule, result: anyhow::Result<Duration>| {
-            let now = Instant::now();
-            match result {
-                Ok(interval) => {
-                    s.ok = true;
-                    s.started = true;
-                    s.failures = 0;
-                    s.due = Some(now + self.force_tracker_interval.unwrap_or(interval));
-                }
-                Err(_) => {
-                    s.ok = false;
-                    s.failures = s.failures.saturating_add(1);
-                    s.due = Some(now + retry_delay(s.failures));
-                }
-            }
-        };
-
         let mut schedules: Vec<Vec<Schedule>> = tiers
             .iter()
             .map(|t| vec![Schedule::default(); t.len()])
@@ -845,16 +866,14 @@ impl TrackerComms {
             for (ti, tier) in tiers.iter().enumerate() {
                 let sched = &mut schedules[ti];
                 if self.opts.all_in_tier {
-                    let due: Vec<usize> =
-                        (0..tier.len()).filter(|&i| sched[i].is_due(now)).collect();
-                    let results = futures::future::join_all(
-                        due.iter()
-                            .map(|&i| self.announce_once(&tier[i], &client, !sched[i].started)),
-                    )
+                    let due = tier.iter().zip(sched.iter_mut()).filter(|(_, s)| s.is_due(now));
+                    futures::future::join_all(due.map(|(tracker, s)| {
+                        let client = &client;
+                        async move {
+                            s.due = Some(self.announce_once(tracker, client, s).await);
+                        }
+                    }))
                     .await;
-                    for (&i, r) in due.iter().zip(results) {
-                        record(&mut sched[i], r);
-                    }
                 } else {
                     let n = tier.len();
                     for k in 0..n {
@@ -867,12 +886,9 @@ impl TrackerComms {
                             // Backing off: the next one in the tier, if it is due.
                             continue;
                         }
-                        let r = self
-                            .announce_once(&tier[idx], &client, !sched[idx].started)
-                            .await;
-                        let ok = r.is_ok();
-                        record(&mut sched[idx], r);
-                        if ok {
+                        let s = &mut sched[idx];
+                        s.due = Some(self.announce_once(&tier[idx], &client, s).await);
+                        if s.ok {
                             working[ti] = idx;
                             break;
                         }
@@ -902,44 +918,34 @@ impl TrackerComms {
                 .unwrap_or(now + Duration::from_secs(60))
                 .saturating_duration_since(now);
             if self.wait(wait, armed).await {
-                // "Reannounce now": every tracker is due.
-                for s in schedules.iter_mut().flatten() {
-                    s.due = None;
+                // "Reannounce now": every tracker is due, or will be as soon as it allows.
+                for (tracker, s) in tiers.iter().flatten().zip(schedules.iter_mut().flatten()) {
+                    s.due = self.due_when_asked(tracker.url(), s.not_before);
                 }
             }
         }
     }
 
-    /// Tells one tracker the torrent stopped.
-    async fn send_stopped(&self, url: &Url, client: &UdpTrackerClient) {
-        let result = match url.scheme() {
-            "http" | "https" => self
-                .tracker_one_request_http(
-                    url,
-                    Some(tracker_comms_http::TrackerRequestEvent::Stopped),
-                )
-                .await
-                .map(|_| ()),
-            "udp" => {
-                let addrs = match (url.host(), url.port()) {
-                    (Some(host), Some(port)) => {
-                        udp_tracker_to_socket_addrs(host, port, self.net.as_ref()).await
-                    }
-                    _ => Err(anyhow::anyhow!("missing host or port")),
-                };
-                match addrs {
-                    Ok(addrs) => self
-                        .udp_announce_to(url, addrs, client, Some(tracker_comms_udp::EVENT_STOPPED))
-                        .await
-                        .map(|_| ()),
-                    Err(e) => Err(e),
-                }
-            }
-            _ => Ok(()),
+    /// Tells one tracker the torrent stopped, and before that that it was finished if the
+    /// tracker does not know (the end of the download may be what ended the stream).
+    async fn send_stopped(&self, url: &Url, told: Told, client: &UdpTrackerClient) {
+        let tracker = match url.scheme() {
+            "http" | "https" => SupportedTracker::Http(url.clone()),
+            _ => SupportedTracker::Udp(url.clone()),
         };
-        match result {
-            Ok(()) => debug!(tracker = %url.host_str().unwrap_or_default(), "told the tracker the torrent stopped"),
-            Err(e) => debug!(tracker = %url.host_str().unwrap_or_default(), "\"stopped\" announce failed: {e:#}"),
+        let stats = self.stats.get();
+        let completed = told
+            .owes_completed(&stats)
+            .then_some(AnnounceEvent::Completed);
+        let mut addrs = None;
+        for event in completed.into_iter().chain([AnnounceEvent::Stopped]) {
+            let result = self
+                .request(&tracker, client, Some(event), &stats, &mut addrs)
+                .await;
+            match result {
+                Ok(_) => debug!(tracker = %url.host_str().unwrap_or_default(), ?event, "told the tracker"),
+                Err(e) => debug!(tracker = %url.host_str().unwrap_or_default(), ?event, "announce failed: {e:#}"),
+            }
         }
     }
 }
@@ -962,7 +968,10 @@ mod tests {
     use tokio_util::sync::CancellationToken;
     use url::Url;
 
-    use super::{SupportedTracker, TrackerComms, TrackerOptions, group_tiers};
+    use super::{
+        SupportedTracker, TorrentStatsProvider, TrackerComms, TrackerCommsStats, TrackerEvent,
+        TrackerOptions, announce_interval, group_tiers,
+    };
     use crate::{HttpResponse, TrackerNet, UdpTrackerClient};
 
     /// Answers announces from a script: the URLs that fail, everything else with an
@@ -975,6 +984,41 @@ mod tests {
         stop_delay: Mutex<Duration>,
         /// The interval a host answers with, seconds (an hour when not given).
         intervals: Mutex<HashMap<String, u64>>,
+        /// The "min interval" every host answers with.
+        min_interval: Mutex<Option<u64>>,
+    }
+
+    /// A torrent whose numbers a test sets, with what was heard of its trackers.
+    #[derive(Clone, Default)]
+    struct FakeTorrent {
+        sent: Arc<AtomicUsize>,
+        fetched: Arc<AtomicUsize>,
+        complete: Arc<std::sync::atomic::AtomicBool>,
+        errors: Arc<Mutex<Vec<String>>>,
+        answers: Arc<AtomicUsize>,
+    }
+
+    impl TorrentStatsProvider for FakeTorrent {
+        fn get(&self) -> TrackerCommsStats {
+            let complete = self.complete.load(Ordering::SeqCst);
+            TrackerCommsStats {
+                uploaded_bytes: self.sent.load(Ordering::SeqCst) as u64,
+                fetched_bytes: self.fetched.load(Ordering::SeqCst) as u64,
+                downloaded_bytes: if complete { 1000 } else { 400 },
+                total_bytes: 1000,
+                complete,
+                ..Default::default()
+            }
+        }
+
+        fn on_tracker_event(&self, _tracker: &Url, event: TrackerEvent) {
+            match event {
+                TrackerEvent::Announced { .. } => {
+                    self.answers.fetch_add(1, Ordering::SeqCst);
+                }
+                TrackerEvent::Failed(e) => self.errors.lock().push(e),
+            }
+        }
     }
 
     impl FakeNet {
@@ -985,6 +1029,7 @@ mod tests {
                 calls: AtomicUsize::new(0),
                 stop_delay: Mutex::new(Duration::ZERO),
                 intervals: Mutex::new(HashMap::new()),
+                min_interval: Mutex::new(None),
             })
         }
 
@@ -1010,6 +1055,8 @@ mod tests {
             }
             let fail = self.failing.lock().contains(&host);
             let interval = self.intervals.lock().get(&host).copied().unwrap_or(3600);
+            let min = self.min_interval.lock();
+            let min = min.map_or(String::new(), |m| format!("12:min intervali{m}e"));
             Box::pin(async move {
                 if let Some((log, asked)) = late {
                     tokio::time::sleep(delay).await;
@@ -1021,7 +1068,7 @@ mod tests {
                 Ok(HttpResponse {
                     status: 200,
                     body: [
-                        format!("d8:intervali{interval}e").as_bytes(),
+                        format!("d8:intervali{interval}e{min}").as_bytes(),
                         b"5:peers6:\x7f\x00\x00\x01\x1a\xe1e".as_slice(),
                     ]
                     .concat(),
@@ -1029,8 +1076,11 @@ mod tests {
             })
         }
 
-        fn resolve(&self, _host: String) -> BoxFuture<'static, anyhow::Result<Vec<IpAddr>>> {
-            Box::pin(async { anyhow::bail!("no DNS in this test") })
+        fn resolve(&self, host: String) -> BoxFuture<'static, anyhow::Result<Vec<IpAddr>>> {
+            Box::pin(async move {
+                let ip = host.parse().map_err(|_| anyhow::anyhow!("no DNS in this test"))?;
+                Ok(vec![ip])
+            })
         }
     }
 
@@ -1058,11 +1108,23 @@ mod tests {
             .iter()
             .map(|(h, t)| (Url::parse(&format!("http://{h}/announce")).unwrap(), *t))
             .collect();
+        start_for(Box::new(()), net, urls(trackers), tiers, opts, reannounce, udp)
+    }
+
+    fn start_for(
+        torrent: Box<dyn TorrentStatsProvider>,
+        net: Arc<FakeNet>,
+        trackers: HashSet<Url>,
+        tiers: HashMap<Url, usize>,
+        opts: TrackerOptions,
+        reannounce: Option<Arc<tokio::sync::Notify>>,
+        udp: UdpTrackerClient,
+    ) -> futures::stream::BoxStream<'static, std::net::SocketAddr> {
         TrackerComms::start(
             Id20::new([7; 20]),
             Id20::new([8; 20]),
-            urls(trackers),
-            Box::new(()),
+            trackers,
+            torrent,
             None,
             6881,
             net,
@@ -1149,11 +1211,11 @@ mod tests {
     }
 
     /// Trackers announced together keep their own schedules: one that asks for an hour is not
-    /// called at another one's one-second pace, and one that fails waits for its own back-off.
-    #[tokio::test]
+    /// called at another one's one-minute pace, and one that fails waits for its own back-off.
+    #[tokio::test(start_paused = true)]
     async fn each_tracker_keeps_its_own_interval() {
         let net = FakeNet::new(&["down"]);
-        net.intervals.lock().insert("fast".into(), 1);
+        net.intervals.lock().insert("fast".into(), 60);
         let mut rx = start(
             net.clone(),
             &["fast", "slow", "down"],
@@ -1167,7 +1229,7 @@ mod tests {
             udp().await,
         );
         let poll = tokio::spawn(async move { while rx.next().await.is_some() {} });
-        tokio::time::sleep(Duration::from_millis(2500)).await;
+        tokio::time::sleep(Duration::from_secs(130)).await;
         poll.abort();
         let count = |h: &str| {
             net.asked()
@@ -1175,9 +1237,266 @@ mod tests {
                 .filter(|a| a.split('?').next() == Some(h))
                 .count()
         };
-        assert!(count("fast") >= 2, "{:?}", net.asked());
+        assert_eq!(count("fast"), 3, "{:?}", net.asked());
         assert_eq!(count("slow"), 1, "{:?}", net.asked());
-        assert_eq!(count("down"), 1, "{:?}", net.asked());
+        // At once, after 10 s, 20 s and 40 s more (and a bit of jitter each time).
+        assert_eq!(count("down"), 4, "{:?}", net.asked());
+    }
+
+    #[test]
+    fn intervals_are_kept_within_reason() {
+        let secs_at = |url: &str, v| announce_interval(&Url::parse(url).unwrap(), v).as_secs();
+        let secs = |v| secs_at("http://t.test/announce", v);
+        assert_eq!(secs(0), 1800);
+        assert_eq!(secs(1), 60);
+        assert_eq!(secs(1800), 1800);
+        assert_eq!(secs(u64::MAX), 86400);
+        assert_eq!(secs_at("http://127.0.0.1/announce", 2), 2);
+        assert_eq!(secs_at("udp://[::1]:80", 2), 2);
+        assert_eq!(secs_at("udp://1.2.3.4:80", 2), 60);
+    }
+
+    /// The events of one tracker's announces, with the bytes it was told of.
+    fn told(net: &FakeNet) -> Vec<String> {
+        net.asked()
+            .iter()
+            .map(|a| {
+                let field = |name: &str| {
+                    let q = a.split_once('?').unwrap().1;
+                    let v = q.split('&').find_map(|p| p.strip_prefix(name));
+                    v.unwrap_or("-").to_owned()
+                };
+                let (event, up) = (field("event="), field("uploaded="));
+                format!("{event} {up} {} {}", field("downloaded="), field("left="))
+            })
+            .collect()
+    }
+
+    /// "started" once, "completed" once and as soon as the download ends, and true numbers,
+    /// also in "stopped". With tiers and without.
+    #[tokio::test(start_paused = true)]
+    async fn a_tracker_hears_each_event_once() {
+        for tiers in [true, false] {
+            let net = FakeNet::new(&[]);
+            let torrent = FakeTorrent::default();
+            let now = Arc::new(tokio::sync::Notify::new());
+            let opts = TrackerOptions {
+                all_in_tier: !tiers,
+                stop_timeout: Duration::from_secs(2),
+                ..Default::default()
+            };
+            let mut rx = start_for(
+                Box::new(torrent.clone()),
+                net.clone(),
+                urls(&["ev"]),
+                HashMap::new(),
+                opts,
+                Some(now.clone()),
+                udp().await,
+            );
+            let poll = tokio::spawn(async move { while rx.next().await.is_some() {} });
+            let soon = || tokio::time::sleep(Duration::from_secs(1));
+            soon().await;
+            torrent.sent.store(50, Ordering::SeqCst);
+            torrent.fetched.store(600, Ordering::SeqCst);
+            torrent.complete.store(true, Ordering::SeqCst);
+            now.notify_waiters();
+            soon().await;
+            now.notify_waiters();
+            soon().await;
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+            torrent.sent.store(70, Ordering::SeqCst);
+            poll.abort();
+            soon().await;
+            assert_eq!(
+                told(&net),
+                vec![
+                    "started 0 0 600",
+                    "completed 50 600 0",
+                    "- 50 600 0",
+                    "- 50 600 0",
+                    "stopped 70 600 0"
+                ],
+                "tiers: {tiers}"
+            );
+        }
+    }
+
+    /// A torrent that was complete at the start, or turned out to be when its files were
+    /// checked, was not downloaded: no "completed". One that ends together with its stream is
+    /// told both.
+    #[tokio::test(start_paused = true)]
+    async fn completed_is_said_only_of_a_download() {
+        for (complete_at_start, fetched) in [(true, 0), (false, 0), (false, 600)] {
+            let net = FakeNet::new(&[]);
+            let torrent = FakeTorrent::default();
+            torrent.complete.store(complete_at_start, Ordering::SeqCst);
+            let mut rx = start_for(
+                Box::new(torrent.clone()),
+                net.clone(),
+                urls(&["seed"]),
+                HashMap::new(),
+                TrackerOptions {
+                    stop_timeout: Duration::from_secs(2),
+                    ..Default::default()
+                },
+                None,
+                udp().await,
+            );
+            let poll = tokio::spawn(async move { while rx.next().await.is_some() {} });
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            torrent.fetched.store(fetched, Ordering::SeqCst);
+            torrent.complete.store(true, Ordering::SeqCst);
+            poll.abort();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let events: Vec<String> = told(&net)
+                .iter()
+                .map(|t| t.split(' ').next().unwrap().to_owned())
+                .collect();
+            if fetched == 0 {
+                assert_eq!(events, vec!["started", "stopped"]);
+            } else {
+                assert_eq!(events, vec!["started", "completed", "stopped"]);
+            }
+        }
+    }
+
+    /// "Announce again" waits until the tracker allows it, the end of the download does not.
+    #[tokio::test(start_paused = true)]
+    async fn the_min_interval_holds_back_announces_by_hand() {
+        for tiers in [true, false] {
+            let net = FakeNet::new(&[]);
+            *net.min_interval.lock() = Some(300);
+            net.intervals.lock().insert("min".into(), 1800);
+            let torrent = FakeTorrent::default();
+            let now = Arc::new(tokio::sync::Notify::new());
+            let mut rx = start_for(
+                Box::new(torrent.clone()),
+                net.clone(),
+                urls(&["min"]),
+                HashMap::new(),
+                TrackerOptions {
+                    all_in_tier: !tiers,
+                    ..Default::default()
+                },
+                Some(now.clone()),
+                udp().await,
+            );
+            let poll = tokio::spawn(async move { while rx.next().await.is_some() {} });
+            let after = |secs| tokio::time::sleep(Duration::from_secs(secs));
+            after(10).await;
+            now.notify_waiters();
+            after(100).await;
+            assert_eq!(net.asked().len(), 1, "sooner than the tracker allows");
+            after(200).await;
+            assert_eq!(net.asked().len(), 2, "as soon as it allows");
+            after(1700).await;
+            assert_eq!(net.asked().len(), 2, "the interval, not the least one");
+            after(100).await;
+            assert_eq!(net.asked().len(), 3);
+            now.notify_waiters();
+            after(1).await;
+            torrent.fetched.store(600, Ordering::SeqCst);
+            torrent.complete.store(true, Ordering::SeqCst);
+            now.notify_waiters();
+            after(1).await;
+            assert_eq!(net.asked().len(), 4, "completed");
+            assert!(net.asked()[3].contains("event=completed"));
+            poll.abort();
+        }
+    }
+
+    /// A UDP tracker that ignores the first `deaf` packets; the events it was told.
+    async fn udp_tracker(deaf: usize) -> (std::net::SocketAddr, Arc<Mutex<Vec<u32>>>) {
+        let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = sock.local_addr().unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let log = events.clone();
+        tokio::spawn(async move {
+            let mut buf = [0u8; 200];
+            for n in 0.. {
+                let (len, from) = sock.recv_from(&mut buf).await.unwrap();
+                if n < deaf {
+                    continue;
+                }
+                let action = buf[8..12].to_vec();
+                let mut answer = [&action[..], &buf[12..16]].concat();
+                if action == [0, 0, 0, 0] {
+                    answer.extend_from_slice(&[9; 8]);
+                } else {
+                    assert_eq!(len, 98);
+                    log.lock().push(u32::from_be_bytes(buf[80..84].try_into().unwrap()));
+                    for v in [1800u32, 2, 3] {
+                        answer.extend_from_slice(&v.to_be_bytes());
+                    }
+                    answer.extend_from_slice(&[127, 0, 0, 1, 1, 1]);
+                }
+                sock.send_to(&answer, from).await.unwrap();
+            }
+        });
+        (addr, events)
+    }
+
+    /// One lost packet does not cost an announce, and the events of UDP trackers are the same
+    /// as of the others.
+    #[tokio::test]
+    async fn a_udp_tracker_gets_the_request_again_and_each_event_once() {
+        let (addr, events) = udp_tracker(1).await;
+        let torrent = FakeTorrent::default();
+        let now = Arc::new(tokio::sync::Notify::new());
+        let mut rx = start_for(
+            Box::new(torrent.clone()),
+            FakeNet::new(&[]),
+            HashSet::from([Url::parse(&format!("udp://{addr}")).unwrap()]),
+            HashMap::new(),
+            TrackerOptions {
+                stop_timeout: Duration::from_secs(2),
+                ..Default::default()
+            },
+            Some(now.clone()),
+            udp().await,
+        );
+        let peer = tokio::time::timeout(Duration::from_secs(9), rx.next()).await;
+        assert_eq!(peer.expect("the lost packet was not sent again").unwrap().port(), 257);
+        let poll = tokio::spawn(async move { while rx.next().await.is_some() {} });
+        let soon = || tokio::time::sleep(Duration::from_millis(300));
+        soon().await;
+        torrent.fetched.store(600, Ordering::SeqCst);
+        torrent.complete.store(true, Ordering::SeqCst);
+        now.notify_waiters();
+        soon().await;
+        now.notify_waiters();
+        soon().await;
+        poll.abort();
+        soon().await;
+        use crate::tracker_comms_udp::*;
+        assert_eq!(
+            *events.lock(),
+            vec![EVENT_STARTED, EVENT_COMPLETED, EVENT_NONE, EVENT_STOPPED]
+        );
+        assert!(torrent.errors.lock().is_empty());
+        assert_eq!(torrent.answers.load(Ordering::SeqCst), 3);
+    }
+
+    /// A UDP tracker whose name does not resolve shows an error, and is tried again.
+    #[tokio::test(start_paused = true)]
+    async fn a_udp_tracker_without_an_address_shows_an_error() {
+        let torrent = FakeTorrent::default();
+        let mut rx = start_for(
+            Box::new(torrent.clone()),
+            FakeNet::new(&[]),
+            HashSet::from([Url::parse("udp://nowhere.test:80").unwrap()]),
+            HashMap::new(),
+            TrackerOptions::default(),
+            None,
+            udp().await,
+        );
+        let poll = tokio::spawn(async move { while rx.next().await.is_some() {} });
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        poll.abort();
+        let errors = torrent.errors.lock();
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(errors[0].contains("nowhere.test"), "{errors:?}");
     }
 
     #[tokio::test]

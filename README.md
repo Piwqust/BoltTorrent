@@ -109,6 +109,9 @@ rearranged.
 
 - BoltTorrent follows qBittorrent 5.3.1 feature by feature, from add options and content layout to the
   peer table's flags, RSS rules and the Advanced page
+- **Your torrents come over from qBittorrent**: folders, trackers, categories, tags, limits and counters
+  move to Intake in one go (Settings → Downloads). Your files stay where they are, and qBittorrent's own
+  list is only read, never changed
 - **Web UI and WebAPI v2 compatible with qBittorrent**: VueTorrent, Sonarr, Radarr, Prowlarr and phone
   apps connect to BoltTorrent as to qBittorrent. HTTPS, login, ban after failed logins, CSRF and `Host`
   checks. Off by default
@@ -195,7 +198,9 @@ rearranged.
 - RSS: feed folders and order, read marks, article and torrent links in the article text, back-off for
   failing feeds; rules with smart episode filter, ignore matches for N days, tags, content layout,
   category and folder, clone
+  - When you remove an RSS feed, its rules remember the URL. Add that URL again to resume matching that feed
 - Watch folders, each with its own folder, category, layout and paused state
+  - When archiving, repeated names get a number, for example `sample.torrent.added.1`
 - Run a program when a torrent is added or finishes, with all of qBittorrent's parameters
   (`%N %L %G %F %R %D %C %Z %T %I %J %K`); sleep or shut down when downloads finish, with a minute to
   cancel
@@ -332,14 +337,29 @@ and UDP trackers over I2P; read cache statistics (rqbit has no read cache).
    **Settings → Apps**. A portable `.zip` is there too.
 2. Run BoltTorrent. On first start it asks for a look and writes `%APPDATA%\bolttorrent\config.toml`, with
    comments.
-3. **For Air**, set `interface` in `config.toml` to your VPN adapter's name and restart
-   (**Settings → Network → Adapter → config.toml** opens the file). Adapter names are listed by
-   `Get-NetAdapter | Format-Table Name, Status`. Intake needs nothing set up.
+3. **For Air**, turn your VPN on and pick its adapter from the list in **Settings → Network → VPN
+   adapter**. No restart is needed. Intake needs nothing set up.
 4. If Windows asks about the firewall, allow it: Air listens on the adapter's address and Intake on its
    own port.
 5. Drop a `.torrent` on the left half of the window (download), or paste a magnet or http link with Ctrl+V.
 
 Seeds and settings live in `%APPDATA%\bolttorrent` and survive updates and uninstalling.
+
+### Recovering your torrent list
+
+If `seeds.json` is missing or damaged and the data folder contains a readable `seeds.json.bak`,
+BoltTorrent offers to restore it at startup. The dialog shows the backup date and task counts by
+network. When the original entries can still be read, it also shows how many tasks differ.
+
+* **No** closes the app without restoring anything. This is the default.
+* **Yes** keeps any damaged original as `seeds.json.damaged-…`, restores the list and engine
+  settings and starts the app. Old tasks and automated actions may return. Downloaded files are
+  stored separately.
+
+If the app stopped during a **file move**, reconnect both drives and start BoltTorrent. Before
+downloads start, BoltTorrent checks the files against its journal in `moves`. If the new folder
+had yet to be saved, verified files return to the original folder. If a drive or an expected file
+has been replaced, startup stops and the journal stays available for another attempt.
 
 > [!NOTE]
 > The files have no Windows code signature yet, so SmartScreen may stop the first start: **More info →
@@ -425,7 +445,7 @@ Almost everything is set in the window (**Ctrl+,**). The few things that need a 
 
 ```toml
 # Air: everything here goes through the adapter
-interface = "TorrentVPN"   # the adapter's name from Network Connections
+interface = "TorrentVPN"   # the adapter's name, until you pick one in Settings → Network
 listen_port = 0            # Air's incoming port on the adapter's address; 0 picks a free one
 # announce_port = 50122    # if the port is seen outside under another number
 dns = ["1.1.1.1"]          # DNS for tracker names, queried through the adapter
@@ -473,6 +493,8 @@ And for both networks:
 | Ctrl+L, Ctrl+, | Log, settings |
 | ↑ ↓, Enter, Space, Del | Move in the list, open details, pause or resume, remove |
 | Ctrl+A, Ctrl+Shift+A | Select all, invert the selection |
+| Shift+↑ / Shift+↓, Shift+click | Extend or shrink a range from its starting row |
+| Ctrl+click | Add a row to the selection or remove it from the selection |
 | Ctrl+Shift+N | Create a `.torrent` |
 | Ctrl+Shift+Q | Quiet mode |
 | Ctrl+Shift+M | Mini window |
@@ -504,7 +526,8 @@ You need Rust (MSVC toolchain), Visual Studio 2022 Build Tools with the Windows 
 
 ```powershell
 cargo build --release -p bolttorrent-desktop    # target\release\bolttorrent.exe
-tools\make-setup.ps1                         # dist\bolttorrent-setup.exe, the installer with the exes inside
+# dist\bolttorrent-setup.exe, the installer with the exes inside
+powershell -ExecutionPolicy Bypass -File tools\make-setup.ps1
 ```
 
 If the linker fails with `LNK1104` (the path to `target` is too long), use a short one:

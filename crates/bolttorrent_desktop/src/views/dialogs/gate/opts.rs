@@ -48,6 +48,7 @@ impl Choice {
             add_to_top: Some(self.top),
             skip_check: self.skip_check,
             files_chosen: true,
+            ..AddOptions::default()
         }
     }
 }
@@ -79,6 +80,37 @@ pub fn auto_folder(categories: &[Category], category: &str, download_dir: &str) 
     bolttorrent_core::adding::category_folder(&core, category, Some(download_dir.as_ref()))
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| download_dir.to_owned())
+}
+
+/// The folder a category gives while none was chosen by hand: `auto_folder` in automatic mode;
+/// else the category's own, or the download folder.
+pub fn folder_of(auto: bool, categories: &[Category], category: &str, download_dir: &str) -> String {
+    if auto {
+        return auto_folder(categories, category, download_dir);
+    }
+    categories
+        .iter()
+        .find(|c| c.name == category)
+        .and_then(|c| c.folder.clone().filter(|f| !f.is_empty()))
+        .unwrap_or_else(|| download_dir.to_owned())
+}
+
+/// What a layout does with the folder, for the line under it.
+pub fn layout_hint(l: ContentLayout) -> &'static str {
+    match l {
+        ContentLayout::Original => L(
+            "A multi-file torrent goes into its own subfolder",
+            "Многофайловая раздача ляжет в свою подпапку",
+        ),
+        ContentLayout::Subfolder => L(
+            "The torrent goes into a subfolder of its name",
+            "Раздача ляжет в подпапку со своим именем",
+        ),
+        ContentLayout::NoSubfolder => L(
+            "The files go straight into this folder",
+            "Файлы лягут прямо в эту папку",
+        ),
+    }
 }
 
 const LAYOUTS: [ContentLayout; 3] = [
@@ -180,6 +212,7 @@ impl GateView {
         .on_click(cx.listener(move |this, _, _, cx| {
             this.adding.auto_tmm = !this.adding.auto_tmm;
             if this.adding.auto_tmm {
+                this.by_hand = false;
                 let dir = this
                     .model
                     .read(cx)
@@ -245,6 +278,23 @@ impl GateView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The folder goes back to the download folder with the category, not only to another's.
+    #[test]
+    fn the_folder_follows_the_category_both_ways() {
+        let cat = |name: &str, folder: Option<&str>| Category {
+            name: name.into(),
+            folder: folder.map(Into::into),
+        };
+        let cats = [cat("Films", Some("D:\\Films")), cat("Films/Old", None), cat("Other", None)];
+        for auto in [false, true] {
+            assert_eq!(folder_of(auto, &cats, "Films", "D:\\dl"), "D:\\Films");
+            assert_eq!(folder_of(auto, &cats, "Other", "D:\\dl"), "D:\\dl");
+            assert_eq!(folder_of(auto, &cats, "", "D:\\dl"), "D:\\dl");
+        }
+        assert_eq!(folder_of(true, &cats, "Films/Old", "D:\\dl"), "D:\\Films\\Old");
+        assert_eq!(folder_of(false, &cats, "Films/Old", "D:\\dl"), "D:\\dl");
+    }
     use crate::api::PreviewFile;
 
     #[test]

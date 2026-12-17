@@ -13,7 +13,8 @@
 //!    still resists (an Explorer window on the folder, an antivirus scan) and the folder holds
 //!    nothing but BoltTorrent's files, registers a per-user RunOnce entry that deletes the folder at
 //!    the next sign-in (`advpack.dll,DelNodeRunDLL32`: no window, no administrator rights, which
-//!    MoveFileEx's delete-on-reboot would need).
+//!    MoveFileEx's delete-on-reboot would need). Only an uninstall does that, and an install over
+//!    what it left takes the entry back (`run::keep_folder`).
 //! 4. At its own exit it starts a hidden `cmd.exe` that retries deleting its temp folder until the
 //!    exe is free. Folders such a cleanup missed are swept by the next setup that starts.
 
@@ -25,6 +26,7 @@ use std::{
 
 use crate::{
     error::SetupError,
+    plan::Action,
     run::ours,
     state::{SETUP_EXE, read_record},
     sys::{System, is_under},
@@ -35,7 +37,7 @@ pub const WAIT_PID: &str = "--wait-pid";
 pub const RESULT: &str = "--result";
 /// The prefix of the temp folders relocated copies run from.
 pub const TEMP_PREFIX: &str = "BoltTorrent-setup-";
-const RUN_ONCE: &str = "Microsoft\\Windows\\CurrentVersion\\RunOnce";
+pub const RUN_ONCE: &str = "Microsoft\\Windows\\CurrentVersion\\RunOnce";
 pub const RUN_ONCE_VALUE: &str = "BoltTorrentCleanup";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,7 +114,7 @@ fn read_result(sys: &System, file: &Path) -> Option<i32> {
 
 /// Steps 2 and 3, in the relocated copy (or a run from anywhere else, with nothing to wait
 /// for): reports `code`, waits for the installed copy to end, removes `leftovers`. Returns notes
-/// for the user about what is left for the next sign-in.
+/// for the user about what is left for the next sign-in: only an uninstall leaves that.
 pub fn finalize(
     sys: &System,
     result: Option<&Path>,
@@ -120,6 +122,7 @@ pub fn finalize(
     code: i32,
     leftovers: &[PathBuf],
     install_dir: &Path,
+    action: Action,
 ) -> Vec<String> {
     let fs = &*sys.fs;
     if let Some(r) = result {
@@ -147,7 +150,9 @@ pub fn finalize(
         }
         sys.procs.sleep(Duration::from_millis(300));
     }
-    if left.is_empty() {
+    // After an install, update or repair the folder holds the program that was just put there. An
+    // old file that still runs (`.old-…`) stays beside it; the next run's cleanup takes it.
+    if left.is_empty() || action != Action::Uninstall {
         return Vec::new();
     }
     let mut notes = Vec::new();

@@ -12,6 +12,7 @@ pub fn state_name(s: &SeedState) -> &'static str {
         SeedState::WaitingAdapter => "waiting_adapter",
         SeedState::WaitingNetwork => "waiting_network",
         SeedState::Checking { .. } => "checking",
+        SeedState::Moving { .. } => "moving",
         SeedState::Seeding => "seeding",
         SeedState::Downloading => "downloading",
         SeedState::Queued => "queued",

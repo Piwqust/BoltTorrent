@@ -4,6 +4,7 @@
 
 use std::{net::SocketAddr, sync::atomic::Ordering};
 
+use librqbit_core::lengths::ChunkInfo;
 use peer_binary_protocol::Message;
 use tracing::trace;
 
@@ -88,10 +89,20 @@ impl TorrentStateLive {
             .unwrap_or(Some(0))
     }
 
-    /// A request taken at `epoch` may still be served: no choke came since.
-    pub(crate) fn upload_still_wanted(&self, addr: PeerHandle, epoch: u32) -> bool {
+    /// A request for `chunk` taken at `epoch` may still be served: no choke and no cancel came
+    /// since.
+    pub(crate) fn upload_still_wanted(
+        &self,
+        addr: PeerHandle,
+        epoch: u32,
+        chunk: &ChunkInfo,
+    ) -> bool {
         self.peers
-            .with_live(addr, |live| !live.am_choking && live.choke_epoch == epoch)
+            .with_live(addr, |live| {
+                !live.am_choking
+                    && live.choke_epoch == epoch
+                    && !live.cancelled_uploads.contains(chunk)
+            })
             .unwrap_or(true)
     }
 

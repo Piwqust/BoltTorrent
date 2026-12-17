@@ -9,6 +9,8 @@ pub trait BitVFactory: Send + Sync {
         id: TorrentIdOrHash,
         b: BF,
     ) -> anyhow::Result<Box<dyn BitV>>;
+    /// The session ends: returns when every bitfield sent to the disk so far is there.
+    async fn finish_flushing(&self) {}
 }
 
 pub struct NonPersistentBitVFactory {}

@@ -6,9 +6,9 @@ use std::rc::Rc;
 use gpui_kit::{Context, Pixels, Point, Window};
 
 use crate::{
-    api::{StateName, Torrent},
+    api::Torrent,
     i18n::{L, Lang, lang},
-    views::list::{actions as row_actions, sort::paused_now},
+    views::list::{actions as row_actions, menu::can_force, sort::starts},
 };
 
 use super::{ClassicView, Pop};
@@ -25,15 +25,15 @@ pub(super) enum FilterAct {
     Remove,
 }
 
-/// The torrents `act` changes among `list`: paused ones start, running ones stop, those not
-/// forced yet start forced; remove takes them all.
+/// The torrents `act` changes among `list`: paused ones start and failed ones try again, running
+/// ones stop, those not forced yet start forced; remove takes them all.
 pub(super) fn affected<'a>(list: &[&'a Torrent], act: FilterAct) -> Vec<&'a Torrent> {
     list.iter()
         .copied()
         .filter(|t| match act {
-            FilterAct::Start => paused_now(t),
-            FilterAct::ForceStart => !t.forced,
-            FilterAct::Stop => !paused_now(t) && t.state != StateName::Error,
+            FilterAct::Start => starts(t),
+            FilterAct::ForceStart => can_force(t) && !t.forced,
+            FilterAct::Stop => !starts(t),
             FilterAct::Remove => true,
         })
         .collect()
@@ -64,9 +64,7 @@ impl ClassicView {
         }
         match act {
             FilterAct::Start | FilterAct::Stop => {
-                for h in &hashes {
-                    row_actions::set_paused(&self.model, h, act == FilterAct::Stop, cx);
-                }
+                row_actions::set_paused(&self.model, hashes, act == FilterAct::Stop, cx)
             }
             FilterAct::ForceStart => {
                 let model = self.model.clone();
@@ -138,7 +136,7 @@ impl ClassicView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::Kind;
+    use crate::api::{Kind, StateName};
     use crate::views::list::sort::tests::torrent;
 
     #[test]
@@ -150,12 +148,14 @@ mod tests {
         let e = torrent("e", Kind::Intake, StateName::Error);
         let list = [&a, &b, &c, &e];
         let names = |v: Vec<&Torrent>| v.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
-        assert_eq!(names(affected(&list, FilterAct::Start)), ["b"]);
+        assert_eq!(names(affected(&list, FilterAct::Start)), ["b", "e"]);
         assert_eq!(names(affected(&list, FilterAct::Stop)), ["a", "c"]);
         assert_eq!(
             names(affected(&list, FilterAct::ForceStart)),
             ["a", "b", "e"]
         );
         assert_eq!(affected(&list, FilterAct::Remove).len(), 4);
+        let air = torrent("air", Kind::Air, StateName::Seeding);
+        assert!(affected(&[&air], FilterAct::ForceStart).is_empty(), "Air has no queue");
     }
 }

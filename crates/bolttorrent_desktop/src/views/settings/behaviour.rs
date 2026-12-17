@@ -138,18 +138,16 @@ impl SettingsView {
         new: EngineBehaviour,
         cx: &mut Context<Self>,
     ) {
-        let next = new.clone();
-        self.call(
+        let (next, shown) = (new.clone(), new.clone());
+        self.change_engine(
             L(
                 "Couldn't save the settings",
                 "Не удалось сохранить настройки",
             ),
             cx,
+            move |s| s.behaviour = shown.clone(),
             move |bk| bk.set_engine_behaviour(next),
-        );
-        self.saved(
             move |this, cx| this.edit_engine_behaviour(cx, move |b| *b = carry(b, &new, &old)),
-            cx,
         );
     }
 

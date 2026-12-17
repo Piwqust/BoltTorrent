@@ -15,7 +15,7 @@ use gpui_kit::{
     AnyElement, AppContext as _, ClickEvent, Context, Div, DragMoveEvent, FontWeight,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
     Point, SharedString, StatefulInteractiveElement as _, Styled as _, TextRun, Transformation,
-    Window, div, point, prelude::FluentBuilder as _, px, radians,
+    Window, div, prelude::FluentBuilder as _, px, radians,
 };
 
 use crate::{
@@ -179,7 +179,8 @@ fn eta(t: &Torrent) -> Option<u64> {
 fn no_eta(t: &Torrent) -> &'static str {
     if t.finished
         || t.kind == Kind::Air
-        || matches!(t.state, StateName::Checking | StateName::Error)
+        || t.state.on_files()
+        || t.state == StateName::Error
     {
         "—"
     } else {
@@ -206,7 +207,7 @@ fn rank(t: &Torrent) -> u8 {
     match t.state {
         StateName::Downloading => 0,
         StateName::Seeding => 1,
-        StateName::Checking => 2,
+        StateName::Checking | StateName::Moving => 2,
         StateName::Queued => 3,
         StateName::WaitingAdapter | StateName::WaitingNetwork => 4,
         StateName::Paused => 5,
@@ -261,13 +262,14 @@ fn pct(f: f64) -> String {
         Lang::En => "%",
         Lang::Ru => " %",
     };
-    if p >= 99.95 {
+    if p >= 100. {
         return format!("100{sign}");
     }
     if p <= 0. {
         return format!("0{sign}");
     }
-    let s = format!("{p:.1}");
+    // 100% only when everything is there.
+    let s = format!("{:.1}", p.min(99.9));
     let s = match lang() {
         Lang::Ru => s.replace('.', ","),
         Lang::En => s,
@@ -402,26 +404,23 @@ impl ClassicView {
     /// The steady order and the "#" numbers, worked out again only when the set, a state or
     /// the queue changes (or every few seconds for orders that follow speeds).
     pub(super) fn reorder(&mut self, f: &Frame, now: u64) {
-        let refs: Vec<&Torrent> = f.all.iter().collect();
+        let refs = &f.all;
         let by = if self.sort.col.steady() {
             SortKey::State
         } else {
             SortKey::Speed
         };
-        let key = (f.scope, self.sort, order_key(&refs, by, now));
+        let key = (f.scope, self.sort, order_key(refs, by, now));
         if self.order_for == Some(key) {
             return;
         }
-        let base = sorted_in(&refs, f.scope, SortKey::State);
+        let base = sorted_in(refs, f.scope, SortKey::State);
         self.numbers = base
             .iter()
             .enumerate()
             .map(|(i, t)| (t.info_hash.clone(), i + 1))
             .collect();
-        self.order = order(&base, self.sort)
-            .into_iter()
-            .map(|t| t.info_hash.clone())
-            .collect();
+        self.order = crate::views::list::sort::indices(refs, &order(&base, self.sort));
         self.order_for = Some(key);
     }
 
@@ -457,32 +456,9 @@ impl ClassicView {
         self.kbd = false;
         window.focus(&self.table_focus, cx);
         let mods = ev.modifiers();
-        let selected = self.selected(cx);
-        let picked = self.model.read(cx).picked.clone();
-        if mods.control {
-            let mut base: Vec<String> = if !picked.is_empty() {
-                picked
-            } else {
-                selected.iter().filter(|s| *s != hash).cloned().collect()
-            };
-            if let Some(i) = base.iter().position(|h| h == hash) {
-                base.remove(i);
-            } else {
-                base.push(hash.to_owned());
-            }
-            self.set_picked(base, cx);
-            self.select(Some(hash.to_owned()), cx);
-        } else if mods.shift && selected.is_some() {
-            let a = self.rows.iter().position(|h| Some(h) == selected.as_ref());
-            let b = self.rows.iter().position(|h| h == hash);
-            if let (Some(a), Some(b)) = (a, b) {
-                let range = self.rows[a.min(b)..=a.max(b)].to_vec();
-                self.set_picked(range, cx);
-            }
-        } else {
-            self.set_picked(Vec::new(), cx);
-            self.select(Some(hash.to_owned()), cx);
-        }
+        self.model.update(cx, |m, cx| {
+            m.pick_row(&self.rows, hash, mods.control, mods.shift, cx);
+        });
         if ev.click_count() == 2 {
             self.open_row(hash.to_owned(), cx);
         }
@@ -490,42 +466,21 @@ impl ClassicView {
 
     /// ↑/↓ with or without Shift.
     fn step(&mut self, down: bool, extend: bool, cx: &mut Context<Self>) {
-        self.kbd = true;
-        if self.rows.is_empty() {
-            return;
-        }
-        let i = self.cur_index(cx).map(|i| i as isize).unwrap_or(-1);
-        let n = (i + if down { 1 } else { -1 }).clamp(0, self.rows.len() as isize - 1) as usize;
-        let next = self.rows[n].clone();
-        if extend {
-            let picked = self.model.read(cx).picked.clone();
-            let mut base = if !picked.is_empty() {
-                picked
-            } else if i >= 0 {
-                vec![self.rows[i as usize].clone()]
+        let i = self.cur_index(cx).map_or(0, |i| {
+            if down {
+                (i + 1).min(self.rows.len() - 1)
             } else {
-                Vec::new()
-            };
-            if !base.contains(&next) {
-                base.push(next.clone());
+                i.saturating_sub(1)
             }
-            self.set_picked(base, cx);
-        } else if !self.model.read(cx).picked.is_empty() {
-            self.set_picked(Vec::new(), cx);
-        }
-        self.select(Some(next), cx);
+        });
+        self.select_at(i, extend, cx);
     }
 
-    fn select_at(&mut self, last: bool, cx: &mut Context<Self>) {
+    pub(super) fn select_at(&mut self, i: usize, extend: bool, cx: &mut Context<Self>) {
         self.kbd = true;
-        let h = if last {
-            self.rows.last()
-        } else {
-            self.rows.first()
-        };
-        if let Some(h) = h.cloned() {
-            self.set_picked(Vec::new(), cx);
-            self.select(Some(h), cx);
+        if let Some(h) = self.rows.get(i) {
+            self.model
+                .update(cx, |m, cx| m.pick_row(&self.rows, h, false, extend, cx));
         }
     }
 
@@ -1011,6 +966,7 @@ impl ClassicView {
 
         let mut row = div()
             .id(id("row"))
+            .debug_selector(|| format!("torrent-row-{h}"))
             .relative()
             .flex_shrink_0()
             .h(px(theme::row_h(ROW_H)))
@@ -1202,12 +1158,10 @@ impl ClassicView {
             MouseButton::Right,
             cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                 this.kbd = false;
-                let picked = this.model.read(cx).picked.clone();
-                if !picked.contains(&h3) {
-                    this.set_picked(Vec::new(), cx);
-                }
                 this.select(Some(h3.clone()), cx);
                 this.open_row_menu(h3.clone(), ev.position, false, window, cx);
+                // Keep keyboard focus in the popup. Otherwise Esc clears the table's range.
+                window.prevent_default();
             }),
         )
         .into_any_element()
@@ -1438,7 +1392,7 @@ impl ClassicView {
             if let Some(sel) = &f.selected
                 && let Some(i) = f.rows.iter().position(|t| &t.info_hash == sel)
             {
-                self.scroll.scroll_to_item(i);
+                crate::views::list::viewport::Rows::reveal(&self.scroll, i, theme::row_h(ROW_H));
             }
             self.scrolled_to = f.selected.clone();
         }
@@ -1467,7 +1421,9 @@ impl ClassicView {
                 .track_scroll(&self.scroll)
                 .flex()
                 .flex_col();
-            for t in &f.rows {
+            let shown = crate::views::list::viewport::Rows::new(&self.scroll, f.rows.len(), theme::row_h(ROW_H), window);
+            list = list.children(shown.before());
+            for &t in &f.rows[shown.range.clone()] {
                 let h = t.info_hash.as_str();
                 let picked = f.picked.iter().any(|x| x == h);
                 let cursor = f.selected.as_deref() == Some(h);
@@ -1480,7 +1436,7 @@ impl ClassicView {
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .child(list)
+                .child(list.children(shown.after()))
                 .children(crate::views::dialogs::scroll_thumb(&self.scroll, p.line_2))
                 .into_any_element()
         };
@@ -1511,8 +1467,18 @@ impl ClassicView {
             .on_action(
                 cx.listener(|this, _: &tablo::QueueDown, _, cx| this.queue_selected(false, cx)),
             )
-            .on_action(cx.listener(|this, _: &tablo::SelectFirst, _, cx| this.select_at(false, cx)))
-            .on_action(cx.listener(|this, _: &tablo::SelectLast, _, cx| this.select_at(true, cx)))
+            .on_action(cx.listener(|this, _: &tablo::SelectFirst, _, cx| {
+                this.select_at(0, false, cx);
+            }))
+            .on_action(cx.listener(|this, _: &tablo::SelectLast, _, cx| {
+                this.select_at(this.rows.len().saturating_sub(1), false, cx);
+            }))
+            .on_action(cx.listener(|this, _: &tablo::ExtendFirst, _, cx| {
+                this.select_at(0, true, cx);
+            }))
+            .on_action(cx.listener(|this, _: &tablo::ExtendLast, _, cx| {
+                this.select_at(this.rows.len().saturating_sub(1), true, cx);
+            }))
             .on_action(cx.listener(|this, _: &tablo::OpenRow, window, cx| {
                 // A button in a row has the focus: the key presses that.
                 if !this.table_focus.is_focused(window) {
@@ -1534,18 +1500,18 @@ impl ClassicView {
                     .cur_index(cx)
                     .and_then(|i| this.model.read(cx).torrent(&this.rows[i]).cloned());
                 if let Some(t) = t {
-                    row_actions::toggle_pause(&this.model, &t, cx);
+                    row_actions::toggle_row(&this.model, &t, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &tablo::RemoveRows, _, cx| this.remove_selected(cx)))
             .on_action(cx.listener(|this, _: &tablo::RowMenu, window, cx| {
                 let Some(i) = this.cur_index(cx) else { return };
                 let h = this.rows[i].clone();
-                let at = this
-                    .scroll
-                    .bounds_for_item(i)
-                    .map(|b| point(b.left() + px(40.), b.bottom()))
-                    .unwrap_or_else(|| window.mouse_position());
+                let at = crate::views::list::viewport::Rows::under(
+                    &this.scroll,
+                    i,
+                    theme::row_h(ROW_H),
+                );
                 this.open_row_menu(h, at, true, window, cx);
             }))
             .on_action(cx.listener(|this, _: &tablo::PickAll, _, cx| {
@@ -1604,7 +1570,29 @@ impl ClassicView {
             )
             .debug_selector(|| "cl-intake-folder-change".into())
             .on_click(move |_, _, cx| hints::pick_download_dir(model.clone(), cx));
-            hints::folder_line(&folder, free, change.into_any_element(), true, p)
+            let line = hints::folder_line(&folder, free, change.into_any_element(), true, p);
+            let qb = self.model.update(cx, |m, cx| m.qb_waiting(cx));
+            let model = self.model.clone();
+            let qb_line = (qb > 0).then(|| {
+                let go = ui::tool_button(
+                    "cl-intake-qb-go",
+                    ui::Btn::Outline,
+                    "log-in",
+                    Some(hints::qb_button()),
+                    true,
+                    p,
+                )
+                .debug_selector(|| "cl-intake-qb-go".into())
+                .on_click(move |_, _, cx| model.update(cx, |m, cx| m.open_qb_import(cx)));
+                hints::qb_line(qb, go.into_any_element(), true, p)
+            });
+            div()
+                .id("cl-intake-hints")
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(line)
+                .children(qb_line)
         } else {
             return None;
         };
@@ -1752,6 +1740,7 @@ mod tests {
         crate::i18n::set_lang(Lang::En);
         assert_eq!(pct(0.642), "64.2%");
         assert_eq!(pct(1.0), "100%");
+        assert_eq!(pct(0.99999), "99.9%", "100% only when it is all there");
         assert_eq!(pct(0.0), "0%");
         crate::i18n::set_lang(Lang::Ru);
         assert_eq!(pct(0.094), "9,4 %");

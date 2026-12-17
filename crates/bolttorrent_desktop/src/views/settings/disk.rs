@@ -11,10 +11,10 @@ use crate::{api::EngineSettings, i18n::L, theme::Palette};
 
 /// What the three options are now, to save one changed with the others kept.
 #[derive(Clone, PartialEq)]
-struct Disk {
-    preallocate: bool,
+pub(super) struct Disk {
+    pub(super) preallocate: bool,
     folder: Option<String>,
-    ext: bool,
+    pub(super) ext: bool,
 }
 
 impl Disk {
@@ -30,7 +30,7 @@ impl Disk {
 impl SettingsView {
     /// The disk options as they are now, with some changed («Отменить» puts the ones that
     /// changed back).
-    fn save_disk(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Disk)) {
+    pub(super) fn save_disk(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Disk)) {
         let Some(s) = self.engine(cx) else { return };
         let old = Disk::of(&s);
         let mut new = old.clone();
@@ -40,17 +40,20 @@ impl SettingsView {
         }
     }
 
-    fn send_disk(&mut self, old: Disk, new: Disk, cx: &mut Context<Self>) {
-        let n = new.clone();
-        self.call(
+    pub(super) fn send_disk(&mut self, old: Disk, new: Disk, cx: &mut Context<Self>) {
+        let (n, shown) = (new.clone(), new.clone());
+        self.change_engine(
             L(
                 "Couldn't change the download options",
                 "Не удалось сменить настройки загрузки",
             ),
             cx,
+            move |s| {
+                s.preallocate = shown.preallocate;
+                s.incomplete_folder = shown.folder.clone();
+                s.incomplete_ext = shown.ext;
+            },
             move |b| b.set_disk_options(n.preallocate, n.folder, n.ext),
-        );
-        self.saved(
             move |this, cx| {
                 this.save_disk(cx, move |d| {
                     if new.preallocate != old.preallocate {
@@ -64,7 +67,6 @@ impl SettingsView {
                     }
                 })
             },
-            cx,
         );
     }
 

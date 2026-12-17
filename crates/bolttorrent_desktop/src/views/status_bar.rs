@@ -236,8 +236,15 @@ impl Render for StatusBarView {
             tcp
         });
         let dht = st.map(|st| match (&st.dht, ru) {
-            (Some(d), false) => format!("DHT {} nodes", d.nodes),
-            (Some(d), true) => format!("DHT {} узлов", d.nodes),
+            (Some(d), _) => format!(
+                "DHT {} {}",
+                d.nodes,
+                crate::i18n::plural(
+                    d.nodes as u64,
+                    ["node", "nodes"],
+                    ["узел", "узла", "узлов"],
+                )
+            ),
             (None, _) => L("DHT off", "DHT выкл").to_owned(),
         });
         let session = st.map(|st| {
@@ -254,25 +261,20 @@ impl Render for StatusBarView {
         let limits = settings
             .as_ref()
             .filter(|s| {
-                s.download_limit_kib.is_some()
-                    || s.upload_limit_kib.is_some()
-                    || s.speed_mode == SpeedMode::Quiet
+                let (up, down) = s.limits_now();
+                up.is_some() || down.is_some()
             })
             .map(|s| {
-                let down = s
-                    .download_limit_kib
-                    .map_or_else(|| L("none", "нет").to_owned(), kib);
-                let up = if s.speed_mode == SpeedMode::Quiet {
-                    let q = speed(s.quiet_upload_bps);
-                    if ru {
-                        format!("тихо, {q}")
+                let (up, down) = s.limits_now();
+                let show = |k: Option<u32>| k.map_or_else(|| L("none", "нет").to_owned(), kib);
+                let (mut up, down) = (show(up), show(down));
+                if s.speed_mode == SpeedMode::Quiet {
+                    up = if ru {
+                        format!("тихо, {up}")
                     } else {
-                        format!("quiet, {q}")
-                    }
-                } else {
-                    s.upload_limit_kib
-                        .map_or_else(|| L("none", "нет").to_owned(), kib)
-                };
+                        format!("quiet, {up}")
+                    };
+                }
                 format!("{}: ↓ {down} · ↑ {up}", L("limits", "пределы"))
             });
 

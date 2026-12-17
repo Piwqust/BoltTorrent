@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{Torrent, Tracker},
+    api::{RemovedTracker, Torrent, Tracker, TrackerRow},
     format::duration,
     i18n::L,
     present::human_error,
@@ -67,6 +67,53 @@ fn td(w: Option<f32>, right: bool) -> Div {
 }
 
 impl DetailsView {
+    /// Takes a tracker off the torrent, by its address, and offers it back in a toast.
+    fn remove_tracker(&mut self, hash: String, row: &TrackerRow, cx: &mut Context<Self>) {
+        let (h, id, url) = (hash.clone(), row.id, row.url.clone());
+        let task = self.call(
+            L("Couldn't remove the tracker", "Не удалось убрать трекер"),
+            move |b| b.remove_tracker(&h, id),
+            cx,
+        );
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let gone = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.hash.as_deref() == Some(hash.as_str()) {
+                    this.load_trackers(cx);
+                }
+                if let Some(gone) = gone {
+                    this.offer_tracker(hash, &url, gone, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// "Tracker … removed" with «Undo»: back to the place it had.
+    fn offer_tracker(
+        &mut self,
+        hash: String,
+        url: &str,
+        gone: RemovedTracker,
+        cx: &mut Context<Self>,
+    ) {
+        let host = bolttorrent_core::host_of(url);
+        self.offer_back(
+            l2(
+                format!("Tracker {host} removed"),
+                format!("Трекер {host} убран"),
+            ),
+            L(
+                "Couldn't put the tracker back",
+                "Не удалось вернуть трекер",
+            ),
+            hash.clone(),
+            move |b| b.restore_tracker(&hash, gone.clone()),
+            Self::load_trackers,
+            cx,
+        );
+    }
+
     pub(super) fn render_trackers(
         &mut self,
         t: &Torrent,
@@ -328,8 +375,8 @@ impl DetailsView {
             None => ui::note(L("Loading…", "Загружаем…"), p).into_any_element(),
             Some(rows) => {
                 let mut ul = div().mt(px(6.)).mb(px(8.)).flex().flex_col().gap(px(2.));
-                for r in rows {
-                    let (h, index, url) = (t.info_hash.clone(), r.index, r.url.clone());
+                for (index, r) in rows.iter().enumerate() {
+                    let (h, row, url) = (t.info_hash.clone(), r.clone(), r.url.clone());
                     ul = ul.child(
                         div()
                             .flex()
@@ -355,25 +402,14 @@ impl DetailsView {
                                     &l2(format!("Remove {url}"), format!("Убрать {url}")),
                                     p,
                                 )
+                                .debug_selector(move || format!("dt-url-rm-{index}"))
                                 .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        let h = h.clone();
-                                        let task = this.call(
-                                            L(
-                                                "Couldn't remove the tracker",
-                                                "Не удалось убрать трекер",
-                                            ),
-                                            move |b| b.remove_tracker(&h, index),
-                                            cx,
-                                        );
-                                        cx.spawn(
-                                        async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                                            task.await;
-                                            let _ =
-                                                this.update(cx, |this, cx| this.load_trackers(cx));
-                                        },
-                                    )
-                                    .detach();
+                                    move |this, ev: &gpui_kit::ClickEvent, _, cx| {
+                                        // The second click of a double one lands on the tracker
+                                        // that moved up into this place.
+                                        if ev.click_count() < 2 {
+                                            this.remove_tracker(h.clone(), &row, cx);
+                                        }
                                     },
                                 )),
                             ),
@@ -401,7 +437,7 @@ impl DetailsView {
             );
             if !empty {
                 add = add.on_click(cx.listener(move |this, _, _, cx| {
-                    let (h, urls) = (h.clone(), urls.clone());
+                    let (hash, h, urls) = (h.clone(), h.clone(), urls.clone());
                     let task = this.call(
                         L("Couldn't add the trackers", "Не удалось добавить трекеры"),
                         move |b| b.add_trackers(&h, urls),
@@ -410,9 +446,12 @@ impl DetailsView {
                     cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                         if task.await.is_some() {
                             let _ = this.update(cx, |this, cx| {
-                                this.clear_trackers_box = true;
-                                this.load_trackers(cx);
-                                cx.notify();
+                                // Another torrent's box by now keeps what is typed in it.
+                                if this.hash.as_deref() == Some(hash.as_str()) {
+                                    this.clear_trackers_box = true;
+                                    this.load_trackers(cx);
+                                    cx.notify();
+                                }
                             });
                         }
                     })

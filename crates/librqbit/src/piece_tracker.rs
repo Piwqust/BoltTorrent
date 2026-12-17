@@ -15,7 +15,7 @@ use std::{
 };
 
 use buffers::ByteBuf;
-use librqbit_core::lengths::ValidPieceIndex;
+use librqbit_core::lengths::{ChunkInfo, ValidPieceIndex};
 use peer_binary_protocol::Piece;
 
 use crate::{
@@ -58,6 +58,8 @@ pub(crate) fn file_priority_order_for(
 pub struct InflightPiece {
     pub peer: PeerHandle,
     pub started: Instant,
+    /// BoltTorrent: some of its blocks came from a peer it was taken from.
+    pub mixed: bool,
 }
 
 /// Result of attempting to acquire a piece.
@@ -72,6 +74,16 @@ pub enum AcquireResult {
     },
     /// No pieces are available for this peer.
     NoneAvailable,
+}
+
+/// BoltTorrent: whether a peer should ask for a block of a piece it was given.
+#[derive(Debug, PartialEq, Eq)]
+pub enum BlockNeed {
+    Needed,
+    /// The peer the piece was taken from had sent it already.
+    Written,
+    /// The piece went to another peer, or is complete.
+    NotOurs,
 }
 
 /// Parameters for acquiring a piece.
@@ -108,6 +120,9 @@ where
 pub struct PieceTracker {
     chunks: ChunkTracker,
     inflight: HashMap<ValidPieceIndex, InflightPiece>,
+    /// BoltTorrent: the peers that choke us now. They send nothing, so a peer with nothing else
+    /// to do may take the pieces they hold at once.
+    choking: HashSet<PeerHandle>,
 }
 
 impl PieceTracker {
@@ -118,6 +133,7 @@ impl PieceTracker {
         Self {
             chunks,
             inflight: HashMap::new(),
+            choking: HashSet::new(),
         }
     }
 
@@ -135,6 +151,10 @@ impl PieceTracker {
         for piece in self.inflight.into_keys() {
             self.chunks.mark_piece_broken_if_not_have(piece);
         }
+        // BoltTorrent: and those whose hash was being checked at this moment. They are neither
+        // in flight nor had, and nobody will mark them any more: without this the torrent
+        // stayed unfinished until the next recheck.
+        self.chunks.queue_missing_pieces();
         self.chunks
     }
 
@@ -145,7 +165,8 @@ impl PieceTracker {
     /// The acquisition strategy is:
     /// 1. Try to steal a piece from a peer that's 10x slower
     /// 2. Try to reserve a piece from the queue (priority pieces first)
-    /// 3. Try to steal a piece from a peer that's 3x slower
+    /// 3. BoltTorrent: try to take a piece from a peer that chokes us
+    /// 4. Try to steal a piece from a peer that's 3x slower
     ///
     /// If `Stolen` is returned, the caller MUST call `peers.on_steal()` to notify
     /// the old peer and update counters.
@@ -163,11 +184,21 @@ impl PieceTracker {
         // 2. Try reserve from priority_pieces then queued pieces
         // First check priority pieces that aren't already downloaded or in-flight
         for piece in &mut req.priority_pieces {
-            if !self.chunks.is_piece_have(piece)
-                && !self.inflight.contains_key(&piece)
-                && (req.peer_has_piece)(piece)
-            {
-                return self.reserve_piece(piece, req.peer);
+            if self.chunks.is_piece_have(piece) || !(req.peer_has_piece)(piece) {
+                continue;
+            }
+            match self.inflight.get(&piece) {
+                None => return self.reserve_piece(piece, req.peer),
+                Some(info)
+                    if info.peer != req.peer
+                        && self.choking.contains(&info.peer)
+                        && (req.can_steal)(piece) =>
+                {
+                    if let Some(result) = self.hand_over(piece, req.peer) {
+                        return result;
+                    }
+                }
+                Some(_) => {}
             }
         }
 
@@ -183,7 +214,23 @@ impl PieceTracker {
             return self.reserve_piece(piece, req.peer);
         }
 
-        // 3. Try steal with 3x threshold (moderately slow peer)
+        // 3. Take a piece from a peer that chokes us.
+        if !self.choking.is_empty() {
+            let held = self
+                .inflight
+                .iter()
+                .filter(|(_, info)| info.peer != req.peer && self.choking.contains(&info.peer))
+                .filter(|(p, _)| (req.peer_has_piece)(**p) && (req.can_steal)(**p))
+                .max_by_key(|(_, info)| info.started.elapsed())
+                .map(|(p, _)| *p);
+            if let Some(piece) = held
+                && let Some(result) = self.hand_over(piece, req.peer)
+            {
+                return result;
+            }
+        }
+
+        // 4. Try steal with 3x threshold (moderately slow peer)
         if let Some(result) = self.try_steal(&req, 3.0) {
             return result;
         }
@@ -199,6 +246,7 @@ impl PieceTracker {
             InflightPiece {
                 peer,
                 started: Instant::now(),
+                mixed: false,
             },
         );
         AcquireResult::Reserved(piece)
@@ -220,32 +268,62 @@ impl PieceTracker {
 
         // Find the slowest piece from another peer that exceeds threshold
         // and that the stealing peer actually has (can download)
-        let (piece, old_peer, _) = self
+        let (piece, _) = self
             .inflight
             .iter()
             .filter(|(_, info)| info.peer != req.peer)
             .filter(|(p, _)| (req.peer_has_piece)(**p))
-            .map(|(p, info)| (*p, info.peer, info.started.elapsed()))
-            .filter(|(_, _, elapsed)| *elapsed >= min_elapsed)
-            .max_by_key(|(_, _, elapsed)| *elapsed)?;
+            .map(|(p, info)| (*p, info.started.elapsed()))
+            .filter(|(_, elapsed)| *elapsed >= min_elapsed)
+            .max_by_key(|(_, elapsed)| *elapsed)?;
 
         // Check can_steal (e.g., per_piece_lock)
         if !(req.can_steal)(piece) {
             return None;
         }
 
-        // Update ownership (piece stays in inflight, just changes owner)
-        let info = self.inflight.get_mut(&piece)?;
-        info.peer = req.peer;
-        info.started = Instant::now();
+        self.hand_over(piece, req.peer)
+    }
 
-        Some(AcquireResult::Stolen {
-            piece,
-            from_peer: old_peer,
-        })
+    /// Update ownership (piece stays in inflight, just changes owner)
+    fn hand_over(&mut self, piece: ValidPieceIndex, to: PeerHandle) -> Option<AcquireResult> {
+        let info = self.inflight.get_mut(&piece)?;
+        let from_peer = std::mem::replace(&mut info.peer, to);
+        info.started = Instant::now();
+        info.mixed |= self.chunks.has_written_chunks(piece);
+        Some(AcquireResult::Stolen { piece, from_peer })
+    }
+
+    /// BoltTorrent: `peer` choked or unchoked us. Returns whether it holds pieces.
+    pub fn set_choking(&mut self, peer: PeerHandle, choking: bool) -> bool {
+        if choking {
+            self.choking.insert(peer);
+        } else {
+            self.choking.remove(&peer);
+        }
+        self.inflight.values().any(|info| info.peer == peer)
+    }
+
+    /// BoltTorrent: whether `peer` should ask for this block of a piece it was given.
+    pub fn block_need(&self, peer: PeerHandle, chunk: &ChunkInfo) -> BlockNeed {
+        match self.inflight.get(&chunk.piece_index) {
+            Some(info) if info.peer == peer => {
+                if self.chunks.is_chunk_written(chunk) {
+                    BlockNeed::Written
+                } else {
+                    BlockNeed::Needed
+                }
+            }
+            _ => BlockNeed::NotOurs,
+        }
     }
 
     // === PIECE COMPLETION ===
+
+    /// BoltTorrent: the peer that holds the piece did not send all of it.
+    pub fn is_mixed(&self, piece: ValidPieceIndex) -> bool {
+        self.inflight.get(&piece).is_some_and(|info| info.mixed)
+    }
 
     /// Remove piece from inflight tracking (e.g., after all chunks received).
     ///
@@ -272,6 +350,7 @@ impl PieceTracker {
     /// Moves all pieces owned by the peer from IN_FLIGHT back to QUEUED.
     /// Returns the number of pieces released.
     pub fn release_pieces_owned_by(&mut self, peer: PeerHandle) -> usize {
+        self.choking.remove(&peer);
         // Collect pieces to release (can't modify while iterating)
         let pieces_to_release: Vec<_> = self
             .inflight
@@ -683,6 +762,113 @@ mod tests {
         match result {
             AcquireResult::Reserved(p) => assert_eq!(p.get(), 0),
             _ => panic!("Expected to reserve piece 0 after into_chunks"),
+        }
+    }
+
+    /// The pieces of a peer that chokes us go to a peer with nothing else to do, at once, and
+    /// it asks only for the blocks that are missing.
+    #[test]
+    fn pieces_of_a_choking_peer_are_taken_over() {
+        let lengths = Lengths::new(16384 * 8, 16384 * 4).unwrap();
+        let file_infos = vec![crate::file_info::FileInfo {
+            relative_filename: "test.dat".into(),
+            offset_in_torrent: 0,
+            len: 16384 * 8,
+            piece_range: 0..2,
+            attrs: Default::default(),
+        }];
+        let order = make_default_file_priorities(&file_infos);
+        let bits = |b: u8| BF::from_boxed_slice(vec![b].into_boxed_slice());
+        let chunks =
+            ChunkTracker::new(bits(0).into_dyn(), bits(0b1100_0000), lengths, &file_infos).unwrap();
+        let mut tracker = PieceTracker::new(chunks);
+        let acquire = |t: &mut PieceTracker, id: u8, streamed: Option<ValidPieceIndex>| {
+            t.acquire_piece(AcquireRequest {
+                peer: peer(id),
+                peer_avg_time: None,
+                priority_pieces: streamed.into_iter(),
+                file_priorities: &order,
+                file_infos: &file_infos,
+                peer_has_piece: |_| true,
+                can_steal: |_| true,
+            })
+        };
+        let AcquireResult::Reserved(a) = acquire(&mut tracker, 1, None) else {
+            panic!()
+        };
+        let AcquireResult::Reserved(b) = acquire(&mut tracker, 1, None) else {
+            panic!()
+        };
+        let block = [0u8; 16384];
+        tracker.mark_chunk_downloaded(&Piece::from_data(a.get(), 0, &block));
+        let chunks_of = |p| lengths.iter_chunk_infos(p).collect::<Vec<_>>();
+        assert_eq!(tracker.block_need(peer(1), &chunks_of(a)[1]), BlockNeed::Needed);
+
+        assert!(matches!(
+            acquire(&mut tracker, 2, None),
+            AcquireResult::NoneAvailable
+        ));
+        assert!(tracker.set_choking(peer(1), true));
+        // A stream's piece first.
+        assert!(matches!(
+            acquire(&mut tracker, 2, Some(a)),
+            AcquireResult::Stolen { piece, from_peer } if piece == a && from_peer == peer(1)
+        ));
+        assert!(tracker.is_mixed(a) && !tracker.is_mixed(b));
+        assert_eq!(tracker.block_need(peer(1), &chunks_of(a)[1]), BlockNeed::NotOurs);
+        assert_eq!(tracker.block_need(peer(2), &chunks_of(a)[0]), BlockNeed::Written);
+        assert_eq!(tracker.block_need(peer(2), &chunks_of(a)[1]), BlockNeed::Needed);
+        assert!(matches!(
+            acquire(&mut tracker, 2, None),
+            AcquireResult::Stolen { piece, .. } if piece == b
+        ));
+        assert!(!tracker.is_mixed(b), "nothing of it had come");
+        // Nothing is taken from the peer itself, or from one that does not choke us.
+        assert!(!tracker.set_choking(peer(1), true));
+        assert!(matches!(
+            acquire(&mut tracker, 2, None),
+            AcquireResult::NoneAvailable
+        ));
+        assert!(matches!(
+            acquire(&mut tracker, 1, None),
+            AcquireResult::NoneAvailable
+        ));
+    }
+
+    /// A pause between a piece's last block and the end of its hash check.
+    #[test]
+    fn into_chunks_queues_a_piece_that_was_being_checked() {
+        let mut tracker = PieceTracker::new(make_test_chunk_tracker(3));
+        let file_infos = make_test_file_infos(3);
+        let order = make_default_file_priorities(&file_infos);
+        let taken = take_all(&mut tracker, &file_infos, &order, None);
+        assert_eq!(taken.len(), 3);
+        let piece = |i: u32| {
+            let p = tracker.chunks().get_lengths().validate_piece_index(i);
+            p.unwrap()
+        };
+        let (p0, p1, p2) = (piece(0), piece(1), piece(2));
+        // 0 is had, 1 is complete and being checked, 2 is in flight.
+        let block = [0u8; 16384];
+        for p in [p0, p1] {
+            assert!(matches!(
+                tracker.mark_chunk_downloaded(&Piece::from_data(p.get(), 0, &block)),
+                Some(ChunkMarkingResult::Completed)
+            ));
+            tracker.take_inflight(p);
+        }
+        tracker.mark_piece_hash_ok(p0);
+
+        let mut tracker = PieceTracker::new(tracker.into_chunks());
+        let mut taken = take_all(&mut tracker, &file_infos, &order, None);
+        taken.sort_unstable();
+        assert_eq!(taken, vec![1, 2]);
+        // And its block is wanted again, not "done by someone else".
+        for p in [p1, p2] {
+            assert!(matches!(
+                tracker.mark_chunk_downloaded(&Piece::from_data(p.get(), 0, &block)),
+                Some(ChunkMarkingResult::Completed)
+            ));
         }
     }
 

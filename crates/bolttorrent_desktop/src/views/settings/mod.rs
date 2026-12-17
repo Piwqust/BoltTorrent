@@ -37,6 +37,7 @@ mod i2p;
 mod peerlist;
 mod preview;
 mod privacy;
+mod qb_import;
 mod search;
 mod search_plugins;
 mod speed;
@@ -44,6 +45,10 @@ pub mod updates;
 pub(in crate::views) mod ui;
 mod watch_opts;
 mod webui;
+/// Every saver of this card: quick changes keep each other, «Сохранено» only after the engine
+/// said yes, «Отменить» puts back what was there.
+#[cfg(test)]
+mod savers_test;
 
 use crate::theme::KeyStop as _;
 use std::{
@@ -69,7 +74,7 @@ use crate::{
         AdapterInfo, AppSettings, Associations, EngineOptions, EngineSettings, Indexer, Snapshot,
     },
     i18n::{L, Lang, lang},
-    model::{AppModel, SettingsSection, ToastTone},
+    model::{AppModel, Lane, Saving, SettingsSection, ToastAction, ToastTone},
     motion,
     tabs::TabId,
     theme::{self, Palette, size as sz},
@@ -106,6 +111,8 @@ pub(super) enum Key {
     ApiPort,
     DiskGuardMinGb,
     CatName,
+    /// The new name of the category whose pencil was pressed.
+    CatRename,
     /// The name the user gives a tab of the title bar (Layout).
     TabName(TabId),
     // qBittorrent parity (limits.rs): Quiet mode limits, share limits, queue, slots.
@@ -155,6 +162,9 @@ enum Load<T> {
 pub(super) struct Turns<T> {
     busy: bool,
     next: Option<T>,
+    /// The toast of the change saved last with the save on its way, and with the next one.
+    said: Option<Announce>,
+    next_said: Option<Announce>,
 }
 
 impl<T> Default for Turns<T> {
@@ -162,6 +172,8 @@ impl<T> Default for Turns<T> {
         Self {
             busy: false,
             next: None,
+            said: None,
+            next_said: None,
         }
     }
 }
@@ -180,11 +192,22 @@ impl<T> Turns<T> {
         None
     }
 
-    /// The save on its way came back: the one to send next, if any (else the turn is over).
-    pub(super) fn done(&mut self) -> Option<T> {
+    /// The toast for the change `ask` was just called with.
+    pub(super) fn announce(&mut self, a: Option<Announce>) {
+        if self.next.is_some() {
+            self.next_said = a;
+        } else {
+            self.said = a;
+        }
+    }
+
+    /// The save on its way came back (`ok`: it was saved): the one to send next, if any (else
+    /// the turn is over), and the toast to show now.
+    pub(super) fn done(&mut self, ok: bool) -> (Option<T>, Option<Announce>) {
         let next = self.next.take();
         self.busy = next.is_some();
-        next
+        let said = std::mem::replace(&mut self.said, self.next_said.take());
+        (next, said.filter(|_| ok))
     }
 
     /// Whether a save is on its way (a reload now could show the value before it).
@@ -307,6 +330,13 @@ type Undo = Box<dyn FnOnce(&mut SettingsView, &mut Context<SettingsView>)>;
 /// What a folder row does with the folder picked (or None: cleared).
 pub(super) type SaveFolder = Rc<dyn Fn(&mut SettingsView, Option<String>, &mut Context<SettingsView>)>;
 
+/// The toast of a change still on its way to the engine: the row it names and how to take the
+/// change back (`announce_later`).
+pub(super) struct Announce {
+    name: Option<SharedString>,
+    undo: Undo,
+}
+
 /// The change saved last: what the toast names, and how to take it back.
 struct Saved {
     name: Option<SharedString>,
@@ -319,18 +349,16 @@ struct Saved {
 /// How long the toast «Сохранено · Отменить» stays.
 const SAVED_FOR: Duration = Duration::from_secs(6);
 
-/// «Вернуть всё» of «Изменено вами», or taking it back, one row at a time: many savers build
-/// on the engine's last snapshot, so the next row is put back only once the one before reads
-/// as done (or after `BULK_PATIENCE` looks).
+/// «Вернуть всё» of «Изменено вами», one row at a time: a row's reset is found when the page is
+/// drawn, so the next one goes once the one before reads as done (or after `BULK_PATIENCE`
+/// looks).
 struct Bulk {
-    /// Taking «Вернуть всё» back (else: putting rows back to their defaults).
-    undo: bool,
     /// The rows still to put back, in order.
     todo: Vec<SharedString>,
-    /// The row being put back (or brought back) and how many looks it has had.
+    /// The row being put back and how many looks it has had.
     current: Option<(SharedString, u32)>,
-    /// What «Отменить» runs for each row put back, in order.
-    undos: Vec<(SharedString, Undo)>,
+    /// What «Отменить» runs for each change made, in order.
+    undos: Vec<Undo>,
     /// How many rows went back to their defaults.
     done: usize,
 }
@@ -637,6 +665,8 @@ pub struct SettingsView {
     idx_subs: Vec<Subscription>,
     /// The folder of the category being added.
     cat_folder: Option<String>,
+    /// The category being renamed, and what is wrong with the name typed.
+    cat_rename: Option<(String, Option<String>)>,
     cat_error: Option<String>,
     /// «Оформление»: the open font list, the search and colour boxes.
     look_page: appearance::Page,
@@ -647,6 +677,8 @@ pub struct SettingsView {
     web: webui::WebPage,
     /// «Загрузки»: the box of excluded file names.
     dl_page: downloads::Page,
+    /// «Загрузки»: what qBittorrent on this computer has to bring over.
+    qb: qb_import::Page,
     /// «Уведомления» and «RSS».
     alerts: alerts::AlertsPage,
     /// «Поиск»: search plugins, Python and the search tabs.
@@ -722,12 +754,14 @@ impl SettingsView {
             idx_busy: false,
             idx_subs: Vec::new(),
             cat_folder: None,
+            cat_rename: None,
             cat_error: None,
             look_page: appearance::Page::default(),
             row_drop: None,
             net: netx::NetPage::default(),
             web: webui::WebPage::default(),
             dl_page: downloads::Page::default(),
+            qb: qb_import::Page::default(),
             alerts: alerts::AlertsPage::default(),
             plug: search_plugins::Page::default(),
             i2p: i2p::I2pPage::default(),
@@ -886,7 +920,6 @@ impl SettingsView {
         }
         self.saved = None;
         self.bulk = Some(Bulk {
-            undo: false,
             todo,
             current: None,
             undos: Vec::new(),
@@ -895,19 +928,18 @@ impl SettingsView {
         self.run_bulk(cx);
     }
 
-    /// «Отменить» after «Вернуть всё»: what each row had comes back, one after another.
-    fn start_undo_all(&mut self, undos: Vec<(SharedString, Undo)>, cx: &mut Context<Self>) {
-        if self.bulk.is_some() || undos.is_empty() {
+    /// «Отменить» after «Вернуть всё»: every change is taken back, the last one first, so that
+    /// rows saved together (both speed limits, the switches of one network) end as they were.
+    fn start_undo_all(&mut self, undos: Vec<Undo>, cx: &mut Context<Self>) {
+        if self.bulk.is_some() {
             return;
         }
-        self.bulk = Some(Bulk {
-            undo: true,
-            todo: Vec::new(),
-            current: None,
-            undos,
-            done: 0,
-        });
-        self.run_bulk(cx);
+        self.undoing = true;
+        for undo in undos.into_iter().rev() {
+            undo(self, cx);
+        }
+        self.undoing = false;
+        cx.notify();
     }
 
     /// Steps the bulk change every `BULK_STEP` until it is done.
@@ -941,53 +973,74 @@ impl SettingsView {
     }
 
     /// One look at the bulk change: the next row's reset to run (outside this update), or
-    /// None while the last one has not taken yet. Taking it back runs the undos here.
+    /// None while the last one has not taken yet.
     fn bulk_step(&mut self, cx: &mut Context<Self>) -> Option<ui::Reset> {
         self.bulk.as_ref()?;
         // The next frame finds the rows again for the step after this one.
         cx.notify();
         let changed = self.changed_now();
         let b = self.bulk.as_mut()?;
-        if !b.undo {
-            if let Some((id, looks)) = b.current.as_mut() {
-                if changed.contains_key(id) && *looks < BULK_PATIENCE {
-                    *looks += 1;
-                    return None;
-                }
-                if !changed.contains_key(id) {
-                    b.done += 1;
-                }
-                b.current = None;
-            }
-            while !b.todo.is_empty() {
-                let id = b.todo.remove(0);
-                if let Some(f) = changed.get(&id) {
-                    b.current = Some((id, 0));
-                    return Some(f.clone());
-                }
-            }
-            self.finish_reset_all(cx);
-            return None;
-        }
         if let Some((id, looks)) = b.current.as_mut() {
-            if !changed.contains_key(id) && *looks < BULK_PATIENCE {
+            if changed.contains_key(id) && *looks < BULK_PATIENCE {
                 *looks += 1;
                 return None;
             }
+            if !changed.contains_key(id) {
+                b.done += 1;
+            }
             b.current = None;
         }
-        if b.undos.is_empty() {
-            self.bulk = None;
-            cx.notify();
-            return None;
+        while !b.todo.is_empty() {
+            let id = b.todo.remove(0);
+            if let Some(f) = changed.get(&id) {
+                b.current = Some((id, 0));
+                return Some(f.clone());
+            }
         }
-        let (id, undo) = b.undos.remove(0);
-        b.current = Some((id, 0));
-        self.undoing = true;
-        undo(self, cx);
-        self.undoing = false;
-        cx.notify();
+        self.finish_reset_all(cx);
         None
+    }
+
+    /// Settings closed during «Вернуть всё»: the rows left go back at once, and the window's own
+    /// toast offers to take it all back (the card with its toast is gone).
+    fn finish_reset_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(b) = self.bulk.as_mut() else { return };
+        let changed: HashMap<SharedString, ui::Reset> =
+            self.changed_resets.iter().cloned().collect();
+        let rest: Vec<ui::Reset> = std::mem::take(&mut b.todo)
+            .iter()
+            .filter_map(|id| changed.get(id).cloned())
+            .collect();
+        b.done += rest.len() + usize::from(b.current.take().is_some());
+        let this = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            let click = ClickEvent::Keyboard(Default::default());
+            for f in rest {
+                f(&click, window, cx);
+            }
+            let _ = this.update(cx, |this, cx| {
+                let Some(b) = this.bulk.take() else { return };
+                let undos = RefCell::new(Some(b.undos));
+                let view = cx.weak_entity();
+                let undo = ToastAction {
+                    label: L("Undo", "Отменить").to_owned(),
+                    run: Rc::new(move |_: &mut AppModel, cx: &mut Context<AppModel>| {
+                        let Some(undos) = undos.take() else { return };
+                        let view = view.clone();
+                        cx.defer(move |cx| {
+                            let _ = view.update(cx, |v, cx| v.start_undo_all(undos, cx));
+                        });
+                    }),
+                };
+                let text = tr(
+                    format!("Reset to default: {}", b.done),
+                    format!("Возвращено как было: {}", b.done),
+                );
+                this.model.update(cx, |m, cx| {
+                    m.toast(text, ToastTone::Ok, Some(8), Some(undo), cx);
+                });
+            });
+        });
     }
 
     /// Every row is back: the toast names how many, and «Отменить» brings them all back.
@@ -1034,6 +1087,7 @@ impl SettingsView {
                 if let Some(f) = self.fields.get(&Key::CatName) {
                     f.state.update(cx, |s, cx| s.set_value("", window, cx));
                 }
+                self.qb_enter(cx);
             }
             _ => {}
         }
@@ -1206,6 +1260,14 @@ impl SettingsView {
             }
             return;
         }
+        if key == Key::CatRename {
+            if let Some((_, error)) = &mut self.cat_rename
+                && error.take().is_some()
+            {
+                cx.notify();
+            }
+            return;
+        }
         if self.fields.get(&key).is_none_or(|f| f.error.is_none()) {
             return;
         }
@@ -1220,7 +1282,7 @@ impl SettingsView {
             Key::LockPw => raw.chars().count() < 4,
             Key::DhtNodes => dht_nodes(t).is_err(),
             Key::RunOnDone => bolttorrent_services::check_program(t).is_err(),
-            Key::CatName | Key::TabName(_) => false,
+            Key::CatName | Key::CatRename | Key::TabName(_) => false,
             _ => number_check(key, t).is_err(),
         };
         if !still {
@@ -1241,6 +1303,29 @@ impl SettingsView {
         if let Some(t) = pressed {
             ui::touch(t);
         }
+        // Left by closing Settings: nobody sees the error under the box.
+        if !self.model.read(cx).settings_open {
+            self.tell_refused(cx);
+        }
+    }
+
+    /// The boxes whose value was refused go back to the saved one, as Settings closes or
+    /// another page opens; a toast says what was not saved and why.
+    fn tell_refused(&mut self, cx: &mut Context<Self>) {
+        let mut told = None;
+        for (key, f) in &mut self.fields {
+            if let Some(why) = f.error.take() {
+                f.synced = None;
+                told = Some((self.titles.get(key).cloned(), why));
+            }
+        }
+        let Some((title, why)) = told else { return };
+        let text = match title {
+            Some(t) => tr(format!("Not saved: {t}. {why}"), format!("Не сохранено: {t}. {why}")),
+            None => tr(format!("Not saved. {why}"), format!("Не сохранено. {why}")),
+        };
+        self.model
+            .update(cx, |m, cx| m.toast(text, ToastTone::Error, None, None, cx));
     }
 
     fn commit_box(&mut self, key: Key, enter: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1248,6 +1333,15 @@ impl SettingsView {
             Key::CatName => {
                 if enter {
                     self.add_category(window, cx);
+                }
+            }
+            // As a file's name: Enter renames, a click elsewhere keeps the old name.
+            Key::CatRename => {
+                if enter {
+                    self.rename_typed(cx);
+                } else {
+                    self.cat_rename = None;
+                    cx.notify();
                 }
             }
             // Enter in Air's port box is its «Set»; leaving it keeps the text for the button.
@@ -1282,12 +1376,9 @@ impl SettingsView {
             .update(cx, |m, cx| m.edit_tabs(|tabs| tabs.set_name(t, &text), cx));
     }
 
+    /// The engine's settings with the changes still on their way to it.
     fn engine(&self, cx: &Context<Self>) -> Option<EngineSettings> {
-        self.model
-            .read(cx)
-            .snap
-            .as_ref()
-            .map(|s| s.settings.clone())
+        self.model.read(cx).engine_now()
     }
 
     fn app(&self, cx: &Context<Self>) -> Option<AppSettings> {
@@ -1315,10 +1406,12 @@ impl SettingsView {
         let Some(s) = self.engine(cx) else { return };
         match key {
             Key::Up | Key::Down => {
-                let (up, down, what) = if key == Key::Up {
+                let (old_up, old_down) = s.normal_limits();
+                let (up, down, old, what) = if key == Key::Up {
                     (
                         v,
-                        s.download_limit_kib,
+                        old_down,
+                        old_up,
                         L(
                             "Couldn't change the upload limit",
                             "Не удалось сменить предел отдачи",
@@ -1326,22 +1419,21 @@ impl SettingsView {
                     )
                 } else {
                     (
-                        s.upload_limit_kib,
+                        old_up,
                         v,
+                        old_down,
                         L(
                             "Couldn't change the download limit",
                             "Не удалось сменить предел загрузки",
                         ),
                     )
                 };
-                self.model.update(cx, |m, cx| {
-                    let call = m.backend().set_limits(up, down);
-                    m.act(what, call, cx).detach();
-                });
-                let (old_up, old_down) = (s.upload_limit_kib, s.download_limit_kib);
-                self.saved(
-                    move |this, cx| this.call(what, cx, move |b| b.set_limits(old_up, old_down)),
+                self.change_engine(
+                    what,
                     cx,
+                    move |s| s.set_normal_limits(up, down),
+                    move |b| b.set_normal_limits(up, down),
+                    move |this, cx| this.save_number(key, old, cx),
                 );
             }
             Key::SchUp => self.edit_app(cx, |a| a.schedule.up_kib = v),
@@ -1373,22 +1465,30 @@ impl SettingsView {
                 cx,
                 |o| o.max_active_seeds = v,
             ),
-            Key::SeedTime => self.save_engine(
-                L(
-                    "Couldn't change the seed time limit",
-                    "Не удалось сменить предел времени раздачи",
-                ),
-                cx,
-                |o| o.default_seed_time_mins = v,
-            ),
+            Key::SeedTime => {
+                let Some(next) = self.share_try(cx, |t| t.seed_time_mins = v) else {
+                    return;
+                };
+                self.ask_removals(next, cx, move |this, cx| {
+                    this.save_engine(
+                        L(
+                            "Couldn't change the seed time limit",
+                            "Не удалось сменить предел времени раздачи",
+                        ),
+                        cx,
+                        |o| o.default_seed_time_mins = v,
+                    )
+                })
+            }
             Key::Downloads => {
                 if let Some(n) = v {
-                    let what = L("Couldn't change the queue", "Не удалось изменить очередь");
-                    self.call(what, cx, move |b| b.set_max_active(n));
                     let old = s.max_active_downloads;
-                    self.saved(
-                        move |this, cx| this.call(what, cx, move |b| b.set_max_active(old)),
+                    self.change_engine(
+                        L("Couldn't change the queue", "Не удалось изменить очередь"),
                         cx,
+                        move |s| s.max_active_downloads = n,
+                        move |b| b.set_max_active(n),
+                        move |this, cx| this.save_number(Key::Downloads, Some(old), cx),
                     );
                 }
             }
@@ -1503,7 +1603,7 @@ impl SettingsView {
     /// changed back).
     fn edit_app(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut AppSettings)) {
         let old = self.app(cx);
-        self.model.update(cx, |m, cx| {
+        let saved = self.model.update(cx, |m, cx| {
             m.save_app_settings(
                 L(
                     "Couldn't save the settings",
@@ -1511,18 +1611,24 @@ impl SettingsView {
                 ),
                 edit,
                 cx,
-            );
+            )
         });
-        self.app_saved(old, cx);
+        self.app_saved(old, saved, cx);
     }
 
     /// The app's settings were saved over `old`: «Отменить» puts back what changed. (Apart
     /// from `edit_app`: a closure made in a generic fn would make the next call generic again.)
-    fn app_saved(&mut self, old: Option<AppSettings>, cx: &mut Context<Self>) {
+    fn app_saved(
+        &mut self,
+        old: Option<AppSettings>,
+        saved: Saving,
+        cx: &mut Context<Self>,
+    ) {
         if let (Some(old), Some(new)) = (old, self.app(cx))
             && old != new
         {
-            self.saved(
+            self.saved_when(
+                saved.ok(),
                 move |this, cx| this.edit_app(cx, move |a| carry_app(a, &new, &old)),
                 cx,
             );
@@ -1540,45 +1646,100 @@ impl SettingsView {
         let what = what.to_owned();
         let old = self.model.read(cx).engine_options_now();
         let w = what.clone();
-        self.model.update(cx, |m, cx| {
-            m.save_engine_options(w, edit, cx);
-        });
-        self.engine_saved(what, old, cx);
+        let saved = self
+            .model
+            .update(cx, |m, cx| m.save_engine_options(w, edit, cx));
+        self.engine_saved(what, old, saved, cx);
     }
 
     /// The engine options were saved over `old`: «Отменить» puts back what changed.
-    fn engine_saved(&mut self, what: String, old: Option<EngineOptions>, cx: &mut Context<Self>) {
+    fn engine_saved(
+        &mut self,
+        what: String,
+        old: Option<EngineOptions>,
+        saved: Saving,
+        cx: &mut Context<Self>,
+    ) {
         let new = self.model.read(cx).engine_options_now();
         if let (Some(old), Some(new)) = (old, new)
             && old != new
         {
-            self.saved(
+            self.saved_when(
+                saved.ok(),
                 move |this, cx| this.save_engine(&what, cx, move |o| carry_engine(o, &new, &old)),
                 cx,
             );
         }
     }
 
+    /// Changes the engine's settings with one of its calls (`AppModel::save_engine_settings`:
+    /// `shown` is what the rows show meanwhile); `undo` is what «Отменить» runs.
+    pub(super) fn change_engine(
+        &mut self,
+        what: &str,
+        cx: &mut Context<Self>,
+        shown: impl Fn(&mut EngineSettings) + 'static,
+        call: impl FnOnce(&dyn crate::api::Backend) -> crate::api::Call<()> + 'static,
+        undo: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        let saved = self.model.update(cx, |m, cx| {
+            m.save_engine_settings(Lane::Settings, what, shown, call, cx)
+        });
+        self.saved_when(saved.ok(), undo, cx);
+    }
+
     /// A change was saved: the toast «Сохранено: <row> · Отменить» comes for 6 s, named after
     /// the row pressed last (or the box left), and `undo` waits for «Отменить» (it saves what
-    /// was there before; that save shows no toast). Every saver calls it after it sent a change.
+    /// was there before; that save shows no toast). For what is saved at once; a change sent to
+    /// the engine or a service goes through `saved_when`.
     pub(super) fn saved(
         &mut self,
         undo: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        let a = self.announce_later(Box::new(undo));
+        self.say(a, cx);
+    }
+
+    /// `saved` for a change on its way: the toast comes once `done` says it was saved. A failed
+    /// one has the toast of its own that says why.
+    pub(super) fn saved_when(
+        &mut self,
+        done: impl Future<Output = bool> + 'static,
+        undo: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let a = self.announce_later(Box::new(undo));
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            if done.await {
+                let _ = this.update(cx, |this, cx| this.say(a, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// The toast for a change just sent, named after the row pressed. None for a change that
+    /// «Отменить» makes, and during «Вернуть всё», which keeps the undo for its own toast.
+    pub(super) fn announce_later(&mut self, undo: Undo) -> Option<Announce> {
         if self.undoing {
-            return;
+            return None;
         }
-        // «Вернуть всё» keeps each row's undo for its own «Отменить».
-        if let Some(b) = self.bulk.as_mut().filter(|b| !b.undo) {
-            let id = b.current.as_ref().map(|(id, _)| id.clone()).unwrap_or_default();
-            b.undos.push((id, Box::new(undo)));
-            self.saved_gen += 1;
-            return;
+        self.saved_gen += 1;
+        if let Some(b) = self.bulk.as_mut() {
+            b.undos.push(undo);
+            return None;
         }
-        let name = ui::take_touched();
-        self.show_saved(name, false, Box::new(undo), cx);
+        Some(Announce {
+            name: ui::take_touched(),
+            undo,
+        })
+    }
+
+    /// Shows the toast of a change that was saved.
+    pub(super) fn say(&mut self, a: Option<Announce>, cx: &mut Context<Self>) {
+        if let Some(a) = a {
+            self.show_saved(a.name, false, a.undo, cx);
+        }
     }
 
     /// The toast «Сохранено: <name> · Отменить» (`whole`: «<name> · Отменить») for 6 s;
@@ -2615,7 +2776,7 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let es = &snap.settings;
+        let es = &self.engine(cx).unwrap_or_else(|| snap.settings.clone());
         match s {
             SettingsSection::General => self.general(app, es, p, window, cx),
             SettingsSection::Appearance => self.appearance(app, p, window, cx),
@@ -2624,7 +2785,7 @@ impl SettingsView {
             SettingsSection::Downloads => self.downloads(app, es, p, window, cx),
             SettingsSection::Speed => self.speed(app, es, p, window, cx),
             SettingsSection::Connections => self.connections(app, es, p, window, cx),
-            SettingsSection::Network => self.network(app, snap, p, window, cx),
+            SettingsSection::Network => self.network(app, snap, es, p, window, cx),
             SettingsSection::Privacy => self.privacy(es, p, window, cx),
             SettingsSection::Search => self.search_page(p, window, cx),
             SettingsSection::Rss => self.rss_settings(app, p, window, cx),
@@ -3038,7 +3199,8 @@ impl Render for SettingsView {
                 self.flash = None;
                 self.changed_view = false;
                 self.changed_count = None;
-                self.bulk = None;
+                self.finish_reset_closed(window, cx);
+                cx.defer_in(window, |this, _, cx| this.tell_refused(cx));
                 if let Some(s) = &self.search {
                     s.update(cx, |st, cx| st.set_value("", window, cx));
                 }
@@ -3070,8 +3232,8 @@ impl Render for SettingsView {
             // box left with a refused value and its error shows the saved value again.
             for f in self.fields.values_mut() {
                 f.synced = None;
-                f.error = None;
             }
+            cx.defer_in(window, |this, _, cx| this.tell_refused(cx));
             self.net.forget();
             self.web.forget();
             self.i2p.forget();
@@ -3382,8 +3544,8 @@ pub(super) fn carry<T: Serialize + DeserializeOwned + Clone>(cur: &T, from: &T, 
 /// The saved value behind a number box.
 fn number_value(key: Key, s: &EngineSettings, app: &AppSettings) -> Option<u32> {
     match key {
-        Key::Up => s.upload_limit_kib,
-        Key::Down => s.download_limit_kib,
+        Key::Up => s.normal_limits().0,
+        Key::Down => s.normal_limits().1,
         Key::SchUp => app.schedule.up_kib,
         Key::SchDown => app.schedule.down_kib,
         Key::DiskGuardMinGb => Some(app.disk_guard_min_gb),

@@ -2,14 +2,18 @@
 //! and both off in background checks (`--offscreen`), so tests never show or start anything.
 
 use std::{
-    collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use bolttorrent_core::{Event, EventKind, Kind};
+use bolttorrent_core::{Event, Kind};
 
-use crate::state::AppState;
+use crate::{
+    ServiceEvent,
+    alerts::Alerts,
+    state::{AfterDone, AppSettings, AppState},
+    update::UpdateMode,
+};
 
 /// The id Windows files our notifications under.
 pub const APP_ID: &str = bolttorrent_winint::APP_ID;
@@ -23,49 +27,6 @@ pub fn set_notification_localizer(translate: Translate) {
 
 pub(crate) fn localize(en: &'static str, ru: &'static str) -> &'static str {
     TRANSLATE.get().map_or(en, |translate| translate(en, ru))
-}
-
-/// Picks the downloads that finished since the last look out of the engine's events, each once,
-/// and none from before the window started.
-pub struct DoneWatch {
-    since: u64,
-    rev: Option<u64>,
-    seen: HashSet<(String, u64)>,
-}
-
-impl DoneWatch {
-    pub fn new(since_unix: u64) -> Self {
-        Self {
-            since: since_unix,
-            rev: None,
-            seen: HashSet::new(),
-        }
-    }
-
-    pub fn take(&mut self, events_rev: u64, events: impl FnOnce() -> Vec<Event>) -> Vec<Event> {
-        if self.rev == Some(events_rev) {
-            return Vec::new();
-        }
-        self.rev = Some(events_rev);
-        let events = events();
-        let mut out = Vec::new();
-        for e in events.iter().rev() {
-            if e.kind != EventKind::DownloadDone || e.at_unix < self.since {
-                continue;
-            }
-            let key = (e.info_hash.clone().unwrap_or_default(), e.at_unix);
-            if self.seen.insert(key) {
-                out.push(e.clone());
-            }
-        }
-        // the engine keeps the last few hundred events; forget what fell out of them
-        let live: HashSet<(String, u64)> = events
-            .iter()
-            .map(|e| (e.info_hash.clone().unwrap_or_default(), e.at_unix))
-            .collect();
-        self.seen.retain(|k| live.contains(k));
-        out
-    }
 }
 
 /// Splits a command line the way Windows programs do: spaces separate, double quotes group,
@@ -328,7 +289,27 @@ pub fn on_disk_guard(state: &AppState, volume: &str) {
     });
 }
 
-pub fn register_sender(state: &AppState, on: bool) {
+/// Whether any notification may come, so that Windows must know the sender.
+pub fn wants_sender(s: &AppSettings, a: &Alerts) -> bool {
+    a.show
+        && (s.notify_done
+            || s.notify_adapter
+            || s.disk_guard
+            || s.watch_enabled
+            || s.after_done != AfterDone::Nothing
+            || s.behaviour.updates != UpdateMode::Off
+            || a.added
+            || a.io_errors
+            || a.tracker_errors)
+}
+
+/// Brings the sender's registration in line with the settings as they are now.
+pub fn sync_sender(state: &AppState) {
+    let on = wants_sender(&state.settings.lock(), &state.alerts.get());
+    register_sender(state, on);
+}
+
+fn register_sender(state: &AppState, on: bool) {
     if state.background || cfg!(test) {
         return;
     }
@@ -358,12 +339,96 @@ pub fn on_adapter_lost(state: &AppState) {
     {
         return;
     }
-    let adapter = &state.engine.config().interface;
-    let text = format!("Air stopped: {adapter} is gone. Seeding resumes when it is back.");
+    let text = adapter_lost_text(&state.engine.air_adapter(), localize);
     let icon = icon_file(state.engine.data_dir());
     state
         .rt
         .spawn_blocking(move || toast("BoltTorrent", &text, icon.exists().then_some(icon.as_path())));
+}
+
+fn adapter_lost_text(adapter: &str, l: Translate) -> String {
+    l(
+        "Air stopped: {} is gone. Seeding resumes when it is back.",
+        "Эфир остановлен: {} пропал. Раздача продолжится, когда он вернётся.",
+    )
+    .replace("{}", adapter)
+}
+
+/// The countdown to sleep or shutdown has started: said by Windows too, as the window with its own
+/// countdown may be in the tray. "Cancel" stops this countdown and no later one. With
+/// notifications off the window itself comes up.
+pub fn on_after_done(state: &Arc<AppState>, action: AfterDone, countdown: Arc<()>) {
+    if state.background {
+        return;
+    }
+    if !state.alerts.get().show {
+        let _ = state.events.send(ServiceEvent::ShowRequested);
+        return;
+    }
+    if cfg!(test) {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let text = match action {
+            AfterDone::Nothing => return,
+            AfterDone::Sleep => localize(
+                "The computer goes to sleep in a minute.",
+                "Через минуту компьютер уснёт.",
+            ),
+            AfterDone::Shutdown => localize(
+                "The computer shuts down in a minute.",
+                "Через минуту компьютер выключится.",
+            ),
+        };
+        let icon = icon_file(state.engine.data_dir());
+        let weak = Arc::downgrade(state);
+        state.rt.spawn_blocking(move || {
+            let icon = icon.exists().then_some(icon.as_path());
+            let title = localize("Everything is downloaded", "Всё скачано");
+            show_toast(
+                make_toast(title, text, icon)
+                    .duration(tauri_winrt_notification::Duration::Long)
+                    .add_button(localize("Cancel", "Отменить"), "cancel")
+                    .on_activated(move |action| {
+                        if action.as_deref() == Some("cancel")
+                            && let Some(state) = weak.upgrade()
+                        {
+                            state.cancel_after_done(Some(&countdown));
+                        }
+                        Ok(())
+                    }),
+            );
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = (action, countdown);
+}
+
+/// .torrent files of a watch folder that could not be added, said once for a round.
+pub fn on_watch_failed(state: &AppState, names: &[String]) {
+    if names.is_empty() || !state.alerts.get().show {
+        return;
+    }
+    let title = localize("Watch folder", "Папка слежения");
+    show(state, title, watch_failed_text(names, localize));
+}
+
+fn watch_failed_text(names: &[String], l: Translate) -> String {
+    let (what, text) = match names {
+        [one] => (
+            one.clone(),
+            l("Not added: {}. The log says why.", "Не добавлен {}. Причина — в журнале."),
+        ),
+        _ => (
+            names.len().to_string(),
+            l(
+                "Files not added: {}. The log says why.",
+                "Не добавлено файлов: {}. Причины — в журнале.",
+            ),
+        ),
+    };
+    text.replace("{}", &what)
 }
 
 /// A download finished: tell the user, run their program and send the e-mail, as the settings
@@ -473,43 +538,58 @@ pub fn on_done(state: &Arc<AppState>, e: &Event) {
 mod tests {
     use super::*;
 
-    fn ev(kind: EventKind, hash: &str, at: u64) -> Event {
-        Event {
-            at_unix: at,
-            kind,
-            scope: None,
-            info_hash: Some(hash.to_owned()),
-            name: Some(format!("n{hash}")),
-            text: String::new(),
-        }
+    #[test]
+    fn the_sender_is_known_while_any_notification_may_come() {
+        let mut s: AppSettings = serde_json::from_value(serde_json::json!({
+            "theme": "dark", "after_done": "nothing", "download_dir": "", "interface": "",
+            "config_path": "", "data_dir": "", "notify_adapter": false, "disk_guard": false
+        }))
+        .unwrap();
+        s.behaviour.updates = UpdateMode::Off;
+        let mut a = Alerts::default();
+        assert!(!wants_sender(&s, &a));
+        // "finished" is off, and torrents that are added are still told
+        a.added = true;
+        assert!(wants_sender(&s, &a));
+        a.show = false;
+        assert!(!wants_sender(&s, &a), "all of them are silenced");
+        a = Alerts::default();
+        s.after_done = AfterDone::Sleep;
+        assert!(wants_sender(&s, &a));
+    }
+
+    /// Nobody would see the countdown of a window in the tray.
+    #[tokio::test]
+    async fn with_notifications_off_the_countdown_brings_the_window_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = crate::testserver::offline_state(dir.path());
+        let mut events = state.events.subscribe();
+        let silent = Alerts {
+            show: false,
+            ..state.alerts.get()
+        };
+        state.alerts.set(silent.clone(), None).unwrap();
+        on_after_done(&state, AfterDone::Sleep, Arc::new(()));
+        assert!(events.try_recv().is_err(), "a copy without a window has none to show");
+        Arc::get_mut(&mut state).unwrap().background = false;
+        on_after_done(&state, AfterDone::Sleep, Arc::new(()));
+        assert!(matches!(events.try_recv(), Ok(ServiceEvent::ShowRequested)));
+        let show = Alerts { show: true, ..silent };
+        state.alerts.set(show, None).unwrap();
+        on_after_done(&state, AfterDone::Sleep, Arc::new(()));
+        assert!(events.try_recv().is_err(), "Windows says it");
     }
 
     #[test]
-    fn each_finished_download_once_and_none_from_before() {
-        let mut w = DoneWatch::new(100);
-        // newest first, as the engine keeps them
-        let list = vec![
-            ev(EventKind::DownloadDone, "b", 120),
-            ev(EventKind::Added, "c", 110),
-            ev(EventKind::DownloadDone, "a", 50),
-        ];
-        let got = w.take(1, || list.clone());
-        assert_eq!(
-            got.iter()
-                .map(|e| e.info_hash.as_deref().unwrap())
-                .collect::<Vec<_>>(),
-            ["b"]
-        );
-        assert!(
-            w.take(1, || panic!("same revision: not read again"))
-                .is_empty()
-        );
-        assert!(w.take(2, || list.clone()).is_empty());
-        let mut more = list.clone();
-        more.insert(0, ev(EventKind::DownloadDone, "d", 130));
-        let got = w.take(3, || more);
-        assert_eq!(got.len(), 1);
-        assert_eq!(got[0].name.as_deref(), Some("nd"));
+    fn notifications_speak_both_languages() {
+        let (en, ru): (Translate, Translate) = (|en, _| en, |_, ru| ru);
+        let t = adapter_lost_text("TorrentVPN", en);
+        assert_eq!(t, "Air stopped: TorrentVPN is gone. Seeding resumes when it is back.");
+        assert!(adapter_lost_text("TorrentVPN", ru).starts_with("Эфир остановлен: TorrentVPN"));
+        let one = ["a.torrent".to_owned()];
+        assert_eq!(watch_failed_text(&one, en), "Not added: a.torrent. The log says why.");
+        let two = [one[0].clone(), one[0].clone()];
+        assert!(watch_failed_text(&two, ru).contains("файлов: 2"));
     }
 
     #[test]

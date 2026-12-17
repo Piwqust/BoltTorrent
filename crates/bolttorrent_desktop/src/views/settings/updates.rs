@@ -272,6 +272,11 @@ pub fn fault_words(f: &UpdateFault) -> String {
             Lang::En => format!("Couldn't save the update: {e}"),
             Lang::Ru => format!("Не удалось сохранить обновление: {e}"),
         },
+        UpdateFault::Moving => L(
+            "BoltTorrent is moving files to another folder. Update when that is done.",
+            "BoltTorrent переносит файлы в\u{a0}другую папку. Обновите, когда перенос закончится.",
+        )
+        .into(),
         // The installer's exit codes: `bolttorrent_setup::error::code`.
         UpdateFault::Install(Some(3)) => L(
             "BoltTorrent took too long to close, so the version stayed the same. Try again.",

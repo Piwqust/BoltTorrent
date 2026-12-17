@@ -238,7 +238,8 @@ async fn plugins_search_download_and_update() {
         [PluginUpdated {
             id: "fakeone".into(),
             from: "1.2".into(),
-            to: "1.10".into()
+            to: "1.10".into(),
+            error: None,
         }]
     );
     let list = p.list().await;
@@ -256,6 +257,159 @@ async fn plugins_search_download_and_update() {
 
     p.uninstall("fakeone").await.unwrap();
     assert!(p.list().await.iter().all(|x| x.id != "fakeone"));
+}
+
+const FINE: &str = r#"#VERSION: 1.0
+class NAME:
+    url = 'https://NAME'
+    name = 'Fine NAME'
+    supported_categories = {'all': ''}
+    def search(self, what, cat='all'):
+        pass
+    def download_torrent(self, info):
+        print('magnet:?xt=urn:btih:aa&dn=x ' + info)
+"#;
+
+/// One that hangs while it is read, one that ends Python: the others are read all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plugin_that_hangs_or_fails_once_spoils_nothing() {
+    if !python_here() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let p = Plugins::load(dir.path());
+    let engines = p.engines();
+    std::fs::create_dir_all(&engines).unwrap();
+    let put = |id: &str, text: &str| {
+        std::fs::write(engines.join(format!("{id}.py")), text.replace("NAME", id)).unwrap();
+    };
+    put("afine", FINE);
+    put("bhangs", "import time\ntime.sleep(60)\n");
+    put("cquits", "import os\nos._exit(3)\n");
+    put("zfine", FINE);
+    let mut runner = p.runner().await.unwrap();
+    runner.info_limit = Duration::from_secs(4);
+    let ids = ["afine", "bhangs", "cquits", "zfine"].map(str::to_owned);
+    let said = runner.info_each(&ids).await;
+    let of = |id: &str| said.iter().find(|v| v["id"] == id).unwrap();
+    assert_eq!((said.len(), &of("zfine")["name"]), (4, &"Fine zfine".into()));
+    assert_eq!(of("afine")["name"], "Fine afine");
+    assert!(of("bhangs")["error"].as_str().unwrap().contains("didn't finish"));
+    assert!(of("cquits")["error"].is_string());
+    std::fs::remove_file(engines.join("bhangs.py")).unwrap();
+    std::fs::remove_file(engines.join("cquits.py")).unwrap();
+
+    // a module that is not there yet
+    put("late", &format!("import sbmissing\n{FINE}"));
+    let error = async |again: bool| {
+        let view = p.view(again).await;
+        view.plugins.iter().find(|x| x.id == "late").unwrap().error.clone()
+    };
+    assert!(error(false).await.unwrap().contains("sbmissing"));
+    std::fs::write(engines.join("sbmissing.py"), "").unwrap();
+    assert!(error(false).await.is_some(), "not asked at every look");
+    assert_eq!(error(true).await, None, "\"Look again\" reads it again");
+
+    // its own download answers with a magnet
+    let got = p.download("afine", "https://site/1").await.unwrap();
+    assert_eq!(got, "magnet:?xt=urn:btih:aa&dn=x");
+
+    // of three updates the second does not load: the first and the third are there
+    let base = serve(|path| match path {
+        "/versions.txt" => Reply::ok("afine: 2.0\nlate: 2.0\nzfine: 2.0\n"),
+        "/late.py" => Reply::ok("#VERSION: 2.0\nclass late:\n    nothing\n"),
+        _ => {
+            let id = path.trim_matches('/').trim_end_matches(".py");
+            Reply::ok(&FINE.replace("NAME", id).replace("1.0", "2.0"))
+        }
+    })
+    .await;
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    p.set_enabled("zfine", false).unwrap();
+    let done = p.update_from(&http, &format!("{base}/")).await.unwrap();
+    let mut failed: Vec<(&str, bool)> = done
+        .iter()
+        .map(|u| (u.id.as_str(), u.error.is_some()))
+        .collect();
+    failed.sort();
+    assert_eq!(failed, [("afine", false), ("late", true), ("zfine", false)]);
+    let list = p.list().await;
+    let version = |id: &str| list.iter().find(|x| x.id == id).unwrap().version.clone();
+    assert_eq!([version("afine"), version("late"), version("zfine")], ["2.0", "1.0", "2.0"]);
+    assert!(!list.iter().find(|x| x.id == "zfine").unwrap().enabled);
+}
+
+/// A plugin switched off while the list waits for Python stays off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_made_while_plugins_are_read_stays() {
+    if !python_here() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let p = Plugins::load(dir.path());
+    let engines = p.engines();
+    std::fs::create_dir_all(&engines).unwrap();
+    std::fs::write(engines.join("first.py"), FINE.replace("NAME", "first")).unwrap();
+    assert_eq!(p.list().await.len(), 1);
+    let slow = format!("import time\ntime.sleep(2)\n{}", FINE.replace("NAME", "slow"));
+    std::fs::write(engines.join("slow.py"), slow).unwrap();
+    let switch = async {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        p.set_enabled("first", false).unwrap();
+    };
+    let (list, ()) = tokio::join!(p.list(), switch);
+    assert_eq!(list.len(), 2);
+    assert!(!list.iter().find(|x| x.id == "first").unwrap().enabled);
+    assert!(!p.list().await.iter().find(|x| x.id == "first").unwrap().enabled);
+}
+
+/// What a plugin starts ends with it, and one that prints without end is stopped.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plugin_leaves_nothing_behind_and_cannot_flood() {
+    if !python_here() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let p = Plugins::load(dir.path());
+    let engines = p.engines();
+    std::fs::create_dir_all(&engines).unwrap();
+    // its child writes a file after a while, if it is still there
+    let parent = r#"
+import os, subprocess, sys, time
+from novaprinter import prettyPrinter
+class parent:
+    url = 'https://p'
+    name = 'Parent'
+    supported_categories = {'all': ''}
+    def search(self, what, cat='all'):
+        mark = os.path.join(os.environ['BOLTTORRENT_PLUGIN_TMP'], 'mark')
+        code = "import sys,time;time.sleep(4);open(sys.argv[1],'w').write('x')"
+        subprocess.Popen([sys.executable, '-c', code, mark],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+"#;
+    let flood = r#"
+from novaprinter import prettyPrinter
+class flood:
+    url = 'https://f'
+    name = 'Flood'
+    supported_categories = {'all': ''}
+    def search(self, what, cat='all'):
+        while True:
+            prettyPrinter({'link': 'magnet:?xt=urn:btih:aa', 'name': 'x', 'size': 1, 'seeds': 1,
+                           'leech': 1, 'engine_url': self.url, 'desc_link': -1})
+"#;
+    std::fs::write(engines.join("parent.py"), parent).unwrap();
+    std::fs::write(engines.join("flood.py"), flood).unwrap();
+    let runner = p.runner().await.unwrap();
+    let limit = Duration::from_secs(60);
+    runner.search("parent", "all", "x", limit, |_| {}).await.unwrap();
+    let started = Instant::now();
+    let mut count = 0;
+    runner.search("flood", "all", "x", limit, |_| count += 1).await.unwrap();
+    assert_eq!(count, 10_000);
+    tokio::time::sleep(Duration::from_secs(6).saturating_sub(started.elapsed())).await;
+    assert!(!runner.tmp.join("mark").exists(), "the child ended with its parent");
 }
 
 /// helpers.py unpacks gzip and deflate a piece at a time and stops past its 64 MiB cap: a

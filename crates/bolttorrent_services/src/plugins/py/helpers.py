@@ -161,4 +161,5 @@ def download_file(url, referer=None, ssl_context=None):
     fd, path = tempfile.mkstemp(suffix='.torrent', dir=folder)
     with os.fdopen(fd, 'wb') as f:
         f.write(body)
-    return path + ' ' + url
+    # the Microsoft Store's Python may keep what it writes in a folder of its own
+    return os.path.realpath(path) + ' ' + url

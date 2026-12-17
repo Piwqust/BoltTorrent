@@ -14,7 +14,7 @@ use std::{
 
 use common::*;
 use librqbit::{
-    AddTorrent, AddTorrentOptions, Session, SessionOptions, limits::LimitsConfig,
+    AddTorrent, AddTorrentOptions, Magnet, Session, SessionOptions, limits::LimitsConfig,
     torrent_from_bytes,
 };
 use bolttorrent_core::{CreateRequest, DnsServer, Engine, Kind, Link, SeedState, Source};
@@ -206,6 +206,13 @@ async fn air_fetches_urls_through_the_adapter_and_intake_fetches_without_it() {
         std::fs::read(engine.torrent_file(&hash).unwrap()).unwrap(),
         bytes
     );
+    // Added: the release behind the link may be a new one the next time.
+    let again = engine
+        .preview_for(Kind::Air, Source::Url(url.clone()), None)
+        .await
+        .unwrap();
+    assert_eq!(again.already, Some(Kind::Air));
+    assert_eq!(http.hits.lock().len(), 4, "the link is asked again after the add");
 
     let err = engine
         .preview(Source::Url("ftp://127.0.0.1/x.torrent".into()), None)
@@ -218,6 +225,53 @@ async fn air_fetches_urls_through_the_adapter_and_intake_fetches_without_it() {
     let missing = format!("http://127.0.0.1:{}/nope.torrent", http.addr.port());
     assert!(engine.preview(Source::Url(missing), None).await.is_err());
     engine.shutdown().await;
+}
+
+/// Links added at the same moment look side by side: one nobody has takes its own minute and
+/// nobody else's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dead_magnet_does_not_hold_up_the_others() {
+    init_logs();
+    let tmp = tempfile::tempdir().unwrap();
+    let tracker = FakeTracker::start().await;
+    let alive = make_single(tmp.path(), 1, &tracker).await;
+    let source = serve(&alive, &tracker).await;
+    let cfg = test_config(tmp.path());
+    let engine = Engine::start(
+        cfg.clone(),
+        FakeProbe::new(&cfg.interface, true),
+        Handle::current(),
+    )
+    .unwrap();
+    wait_link(&engine).await;
+    let magnet = |hash: &str| {
+        let source = Source::Magnet(magnet_url(hash, &tracker));
+        intake(source, tmp.path().join("downloads"))
+    };
+    let dead = "00000000000000000000000000000000000000aa";
+    let stuck = tokio::spawn(engine.add_request(magnet(dead)));
+    wait_until("the dead link asks the tracker", 10, || {
+        !tracker.announces_for(dead).is_empty()
+    })
+    .await;
+    let (first, second) = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(
+            engine.preview(Source::Magnet(magnet_url(&alive.hash, &tracker)), None),
+            engine.add_request(magnet(&alive.hash)),
+        )
+    })
+    .await
+    .expect("the live link does not wait for the dead one");
+    assert_eq!(first.unwrap().info_hash, alive.hash);
+    assert_eq!(second.unwrap(), alive.hash);
+    assert!(!stuck.is_finished(), "the dead one still has its minute");
+    engine.shutdown().await;
+    assert!(stuck.await.unwrap().is_err());
+    source.stop().await;
+}
+
+fn magnet_url(hash: &str, tracker: &FakeTracker) -> String {
+    Magnet::from_id20(hash.parse().unwrap(), vec![tracker.url()], None).to_string()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -556,6 +610,17 @@ async fn private_torrent_is_created_and_seeded_in_air() {
     })
     .await;
     assert_eq!(std::fs::read(folder.join("a.bin")).unwrap(), a);
+
+    // Made again: Air has it already. The file is there all the same, and the answer says why it
+    // is not seeded from it.
+    let again = tmp.path().join("out").join("again.torrent");
+    let second = engine
+        .create_torrent(CreateRequest { output: again.clone(), ..request.clone() })
+        .await
+        .unwrap();
+    assert!(again.is_file());
+    assert_eq!(created.seed_error, None);
+    assert!(second.seed_error.unwrap().contains("already"));
 
     let nested = folder.join("sub").join("old.torrent");
     std::fs::write(&nested, b"old torrent in the source").unwrap();

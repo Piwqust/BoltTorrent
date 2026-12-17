@@ -21,6 +21,7 @@ use crate::{
     theme::{self, Palette},
     tray,
     views::{
+        session_ctl,
         tablo::{
             figure::{figure, split_sign, with_unit},
             meters,
@@ -33,21 +34,52 @@ pub const SIZE: (f32, f32) = (360., 206.);
 struct Windows {
     main: AnyWindowHandle,
     mini: Option<WindowHandle<MiniView>>,
+    target: Option<sys::WindowTarget>,
     model: Entity<AppModel>,
     offscreen: bool,
     main_closed: bool,
+    /// The lock holds: the mini window, which names torrents, is out of sight.
+    locked: bool,
 }
 
 impl Global for Windows {}
 
 pub fn init(cx: &mut App, main: AnyWindowHandle, model: Entity<AppModel>, offscreen: bool) {
+    let locked = model.read(cx).win.locked;
     cx.set_global(Windows {
         main,
         mini: None,
+        target: None,
         model,
         offscreen,
         main_closed: false,
+        locked,
     });
+}
+
+/// The lock came or went: the mini window goes out of sight with it, and comes back.
+pub fn sync_lock(cx: &mut App) {
+    let Some(state) = cx.try_global::<Windows>() else {
+        return;
+    };
+    let m = state.model.read(cx);
+    let (locked, position) = (m.win.locked, m.prefs.mini.position);
+    if state.locked == locked {
+        return;
+    }
+    let state = cx.global_mut::<Windows>();
+    state.locked = locked;
+    let target = state.target.filter(|_| state.mini.is_some() && !state.offscreen);
+    if let Some(target) = target {
+        cx.spawn(async move |_| {
+            if locked {
+                sys::set_window_shown(target, false);
+            } else {
+                sys::show_mini(target, SIZE, position);
+            }
+        })
+        .detach();
+    }
 }
 
 pub fn open(cx: &mut App, mode: Option<Kind>) -> anyhow::Result<Option<sys::WindowTarget>> {
@@ -83,7 +115,9 @@ pub fn open(cx: &mut App, mode: Option<Kind>) -> anyhow::Result<Option<sys::Wind
         },
     )?;
     let target = mini.update(cx, |_, window, _| sys::window_target(window))?;
-    cx.global_mut::<Windows>().mini = Some(mini);
+    let state = cx.global_mut::<Windows>();
+    state.mini = Some(mini);
+    state.target = target;
     if !offscreen {
         model.update(cx, |m, _| {
             if !m.prefs.mini.open {
@@ -95,7 +129,10 @@ pub fn open(cx: &mut App, mode: Option<Kind>) -> anyhow::Result<Option<sys::Wind
             cx.spawn(async move |cx| {
                 if mini.update(cx, |_, _, _| ()).is_ok() {
                     sys::frame_mini(target);
-                    sys::show_mini(target, SIZE, position);
+                    // Open when BoltTorrent closed locked: it waits for the password.
+                    if !cx.update(|cx| cx.global::<Windows>().locked) {
+                        sys::show_mini(target, SIZE, position);
+                    }
                 }
             })
             .detach();
@@ -105,6 +142,9 @@ pub fn open(cx: &mut App, mode: Option<Kind>) -> anyhow::Result<Option<sys::Wind
 }
 
 pub fn toggle(cx: &mut App) {
+    if cx.global::<Windows>().locked {
+        return;
+    }
     if cx.global::<Windows>().mini.is_some() {
         close(cx);
     } else if let Err(e) = open(cx, None) {
@@ -130,13 +170,22 @@ fn close(cx: &mut App) {
         window.remove_window();
     });
     if quit {
-        cx.quit();
+        // The main window was closed before it: this one was the program. "Ask before
+        // quitting" asks here too, in the main window.
+        let model = cx.global::<Windows>().model.clone();
+        if session_ctl::exit_needs_asking(model.read(cx)) {
+            show_main(cx);
+            model.update(cx, session_ctl::ask_exit);
+        } else {
+            cx.quit();
+        }
     }
 }
 
 pub fn keep_after_main_close(cx: &mut App, tray_active: bool) -> bool {
     let state = cx.global_mut::<Windows>();
-    let keep = tray_active || state.mini.is_some();
+    // Under the lock the mini window is out of sight: it would leave nothing to come back by.
+    let keep = tray_active || (state.mini.is_some() && !state.locked);
     state.main_closed = keep && !tray_active;
     keep
 }
@@ -150,6 +199,7 @@ pub fn show_main(cx: &mut App) {
     let main = state.main;
     cx.spawn(async move |cx| {
         tray::show_window();
+        cx.update(super::popout::sync);
         let _ = main.update(cx, |_, window, _| window.activate_window());
     })
     .detach();

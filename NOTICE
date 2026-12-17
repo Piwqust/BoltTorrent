@@ -9,7 +9,8 @@ The crates under crates/librqbit, crates/librqbit_core, crates/librqbit_lsd, cra
 crates/buffers, crates/clone_to_owned, crates/sha1w, crates/peer_binary_protocol, crates/dht,
 crates/tracker_comms and crates/upnp come from rqbit; crates/dualstack_sockets comes from
 librqbit-dualstack-sockets 0.7.0 (https://github.com/ikatson/librqbit-dualstack-sockets),
-Copyright Igor Katson, Apache-2.0.
+Copyright Igor Katson, Apache-2.0. vendor/schannel is schannel 0.1.30
+(https://github.com/steffengy/schannel-rs, MIT) with one flag changed.
 
 Changes made to rqbit for BoltTorrent:
   * removed rqbit's HTTP API, UPnP media server and Postgres store (BoltTorrent's own local server

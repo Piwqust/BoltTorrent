@@ -7,7 +7,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
     AppContext as _, Context, Entity, Focusable as _, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, WindowControlArea, div, px,
+    Subscription, Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -18,7 +18,7 @@ use crate::{
     views::{
         classic::caption_buttons,
         dialogs::{Btn, Size, btn, field_err, input_frame},
-        session_ctl,
+        session_ctl::{self, Held},
     },
 };
 
@@ -69,12 +69,16 @@ impl LockView {
             return;
         };
         let typed = input.read(cx).value().to_string();
-        let hash = self
+        // Locked since the last run, and the settings are not read yet: nothing to check with.
+        let Some(hash) = self
             .model
             .read(cx)
             .app
             .as_ref()
-            .and_then(|a| a.behaviour.lock_hash.clone());
+            .map(|a| a.behaviour.lock_hash.clone())
+        else {
+            return;
+        };
         let ok = match &hash {
             Some(h) => bolttorrent_services::behaviour::verify_password(h, &typed),
             // The password was taken away meanwhile: nothing to keep the lock on.
@@ -105,7 +109,11 @@ impl Render for LockView {
             self.was_locked = locked;
             // Every lock starts with an empty box; the typed password never stays in it.
             self.error = None;
-            input.update(cx, |s, cx| s.set_value("", window, cx));
+            input.update(cx, |s, cx| {
+                s.set_value("", window, cx);
+                // The box was made when the window opened: the language may be another by now.
+                s.set_placeholder(L("Password", "Пароль"), window, cx);
+            });
             if locked {
                 let f = input.read(cx).focus_handle(cx);
                 window.defer(cx, move |window, cx| window.focus(&f, cx));
@@ -114,6 +122,16 @@ impl Render for LockView {
         if !locked {
             return div().into_any_element();
         }
+        // The keys belong to the password, whatever a view under the page made of the focus.
+        if !input.read(cx).focus_handle(cx).is_focused(window)
+            && !self.page.contains_focused(window, cx)
+        {
+            let f = input.read(cx).focus_handle(cx);
+            window.defer(cx, move |window, cx| window.focus(&f, cx));
+        }
+        let held = &self.model.read(cx).win.held;
+        let quits = held.contains(&Held::Quit);
+        let waits = held.iter().any(|h| *h != Held::Quit);
         let p = theme::colors(cx);
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
         let bad = self.error.is_some();
@@ -142,7 +160,19 @@ impl Render for LockView {
                     .child(L(
                         "Seeding and downloads go on. Enter the password to see the window.",
                         "Раздача и загрузки идут. Введите пароль, чтобы открыть окно.",
-                    )),
+                    ))
+                    .when(waits, |d| {
+                        d.child(div().child(L(
+                            "What you opened waits for the password.",
+                            "То, что вы открыли, ждёт пароля.",
+                        )))
+                    })
+                    .when(quits, |d| {
+                        d.child(div().child(L(
+                            "To quit, enter the password first.",
+                            "Чтобы выйти, сначала введите пароль.",
+                        )))
+                    }),
             )
             .child(
                 div()

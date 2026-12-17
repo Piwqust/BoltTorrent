@@ -67,6 +67,7 @@ fn dump_dht(dht: &Dht, filename: &Path, tempfile_name: &Path) -> anyhow::Result<
         .open(tempfile_name)
         .with_context(|| format!("error opening {tempfile_name:?}"))?;
     let mut file = BufWriter::new(file);
+    let error_writing = || format!("error writing {tempfile_name:?}");
 
     let addr = dht.listen_addr();
     match dht.with_routing_tables(|v4, v6| {
@@ -89,6 +90,15 @@ fn dump_dht(dht: &Dht, filename: &Path, tempfile_name: &Path) -> anyhow::Result<
             });
         }
     }
+
+    // BoltTorrent: what did not reach the disk (it is full, the power went) must not take the
+    // place of the good file.
+    let file = file
+        .into_inner()
+        .map_err(|e| e.into_error())
+        .with_context(error_writing)?;
+    file.sync_all().with_context(error_writing)?;
+    drop(file);
 
     std::fs::rename(tempfile_name, filename)
         .with_context(|| format!("error renaming {tempfile_name:?} to {filename:?}"))
@@ -156,22 +166,31 @@ impl PersistentDht {
                     }
                 },
             };
-            let (stored_port, routing_table, peer_store) = de
-                .map(|de| (Some(de.addr.port()), Some(de.table), de.peer_store))
-                .unwrap_or((None, None, None));
+            let (stored_port, routing_table, table_v6, peer_store) = de
+                .map(|de| {
+                    (
+                        Some(de.addr.port()),
+                        Some(de.table),
+                        de.table_v6,
+                        de.peer_store,
+                    )
+                })
+                .unwrap_or((None, None, None, None));
 
             let peer_id = routing_table.as_ref().map(|r| r.id());
+            // BoltTorrent: the IPv6 half was written and never read.
+            let table_v6 = table_v6.filter(|t| !ipv4_only && Some(t.id()) == peer_id);
 
             let make_config = |listen_addr, routing_table, peer_store| DhtConfig {
                 peer_id,
                 bootstrap_addrs: bootstrap_addrs.clone(),
                 routing_table,
+                routing_table_v6: table_v6.clone(),
                 listen_addr: Some(listen_addr),
                 peer_store,
                 cancellation_token: cancellation_token.clone(),
                 bind_device,
                 resolver: resolver.clone(),
-                ..Default::default()
             };
             let listen_addr = dht_listen_addr(port, stored_port, ipv4_only);
             let dht = match DhtState::with_config(make_config(
@@ -197,11 +216,12 @@ impl PersistentDht {
                     .dump_interval
                     .unwrap_or_else(|| Duration::from_secs(60));
                 async move {
+                    // BoltTorrent: named after the file itself. Air and Intake keep theirs in
+                    // one folder, and with one name for both their tables got mixed up.
                     let tempfile_name = {
-                        let file_name = format!("dht.json.tmp.{}", std::process::id());
-                        let mut tmp = config_filename.clone();
-                        tmp.set_file_name(file_name);
-                        tmp
+                        let mut file_name = config_filename.file_name().unwrap_or_default().to_owned();
+                        file_name.push(format!(".tmp.{}", std::process::id()));
+                        config_filename.with_file_name(file_name)
                     };
                     let dump = || match dump_dht(&dht, &config_filename, &tempfile_name) {
                         Ok(_) => trace!(filename=?config_filename, "dumped DHT"),
@@ -234,6 +254,41 @@ impl PersistentDht {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two DHTs that keep their tables in one folder never take each other's.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_tables_in_one_folder_stay_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| dir.path().join(name);
+        let start = async |name: &str| {
+            let persistence = DhtPersistenceConfig {
+                dump_interval: Some(Duration::from_millis(1)),
+                config_filename: Some(file(name)),
+            };
+            PersistentDht::create(persistence, None, true, Some(vec![]), None, None, None)
+                .await
+                .unwrap()
+        };
+        let a = start("dht.json").await;
+        let b = start("dht-intake.json").await;
+        let until = std::time::Instant::now() + Duration::from_millis(1500);
+        let mut read = 0;
+        while std::time::Instant::now() < until {
+            for (dht, name) in [(&a, "dht.json"), (&b, "dht-intake.json")] {
+                let Ok(text) = std::fs::read(file(name)) else {
+                    continue;
+                };
+                let kept: DhtSerialize<RoutingTable, PeerStore> =
+                    serde_json::from_slice(&text).unwrap();
+                assert_eq!(kept.addr.port(), dht.listen_addr().port(), "{name}");
+                read += 1;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        assert!(read > 10, "{read}");
+        a.cancellation_token().cancel();
+        b.cancellation_token().cancel();
+    }
 
     #[test]
     fn no_port_no_stored_v6() {

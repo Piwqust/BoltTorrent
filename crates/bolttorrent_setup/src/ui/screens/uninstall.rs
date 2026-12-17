@@ -138,7 +138,15 @@ pub fn page(s: &State, ui: &mut Ui) -> Page {
         &p,
         true,
     );
-    let data_row = s.data.map(|_| {
+    let elsewhere = s.data_elsewhere.as_ref().map(|dir| {
+        kit::line(
+            Line::new("list", L("Your list and settings", "Список раздач и настройки"))
+                .detail(words::short_path(dir, 4)),
+            &p,
+            true,
+        )
+    });
+    let data_row = s.data.filter(|_| elsewhere.is_none()).map(|_| {
         let on = s.delete_data;
         // the size first: the tick box takes the end of the row
         let detail = match s.data {
@@ -170,7 +178,10 @@ pub fn page(s: &State, ui: &mut Ui) -> Page {
             groups.push((L("Left as is", "Не трогаем"), vec![files]));
         }
         (Some(row), false) => groups.push((L("Left as is", "Не трогаем"), vec![row, files])),
-        (None, _) => groups.push((L("Left as is", "Не трогаем"), vec![files])),
+        (None, _) => {
+            let rows = elsewhere.into_iter().chain([files]).collect();
+            groups.push((L("Left as is", "Не трогаем"), rows));
+        }
     }
     let body = div()
         .w_full()

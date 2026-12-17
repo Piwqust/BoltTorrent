@@ -11,12 +11,16 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
     sync::{Arc, Mutex, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use bolttorrent_winint::Root;
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HWND, LPARAM, WAIT_OBJECT_0},
+    Foundation::{
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM,
+        WAIT_OBJECT_0,
+    },
+    Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
     Storage::FileSystem::{GetDiskFreeSpaceExW, MoveFileExW},
     System::{
         Diagnostics::ToolHelp::{
@@ -24,7 +28,7 @@ use windows_sys::Win32::{
             TH32CS_SNAPPROCESS,
         },
         Threading::{
-            OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            CreateMutexW, GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
             PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
             WaitForSingleObject,
         },
@@ -308,7 +312,50 @@ fn read_link(at: &Path) -> windows::core::Result<Shortcut> {
     }
 }
 
+/// Whether this setup was started «as administrator».
+fn is_elevated() -> bool {
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let mut e = TOKEN_ELEVATION::default();
+        let mut len = 0;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            (&raw mut e).cast(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        );
+        CloseHandle(token);
+        ok != 0 && e.TokenIsElevated != 0
+    }
+}
+
+/// Lets the user's Explorer open it, as a click on a shortcut does (tools\deploy.ps1 does the same):
+/// it does not get this setup's administrator rights. An elevated BoltTorrent takes no files dropped
+/// from Explorer, and a click on a .torrent cannot reach it. Explorer passes no arguments on.
+fn open_through_explorer(target: &Path) -> io::Result<()> {
+    let explorer = std::env::var_os("SystemRoot")
+        .map(|r| PathBuf::from(r).join("explorer.exe"))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "SystemRoot is not set"))?;
+    Command::new(explorer).arg(target).spawn().map(|_| ())
+}
+
 impl Shell for RealShell {
+    fn launch(&self, exe: &Path) -> io::Result<()> {
+        if is_elevated() && open_through_explorer(exe).is_ok() {
+            return Ok(());
+        }
+        self.launch_with(exe, "")
+    }
+    fn launch_in_tray(&self, exe: &Path) -> io::Result<()> {
+        if is_elevated() && open_through_explorer(exe).is_ok() {
+            return Ok(());
+        }
+        self.launch_with(exe, "--minimized")
+    }
     fn write_shortcut(&self, at: &Path, s: &Shortcut) -> io::Result<()> {
         if let Some(dir) = at.parent() {
             std::fs::create_dir_all(dir)?;
@@ -352,6 +399,48 @@ impl Shell for RealShell {
 
 // ---- processes ---------------------------------------------------------------------------------
 
+/// A named mutex that exists as long as a setup works on the folder.
+pub struct Turn(HANDLE);
+
+// SAFETY: a mutex handle that is only closed; any thread may do that.
+unsafe impl Send for Turn {}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+}
+
+pub fn take_turn(dir: &Path, wait: Duration) -> Option<Turn> {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in dir.to_string_lossy().to_lowercase().bytes() {
+        h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+    }
+    let name = wide(format!("Local\\BoltTorrent-setup-{h:016x}").as_ref());
+    let until = Instant::now() + wait;
+    loop {
+        let (handle, status) =
+            unsafe { (CreateMutexW(std::ptr::null(), 0, name.as_ptr()), GetLastError()) };
+        // the handle goes at once when another setup has the mutex: it must end with that one
+        let turn = Turn(handle);
+        let held = match handle.is_null() {
+            // the other setup runs as administrator
+            true => status == ERROR_ACCESS_DENIED,
+            false => status == ERROR_ALREADY_EXISTS,
+        };
+        if !held {
+            return Some(turn);
+        }
+        drop(turn);
+        if Instant::now() >= until {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 pub struct RealProcs;
 
 /// The processes `spawn` started, to read their exit codes.
@@ -381,6 +470,24 @@ fn start(mut cmd: Command) -> io::Result<u32> {
         .unwrap_or_else(|e| e.into_inner())
         .insert(pid, child);
     Ok(pid)
+}
+
+/// How long `--do quit` may take. With an open BoltTorrent to talk to it is done in a moment; the one
+/// of 2.1.0 that finds none shows a message box after 10 s, and it must not get that far.
+const HELPER_WAIT: Duration = Duration::from_secs(8);
+
+/// Runs a helper program of ours for at most `wait`, then ends it: none is left behind.
+fn run_and_end(exe: &Path, args: &[OsString], wait: Duration) -> io::Result<()> {
+    let pid = RealProcs.spawn(exe, args)?;
+    if !RealProcs.wait_exit(pid, wait) {
+        RealProcs.kill(pid)?;
+        RealProcs.wait_exit(pid, Duration::from_secs(5));
+        return Err(io::Error::new(io::ErrorKind::TimedOut, "no answer"));
+    }
+    match RealProcs.exit_code(pid) {
+        Some(0) | None => Ok(()),
+        Some(code) => Err(io::Error::other(format!("exit code {code}"))),
+    }
 }
 
 fn image_path(pid: u32) -> Option<PathBuf> {
@@ -443,10 +550,12 @@ impl Procs for RealProcs {
         out
     }
 
+    fn signal_quit(&self, pid: u32) -> bool {
+        bolttorrent_winint::quit::ask(pid)
+    }
+
     fn ask_quit(&self, app: &Path) -> io::Result<()> {
-        let pid = self.spawn(app, &["--do".into(), "quit".into()])?;
-        self.wait_exit(pid, Duration::from_secs(15));
-        Ok(())
+        run_and_end(app, &["--do".into(), "quit".into()], HELPER_WAIT)
     }
 
     fn close_windows(&self, pid: u32) -> bool {
@@ -657,6 +766,21 @@ mod tests {
         assert!(!RealProcs.wait_exit(pid, Duration::from_millis(50)));
         assert!(RealProcs.wait_exit(pid, Duration::from_secs(30)));
         assert!(RealProcs.running_in(exe.parent().unwrap()).is_empty());
+    }
+
+    /// A helper that does not come back (2.1.0's `--do quit` behind its message box) is ended: a
+    /// program still running from the folder keeps the old exe from being deleted.
+    #[test]
+    fn a_helper_that_hangs_is_not_left_behind() {
+        let t = tempfile::tempdir().unwrap();
+        let exe = t.path().join("bolttorrent.exe");
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        std::fs::copy(system.join("PING.EXE"), &exe).unwrap();
+        let args = ["-n".into(), "60".into(), "127.0.0.1".into()];
+        let r = run_and_end(&exe, &args, Duration::from_millis(400));
+        assert_eq!(r.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(RealProcs.running_in(t.path()).is_empty());
+        std::fs::remove_file(&exe).expect("nothing holds it");
     }
 
     /// `--launch-args` reach the started program as they were written, quotes included. By hand:

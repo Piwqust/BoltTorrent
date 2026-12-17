@@ -119,12 +119,18 @@ impl Manifest {
         Version::parse(&self.version)
     }
 
+    /// The text that gets signed. The release workflow signs it with openssl, in a job that runs
+    /// none of our programs: `CONTEXT` and this text, then both as an `Envelope`.
+    pub fn text(&self) -> anyhow::Result<String> {
+        self.check()?;
+        Ok(serde_json::to_string(self)?)
+    }
+
     /// Signs it: the bytes of `bolttorrent-update.json`. `key` is a PKCS#8 private key.
     pub fn seal(&self, key: &[u8]) -> anyhow::Result<Vec<u8>> {
-        self.check()?;
+        let manifest = self.text()?;
         let pair = Ed25519KeyPair::from_pkcs8(key)
             .map_err(|e| anyhow::anyhow!("not an Ed25519 private key: {e}"))?;
-        let manifest = serde_json::to_string(self)?;
         let signature = B64.encode(pair.sign(&signed_bytes(&manifest)));
         Ok(serde_json::to_vec_pretty(&Envelope {
             manifest,
@@ -256,6 +262,19 @@ mod tests {
         assert!(Manifest::open(swapped.as_bytes(), &[&public]).is_err());
         assert!(Manifest::open(b"{}", &[&public]).is_err());
         assert!(Manifest::open(b"<html>404</html>", &[&public]).is_err());
+    }
+
+    /// The release workflow signs `text` with openssl and puts the envelope together with jq. This
+    /// is what its step «Sign» made of the same manifest with a key thrown away since.
+    #[test]
+    fn what_the_release_workflow_signs_is_taken() {
+        let m = manifest("2.2.0");
+        let sealed = serde_json::json!({
+            "manifest": m.text().unwrap(),
+            "signature": "VLCgFObawHdoj8e6153BZerBJyxf0EDIGFElI8zDvQs4O3P8uMD/dsR3ZAokssONzDTFKlxCSnGvvbz+ID+UCA==",
+        });
+        let public = "ewdGUDT7ASlK9+cjcVcX+Km0z640Q1Xafbg/pAiRKeI=";
+        assert_eq!(Manifest::open(sealed.to_string().as_bytes(), &[public]).unwrap(), m);
     }
 
     #[test]

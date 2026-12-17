@@ -13,6 +13,12 @@ use tracing::trace;
 
 use crate::bprotocol::{AnnouncePeer, Want};
 
+/// BoltTorrent: the answer fits a packet, and a short question with a forged address does not
+/// send a long one to somebody else.
+const MAX_PEERS_IN_ANSWER: usize = 50;
+/// BoltTorrent: of one torrent. One host could fill the store alone, a port at a time.
+const MAX_PEERS_PER_IP: usize = 8;
+
 #[derive(Serialize, Deserialize)]
 struct StoredToken {
     token: [u8; 4],
@@ -25,6 +31,14 @@ struct StoredToken {
 struct StoredPeer {
     addr: SocketAddr,
     time: DateTime<Utc>,
+}
+
+impl StoredPeer {
+    // Keep an announcement through two 15-minute refresh periods. A timestamp far
+    // in the future (clock correction) must not occupy a slot indefinitely either.
+    fn current(&self, now: DateTime<Utc>) -> bool {
+        (now - self.time).abs() < chrono::Duration::minutes(30)
+    }
 }
 
 pub struct PeerStore {
@@ -150,59 +164,125 @@ impl PeerStore {
         }
 
         use dashmap::mapref::entry::Entry;
-        let peers_entry = self.peers.entry(announce.info_hash);
-        let peers_len = self.peers_len.load(std::sync::atomic::Ordering::SeqCst);
-        match peers_entry {
-            Entry::Occupied(mut occ) => {
-                if let Some(s) = occ.get_mut().iter_mut().find(|s| s.addr == addr) {
-                    s.time = Utc::now();
-                    return true;
-                }
-                if peers_len >= self.max_remembered_peers {
-                    trace!("peer store: out of capacity");
-                    return false;
-                }
-                occ.get_mut().push(StoredPeer {
-                    addr,
-                    time: Utc::now(),
-                });
+        use std::sync::atomic::Ordering;
+        let mut entry = self.peers.entry(announce.info_hash);
+        if let Entry::Occupied(occ) = &mut entry {
+            if let Some(s) = occ.get_mut().iter_mut().find(|s| s.addr == addr) {
+                s.time = Utc::now();
+                return true;
             }
-            Entry::Vacant(vac) => {
-                if peers_len >= self.max_remembered_peers {
-                    trace!("peer store: out of capacity");
-                    return false;
-                }
-                vac.insert(vec![StoredPeer {
-                    addr,
-                    time: Utc::now(),
-                }]);
+            let same_ip = occ.get().iter().filter(|s| s.addr.ip() == addr.ip());
+            if same_ip.count() >= MAX_PEERS_PER_IP {
+                trace!("peer store: enough peers of this address");
+                return false;
             }
         }
-
-        self.peers_len
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self
+            .peers_len
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < self.max_remembered_peers).then(|| n + 1)
+            })
+            .is_err()
+        {
+            trace!("peer store: out of capacity");
+            return false;
+        }
+        entry.or_default().push(StoredPeer {
+            addr,
+            time: Utc::now(),
+        });
         true
     }
 
     pub fn get_for_info_hash(&self, info_hash: Id20, want: Want) -> Vec<CompactSocketAddr> {
         if let Some(stored_peers) = self.peers.get(&info_hash) {
+            let now = Utc::now();
             return stored_peers
                 .iter()
+                .rev()
                 .filter(|p| {
-                    matches!(
+                    p.current(now) && matches!(
                         (p.addr, want),
                         (SocketAddr::V6(..), Want::V6 | Want::Both)
                             | (SocketAddr::V4(..), Want::V4 | Want::Both)
                     )
                 })
                 .map(|p| p.addr.into())
+                .take(MAX_PEERS_IN_ANSWER)
                 .collect();
         }
         Vec::new()
     }
 
-    #[allow(dead_code)]
     pub fn garbage_collect_peers(&self) {
-        todo!()
+        let now = Utc::now();
+        self.peers.retain(|_, peers| {
+            let before = peers.len();
+            peers.retain(|peer| peer.current(now));
+            self.peers_len.fetch_sub(
+                (before - peers.len()) as u32,
+                std::sync::atomic::Ordering::SeqCst,
+            );
+            !peers.is_empty()
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_host_cannot_fill_the_store_and_an_answer_is_short() {
+        let id = Id20::default();
+        let store = PeerStore::new(id);
+        for ip in 1..=100u8 {
+            let addr = SocketAddr::from(([10, 0, 0, ip], 6100));
+            for port in 1..=20 {
+                let announce = AnnouncePeer {
+                    id,
+                    info_hash: id,
+                    port,
+                    implied_port: 0,
+                    token: store.gen_token_for(id, addr).to_vec().into(),
+                };
+                let stored = store.store_peer(&announce, addr);
+                assert_eq!(stored, usize::from(port) <= MAX_PEERS_PER_IP, "{port}");
+            }
+        }
+        assert_eq!(store.get_for_info_hash(id, Want::V4).len(), MAX_PEERS_IN_ANSWER);
+    }
+
+    #[test]
+    fn expired_peers_disappear_on_read_and_release_capacity_after_restart() {
+        let id = Id20::default();
+        let mut store = PeerStore::new(id);
+        store.max_remembered_peers = 2;
+        let addr = "127.0.0.1:6100".parse().unwrap();
+        let mut announce = AnnouncePeer {
+            id,
+            info_hash: id,
+            port: 6101,
+            implied_port: 0,
+            token: store.gen_token_for(id, addr).to_vec().into(),
+        };
+        assert!(store.store_peer(&announce, addr));
+        store.peers.get_mut(&id).unwrap()[0].time -= chrono::Duration::hours(1);
+        announce.port = 6102;
+        assert!(store.store_peer(&announce, addr));
+        let stored = serde_json::to_vec(&store).unwrap();
+        let restored: PeerStore = serde_json::from_slice(&stored).unwrap();
+        assert_eq!(restored.get_for_info_hash(id, Want::V4).len(), 1);
+        announce.port = 6103;
+        assert!(!restored.store_peer(&announce, addr));
+        restored.garbage_collect_peers();
+        restored.garbage_collect_peers();
+        assert!(restored.store_peer(&announce, addr));
+        assert!(restored.store_peer(&announce, addr));
+        assert_eq!(restored.get_for_info_hash(id, Want::V4).len(), 2);
+        assert_eq!(
+            restored.peers_len.load(std::sync::atomic::Ordering::SeqCst),
+            2
+        );
     }
 }

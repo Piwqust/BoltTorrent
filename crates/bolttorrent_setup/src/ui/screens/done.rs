@@ -8,7 +8,10 @@ use crate::ui::{
     theme::Palette,
     words,
 };
-use bolttorrent_setup::{Action, i18n::L};
+use bolttorrent_setup::{
+    Action,
+    i18n::{L, Lang},
+};
 
 fn head(title: &str, text: &str, p: &Palette) -> gpui_kit::Div {
     div()
@@ -143,13 +146,21 @@ pub fn removed(s: &State, ui: &mut Ui) -> Page {
             "Your list and settings are in the Recycle Bin; you can restore them until it's emptied",
             "Список раздач и настройки в корзине: до её очистки их можно вернуть",
         )
+        .to_owned()
+    } else if let Some(dir) = &s.data_elsewhere {
+        let dir = dir.display();
+        match bolttorrent_setup::i18n::lang() {
+            Lang::En => format!("Your list and settings stay in {dir}. A new install picks them up"),
+            Lang::Ru => format!("Список раздач и\u{a0}настройки остались в\u{a0}{dir}. Если установите BoltTorrent снова, он их подхватит"),
+        }
     } else {
         L(
             "Your list and settings stay in %APPDATA%\\bolttorrent. A new install picks them up",
             "Список раздач и настройки остались в %APPDATA%\\bolttorrent. Если установите BoltTorrent снова, он их подхватит",
         )
+        .to_owned()
     };
-    let body = head(L("BoltTorrent is uninstalled", "BoltTorrent удалён"), text, &p).children(notes(s, &p));
+    let body = head(L("BoltTorrent is uninstalled", "BoltTorrent удалён"), &text, &p).children(notes(s, &p));
     let close = kit::button(
         ui,
         Btn::new("close", L("Close", "Закрыть"), Kind::Primary),

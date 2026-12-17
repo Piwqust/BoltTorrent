@@ -39,9 +39,10 @@ pub fn add_now(m: &mut AppModel, sources: Vec<Source>, cx: &mut Context<AppModel
         .unwrap_or((false, Some(2.0)));
     cx.spawn(async move |this: WeakEntity<AppModel>, cx: &mut AsyncApp| {
         for source in sources {
-            let result: anyhow::Result<(String, String)> = async {
+            let result: anyhow::Result<(String, String, bool)> = async {
                 // The file list first: the name for the note, and a torrent already here.
                 let p = b.preview(source.clone(), None, Kind::Intake).await?;
+                let here = p.already.is_some();
                 let hash = b.add(AddRequest {
                     source,
                     kind: Kind::Intake,
@@ -52,14 +53,19 @@ pub fn add_now(m: &mut AppModel, sources: Vec<Source>, cx: &mut Context<AppModel
                     opts: Default::default(),
                 })
                 .await?;
-                Ok((p.name, hash))
+                Ok((p.name, hash, here))
             }
             .await;
             let _ = this.update(cx, |m, cx| match result {
-                Ok((name, hash)) => {
-                    let text = match lang() {
-                        Lang::En => format!("“{name}” — added to Intake"),
-                        Lang::Ru => format!("«{name}» — добавлена в Приёмную"),
+                Ok((name, hash, here)) => {
+                    let text = match (lang(), here) {
+                        (Lang::En, false) => format!("“{name}” — added to Intake"),
+                        (Lang::Ru, false) => format!("«{name}» — добавлена в Приёмную"),
+                        // "Merge trackers" is on, or the engine would have refused it.
+                        (Lang::En, true) => {
+                            format!("“{name}” is already here — its trackers were merged")
+                        }
+                        (Lang::Ru, true) => format!("«{name}» уже есть — трекеры объединены"),
                     };
                     m.show_added(hash, cx);
                     m.toast(text, ToastTone::Ok, None, None, cx);

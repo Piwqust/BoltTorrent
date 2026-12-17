@@ -11,7 +11,7 @@ use crate::i2p::{I2P_PEX_MAX_PEERS, PeerNet, i2p_pex_added, i2p_pex_message, is_
 const MAX_TAKEN: usize = 200;
 /// Least time between two incoming messages taken from one peer (libtorrent sends one a
 /// minute); messages that come sooner are ignored.
-const MIN_INTERVAL: Duration = Duration::from_secs(45);
+pub(super) const MIN_INTERVAL: Duration = Duration::from_secs(45);
 
 impl TorrentStateLive {
     /// Live I2P peers of the torrent but `except`.
@@ -105,14 +105,8 @@ impl PeerHandler {
     }
 
     pub(super) fn on_i2p_pex(&self, msg: &bencode::BencodeValue<ByteBuf<'_>>) {
-        {
-            let mut last = self.i2p_pex_taken_at.lock();
-            let now = Instant::now();
-            if last.is_some_and(|t| now.duration_since(t) < MIN_INTERVAL) {
-                debug!("I2P PEX: a message too soon after the last one, ignored");
-                return;
-            }
-            *last = Some(now);
+        if !self.take_pex_message() {
+            return;
         }
         for hash in i2p_pex_added(msg).into_iter().take(MAX_TAKEN) {
             let Some(addr) = i2p_sam::addr::remember_hash(hash) else {
@@ -162,7 +156,7 @@ mod tests {
         handler.on_i2p_pex(&bencode::dyn_from_bytes(&body).unwrap());
         assert!(!second.iter().any(known), "too soon: ignored");
         // After the interval it is taken again.
-        *handler.i2p_pex_taken_at.lock() =
+        *handler.pex_taken_at.lock() =
             Some(std::time::Instant::now() - super::MIN_INTERVAL - std::time::Duration::from_secs(1));
         handler.on_i2p_pex(&bencode::dyn_from_bytes(&body).unwrap());
         assert!(second.iter().all(known));

@@ -296,15 +296,14 @@ impl ListView {
         // The columns that fit the table and their widths: each at least as wide as its heading
         // (with room for the sort mark) and its widest value; the states as the rows have them.
         let all = columns(f.mode);
-        let mut states: Vec<String> = f
-            .rows
-            .iter()
+        let shown = super::viewport::Rows::new(&self.scroll, f.rows.len(), 34., window);
+        let mut states: Vec<String> = f.rows[shown.range.clone()].iter()
             .map(|t| cell_text(Key::State, t, f.queue.get(&t.info_hash).copied(), f.now))
             .collect();
         states.sort();
         states.dedup();
         // The health mark stands before the state, where any row has one.
-        let marked = f.rows.iter().any(|t| crate::mark::mark(t).is_some());
+        let marked = f.rows[shown.range.clone()].iter().any(|t| crate::mark::mark(t).is_some());
         let mins: Vec<f32> = all
             .iter()
             .map(|c| {
@@ -372,7 +371,9 @@ impl ListView {
         // and the type icon (a picked line's tick takes a little more).
         let name_room = name_w - 14. - 8. - 13. - 8.;
         let n_rows = f.rows.len();
-        for (i, t) in f.rows.iter().enumerate() {
+        body = body.children(shown.before());
+        for i in shown.range.clone() {
+            let t = f.rows[i];
             // The last line's shade takes the panel's round corners when the list reaches them.
             let last = i + 1 == n_rows;
             let h = t.info_hash.clone();
@@ -557,6 +558,7 @@ impl ListView {
             body = body.child(self.row_events(line, &h, cx));
         }
 
+        body = body.children(shown.after());
         // Tablo: the same panel as the rows view.
         div()
             .flex_1()

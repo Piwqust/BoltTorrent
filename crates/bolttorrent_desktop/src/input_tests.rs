@@ -23,16 +23,24 @@ use crate::{
     prefs::{Look, Prefs},
 };
 
+/// Round 21: big lists draw only what is in sight.
+mod big;
+/// Round 21: the details, their share limits, boxes, trackers and HTTP sources.
+mod details;
 /// Round 13: the chart's marks, Classic's empty pane and toasts, Settings' two groups.
 mod marks_and_hints;
 /// Round 13, idea 10: the whole window by keyboard.
 mod keyboard;
+/// Selection, filtering and row commands on the demo engine.
+mod list;
 /// Round 14: «Что починить» and the two halves for dropped files.
 mod troubles;
 /// Round 14, ideas 2 and 4: «Здоровье Эфира» and the health mark in a row.
 mod health;
 /// New versions of BoltTorrent: Settings, the toasts, restarting alone.
 mod updates;
+/// Round 21: the add dialogs' queue, "Add links" closed while it adds.
+mod dialogs;
 
 /// The text boxes made so far, in the order they were made.
 #[derive(Clone, Default)]
@@ -90,6 +98,22 @@ fn open_with(
     prefs: Prefs,
     start: StartOptions,
 ) -> Win {
+    let backend = DemoBackend::without_clock(DemoOptions {
+        scenario,
+        reach_none: false,
+        theme: ThemePref::Dark,
+    });
+    open_on(cx, look, Arc::new(backend), prefs, start)
+}
+
+/// `open_with` on a demo engine of the test's own.
+fn open_on(
+    cx: &mut TestAppContext,
+    look: Look,
+    backend: Arc<dyn Backend>,
+    prefs: Prefs,
+    start: StartOptions,
+) -> Win {
     // The demo engine answers some calls after a delay on a timer thread of its own.
     cx.executor().allow_parking();
     let boxes = Boxes::default();
@@ -110,11 +134,6 @@ fn open_with(
         )
         .detach();
     });
-    let backend: Arc<dyn Backend> = Arc::new(DemoBackend::without_clock(DemoOptions {
-        scenario,
-        reach_none: false,
-        theme: ThemePref::Dark,
-    }));
     let mut prefs = Prefs {
         look: Some(look),
         ..prefs
@@ -674,6 +693,7 @@ fn escape_closes_a_question_before_the_dialog_under_it(cx: &mut TestAppContext) 
             ok: "Quit".into(),
             danger: false,
             run: std::rc::Rc::new(|_, _| {}),
+            other: None,
         });
         cx.notify();
     });
@@ -690,6 +710,7 @@ fn escape_closes_a_question_before_the_dialog_under_it(cx: &mut TestAppContext) 
             ok: "Quit".into(),
             danger: false,
             run: std::rc::Rc::new(|_, _| {}),
+            other: None,
         });
         cx.notify();
     });
@@ -1304,6 +1325,46 @@ fn a_switch_row_saves_dims_its_dependents_and_undo_takes_it_back(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn the_torrents_of_qbittorrent_come_over_from_settings(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Classic);
+    w.update_model(|m, cx| {
+        m.open_settings(true, Some(crate::model::SettingsSection::Downloads), cx)
+    });
+    w.settle();
+    assert!(w.drawn("set-qb-go-stopped"), "both ways are offered");
+    w.scroll_to("set-qb-go");
+    w.click_at("set-qb-go");
+    w.settle();
+    assert!(!w.drawn("set-qb-go"), "one import at a time");
+    let said = |m: &AppModel| m.toasts.iter().any(|t| t.text.contains("Brought over: 86"));
+    w.tick_until("the toast says how it went", |w| w.read(said));
+    assert!(!w.drawn("set-qb-go"), "nothing is left to bring over");
+    assert!(w.drawn("set-qb-import"), "the row still says how it went");
+    // Opened again, the page has nothing to say about it: no list is left.
+    w.update_model(|m, cx| m.open_settings(false, None, cx));
+}
+
+/// The empty Intake offers what a qBittorrent on this computer has, and leads to the row in
+/// Settings that brings it over.
+#[gpui_kit::test]
+fn the_empty_intake_offers_the_torrents_of_qbittorrent(cx: &mut TestAppContext) {
+    for (look, go) in [(Look::Tablo, "intake-qb-go"), (Look::Classic, "cl-intake-qb-go")] {
+        let mut w = open_with(
+            cx,
+            look,
+            Scenario::NoAdapter,
+            Prefs::default(),
+            StartOptions::default(),
+        );
+        w.update_model(|m, cx| m.set_mode(Kind::Intake, cx));
+        w.tick_until("the answer came", |w| w.drawn(go));
+        w.click_at(go);
+        assert!(w.read(|m| m.settings_open), "{look:?}");
+        w.tick_until("the row is there", |w| w.drawn("set-qb-go"));
+    }
+}
+
+#[gpui_kit::test]
 fn the_folder_button_asks_for_a_folder_and_reset_clears_it(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     w.update_model(|m, cx| {
@@ -1322,6 +1383,56 @@ fn the_folder_button_asks_for_a_folder_and_reset_clears_it(cx: &mut TestAppConte
 }
 
 // ---- round 12: the audit's quick fixes -------------------------------------------------------
+
+#[gpui_kit::test]
+fn countdown_keeps_a_live_cancel_button_even_among_action_toasts(cx: &mut TestAppContext) {
+    use crate::{
+        api::{AfterDone, BackendEvent},
+        model::ToastTone,
+    };
+    let mut w = open(cx, Look::Tablo);
+    w.update_model(|m, cx| {
+        m.on_event(
+            BackendEvent::AfterDone {
+                action: AfterDone::Shutdown,
+                seconds: 60,
+            },
+            cx,
+        );
+        let timer = m.toasts.iter_mut().find(|t| t.power.is_some()).unwrap();
+        let id = timer.id;
+        let action = timer.action.clone();
+        timer.born -= std::time::Duration::from_secs(17);
+        assert!(timer.message().contains("43"));
+        for _ in 0..6 {
+            m.toast("Another action", ToastTone::Info, None, action.clone(), cx);
+        }
+        assert_eq!(m.toasts.len(), 4);
+        assert!(m.toasts.iter().any(|t| t.id == id && t.action.is_some()));
+        m.on_event(BackendEvent::AfterDoneCancelled, cx);
+        assert!(!m.toasts.iter().any(|t| t.id == id));
+    });
+}
+
+/// The choice is for one time: once used, or cancelled by hand, every place that shows it says
+/// "nothing" again. A countdown that only a new download stopped keeps it.
+#[gpui_kit::test]
+fn a_used_or_cancelled_power_action_goes_back_to_nothing(cx: &mut TestAppContext) {
+    use crate::api::{AfterDone, BackendEvent};
+    let mut w = open(cx, Look::Tablo);
+    w.update_model(|m, cx| m.set_after_done(AfterDone::Sleep, cx));
+    let count = BackendEvent::AfterDone {
+        action: AfterDone::Sleep,
+        seconds: 60,
+    };
+    w.update_model(|m, cx| m.on_event(count.clone(), cx));
+    w.update_model(|m, cx| m.on_event(BackendEvent::AfterDoneCancelled, cx));
+    assert_eq!(w.read(after_done), AfterDone::Sleep, "the queue is not done yet");
+    w.update_model(|m, cx| m.on_event(count.clone(), cx));
+    w.update_model(|m, cx| m.on_event(BackendEvent::AfterDoneOver, cx));
+    assert_eq!(w.read(after_done), AfterDone::Nothing);
+    assert!(w.read(|m| !m.toasts.iter().any(|t| t.power.is_some())));
+}
 
 fn after_done(m: &AppModel) -> crate::api::AfterDone {
     m.app
@@ -1670,6 +1781,41 @@ fn a_first_start_without_an_adapter_shows_the_bar_until_one_is_chosen(cx: &mut T
     }
 }
 
+/// Air's adapter is picked from the list in Settings → Network: a VPN at once and with
+/// «Отменить», an ordinary one only after the toast's button, for Air would announce from the
+/// user's own address through it.
+#[gpui_kit::test]
+fn airs_adapter_is_picked_from_a_list(cx: &mut TestAppContext) {
+    let picked = |m: &AppModel| m.snap.as_ref().unwrap().settings.air_adapter.clone();
+    let bound = |m: &AppModel| m.snap.as_ref().unwrap().link.adapter().to_owned();
+    let mut w = open(cx, Look::Tablo);
+    w.update_model(|m, cx| {
+        m.open_settings(true, Some(crate::model::SettingsSection::Network), cx)
+    });
+    w.settle();
+    assert_eq!(w.read(bound), "TorrentVPN");
+    // The VPNs come first: the demo's are TorrentVPN and Tailscale, then Wi-Fi, then Ethernet.
+    w.click_at("set-air-adapter-list-sel");
+    w.click_at("set-air-adapter-list-opt-1");
+    assert_eq!(w.read(picked).as_deref(), Some("Tailscale"));
+    assert_eq!(w.read(bound), "Tailscale");
+    assert!(w.drawn("set-saved-undo"), "the toast offers the way back");
+    w.undo_until("«Отменить» puts config.toml's adapter back", |w| {
+        w.read(|m| m.snap.as_ref().unwrap().settings.air_adapter.is_none())
+    });
+    assert_eq!(w.read(bound), "TorrentVPN");
+
+    w.click_at("set-air-adapter-list-sel");
+    w.click_at("set-air-adapter-list-opt-2");
+    assert_eq!(w.read(bound), "TorrentVPN", "asked first");
+    let use_it = w
+        .read(|m| m.toasts.last().and_then(|t| t.action.clone()))
+        .expect("the toast has a button");
+    w.update_model(|m, cx| (use_it.run)(m, cx));
+    w.wait(|m| m.snap.as_ref().unwrap().link.adapter() == "Wi-Fi");
+    assert_eq!(w.read(picked).as_deref(), Some("Wi-Fi"));
+}
+
 /// «Адаптер не выбран» only before an adapter was set up: config.toml naming another one, the
 /// adapter up once (window.json, or the engine's journal from before window.json kept it), or
 /// Air torrents that gave something away make a missing adapter «Нет адаптера».
@@ -1689,6 +1835,18 @@ fn an_adapter_counts_as_chosen_once_it_was_set_up(cx: &mut TestAppContext) {
     assert!(w.read(|m| !m.needs_adapter()), "a name of the user's");
     name(&mut w, "torrentvpn");
     assert!(w.read(|m| m.needs_adapter()), "the default name, in any case");
+    // Chosen in Settings, the same name is a choice too.
+    let choose = |w: &mut Win, name: Option<&str>| {
+        let name = name.map(str::to_owned);
+        w.update_model(|m, _| {
+            let mut s = (**m.snap.as_ref().expect("snapshot")).clone();
+            s.settings.air_adapter = name;
+            m.snap = Some(std::sync::Arc::new(s));
+        });
+    };
+    choose(&mut w, Some("ProtonVPN"));
+    assert!(w.read(|m| !m.needs_adapter()), "chosen in the window");
+    choose(&mut w, None);
     // Up once, gone now: from here on it is missing, not unchosen.
     let waiting = w.read(|m| m.snap.as_deref().map(|s| s.link.clone())).unwrap();
     with_link(
@@ -1939,4 +2097,267 @@ fn the_trays_add_opens_the_add_dialog(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Classic);
     w.update_model(|m, cx| crate::app::apply_shell_task(crate::shell::Task::Add, m, cx));
     assert!(w.read(|m| m.gate.as_ref().is_some_and(|g| g.source.is_none())));
+}
+
+/// "Ask before quitting" counts what works in both networks, not only in the open tab.
+#[gpui_kit::test]
+fn quitting_asks_about_the_other_tab_too(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Tablo);
+    w.update_model(|m, cx| {
+        m.save_app_settings("", |a| a.behaviour.confirm_exit = true, cx);
+        m.set_mode(Kind::Intake, cx);
+        let mut s = m.snap.as_deref().unwrap().clone();
+        s.torrents.retain(|t| t.kind == Kind::Air);
+        m.snap = Some(Arc::new(s));
+    });
+    let seeds = w.read(crate::views::session_ctl::active_now);
+    assert!(seeds > 0 && w.read(|m| m.list_torrents().is_empty()));
+    assert!(w.read(crate::views::session_ctl::exit_needs_asking));
+    w.update_model(crate::views::session_ctl::ask_exit);
+    let text = w.read(|m| m.win.confirm.as_ref().unwrap().text.clone());
+    assert!(text.contains(&seeds.to_string()), "{text}");
+}
+
+/// While files are being moved BoltTorrent asks, then stays until that is over: nobody sees a
+/// program without a window, and the next start would find it still there.
+#[gpui_kit::test]
+fn quitting_waits_in_sight_while_files_are_moved(cx: &mut TestAppContext) {
+    use crate::{api::demo::MOVES_RUNNING, views::session_ctl as ctl};
+    let mut w = open(cx, Look::Classic);
+    assert!(!w.read(ctl::exit_needs_asking));
+    MOVES_RUNNING.set(true);
+    assert!(w.read(ctl::exit_needs_asking));
+    w.update_model(ctl::ask_exit);
+    let question = w.read(|m| m.win.confirm.clone().unwrap());
+    assert!(question.text.contains("moved") || question.text.contains("переносятся"));
+    w.update_model(|m, cx| (question.run)(m, cx));
+    assert_eq!(w.read(|m| m.win.leaving), ctl::Leaving::AfterMoves);
+    assert!(w.read(|m| ctl::title_text(m) != "BoltTorrent" && !m.toasts.is_empty()));
+    w.cx.executor().advance_clock(Duration::from_secs(60));
+    w.settle();
+    assert_eq!(w.read(|m| m.win.leaving), ctl::Leaving::AfterMoves);
+    MOVES_RUNNING.set(false);
+    w.cx.executor().advance_clock(Duration::from_secs(1));
+    w.settle();
+    assert_eq!(w.read(|m| m.win.leaving), ctl::Leaving::Now);
+}
+
+/// The torrent is gone from the list and some of its files are not: the toast says that, not
+/// that it could not be removed.
+#[gpui_kit::test]
+fn files_left_by_a_removal_are_told_as_they_are(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Tablo);
+    let error = "Removed from the list, but 1 of 3 files could not be deleted and stay in D:\\dl: \
+                 D:\\dl\\a.mkv: in use";
+    let gone = |h: &str| (h.to_owned(), error.to_owned());
+    let batch = crate::api::Batch {
+        done: vec!["a".into(), "b".into(), "c".into()],
+        left: vec![gone("a"), gone("b")],
+        ..Default::default()
+    };
+    w.update_model(|m, cx| {
+        let ok = Some("Removed".to_owned());
+        crate::views::list::actions::report_batch(m, "Couldn't remove", Ok(batch), ok, cx);
+    });
+    let said = w.read(|m| m.toasts.iter().map(|t| t.text.clone()).collect::<Vec<_>>());
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(!said[0].contains("Couldn't remove") && said[0].contains("a.mkv"), "{said:?}");
+    assert!(said[0].ends_with(": 1."), "one more torrent: {said:?}");
+}
+
+const PASS: &str = "correct horse";
+
+/// Sets a password for the lock and locks the window.
+fn lock(w: &mut Win) {
+    w.update_model(|m, cx| {
+        let hash = bolttorrent_services::behaviour::hash_password(PASS);
+        m.save_app_settings("", |a| a.behaviour.lock_hash = Some(hash), cx);
+        crate::views::session_ctl::set_locked(m, true, cx);
+    });
+}
+
+/// Under the lock nothing opens and takes the keys: the password typed next goes into its own
+/// box, and Enter after it unlocks. What was asked for meanwhile goes on then.
+#[gpui_kit::test]
+fn what_comes_under_the_lock_waits_for_the_password(cx: &mut TestAppContext) {
+    for look in [Look::Tablo, Look::Classic] {
+        let mut w = open(cx, look);
+        w.update_model(|m, cx| {
+            m.save_app_settings("", |a| a.behaviour.confirm_exit = true, cx);
+        });
+        lock(&mut w);
+        let magnet = "magnet:?xt=urn:btih:5a8062c076fa85e8056451c0d9aa04349ae27909&dn=A";
+        w.update_model(|m, cx| m.take_incoming(&[magnet.to_owned()], cx));
+        w.update_model(|m, cx| crate::app::apply_shell_task(crate::shell::Task::Rss, m, cx));
+        w.update_model(crate::views::session_ctl::ask_exit);
+        assert!(
+            w.read(|m| m.gate.is_none() && !m.rss_open && m.win.confirm.is_none()),
+            "{look:?}: nothing opens under the lock"
+        );
+        let pass = w.find(&["Password", "Пароль"]);
+        assert!(pass.focused(&mut w.cx), "{look:?}");
+        w.type_text("wrong");
+        w.keys("enter");
+        assert!(w.read(|m| m.win.locked), "{look:?}: a wrong password, and the window is still here");
+        w.keys("ctrl-a");
+        w.type_text(PASS);
+        w.keys("enter");
+        assert!(w.read(|m| !m.win.locked), "{look:?}");
+        assert!(w.read(|m| m.win.held.is_empty() && m.gate.is_some() && m.rss_open));
+        assert!(w.read(|m| m.win.confirm.is_some()), "{look:?}: now it asks about quitting");
+    }
+}
+
+/// The lock comes over a torrent being added: it and those behind it come again afterwards.
+#[gpui_kit::test]
+fn the_lock_keeps_the_torrents_waiting_to_be_added(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Tablo);
+    let links: Vec<crate::api::Source> = ["a", "b"]
+        .map(|c| crate::api::Source::Magnet(format!("magnet:?xt=urn:btih:{}", c.repeat(40))))
+        .to_vec();
+    let all = links.clone();
+    w.update_model(|m, cx| m.take_sources(Kind::Intake, all, cx));
+    lock(&mut w);
+    assert!(w.read(|m| m.gate.is_none()));
+    w.update_model(|m, cx| crate::views::session_ctl::set_locked(m, false, cx));
+    assert_eq!(w.read(|m| m.gate.as_ref().and_then(|g| g.source.clone())), Some(links[0].clone()));
+    assert_eq!(w.read(|m| m.inbox.len()), 1, "once each");
+}
+
+/// Locked at the last exit: the window opens locked, before anything of the list is drawn, and
+/// a lock without a password lets go by itself.
+#[gpui_kit::test]
+fn the_lock_outlives_a_restart(cx: &mut TestAppContext) {
+    let prefs = Prefs {
+        locked: true,
+        ..Prefs::default()
+    };
+    let backend: Arc<dyn Backend> = Arc::new(DemoBackend::without_clock(DemoOptions::default()));
+    let p = prefs.clone();
+    let model =
+        cx.new(|cx| AppModel::new_with_prefs(backend, p, None, StartOptions::default(), cx));
+    assert!(model.read_with(cx, |m, _| m.win.locked && m.snap.is_none()));
+    let mut w = open_with(cx, Look::Tablo, Scenario::Normal, prefs, StartOptions::default());
+    assert!(w.read(|m| m.app.as_ref().unwrap().behaviour.lock_hash.is_none() && !m.win.locked));
+    lock(&mut w);
+    assert!(w.read(|m| m.prefs.locked));
+}
+
+/// Wires the panels' windows to the window of a test, as `app::run` does.
+fn with_panels(w: &mut Win) {
+    let model = w.model.clone();
+    w.cx.update(|window, cx| {
+        let main = window.window_handle();
+        crate::views::mini::init(cx, main, model.clone(), false);
+        crate::views::popout::init(cx, main, model, false);
+    });
+}
+
+/// Statistics in a window of their own when BoltTorrent starts in the tray: the window comes
+/// with the main one, not over what the user is doing; and not under the lock.
+#[gpui_kit::test]
+fn the_panels_windows_come_with_the_main_one(cx: &mut TestAppContext) {
+    use crate::{layout::Panel, views::popout};
+    let mut w = open(cx, Look::Tablo);
+    w.update_model(|m, cx| {
+        m.edit_layout(|l| l.windows.stats.open = true, cx);
+        m.set_shown(false, cx);
+    });
+    with_panels(&mut w);
+    w.cx.update(|_, cx| popout::restore_with_main(cx));
+    w.settle();
+    let up = |w: &mut Win| w.cx.update(|_, cx| popout::is_open(cx, Panel::Stats));
+    assert!(!up(&mut w), "started in the tray");
+    lock(&mut w);
+    w.update_model(|m, cx| m.set_shown(true, cx));
+    assert!(!up(&mut w), "the main window is up, but locked");
+    w.update_model(|m, cx| crate::views::session_ctl::set_locked(m, false, cx));
+    assert!(up(&mut w));
+    assert!(w.read(|m| m.win.panels_up));
+    // Locked with it open: it is out of sight, and nobody looks at it.
+    lock(&mut w);
+    assert!(up(&mut w) && w.read(|m| !m.win.panels_up));
+}
+
+/// Ctrl+H folds Tablo's tiles, also for the next start; in Classic, which has none, it changes
+/// nothing unseen, and the palette does not offer what only Tablo has.
+#[gpui_kit::test]
+fn folding_the_tiles_is_tablos_and_is_kept(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Tablo);
+    w.keys("ctrl-h");
+    assert!(w.read(|m| m.prefs.layout.tablo.compact && m.hero_compact()));
+    let mut w = open(cx, Look::Classic);
+    w.keys("ctrl-h");
+    assert!(w.read(|m| !m.prefs.layout.tablo.compact));
+    for (look, there) in [(Look::Tablo, true), (Look::Classic, false)] {
+        let mut w = open(cx, look);
+        w.keys("ctrl-p");
+        w.type_text("compact");
+        w.keys("enter");
+        assert_eq!(w.read(|m| !m.palette_open && m.hero_compact()), there, "{look:?}");
+    }
+}
+
+/// The palette's box was made when the window opened: it follows the language.
+#[gpui_kit::test]
+fn the_palettes_box_follows_the_language(cx: &mut TestAppContext) {
+    let _lang = crate::i18n::TEST_LOCK.lock();
+    let mut w = open(cx, Look::Tablo);
+    w.keys("ctrl-p escape");
+    w.update_model(|m, cx| m.set_lang(crate::i18n::Lang::Ru, cx));
+    w.keys("ctrl-p");
+    w.find(&["Введите команду, настройку или торрент…"]);
+    w.update_model(|m, cx| m.set_lang(crate::i18n::Lang::En, cx));
+    w.find(&["Type a command, setting, or torrent…"]);
+}
+
+/// Two torrents wait for the add dialog; several links pasted into it move to «Add links». The
+/// second torrent comes up when that closes, with its button or with Esc.
+#[gpui_kit::test]
+fn a_torrent_waiting_behind_the_links_dialog_still_comes(cx: &mut TestAppContext) {
+    for esc in [false, true] {
+        let mut w = open(cx, Look::Tablo);
+        w.update_model(|m, cx| {
+            m.gate = None;
+            m.inbox = vec![(Kind::Intake, crate::api::Source::Magnet(MAGNET.to_owned()))];
+            m.open_links(Some(String::new()), cx);
+        });
+        assert!(w.read(|m| m.gate.is_none()));
+        if esc {
+            w.update_model(|m, cx| m.escape(cx));
+        } else {
+            w.update_model(|m, cx| m.open_links(None, cx));
+        }
+        assert!(w.read(|m| m.links.is_none() && m.gate.is_some() && m.inbox.is_empty()));
+    }
+}
+
+/// Several files at once: the note says «after the current window» only when there is one, and
+/// nothing at all when they are added without the dialog.
+#[gpui_kit::test]
+fn the_note_about_several_torrents_is_true(cx: &mut TestAppContext) {
+    let _lang = crate::i18n::TEST_LOCK.lock();
+    let links = || {
+        let second = MAGNET.replace("0123", "4567");
+        vec![
+            crate::api::Source::Magnet(MAGNET.to_owned()),
+            crate::api::Source::Magnet(second),
+        ]
+    };
+    let said = |w: &mut Win, part: &str| w.read(|m| m.toasts.iter().any(|t| t.text.contains(part)));
+    let mut w = open(cx, Look::Tablo);
+    w.update_model(|m, cx| m.set_lang(crate::i18n::Lang::En, cx));
+    w.update_model(|m, cx| m.take_sources(Kind::Intake, links(), cx));
+    assert!(said(&mut w, "Adding 2 one by one"));
+    assert!(!said(&mut w, "after the current window"));
+    w.update_model(|m, cx| m.take_sources(Kind::Intake, links(), cx));
+    assert!(said(&mut w, "after the current window"));
+    let mut w = open(cx, Look::Tablo);
+    w.update_model(|m, cx| {
+        let mut s = m.snap.as_deref().unwrap().clone();
+        s.settings.adding.show_dialog = false;
+        m.snap = Some(Arc::new(s));
+        m.take_sources(Kind::Intake, links(), cx);
+    });
+    assert!(!said(&mut w, "one by one"));
 }

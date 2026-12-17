@@ -898,7 +898,7 @@ impl Render for HeroView {
         }
         {
             let m = self.model.read(cx);
-            if m.hero_compact {
+            if m.hero_compact() {
                 return render_compact_hero(m, m.mode, &p, cx).into_any_element();
             }
         }
@@ -1174,18 +1174,24 @@ impl Render for HeroView {
                                 .to_owned(),
                             )
                         } else if let Some((lost_at, back_at)) = loss {
-                            Some(match lang() {
-                                Lang::En => format!(
-                                    "Lost for {} at {}, back by itself",
-                                    duration(back_at.saturating_sub(lost_at).max(1)),
-                                    clock(lost_at, false)
-                                ),
+                            let lasted = duration(back_at.saturating_sub(lost_at).max(1));
+                            // The clock for today, the date for an older day.
+                            let at = since(lost_at, now);
+                            let today = at == clock(lost_at, false);
+                            Some(match (lang(), today) {
+                                (Lang::En, true) => {
+                                    format!("Lost for {lasted} at {at}, back by itself")
+                                }
+                                (Lang::En, false) => {
+                                    format!("Lost for {lasted} on {at}, back by itself")
+                                }
                                 // "в" keeps to its time: it never hangs at a line's end.
-                                Lang::Ru => format!(
-                                    "Пропадал на {} в{NB}{}, вернулся сам",
-                                    duration(back_at.saturating_sub(lost_at).max(1)),
-                                    clock(lost_at, false)
-                                ),
+                                (Lang::Ru, true) => {
+                                    format!("Пропадал на {lasted} в{NB}{at}, вернулся сам")
+                                }
+                                (Lang::Ru, false) => {
+                                    format!("Пропадал на {lasted} {at}, вернулся сам")
+                                }
                             })
                         } else {
                             reach.up_since_unix.map(|t| {
@@ -1215,12 +1221,12 @@ impl Render for HeroView {
                         pick: true,
                     },
                     Some((Link::Waiting { .. }, reach)) => {
-                        let gone = m
-                            .events
-                            .iter()
-                            .filter(|e| e.kind == EventKind::AdapterLost)
-                            .max_by_key(|e| e.at_unix)
-                            .map(|e| duration(now.saturating_sub(e.at_unix)));
+                        // A loss it has not come back from (`health::losses`), not just the
+                        // last one in the journal.
+                        let gone = snap
+                            .and_then(|s| crate::health::losses(&m.events, s).pop())
+                            .filter(|l| l.gone)
+                            .map(|l| duration(now.saturating_sub(l.at)));
                         AdapterInfo {
                             sub: format!(
                                 "{} · {}",

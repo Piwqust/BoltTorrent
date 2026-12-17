@@ -16,11 +16,13 @@ use gpui_kit::{
 use crate::{
     api::{AddRequest, Kind, Source},
     i18n::{L, Lang, count, lang},
-    model::{AppModel, ToastTone},
+    model::{AppModel, ToastAction, ToastTone},
     theme::{self, glyph},
     views::dialogs::{
         Btn, DialogFocus, Frame, Menus, Shown, Size, btn, check, dialog, field, field_err,
-        folder_box, gate::link_source, hint, input_frame, note, select, wait,
+        folder_box,
+        gate::{link_source, opts},
+        hint, input_frame, note, select, wait,
     },
 };
 
@@ -66,7 +68,12 @@ pub struct LinksView {
     _sub: Option<Subscription>,
     /// Whether the dialog was open last frame: a new opening takes the model's text.
     was_open: bool,
+    /// The opening it is: a run of "Add" that outlived its own leaves this one alone.
+    opening: u64,
     folder: String,
+    /// The folder was chosen with «Изменить…»: a category does not move it, nor does automatic
+    /// management.
+    by_hand: bool,
     category: String,
     start_now: bool,
     menus: Menus,
@@ -93,7 +100,9 @@ impl LinksView {
             text: None,
             _sub: None,
             was_open: false,
+            opening: 0,
             folder: String::new(),
+            by_hand: false,
             category: String::new(),
             start_now: true,
             menus: Menus::default(),
@@ -154,6 +163,7 @@ impl LinksView {
             if let Some(dir) = super::picked_folder(rx, &model, cx).await {
                 let _ = this.update(cx, |this, cx| {
                     this.folder = dir;
+                    this.by_hand = true;
                     this.folder_error = false;
                     cx.notify();
                 });
@@ -203,12 +213,15 @@ impl LinksView {
         let folder = self.folder.trim().to_owned();
         let category = (!self.category.is_empty()).then(|| self.category.clone());
         let start_paused = !self.start_now;
-        // "Merge trackers" lets a link to a torrent already here add its trackers to it.
+        // A folder chosen here holds; else the default of Settings, as the folder shown says.
+        let auto_tmm = self.by_hand.then_some(false);
+        // "Merge trackers" lets a link to a download already here add its trackers to it.
         let merge = m
             .snap
             .as_deref()
             .is_some_and(|s| s.settings.adding.merge_trackers);
         let total = links.len();
+        let opening = self.opening;
         self.busy = Some((0, total, String::new()));
         self.stop = false;
         self.failed.clear();
@@ -223,6 +236,9 @@ impl LinksView {
                 let key = source.key().to_owned();
                 let go_on = this
                     .update(cx, |this, cx| {
+                        if this.opening != opening {
+                            return false;
+                        }
                         this.busy = Some((i, total, short(&key)));
                         cx.notify();
                         !this.stop
@@ -234,7 +250,7 @@ impl LinksView {
                 }
                 let result: anyhow::Result<()> = async {
                     let p = b.preview(source.clone(), None, Kind::Intake).await?;
-                    if let Some(k) = p.already.filter(|_| !merge) {
+                    if let Some(k) = p.already.filter(|k| !merge || *k == Kind::Air) {
                         anyhow::bail!(
                             "{}",
                             match (lang(), k) {
@@ -254,6 +270,7 @@ impl LinksView {
                         ratio_limit: ratio,
                         opts: crate::api::AddOptions {
                             category: category.clone(),
+                            auto_tmm,
                             ..Default::default()
                         },
                     })
@@ -272,28 +289,59 @@ impl LinksView {
                 Lang::Ru => format!("Добавлено в Приёмную: {added} из {total}"),
             };
             let done_all = left.is_empty();
-            let _ = this.update(cx, |this, cx| {
-                this.busy = None;
-                this.failed = failed;
-                if !done_all {
-                    this.refill = Some(left.join("\n"));
-                }
-                cx.notify();
-            });
+            // Closed meanwhile (and maybe opened again for other links): that one is not touched.
+            let here = this
+                .update(cx, |this, cx| {
+                    if this.opening != opening {
+                        return false;
+                    }
+                    this.busy = None;
+                    this.failed = failed;
+                    if !done_all {
+                        this.refill = Some(left.join("\n"));
+                    }
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
             model.update(cx, |m, cx| {
-                if done_all {
+                if done_all && here {
                     m.open_links(None, cx);
                 }
                 if added > 0 {
-                    if m.mode != Kind::Intake {
+                    if here && m.mode != Kind::Intake {
                         m.set_mode(Kind::Intake, cx);
                     }
                     m.toast(text, ToastTone::Ok, None, None, cx);
+                }
+                if !here && !done_all {
+                    left_out(m, left, cx);
                 }
             });
         })
         .detach();
     }
+}
+
+/// The dialog was closed before every link was added: which did not make it can be opened again.
+fn left_out(m: &mut AppModel, left: Vec<String>, cx: &mut Context<AppModel>) {
+    let links = count(
+        left.len() as u64,
+        ["link", "links"],
+        ["ссылка", "ссылки", "ссылок"],
+    );
+    let text = match lang() {
+        Lang::En => format!("Not added: {links}"),
+        Lang::Ru => format!("Не добавлено: {links}"),
+    };
+    let left = left.join("\n");
+    let open = ToastAction {
+        label: L("Show", "Показать").to_owned(),
+        run: Rc::new(move |m: &mut AppModel, cx: &mut Context<AppModel>| {
+            m.open_links(Some(left.clone()), cx)
+        }),
+    };
+    m.toast(text, ToastTone::Info, Some(12), Some(open), cx);
 }
 
 impl Render for LinksView {
@@ -308,17 +356,23 @@ impl Render for LinksView {
             .as_deref()
             .map(|s| s.settings.categories.clone())
             .unwrap_or_default();
-        let add_stopped = m
-            .snap
-            .as_deref()
-            .is_some_and(|s| s.settings.adding.start_paused);
+        let (add_stopped, auto, layout) = m.snap.as_deref().map_or_else(
+            || (false, false, Default::default()),
+            |s| {
+                let a = &s.settings.adding;
+                (a.start_paused, a.auto_tmm, a.content_layout)
+            },
+        );
         self.focus.sync(open, window, cx);
         let text = self.ensure_text(window, cx);
         if open && !self.was_open {
             // A new opening: the text it was opened with, the download folder, no leftovers.
             let start = wanted.clone().unwrap_or_default();
             text.update(cx, |s, cx| s.set_value(start, window, cx));
-            self.folder = download_dir.unwrap_or_default();
+            self.folder = download_dir.clone().unwrap_or_default();
+            self.by_hand = false;
+            self.busy = None;
+            self.refill = None;
             self.category.clear();
             // "Do not start the download automatically" (Settings → Downloads).
             self.start_now = !add_stopped;
@@ -328,6 +382,9 @@ impl Render for LinksView {
             self.menus.close();
             // The cursor waits in the box: Ctrl+V pastes the links at once.
             super::focus_later(text.focus_handle(cx), window, cx);
+        }
+        if !open && self.was_open {
+            self.opening += 1;
         }
         self.was_open = open;
         if !open {
@@ -422,10 +479,7 @@ impl Render for LinksView {
                             "Выберите папку для загрузки.",
                         )
                     } else {
-                        L(
-                            "A torrent of several files gets a folder of its own inside.",
-                            "Для раздачи из нескольких файлов внутри появится своя папка.",
-                        )
+                        opts::layout_hint(layout)
                     }
                     .into(),
                 ),
@@ -468,6 +522,7 @@ impl Render for LinksView {
                 .position(|c| c.name == self.category)
                 .map_or(0, |i| i + 1);
             let cats = categories.clone();
+            let dir = download_dir.clone().unwrap_or_default();
             let sel = select(
                 "ln-cat",
                 &choices,
@@ -482,10 +537,10 @@ impl Render for LinksView {
                         this.category.clear();
                     } else if let Some(c) = cats.get(i - 1) {
                         this.category = c.name.clone();
-                        // A category with its own folder downloads there, as in the add dialog.
-                        if let Some(f) = c.folder.clone().filter(|f| !f.is_empty()) {
-                            this.folder = f;
-                        }
+                    }
+                    // Its own folder, or the download folder again, as in the add dialog.
+                    if !this.by_hand {
+                        this.folder = opts::folder_of(auto, &cats, &this.category, &dir);
                     }
                     cx.notify();
                 }),

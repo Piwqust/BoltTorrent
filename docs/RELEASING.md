@@ -10,15 +10,23 @@ For maintainers. A release is a tag; GitHub Actions builds it, signs it and leav
    `- ` item: the app shows this list before it installs the version.
 2. `tools\release.ps1 -Version 2.2.0` sets the version, refreshes `Cargo.lock` and the third-party
    notices, runs the tests and commits.
-3. Tag the commit and push it:
+3. Send the version with its tag. `release.ps1` says which of the two ways is yours:
 
-   ```powershell
-   git tag v2.2.0
-   git push origin main v2.2.0
-   ```
+   - a checkout with `tools\publish.ps1` (the maintainer's working repository, whose own history stays
+     private): `tools\publish.ps1`, look at the commit it made, then `tools\publish.ps1 -Push`.
+     **Never tag or push the working branch itself**: a tag takes its whole history along, and that
+     cannot be taken back;
+   - any other checkout, such as a fork:
+
+     ```powershell
+     git tag v2.2.0
+     git push origin main v2.2.0
+     ```
 
 4. The [Release workflow](../.github/workflows/release.yml) checks that the tag, the crates and the
-   changelogs agree, builds, packs and signs, and makes a **draft** release.
+   changelogs agree, runs the tests, builds and packs, signs, checks the signature with the keys
+   built into the app, and makes a **draft** release. If a job fails for a reason outside the code,
+   press **Re-run failed jobs**: what is built already stays.
 5. Open the draft, try `bolttorrent-setup.exe` from it, press **Publish release**. Keep **Set as the latest
    release** on: installed copies look only at the latest one.
 
@@ -43,8 +51,10 @@ never goes back to a lower version by itself.
 
 ## The signing key
 
-The private key is **not in the repository**. The workflow takes it from the repository secret
-`BOLTTORRENT_UPDATE_KEY` (Settings → Secrets and variables → Actions).
+The private key is **not in the repository**. The workflow takes it from the secret
+`BOLTTORRENT_UPDATE_KEY`. Only its job `sign` gets the key, and that job runs nothing that was built or
+downloaded: openssl signs what `bolttorrent-sign prepare` wrote in another job. Keep it that way when you
+change the workflow, and pin every action to a commit.
 
 ```powershell
 cargo run --release -p bolttorrent-services --bin bolttorrent-sign -- keygen C:\keys\update-signing.key
@@ -75,4 +85,7 @@ installs one version, serves a higher one and watches the first become the secon
   (`docs/media/social-preview.png`, made by `tools\readme-media.ps1 -Only social`).
 - Settings → Code security: switch on private vulnerability reporting ([SECURITY.md](../SECURITY.md)
   sends people there).
-- Settings → Secrets and variables → Actions: `BOLTTORRENT_UPDATE_KEY`.
+- Settings → Environments → **release** (the first release makes it; or add it yourself): tick
+  **Required reviewers** with yourself, so no signature is made without your click, and put
+  `BOLTTORRENT_UPDATE_KEY` into the environment's own secrets. A secret of the whole repository (Settings →
+  Secrets and variables → Actions) works too, but any workflow in it can read that one.

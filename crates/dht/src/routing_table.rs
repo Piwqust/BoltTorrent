@@ -490,7 +490,15 @@ impl RoutingTable {
         self.id
     }
     pub fn len(&self) -> usize {
-        self.size
+        // BoltTorrent: `size` of older files also counts nodes that replaced a bad one.
+        self.buckets.size
+    }
+
+    /// BoltTorrent: the nodes that may answer.
+    pub fn usable(&self, now: Instant) -> usize {
+        self.iter()
+            .filter(|n| !matches!(n.status(now), NodeStatus::Bad))
+            .count()
     }
     pub fn sorted_by_distance_from(&self, id: Id20, now: Instant) -> Vec<&RoutingTableNode> {
         let mut result = Vec::with_capacity(self.size);
@@ -520,15 +528,7 @@ impl RoutingTable {
 
     pub fn add_node(&mut self, id: Id20, addr: SocketAddr) -> InsertResult {
         let res = self.buckets.add_node(&self.id, id, addr);
-        let replaced = match &res {
-            InsertResult::WasExisting => false,
-            InsertResult::ReplacedBad(..) => true,
-            InsertResult::Added => true,
-            InsertResult::Ignored => false,
-        };
-        if replaced {
-            self.size += 1;
-        }
+        self.size = self.buckets.size;
         res
     }
     pub fn mark_outgoing_request(&mut self, id: &Id20, now: Instant) -> bool {
@@ -685,6 +685,26 @@ mod tests {
             rtable.sorted_by_distance_from(id, Instant::now()).len(),
             rtable.size
         );
+    }
+
+    /// A node that takes the place of a bad one is not one more node.
+    #[test]
+    fn the_number_of_nodes_is_the_number_of_nodes() {
+        let mut table = generate_table(Some(1000));
+        for _ in 0..5 {
+            let ids: Vec<_> = table.iter().map(|n| n.id()).collect();
+            for id in ids {
+                table.mark_outgoing_request(&id, Instant::now());
+                table.mark_error(&id);
+                table.mark_error(&id);
+            }
+            assert_eq!(table.usable(Instant::now()), 0);
+            for _ in 0..1000 {
+                table.add_node(random_id_20(), generate_socket_addr());
+            }
+        }
+        assert_eq!(table.len(), table.iter().count());
+        assert_eq!(table.len(), table.size);
     }
 
     #[test]

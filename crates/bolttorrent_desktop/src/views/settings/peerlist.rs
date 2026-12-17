@@ -37,8 +37,8 @@ impl SettingsView {
                 defaults::PEER_HOSTS,
                 L("Resolve peer host names", "Показывать имена хостов пиров"),
                 L(
-                    "Only for Intake's peers: the name is asked from the system's DNS, which would go around the adapter for Air's peers.",
-                    "Только для пиров Приёмной: имя спрашивается у\u{a0}системного DNS, а для пиров Эфира такой запрос прошёл бы мимо адаптера",
+                    "Only for Intake's peers, and not while Intake uses a proxy: the name is asked from the system's DNS, which would go around Air's adapter and around the proxy.",
+                    "Только для пиров Приёмной и\u{a0}только пока у\u{a0}неё нет прокси: имя спрашивается у\u{a0}системного DNS, а\u{a0}такой запрос прошёл бы мимо адаптера Эфира и\u{a0}мимо прокси",
                 ),
                 |a| &mut a.resolve_peer_hosts,
                 "dns host hostname resolve хост имя",

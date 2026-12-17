@@ -2,7 +2,7 @@
 //! right sizes? This costs a few `stat` calls, no hashing, so the UI can show the answer
 //! while the user is still choosing.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow, bail};
 use librqbit::torrent_from_bytes;
@@ -98,6 +98,9 @@ pub(crate) struct Metainfo {
     pub web_seed_urls: Vec<String>,
     /// The BEP 17 HTTP seeds, their URLs.
     pub http_seed_urls: Vec<String>,
+    /// A name in the .torrent that Windows does not allow, the first one. `name` and `files`
+    /// have it as it can be on disk (`names_on_disk`).
+    pub unfit_name: Option<String>,
 }
 
 impl Metainfo {
@@ -170,7 +173,7 @@ impl Metainfo {
                 .map(|c| c.into_owned())
                 .collect();
             for component in &path {
-                validate_component(component)?;
+                refuse_unsafe(component)?;
             }
             total_bytes += fd.len;
             files.push(PreviewFile {
@@ -181,9 +184,18 @@ impl Metainfo {
         }
         anyhow::ensure!(!files.is_empty(), "The .torrent file contains no files");
 
-        let name = info.name().map(|n| n.into_owned()).unwrap_or_default();
+        let mut name = info.name().map(|n| n.into_owned()).unwrap_or_default();
         if !name.is_empty() {
-            validate_component(&name)?;
+            refuse_unsafe(&name)?;
+        }
+        let unfit_name = std::iter::once(&name)
+            .filter(|n| !n.is_empty())
+            .chain(files.iter().flat_map(|f: &PreviewFile| &f.path))
+            .find(|n| !fits_windows(n))
+            .cloned();
+        if unfit_name.is_some() {
+            names_on_disk(&mut files);
+            name = fitted(&name);
         }
         Ok(Self {
             info_hash: meta.info_hash.as_string(),
@@ -204,7 +216,17 @@ impl Metainfo {
             v2_only: info.v2().is_some() && !info.has_v1_hashes(),
             web_seed_urls,
             http_seed_urls,
+            unfit_name,
         })
+    }
+
+    /// For Air, which seeds files under the names the .torrent has: no file on Windows can have
+    /// such a name.
+    pub fn ensure_names_fit(&self) -> anyhow::Result<()> {
+        match &self.unfit_name {
+            None => Ok(()),
+            Some(name) => bail!("Unsafe Windows name in .torrent file: {name}"),
+        }
     }
 
     pub fn selected_bytes(&self, selection: Option<&[usize]>) -> u64 {
@@ -239,45 +261,158 @@ impl Metainfo {
 }
 
 pub(crate) fn validate_component(name: &str) -> anyhow::Result<()> {
-    let path = Path::new(name);
-    let mut parts = path.components();
-    let normal = matches!(parts.next(), Some(Component::Normal(part)) if part == name);
-    if !normal || parts.next().is_some() || name.contains(['/', '\\', '\0']) {
-        bail!("Unsafe name in .torrent file: {name}");
-    }
-    #[cfg(windows)]
-    {
-        let device = name
-            .split('.')
-            .next()
-            .unwrap_or("")
-            .trim_end()
-            .to_ascii_uppercase();
-        let reserved = matches!(
-            device.as_str(),
-            "CON" | "CONIN$" | "CONOUT$" | "PRN" | "AUX" | "NUL"
-        ) || ["COM", "LPT"].iter().any(|prefix| {
-            device.strip_prefix(prefix).is_some_and(|suffix| {
-                matches!(
-                    suffix,
-                    "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-                )
-            })
-        });
-        if reserved
-            || name.ends_with(['.', ' '])
-            || name.chars().any(|c| c < ' ' || ":<>\"|?*".contains(c))
-        {
-            bail!("Unsafe Windows name in .torrent file: {name}");
-        }
+    refuse_unsafe(name)?;
+    if !fits_windows(name) {
+        bail!("Unsafe Windows name in .torrent file: {name}");
     }
     Ok(())
+}
+
+/// A name that could lead out of the folder is refused, never changed.
+fn refuse_unsafe(name: &str) -> anyhow::Result<()> {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
+        bail!("Unsafe name in .torrent file: {name}");
+    }
+    #[cfg(not(windows))]
+    if !matches!(
+        Path::new(name).components().next(),
+        Some(std::path::Component::Normal(part)) if part == name
+    ) {
+        bail!("Unsafe name in .torrent file: {name}");
+    }
+    Ok(())
+}
+
+/// Windows keeps these names for devices, with any extension.
+fn is_device(name: &str) -> bool {
+    let device = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    matches!(
+        device.as_str(),
+        "CON" | "CONIN$" | "CONOUT$" | "PRN" | "AUX" | "NUL"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        device.strip_prefix(prefix).is_some_and(|suffix| {
+            matches!(
+                suffix,
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    })
+}
+
+fn is_refused(c: char) -> bool {
+    c < ' ' || ":<>\"|?*".contains(c)
+}
+
+/// The longest name of a file or folder, in UTF-16 units.
+const LONGEST_NAME: usize = 255;
+
+fn fits_windows(name: &str) -> bool {
+    !cfg!(windows)
+        || !(is_device(name)
+            || name.ends_with(['.', ' '])
+            || name.chars().any(is_refused)
+            || name.encode_utf16().count() > LONGEST_NAME)
+}
+
+/// The name as it can be on disk, changed the way qBittorrent (libtorrent) does: "_" for each
+/// character Windows refuses, no dots or spaces at the end, a name that is too long cut with
+/// its extension kept.
+fn fitted(name: &str) -> String {
+    if fits_windows(name) {
+        return name.to_owned();
+    }
+    let mut fit: String = name
+        .chars()
+        .map(|c| if is_refused(c) { '_' } else { c })
+        .collect();
+    if fit.encode_utf16().count() > LONGEST_NAME {
+        let extension = fit
+            .rfind('.')
+            .map(|dot| fit[dot..].to_owned())
+            .filter(|e| e.encode_utf16().count() <= 10)
+            .unwrap_or_default();
+        let mut units = 0;
+        fit = fit
+            .chars()
+            .take_while(|c| {
+                units += c.len_utf16();
+                units <= 240
+            })
+            .collect();
+        fit.push_str(&extension);
+    }
+    fit.truncate(fit.trim_end_matches(['.', ' ']).len());
+    if fit.is_empty() || is_device(&fit) {
+        fit.insert(0, '_');
+    }
+    fit
+}
+
+/// Gives the files whose names Windows refuses the names they get on disk. Always the same
+/// for the same torrent. Two names that become one get a number, and a name that Windows
+/// takes is never changed.
+fn names_on_disk(files: &mut [PreviewFile]) {
+    use std::collections::{HashMap, HashSet};
+    // Windows ignores case, so "Extras" and "extras" are one folder here.
+    let key = |path: &[String]| path.iter().map(|c| c.to_lowercase()).collect::<Vec<_>>();
+    // By folder, as the .torrent names it: the names in use there.
+    let mut taken: HashMap<Vec<String>, HashSet<String>> = HashMap::new();
+    for file in files.iter() {
+        for (depth, name) in file.path.iter().enumerate() {
+            if fits_windows(name) {
+                taken
+                    .entry(key(&file.path[..depth]))
+                    .or_default()
+                    .insert(name.to_lowercase());
+            }
+        }
+    }
+    let mut given: HashMap<Vec<String>, String> = HashMap::new();
+    for file in files {
+        let own = file.path.clone();
+        for depth in 0..own.len() {
+            if fits_windows(&own[depth]) {
+                continue;
+            }
+            let name = given.entry(key(&own[..=depth])).or_insert_with(|| {
+                let taken = taken.entry(key(&own[..depth])).or_default();
+                let free = |name: &str| {
+                    let name = name.to_lowercase();
+                    // An unfinished file has a second name, `<name>.!qB`.
+                    !taken.contains(&name)
+                        && !taken.contains(&format!("{name}.!qb"))
+                        && name.strip_suffix(".!qb").is_none_or(|n| !taken.contains(n))
+                };
+                let fit = fitted(&own[depth]);
+                let name = std::iter::once(fit.clone())
+                    .chain((2..).map(|n| {
+                        let (stem, extension) = match fit.rfind('.') {
+                            Some(dot) if dot > 0 => fit.split_at(dot),
+                            _ => (fit.as_str(), ""),
+                        };
+                        format!("{stem} ({n}){extension}")
+                    }))
+                    .find(|name| free(name))
+                    .expect("some number is free");
+                taken.insert(name.to_lowercase());
+                name
+            });
+            file.path[depth].clone_from(name);
+        }
+    }
 }
 
 /// Parses the torrent and compares it with the folder. The folder may be the release
 /// folder itself or the folder that contains it.
 pub fn analyze(torrent_bytes: &[u8], chosen: &Path) -> anyhow::Result<Analysis> {
-    analyze_metainfo(&Metainfo::parse(torrent_bytes)?, chosen)
+    let meta = Metainfo::parse(torrent_bytes)?;
+    meta.ensure_names_fit()?;
+    analyze_metainfo(&meta, chosen)
 }
 
 pub(crate) fn analyze_metainfo(meta: &Metainfo, chosen: &Path) -> anyhow::Result<Analysis> {
@@ -328,4 +463,59 @@ pub(crate) fn analyze_metainfo(meta: &Metainfo, chosen: &Path) -> anyhow::Result
         private: meta.private,
         tracker_hosts: meta.tracker_hosts.clone(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files(paths: &[&str]) -> Vec<PreviewFile> {
+        paths
+            .iter()
+            .enumerate()
+            .map(|(index, p)| PreviewFile {
+                index,
+                path: p.split('/').map(str::to_owned).collect(),
+                length: 1,
+            })
+            .collect()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn names_windows_refuses_are_changed_and_never_meet() {
+        let named = |paths: &[&str]| {
+            let mut files = files(paths);
+            names_on_disk(&mut files);
+            files.iter().map(|f| f.path.join("/")).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            named(&["What?.mkv", "a: b/1.srt", "a: b/2*.srt", "dots. .", "nul.txt", "ok.txt"]),
+            ["What_.mkv", "a_ b/1.srt", "a_ b/2_.srt", "dots", "_nul.txt", "ok.txt"]
+        );
+        // A name that is fine stays, whatever the order; the others get numbers.
+        assert_eq!(
+            named(&["a?.txt", "a*.txt", "A_.txt", "b?", "b_.!qB"]),
+            ["a_ (2).txt", "a_ (3).txt", "A_.txt", "b_ (2)", "b_.!qB"]
+        );
+        // One folder stays one folder, also when its case differs.
+        assert_eq!(
+            named(&["X?/a", "x?/b", "x_/c"]),
+            ["X_ (2)/a", "X_ (2)/b", "x_/c"]
+        );
+        let long = format!("{}.mkv", "я".repeat(300));
+        assert_eq!(named(&[&long])[0], format!("{}.mkv", "я".repeat(240)));
+        assert_eq!(fitted("?"), "_");
+        assert_eq!(fitted("..."), "_");
+    }
+
+    #[test]
+    fn names_that_lead_out_of_the_folder_are_refused() {
+        for name in ["", ".", "..", "a/b", "a\\b", "a\0"] {
+            assert!(refuse_unsafe(name).is_err(), "{name:?}");
+        }
+        for name in ["a", "...", "c:", "..a"] {
+            refuse_unsafe(name).unwrap();
+        }
+    }
 }

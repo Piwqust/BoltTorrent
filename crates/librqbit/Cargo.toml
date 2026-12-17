@@ -17,9 +17,9 @@ default-tls = [
 rust-tls = ["sha1w/sha1-ring", "librqbit-core/sha1-ring"]
 # Kept as empty features so the upstream cfg(...) attributes stay valid.
 http-api = []
-tracing-subscriber-utils = []
+tracing-subscriber-utils = ["tokio-stream/sync"]
 storage_middleware = []
-storage_examples = []
+storage_examples = ["dep:memmap2"]
 disable-upload = []
 async-bt = []
 postgres = []
@@ -47,12 +47,11 @@ tokio-stream.workspace = true
 serde = { workspace = true, features = ["rc"] }
 serde_derive.workspace = true
 serde_json.workspace = true
-serde_urlencoded.workspace = true
 anyhow.workspace = true
 itertools.workspace = true
 http.workspace = true
 regex.workspace = true
-reqwest = { workspace = true, features = ["json", "socks", "stream", "default-tls"] }
+reqwest = { workspace = true, features = ["json", "socks", "stream", "default-tls", "native-tls"] }
 urlencoding.workspace = true
 byteorder.workspace = true
 bitvec.workspace = true
@@ -60,7 +59,6 @@ parking_lot.workspace = true
 tracing.workspace = true
 size_format.workspace = true
 rand.workspace = true
-uuid = { workspace = true, features = ["v4"] }
 futures.workspace = true
 url = { workspace = true, features = ["serde"] }
 hex.workspace = true
@@ -72,7 +70,7 @@ tokio-util = { workspace = true, features = ["io"] }
 bytes.workspace = true
 rlimit.workspace = true
 async-stream.workspace = true
-memmap2.workspace = true
+memmap2 = { workspace = true, optional = true }
 mime_guess.workspace = true
 tokio-socks.workspace = true
 async-trait.workspace = true
@@ -88,10 +86,12 @@ hyper-util = { workspace = true, features = ["tokio"] }
 http-body-util.workspace = true
 native-tls.workspace = true
 tokio-native-tls.workspace = true
-nix = { workspace = true, features = ["uio"] }
 thiserror.workspace = true
 # Diffie-Hellman of protocol encryption (MSE).
 num-bigint.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["uio"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = ["Win32", "Win32_System", "Win32_System_IO", "Win32_System_Ioctl"] }
@@ -102,3 +102,5 @@ axum = { workspace = true, features = ["tokio", "http1"] }
 tracing-subscriber = { workspace = true, features = ["fmt", "std"] }
 tempfile.workspace = true
 i2p_sam = { workspace = true, features = ["fake"] }
+rcgen = "0.13"
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12"] }

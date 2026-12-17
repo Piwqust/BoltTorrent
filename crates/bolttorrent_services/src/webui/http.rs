@@ -41,6 +41,11 @@ const LOGIN_BODY_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS: usize = 256;
 const MAX_CONNECTIONS_PER_IP: usize = 32;
 
+/// Shorter answers are not worth packing.
+const GZIP_FROM: usize = 1024;
+/// Longer ones are packed off the async threads.
+const GZIP_OFF_THREAD: usize = 64 * 1024;
+
 const INDEX_HTML: &str = include_str!("assets/index.html");
 const APP_JS: &str = include_str!("assets/app.js");
 const APP_CSS: &str = include_str!("assets/app.css");
@@ -50,11 +55,80 @@ const ICON_SVG: &str = include_str!("assets/icon.svg");
 pub struct Running {
     tasks: Vec<JoinHandle<()>>,
     addrs: Vec<SocketAddr>,
+    /// `address` and `port` of the settings it was started with.
+    place: (String, u16),
+    shared: Arc<Shared>,
+    /// Told to end every connection, while the listener goes on.
+    hang_up: tokio::sync::watch::Sender<u64>,
+    /// The certificate files looked at last, whether they could be used or not.
+    seen: Option<CertFiles>,
+}
+
+/// What the accept loops read anew for every connection.
+struct Shared {
+    tls: parking_lot::RwLock<Option<tokio_rustls::TlsAcceptor>>,
+    any: bool,
+    limits: Arc<ConnLimits>,
+}
+
+/// When the certificate and the key were written, and their sizes: a program that renews a
+/// certificate writes the same two files again.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CertFiles([Option<(std::time::SystemTime, u64)>; 2]);
+
+impl CertFiles {
+    fn of(settings: &WebUiSettings) -> Self {
+        Self([&settings.cert_path, &settings.key_path].map(|p| {
+            let m = std::fs::metadata(p).ok()?;
+            Some((m.modified().ok()?, m.len()))
+        }))
+    }
+}
+
+/// HTTPS as the settings ask for it: None for plain HTTP.
+pub struct Tls(Option<(tokio_rustls::TlsAcceptor, CertFiles)>);
+
+impl Tls {
+    /// Reads the certificate and the key and checks that they work together.
+    pub fn load(settings: &WebUiSettings) -> anyhow::Result<Self> {
+        if !settings.https {
+            return Ok(Self(None));
+        }
+        let files = CertFiles::of(settings);
+        Ok(Self(Some((tls_acceptor(settings)?, files))))
+    }
 }
 
 impl Running {
     pub fn addresses(&self) -> Vec<SocketAddr> {
         self.addrs.clone()
+    }
+
+    /// It listens where these settings want it to.
+    pub fn is_at(&self, settings: &WebUiSettings) -> bool {
+        self.place.0 == settings.address && self.place.1 == settings.port
+    }
+
+    /// New connections get this certificate (or plain HTTP); the open ones go on.
+    pub fn set_tls(&mut self, tls: Tls) {
+        let (acceptor, files) = tls.0.unzip();
+        *self.shared.tls.write() = acceptor;
+        self.seen = files;
+    }
+
+    /// Ends every connection open now.
+    pub fn hang_up(&self) {
+        self.hang_up.send_modify(|n| *n += 1);
+    }
+
+    /// The certificate files were written again since they were read (or tried) last.
+    pub fn certificate_changed(&mut self, settings: &WebUiSettings) -> bool {
+        let now = Some(CertFiles::of(settings));
+        let changed = settings.https && self.seen != now;
+        if changed {
+            self.seen = now;
+        }
+        changed
     }
 
     pub async fn stop(self) {
@@ -93,14 +167,18 @@ fn tls_acceptor(settings: &WebUiSettings) -> anyhow::Result<tokio_rustls::TlsAcc
     Ok(tokio_rustls::TlsAcceptor::from(Arc::new(config)))
 }
 
-/// Binds the configured address (both IPv4 and IPv6 for "*") and starts serving.
-pub async fn start(state: Arc<AppState>, settings: &WebUiSettings) -> anyhow::Result<Running> {
-    let tls = if settings.https {
-        Some(tls_acceptor(settings)?)
-    } else {
-        None
-    };
-    let any = settings.address == "*";
+/// Addresses that are taken but not answered yet.
+pub struct Bound {
+    listeners: Vec<TcpListener>,
+    addrs: Vec<SocketAddr>,
+    place: (String, u16),
+    any: bool,
+    tls: Tls,
+}
+
+/// Binds the configured address (both IPv4 and IPv6 for "*").
+pub async fn bind(settings: &WebUiSettings, tls: Tls) -> anyhow::Result<Bound> {
+    let any = super::settings::every_address(&settings.address);
     let binds: Vec<SocketAddr> = if any {
         vec![
             SocketAddr::from((Ipv4Addr::UNSPECIFIED, settings.port)),
@@ -113,34 +191,59 @@ pub async fn start(state: Arc<AppState>, settings: &WebUiSettings) -> anyhow::Re
             .with_context(|| format!("\"{}\" is not an IP address", settings.address))?;
         vec![SocketAddr::from((ip, settings.port))]
     };
-    let mut running = Running {
-        tasks: Vec::new(),
+    let mut bound = Bound {
+        listeners: Vec::new(),
         addrs: Vec::new(),
+        place: (settings.address.clone(), settings.port),
+        any,
+        tls,
     };
-    let limits = Arc::new(ConnLimits::default());
     for (i, addr) in binds.into_iter().enumerate() {
         let listener = match TcpListener::bind(addr).await {
             Ok(l) => l,
             // IPv6 may be switched off: IPv4 is enough then
             Err(_) if any && i > 0 => continue,
-            Err(e) => {
-                running.stop().await;
-                return Err(anyhow::anyhow!(
-                    "Port {} is not available: {e}",
-                    settings.port
-                ));
+            // no adapter of this computer has the address (now)
+            Err(e) if e.kind() == std::io::ErrorKind::AddrNotAvailable => {
+                anyhow::bail!("No network adapter has the address {} now", settings.address);
             }
+            Err(e) => anyhow::bail!("Port {} is not available: {e}", settings.port),
         };
-        running.addrs.push(listener.local_addr()?);
-        running.tasks.push(tokio::spawn(accept_loop(
-            listener,
-            state.clone(),
-            tls.clone(),
-            any,
-            limits.clone(),
-        )));
+        bound.addrs.push(listener.local_addr()?);
+        bound.listeners.push(listener);
     }
-    Ok(running)
+    Ok(bound)
+}
+
+/// Starts answering on what `bind` took.
+pub fn serve_on(state: &Arc<AppState>, bound: Bound) -> Running {
+    let (acceptor, seen) = bound.tls.0.unzip();
+    let shared = Arc::new(Shared {
+        tls: parking_lot::RwLock::new(acceptor),
+        any: bound.any,
+        limits: Arc::new(ConnLimits::default()),
+    });
+    let hang_up = tokio::sync::watch::Sender::new(0);
+    let tasks = bound
+        .listeners
+        .into_iter()
+        .map(|l| {
+            tokio::spawn(accept_loop(
+                l,
+                state.clone(),
+                shared.clone(),
+                hang_up.subscribe(),
+            ))
+        })
+        .collect();
+    Running {
+        tasks,
+        addrs: bound.addrs,
+        place: bound.place,
+        shared,
+        hang_up,
+        seen,
+    }
 }
 
 /// One connection counted against the caps: what pushing out an idle one needs to know.
@@ -282,14 +385,21 @@ fn is_trusted_proxy(peer: IpAddr, settings: &WebUiSettings) -> bool {
 async fn accept_loop(
     listener: TcpListener,
     state: Arc<AppState>,
-    tls: Option<tokio_rustls::TlsAcceptor>,
-    any: bool,
-    limits: Arc<ConnLimits>,
+    shared: Arc<Shared>,
+    mut hang_up: tokio::sync::watch::Receiver<u64>,
 ) {
+    let any = shared.any;
     let mut conns = tokio::task::JoinSet::new();
     loop {
         while conns.try_join_next().is_some() {}
-        let Ok((stream, peer)) = listener.accept().await else {
+        let accepted = tokio::select! {
+            accepted = listener.accept() => accepted,
+            Ok(()) = hang_up.changed() => {
+                conns.abort_all();
+                continue;
+            }
+        };
+        let Ok((stream, peer)) = accepted else {
             tokio::time::sleep(Duration::from_millis(50)).await;
             continue;
         };
@@ -308,13 +418,14 @@ async fn accept_loop(
         let slot = if exempt {
             None
         } else {
-            let Some(slot) = limits.take(peer.ip()) else {
+            let Some(slot) = shared.limits.take(peer.ip()) else {
                 tracing::debug!("Web UI: too many connections, refused {peer}");
                 continue;
             };
             Some(slot)
         };
         let info = slot.as_ref().map(|s| s.info.clone());
+        let tls = shared.tls.read().clone();
         let ctx = Arc::new(Conn {
             state: state.clone(),
             peer,
@@ -322,7 +433,6 @@ async fn accept_loop(
             https: tls.is_some(),
             info: info.clone(),
         });
-        let tls = tls.clone();
         let state = state.clone();
         conns.spawn(async move {
             let _slot = slot;
@@ -422,6 +532,65 @@ impl Reply {
         Self::text(StatusCode::OK, "")
     }
 
+    /// A file a browser may keep: it asks every time whether `mark` is still the one, and gets
+    /// the file again only when it is not.
+    fn kept(mut self, mark: u64) -> Self {
+        self.headers.push((header::ETAG, format!("W/\"{mark:016x}\"")));
+        self.headers.push((header::CACHE_CONTROL, "no-cache".to_owned()));
+        self
+    }
+
+    /// Nothing but "it is the same" when the browser has this very file.
+    fn unless_kept(mut self, headers: &HeaderMap) -> Self {
+        let bare = |tag: &str| tag.trim().trim_start_matches("W/").to_owned();
+        let known = header(headers, "if-none-match").unwrap_or("");
+        let same = self.headers.iter().any(|(name, tag)| {
+            name == header::ETAG && known.split(',').any(|k| k.trim() == "*" || bare(k) == bare(tag))
+        });
+        if same && self.status == StatusCode::OK {
+            self.status = StatusCode::NOT_MODIFIED;
+            self.body = Bytes::new();
+        }
+        self
+    }
+
+    /// Packs a long text for a client that takes gzip: a list of torrents is some ten times
+    /// smaller so. On a slow mobile link that is what the wait is made of.
+    async fn gzipped(mut self, headers: &HeaderMap) -> Self {
+        let text = self.ctype.starts_with("text/")
+            || matches!(
+                self.ctype,
+                "application/json" | "application/manifest+json" | "image/svg+xml"
+            );
+        if !text || self.body.len() < GZIP_FROM {
+            return self;
+        }
+        self.headers.push((header::VARY, "Accept-Encoding".to_owned()));
+        if !takes_gzip(headers) {
+            return self;
+        }
+        let body = self.body.clone();
+        let pack = move || {
+            use std::io::Write as _;
+            let out = Vec::with_capacity(body.len() / 4);
+            let mut gz = flate2::write::GzEncoder::new(out, flate2::Compression::fast());
+            gz.write_all(&body)?;
+            gz.finish()
+        };
+        let packed = if self.body.len() >= GZIP_OFF_THREAD {
+            tokio::task::spawn_blocking(pack).await.unwrap_or_else(|e| Err(e.into()))
+        } else {
+            pack()
+        };
+        if let Ok(packed) = packed
+            && packed.len() < self.body.len()
+        {
+            self.body = packed.into();
+            self.headers.push((header::CONTENT_ENCODING, "gzip".to_owned()));
+        }
+        self
+    }
+
     pub fn json(v: &impl serde::Serialize) -> Self {
         Self::new(
             StatusCode::OK,
@@ -433,6 +602,22 @@ impl Reply {
 
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|v| v.to_str().ok())
+}
+
+/// `Accept-Encoding` names gzip, and not as `gzip;q=0`.
+fn takes_gzip(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|item| {
+            let mut parts = item.split(';').map(str::trim);
+            parts.next().is_some_and(|name| name.eq_ignore_ascii_case("gzip"))
+                && !parts
+                    .filter_map(|p| p.strip_prefix("q="))
+                    .any(|q| q.trim().parse() == Ok(0.0f32))
+        })
 }
 
 fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -462,13 +647,33 @@ fn basic_auth(headers: &HeaderMap) -> Option<(String, String)> {
 }
 
 /// Who is asking, after the checks.
+#[derive(Clone)]
 pub struct Caller {
     pub ip: IpAddr,
     /// Who it is when signed in (or bypassed, or Basic auth); None otherwise.
     pub session: Option<auth::SessionKey>,
+    /// The name its session cookie gets: a browser's has the port in it (`auth::port_cookie`).
+    pub cookie: String,
+    /// The cookie is for HTTPS only: the client talks HTTPS to us, or to a trusted proxy.
+    pub secure: bool,
 }
 
-async fn handle(conn: &Conn, req: Request<Incoming>) -> Response<Full<Bytes>> {
+impl Caller {
+    pub fn set_cookie(&self, value: &str) -> (header::HeaderName, String) {
+        let secure = if self.secure { "; Secure" } else { "" };
+        (
+            header::SET_COOKIE,
+            format!("{}={value}; HttpOnly; SameSite=Strict; path=/{secure}", self.cookie),
+        )
+    }
+}
+
+/// A browser, not a program: it has one cookie jar for every port of a computer.
+fn is_browser(headers: &HeaderMap) -> bool {
+    header(headers, "user-agent").is_some_and(|v| v.trim_start().starts_with("Mozilla/"))
+}
+
+async fn handle(conn: &Arc<Conn>, req: Request<Incoming>) -> Response<Full<Bytes>> {
     // a connection answering a request is never pushed out for a new one
     let _busy = conn.info.as_ref().map(ConnInfo::busy);
     let settings = conn.state.webui.settings.lock().clone();
@@ -485,9 +690,33 @@ async fn handle(conn: &Conn, req: Request<Incoming>) -> Response<Full<Bytes>> {
     let path = parts.uri.path().to_owned();
     let is_api = path.starts_with("/api/");
     let builtin = !settings.alt_webui_enabled;
+    // what a trusted reverse proxy says the browser asked for; from anyone else it is ignored
+    let proxied = is_trusted_proxy(conn.peer.ip(), &settings);
+    let told = |name: &str| header(headers, name).filter(|_| proxied).unwrap_or("");
+    let https = conn.https
+        || told("x-forwarded-proto")
+            .split(',')
+            .next()
+            .is_some_and(|p| p.trim().eq_ignore_ascii_case("https"));
+    let mut caller = Caller {
+        ip,
+        session: None,
+        cookie: if is_browser(headers) {
+            auth::port_cookie(conn.local.port())
+        } else {
+            auth::COOKIE.to_owned()
+        },
+        secure: https && settings.secure_cookie,
+    };
+    // a cookie for a client let in without one (see `auth::SessionKey`)
+    let mut new_tab = None;
 
-    let reply = 'reply: {
+    let mut reply = 'reply: {
         let host = header(headers, "host");
+        let hosts: Vec<&str> = host
+            .into_iter()
+            .chain(told("x-forwarded-host").split(','))
+            .collect();
         if settings.host_validation && !auth::host_valid(host, conn.local.ip(), &settings.domains) {
             tracing::warn!(
                 "Web UI: refused a request from {ip} with Host \"{}\"",
@@ -504,11 +733,10 @@ async fn handle(conn: &Conn, req: Request<Incoming>) -> Response<Full<Bytes>> {
         if settings.csrf
             && is_api
             && !auth::same_origin(
-                host,
+                &hosts,
                 header(headers, "origin"),
                 header(headers, "referer"),
                 header(headers, "sec-fetch-site"),
-                conn.https,
             )
         {
             tracing::warn!("Web UI: refused a cross-site request from {ip} to {path}");
@@ -524,14 +752,28 @@ async fn handle(conn: &Conn, req: Request<Incoming>) -> Response<Full<Bytes>> {
                 host.unwrap_or("")
             );
         }
-        let session = if let Some(sid) = cookie(headers, auth::COOKIE)
-            .filter(|sid| web.auth.touch(sid, settings.session_timeout_secs))
+        let given: Vec<String> = [auth::port_cookie(conn.local.port()).as_str(), auth::COOKIE]
+            .into_iter()
+            .filter_map(|name| cookie(headers, name))
+            .filter(|sid| auth::is_sid(sid))
+            .collect();
+        // only for a client known by its address
+        let mut tab = || {
+            let tab = given.first().cloned();
+            if tab.is_none() && is_api {
+                new_tab = Some(auth::random_token());
+            }
+            tab
+        };
+        let session = if let Some(sid) = given
+            .iter()
+            .find(|sid| web.auth.touch(sid, settings.session_timeout_secs))
         {
-            Some(auth::SessionKey::Sid(sid))
+            Some(auth::SessionKey::Sid(sid.clone()))
         } else if bypass {
-            Some(web.auth.touch_bypass(ip, settings.session_timeout_secs))
+            Some(web.auth.touch_bypass(ip, tab(), settings.session_timeout_secs))
         } else if let Some((u, p)) = basic_auth(headers) {
-            match web.auth.basic(ip, &settings, &u, &p).await {
+            match web.auth.basic(ip, tab(), &settings, &u, &p).await {
                 Ok(key) => Some(key),
                 Err(auth::LoginError::Banned) => {
                     break 'reply Reply::text(
@@ -556,7 +798,7 @@ async fn handle(conn: &Conn, req: Request<Incoming>) -> Response<Full<Bytes>> {
         {
             info.authed.store(true, Ordering::Release);
         }
-        let caller = Caller { ip, session };
+        caller.session = session;
         if let Some(rest) = path.strip_prefix("/api/v2/") {
             let ctype = header(headers, "content-type").map(str::to_owned);
             // nobody may make the server read a body before signing in: only the sign-in
@@ -586,8 +828,23 @@ async fn handle(conn: &Conn, req: Request<Incoming>) -> Response<Full<Bytes>> {
                 }
             };
             let params = super::form::Params::parse(parts.uri.query(), ctype.as_deref(), &body);
-            break 'reply api::dispatch(conn, &settings, &caller, &parts.method, rest, params)
-                .await;
+            if !api::runs_to_the_end(rest) {
+                break 'reply api::dispatch(conn, &settings, &caller, &parts.method, rest, params)
+                    .await;
+            }
+            // A client that gives up waiting (a closed tab, a proxy's time limit) takes this
+            // connection's work with it. What it asked for is done all the same, as it would be
+            // in qBittorrent: not five torrents of ten, and nothing left half set.
+            let (conn, settings, caller) = (conn.clone(), settings.clone(), caller.clone());
+            let (method, rest) = (parts.method.clone(), rest.to_owned());
+            let rt = conn.state.rt.clone();
+            let done = rt.spawn(async move {
+                api::dispatch(&conn, &settings, &caller, &method, &rest, params).await
+            });
+            break 'reply done.await.unwrap_or_else(|e| {
+                tracing::error!("Web UI: {path} failed: {e}");
+                Reply::text(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
+            });
         }
         if is_api {
             break 'reply Reply::text(StatusCode::NOT_FOUND, "Endpoint does not exist");
@@ -601,6 +858,13 @@ async fn handle(conn: &Conn, req: Request<Incoming>) -> Response<Full<Bytes>> {
             alt_file(&settings.alt_webui_path, &path, caller.session.is_some()).await
         }
     };
+    if let Some(tab) = new_tab
+        && caller.session.is_some()
+        && reply.headers.iter().all(|(name, _)| name != header::SET_COOKIE)
+    {
+        reply.headers.push(caller.set_cookie(&tab));
+    }
+    let reply = reply.unless_kept(headers).gzipped(headers).await;
     finish(reply, &settings, is_api, builtin)
 }
 
@@ -690,7 +954,7 @@ fn builtin_file(path: &str) -> Reply {
         "/favicon.ico" | "/icon.svg" | "/favicon.svg" => (mime(".svg"), ICON_SVG),
         _ => return Reply::text(StatusCode::NOT_FOUND, "Not Found"),
     };
-    Reply::new(StatusCode::OK, ctype, body)
+    Reply::new(StatusCode::OK, ctype, body).kept(crate::files::fnv(&[body]))
 }
 
 /// A path under `root`, or None when it would leave it.
@@ -759,8 +1023,14 @@ async fn alt_file(root: &str, path: &str, signed_in: bool) -> Reply {
         if !canon.starts_with(&canon_root) || !canon.is_file() {
             continue;
         }
+        let Ok(meta) = tokio::fs::metadata(&canon).await else {
+            continue;
+        };
         if let Ok(bytes) = tokio::fs::read(&canon).await {
-            return Reply::new(StatusCode::OK, mime(&w), bytes);
+            // "/" is another file after signing in: the name is part of the mark
+            let written = meta.modified().map(|t| format!("{t:?}")).unwrap_or_default();
+            let mark = crate::files::fnv(&[&w, &meta.len().to_string(), &written]);
+            return Reply::new(StatusCode::OK, mime(&w), bytes).kept(mark);
         }
     }
     Reply::text(StatusCode::NOT_FOUND, "Not Found")

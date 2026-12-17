@@ -7,7 +7,7 @@ use reqwest::header::{HeaderMap, HeaderValue};
 use bolttorrent_core::{Config, Engine, SystemProbe};
 use serde_json::Value;
 
-use super::{bencode::Value as B, password, settings::WebUiSettings};
+use super::{bencode::Value as B, password, search::SearchProvider as _, settings::WebUiSettings};
 use crate::{logs::Logging, state::AppState};
 
 const PASS: &str = "testpass1";
@@ -403,6 +403,28 @@ async fn a_forged_bypass_cookie_is_no_session() {
 }
 
 #[test]
+fn settings_and_tags_share_a_single_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let web = super::WebUi::load(dir.path());
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for n in 0..12 {
+                web.tags.lock().push(format!("tag-{n}"));
+                web.save_tags();
+            }
+        });
+        for n in 0..12 {
+            let mut next = web.settings.lock().clone();
+            next.dyndns_domain = format!("host-{n}.example");
+            web.store_settings(next).unwrap();
+        }
+    });
+    let reloaded = super::WebUi::load(dir.path());
+    assert_eq!(reloaded.tags.lock().len(), 12);
+    assert_eq!(reloaded.settings.lock().dyndns_domain, "host-11.example");
+}
+
+#[test]
 fn an_old_dyndns_password_survives_when_dpapi_fails() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("webui.json");
@@ -434,6 +456,8 @@ fn an_old_dyndns_password_survives_when_dpapi_fails() {
     web.store_settings(next).unwrap();
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(!text.contains("old secret"), "{text}");
+    let backup = std::fs::read_to_string(file.with_extension("json.bak")).unwrap();
+    assert!(!backup.contains("old secret"), "{backup}");
     let s = web.settings.lock().clone();
     assert!(!s.dyndns_password_dpapi.is_empty());
     assert_eq!(s.dyndns_password_plain().unwrap(), "old secret");
@@ -594,13 +618,15 @@ async fn the_dyndns_password_is_write_only_and_encrypted() {
     .unwrap();
     let web = super::WebUi::load(dir.path());
     assert_eq!(web.settings.lock().dyndns_password_plain().unwrap(), secret);
-    let file = std::fs::read_to_string(dir.path().join("webui.json")).unwrap();
-    assert!(!file.contains(secret), "{file}");
+    for name in ["webui.json", "webui.json.bak"] {
+        let file = std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert!(!file.contains(secret), "{name}: {file}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn no_body_is_read_before_signing_in() {
-    let t = start(|_| {}).await;
+    let mut t = start(|_| {}).await;
     // a large body to a call that needs a session: refused without reading it
     let big = vec![b'a'; 2 * 1024 * 1024];
     let r = t
@@ -624,7 +650,9 @@ async fn no_body_is_read_before_signing_in() {
     if let Ok(r) = r {
         assert_eq!(r.status().as_u16(), 413);
     }
-    // and a normal sign-in still works
+    // and a normal sign-in still works, on a connection of its own (the ones above are closed
+    // with their bodies unread)
+    t.http = reqwest::Client::builder().no_proxy().build().unwrap();
     let (status, body) = t
         .post("auth/login", &[("username", "admin"), ("password", PASS)])
         .await;
@@ -744,6 +772,17 @@ async fn add_list_filter_sync_and_change_torrents() {
     let page = t.json("torrents/info?sort=name&limit=1&offset=1").await;
     assert_eq!(page.as_array().unwrap().len(), 1);
     assert_eq!(page[0]["name"], "beta.bin");
+    // stopping and starting them all, or the ones named; a hash nobody has is left out
+    for (call, hashes, running) in [
+        ("torrents/stop", "all".to_owned(), 0),
+        ("torrents/start", format!("{hash_b}|{}", "0".repeat(40)), 1),
+        ("torrents/start", "all".to_owned(), 2),
+        ("torrents/stop", hash_b.clone(), 1),
+    ] {
+        assert_eq!(t.post(call, &[("hashes", &hashes)]).await.0, 200);
+        let now = t.json("torrents/info?filter=running").await;
+        assert_eq!(now.as_array().unwrap().len(), running, "{call} {hashes}");
+    }
     let by_hash = t.json(&format!("torrents/info?hashes={hash_b}")).await;
     assert_eq!(by_hash.as_array().unwrap().len(), 1);
 
@@ -1027,6 +1066,9 @@ class webfake(object):
         prettyPrinter({'link': 'magnet:?xt=urn:btih:aa', 'name': 'found ' + what, 'size': '1 GB',
                        'seeds': 5, 'leech': 1, 'engine_url': self.url,
                        'desc_link': self.url + '/x'})
+
+    def download_torrent(self, info):
+        print('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567 ' + info)
 "#,
     )
     .unwrap();
@@ -1066,6 +1108,13 @@ class webfake(object):
     assert_eq!(r["engineName"], "Web Fake");
     assert_eq!(r["siteUrl"], "https://fake.example");
     assert_eq!(r["nbSeeders"], 5);
+    // its own download may answer with a magnet
+    let link = "https://fake.example/1".to_owned();
+    let got = super::search::BoltTorrent
+        .download(t.state.clone(), "webfake".into(), link)
+        .await
+        .unwrap();
+    assert!(matches!(got, Some(bolttorrent_core::Source::Magnet(m)) if m.ends_with("4567")));
     // switched off, then removed
     let (status, _) = t
         .post(
@@ -1162,7 +1211,11 @@ async fn rss_folders_feeds_and_rules() {
     .await);
     let items = t.json("rss/items").await;
     assert_eq!(items["TV"]["Series"]["Alpha"]["url"], "https://feeds.example/a2.xml");
-    assert_ne!(items["TV"]["Series"]["Alpha"]["uid"], alpha_uid.as_str());
+    assert_eq!(
+        items["TV"]["Series"]["Alpha"]["uid"],
+        alpha_uid.as_str(),
+        "the same feed, with its articles and what was downloaded from it"
+    );
     let rules = t.json("rss/rules").await;
     assert_eq!(
         rules["Alpha rule"]["affectedFeeds"],
@@ -1175,6 +1228,11 @@ async fn rss_folders_feeds_and_rules() {
         )
         .await;
     assert_eq!(status, 409);
+    // a new rule as qBittorrent's own page makes it, empty at first: it takes nothing
+    ok(t.post("rss/setRule", &[("ruleName", "New"), ("ruleDef", "{}")]).await);
+    assert!(t.state.rss.rules().last().unwrap().has_no_feeds());
+    let rules = t.json("rss/rules").await;
+    assert_eq!(rules["New"]["affectedFeeds"], serde_json::json!([]));
     // a folder goes with what is in it
     ok(t.post("rss/removeItem", &[("path", "TV")]).await);
     assert_eq!(t.json("rss/items").await, serde_json::json!({}));
@@ -1425,6 +1483,728 @@ async fn web_seeds_and_availability() {
     // peers come with qBittorrent's fields even when there are none
     let peers = t.json(&format!("sync/torrentPeers?hash={hash}&rid=0")).await;
     assert_eq!(peers["show_flags"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_behind_an_https_proxy_is_not_another_site() {
+    let t = start(|s| {
+        s.reverse_proxy = true;
+        s.trusted_proxies = "127.0.0.1".into();
+    })
+    .await;
+    let login = [("username", "admin"), ("password", PASS)];
+    let page = ("referer", "https://qb.example.com/");
+    let origin = ("origin", "https://qb.example.com");
+    let https = ("x-forwarded-proto", "https");
+    // Caddy, Traefik: the name is passed on, HTTPS ends at the proxy
+    let (status, body, headers) = t
+        .post_with("auth/login", &login, &[("host", "qb.example.com"), origin, page, https])
+        .await;
+    assert_eq!(status, 200, "{body}");
+    // the browser talks HTTPS, so the cookie is for HTTPS only
+    assert!(headers["set-cookie"].to_str().unwrap().ends_with("; Secure"));
+    // qBittorrent's nginx example: the name comes in X-Forwarded-Host
+    let host = format!("127.0.0.1:{}", t.port);
+    let nginx = [("host", host.as_str()), ("x-forwarded-host", "qb.example.com"), origin, page];
+    let (status, body, headers) = t.post_with("auth/login", &login, &nginx).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!headers["set-cookie"].to_str().unwrap().contains("Secure"));
+    // another site stays another site
+    let evil = [("host", "qb.example.com"), ("origin", "https://evil.example"), https];
+    assert_eq!(t.post_with("auth/login", &login, &evil).await.0, 401);
+    // and nobody but the listed proxy is believed
+    let mut s = t.state.webui.settings.lock().clone();
+    s.trusted_proxies = "192.0.2.1".into();
+    t.state.webui.store_settings(s).unwrap();
+    assert_eq!(t.post_with("auth/login", &login, &nginx).await.0, 401);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_gets_a_cookie_of_this_port() {
+    let t = start(|_| {}).await;
+    let login = [("username", "admin"), ("password", PASS)];
+    let browser = ("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    let (_, _, headers) = t.post_with("auth/login", &login, &[browser]).await;
+    let cookie = headers["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned();
+    let (name, sid) = cookie.split_once('=').unwrap();
+    assert_eq!(name, format!("QBT_SID_{}", t.port));
+    // the SID of a qBittorrent on another port of this computer does not get in its way
+    let both = format!("SID={}; {cookie}", "n".repeat(32));
+    assert_eq!(t.post_with("app/version", &[], &[browser, ("cookie", &both)]).await.0, 200);
+    // the older name is read as well
+    let old = format!("SID={sid}");
+    assert_eq!(t.post_with("app/version", &[], &[("cookie", &old)]).await.0, 200);
+    let (_, _, headers) = t.post_with("auth/logout", &[], &[browser, ("cookie", &both)]).await;
+    let gone = headers["set-cookie"].to_str().unwrap();
+    assert!(gone.starts_with(&format!("{name}=; Max-Age=0")), "{gone}");
+    assert_eq!(t.post_with("app/version", &[], &[("cookie", &cookie)]).await.0, 403);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_clients_without_a_sign_in_each_get_their_own_changes() {
+    let t = start(|s| s.bypass_local_auth = true).await;
+    let mut cookies = Vec::new();
+    for _ in 0..2 {
+        let r = t.http.get(format!("{}/api/v2/app/version", t.base)).send().await.unwrap();
+        assert_eq!(r.status(), 200);
+        let cookie = r.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap();
+        cookies.push(cookie.to_owned());
+    }
+    assert_ne!(cookies[0], cookies[1]);
+    let poll = async |cookie: &str, rid: u64| -> Value {
+        let (status, body) = t
+            .get_with(&format!("sync/maindata?rid={rid}"), &[("cookie", cookie)])
+            .await;
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str(&body).unwrap()
+    };
+    for c in &cookies {
+        assert_eq!(poll(c, 0).await["full_update"], true);
+    }
+    for rid in 1..4 {
+        for c in &cookies {
+            let d = poll(c, rid).await;
+            assert!(d.get("full_update").is_none(), "{d}");
+            assert_eq!(d["rid"], rid + 1);
+        }
+    }
+    // the cookie alone opens nothing: without the bypass it is no session
+    let mut s = t.state.webui.settings.lock().clone();
+    s.bypass_local_auth = false;
+    t.state.webui.store_settings(s).unwrap();
+    assert_eq!(t.get_with("app/version", &[("cookie", &cookies[0])]).await.0, 403);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_made_in_the_window_reach_the_web_ui() {
+    let mut t = start(|_| {}).await;
+    t.login().await;
+    let save = t.dir.path().join("downloads").display().to_string();
+    let (torrent, hash) = make_torrent("old.bin", &[4u8; 30_000], "http://one.example/announce");
+    let (status, body) = t
+        .add_files(&[("a.torrent", torrent)], &[("savepath", &save), ("stopped", "true")])
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let first = t.json("sync/maindata?rid=0").await;
+    let row = &first["torrents"][&hash];
+    assert!(row["content_path"].as_str().unwrap().ends_with("old.bin"));
+    assert_eq!(row["trackers_count"], 1);
+    // behind the Web UI's back, as the window does it
+    let engine = t.state.engine.clone();
+    engine
+        .add_trackers(&hash, vec!["http://two.example/announce".into()])
+        .await
+        .unwrap();
+    engine
+        .rename_path(&hash, vec!["old.bin".into()], "new.bin".into())
+        .await
+        .unwrap();
+    let d = t.json("sync/maindata?rid=1").await;
+    let row = &d["torrents"][&hash];
+    assert!(row["content_path"].as_str().unwrap().ends_with("new.bin"), "{d}");
+    assert_eq!(row["trackers_count"], 2);
+    assert!(row["magnet_uri"].as_str().unwrap().contains("two.example"));
+    assert!(d["trackers"].as_object().unwrap().contains_key("http://two.example/announce"));
+    // a torrent that is gone leaves nothing behind
+    assert_eq!(t.state.webui.info.lock().len(), 1);
+    engine.remove(&hash, false).await.unwrap();
+    t.json("sync/maindata?rid=2").await;
+    assert!(t.state.webui.info.lock().is_empty());
+    assert!(t.state.webui.activity.lock().is_empty());
+}
+
+/// Waits until `f` says yes; panics after ten seconds.
+async fn until(what: &str, mut f: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{what}");
+}
+
+/// Sends a POST and hangs up without waiting for the answer, like a closed browser tab.
+async fn post_and_leave(t: &T, path: &str, pairs: &[(&str, &str)]) {
+    use tokio::io::AsyncWriteExt as _;
+    let body = form(pairs);
+    let head = format!(
+        "POST /api/v2/{path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: SID={}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}",
+        t.port,
+        t.sid.as_ref().unwrap(),
+        body.len()
+    );
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", t.port)).await.unwrap();
+    s.write_all(head.as_bytes()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    drop(s);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_is_finished_when_its_client_leaves() {
+    let mut t = start(|_| {}).await;
+    t.login().await;
+    // the password is hashed first, which takes a while: the client is gone by then
+    let before = t.state.webui.settings.lock().password_hash.clone();
+    post_and_leave(
+        &t,
+        "app/setPreferences",
+        &[("json", r#"{"web_ui_password": "another one", "dl_limit": 1024000}"#)],
+    )
+    .await;
+    until("the new password is kept", || {
+        t.state.webui.settings.lock().password_hash != before
+    })
+    .await;
+    assert_eq!(t.state.engine.snapshot().settings.download_limit_kib, Some(1000));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn set_location_answers_at_once_and_moves_them_all() {
+    let mut t = start(|_| {}).await;
+    t.login().await;
+    let save = t.dir.path().join("downloads").display().to_string();
+    let mut hashes = Vec::new();
+    for n in 0..3u8 {
+        let (torrent, hash) =
+            make_torrent(&format!("f{n}.bin"), &[n; 30_000], "http://tracker.example/announce");
+        let (status, body) = t
+            .add_files(&[("a.torrent", torrent)], &[("savepath", &save), ("stopped", "true")])
+            .await;
+        assert_eq!(status, 200, "{body}");
+        hashes.push(hash);
+    }
+    let other = t.dir.path().join("other disk");
+    let target = other.display().to_string();
+    post_and_leave(
+        &t,
+        "torrents/setLocation",
+        &[("hashes", &hashes.join("|")), ("location", &target)],
+    )
+    .await;
+    until("all three are moved", || {
+        let snap = t.state.engine.snapshot();
+        hashes
+            .iter()
+            .all(|h| snap.torrents.iter().any(|x| &x.info_hash == h && x.folder == other))
+    })
+    .await;
+    // there already: nothing to do and nothing to complain about; a move that fails is told in
+    // the journal, for the answer was given before it began
+    let events = t.state.engine.events().len();
+    let place = [("hashes", hashes[0].as_str()), ("location", target.as_str())];
+    assert_eq!(t.post("torrents/setLocation", &place).await.0, 200);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(t.state.engine.events().len(), events);
+    let taken = t.dir.path().join("taken");
+    std::fs::create_dir_all(&taken).unwrap();
+    std::fs::write(taken.join("f0.bin"), b"someone else's").unwrap();
+    let taken = taken.display().to_string();
+    let place = [("hashes", hashes[0].as_str()), ("location", taken.as_str())];
+    assert_eq!(t.post("torrents/setLocation", &place).await.0, 200);
+    until("the failure is in the journal", || {
+        t.state.engine.events().iter().any(|e| e.text.starts_with("The files were not moved: "))
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_or_certificate_that_does_not_work_is_refused() {
+    let mut t = start(|_| {}).await;
+    t.login().await;
+    let set = async |t: &T, json: String| t.post("app/setPreferences", &[("json", &json)]).await;
+    let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = busy.local_addr().unwrap().port();
+    let before = t.state.webui.settings.lock().clone();
+    let nowhere = t.dir.path().join("none.pem").display().to_string().replace('\\', "\\\\");
+    for json in [
+        format!(r#"{{"web_ui_port": {taken}}}"#),
+        format!(
+            r#"{{"use_https": true, "web_ui_https_cert_path": "{nowhere}", "web_ui_https_key_path": "{nowhere}"}}"#
+        ),
+        // an address no adapter of this computer has
+        r#"{"web_ui_address": "192.0.2.77"}"#.to_owned(),
+    ] {
+        let (status, body) = set(&t, json.clone()).await;
+        assert_eq!(status, 400, "{json}: {body}");
+        assert!(!body.is_empty());
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(*t.state.webui.settings.lock(), before, "nothing is kept");
+    assert_eq!(t.get("app/version").await.0, 200, "the old address still answers");
+    // the window's own way in refuses the same
+    let services = crate::Services { state: t.state.clone() };
+    let mut wrong = before.clone();
+    wrong.port = taken;
+    assert!(services.set_webui(wrong, None).await.is_err());
+    assert_eq!(t.get("app/version").await.0, 200);
+    // a free port: the answer comes first, then the Web UI is there and nowhere else
+    let next = free_port();
+    let (status, body) = set(&t, format!(r#"{{"web_ui_port": {next}}}"#)).await;
+    assert_eq!(status, 200, "{body}");
+    until("the new port answers", || {
+        let st = t.state.webui.status.lock();
+        st.listening.iter().any(|a| a.port() == next)
+    })
+    .await;
+    assert!(t.http.get(format!("{}/", t.base)).send().await.is_err());
+    t.base = format!("http://127.0.0.1:{next}");
+    t.port = next;
+    assert_eq!(t.get("app/version").await.0, 403, "everybody signs in again");
+    t.login().await;
+    // another name on the same port: no new listener, but everybody signs in again
+    let (status, _) = set(&t, r#"{"web_ui_username": "owner"}"#.to_owned()).await;
+    assert_eq!(status, 200);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(t.get("app/version").await.0, 403);
+    let login = [("username", "owner"), ("password", PASS)];
+    assert_eq!(t.post("auth/login", &login).await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_web_ui_that_could_not_start_tries_again() {
+    let t = start(|_| {}).await;
+    let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = busy.local_addr().unwrap().port();
+    // as it is after a start of BoltTorrent while another program has the port
+    let running = t.state.webui.running.lock().take().unwrap();
+    running.stop().await;
+    t.state.webui.settings.lock().port = port;
+    super::upkeep(&t.state).await;
+    {
+        let st = t.state.webui.status.lock();
+        assert!(st.listening.is_empty() && st.error.is_some());
+    }
+    // it does not work now anyway: other settings are taken, not refused
+    let services = crate::Services { state: t.state.clone() };
+    let mut other = t.state.webui.settings.lock().clone();
+    other.username = "owner".into();
+    services.set_webui(other, None).await.unwrap();
+    assert_eq!(t.state.webui.settings.lock().username, "owner");
+    drop(busy);
+    super::upkeep(&t.state).await;
+    let st = t.state.webui.status.lock().clone();
+    assert_eq!(st.listening.len(), 1);
+    assert_eq!((st.listening[0].port(), st.error), (port, None));
+    let r = t.http.get(format!("http://127.0.0.1:{port}/")).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renewed_certificate_is_taken_without_a_restart() {
+    use tokio_rustls::rustls::{self, pki_types::ServerName};
+    let dir = tempfile::tempdir().unwrap();
+    let (cert_file, key_file) = (dir.path().join("cert.pem"), dir.path().join("key.pem"));
+    let make = || rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let (first, second) = (make(), make());
+    std::fs::write(&cert_file, first.cert.pem()).unwrap();
+    std::fs::write(&key_file, first.key_pair.serialize_pem()).unwrap();
+    let t = start(|s| {
+        s.https = true;
+        s.cert_path = cert_file.display().to_string();
+        s.key_path = key_file.display().to_string();
+    })
+    .await;
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(first.cert.der().clone()).unwrap();
+    roots.add(second.cert.der().clone()).unwrap();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let client = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(client));
+    let port = t.port;
+    let shown = async || {
+        let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let tls = connector
+            .connect(ServerName::try_from("localhost").unwrap(), tcp)
+            .await
+            .unwrap();
+        tls.get_ref().1.peer_certificates().unwrap()[0].clone()
+    };
+    assert_eq!(&shown().await, first.cert.der());
+    // half way through a renewal the two files do not fit: the old one stays
+    std::fs::write(&cert_file, second.cert.pem() + "\n").unwrap();
+    super::upkeep(&t.state).await;
+    assert_eq!(&shown().await, first.cert.der());
+    assert!(t.state.webui.status.lock().error.is_some(), "Settings say so");
+    std::fs::write(&key_file, second.key_pair.serialize_pem() + "\n").unwrap();
+    super::upkeep(&t.state).await;
+    assert_eq!(&shown().await, second.cert.der());
+    assert_eq!(t.state.webui.status.lock().error, None);
+
+    // other files, chosen in the window one after the other: the old certificate goes on until
+    // the two fit
+    let (cert2, key2) = (dir.path().join("cert2.pem"), dir.path().join("key2.pem"));
+    std::fs::write(&cert2, first.cert.pem()).unwrap();
+    std::fs::write(&key2, first.key_pair.serialize_pem()).unwrap();
+    let services = crate::Services { state: t.state.clone() };
+    let mut s = t.state.webui.settings.lock().clone();
+    s.cert_path = cert2.display().to_string();
+    services.set_webui(s.clone(), None).await.unwrap();
+    assert_eq!(&shown().await, second.cert.der());
+    {
+        let st = t.state.webui.status.lock();
+        assert!(st.error.is_some() && !st.listening.is_empty());
+    }
+    s.key_path = key2.display().to_string();
+    services.set_webui(s, None).await.unwrap();
+    assert_eq!(&shown().await, first.cert.der());
+    assert_eq!(t.state.webui.status.lock().error, None);
+}
+
+/// A client that shows the whole page of settings sends all of it back to change one thing.
+#[tokio::test(flavor = "multi_thread")]
+async fn preferences_sent_back_as_they_came_change_nothing() {
+    let mut t = start(|s| {
+        s.custom_headers = "X-One: 1\r\nX-Two:  2 ".into();
+        s.trusted_proxies = "10.0.0.1 ; 10.0.0.2".into();
+    })
+    .await;
+    t.login().await;
+    let services = crate::Services { state: t.state.clone() };
+    let engine = t.state.engine.clone();
+    // what qBittorrent's names cannot say exactly
+    let mut app = services.app_settings();
+    app.schedule.enabled = true;
+    app.schedule.days = vec![1, 3, 5];
+    app.run_on_done = Some("notepad.exe \"%F\"".into());
+    app.rss_refresh_mins = 45;
+    app.resolve_peer_hosts = true;
+    app.behaviour.log_file.keep = 3;
+    services.set_app_settings(app).await.unwrap();
+    let mut o = bolttorrent_core::EngineOptions {
+        peer_limit_global: Some(300),
+        peer_limit_default: None,
+        max_active_seeds: Some(4),
+        default_seed_time_mins: Some(90),
+        move_completed_to: None,
+        blocklist: None,
+        intake_proxy: Some("socks5h://us%3Aer:p%40s%20s%2B@127.0.0.1:9050".into()),
+    };
+    engine.set_engine_options(o.clone()).await.unwrap();
+    engine.set_default_ratio(Some(1.1)).await.unwrap();
+    engine
+        .set_encryption(bolttorrent_core::Kind::Intake, bolttorrent_core::EncryptionMode::Allow)
+        .await
+        .unwrap();
+    let mut ad = engine.snapshot().settings.adding.clone();
+    ad.excluded_names = vec!["*.exe".into(), "sample*".into()];
+    ad.copy_torrents_to = Some(t.dir.path().join("kept"));
+    engine.set_adding(ad).await.unwrap();
+    let all = || {
+        let s = engine.snapshot();
+        (
+            serde_json::to_value(&s.settings).unwrap(),
+            serde_json::to_value(services.app_settings()).unwrap(),
+            t.state.webui.settings.lock().clone(),
+            (t.state.alerts.get(), services.rss_options(), engine.i2p().settings),
+        )
+    };
+    let before = all();
+    let prefs = t.json("app/preferences").await;
+    assert_eq!(prefs["max_ratio"], 1.1);
+    assert_eq!(prefs["proxy_password"], "p@s s+");
+    assert_eq!(prefs["proxy_hostname_lookup"], true);
+    assert_eq!(prefs["file_log_enabled"], false);
+    assert_eq!(prefs["resolve_peer_host_names"], true);
+    // Quiet mode holds the upload though nobody set a limit for it
+    assert_ne!(prefs["alt_up_limit"], 0);
+    let send = async |v: &Value| t.post("app/setPreferences", &[("json", &v.to_string())]).await;
+    let (status, body) = send(&prefs).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(all(), before);
+    // numbers and switches as text, as a form sends them
+    let mut text = prefs.clone();
+    for v in text.as_object_mut().unwrap().values_mut() {
+        if v.is_number() || v.is_boolean() {
+            *v = Value::String(v.to_string());
+        }
+    }
+    let (status, body) = send(&text).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(all(), before);
+    // one thing changed on the page: that one alone, in each group with something inexact in it
+    let mut one = prefs.clone();
+    one["scheduler_enabled"] = false.into();
+    one["max_connec"] = 200.into();
+    one["alt_dl_limit"] = 512_000.into();
+    let (status, body) = send(&one).await;
+    assert_eq!(status, 200, "{body}");
+    let s = engine.snapshot().settings.clone();
+    o.peer_limit_global = Some(200);
+    assert_eq!((s.peer_limit_global, s.intake_proxy), (Some(200), o.intake_proxy));
+    assert_eq!((s.alt.up_kib, s.alt.down_kib), (None, Some(500)));
+    let app = services.app_settings();
+    assert!(!app.schedule.enabled);
+    assert_eq!(app.schedule.days, [1, 3, 5]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn preferences_that_were_only_for_show_act() {
+    let mut t = start(|_| {}).await;
+    t.login().await;
+    let logs = t.dir.path().join("my logs").display().to_string();
+    let json = serde_json::json!({
+        "resolve_peer_countries": false,
+        "resolve_peer_host_names": true,
+        "file_log_enabled": true,
+        "file_log_path": logs,
+        "file_log_age": 2,
+        "file_log_age_type": 0,
+        "i2p_mixed_mode": true,
+        "i2p_port": 7657,
+        "proxy_type": "SOCKS5",
+        "proxy_ip": "127.0.0.1",
+        "proxy_port": 1080,
+        "proxy_auth_enabled": true,
+        "proxy_username": "me",
+        "proxy_password": "a b@c",
+        "proxy_hostname_lookup": false,
+        "max_active_downloads": -1,
+        "scan_dirs": {},
+    });
+    let (status, body) = t.post("app/setPreferences", &[("json", &json.to_string())]).await;
+    assert_eq!(status, 200, "{body}");
+    let p = t.json("app/preferences").await;
+    for (k, v) in json.as_object().unwrap() {
+        assert_eq!(&p[k], v, "{k}");
+    }
+    let s = t.state.engine.snapshot().settings.clone();
+    assert_eq!(s.intake_proxy.as_deref(), Some("socks5://me:a%20b%40c@127.0.0.1:1080"));
+    assert!(s.max_active_downloads > 1000);
+    assert!(std::path::Path::new(&logs).join("bolttorrent.log").exists());
+    // none at once would stop every download: refused, with nothing else changed either
+    let (status, body) = t
+        .post("app/setPreferences", &[("json", r#"{"max_active_downloads": 0, "dht": false}"#)])
+        .await;
+    assert_eq!(status, 400);
+    assert!(body.contains("at least 1"), "{body}");
+    assert!(t.state.engine.snapshot().settings.intake_dht);
+    // let go of the file before the folder is deleted
+    let off = r#"{"file_log_enabled": false}"#;
+    assert_eq!(t.post("app/setPreferences", &[("json", off)]).await.0, 200);
+}
+
+#[test]
+fn a_damaged_file_gives_way_to_the_one_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("webui.json");
+    let web = super::WebUi::load(dir.path());
+    let mut s = web.settings.lock().clone();
+    s.username = "owner".into();
+    web.store_settings(s).unwrap();
+    web.tags.lock().push("linux".into());
+    web.save_tags();
+    // an unclean shutdown
+    let len = std::fs::metadata(&file).unwrap().len();
+    std::fs::write(&file, vec![0u8; len as usize]).unwrap();
+    let web = super::WebUi::load(dir.path());
+    assert_eq!(web.settings.lock().username, "owner");
+    let aside = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|e| e.file_name().to_string_lossy().starts_with("webui.json.bad-"));
+    assert!(aside, "the damaged one is kept");
+    web.tags.lock().push("iso".into());
+    web.save_tags();
+    assert!(super::WebUi::load(dir.path()).tags.lock().contains(&"iso".to_owned()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_category_in_other_letters_is_the_same_one() {
+    let mut t = start(|_| {}).await;
+    t.login().await;
+    let save = t.dir.path().join("downloads").display().to_string();
+    let new = [("category", "tv"), ("savePath", "")];
+    assert_eq!(t.post("torrents/createCategory", &new).await.0, 200);
+    let (torrent, hash) = make_torrent("Серия 1.mkv", &[6u8; 20_000], "http://t.example/announce");
+    let (status, body) = t
+        .add_files(
+            &[("a.torrent", torrent)],
+            &[("savepath", &save), ("category", "TV"), ("stopped", "true")],
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    // Sonarr asks for its own spelling
+    let list = t.json("torrents/info?category=TV").await;
+    assert_eq!((&list[0]["hash"], &list[0]["category"]), (&hash.as_str().into(), &"tv".into()));
+    let (status, body) = t
+        .post("torrents/createCategory", &[("category", "Tv"), ("savePath", "")])
+        .await;
+    assert_eq!(status, 409);
+    assert!(body.contains("\"tv\""), "{body}");
+    let set = [("hashes", hash.as_str()), ("category", "TV")];
+    assert_eq!(t.post("torrents/setCategory", &set).await.0, 200);
+    assert_eq!(t.json("torrents/categories").await.as_object().unwrap().len(), 1);
+    // the exported file has its Russian name
+    let r = t
+        .http
+        .get(format!("{}/api/v2/torrents/export?hash={hash}", t.base))
+        .headers(t.headers(&[]))
+        .send()
+        .await
+        .unwrap();
+    let name = r.headers()["content-disposition"].to_str().unwrap();
+    assert!(name.contains("filename*=UTF-8''%D0%A1"), "{name}");
+    assert_eq!(t.post("torrents/removeCategories", &[("categories", "TV")]).await.0, 200);
+    assert!(t.json("torrents/categories").await.as_object().unwrap().is_empty());
+}
+
+/// The local API (no token) answers an error with a status and the reason, and keeps the
+/// proxy's login to itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_local_api_says_what_is_wrong() {
+    let t = start(|_| {}).await;
+    let listener = crate::server::bind_api(0).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let api = crate::server::start_api(t.state.clone(), listener, "token".into());
+    let get = async |path: &str| {
+        let r = t.http.get(format!("{base}{path}")).send().await.unwrap();
+        (r.status().as_u16(), r.text().await.unwrap())
+    };
+    let add = async |body: String| {
+        let r = t.http.post(format!("{base}/torrents")).body(body).send().await.unwrap();
+        (r.status().as_u16(), r.text().await.unwrap())
+    };
+    let unknown = "0".repeat(40);
+    let (status, body) = get(&format!("/torrents/{unknown}")).await;
+    assert_eq!((status, body.as_str()), (404, "Torrent not found"));
+    assert_eq!(get(&format!("/torrents/{unknown}/playlist")).await.0, 404);
+    assert_eq!(get(&format!("/torrents/{unknown}/stream/0")).await.0, 404);
+    assert_eq!(get(&format!("/torrents/{unknown}/stream/x")).await.0, 400);
+    let (torrent, hash) = make_torrent("one.bin", &[1u8; 20_000], "http://t.example/announce");
+    let file = t.dir.path().join("one.torrent");
+    std::fs::write(&file, torrent).unwrap();
+    let (status, body) = add(t.dir.path().join("none.torrent").display().to_string()).await;
+    assert_eq!(status, 400, "{body}");
+    assert!(!body.is_empty());
+    assert_eq!(add(file.display().to_string()).await.0, 200);
+    let (status, body) = add(file.display().to_string()).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(!body.is_empty());
+    // there, but without a session nothing can be read of it
+    assert_eq!(get(&format!("/torrents/{hash}/stream/0")).await.0, 409);
+    assert_eq!(get(&format!("/torrents/{hash}/stream/7")).await.0, 404);
+    let o = bolttorrent_core::EngineOptions {
+        intake_proxy: Some("socks5h://me:secret@127.0.0.1:9050".into()),
+        ..Default::default()
+    };
+    t.state.engine.set_engine_options(o).await.unwrap();
+    let (status, body) = get("/torrents").await;
+    assert_eq!(status, 200);
+    assert!(body.contains("socks5h://127.0.0.1:9050") && !body.contains("secret"), "{body}");
+    api.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_are_packed_and_files_are_kept() {
+    use std::io::Read as _;
+    let mut t = start(|_| {}).await;
+    t.login().await;
+    let ask = async |t: &T, path: &str, extra: &[(&str, &str)]| {
+        t.http
+            .get(format!("{}/{path}", t.base))
+            .headers(t.headers(extra))
+            .send()
+            .await
+            .unwrap()
+    };
+    let unpack = |b: &[u8]| {
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(b).read_to_string(&mut text).unwrap();
+        text
+    };
+    let gzip = ("accept-encoding", "br;q=1.0, gzip;q=0.8");
+    let plain = ask(&t, "api/v2/app/preferences", &[("accept-encoding", "identity")]).await;
+    assert!(plain.headers().get("content-encoding").is_none());
+    assert_eq!(plain.headers()["vary"], "Accept-Encoding");
+    let plain = plain.text().await.unwrap();
+    let packed = ask(&t, "api/v2/app/preferences", &[gzip]).await;
+    assert_eq!(packed.headers()["content-encoding"], "gzip");
+    assert_eq!(packed.headers()["cache-control"], "no-store");
+    let packed = packed.bytes().await.unwrap();
+    assert!(packed.len() * 2 < plain.len(), "{} of {}", packed.len(), plain.len());
+    assert_eq!(unpack(&packed), plain);
+    // gzip refused, and a short answer
+    let r = ask(&t, "api/v2/app/preferences", &[("accept-encoding", "gzip;q=0")]).await;
+    assert!(r.headers().get("content-encoding").is_none());
+    let r = ask(&t, "api/v2/app/version", &[gzip]).await;
+    assert!(r.headers().get("content-encoding").is_none());
+
+    // the built-in page: once in full, then "the same"
+    let first = ask(&t, "app.js", &[gzip]).await;
+    let tag = first.headers()["etag"].to_str().unwrap().to_owned();
+    assert_eq!(first.headers()["cache-control"], "no-cache");
+    assert!(unpack(&first.bytes().await.unwrap()).contains("use strict"));
+    let strong = tag.trim_start_matches("W/").to_owned();
+    for known in [tag.clone(), format!("\"other\", {strong}")] {
+        let again = ask(&t, "app.js", &[gzip, ("if-none-match", &known)]).await;
+        assert_eq!(again.status(), 304, "{known}");
+        assert!(again.bytes().await.unwrap().is_empty());
+    }
+    assert_eq!(ask(&t, "app.css", &[("if-none-match", &tag)]).await.status(), 200);
+
+    // an alternative UI: "/" is another page after signing in, and a new version is seen
+    let ui = t.dir.path().join("ui");
+    std::fs::create_dir_all(ui.join("public")).unwrap();
+    std::fs::create_dir_all(ui.join("private")).unwrap();
+    std::fs::write(ui.join("public").join("login.html"), "sign in, please").unwrap();
+    std::fs::write(ui.join("private").join("index.html"), "the list of all").unwrap();
+    let mut s = t.state.webui.settings.lock().clone();
+    s.alt_webui_enabled = true;
+    s.alt_webui_path = ui.display().to_string();
+    t.state.webui.store_settings(s).unwrap();
+    let list = ask(&t, "", &[]).await;
+    let tag = list.headers()["etag"].to_str().unwrap().to_owned();
+    assert_eq!(list.text().await.unwrap(), "the list of all");
+    assert_eq!(ask(&t, "", &[("if-none-match", &tag)]).await.status(), 304);
+    let sid = t.sid.take();
+    let out = ask(&t, "", &[("if-none-match", &tag)]).await;
+    assert_eq!(out.status(), 200);
+    assert_eq!(out.text().await.unwrap(), "sign in, please");
+    t.sid = sid;
+    std::fs::write(ui.join("private").join("index.html"), "the list of all, version 2").unwrap();
+    assert_eq!(ask(&t, "", &[("if-none-match", &tag)]).await.status(), 200);
+}
+
+/// The page's own script over a made-up browser (`app_test.js`); skipped with a note when this
+/// computer has no Node.
+#[test]
+fn the_built_in_page_does_what_it_shows() {
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/webui/app_test.js");
+    let mut node = std::process::Command::new("node");
+    node.arg(script);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // no console window
+        node.creation_flags(0x0800_0000);
+    }
+    let Ok(out) = node.output() else {
+        eprintln!("No Node on this computer: the built-in page's script is not checked");
+        return;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_download_port_leaves_air_alone() {
+    let mut t = start(|_| {}).await;
+    t.login().await;
+    let before = t.state.engine.snapshot().settings.air_port;
+    let port = free_port();
+    let (status, body) = t
+        .post("app/setPreferences", &[("json", &format!(r#"{{"listen_port": {port}}}"#))])
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let s = t.state.engine.snapshot().settings.clone();
+    // another test may have taken the port meanwhile: the engine then remembers what was asked
+    assert!(s.intake_port == Some(port) || s.intake_port_lost == Some(port));
+    assert_eq!(s.air_port, before, "Air's port is not touched");
 }
 
 /// Not a test: keeps a Web UI with two downloads on 127.0.0.1:18080 for a look in a browser

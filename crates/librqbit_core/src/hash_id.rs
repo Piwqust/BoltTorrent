@@ -94,11 +94,8 @@ impl<const N: usize> FromStr for Id<N> {
             Ok(Id(out))
             // try decode as base32
         } else if s.len() == base32_encoded_size {
-            match BASE32.decode(s.as_bytes()) {
-                Ok(decoded) => {
-                    out.copy_from_slice(&decoded);
-                    Ok(Id(out))
-                }
+            match BASE32.decode(s.to_ascii_uppercase().as_bytes()) {
+                Ok(decoded) => Self::from_bytes(&decoded),
                 Err(err) => {
                     anyhow::bail!("fail to decode base32 string {}: {}", s, err)
                 }

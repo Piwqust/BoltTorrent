@@ -932,7 +932,7 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent"
-version = "0.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "bolttorrent-core",
@@ -967,12 +967,14 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "bolttorrent-desktop"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1000,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent-services"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -1041,7 +1043,7 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent-setup"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "accesskit 0.25.2",
  "async-channel",
@@ -1053,6 +1055,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "toml 0.9.12+spec-1.1.0",
  "windows 0.62.2",
  "windows-sys 0.61.2",
  "zstd",
@@ -1060,7 +1063,7 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent-winint"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4132,6 +4135,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyper-tls"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "70206fc6890eaca9fde8a0bf71caa2ddfc9fe045ac9e5c70df101a7dbde866e0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "native-tls",
+ "tokio",
+ "tokio-native-tls",
+ "tower-service",
+]
+
+[[package]]
 name = "hyper-util"
 version = "0.1.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4947,13 +4966,13 @@ dependencies = [
  "parking_lot",
  "pollster 1.0.3",
  "rand 0.10.3",
+ "rcgen",
  "regex",
  "reqwest",
  "rlimit",
  "serde",
  "serde_derive",
  "serde_json",
- "serde_urlencoded",
  "serde_with",
  "size_format",
  "socket2",
@@ -4961,6 +4980,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-native-tls",
+ "tokio-rustls",
  "tokio-socks",
  "tokio-stream",
  "tokio-util",
@@ -4968,7 +4988,6 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "urlencoding",
- "uuid",
  "walkdir",
  "windows 0.62.2",
 ]
@@ -5039,7 +5058,6 @@ name = "librqbit-dht"
 version = "9.1.0"
 dependencies = [
  "anyhow",
- "backon",
  "bytes",
  "chrono",
  "dashmap",
@@ -5056,6 +5074,7 @@ dependencies = [
  "serde",
  "serde_derive",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
@@ -5122,7 +5141,6 @@ name = "librqbit-peer-protocol"
 version = "9.1.0"
 dependencies = [
  "anyhow",
- "bitvec",
  "byteorder",
  "bytes",
  "criterion",
@@ -5152,8 +5170,6 @@ version = "9.1.0"
 dependencies = [
  "anyhow",
  "async-stream",
- "backon",
- "byteorder",
  "futures",
  "itertools 0.15.0",
  "librqbit-bencode",
@@ -7435,9 +7451,11 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-rustls",
+ "hyper-tls",
  "hyper-util",
  "js-sys",
  "log",
+ "native-tls",
  "percent-encoding",
  "pin-project-lite",
  "quinn",
@@ -7448,6 +7466,7 @@ dependencies = [
  "serde_json",
  "sync_wrapper",
  "tokio",
+ "tokio-native-tls",
  "tokio-rustls",
  "tokio-util",
  "tower",
@@ -7786,8 +7805,6 @@ dependencies = [
 [[package]]
 name = "schannel"
 version = "0.1.30"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9cb23c424d8ee841bb4d813677ca237e2a610067d594fec130f87d6093495ab5"
 dependencies = [
  "windows-sys 0.61.2",
 ]

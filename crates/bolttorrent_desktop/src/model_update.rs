@@ -10,7 +10,7 @@ use std::{
 use gpui_kit::{AsyncApp, Context, WeakEntity};
 
 use crate::{
-    api::{StateName, UpdateFault, UpdateMode, UpdatePhase, UpdateView},
+    api::{UpdateFault, UpdateMode, UpdatePhase, UpdateView},
     i18n::{L, Lang, lang},
     model::{AppModel, SettingsSection, ToastAction, ToastTone},
     views::settings::updates::{NOTES_ROW, UPDATE_ROW, fault_words},
@@ -167,8 +167,12 @@ impl AppModel {
 
     /// Every snapshot: a downloaded version is installed while nobody is looking.
     pub(crate) fn update_alone(&mut self, cx: &mut Context<Self>) {
-        // A locked window would come back open: it waits for the user to quit.
-        let unseen = !self.shown && !self.prefs.mini.open && !self.win.locked;
+        // A locked window keeps what came meanwhile until the password (`Held`): a restart would
+        // lose it.
+        let unseen = !self.shown
+            && !self.prefs.mini.open
+            && !self.win.panels_up
+            && !self.win.locked;
         if !unseen {
             self.update_watch.hidden = None;
             return;
@@ -181,7 +185,7 @@ impl AppModel {
     }
 
     /// Whether the window, out of sight for `unseen`, may restart to update: nothing comes in,
-    /// nothing is being checked or watched, and no dialog is left half filled.
+    /// nothing is being checked, moved or watched, and no dialog is left half filled.
     pub(crate) fn may_update_alone(&self, unseen: Duration) -> bool {
         let v = &self.update;
         let waits = v.phase == UpdatePhase::Ready
@@ -200,10 +204,10 @@ impl AppModel {
         waits
             && unseen >= UNSEEN
             && !filling
-            && !self.backend().streaming()
+            && !self.backend().busy()
             && self.snap.as_deref().is_some_and(|s| {
                 s.down_bps < TRICKLE
-                    && !s.torrents.iter().any(|t| t.state == StateName::Checking)
+                    && !s.torrents.iter().any(|t| t.state.on_files())
             })
     }
 }

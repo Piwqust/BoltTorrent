@@ -26,56 +26,9 @@ impl LiveBackend {
         window: async_channel::Sender<WindowAction>,
     ) -> Arc<Self> {
         let (tx, events) = async_channel::unbounded();
-        let mut source = services.subscribe();
+        let source = services.subscribe();
         let live = services.clone();
-        rt.spawn(async move {
-            loop {
-                let event = tokio::select! {
-                    _ = tx.closed() => break,
-                    event = source.recv() => event,
-                };
-                let update = match event {
-                    Ok(ServiceEvent::Snapshot(s)) => {
-                        BackendEvent::Snapshot(Arc::new(snapshot(&live, &s)))
-                    }
-                    Ok(ServiceEvent::Log(lines)) => {
-                        BackendEvent::Log(lines.into_iter().map(log_line).collect())
-                    }
-                    Ok(ServiceEvent::RssChanged) => BackendEvent::RssChanged,
-                    Ok(ServiceEvent::AfterDone { action, seconds }) => BackendEvent::AfterDone {
-                        action: action.into(),
-                        seconds,
-                    },
-                    Ok(ServiceEvent::AfterDoneCancelled) => BackendEvent::AfterDoneCancelled,
-                    Ok(ServiceEvent::OpenItems(items)) => BackendEvent::Opened(items),
-                    Ok(ServiceEvent::DiskGuardPaused { volume }) => {
-                        BackendEvent::DiskGuardPaused(volume)
-                    }
-                    Ok(ServiceEvent::ShowRequested) => {
-                        let _ = window.try_send(WindowAction::Show);
-                        continue;
-                    }
-                    Ok(ServiceEvent::AppSettingsChanged) => {
-                        let _ = window.try_send(WindowAction::SettingsChanged);
-                        continue;
-                    }
-                    Ok(ServiceEvent::ExitRequested) => {
-                        let _ = window.try_send(WindowAction::Quit);
-                        break;
-                    }
-                    Ok(ServiceEvent::Achievements(list)) => BackendEvent::Achievements(list),
-                    Ok(ServiceEvent::Update(v)) => BackendEvent::Update(v),
-                    Err(RecvError::Lagged(n)) => {
-                        tracing::warn!("The window missed {n} service events");
-                        continue;
-                    }
-                    Err(RecvError::Closed) => break,
-                };
-                if tx.try_send(update).is_err() {
-                    break;
-                }
-            }
-        });
+        rt.spawn(relay(source, tx, window, move |s| snapshot(&live, s)));
         Arc::new(Self {
             services,
             rt,
@@ -91,6 +44,62 @@ impl LiveBackend {
         let services = self.services.clone();
         let task = self.rt.spawn(async move { f(services).await });
         Box::pin(async move { task.await? })
+    }
+}
+
+/// Passes the services' events on to the window, for as long as either of them lives.
+async fn relay(
+    mut source: tokio::sync::broadcast::Receiver<ServiceEvent>,
+    tx: async_channel::Sender<BackendEvent>,
+    window: async_channel::Sender<WindowAction>,
+    snapshot_of: impl Fn(&core::Snapshot) -> Snapshot,
+) {
+    loop {
+        let event = tokio::select! {
+            _ = tx.closed() => break,
+            event = source.recv() => event,
+        };
+        let update = match event {
+            Ok(ServiceEvent::Snapshot(s)) => {
+                BackendEvent::Snapshot(Arc::new(snapshot_of(&s)))
+            }
+            Ok(ServiceEvent::Log(lines)) => {
+                BackendEvent::Log(lines.into_iter().map(log_line).collect())
+            }
+            Ok(ServiceEvent::RssChanged) => BackendEvent::RssChanged,
+            Ok(ServiceEvent::AfterDone { action, seconds }) => BackendEvent::AfterDone {
+                action: action.into(),
+                seconds,
+            },
+            Ok(ServiceEvent::AfterDoneCancelled) => BackendEvent::AfterDoneCancelled,
+            Ok(ServiceEvent::AfterDoneOver) => BackendEvent::AfterDoneOver,
+            Ok(ServiceEvent::OpenItems(items)) => BackendEvent::Opened(items),
+            Ok(ServiceEvent::DiskGuardPaused { volume }) => {
+                BackendEvent::DiskGuardPaused(volume)
+            }
+            Ok(ServiceEvent::ShowRequested) => {
+                let _ = window.try_send(WindowAction::Show);
+                continue;
+            }
+            Ok(ServiceEvent::AppSettingsChanged) => {
+                let _ = window.try_send(WindowAction::SettingsChanged);
+                continue;
+            }
+            Ok(ServiceEvent::ExitRequested) => {
+                let _ = window.try_send(WindowAction::Exit);
+                continue;
+            }
+            Ok(ServiceEvent::Achievements(list)) => BackendEvent::Achievements(list),
+            Ok(ServiceEvent::Update(v)) => BackendEvent::Update(v),
+            Err(RecvError::Lagged(n)) => {
+                tracing::warn!("The window missed {n} service events");
+                continue;
+            }
+            Err(RecvError::Closed) => break,
+        };
+        if tx.try_send(update).is_err() {
+            break;
+        }
     }
 }
 
@@ -126,8 +135,8 @@ impl Backend for LiveBackend {
         })
     }
 
-    fn streaming(&self) -> bool {
-        self.services.streaming()
+    fn busy(&self) -> bool {
+        self.services.busy()
     }
 
     fn events(&self) -> async_channel::Receiver<BackendEvent> {
@@ -221,9 +230,12 @@ impl Backend for LiveBackend {
         })
     }
 
-    fn set_paused(&self, hash: &str, paused: bool) -> Call<()> {
-        let hash = hash.to_owned();
-        self.call(async move |s| s.set_paused(&hash, paused).await)
+    fn set_paused(&self, hashes: Vec<String>, paused: bool) -> Call<Batch> {
+        self.call(async move |s| s.set_paused_many(hashes, paused).await)
+    }
+
+    fn pause_all(&self, kind: Option<Kind>, paused: bool) -> Call<Batch> {
+        self.call(async move |s| s.pause_all(kind.map(Into::into), paused).await)
     }
 
     fn recheck(&self, hash: &str) -> Call<()> {
@@ -231,9 +243,12 @@ impl Backend for LiveBackend {
         self.call(async move |s| s.recheck(&hash).await)
     }
 
-    fn remove(&self, hash: &str, delete_files: bool) -> Call<()> {
-        let hash = hash.to_owned();
-        self.call(async move |s| s.remove(&hash, delete_files).await)
+    fn recheck_many(&self, hashes: Vec<String>) -> Call<Batch> {
+        self.call(async move |s| s.recheck_many(hashes).await)
+    }
+
+    fn remove_many(&self, hashes: Vec<String>, delete_files: bool) -> Call<Batch> {
+        self.call(async move |s| s.remove_many(hashes, delete_files).await)
     }
 
     fn set_files(&self, hash: &str, files: Vec<u32>) -> Call<()> {
@@ -274,6 +289,10 @@ impl Backend for LiveBackend {
 
     fn set_limits(&self, upload_kib: Option<u32>, download_kib: Option<u32>) -> Call<()> {
         self.call(async move |s| s.set_limits(upload_kib, download_kib).await)
+    }
+
+    fn set_normal_limits(&self, upload_kib: Option<u32>, download_kib: Option<u32>) -> Call<()> {
+        self.call(async move |s| s.set_normal_limits(upload_kib, download_kib).await)
     }
 
     fn set_network(&self, kind: Kind, net: NetworkSettings) -> Call<()> {
@@ -355,12 +374,21 @@ impl Backend for LiveBackend {
         self.call(async move |s| Ok(s.logs().into_iter().map(log_line).collect()))
     }
 
+    fn damaged_settings(&self) -> Option<String> {
+        let copy = self.services.damaged_settings()?;
+        Some(copy.display().to_string())
+    }
+
     fn app_settings(&self) -> Call<AppSettings> {
         self.call(async move |s| Ok(s.app_settings().into()))
     }
 
     fn set_app_settings(&self, s: AppSettings) -> Call<()> {
         self.call(async move |services| services.set_app_settings(s.into()).await)
+    }
+
+    fn edit_app_settings(&self, base: AppSettings, next: AppSettings) -> Call<()> {
+        self.call(async move |s| s.change_app_settings(base.into(), next.into()).await)
     }
 
     fn free_space(&self, path: &str) -> Call<Option<u64>> {
@@ -412,9 +440,14 @@ impl Backend for LiveBackend {
         self.call(async move |s| s.add_trackers(&hash, urls).await)
     }
 
-    fn remove_tracker(&self, hash: &str, index: u32) -> Call<()> {
+    fn remove_tracker(&self, hash: &str, id: u64) -> Call<RemovedTracker> {
         let hash = hash.to_owned();
-        self.call(async move |s| s.remove_tracker(&hash, index as usize).await)
+        self.call(async move |s| s.remove_tracker(&hash, id).await)
+    }
+
+    fn restore_tracker(&self, hash: &str, tracker: RemovedTracker) -> Call<()> {
+        let hash = hash.to_owned();
+        self.call(async move |s| s.restore_tracker(&hash, tracker).await)
     }
 
     fn reannounce(&self, hash: &str) -> Call<()> {
@@ -432,16 +465,6 @@ impl Backend for LiveBackend {
         self.call(async move |s| s.relocate(&hash, folder.into()).await)
     }
 
-    fn set_seed_limits(
-        &self,
-        hash: &str,
-        ratio: Option<f32>,
-        seed_time_mins: Option<u32>,
-    ) -> Call<()> {
-        let hash = hash.to_owned();
-        self.call(async move |s| s.set_seed_limits(&hash, ratio, seed_time_mins).await)
-    }
-
     fn set_forced(&self, hash: &str, forced: bool) -> Call<()> {
         let hash = hash.to_owned();
         self.call(async move |s| s.set_forced(&hash, forced).await)
@@ -456,6 +479,10 @@ impl Backend for LiveBackend {
     ) -> Call<()> {
         let hash = hash.to_owned();
         self.call(async move |s| s.set_torrent_meta(&hash, name, category, tags).await)
+    }
+
+    fn set_torrents_meta(&self, edits: Vec<TorrentMeta>) -> Call<Batch> {
+        self.call(async move |s| s.set_torrents_meta(edits).await)
     }
 
     fn torrent_info(&self, hash: &str) -> Call<TorrentInfo> {
@@ -487,22 +514,16 @@ impl Backend for LiveBackend {
     }
 
     fn set_categories(&self, categories: Vec<Category>) -> Call<()> {
-        self.call(async move |s| {
-            s.set_categories(
-                categories
-                    .into_iter()
-                    .map(|c| core::Category {
-                        name: c.name,
-                        folder: c
-                            .folder
-                            .map(|f| f.trim().to_owned())
-                            .filter(|f| !f.is_empty())
-                            .map(PathBuf::from),
-                    })
-                    .collect(),
-            )
-            .await
-        })
+        self.call(async move |s| s.set_categories(core_categories(categories)).await)
+    }
+
+    fn rename_category(&self, from: &str, to: &str) -> Call<()> {
+        let (from, to) = (from.to_owned(), to.to_owned());
+        self.call(async move |s| s.rename_category(&from, &to).await)
+    }
+
+    fn restore_categories(&self, categories: Vec<Category>, filed: Vec<Filed>) -> Call<()> {
+        self.call(async move |s| s.restore_categories(core_categories(categories), filed).await)
     }
 
     fn ban_peer(&self, addr: &str) -> Call<()> {
@@ -527,8 +548,24 @@ impl Backend for LiveBackend {
         self.call(async move |s| Ok(s.adapters()?.into_iter().map(Into::into).collect()))
     }
 
+    fn set_air_adapter(&self, name: Option<String>) -> Call<()> {
+        self.call(async move |s| s.set_air_adapter(name).await)
+    }
+
     fn set_intake_adapter(&self, name: Option<String>) -> Call<()> {
         self.call(async move |s| s.set_intake_adapter(name).await)
+    }
+
+    fn qb_look(&self) -> Call<QbLook> {
+        self.call(async move |s| s.qb_look().await)
+    }
+
+    fn qb_progress(&self) -> Option<(usize, usize)> {
+        self.services.qb_progress()
+    }
+
+    fn qb_import(&self, stopped: bool) -> Call<QbImported> {
+        self.call(async move |s| s.qb_import(stopped).await)
     }
 
     fn unban_peer(&self, ip: &str) -> Call<()> {
@@ -665,6 +702,14 @@ impl Backend for LiveBackend {
         })
     }
 
+    fn would_remove(&self, limits: ShareTry) -> Call<Vec<(String, bool)>> {
+        self.call(async move |s| Ok(s.would_remove(&limits)))
+    }
+
+    fn keep_at_limit(&self, hashes: Vec<String>) -> Call<()> {
+        self.call(async move |s| s.keep_at_limit(hashes).await)
+    }
+
     fn set_share_settings(&self, share: ShareSettings) -> Call<()> {
         self.call(async move |s| s.set_share_settings(share).await)
     }
@@ -706,6 +751,14 @@ impl Backend for LiveBackend {
 
     fn session_paused(&self, kind: Option<Kind>) -> bool {
         self.services.session_paused(kind.map(core::Kind::from))
+    }
+
+    fn moves_running(&self) -> bool {
+        self.services.moves_running()
+    }
+
+    fn hold_new_moves(&self) {
+        self.services.hold_new_moves();
     }
 
     fn set_engine_behaviour(&self, behaviour: EngineBehaviour) -> Call<()> {
@@ -824,13 +877,16 @@ fn log_line(line: service::LogLine) -> LogLine {
 
 fn snapshot(services: &Services, s: &core::Snapshot) -> Snapshot {
     let adapter = services.adapter_name();
-    convert_snapshot(
+    let mut out = convert_snapshot(
         s,
         services.quiet_upload_bps(),
         services.network(),
         &adapter,
         |row| services.content_hint(row),
-    )
+    );
+    out.settings.schedule_now = services.schedule_now();
+    (out.settings.air_port_fixed, out.settings.intake_port_fixed) = services.fixed_ports();
+    out
 }
 
 fn convert_snapshot(
@@ -882,6 +938,9 @@ fn convert_snapshot(
         notice: s.notice.clone(),
         settings: EngineSettings {
             quiet_upload_bps,
+            schedule_now: None,
+            air_port_fixed: None,
+            intake_port_fixed: None,
             dht,
             utp,
             max_active_downloads: settings.max_active_downloads,
@@ -919,6 +978,7 @@ fn convert_snapshot(
             intake_proxy: settings.intake_proxy.clone(),
             air_encryption: settings.air_encryption.into(),
             intake_encryption: settings.intake_encryption.into(),
+            air_adapter: settings.air_adapter.clone(),
             intake_adapter: settings.intake_adapter.clone(),
             preallocate: settings.preallocate,
             incomplete_folder: settings
@@ -949,6 +1009,7 @@ fn torrent(t: &core::TorrentRow, content: &str) -> Torrent {
         SeedState::WaitingAdapter => (StateName::WaitingAdapter, None),
         SeedState::WaitingNetwork => (StateName::WaitingNetwork, None),
         SeedState::Checking { fraction } => (StateName::Checking, Some(fraction)),
+        SeedState::Moving { fraction } => (StateName::Moving, Some(fraction)),
         SeedState::Seeding => (StateName::Seeding, None),
         SeedState::Downloading => (StateName::Downloading, None),
         SeedState::Queued => (StateName::Queued, None),
@@ -1347,9 +1408,9 @@ impl From<core::ConnStat> for ConnStat {
 impl From<core::TrackerListRow> for TrackerRow {
     fn from(v: core::TrackerListRow) -> Self {
         Self {
+            id: v.id,
             url: v.url,
             tier: v.tier,
-            index: v.index as u32,
         }
     }
 }
@@ -1378,6 +1439,7 @@ impl From<core::Created> for Created {
             piece_length: v.piece_length.into(),
             file: v.file.display().to_string(),
             info_hash_v2: v.info_hash_v2,
+            seed_error: v.seed_error,
         }
     }
 }
@@ -1390,6 +1452,7 @@ impl From<core::AdapterRow> for AdapterInfo {
             up: v.up,
             default_route: v.default_route,
             vpn: v.vpn,
+            air: v.air,
             ipv4: v.ipv4.map(|addr| addr.to_string()),
         }
     }
@@ -1463,6 +1526,19 @@ impl From<Schedule> for service::Schedule {
             down_kib: v.down_kib,
         }
     }
+}
+
+fn core_categories(list: Vec<Category>) -> Vec<core::Category> {
+    list.into_iter()
+        .map(|c| core::Category {
+            name: c.name,
+            folder: c
+                .folder
+                .map(|f| f.trim().to_owned())
+                .filter(|f| !f.is_empty())
+                .map(PathBuf::from),
+        })
+        .collect()
 }
 
 impl From<service::AppSettings> for AppSettings {
@@ -1616,5 +1692,25 @@ mod tests {
             (7200, 400, Some(3))
         );
         assert_eq!(converted.air_reach.hours, source.air_reach.hours);
+    }
+
+    /// The web interface asks to quit: the window is told, and goes on hearing from the engine
+    /// for as long as it is open.
+    #[test]
+    fn an_outside_request_to_quit_does_not_deafen_the_window() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (services, source) = tokio::sync::broadcast::channel(8);
+            let (tx, events) = async_channel::unbounded();
+            let (window, actions) = async_channel::unbounded();
+            assert!(services.send(ServiceEvent::ExitRequested).is_ok());
+            assert!(services.send(ServiceEvent::RssChanged).is_ok());
+            drop(services);
+            relay(source, tx, window, |_| unreachable!()).await;
+            assert_eq!(actions.recv().await.unwrap(), WindowAction::Exit);
+            assert!(matches!(events.recv().await, Ok(BackendEvent::RssChanged)));
+        });
     }
 }

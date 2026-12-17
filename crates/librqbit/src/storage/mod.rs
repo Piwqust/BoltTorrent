@@ -42,6 +42,7 @@ use std::{
 
 use librqbit_core::lengths::ValidPieceIndex;
 
+pub use crate::bitv::DataFlusher;
 use crate::torrent_state::{ManagedTorrentShared, TorrentMetadata};
 
 pub trait StorageFactory: Send + Sync + Any {
@@ -181,6 +182,13 @@ pub trait TorrentStorage: Send + Sync {
     fn on_piece_completed(&self, _piece_index: ValidPieceIndex) -> anyhow::Result<()> {
         Ok(())
     }
+
+    /// What brings the data written so far, by this storage and by the ones `take` makes of it,
+    /// to the disk itself. Run before the list of checked pieces is saved. None: nothing to
+    /// wait for.
+    fn data_flusher(&self) -> Option<DataFlusher> {
+        None
+    }
 }
 
 impl<U: TorrentStorage + ?Sized> TorrentStorage for Box<U> {
@@ -227,6 +235,10 @@ impl<U: TorrentStorage + ?Sized> TorrentStorage for Box<U> {
 
     fn on_piece_completed(&self, piece_id: ValidPieceIndex) -> anyhow::Result<()> {
         (**self).on_piece_completed(piece_id)
+    }
+
+    fn data_flusher(&self) -> Option<DataFlusher> {
+        (**self).data_flusher()
     }
 }
 

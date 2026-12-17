@@ -116,12 +116,14 @@ impl SettingsView {
                 cx,
             )
         });
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            task.await;
-            let _ = this.update(cx, |this, cx| this.read_plugins(python_changed, cx));
-        })
-        .detach();
-        self.saved(
+        let this = cx.weak_entity();
+        let mut app = cx.to_async();
+        self.saved_when(
+            async move {
+                let ok = task.await.is_some();
+                let _ = this.update(&mut app, |this, cx| this.read_plugins(python_changed, cx));
+                ok
+            },
             move |this, cx| {
                 this.save_plugin_settings(cx, move |s| *s = carry(s, &next, &old))
             },

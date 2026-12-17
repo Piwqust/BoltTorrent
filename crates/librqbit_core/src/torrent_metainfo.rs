@@ -756,8 +756,9 @@ impl<BufType: AsRef<[u8]> + Clone + From<StaticBytes>> TorrentMetaV1Info<BufType
         }
         // libtorrent's `max_pieces`: a torrent declaring more pieces is refused before anything
         // is sized by its piece count (a v2 torrent has no pieces string to bound it). Only v2
-        // and hybrid torrents: a v1 torrent's count is bounded by its pieces string, which the
-        // metadata size cap already bounds, and existing v1 torrents above the cap must load.
+        // and hybrid torrents: a v1 torrent's count is bounded by its pieces string (checked
+        // below), which the metadata size cap already bounds, and existing v1 torrents above the
+        // cap must load.
         if is_v2 && self.piece_length > 0 {
             let total: u64 = self
                 .iter_file_details_raw(encoding_rs::UTF_8)?
@@ -767,14 +768,15 @@ impl<BufType: AsRef<[u8]> + Clone + From<StaticBytes>> TorrentMetaV1Info<BufType
             }
         }
         let lengths = Lengths::from_torrent(&self)?;
+        // One hash for each piece (libtorrent: `torrent_invalid_hashes`). Without this a file of
+        // 300 bytes could declare billions of pieces, and everything sized by the piece count
+        // took the whole process down.
+        if self.has_v1_pieces()
+            && self.pieces.as_ref().len() as u64 != u64::from(lengths.total_pieces()) * 20
+        {
+            return Err(Error::BadTorrentPieceCount);
+        }
         let v2 = if is_v2 {
-            if self.has_v1_pieces()
-                && self.pieces.as_ref().len() != lengths.total_pieces() as usize * 20
-            {
-                return Err(Error::V2HybridFileListMismatch(
-                    "the v1 piece count does not match".into(),
-                ));
-            }
             Some(Arc::new(self.v2_data(&lengths)?))
         } else {
             None
@@ -1171,6 +1173,56 @@ mod tests {
             matches!(err, Error::BadTorrentDuplicateFilenames),
             "duplicate real filenames must still be rejected, got {err:?}"
         );
+    }
+
+    fn single(length: i64, piece_length: i64, hashes: usize) -> crate::Result<()> {
+        let info = bdict(&[
+            (b"length".as_slice(), bint(length)),
+            (b"name".as_slice(), bstr(b"x")),
+            (b"piece length".as_slice(), bint(piece_length)),
+            (b"pieces".as_slice(), bstr(&vec![0u8; hashes * 20])),
+        ]);
+        from_bytes::<TorrentMetaV1Info<ByteBuf>>(&info)
+            .unwrap()
+            .validate()
+            .map(|_| ())
+    }
+
+    // A v1 torrent's piece count must be the number of its hashes: a tiny file could declare
+    // billions of pieces and end the process.
+    #[test]
+    fn test_validate_v1_piece_count() {
+        single(40_000, 16384, 3).unwrap();
+        for (length, piece_length, hashes) in [
+            (4_000_000_000, 1, 1),
+            (40_000, 16384, 2),
+            (40_000, 16384, 4),
+            // Cut to 32 bits these are 1 piece.
+            ((1 << 32) + 1, 1, 1),
+        ] {
+            assert!(
+                matches!(
+                    single(length, piece_length, hashes),
+                    Err(Error::BadTorrentPieceCount | Error::BadTorrentTooManyPieces)
+                ),
+                "{length} {piece_length} {hashes}"
+            );
+        }
+        assert!(matches!(
+            single(40_000, 0, 1),
+            Err(Error::BadTorrentZeroPieceLength)
+        ));
+        // More blocks than 32 bits can number.
+        assert!(matches!(
+            single(1 << 47, 1 << 31, 1 << 16),
+            Err(Error::BadTorrentTooLarge)
+        ));
+        let sum = harness_multi_named("s", &[("a", i64::MAX as u64), ("b", i64::MAX as u64), ("c", 9)]);
+        let sum = from_bytes::<TorrentMetaV1Borrowed>(&sum).unwrap();
+        assert!(matches!(
+            sum.info.data.validate(),
+            Err(Error::BadTorrentTooLarge)
+        ));
     }
 
     fn bstr(b: &[u8]) -> Vec<u8> {
