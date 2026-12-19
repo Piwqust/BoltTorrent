@@ -819,7 +819,7 @@ fn netstat_table(pid: u32) -> Vec<String> {
         other => other.to_owned(),
     };
     let pid = pid.to_string();
-    String::from_utf8_lossy(&out.stdout)
+    let mut table: Vec<String> = String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|line| {
             let f: Vec<&str> = line.split_whitespace().collect();
@@ -834,7 +834,16 @@ fn netstat_table(pid: u32) -> Vec<String> {
                 _ => None,
             }
         })
-        .collect()
+        .collect();
+    // One socket for both kinds of address is listed by netstat twice, by Get-NetUDPEndpoint once,
+    // as "::". Its second line goes, the first stays for the audits to judge.
+    let both: Vec<String> = table
+        .iter()
+        .filter_map(|l| l.strip_prefix("UDP :::"))
+        .map(|port| format!("UDP 0.0.0.0:{port}"))
+        .collect();
+    table.retain(|l| !both.contains(l));
+    table
 }
 
 /// The local "host:port" of a `socket_table` line.

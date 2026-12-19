@@ -11,14 +11,14 @@
 //! The windows go with the main one: into the tray, out of it, and out of sight under the lock
 //! (`sync`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::{
     AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
     FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _, Point, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TitlebarOptions,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, div,
     prelude::FluentBuilder as _, px, size,
 };
 
@@ -42,6 +42,8 @@ struct Popouts {
     model: Entity<AppModel>,
     offscreen: bool,
     open: HashMap<Panel, Pop>,
+    /// Asked for, and GPUI is still making their windows.
+    opening: HashSet<Panel>,
     /// They are out of sight now, with the main window or under the lock.
     away: bool,
     /// Those of the last run still wait for the main window to come up.
@@ -96,6 +98,7 @@ pub fn init(cx: &mut App, main: AnyWindowHandle, model: Entity<AppModel>, offscr
         model,
         offscreen,
         open: HashMap::new(),
+        opening: HashSet::new(),
         away,
         waiting: false,
         _subs: vec![raise, closed, follow],
@@ -184,34 +187,55 @@ fn restore(cx: &mut App) {
     let model = s.model.clone();
     let w = model.read(cx).prefs.layout.windows.clone();
     for panel in [Panel::Stats, Panel::Details] {
-        if w.get(panel).open
-            && let Err(e) = open_as(cx, panel, false)
-        {
-            tracing::warn!("Could not open a panel's window: {e:#}");
-            // Back in the main window, or it would never show.
-            model.update(cx, |m, cx| {
-                m.edit_layout(|l| l.windows.get_mut(panel).open = false, cx)
-            });
+        if !w.get(panel).open {
+            continue;
         }
+        let opening = open_as(cx, panel, false);
+        let model = model.clone();
+        cx.spawn(async move |cx| {
+            if let Err(e) = opening.await {
+                tracing::warn!("Could not open a panel's window: {e:#}");
+                // Back in the main window, or it would never show.
+                model.update(cx, |m, cx| {
+                    m.edit_layout(|l| l.windows.get_mut(panel).open = false, cx)
+                });
+            }
+        })
+        .detach();
     }
 }
 
-/// Opens a panel in its own window (or brings the open one forward).
-pub fn open(cx: &mut App, panel: Panel) -> anyhow::Result<Option<sys::WindowTarget>> {
+/// Opens a panel in its own window (or brings the open one forward). GPUI makes the window after
+/// this returns: the task ends once the panel is in it.
+pub fn open(cx: &mut App, panel: Panel) -> Task<anyhow::Result<Option<sys::WindowTarget>>> {
     open_as(cx, panel, true)
+}
+
+/// `open`, for a menu or a button: nobody waits for the window.
+pub fn take_out(cx: &mut App, panel: Panel) {
+    let opening = open(cx, panel);
+    cx.spawn(async move |_| {
+        if let Err(e) = opening.await {
+            tracing::warn!("Could not open a panel's window: {e:#}");
+        }
+    })
+    .detach();
 }
 
 fn open_as(
     cx: &mut App,
     panel: Panel,
     focus: bool,
-) -> anyhow::Result<Option<sys::WindowTarget>> {
+) -> Task<anyhow::Result<Option<sys::WindowTarget>>> {
     let Some(state) = cx.try_global::<Popouts>() else {
-        return Ok(None);
+        return Task::ready(Ok(None));
     };
     if state.open.contains_key(&panel) {
         raise(cx, panel);
-        return Ok(None);
+        return Task::ready(Ok(None));
+    }
+    if state.opening.contains(&panel) {
+        return Task::ready(Ok(None));
     }
     let model = state.model.clone();
     let offscreen = state.offscreen;
@@ -236,23 +260,34 @@ fn open_as(
         window_background: WindowBackgroundAppearance::Opaque,
         titlebar: Some(TitlebarOptions {
             title: Some(title(panel).into()),
-            traffic_light_position: Some(chrome::lights(classic::TITLE_H)),
+            traffic_light_position: Some(chrome::lights(crate::theme::Fit::DESIGN.classic_title)),
             ..TitleBar::title_bar_options()
         }),
         window_min_size: Some(size(px(min_w), px(min_h))),
         ..TitleBar::window_options()
     };
-    let handle = cx.open_window(options, |window, cx| {
+    cx.global_mut::<Popouts>().opening.insert(panel);
+    let opening = cx.open_window(options, move |window, cx| {
         window.on_window_should_close(cx, move |_, cx| {
             cx.defer(move |cx| close(cx, panel));
             false
         });
-        let view = cx.new(|cx| PopView::new(model.clone(), panel, offscreen, window, cx));
+        let view = cx.new(|cx| PopView::new(model, panel, offscreen, window, cx));
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx);
         cx.new(|cx| gpui_kit::base::Root::new(view, window, cx))
-    })?;
-    let any: AnyWindowHandle = handle.into();
+    });
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| {
+            cx.global_mut::<Popouts>().opening.remove(&panel);
+            Ok(moved_out(cx, panel, opened?.into()))
+        })
+    })
+}
+
+/// A panel's window is there: the panel leaves the main one.
+fn moved_out(cx: &mut App, panel: Panel, any: AnyWindowHandle) -> Option<sys::WindowTarget> {
     let target = any
         .update(cx, |_, window, _| sys::window_target(window))
         .ok()
@@ -261,9 +296,10 @@ fn open_as(
         window: any,
         target,
     };
-    cx.global_mut::<Popouts>().open.insert(panel, pop);
+    let state = cx.global_mut::<Popouts>();
+    state.open.insert(panel, pop);
+    let (model, offscreen, away) = (state.model.clone(), state.offscreen, state.away);
     note_up(cx);
-    // The panel leaves the main window.
     model.update(cx, |m, cx| {
         match panel {
             Panel::Stats => m.close_stats(cx),
@@ -280,8 +316,12 @@ fn open_as(
     });
     if !offscreen && let Some(t) = target {
         sys::round_window_corners(t);
+        if away {
+            // The lock came, or the main window left, while this one was being made.
+            cx.spawn(async move |_| sys::set_window_shown(t, false)).detach();
+        }
     }
-    Ok(target)
+    target
 }
 
 /// Closes a panel's window: the panel comes back into the main window.
@@ -306,8 +346,8 @@ pub fn close(cx: &mut App, panel: Panel) {
 pub fn toggle(cx: &mut App, panel: Panel) {
     if is_open(cx, panel) {
         close(cx, panel);
-    } else if let Err(e) = open(cx, panel) {
-        tracing::warn!("Could not open a panel's window: {e:#}");
+    } else {
+        take_out(cx, panel);
     }
 }
 
@@ -602,7 +642,7 @@ impl Render for PopView {
             .on_click(move |_, _, cx| cx.defer(move |cx| close(cx, panel)));
         let bar = div()
             .id("pop-title")
-            .h(px(classic::TITLE_H))
+            .h(px(crate::theme::Fit::DESIGN.classic_title))
             .flex_shrink_0()
             .flex()
             .items_center()

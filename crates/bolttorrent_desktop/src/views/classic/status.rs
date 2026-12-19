@@ -25,7 +25,7 @@ use crate::{
 };
 
 use super::{
-    ClassicView, Frame, Pop, STATUS_H,
+    ClassicView, Frame, Pop, status_h,
     ui::{grouped, tip},
 };
 
@@ -487,7 +487,7 @@ impl ClassicView {
 
         let mut bar = div()
             .id("cl-sb")
-            .h(px(STATUS_H))
+            .h(px(status_h()))
             .flex_shrink_0()
             .flex()
             .items_center()

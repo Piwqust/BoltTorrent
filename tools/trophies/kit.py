@@ -548,6 +548,14 @@ def _tr(pivot=(0, 0), d=(0, 0), r=0, s=(100, 100), o=100):
 def _sh(path):
     if isinstance(path, Morph):
         frames = [(t, [path.at(t).lottie()]) for t in path.frames()]
+        # Lottie interpolates corresponding vertices by index. A missing vertex
+        # displaces everything that follows it, including clips and outlines.
+        first = frames[0][1][0]
+        for t, (shape,) in frames[1:]:
+            if shape["c"] != first["c"] or len(shape["v"]) != len(first["v"]):
+                raise ValueError(f"Morph changes topology at frame {t}: "
+                                 f"{len(first['v'])} to {len(shape['v'])} vertices, "
+                                 f"closed {first['c']} to {shape['c']}")
         if all(f[1] == frames[0][1] for f in frames):
             return {"ty": "sh", "ks": {"a": 0, "k": frames[0][1][0]}}
         return {"ty": "sh", "ks": {"a": 1, "k": _linear(frames)}}
@@ -680,20 +688,20 @@ class Mat:
         return mix(self.ramp[i], self.ramp[i + 1], k - i)
 
 
-GOLD = Mat(["#8a4405", "#b86f16", "#dc9c33", "#b56a14", "#863f04"],
-           ["#eaa93f", "#fbd873", "#f3bd4e", "#fff3a0", "#f8cd62", "#e3a03a", "#f9d672", "#d48a28"],
+GOLD = Mat(["#bd5908", "#ed9915", "#ffca37", "#c86408", "#8d340e"],
+           ["#f2990c", "#ffdc51", "#ffab00", "#fffbd1", "#ffda36", "#f68205", "#ffe564", "#cb5709"],
            "#ffffd6", "#a85204", ["#b5640f", "#d9922e", "#c0741a", "#f2cf72", "#c27518", "#a2550b"],
            ["#8f4706", "#c27618", "#e09a33", "#f6c759", "#ffe68c", "#fffbd0"])
-SILVER = Mat(["#39445c", "#5c6a86", "#8593ad", "#586680", "#343f56"],
-             ["#aebacd", "#eef3f9", "#c3cedd", "#ffffff", "#d5deea", "#a6b3c8", "#e6edf5", "#8b99b2"],
+SILVER = Mat(["#506790", "#788db4", "#b3c9e6", "#6e82a9", "#343d65"],
+             ["#92b6e1", "#f7ffff", "#a1b7df", "#ffffff", "#dceaff", "#8395bf", "#f1faff", "#7587ab"],
              "#ffffff", "#4a5878", ["#66748f", "#9aa7bd", "#7a88a3", "#d3dce8", "#7d8ba6", "#56647f"],
              ["#45526d", "#76849f", "#a3b0c5", "#ccd6e3", "#eef3f9", "#ffffff"])
-BRONZE = Mat(["#5c260c", "#86421a", "#b06a38", "#823f18", "#57230a"],
-             ["#c77843", "#efb888", "#d58c57", "#ffdcb8", "#e2a06c", "#b9683a", "#eab183", "#9c5026"],
+BRONZE = Mat(["#974118", "#c75d25", "#e18a43", "#ae4d21", "#792516"],
+             ["#e86a2a", "#ffb869", "#f28541", "#fff2c8", "#ffac67", "#cb4c21", "#ffb768", "#a83f22"],
              "#fff0df", "#6f2c0d", ["#83401a", "#ad6234", "#914a21", "#dba070", "#95502a", "#6f3213"],
              ["#642a0e", "#97501f", "#bf7440", "#dd9c67", "#f6c99c", "#fff0df"])
-PLAT = Mat(["#33418a", "#5a6fc0", "#8da3e6", "#5468b8", "#2f3c82"],
-           ["#b4ccff", "#f3f8ff", "#cdc6fb", "#ffffff", "#bfe3ff", "#a8b9f6", "#eef1ff", "#8c9fe8"],
+PLAT = Mat(["#3e5bba", "#5b87ea", "#8acaff", "#5550ba", "#352582"],
+           ["#82c4ff", "#e3fcff", "#ad9bff", "#ffffff", "#88edff", "#9174f8", "#ecfaff", "#6453d4"],
            "#ffffff", "#4a5cc0", ["#6579cc", "#9db1f2", "#7f93e0", "#dbe6ff", "#8296e4", "#5a6dc2"],
            ["#4757ae", "#7a8ee0", "#a9bcfa", "#cfdcff", "#f0f5ff", "#ffffff"])
 
@@ -701,8 +709,10 @@ PLAT = Mat(["#33418a", "#5a6fc0", "#8da3e6", "#5468b8", "#2f3c82"],
 def enamel(c, gloss=1.0):
     """Paint, plastic, fabric: one colour, lit from above."""
     L, a, b = _oklab(c)
-    line = tone(c, min(0.36 - L, -0.16), 0.85, -6)
-    up, down = tone(c, 0.13 * gloss, 0.92, 6), tone(c, -0.11, 1.0, -5)
+    # Warm colours turn towards red in shadow, greens and blues towards indigo.
+    turn = 11 if 120 < math.degrees(math.atan2(b, a)) % 360 < 278 else -11
+    line = tone(c, min(0.45 - L, -0.145), 0.95, turn)
+    up, down = tone(c, 0.155 * gloss, 0.87, -turn), tone(c, -0.135, 1.12, turn)
     return Mat([line, mix(line, c, 0.28), line], [up, c, down], tone(c, 0.30 * gloss, 0.5, 8), tone(c, -0.22, 1.0, -8),
                [tone(c, -0.08), tone(c, -0.18, 1, -6)],
                [tone(c, -0.26, 1, -8), tone(c, -0.12, 1, -4), c, tone(c, 0.12, 0.9, 5), tone(c, 0.26, 0.5, 8)])
@@ -725,7 +735,15 @@ def body(g, path, mat, ang=58.0, w=8, inset=None, edge=5.0, hi=0.95, lo=0.55, li
         boxes = [p.bbox() for p in paths]
         box = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
     a, b = diag(box, ang)
-    g.fill(path, lin(a, b, *(fill or mat.fill)))
+    bands = fill or mat.fill
+    # Broad planes of colour, a break in the light and a reflected lower edge.
+    # Keep narrow parts and hand-painted faces clean.
+    if fill is None and len(bands) == 3 and min(box[2] - box[0], box[3] - box[1]) >= 64:
+        top, mid, base = bands
+        bands = [(0, top), (0.32, mix(mid, top, 0.34)), (0.33, mid),
+                 (0.67, mix(mid, base, 0.29)), (0.69, mix(mid, base, 0.57)),
+                 (0.88, base), (1, mix(base, mat.hi, 0.30))]
+    g.fill(path, lin(a, b, *bands))
     gap = (w / 2 + edge / 2 - 0.5) if inset is None else inset
     if len(paths) == 1 and (hi or lo):
         rim = first.inset(gap)
@@ -751,10 +769,17 @@ def shine(g, path, box, t0, t1, power=0.85, ang=32.0, width=0.5):
     a, b = diag(box, ang)
     dx, dy = b[0] - a[0], b[1] - a[1]
     at = (lambda k: (a[0] + dx * k, a[1] + dy * k))
-    keys = (lambda k0, k1: K((0, at(k0), "hold"), (t0, at(k0), "soft"), (t1, at(k1), "hold"), (END, at(k1), "hold")))
+    # A narrow, fully white reflection can blink on and off in one frame at card size.
+    # Let the light cover a wider area, with a soft shoulder and no hard white centre.
+    width = max(width, 0.62)
+    power *= 0.66
+    def keys(k0, k1):
+        return K((t0, at(k0), "soft"), (t1, at(k1)))
     g.fill(path, Grad(1, keys(-width - 0.05, 1.05), keys(-0.05, 1.05 + width),
-                      [(0, "#ffffff", 0), (0.3, "#ffffff", power * 0.35), (0.42, "#ffffff", power),
-                       (0.56, "#ffffff", power), (0.62, "#ffffff", power * 0.25), (1, "#ffffff", 0)]))
+                      [(0, "#c2e6ff", 0), (0.25, "#dbf5ff", power * 0.12),
+                       (0.36, "#edfbff", power * 0.29), (0.44, "#ffffff", power * 0.93),
+                       (0.52, "#fffcef", power), (0.66, "#fff3df", power * 0.23),
+                       (1, "#ffeddf", 0)]))
 
 
 def glow(g, c, r, colour, o=0.6, opacity=100):
@@ -789,9 +814,12 @@ def spark(t, x, y, t0, size=34, dur=46, turn=110, drift=(0, -10), colour="#fffff
     l = t.layer("spark", parent, pivot=(0, 0), ip=t0, op=t1,
                 d=K((t0, (x, y), "soft"), (t1, (x + drift[0], y + drift[1]))),
                 r=K((t0, 0, "soft"), (t1, turn)),
-                s=K((t0, (0, 0), "out"), (mid, (100, 100), "soft"), (t1, (0, 0))))
-    glow(l, (0, 0), size * 0.95, tint or colour, 0.75)
-    l.fill(spark_path(size), colour)
+                s=K((t0, (0, 0), "soft"), (mid, (100, 100), "soft"), (t1, (0, 0))))
+    glow(l, (0, 0), size * 1.12, tint or "#fff2dc", 0.57)
+    l.fill(spark_path(size, 0.115), colour)
+    if size >= 32:
+        l.group(r=45).fill(spark_path(size * 0.56, 0.10), colour, o=78)
+        l.fill(ell(0, 0, size * 0.105), "#ffffff")
     return l
 
 

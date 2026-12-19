@@ -53,8 +53,8 @@ On first start BoltTorrent asks how it should look. You can switch at any time i
   <img alt="The two looks side by side: Tablo with big figures and a live graph, Classic with menus, a sidebar and a dense table" src="docs/media/looks-light.png" width="100%">
 </picture>
 
-- **Tablo** — big figures, a 30-minute graph with event marks, rows or a sortable table, a
-  details panel, a mini window that stays on top.
+- **Tablo** — big figures, a speed graph that shows from 30 minutes up to a month, rows or a table
+  grouped by state, a details panel, a mini window that stays on top.
 - **Classic** — menus, a toolbar with the buttons you choose, a sidebar with filters, categories and
   tags, a dense table with groups and a details pane, the way qBittorrent users expect.
 
@@ -100,12 +100,16 @@ rearranged.
 
 **Seeing what happened**
 
-- **Statistics**: traffic by day or month, records, ratio over time, the
-  hours of the week, top torrents, trackers and categories, a year grid; export as CSV
-- **Awards**: forty achievements counted from what the client really did, with their progress, each an
+- **Statistics**: both directions together or only one, today by the hour, by day or month, a running
+  total beside the period before, records, ratio over time, the hours of the week, top torrents, trackers
+  and categories, a year grid; export as CSV
+- **Copies that grow**: from its first copies to thousands a torrent goes from Sprout to Tree, Grove,
+  Forest and Taiga, and its details say what comes next and roughly when
+- **Awards**: 64 achievements, 19 of them secret, counted from what the client really did, with their progress, each an
   animated trophy of its own
 - Drag across the graph to see how much moved in that span and which torrents moved it
-- **What to fix**: everything that went wrong, in one list with a button for each
+- **What to fix**: everything that went wrong, in one list with a button for each; what you know about can
+  be hidden
 - A live engine log with level filter and search; an event journal per torrent
 
 **Window and keyboard**
@@ -117,7 +121,7 @@ rearranged.
   the Trash, notifications, passwords behind the login keychain
 - A command palette (Ctrl+P) and a key for every action; lock the window with a password
 - **Settings that explain themselves**: one searchable window; a line under each group says what it is
-  for, the settings most people need are linked at the top of each section, a **?** beside a technical
+  for, **On this page** beside it lists the groups and takes you to one, a **?** beside a technical
   term explains it in plain words, and **Changed by you** lists every setting you changed, each with a
   way back. Everything is saved at once, with undo
 
@@ -341,7 +345,7 @@ does. Downloads run in an engine session of their own and go on:
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/media/settings-dark.png">
         <source media="(prefers-color-scheme: light)" srcset="docs/media/settings-light.png">
-        <img alt="Settings: a line on what each group is for, the often-needed settings at the top, a ? beside each technical term, Changed by you in the menu" src="docs/media/settings-light.png">
+        <img alt="Settings: a line on what each group is for, the list On this page on the right, a ? beside each technical term, Changed by you in the menu" src="docs/media/settings-light.png">
       </picture>
     </td>
     <td>

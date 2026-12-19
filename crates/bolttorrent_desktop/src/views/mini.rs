@@ -34,6 +34,8 @@ pub const SIZE: (f32, f32) = (360., 206.);
 struct Windows {
     main: AnyWindowHandle,
     mini: Option<WindowHandle<MiniView>>,
+    /// Asked for, and GPUI is still making it.
+    opening: bool,
     target: Option<sys::WindowTarget>,
     model: Entity<AppModel>,
     offscreen: bool,
@@ -49,6 +51,7 @@ pub fn init(cx: &mut App, main: AnyWindowHandle, model: Entity<AppModel>, offscr
     cx.set_global(Windows {
         main,
         mini: None,
+        opening: false,
         target: None,
         model,
         offscreen,
@@ -82,15 +85,20 @@ pub fn sync_lock(cx: &mut App) {
     }
 }
 
-pub fn open(cx: &mut App, mode: Option<Kind>) -> anyhow::Result<Option<sys::WindowTarget>> {
-    let state = cx.global::<Windows>();
+/// GPUI makes the window after this returns: the task ends once it is there.
+pub fn open(cx: &mut App, mode: Option<Kind>) -> Task<anyhow::Result<Option<sys::WindowTarget>>> {
+    let state = cx.global_mut::<Windows>();
+    if std::mem::replace(&mut state.opening, true) {
+        return Task::ready(Ok(None));
+    }
     let model = state.model.clone();
     let offscreen = state.offscreen;
     let mode = mode.unwrap_or(model.read(cx).mode);
     let position = model.read(cx).prefs.mini.position;
     let display_id = cx.primary_display().map(|d| d.id());
     let bounds = Bounds::centered(display_id, size(px(SIZE.0), px(SIZE.1)), cx);
-    let mini = cx.open_window(
+    let view_model = model.clone();
+    let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             display_id,
@@ -104,53 +112,63 @@ pub fn open(cx: &mut App, mode: Option<Kind>) -> anyhow::Result<Option<sys::Wind
             is_minimizable: false,
             ..Default::default()
         },
-        |window, cx| {
+        move |window, cx| {
             window.on_window_should_close(cx, |_, cx| {
                 cx.defer(close);
                 false
             });
-            let view = cx.new(|cx| MiniView::new(model.clone(), mode, offscreen, window, cx));
+            let view = cx.new(|cx| MiniView::new(view_model, mode, offscreen, window, cx));
             let focus = view.read(cx).focus.clone();
             window.focus(&focus, cx);
             view
         },
-    )?;
-    let target = mini.update(cx, |_, window, _| sys::window_target(window))?;
-    let state = cx.global_mut::<Windows>();
-    state.mini = Some(mini);
-    state.target = target;
-    if !offscreen {
-        model.update(cx, |m, _| {
-            if !m.prefs.mini.open {
-                m.prefs.mini.open = true;
-                m.save_mini_prefs();
-            }
-        });
-        if let Some(target) = target {
-            cx.spawn(async move |cx| {
-                if mini.update(cx, |_, _, _| ()).is_ok() {
-                    sys::frame_mini(target);
-                    // Open when BoltTorrent closed locked: it waits for the password.
-                    if !cx.update(|cx| cx.global::<Windows>().locked) {
-                        sys::show_mini(target, SIZE, position);
+    );
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        let target = cx.update(|cx| -> anyhow::Result<_> {
+            cx.global_mut::<Windows>().opening = false;
+            let mini = opened?;
+            let target = mini.update(cx, |_, window, _| sys::window_target(window))?;
+            let state = cx.global_mut::<Windows>();
+            state.mini = Some(mini);
+            state.target = target;
+            if !offscreen {
+                model.update(cx, |m, _| {
+                    if !m.prefs.mini.open {
+                        m.prefs.mini.open = true;
+                        m.save_mini_prefs();
                     }
-                }
-            })
-            .detach();
+                });
+            }
+            Ok(target)
+        })?;
+        // Outside the update: Windows calls the window back at once.
+        if !offscreen && let Some(target) = target {
+            sys::frame_mini(target);
+            // Open when BoltTorrent closed locked: it waits for the password.
+            if !cx.update(|cx| cx.global::<Windows>().locked) {
+                sys::show_mini(target, SIZE, position);
+            }
         }
-    }
-    Ok(target)
+        Ok(target)
+    })
 }
 
 pub fn toggle(cx: &mut App) {
-    if cx.global::<Windows>().locked {
+    // A Mac's menu bar is there before the window is made.
+    let Some(state) = cx.try_global::<Windows>().filter(|s| !s.locked) else {
         return;
+    };
+    if state.mini.is_some() {
+        return close(cx);
     }
-    if cx.global::<Windows>().mini.is_some() {
-        close(cx);
-    } else if let Err(e) = open(cx, None) {
-        tracing::warn!("Could not open the mini window: {e:#}");
-    }
+    let opening = open(cx, None);
+    cx.spawn(async move |_| {
+        if let Err(e) = opening.await {
+            tracing::warn!("Could not open the mini window: {e:#}");
+        }
+    })
+    .detach();
 }
 
 fn close(cx: &mut App) {
@@ -562,7 +580,7 @@ fn torrent_row(t: &Torrent, p: &Palette) -> Div {
         Kind::Air => {
             let copies = present::copies(t);
             (
-                meters::copies(copies as f32, 3, 3., 4., p.text, miss),
+                meters::road(&crate::miles::Place::of(copies), 8., 4., p),
                 ratio(copies),
             )
         }

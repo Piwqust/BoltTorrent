@@ -11,6 +11,7 @@ pub mod config;
 pub mod disk;
 pub mod engine;
 pub mod i2p;
+pub mod miles;
 pub mod netx;
 pub mod peer_facts;
 pub mod preflight;
@@ -21,6 +22,7 @@ pub mod status;
 pub mod store;
 mod telemetry;
 pub mod tracker_server;
+pub mod trend;
 pub mod web_seeds;
 
 pub use adapter::{AdapterInfo, AdapterProbe, AdapterRow, SystemProbe};
@@ -36,6 +38,7 @@ pub use engine::{
     PreviewFile, Source, TorrentMeta, validate_proxy,
 };
 pub use i2p::{I2pSettings, I2pState, I2pView};
+pub use miles::copy_milestones;
 pub use netx::{BanRule, NetExtras, NetExtrasStatus, NetExtrasView};
 pub use preflight::{Analysis, analyze};
 pub use share::{LimitChoice, SeedLimits, ShareAction, ShareSettings, ShareTry};
@@ -49,3 +52,4 @@ pub use store::{
     AirHour, Category, DailyArchive, DayHours, DayPeak, DayTotals, EncryptionMode, EngineSettings,
     FilePriority, Kind, PauseReason, SpeedMode, TrackerEntry, UpDown,
 };
+pub use trend::{ChartSpan, UploadDays};

@@ -147,17 +147,12 @@ impl Backend for LiveBackend {
         self.call(async move |s| Ok(snapshot(&s, &s.snapshot())))
     }
 
-    fn history(&self) -> Call<History> {
-        self.call(async move |s| Ok(s.history().into()))
+    fn history(&self, span: ChartSpan) -> Call<History> {
+        self.call(async move |s| Ok(s.history(span)))
     }
 
-    fn window(&self, from_unix: u64, to_unix: u64) -> Call<Vec<WindowShare>> {
-        self.call(async move |s| {
-            Ok(s.window_shares(from_unix, to_unix)
-                .into_iter()
-                .map(Into::into)
-                .collect())
-        })
+    fn window(&self, span: ChartSpan, from_unix: u64, to_unix: u64) -> Call<Vec<WindowShare>> {
+        self.call(async move |s| Ok(s.window_shares(span, from_unix, to_unix)))
     }
 
     fn engine_events(&self) -> Call<Vec<EngineEvent>> {
@@ -205,6 +200,11 @@ impl Backend for LiveBackend {
     fn minutes(&self, hash: &str) -> Call<Vec<u64>> {
         let hash = hash.to_owned();
         self.call(async move |s| Ok(s.minutes(&hash)))
+    }
+
+    fn upload_days(&self, hash: &str) -> Call<UploadDays> {
+        let hash = hash.to_owned();
+        self.call(async move |s| Ok(s.upload_days(&hash)))
     }
 
     fn preview(&self, source: Source, air_folder: Option<String>, kind: Kind) -> Call<Preview> {
@@ -642,6 +642,13 @@ impl Backend for LiveBackend {
 
     fn achievements_seen(&self, awards: Vec<Award>) -> Call<()> {
         self.call(async move |s| s.achievements_seen(&awards))
+    }
+
+    fn achievements_opened(&self) -> Call<()> {
+        self.call(async move |s| {
+            s.achievements_opened();
+            Ok(())
+        })
     }
 
     fn piece_availability(&self, hash: &str) -> Call<Vec<u32>> {
@@ -1249,30 +1256,6 @@ impl From<Source> for core::Source {
             Source::File(p) => Self::File(p.into()),
             Source::Magnet(m) => Self::Magnet(m),
             Source::Url(u) => Self::Url(u),
-        }
-    }
-}
-
-impl From<core::History> for History {
-    fn from(v: core::History) -> Self {
-        Self {
-            end_unix: v.end_unix,
-            up: v.up,
-            air_up: v.air_up,
-            down: v.down,
-            disk: v.disk,
-        }
-    }
-}
-
-impl From<core::WindowShare> for WindowShare {
-    fn from(v: core::WindowShare) -> Self {
-        Self {
-            info_hash: v.info_hash,
-            name: v.name,
-            up: v.up,
-            down: v.down,
-            peers_max: v.peers_max,
         }
     }
 }

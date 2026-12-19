@@ -160,7 +160,7 @@ pub fn tool_button(
     let face = div()
         .id(SharedString::from(format!("{id}-face")))
         .flex_shrink_0()
-        .h(px(32.))
+        .h(theme::ctl(32.))
         .rounded(theme::r(8.))
         .flex()
         .items_center()
@@ -168,7 +168,7 @@ pub fn tool_button(
         .gap(px(7.))
         .map(|d| match label {
             Some(_) => d.px(px(11.)),
-            None => d.w(px(32.)),
+            None => d.w(theme::ctl(32.)),
         })
         .whitespace_nowrap()
         .text_size(theme::fs(12.5))

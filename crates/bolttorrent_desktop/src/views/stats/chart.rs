@@ -1,48 +1,45 @@
-//! The main chart: a column a day (a month for long periods), what was sent standing on the
-//! line and what was received hanging under it, each in Air's and Intake's colour. The column
-//! under the pointer lights up and shows its numbers in a card beside a crosshair.
+//! The main chart: a column an hour of today, a day, or a month for long periods. Everything:
+//! what was sent stands on the line and what was received hangs under it. One direction alone
+//! stands on the bottom and has the whole height. Each in Air's and the regular network's
+//! colour. The column under the pointer lights up and shows its numbers in a card beside a
+//! crosshair.
 //!
-//! «Спокойно» (round 13): three thin rules (the top, the line between sent and received, the
-//! bottom) and the columns alone, with no full-height backing behind them, in both looks.
+//! «Спокойно» (round 13): thin rules (the top, the line or the middle, the bottom) and the
+//! columns alone, with no full-height backing behind them, in both looks.
 //!
-//! How it moves (`ChartMotion`): another period of the same unit morphs, the days (or months)
-//! both periods show sliding and widening into place while the scale eases to the new one; from
-//! days to months the plot crossfades. New data glides in. The first time there is anything to
-//! show, the columns grow out of the line one after another, and never again: a period switch
-//! is the user's, a regrowth would be decoration.
+//! The first time there is anything to show, the columns grow out of the line one after
+//! another, and never again. Another period or direction is simply there (the owner's rule for
+//! switches), and so is new data.
 
-use std::{
-    cell::Cell,
-    collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, rc::Rc, time::Instant};
 
-use chrono::{Datelike as _, NaiveDate};
+use chrono::Datelike as _;
 use gpui_kit::{
-    Bounds, ContentMask, Context, DispatchPhase, Div, FontWeight, Hsla, MouseMoveEvent,
-    ParentElement as _, Pixels, Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px,
+    Bounds, Context, DispatchPhase, Div, FontWeight, Hsla, InteractiveElement as _,
+    MouseMoveEvent, ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _,
+    Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 
-use crate::{format, i18n::L, motion, views::tablo::meters::Snap};
+use crate::{format, i18n::L, motion, prefs::Flow, theme, views::tablo::meters::Snap};
 
 use super::{
     StatsView,
-    data::{Bucket, Period, month_name},
-    ui::{Skin, bubble, bubble_line},
+    data::{Bucket, Sum, Unit, month_name},
+    ui::{Skin, bubble, bubble_line, em},
 };
 
 pub const CHART_H: f32 = 196.;
-/// The column of the scale's labels on the left.
-const GUTTER: f32 = 52.;
 const BUBBLE_W: f32 = 244.;
 /// The first growth: how far behind the first column the last one starts, as a share of one
 /// column's growth.
 const STAGGER: f32 = 0.35;
 
-/// Air, Intake and the unsplit rest, in the order they stack from the line. Without a split
-/// (`Skin::split`) what was sent stands in Air's place and colour, what was received in
-/// Intake's.
+/// The column of the scale's labels on the left.
+fn gutter_w() -> f32 {
+    em(10.5, 5.2).as_f32() + 8.
+}
+
+/// Air, Intake and the unsplit rest, in the order they stack from the line.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Column {
     up: [f64; 3],
@@ -50,335 +47,90 @@ struct Column {
 }
 
 impl Column {
-    fn of(b: &Bucket, split: bool) -> Self {
-        if !split {
-            return Column {
-                up: [b.sum.up as f64, 0., 0.],
-                down: [0., b.sum.down as f64, 0.],
-            };
+    /// `split`: the networks are told apart. Without it what was sent stands in Air's place and
+    /// colour, what was received in Intake's. What was received stands on the line like what
+    /// was sent when it is all the chart tells of.
+    fn of(b: &Bucket, split: bool, flow: Flow) -> Self {
+        let (up, down) = if split {
+            let intake = b.sum.intake();
+            (
+                [b.sum.air.up, intake.up, b.sum.unsplit.up].map(|v| v as f64),
+                [b.sum.air.down, intake.down, b.sum.unsplit.down].map(|v| v as f64),
+            )
+        } else {
+            ([b.sum.up as f64, 0., 0.], [0., b.sum.down as f64, 0.])
+        };
+        match flow {
+            Flow::All => Column { up, down },
+            Flow::Up => Column { up, down: [0.; 3] },
+            Flow::Down => Column {
+                up: down,
+                down: [0.; 3],
+            },
         }
-        let intake = b.sum.intake();
-        Column {
-            up: [b.sum.air.up, intake.up, b.sum.unsplit.up].map(|v| v as f64),
-            down: [b.sum.air.down, intake.down, b.sum.unsplit.down].map(|v| v as f64),
-        }
-    }
-
-    fn lerp(a: &Column, b: &Column, e: f64) -> Column {
-        let mix = |x: &[f64; 3], y: &[f64; 3]| std::array::from_fn(|k| x[k] + (y[k] - x[k]) * e);
-        Column {
-            up: mix(&a.up, &b.up),
-            down: mix(&a.down, &b.down),
-        }
-    }
-}
-
-/// A column's place on the time axis: its day, or its month for long periods.
-fn key(date: NaiveDate, monthly: bool) -> i64 {
-    if monthly {
-        i64::from(date.year()) * 12 + i64::from(date.month0())
-    } else {
-        i64::from(date.num_days_from_ce())
     }
 }
 
-/// What the plot spans: the columns from `lo` to `hi` (keys, both included), and the busiest
-/// column's sent and received, which set the scale.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Geo {
-    lo: f64,
-    hi: f64,
+/// The columns of a chart and the busiest one's two halves, which set the scale.
+#[derive(Clone, Debug, Default)]
+struct Plot {
+    cols: Vec<Column>,
     up: f64,
     down: f64,
 }
 
-impl Geo {
-    fn of(cols: &BTreeMap<i64, Column>) -> Geo {
-        let (Some((&lo, _)), Some((&hi, _))) = (cols.first_key_value(), cols.last_key_value())
-        else {
-            return Geo::default();
-        };
-        let most = |f: fn(&Column) -> f64| cols.values().map(f).fold(0., f64::max);
-        Geo {
-            lo: lo as f64,
-            hi: hi as f64,
+impl Plot {
+    fn new(cols: Vec<Column>) -> Plot {
+        let most = |f: fn(&Column) -> f64| cols.iter().map(f).fold(0., f64::max);
+        Plot {
             up: most(|c| c.up.iter().sum()),
             down: most(|c| c.down.iter().sum()),
+            cols,
         }
     }
 
-    fn lerp(a: Geo, b: Geo, e: f64) -> Geo {
-        let mix = |x: f64, y: f64| x + (y - x) * e;
-        Geo {
-            lo: mix(a.lo, b.lo),
-            hi: mix(a.hi, b.hi),
-            up: mix(a.up, b.up),
-            down: mix(a.down, b.down),
-        }
-    }
-
-    /// How many columns wide the plot is (fractional while it morphs).
-    fn n(self) -> f64 {
-        (self.hi - self.lo + 1.).max(1.)
-    }
-
-    fn any(self) -> bool {
+    fn any(&self) -> bool {
         self.up + self.down > 0.
     }
 
-    fn same_span(self, other: Geo) -> bool {
-        self.lo == other.lo && self.hi == other.hi
+    fn n(&self) -> f32 {
+        self.cols.len().max(1) as f32
     }
 }
 
-/// Columns where they stand this frame.
-#[derive(Clone, Debug, Default)]
-struct Plot {
-    geo: Geo,
-    cols: Vec<(i64, Column)>,
-}
-
-/// How far `since` is into `dur` (stretched by `--slow`), 0..1.
-fn progress(since: Instant, dur: Duration) -> f32 {
-    let dur = motion::d(dur).as_secs_f32();
-    if dur <= 0. {
-        1.
-    } else {
-        (since.elapsed().as_secs_f32() / dur).min(1.)
-    }
-}
-
-/// The chart's motion between frames, kept by the view: where the plot set off from and where
-/// it heads, the other unit's plot while it fades out, the one growth, and the column under the
-/// pointer while its highlight and card fade.
+/// What the chart keeps between frames: the one growth, and the column under the pointer while
+/// its highlight and card fade.
+#[derive(Default)]
 pub struct ChartMotion {
-    /// Days or months; None until the chart is first drawn.
-    monthly: Option<bool>,
-    from: Geo,
-    to: Geo,
-    vals_from: BTreeMap<i64, Column>,
-    vals_to: BTreeMap<i64, Column>,
-    at: Instant,
-    dur: Duration,
-    /// Days ↔ months: the old plot as it stood, fading out while the new one fades in.
-    leaving: Option<Plot>,
-    swapped: Option<Instant>,
-    /// When the dates under the columns changed, for their fade.
-    relabeled: Option<Instant>,
     /// The first growth: when it started; `grown` once it has (it plays once).
     grow: Option<Instant>,
     grown: bool,
-    /// The last column under the pointer, and its card with where it stood.
-    hover_key: Option<i64>,
-    tip: Option<(Bucket, bool, f32)>,
-    /// When the chart was last drawn: back after a while away (the screen was closed), it
-    /// shows what is there without replaying what changed meanwhile.
-    seen: Option<Instant>,
-}
-
-/// Longer than any pause between frames while the chart is on screen (the model ticks every
-/// second or so): a gap this long means the chart was not shown.
-const AWAY: Duration = Duration::from_secs(5);
-
-impl Default for ChartMotion {
-    fn default() -> Self {
-        ChartMotion {
-            monthly: None,
-            from: Geo::default(),
-            to: Geo::default(),
-            vals_from: BTreeMap::new(),
-            vals_to: BTreeMap::new(),
-            at: Instant::now(),
-            dur: Duration::ZERO,
-            leaving: None,
-            swapped: None,
-            relabeled: None,
-            grow: None,
-            grown: false,
-            hover_key: None,
-            tip: None,
-            seen: None,
-        }
-    }
-}
-
-/// What to draw this frame.
-struct Frame {
-    plot: Plot,
-    /// The plot's opacity: below 1 while it fades in after a change of unit.
-    alpha: f32,
-    leaving: Option<(Plot, f32)>,
-    /// The first growth, 0..1, while it plays.
-    grow: Option<f32>,
-    /// The dates' opacity.
-    ticks: f32,
-    moving: bool,
+    /// The last column under the pointer, and its card.
+    hover: Option<usize>,
+    tip: Option<Bucket>,
 }
 
 impl ChartMotion {
-    /// The plot stands still at `geo`.
-    fn rest(&mut self, geo: Geo, cols: BTreeMap<i64, Column>) {
-        self.from = geo;
-        self.to = geo;
-        self.vals_from = cols.clone();
-        self.vals_to = cols;
-        self.dur = Duration::ZERO;
+    /// Another chart stands in its place: what was pointed at is gone with the old one.
+    pub fn forget_pointer(&mut self) {
+        self.hover = None;
+        self.tip = None;
     }
 
-    fn start_grow(&mut self, still: bool) {
-        self.grown = true;
-        self.grow = (!still).then(Instant::now);
-    }
-
-    /// The plot this frame: the scale and span on their way, each column between where it was
-    /// and where it heads. Columns only the old span had stay as they were while they slide
-    /// out; the new span's columns slide in as they are.
-    fn current(&self) -> Plot {
-        let t = progress(self.at, self.dur);
-        let e = f64::from(motion::ease_in_out(t));
-        let geo = Geo::lerp(self.from, self.to, e);
+    /// How far the first growth is this frame, 0..1; None when it does not play.
+    fn growth(&mut self, any: bool, still: bool) -> Option<f32> {
+        if any && !self.grown {
+            self.grown = true;
+            self.grow = (!still).then(Instant::now);
+        }
+        let t = self
+            .grow?
+            .elapsed()
+            .div_duration_f32(motion::d(motion::GLIDE));
         if t >= 1. {
-            return Plot {
-                geo,
-                cols: self.vals_to.iter().map(|(k, c)| (*k, *c)).collect(),
-            };
-        }
-        let (lo, hi) = (geo.lo.floor() as i64 - 1, geo.hi.ceil() as i64 + 1);
-        let keys: BTreeSet<i64> = self
-            .vals_from
-            .keys()
-            .chain(self.vals_to.keys())
-            .copied()
-            .filter(|k| (lo..=hi).contains(k))
-            .collect();
-        let cols = keys
-            .into_iter()
-            .filter_map(|k| {
-                let c = match (self.vals_from.get(&k), self.vals_to.get(&k)) {
-                    (Some(a), Some(b)) => Column::lerp(a, b, e),
-                    (Some(a), None) => *a,
-                    (None, Some(b)) => *b,
-                    (None, None) => return None,
-                };
-                Some((k, c))
-            })
-            .collect();
-        Plot { geo, cols }
-    }
-
-    /// Heads for the columns of this frame and says what to draw.
-    fn step(&mut self, cols: BTreeMap<i64, Column>, monthly: bool, still: bool) -> Frame {
-        let geo = Geo::of(&cols);
-        let away = self.seen.is_some_and(|t| t.elapsed() > AWAY);
-        self.seen = Some(Instant::now());
-        if away && self.monthly.is_some() {
-            // Reopened: the chart is simply there, as it is now.
-            self.monthly = Some(monthly);
-            self.leaving = None;
-            self.swapped = None;
-            self.relabeled = None;
-            self.hover_key = None;
-            self.grown |= geo.any();
-            self.rest(geo, cols.clone());
-        }
-        match self.monthly {
-            None => {
-                self.rest(geo, cols);
-                if geo.any() {
-                    self.start_grow(still);
-                }
-            }
-            Some(was) if was != monthly => {
-                // Days ↔ months: no column maps onto another, so the plots crossfade.
-                self.leaving = (!still).then(|| self.current());
-                self.swapped = (!still).then(Instant::now);
-                self.relabeled = (!still).then(Instant::now);
-                self.grow = None;
-                self.hover_key = None;
-                self.rest(geo, cols);
-                if geo.any() {
-                    self.grown = true;
-                }
-            }
-            Some(_) if geo != self.to || cols != self.vals_to => {
-                if !self.grown && geo.any() {
-                    // The first movement ever: the columns grow out of the line.
-                    self.rest(geo, cols);
-                    self.start_grow(still);
-                } else if still {
-                    self.rest(geo, cols);
-                } else {
-                    let shifted = !geo.same_span(self.to);
-                    let now = self.current();
-                    // From an empty plot the scale is the new one at once, so the columns
-                    // grow instead of standing full-height while the scale catches up.
-                    self.from = if now.geo.any() {
-                        now.geo
-                    } else {
-                        Geo {
-                            up: geo.up,
-                            down: geo.down,
-                            ..now.geo
-                        }
-                    };
-                    self.vals_from = now.cols.into_iter().collect();
-                    self.to = geo;
-                    self.vals_to = cols;
-                    self.at = Instant::now();
-                    // A period switch is the user's: quick. New data only catches up.
-                    self.dur = if shifted { motion::MOVE } else { motion::GLIDE };
-                    if shifted {
-                        self.relabeled = Some(Instant::now());
-                    }
-                }
-            }
-            Some(_) => {}
-        }
-        self.monthly = Some(monthly);
-
-        let plot = self.current();
-        let mut moving = progress(self.at, self.dur) < 1.;
-        let (alpha, leaving) = match self.swapped {
-            Some(at) => {
-                let fade_in = progress(at, motion::MOVE);
-                let fade_out = progress(at, motion::POP_OUT);
-                if fade_in >= 1. {
-                    self.swapped = None;
-                    self.leaving = None;
-                    (1., None)
-                } else {
-                    moving = true;
-                    let leaving = self
-                        .leaving
-                        .clone()
-                        .filter(|_| fade_out < 1.)
-                        .map(|p| (p, 1. - motion::ease_out(fade_out)));
-                    (motion::ease_out(fade_in), leaving)
-                }
-            }
-            None => (1., None),
-        };
-        let grow = self.grow.map(|at| progress(at, motion::GLIDE));
-        let grow = grow.filter(|t| *t < 1.);
-        if grow.is_none() {
             self.grow = None;
-        } else {
-            moving = true;
         }
-        let ticks = self.relabeled.map_or(1., |at| progress(at, motion::MOVE));
-        if ticks >= 1. {
-            self.relabeled = None;
-        } else {
-            moving = true;
-        }
-        Frame {
-            plot,
-            alpha,
-            leaving,
-            grow,
-            ticks: motion::ease_out(ticks),
-            moving,
-        }
+        (t < 1.).then_some(t)
     }
 }
 
@@ -389,17 +141,17 @@ pub fn grown(t: f32, i: usize, n: usize) -> f32 {
 }
 
 /// Where the line between sent and received stands, as a share of the height from the top:
-/// both halves on one scale, so a small download looks small.
+/// both halves on one scale, so a small download looks small. One direction alone has its line
+/// at the bottom, and so has a chart with nothing in it.
 fn split_at(max_up: f64, max_down: f64) -> f32 {
     if max_up + max_down <= 0. {
-        0.72
+        1.
     } else {
         (max_up / (max_up + max_down)) as f32
     }
 }
 
-/// A column's width in its slot: narrower columns for long spans, changing smoothly while the
-/// span morphs.
+/// A column's width in its slot: narrower gaps for long spans.
 fn bar_width(slot: f32, n: f32) -> f32 {
     let share = 0.62 + 0.1 * ((n - 40.) / 10.).clamp(0., 1.);
     (slot * share).clamp(1.5, 42.)
@@ -412,106 +164,67 @@ struct Look {
     down_colors: [Hsla; 3],
     /// The band behind the column under the pointer.
     band: Hsla,
-    /// The three rules: top, the line between sent and received, bottom.
     line: Hsla,
     cross: Hsla,
     radius: f32,
 }
 
 struct Scene {
-    frame: Frame,
-    /// The column under the pointer (its key) and how lit it is, 0..1.
-    hover: Option<(i64, f32)>,
+    plot: Plot,
+    /// Where the line stands, as a share of the height from the top.
+    at: f32,
+    /// One direction alone: a rule in the middle of its height.
+    alone: bool,
+    grow: Option<f32>,
+    /// The column under the pointer and how lit it is, 0..1.
+    hover: Option<(usize, f32)>,
     look: Look,
 }
 
 fn paint(s: &Scene, bounds: Bounds<Pixels>, window: &mut Window) {
     let snap = Snap::new(window);
-    let (left, w) = (bounds.origin.x.as_f32(), bounds.size.width.as_f32());
-    let (top, h) = (bounds.origin.y.as_f32(), bounds.size.height.as_f32());
-    // The scale's rules: the top and the bottom (the line between them is the plot's own).
-    snap.rect(
-        window,
-        [left, top, left + w, top + snap.one()],
-        [0.; 4],
-        s.look.line,
-    );
-    snap.rect(
-        window,
-        [left, top + h - snap.one(), left + w, top + h],
-        [0.; 4],
-        s.look.line,
-    );
-    // Columns sliding out of a narrower span are cut at the plot's edges.
-    window.with_content_mask(Some(ContentMask { bounds }), |window| {
-        if let Some((plot, alpha)) = &s.frame.leaving {
-            paint_plot(plot, *alpha, None, None, &s.look, snap, bounds, window);
-        }
-        paint_plot(
-            &s.frame.plot,
-            s.frame.alpha,
-            s.frame.grow,
-            s.hover,
-            &s.look,
-            snap,
-            bounds,
-            window,
-        );
-    });
-}
-
-#[allow(clippy::too_many_arguments)]
-fn paint_plot(
-    plot: &Plot,
-    alpha: f32,
-    grow: Option<f32>,
-    hover: Option<(i64, f32)>,
-    look: &Look,
-    snap: Snap,
-    bounds: Bounds<Pixels>,
-    window: &mut Window,
-) {
+    let look = &s.look;
     let (left, w) = (bounds.origin.x.as_f32(), bounds.size.width.as_f32());
     let (top, h) = (bounds.origin.y.as_f32(), bounds.size.height.as_f32());
     let bottom = top + h;
-    let g = plot.geo;
-    let mid = snap.edge(top + h * split_at(g.up, g.down));
+    let mut rule = |y: f32| {
+        snap.rect(window, [left, y, left + w, y + snap.one()], [0.; 4], look.line);
+    };
+    rule(top);
+    rule(bottom - snap.one());
+    if s.alone && s.plot.any() {
+        rule(snap.edge(top + h / 2.));
+    }
+    let g = &s.plot;
+    // One direction's line is the bottom rule itself.
+    let mid = snap.edge(top + h * s.at).min(bottom - snap.one());
     let total = g.up + g.down;
     let scale = if total > 0. {
         f64::from(h - 2.) / total
     } else {
         0.
     };
-    let n = g.n() as f32;
-    let slot = w / n;
-    let bar = bar_width(slot, n);
-    let x_of = |k: i64| left + ((k as f64 - g.lo) as f32 + 0.5) * slot;
-    let lit = hover.map_or(0., |(_, v)| v);
-    if let Some((k, v)) = hover {
-        let x = snap.edge(x_of(k));
+    let slot = w / g.n();
+    let bar = bar_width(slot, g.n());
+    let x_of = |i: usize| left + (i as f32 + 0.5) * slot;
+    let lit = s.hover.map_or(0., |(_, v)| v);
+    if let Some((i, v)) = s.hover {
+        let x = snap.edge(x_of(i));
         snap.rect(
             window,
-            [x0_of(x, slot), top, x1_of(x, slot), bottom],
+            [x - slot / 2. + 1., top, x + slot / 2. - 1., bottom],
             [3.; 4],
-            look.band.opacity(0.6 * v * alpha),
+            look.band.opacity(0.6 * v),
         );
-        snap.rect(
-            window,
-            [x, top, x + snap.one(), bottom],
-            [0.; 4],
-            look.cross.opacity(v * alpha),
-        );
+        snap.rect(window, [x, top, x + snap.one(), bottom], [0.; 4], look.cross.opacity(v));
     }
-    let count = plot.cols.len();
-    for (i, (k, col)) in plot.cols.iter().enumerate() {
-        let cx = x_of(*k);
-        if cx + slot < left || cx - slot > left + w {
-            continue;
-        }
+    let count = g.cols.len();
+    for (i, col) in g.cols.iter().enumerate() {
+        let cx = x_of(i);
         let (x0, x1) = (snap.edge(cx - bar / 2.), snap.edge(cx + bar / 2.));
-        let e = f64::from(grow.map_or(1., |t| grown(t, i, count)));
-        let dim = hover.is_some_and(|(hk, _)| hk != *k);
-        let fade = alpha * if dim { 1. - 0.55 * lit } else { 1. };
+        let e = f64::from(s.grow.map_or(1., |t| grown(t, i, count)));
+        let dim = s.hover.is_some_and(|(at, _)| at != i);
+        let fade = if dim { 1. - 0.55 * lit } else { 1. };
         let tone = |c: Hsla| c.opacity(fade);
         // Sent: from the line upwards, the last part rounded at the top.
         let top_part = col.up.iter().rposition(|v| *v > 0.);
@@ -522,12 +235,7 @@ fn paint_plot(
             }
             let tall = ((*v * scale * e) as f32).min(y - top).max(0.);
             let r = if Some(k) == top_part { look.radius } else { 0. };
-            snap.rect(
-                window,
-                [x0, y - tall, x1, y],
-                [r, r, 0., 0.],
-                tone(look.colors[k]),
-            );
+            snap.rect(window, [x0, y - tall, x1, y], [r, r, 0., 0.], tone(look.colors[k]));
             y -= tall;
         }
         // Received: from the line downwards, Intake's first.
@@ -540,69 +248,52 @@ fn paint_plot(
                 continue;
             }
             let tall = ((v * scale * e) as f32).min(bottom - y).max(0.);
-            let r = if Some(j) == last_part {
-                look.radius
-            } else {
-                0.
-            };
-            snap.rect(
-                window,
-                [x0, y, x1, y + tall],
-                [0., 0., r, r],
-                tone(look.down_colors[k]),
-            );
+            let r = if Some(j) == last_part { look.radius } else { 0. };
+            snap.rect(window, [x0, y, x1, y + tall], [0., 0., r, r], tone(look.down_colors[k]));
             y += tall;
         }
     }
-    snap.rect(
-        window,
-        [left, mid, left + w, mid + snap.one()],
-        [0.; 4],
-        look.line.opacity(alpha),
-    );
+    snap.rect(window, [left, mid, left + w, mid + snap.one()], [0.; 4], look.line);
 }
 
-fn x0_of(x: f32, slot: f32) -> f32 {
-    x - slot / 2. + 1.
+/// "21:00–22:00".
+pub fn hour_name(hour: usize) -> String {
+    format!("{hour:02}:00–{:02}:00", (hour + 1) % 24)
 }
 
-fn x1_of(x: f32, slot: f32) -> f32 {
-    x + slot / 2. - 1.
-}
-
-/// The name of a column: "Mon, 7 Dec" or "Nov 2026".
-pub fn bucket_name(b: &Bucket, monthly: bool) -> String {
-    if monthly {
-        format!("{} {}", month_name(b.start), b.start.year())
-    } else {
-        format::day(b.start)
+/// The name of a column: "21:00–22:00", "Mon, 7 Dec" or "Nov 2026".
+pub fn bucket_name(b: &Bucket, unit: Unit) -> String {
+    match (unit, b.hour) {
+        (Unit::Hour, Some(h)) => hour_name(h as usize),
+        (Unit::Month, _) => format!("{} {}", month_name(b.start), b.start.year()),
+        _ => format::day(b.start),
     }
 }
 
-/// The label under column `i`: days by date, months by name (with the year in January and
-/// on the first column).
-fn tick(b: &Bucket, i: usize, monthly: bool, n: usize) -> String {
-    if monthly {
-        if i == 0 || b.start.month() == 1 {
-            format!(
-                "{} \u{2019}{:02}",
-                month_name(b.start),
-                b.start.year() % 100
-            )
-        } else {
-            month_name(b.start).to_owned()
-        }
-    } else if n <= 7 {
-        format::day(b.start)
-    } else {
-        format!("{} {}", b.start.day(), format::month_short(b.start))
+/// The label under column `i`: hours, days by date, months by name (with the year in January
+/// and on the first column).
+fn tick(b: &Bucket, i: usize, unit: Unit, n: usize) -> String {
+    match unit {
+        Unit::Hour => format!("{i:02}:00"),
+        Unit::Month if i == 0 || b.start.month() == 1 => format!(
+            "{} \u{2019}{:02}",
+            month_name(b.start),
+            b.start.year() % 100
+        ),
+        Unit::Month => month_name(b.start).to_owned(),
+        Unit::Day if n <= 7 => format::day(b.start),
+        Unit::Day => format!("{} {}", b.start.day(), format::month_short(b.start)),
     }
 }
 
 pub struct ChartArgs<'a> {
     pub buckets: &'a [Bucket],
-    pub period: Period,
-    pub monthly: bool,
+    pub unit: Unit,
+    pub flow: Flow,
+    /// The whole period, for the legend and the share of a column in it.
+    pub sum: &'a Sum,
+    /// How many hours of today have passed: the ones after it are to come.
+    pub clock: f64,
     pub hover: Option<usize>,
     pub bounds: Rc<Cell<Bounds<Pixels>>>,
     pub modal: bool,
@@ -610,6 +301,8 @@ pub struct ChartArgs<'a> {
     pub first_day: bool,
     /// What the plot says when its period has nothing to show.
     pub quiet: Div,
+    /// The days before this one kept no split, as the legend says.
+    pub unsplit_until: Option<String>,
 }
 
 pub fn chart(
@@ -621,23 +314,20 @@ pub fn chart(
 ) -> Div {
     let p = &skin.p;
     let n = a.buckets.len();
-    let cols: BTreeMap<i64, Column> = a
-        .buckets
-        .iter()
-        .map(|b| (key(b.start, a.monthly), Column::of(b, skin.split)))
-        .collect();
-    let has_unsplit = a
-        .buckets
-        .iter()
-        .any(|b| b.sum.unsplit.up + b.sum.unsplit.down > 0);
+    // The hours are kept for the two networks together.
+    let split = skin.split && a.unit != Unit::Hour;
+    let plot = Plot::new(
+        a.buckets
+            .iter()
+            .map(|b| Column::of(b, split, a.flow))
+            .collect(),
+    );
     let hover = a.hover.filter(|&i| i < n && !a.modal);
-    let frame = state.step(cols, a.monthly, cx.reduce_motion());
-    if frame.moving {
+    let any = plot.any();
+    let grow = state.growth(any, cx.reduce_motion());
+    if grow.is_some() {
         window.request_animation_frame();
     }
-    let geo = frame.plot.geo;
-    let target = state.to;
-    let moved = target.any();
 
     // The highlight fades in and out; between columns it follows the pointer at once.
     let lit = motion::fade(
@@ -647,14 +337,9 @@ pub fn chart(
         hover.is_some(),
         motion::HOVER,
     );
-    if let Some(b) = hover.and_then(|i| a.buckets.get(i)) {
-        state.hover_key = Some(key(b.start, a.monthly));
-    }
-    let canvas_w = a.bounds.get().size.width.as_f32().max(1.);
-    let x_of = |k: i64| GUTTER + ((k as f64 - geo.lo) as f32 + 0.5) * canvas_w / geo.n() as f32;
-    if let Some(b) = hover.and_then(|i| a.buckets.get(i)) {
-        let x = x_of(key(b.start, a.monthly));
-        state.tip = Some((*b, a.monthly, x));
+    if let Some(i) = hover {
+        state.hover = Some(i);
+        state.tip = Some(a.buckets[i]);
     }
     let tip = motion::presence(
         window,
@@ -664,20 +349,35 @@ pub fn chart(
         motion::POP_IN,
         motion::POP_OUT,
     );
+    let gutter_w = gutter_w();
+    let canvas_w = a.bounds.get().size.width.as_f32().max(1.);
+    let slot = canvas_w / plot.n();
+    let (up, down) = (plot.up, plot.down);
+    let alone = a.flow != Flow::All;
+    // The line between the two; one direction has it at the bottom, empty or not.
+    let at = if alone { 1. } else { split_at(up, down) };
 
+    let down_colors = [skin.air, skin.intake, skin.unsplit].map(|c| skin.down(c));
+    let colors = if a.flow == Flow::Down {
+        [skin.down(skin.air), skin.ink(Flow::Down), skin.unsplit]
+    } else {
+        [skin.air, skin.intake, skin.unsplit]
+    };
     let scene = Scene {
-        frame,
-        hover: state.hover_key.filter(|_| lit > 0.).map(|k| (k, lit)),
+        hover: state.hover.filter(|i| lit > 0. && *i < n).map(|i| (i, lit)),
+        at,
+        alone,
+        grow,
+        plot,
         look: Look {
-            colors: [skin.air, skin.intake, skin.unsplit],
-            down_colors: [skin.air, skin.intake, skin.unsplit].map(|c| skin.down(c)),
+            colors,
+            down_colors,
             band: if skin.classic { p.line } else { p.raise },
             line: p.line,
             cross: p.text_3,
             radius: if skin.classic { 2. } else { 3. },
         },
     };
-    let ticks_alpha = scene.frame.ticks;
     let cell = a.bounds.clone();
     let weak = cx.entity().downgrade();
     let modal = a.modal;
@@ -704,51 +404,70 @@ pub fn chart(
     .flex_1()
     .h_full();
 
-    // The scale: the busiest column's sent at the top, its received at the bottom; the zero
-    // follows the line while it moves.
-    let split = split_at(geo.up, geo.down);
+    // The scale: the busiest column's sent at the top, its received at the bottom, with their
+    // arrows; one direction alone has its middle instead.
     let label = |text: String| {
         div()
             .absolute()
             .left_0()
-            .w(px(GUTTER - 8.))
+            .w(px(gutter_w - 8.))
             .text_right()
-            .text_size(crate::theme::fs(10.5))
+            .text_size(theme::fs(10.5))
+            .line_height(theme::fs(13.))
             .text_color(p.text_3)
             .whitespace_nowrap()
             .child(text)
     };
+    let half = theme::fs(13.).as_f32() / 2.;
     let gutter = div()
         .relative()
-        .w(px(GUTTER))
+        .w(px(gutter_w))
         .h_full()
         .flex_shrink_0()
-        .when(moved, |d| {
-            d.child(label(format::bytes(target.up as u64)).top(px(-6.)))
-                .child(label("0".into()).top(px(CHART_H * split - 7.)))
-                .when(target.down > 0. && (1. - split) * CHART_H > 26., |d| {
-                    d.child(label(format::bytes(target.down as u64)).bottom(px(-6.)))
-                })
+        .when(any, |d| {
+            let size = |v: f64| format::bytes(v as u64);
+            let d = d.child(label("0".into()).top(px(CHART_H * at - half)));
+            if alone {
+                return d
+                    .child(label(size(up)).top(px(-half)))
+                    .child(label(size(up / 2.)).top(px(CHART_H / 2. - half)));
+            }
+            d.when(up > 0. && at * CHART_H > 26., |d| {
+                d.child(label(format!("↑ {}", size(up))).top(px(-half)))
+            })
+            .when(down > 0. && (1. - at) * CHART_H > 26., |d| {
+                d.child(label(format!("↓ {}", size(down))).bottom(px(-half)))
+            })
         });
 
     // The dates under the columns, as many as fit.
     let width = if canvas_w > 1. { canvas_w } else { 900. };
-    let room = if a.monthly {
-        52.
-    } else if n <= 7 {
-        96.
-    } else {
-        64.
-    };
-    let every = ((n as f32 * room / width).ceil() as usize).max(1);
+    let room = theme::fs(match a.unit {
+        Unit::Hour => 46.,
+        Unit::Month => 52.,
+        Unit::Day if n <= 7 => 96.,
+        Unit::Day => 64.,
+    })
+    .as_f32();
+    let mut every = ((n as f32 * room / width).ceil() as usize).max(1);
+    if a.unit == Unit::Hour {
+        // Even steps of the clock.
+        every = [1, 2, 3, 4, 6, 12]
+            .into_iter()
+            .find(|e| *e >= every)
+            .unwrap_or(12);
+    }
     let ticks = div()
         .flex()
         .h(px(16.))
-        .ml(px(GUTTER))
-        .opacity(ticks_alpha)
+        .ml(px(gutter_w))
         .children(a.buckets.iter().enumerate().map(|(i, b)| {
-            // Count from the last column, so today (this month) always has its label.
-            let shown = (n - 1 - i).is_multiple_of(every);
+            // Days and months count from the last column, so today always has its label.
+            let shown = if a.unit == Unit::Hour {
+                i.is_multiple_of(every)
+            } else {
+                (n - 1 - i).is_multiple_of(every)
+            };
             div().relative().flex_1().h_full().when(shown, |d| {
                 d.child(
                     div()
@@ -757,83 +476,60 @@ pub fn chart(
                         .left(px(-40.))
                         .right(px(-40.))
                         .text_center()
-                        .text_size(crate::theme::fs(10.5))
+                        .text_size(theme::fs(10.5))
                         .whitespace_nowrap()
                         .text_color(if hover == Some(i) { p.text } else { p.text_3 })
-                        .child(tick(b, i, a.monthly, n)),
+                        .child(tick(b, i, a.unit, n)),
                 )
             })
         }));
 
     // The card comes in quickly beside the crosshair and leaves where it was; from column to
-    // column it moves with the pointer, without a fade.
-    // The card stands clear of the column it describes: past half the column and a gap.
-    let slot = canvas_w / geo.n() as f32;
-    let clear = bar_width(slot, geo.n() as f32) / 2. + 10.;
-    let bubble = tip.and_then(|v| {
-        let (b, monthly, x) = state.tip?;
-        let right = x + clear + BUBBLE_W < GUTTER + canvas_w;
+    // column it moves with the pointer, without a fade. It stands clear of the column it
+    // describes: past half the column and a gap.
+    let clear = bar_width(slot, n as f32) / 2. + 10.;
+    let bubble = tip.zip(state.tip.zip(state.hover)).map(|(v, (b, i))| {
+        let x = gutter_w + (i as f32 + 0.5) * slot;
+        let right = x + clear + BUBBLE_W < gutter_w + canvas_w;
         let left = if right {
             x + clear
         } else {
             x - clear - BUBBLE_W
         };
         let nudge = motion::DROP * (1. - v) * if right { -1. } else { 1. };
-        Some(
-            tooltip(&b, monthly, skin)
-                .left(px(left + nudge))
-                .top(px(4.))
-                .opacity(v),
-        )
+        let ahead = b.hour.is_some_and(|h| f64::from(h) > a.clock);
+        tooltip(&b, &a, split, ahead, skin)
+            .left(px(left + nudge))
+            .top(px(4.))
+            .opacity(v)
     });
     if tip.is_none() {
         state.tip = None;
     }
     if lit <= 0. {
-        state.hover_key = None;
+        state.hover = None;
     }
 
-    let caption = match a.period {
-        Period::All if a.monthly => L("by month", "по месяцам"),
-        Period::Year => L("by month", "по месяцам"),
-        _ => L("by day", "по дням"),
+    let what = match a.flow {
+        Flow::All => L("Traffic", "Трафик"),
+        Flow::Up => L("Sent", "Отдача"),
+        Flow::Down => L("Received", "Загрузка"),
     };
-    let legend = div()
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .map(|d| {
-            if !skin.split {
-                return d
-                    .child(skin.key(skin.air, L("Sent", "Отдано")))
-                    .child(skin.key(skin.down(skin.intake), L("Received", "Скачано")));
-            }
-            d.child(skin.key(skin.air, L("Air · VPN seeding", "Эфир · раздача через VPN")))
-                .child(skin.key(skin.intake, L("Regular network", "Обычная сеть")))
-                .when(has_unsplit, |d| {
-                    d.child(skin.key(skin.unsplit, L("No split", "Без разбивки")))
-                })
-                .child(
-                    div()
-                        .text_size(crate::theme::fs(11.5))
-                        .text_color(p.text_3)
-                        .whitespace_nowrap()
-                        .child(L(
-                            "above the line sent, below received",
-                            "над линией отдано, под ней скачано",
-                        )),
-                )
-        });
+    let caption = match a.unit {
+        Unit::Hour => L("by hour", "по часам"),
+        Unit::Day => L("by day", "по дням"),
+        Unit::Month => L("by month", "по месяцам"),
+    };
 
     // The first day: the plot is the empty frame of the days to come, so it says so where the
     // columns will stand.
-    let first_note = (a.first_day && moved && n > 1).then(|| {
+    let first_note = (a.first_day && any && a.unit == Unit::Day && n > 1).then(|| {
         div()
             .absolute()
             .top_0()
-            .left(px(GUTTER))
-            .right(px((canvas_w / n as f32).max(36.) + 8.))
-            .h(px(CHART_H * split))
+            .left(px(gutter_w))
+            .right(px(slot.max(36.) + 8.))
+            .h(px(CHART_H * at))
             .flex()
             .child(skin.empty(L(
                 "The history starts today: every day from now on adds a column here, and the figures above compare it with the days before.",
@@ -845,9 +541,9 @@ pub fn chart(
         .flex_shrink_0()
         .gap(px(10.))
         .child(skin.head(
-            &format!("{} {caption}", L("Traffic", "Трафик")),
+            &format!("{what} {caption}"),
             None,
-            Some(legend),
+            Some(legend(&a, split, skin)),
         ))
         .child(
             div()
@@ -858,14 +554,14 @@ pub fn chart(
                 .child(gutter)
                 .child(graph)
                 .children(first_note)
-                .when(!moved, |d| {
+                .when(!any, |d| {
                     d.child(
                         div()
                             .absolute()
                             .top_0()
-                            .left(px(GUTTER))
+                            .left(px(gutter_w))
                             .right_0()
-                            .h(px(CHART_H * 0.72))
+                            .h(px(CHART_H * at))
                             .flex()
                             .child(a.quiet),
                     )
@@ -875,66 +571,141 @@ pub fn chart(
         .child(ticks)
 }
 
-/// The card of a column: its date, what Air and Intake sent, what came in, the ratio, the
-/// peak and the peers.
-fn tooltip(b: &Bucket, monthly: bool, skin: &Skin) -> Div {
+/// What the colours mean. The two networks come with what each sent (or received) over the
+/// period, and Air with its share: the stacked columns say the same by the day.
+fn legend(a: &ChartArgs, split: bool, skin: &Skin) -> Div {
+    let row = div().flex().items_center().gap(px(14.));
+    let received = || skin.key(skin.down(skin.intake), L("Received", "Скачано"));
+    if !split {
+        // One direction alone is the one colour there is: the title names it.
+        return row.when(a.flow == Flow::All, |d| {
+            d.child(skin.key(skin.air, L("Sent", "Отдано")))
+                .child(received())
+        });
+    }
+    let intake = a.sum.intake();
+    let of = |up: u64, down: u64| if a.flow == Flow::Down { down } else { up };
+    let (air, regular, unsplit) = (
+        of(a.sum.air.up, a.sum.air.down),
+        of(intake.up, intake.down),
+        of(a.sum.unsplit.up, a.sum.unsplit.down),
+    );
+    // Everything came through the regular network, as downloads do: nothing to tell apart.
+    if a.flow == Flow::Down && air == 0 {
+        return row;
+    }
+    let total = air + regular + unsplit;
+    let share = if total > 0 {
+        format!(
+            "{}, {}",
+            format::bytes(air),
+            format::percent(air as f64 / total as f64)
+        )
+    } else {
+        String::new()
+    };
+    let size = |v: u64| if v > 0 { format::bytes(v) } else { String::new() };
+    row.child(skin.key_with(
+        if a.flow == Flow::Down { skin.down(skin.air) } else { skin.air },
+        L("Air · VPN seeding", "Эфир · раздача через VPN"),
+        share,
+    ))
+    .child(skin.key_with(
+        if a.flow == Flow::Down { skin.ink(Flow::Down) } else { skin.intake },
+        L("Regular network", "Обычная сеть"),
+        size(regular),
+    ))
+    .when(unsplit > 0, |d| {
+        let key = skin.key_with(skin.unsplit, L("No split", "Без разбивки"), size(unsplit));
+        d.child(match &a.unsplit_until {
+            Some(text) => div()
+                .child(
+                    key.id("stats-unsplit")
+                        .tooltip(crate::views::dialogs::tip(text.clone())),
+                ),
+            None => key,
+        })
+    })
+    .when(a.flow == Flow::All, |d| d.child(received()))
+}
+
+/// The card of a column: its name and what moved in it, by network where they are told apart.
+/// Everything adds the ratio, the peak and the peers; one direction its share of the period.
+fn tooltip(b: &Bucket, a: &ChartArgs, split: bool, ahead: bool, skin: &Skin) -> Div {
     let p = &skin.p;
     let s = &b.sum;
     let intake = s.intake();
-    let mut card = bubble(skin).w(px(BUBBLE_W)).child(
+    let card = bubble(skin).w(px(BUBBLE_W)).child(
         div()
             .mb(px(2.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(p.text)
-            .child(bucket_name(b, monthly)),
+            .child(bucket_name(b, a.unit)),
     );
-    if s.up == 0 && s.down == 0 {
-        return card.child(L("Nothing moved", "Ничего не передано"));
+    if ahead {
+        return card.child(L("Still to come", "Ещё впереди"));
     }
-    card = card
-        .map(|d| {
-            if !skin.split {
-                return d.child(bubble_line(
-                    Some(skin.air),
-                    L("Sent", "Отдано"),
-                    format::bytes(s.up),
-                    skin,
-                ));
-            }
-            d.child(bubble_line(
-                Some(skin.air),
-                L("Air sent", "Эфир отдал"),
-                format::bytes(s.air.up),
-                skin,
-            ))
-            .child(bubble_line(
-                Some(skin.intake),
+    let moved = a.flow.of(s.up, s.down);
+    if moved == 0 {
+        return card.child(match a.flow {
+            Flow::All => L("Nothing moved", "Ничего не передано"),
+            Flow::Up => L("Nothing sent", "Ничего не отдано"),
+            Flow::Down => L("Nothing received", "Ничего не скачано"),
+        });
+    }
+    let line = |color: Hsla, label: &str, v: u64| {
+        bubble_line(Some(color), label, format::bytes(v), skin)
+    };
+    let rule = || div().my(px(2.)).h(px(1.)).bg(p.line);
+    let sent = |d: Div| {
+        if !split {
+            return d.child(line(skin.air, L("Sent", "Отдано"), s.up));
+        }
+        d.child(line(skin.air, L("Air sent", "Эфир отдал"), s.air.up))
+            .child(line(
+                skin.intake,
                 L("Regular network sent", "Обычная сеть отдала"),
-                format::bytes(intake.up),
-                skin,
+                intake.up,
             ))
             .when(s.unsplit.up > 0, |d| {
-                d.child(bubble_line(
-                    Some(skin.unsplit),
+                d.child(line(
+                    skin.unsplit,
                     L("Sent, no split", "Отдано без разбивки"),
-                    format::bytes(s.unsplit.up),
-                    skin,
+                    s.unsplit.up,
                 ))
             })
-        })
-        .child(bubble_line(
-            Some(skin.down(skin.intake)),
-            L("Received", "Скачано"),
-            format::bytes(s.down),
+    };
+    if a.flow != Flow::All {
+        let total = a.flow.of(a.sum.up, a.sum.down).max(moved);
+        let card = if a.flow == Flow::Up {
+            sent(card)
+        } else {
+            card.child(line(skin.ink(Flow::Down), L("Received", "Скачано"), s.down))
+        };
+        return card.child(rule()).child(bubble_line(
+            None,
+            match a.unit {
+                Unit::Hour => L("Of the whole day", "От всего дня"),
+                _ => L("Of the whole period", "От всего периода"),
+            },
+            format::percent(moved as f64 / total as f64),
             skin,
+        ));
+    }
+    let mut card = sent(card)
+        .child(line(
+            skin.down(skin.intake),
+            L("Received", "Скачано"),
+            s.down,
         ))
-        .child(div().my(px(2.)).h(px(1.)).bg(p.line))
+        .child(rule())
         .child(bubble_line(
             None,
             L("Ratio", "Рейтинг"),
             s.ratio().map_or_else(|| "∞".into(), format::ratio),
             skin,
         ));
+    let monthly = a.unit == Unit::Month;
     if let Some(peak) = s.peak {
         let when = if monthly {
             let at = format::local(peak.at_unix).date_naive();
@@ -961,7 +732,7 @@ fn tooltip(b: &Bucket, monthly: bool, skin: &Skin) -> Div {
         card = card.child(
             div()
                 .mt(px(2.))
-                .text_size(crate::theme::fs(10.5))
+                .text_size(theme::fs(10.5))
                 .text_color(p.text_3)
                 .child(format!(
                     "{} {} {}",
@@ -977,6 +748,7 @@ fn tooltip(b: &Bucket, monthly: bool, skin: &Skin) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bolttorrent_core::UpDown;
 
     #[test]
     fn columns_grow_one_after_another_and_all_finish() {
@@ -990,102 +762,51 @@ mod tests {
     #[test]
     fn the_line_splits_the_height_on_one_scale() {
         assert_eq!(split_at(300., 100.), 0.75);
-        assert_eq!(split_at(0., 0.), 0.72);
+        assert_eq!(split_at(0., 0.), 1.);
         assert_eq!(split_at(5., 0.), 1.);
     }
 
-    fn col(up: f64, down: f64) -> Column {
-        Column {
-            up: [up, 0., 0.],
-            down: [down, 0., 0.],
+    /// One direction alone stands on the bottom with the whole height to itself, and nothing
+    /// of the other is in the plot.
+    #[test]
+    fn one_direction_stands_on_the_bottom() {
+        let day = crate::format::parse_ymd("2026-12-18").unwrap();
+        let b = Bucket {
+            start: day,
+            end: day,
+            hour: None,
+            sum: Sum {
+                up: 100,
+                down: 40,
+                air: UpDown { up: 60, down: 0 },
+                ..Sum::default()
+            },
+        };
+        let plot = |split, flow| Plot::new(vec![Column::of(&b, split, flow)]);
+        let all = plot(true, Flow::All);
+        assert_eq!((all.up, all.down), (100., 40.));
+        for split in [true, false] {
+            let up = plot(split, Flow::Up);
+            assert_eq!((up.up, up.down), (100., 0.));
+            let down = plot(split, Flow::Down);
+            assert_eq!((down.up, down.down), (40., 0.));
+            assert_eq!(split_at(down.up, down.down), 1.);
         }
+        assert_eq!(Column::of(&b, true, Flow::Up).up, [60., 40., 0.]);
     }
 
-    fn days(from: i64, vals: &[f64]) -> BTreeMap<i64, Column> {
-        vals.iter()
-            .enumerate()
-            .map(|(i, v)| (from + i as i64, col(*v, 0.)))
-            .collect()
-    }
-
+    /// The columns grow once, when there is first something to show; another period, another
+    /// direction and new data are simply there.
     #[test]
-    fn the_first_show_grows_once_and_a_period_switch_morphs() {
+    fn the_columns_grow_once() {
         let mut m = ChartMotion::default();
-        let f = m.step(days(100, &[1., 4., 2.]), false, false);
-        assert!(f.grow.is_some(), "the first show grows");
-        assert!(m.grown);
-        m.grow = None;
-        // A shorter span of the same days: no regrowth, the span and scale morph.
-        let f = m.step(days(101, &[4., 2.]), false, false);
-        assert!(f.grow.is_none());
-        assert_eq!(m.dur, motion::MOVE);
-        assert_eq!((m.from.lo, m.to.lo), (100., 101.));
-        assert!(f.moving);
-        // Columns of the old span stay while they slide out.
-        assert!(f.plot.cols.iter().any(|(k, _)| *k == 100));
-    }
-
-    #[test]
-    fn new_data_glides_and_a_change_of_unit_crossfades() {
-        let mut m = ChartMotion::default();
-        m.step(days(100, &[1., 2.]), false, true);
-        let f = m.step(days(100, &[1., 3.]), false, false);
-        assert_eq!(m.dur, motion::GLIDE);
-        assert_eq!(m.to.up, 3.);
-        assert!(f.moving);
-        let f = m.step(days(24_000, &[5.]), true, false);
-        assert!(f.leaving.is_some());
-        assert!(f.alpha < 1.);
-        assert_eq!(
-            m.from, m.to,
-            "the new unit's plot stands still while it fades in"
-        );
-    }
-
-    #[test]
-    fn a_reopened_chart_stands_as_it_is() {
-        let mut m = ChartMotion::default();
-        m.step(days(100, &[1., 2.]), false, true);
-        m.seen = Instant::now().checked_sub(Duration::from_secs(60));
-        let f = m.step(days(101, &[3., 4.]), false, false);
-        assert!(!f.moving && f.grow.is_none());
-        assert_eq!(f.plot.geo, m.to);
-        // On screen again, the next change moves as usual.
-        let f = m.step(days(101, &[3., 5.]), false, false);
-        assert!(f.moving);
-    }
-
-    #[test]
-    fn reduced_motion_jumps() {
-        let mut m = ChartMotion::default();
-        let f = m.step(days(100, &[1., 2.]), false, true);
-        assert!(f.grow.is_none() && !f.moving);
-        let f = m.step(days(101, &[7.]), false, true);
-        assert!(!f.moving);
-        assert_eq!(f.plot.geo, m.to);
-        let f = m.step(days(24_000, &[5.]), true, true);
-        assert!(f.leaving.is_none() && f.alpha == 1.);
-    }
-
-    #[test]
-    fn an_empty_plot_takes_the_new_scale_at_once() {
-        let mut m = ChartMotion::default();
-        m.step(days(100, &[0., 0.]), false, true);
-        // The first movement grows rather than glides.
-        let f = m.step(days(100, &[0., 2.]), false, false);
-        assert!(f.grow.is_some());
-        m.grow = None;
-        // Later movement from an empty span (all zero after a switch) keeps the scale.
-        m.step(days(100, &[0., 0.]), false, true);
-        m.step(days(100, &[0., 5.]), false, false);
-        assert_eq!(m.from.up, 5.);
-    }
-
-    #[test]
-    fn keys_order_days_and_months() {
-        let d = |s: &str| crate::format::parse_ymd(s).unwrap();
-        assert_eq!(key(d("2026-12-09"), false) - key(d("2026-12-01"), false), 8);
-        assert_eq!(key(d("2026-01-15"), true) - key(d("2025-12-01"), true), 1);
+        assert_eq!(m.growth(false, false), None, "nothing to grow yet");
+        assert!(m.growth(true, false).is_some());
+        m.grow = Instant::now().checked_sub(std::time::Duration::from_secs(60));
+        assert_eq!(m.growth(true, false), None);
+        assert_eq!(m.growth(false, false), None);
+        assert_eq!(m.growth(true, false), None, "never again");
+        assert_eq!(ChartMotion::default().growth(true, true), None, "reduced motion");
     }
 
     #[test]

@@ -22,7 +22,7 @@ use crate::{
     api::{ContentHint, Kind, StateName, Torrent},
     format::{bytes, duration, speed, when},
     i18n::{L, Lang, lang},
-    layout::{self, COL_GAP as GAP, COL_PAD as PAD, ClassicLayout, GroupBy, NAME_MIN, Panel, RowOpen},
+    layout::{self, COL_GAP as GAP, COL_PAD as PAD, ClassicLayout, GroupBy, NAME_MIN, PaneDock, RowOpen},
     model::{Gate, SettingsSection, SortKey},
     motion,
     theme::{self, Palette, mix},
@@ -30,7 +30,7 @@ use crate::{
         drag, hints,
         list::{
             self as tablo,
-            menu::{Entry, Pick, RowAct, row_menu},
+            menu::{self, Entry, Item, Pick, RowAct, row_menu},
             sort::{cmp_names, order_key, share_of, sorted_in},
         },
         tablo::state_solid,
@@ -47,8 +47,12 @@ use super::{
 
 pub use crate::layout::Column as Col;
 
-pub const HEAD_H: f32 = 32.;
-pub const ROW_H: f32 = 34.;
+pub fn head_height() -> f32 {
+    theme::grow(theme::fit().head)
+}
+pub fn row_height() -> f32 {
+    theme::grow(theme::fit().row)
+}
 
 /// A header being dragged to another place among the columns.
 #[derive(Clone, Copy)]
@@ -74,7 +78,7 @@ pub(super) struct Resize {
 }
 
 impl Col {
-    fn right(self) -> bool {
+    pub(crate) fn right(self) -> bool {
         matches!(
             self,
             Col::Size
@@ -95,7 +99,7 @@ impl Col {
     }
 
     /// Big numbers first on the first click.
-    fn first_desc(self) -> bool {
+    pub(crate) fn first_desc(self) -> bool {
         matches!(
             self,
             Col::Size
@@ -113,6 +117,7 @@ impl Col {
                 | Col::Finished
                 | Col::Limits
                 | Col::Availability
+                | Col::Day
         )
     }
 
@@ -200,6 +205,11 @@ pub fn leeches(t: &Torrent) -> (u32, Option<u32>) {
     (t.peers_connected.saturating_sub(known_seeds), t.leechers)
 }
 
+/// What went out in the last 24 hours.
+pub(crate) fn day_sent(t: &Torrent) -> u64 {
+    t.up_hours.iter().sum()
+}
+
 fn eta(t: &Torrent) -> Option<u64> {
     t.eta_secs
         .filter(|_| t.state == StateName::Downloading && t.down_bps > 0)
@@ -235,7 +245,7 @@ fn coarse_duration(secs: u64) -> String {
 }
 
 /// What is still to come of a download.
-fn left(t: &Torrent) -> u64 {
+pub(super) fn left(t: &Torrent) -> u64 {
     if t.finished || t.kind == Kind::Air {
         0
     } else {
@@ -262,7 +272,7 @@ fn limits(t: &Torrent) -> String {
 }
 
 /// What a cell too narrow for it says in full under the pointer.
-fn cell_tip(c: Col, t: &Torrent, now: u64) -> Option<String> {
+pub(crate) fn cell_tip(c: Col, t: &Torrent, now: u64) -> Option<String> {
     match c {
         Col::Folder => Some(t.folder.clone()),
         Col::Tracker if !t.trackers.is_empty() => Some(
@@ -275,10 +285,35 @@ fn cell_tip(c: Col, t: &Torrent, now: u64) -> Option<String> {
         Col::Tags if !t.tags.is_empty() => Some(t.tags.join(", ")),
         Col::Category => t.category.clone(),
         Col::Added => Some(crate::format::ago(t.added_unix, now)),
+        Col::Day => day_title(t, now),
         Col::Finished => t.finished_unix.map(|x| crate::format::ago(x, now)),
         Col::Limits => Some(limits(t)).filter(|s| s != "—"),
         _ => None,
     }
+}
+
+/// What the day's chart says in words: how much went out and in which hour the most did.
+fn day_title(t: &Torrent, now: u64) -> Option<String> {
+    let sum = day_sent(t);
+    let (i, _) = t.up_hours.iter().enumerate().max_by_key(|(_, v)| **v)?;
+    if sum == 0 {
+        return None;
+    }
+    let back = (t.up_hours.len() - 1 - i) as u64;
+    let at = crate::format::clock((now / 3600).saturating_sub(back) * 3600, false);
+    let sum = bytes(sum);
+    Some(match lang() {
+        Lang::En => format!("{sum} sent in 24 hours, most of it at {at}"),
+        Lang::Ru => format!("За сутки отдано {sum}, больше всего в {at}"),
+    })
+}
+
+/// The day's chart of a torrent: an upright bar for each of the 24 hours, the tallest as high as
+/// the cell; a quiet hour keeps its place on the line. Nothing where nothing went out.
+pub(crate) fn day_chart(t: &Torrent, h: f32, p: &Palette) -> Option<gpui_kit::Canvas<()>> {
+    let most = t.up_hours.iter().copied().max().filter(|m| *m > 0)? as f32;
+    let heights = t.up_hours.iter().map(|v| *v as f32 / most).collect();
+    Some(crate::views::tablo::meters::spark(heights, p.text_2, p.piece_miss).h(px(h)))
 }
 
 /// Where a state stands when the table is sorted by status: busy first, trouble last.
@@ -295,7 +330,7 @@ fn rank(t: &Torrent) -> u8 {
     }
 }
 
-fn cmp(col: Col, a: &Torrent, b: &Torrent) -> Ordering {
+pub(crate) fn cmp(col: Col, a: &Torrent, b: &Torrent) -> Ordering {
     let f = |x: f64, y: f64| x.partial_cmp(&y).unwrap_or(Ordering::Equal);
     match col {
         Col::Num => Ordering::Equal,
@@ -328,6 +363,7 @@ fn cmp(col: Col, a: &Torrent, b: &Torrent) -> Ordering {
         Col::Left => left(a).cmp(&left(b)),
         Col::Downloaded => a.downloaded_bytes.cmp(&b.downloaded_bytes),
         Col::Uploaded => a.uploaded_bytes.cmp(&b.uploaded_bytes),
+        Col::Day => day_sent(a).cmp(&day_sent(b)),
         Col::Seeding => a.seeding_secs.cmp(&b.seeding_secs),
         Col::Limits => (a.down_limit_kib, a.up_limit_kib)
             .cmp(&(b.down_limit_kib, b.up_limit_kib))
@@ -389,7 +425,7 @@ fn pair((n, swarm): (Option<u32>, Option<u32>)) -> String {
 
 /// What a cell shows as text (`status`: the state's word), and the room its icon or bar takes
 /// beside it: what a double click on a column's edge fits the column to.
-fn cell_text_of(
+pub(crate) fn cell_text_of(
     numbers: &HashMap<String, usize>,
     c: Col,
     t: &Torrent,
@@ -422,6 +458,7 @@ fn cell_text_of(
         Col::Left if left(t) > 0 => (bytes(left(t)), 0.),
         Col::Downloaded => (bytes(t.downloaded_bytes), 0.),
         Col::Uploaded => (bytes(t.uploaded_bytes), 0.),
+        Col::Day => (bytes(day_sent(t)), 0.),
         Col::Seeding if t.seeding_secs > 0 => (coarse_duration(t.seeding_secs), 0.),
         Col::Limits => (limits(t), 0.),
         Col::Tags | Col::Left | Col::Seeding | Col::Folder => ("—".to_owned(), 0.),
@@ -526,6 +563,27 @@ fn air_chip(p: &Palette) -> Div {
         .text_size(theme::fs(10.5))
         .text_color(p.green)
         .child(L("Air", "Эфир"))
+}
+
+/// A line of the row menu or of one of its lists, run on the torrent `hash`: its icon (or the
+/// tick of what is on) in the 16 px slot every line has, its shortcut faint on the right, as
+/// Tablo's menu shows it.
+fn row_line(it: Item, hash: &str, view: &gpui_kit::WeakEntity<ClassicView>) -> PopupMenuItem {
+    let hint = it.hint.filter(|_| !it.danger);
+    let mut item = match hint {
+        Some(hint) => theme::menu_hinted(it.label, hint, it.disabled),
+        None => PopupMenuItem::new(it.label),
+    }
+    .checked(it.on)
+    .disabled(it.disabled)
+    .icon(theme::menu_icon(it.glyph.and_then(theme::glyph_key), it.on));
+    if let Pick::Row(act) = it.pick {
+        let (hash, view) = (hash.to_owned(), view.clone());
+        item = item.on_click(move |_, _, cx| {
+            let _ = view.update(cx, |this, cx| this.run_row(act, &hash, cx));
+        });
+    }
+    if it.danger { item.danger() } else { item }
 }
 
 impl ClassicView {
@@ -658,7 +716,7 @@ impl ClassicView {
 
     pub(super) fn run_row(&mut self, act: RowAct, hash: &str, cx: &mut Context<Self>) {
         // «Details» shows them in the pane, which comes back if the layout hid it.
-        if matches!(act, RowAct::Details | RowAct::Options) {
+        if act == RowAct::Details {
             self.show_hidden_pane(cx);
         }
         row_actions::run_row(&self.model, act, hash, cx);
@@ -679,155 +737,64 @@ impl ClassicView {
             return;
         };
         // The row's own network: in the merged list it may not be the open one.
-        let entries = row_menu(&t, t.kind);
+        let mut entries = row_menu(&t, t.kind);
+        // The pane says it all about this one already: its details can only go to a window.
+        let l = &m.prefs.layout;
+        let in_pane = !l.windows.details.open
+            && l.classic.pane != PaneDock::Hidden
+            && !m.pane_folded
+            && m.selected_torrent().is_some_and(|x| x.info_hash == hash);
+        if in_pane {
+            entries = menu::with_details_shown(entries);
+        }
         let targets = row_actions::targets(m, Some(&hash));
+        // Here a category, a tag and a limit are one press each; the line with all of them
+        // goes to the head of «Ещё ›».
+        let edit = |e: &Entry| matches!(e, Entry::Item(i) if i.pick == Pick::Row(RowAct::Edit));
         let filing = [
             self.category_pop(&targets, cx),
             self.tags_pop(&targets, cx),
             self.limits_pop(&targets),
         ];
-        let detached = crate::views::popout::is_open(cx, Panel::Details);
-        let seps = entries.iter().filter(|e| matches!(e, Entry::Sep)).count() + 1;
-        // The queue's lines are one, and the three above are more.
-        let queue = |e: &Entry| {
-            matches!(e, Entry::Item(i) if matches!(
-                i.pick,
-                Pick::Row(RowAct::QueueUp | RowAct::QueueDown | RowAct::QueueTop | RowAct::QueueBottom)
-            ))
-        };
-        let queued: Vec<Entry> = entries.iter().filter(|e| queue(e)).cloned().collect();
-        let lines = (
-            entries.len() + 1 + 3 - seps - queued.len().saturating_sub(1),
-            seps,
-        );
-        let view = cx.weak_entity();
-        let order = crate::views::list::menu::order_menu(&t);
-        let copies = crate::views::list::menu::copy_menu(&t);
-        let menu = PopupMenu::build(window, cx, move |mut menu, window, cx| {
-            let mut queue_done = false;
-            for e in entries {
-                if queue(&e) {
-                    // «Очередь ›»: up, down, first and last in one line.
-                    if !std::mem::replace(&mut queue_done, true) {
-                        let (queued, h, view) = (queued.clone(), hash.clone(), view.clone());
-                        let icon = Some(theme::menu_icon(Some("chevrons-up-down"), false));
-                        let label = L("Queue", "Очередь");
-                        menu = menu.submenu_with_icon(icon, label, window, cx, move |mut sub, _, _| {
-                            for e in &queued {
-                                let Entry::Item(q) = e else { continue };
-                                let Pick::Row(act) = q.pick else { continue };
-                                let (h, view) = (h.clone(), view.clone());
-                                sub = sub.item(
-                                    PopupMenuItem::new(q.label.clone())
-                                        .icon(theme::menu_icon(q.glyph.and_then(theme::glyph_key), false))
-                                        .disabled(q.disabled)
-                                        .on_click(move |_, _, cx| {
-                                            let _ = view
-                                                .update(cx, |this, cx| this.run_row(act, &h, cx));
-                                        }),
-                                );
-                            }
-                            sub
-                        });
+        let seps = entries.iter().filter(|e| matches!(e, Entry::Sep)).count();
+        let lines = (entries.len() - seps + filing.len() - 1, seps);
+        let lists: Vec<(RowAct, Vec<Entry>)> =
+            [RowAct::QueueMenu, RowAct::CopyMenu, RowAct::MoreMenu]
+                .into_iter()
+                .filter_map(|act| {
+                    let mut list = menu::submenu(&t, act)?;
+                    if act == RowAct::MoreMenu {
+                        let all = entries.iter().find(|e| edit(e)).cloned();
+                        list.splice(0..0, all.into_iter().chain([Entry::Sep]));
                     }
+                    Some((act, list))
+                })
+                .collect();
+        let view = cx.weak_entity();
+        let menu = PopupMenu::build(window, cx, move |mut menu, window, cx| {
+            for e in entries {
+                if edit(&e) {
+                    menu = Pop::fill(menu, filing.to_vec(), &view, window, cx);
                     continue;
                 }
-                if matches!(&e, Entry::Item(i) if i.pick == Pick::Row(RowAct::Edit)) {
-                    menu = Pop::fill(menu, filing.to_vec(), &view, window, cx);
-                }
-                match e {
-                    Entry::Sep => menu = menu.separator(),
-                    Entry::Item(it)
-                        if it.pick == Pick::Row(RowAct::PieceOrder)
-                            || it.pick == Pick::Row(RowAct::CopyMenu) =>
-                    {
-                        // "Download order ›": its two toggles, ticked when on; "Copy ›": what
-                        // to copy.
-                        let order = if it.pick == Pick::Row(RowAct::CopyMenu) {
-                            copies.clone()
-                        } else {
-                            order.clone()
-                        };
-                        let (h, view) = (hash.clone(), view.clone());
-                        let icon = Some(theme::menu_icon(it.glyph.and_then(theme::glyph_key), false));
-                        menu = menu.submenu_with_icon(icon, it.label, window, cx, move |mut sub, _, _| {
-                            for e in &order {
-                                let Entry::Item(o) = e else { continue };
-                                let Pick::Row(act) = o.pick else { continue };
-                                let (h, view) = (h.clone(), view.clone());
-                                sub = sub.item(
-                                    PopupMenuItem::new(o.label.clone())
-                                        .checked(o.on)
-                                        .disabled(o.disabled)
-                                        .on_click(move |_, _, cx| {
-                                            let _ = view
-                                                .update(cx, |this, cx| this.run_row(act, &h, cx));
-                                        }),
-                                );
-                            }
-                            sub
-                        });
-                    }
-                    Entry::Item(it) => {
-                        let Pick::Row(act) = it.pick else { continue };
-                        let (h, view) = (hash.clone(), view.clone());
-                        // A shortcut on the right, faint, as Tablo's menu shows it.
-                        let hint = it.hint.filter(|_| !it.danger);
-                        let mut item = match hint {
-                            Some(hint) => {
-                                let label = SharedString::from(it.label.clone());
-                                let disabled = it.disabled;
-                                PopupMenuItem::element(move |_, cx| {
-                                    let p = theme::colors(cx);
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(px(16.))
-                                        .child(div().min_w_0().truncate().child(label.clone()))
-                                        .child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .text_size(theme::fs(11.5))
-                                                .text_color(if disabled { p.faint } else { p.text_3 })
-                                                .child(crate::keys::shown(hint)),
-                                        )
-                                })
-                                .accessibility_label(it.label.clone())
-                            }
-                            None => PopupMenuItem::new(it.label),
-                        }
-                        .disabled(it.disabled)
-                        .on_click(move |_, _, cx| {
-                            let _ = view.update(cx, |this, cx| this.run_row(act, &h, cx));
-                        });
-                        // Every line gets the 16 px slot, so the labels line up.
-                        item = item.icon(theme::menu_icon(it.glyph.and_then(theme::glyph_key), false));
-                        if it.danger {
-                            item = item.danger();
-                        }
-                        menu = menu.item(item);
-                    }
-                }
-            }
-            // The details of this torrent in a window of their own.
-            if !detached {
-                menu = menu.separator().item(
-                    PopupMenuItem::new(L(
-                        "Details in a separate window",
-                        "Подробности в отдельном окне",
-                    ))
-                    .icon(theme::menu_icon(Some("external-link"), false))
-                    .on_click(|_, _, cx| {
-                        cx.defer(|cx| {
-                            if let Err(e) = crate::views::popout::open(cx, Panel::Details) {
-                                tracing::warn!("Could not open the details' window: {e:#}");
-                            }
+                let Entry::Item(it) = e else {
+                    menu = menu.separator();
+                    continue;
+                };
+                let list = lists.iter().find(|(act, _)| it.pick == Pick::Row(*act));
+                menu = match list {
+                    Some((_, list)) => {
+                        let (list, h, view) = (list.clone(), hash.clone(), view.clone());
+                        let icon = theme::menu_icon(it.glyph.and_then(theme::glyph_key), false);
+                        menu.submenu_with_icon(Some(icon), it.label, window, cx, move |sub, _, _| {
+                            list.iter().fold(sub, |sub, e| match e {
+                                Entry::Sep | Entry::Head(_) => sub.separator(),
+                                Entry::Item(it) => sub.item(row_line(it.clone(), &h, &view)),
+                            })
                         })
-                    }),
-                );
+                    }
+                    None => menu.item(row_line(it, &hash, &view)),
+                };
             }
             menu.min_w(px(232.))
         });
@@ -1019,7 +986,7 @@ impl ClassicView {
             .id("cl-head")
             .relative()
             .flex_shrink_0()
-            .h(px(HEAD_H))
+            .h(px(head_height()))
             .flex()
             .items_center()
             .gap(px(GAP))
@@ -1240,7 +1207,7 @@ impl ClassicView {
             .debug_selector(|| format!("torrent-row-{h}"))
             .relative()
             .flex_shrink_0()
-            .h(px(theme::row_h(ROW_H)))
+            .h(px(theme::row_h(row_height())))
             .font_features(theme::tnum())
             .flex()
             .items_center()
@@ -1467,6 +1434,10 @@ impl ClassicView {
                         .child(text)
                         .into_any_element()
                 }
+                Col::Day => match day_chart(t, 16., p) {
+                    Some(chart) => chart.w_full().into_any_element(),
+                    None => muted("—".into()).into_any_element(),
+                },
                 Col::Availability => match t.availability {
                     Some(v) => div().child(two(f64::from(v))).into_any_element(),
                     None => muted("—".into()).into_any_element(),
@@ -1858,7 +1829,7 @@ impl ClassicView {
                 && let Some(i) = f.rows.iter().position(|t| &t.info_hash == sel)
                 && let Some(i) = groups::line_of(&f.lines, i)
             {
-                let h = theme::row_h(ROW_H);
+                let h = theme::row_h(row_height());
                 // The first row of a group shows with its heading.
                 if i > 0 && matches!(f.lines[i - 1], Line::Head(_)) {
                     crate::views::list::viewport::Rows::reveal(&self.scroll, i - 1, h);
@@ -1894,7 +1865,7 @@ impl ClassicView {
                 .track_scroll(&self.scroll)
                 .flex()
                 .flex_col();
-            let shown = crate::views::list::viewport::Rows::new(&self.scroll, f.lines.len(), theme::row_h(ROW_H), window);
+            let shown = crate::views::list::viewport::Rows::new(&self.scroll, f.lines.len(), theme::row_h(row_height()), window);
             list = list.children(shown.before());
             for &line in &f.lines[shown.range.clone()] {
                 let i = match line {
@@ -2007,7 +1978,7 @@ impl ClassicView {
                 let at = crate::views::list::viewport::Rows::under(
                     &this.scroll,
                     groups::line_of(&this.lines, i).unwrap_or(i),
-                    theme::row_h(ROW_H),
+                    theme::row_h(row_height()),
                 );
                 this.open_row_menu(h, at, true, window, cx);
             }))
@@ -2025,7 +1996,7 @@ impl ClassicView {
             .relative()
             .children(self.render_hint(f, &p, cx))
             .child(table)
-            .children(theme::list_ring(
+            .children(theme::list_wash(
                 window.last_input_was_keyboard()
                     && self.table_focus.is_focused(window)
                     && self.cur_index(cx).is_none(),
@@ -2090,7 +2061,7 @@ impl ClassicView {
             .child(
                 div()
                     .absolute()
-                    .top(px(HEAD_H))
+                    .top(px(head_height()))
                     .bottom_0()
                     .right_0()
                     .w(px(10.))

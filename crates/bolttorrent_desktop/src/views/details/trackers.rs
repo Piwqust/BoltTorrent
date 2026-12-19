@@ -5,14 +5,14 @@
 use gpui_kit::Focusable as _;
 use gpui_kit::{
     AnyElement, AsyncApp, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, WeakEntity,
     Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
     api::{RemovedTracker, Torrent, Tracker, TrackerRow},
     format::duration,
-    i18n::L,
+    i18n::{L, plural},
     present::human_error,
     theme::{self, Palette, glyph},
 };
@@ -207,7 +207,7 @@ impl DetailsView {
             .flex()
             .flex_col()
             .child(table)
-            .child(self.render_tracker_editor(t, window, p, cx))
+            .child(self.render_tracker_editor(t, &[], window, p, cx))
             .child(ui::note(
                 L(
                     "Swarm: seeding / downloading. The key in the tracker address is hidden.",
@@ -225,6 +225,10 @@ impl DetailsView {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // Each tracker stands here once, its address behind its name: the list of addresses
+        // under it repeated them all. Only an address with no line of its own is listed there.
+        let own: Vec<Option<(usize, TrackerRow)>> = own_rows(t, self.tracker_rows.as_deref());
+        let shown: Vec<u64> = own.iter().flatten().map(|(_, r)| r.id).collect();
         let mut list = div()
             .flex()
             .flex_col()
@@ -241,9 +245,21 @@ impl DetailsView {
                 p.text_3
             };
             let swarm = match x.seeders {
-                Some(s) => format!("{s} / {}", x.leechers.unwrap_or(0)),
-                None => "—".to_owned(),
+                Some(s) => {
+                    let l = x.leechers.unwrap_or(0);
+                    l2(
+                        format!("{s} seeding · {l} downloading"),
+                        format!(
+                            "{s} {} · {l} {}",
+                            plural(u64::from(s), ["", ""], ["раздаёт", "раздают", "раздают"]),
+                            plural(u64::from(l), ["", ""], ["качает", "качают", "качают"]),
+                        ),
+                    )
+                }
+                None => String::new(),
             };
+            let (h, own) = (t.info_hash.clone(), own[i].clone());
+            let address = own.as_ref().map_or(&x.host, |(_, r)| &r.url).clone();
             let next = match x.next_announce_secs {
                 Some(s) => {
                     let d = duration(s);
@@ -282,7 +298,7 @@ impl DetailsView {
                                     .truncate()
                                     .text_color(host_c)
                                     .child(x.host.clone())
-                                    .tooltip(ui::tip(x.host.clone())),
+                                    .tooltip(ui::tip(address)),
                             )
                             .child(
                                 div()
@@ -291,12 +307,11 @@ impl DetailsView {
                                     .whitespace_nowrap()
                                     .font_features(theme::tnum())
                                     .text_color(p.text_2)
-                                    .child(swarm)
-                                    .tooltip(ui::tip(L(
-                                        "Swarm: seeding / downloading",
-                                        "Рой: раздают / качают",
-                                    ))),
-                            ),
+                                    .child(swarm),
+                            )
+                            .children(own.map(|(index, row)| {
+                                self.remove_tracker_button(h, index, row, p, cx).my(px(-4.))
+                            })),
                     )
                     .child(
                         div()
@@ -324,20 +339,43 @@ impl DetailsView {
             .flex()
             .flex_col()
             .child(list)
-            .child(self.render_tracker_editor(t, window, p, cx))
-            .child(ui::note(
-                L(
-                    "Swarm: seeding / downloading. The key in the tracker address is hidden.",
-                    "Рой: раздают / качают. Ключ из адреса трекера не показываем.",
-                ),
-                p,
-            ))
+            .child(self.render_tracker_editor(t, &shown, window, p, cx))
             .into_any_element()
     }
 
+    /// The bin of a tracker's address: `index` is its place among the addresses.
+    fn remove_tracker_button(
+        &self,
+        h: String,
+        index: usize,
+        row: TrackerRow,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let url = row.url.clone();
+        icon_button(
+            SharedString::from(format!("dt-url-rm-{index}")),
+            glyph::DELETE,
+            false,
+            &l2(format!("Remove {url}"), format!("Убрать {url}")),
+            p,
+        )
+        .debug_selector(move || format!("dt-url-rm-{index}"))
+        .on_click(cx.listener(move |this, ev: &gpui_kit::ClickEvent, _, cx| {
+            // The second click of a double one lands on the tracker that moved up into this
+            // place.
+            if ev.click_count() < 2 {
+                this.remove_tracker(h.clone(), &row, cx);
+            }
+        }))
+    }
+
+    /// The addresses (but those of `shown`, which have a line of their own above), the box for
+    /// new ones, and asking them all now.
     fn render_tracker_editor(
         &mut self,
         t: &Torrent,
+        shown: &[u64],
         window: &Window,
         p: &Palette,
         cx: &mut Context<Self>,
@@ -349,7 +387,15 @@ impl DetailsView {
             .items_center()
             .gap(px(10.))
             .mb(px(10.))
-            .child(ui::h4(L("Tracker addresses", "Адреса трекеров"), 14., p))
+            .child(ui::h4(
+                if shown.is_empty() {
+                    L("Tracker addresses", "Адреса трекеров")
+                } else {
+                    L("More trackers", "Ещё трекеры")
+                },
+                14.,
+                p,
+            ))
             .child(div().flex_1())
             .child(
                 button(
@@ -376,7 +422,9 @@ impl DetailsView {
             Some(rows) => {
                 let mut ul = div().mt(px(6.)).mb(px(8.)).flex().flex_col().gap(px(2.));
                 for (index, r) in rows.iter().enumerate() {
-                    let (h, row, url) = (t.info_hash.clone(), r.clone(), r.url.clone());
+                    if shown.contains(&r.id) {
+                        continue;
+                    }
                     ul = ul.child(
                         div()
                             .flex()
@@ -394,25 +442,13 @@ impl DetailsView {
                                     .child(r.url.clone())
                                     .tooltip(ui::tip(r.url.clone())),
                             )
-                            .child(
-                                icon_button(
-                                    SharedString::from(format!("dt-url-rm-{index}")),
-                                    glyph::DELETE,
-                                    false,
-                                    &l2(format!("Remove {url}"), format!("Убрать {url}")),
-                                    p,
-                                )
-                                .debug_selector(move || format!("dt-url-rm-{index}"))
-                                .on_click(cx.listener(
-                                    move |this, ev: &gpui_kit::ClickEvent, _, cx| {
-                                        // The second click of a double one lands on the tracker
-                                        // that moved up into this place.
-                                        if ev.click_count() < 2 {
-                                            this.remove_tracker(h.clone(), &row, cx);
-                                        }
-                                    },
-                                )),
-                            ),
+                            .child(self.remove_tracker_button(
+                                t.info_hash.clone(),
+                                index,
+                                r.clone(),
+                                p,
+                                cx,
+                            )),
                     );
                 }
                 ul.into_any_element()
@@ -462,8 +498,48 @@ impl DetailsView {
                 .child(ui::textarea(&state, focused, p))
                 .child(div().mt(px(2.)).mb(px(8.)).flex().justify_end().child(add));
         }
+        // Its tab shows once there is a source; the way to the first one is here.
+        if t.kind == crate::api::Kind::Intake && !self.has_sources(t) {
+            let h = t.info_hash.clone();
+            col = col.child(
+                div().flex().child(
+                    button(
+                        "dt-first-source",
+                        Variant::Quiet,
+                        true,
+                        Some(glyph::ADD),
+                        L("Add an HTTP source…", "Добавить HTTP-источник…"),
+                        false,
+                        p,
+                    )
+                    .ml(px(-12.))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.first_source = Some(h.clone());
+                        this.turn_to(super::DetailsTab::Sources, cx);
+                    })),
+                ),
+            );
+        }
         col.into_any_element()
     }
+}
+
+/// The address behind each tracker's line with its place among the addresses, where it is plain
+/// which one that is: one line and one address with that host.
+fn own_rows(t: &Torrent, rows: Option<&[TrackerRow]>) -> Vec<Option<(usize, TrackerRow)>> {
+    let rows = rows.unwrap_or_default();
+    t.trackers
+        .iter()
+        .map(|x| {
+            let mut of_host = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| bolttorrent_core::host_of(&r.url) == x.host);
+            let one = of_host.next().filter(|_| of_host.next().is_none())?;
+            let alone = t.trackers.iter().filter(|y| y.host == x.host).count() == 1;
+            alone.then(|| (one.0, one.1.clone()))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -482,6 +558,34 @@ mod tests {
             contacted: false,
             warning: None,
         }
+    }
+
+    #[test]
+    fn a_trackers_line_knows_its_address_only_when_it_is_plain() {
+        use crate::{
+            api::{Kind, StateName},
+            views::list::sort::tests::torrent,
+        };
+        let row = |id, url: &str| TrackerRow {
+            id,
+            url: url.into(),
+            tier: 0,
+        };
+        let mut t = torrent("x", Kind::Intake, StateName::Seeding);
+        let at = |host: &str| Tracker {
+            host: host.into(),
+            ..tr()
+        };
+        t.trackers = vec![at("a.org"), at("b.org")];
+        let rows = [
+            row(1, "udp://b.org:1337/announce"),
+            row(2, "http://a.org/ann?uk=…"),
+            row(3, "udp://b.org:80/announce"),
+        ];
+        let own = own_rows(&t, Some(&rows));
+        assert_eq!(own[0].as_ref().map(|(i, r)| (*i, r.id)), Some((1, 2)));
+        assert_eq!(own[1], None, "two addresses of one host stay in the list");
+        assert_eq!(own_rows(&t, None), [None, None]);
     }
 
     #[test]

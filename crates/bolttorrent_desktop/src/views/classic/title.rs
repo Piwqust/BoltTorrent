@@ -50,7 +50,7 @@ pub mod mac;
 use super::{
     About, AirSettings, ClassicView, InvertSelection, LookClassic, LookTablo, PauseSelected,
     QueueDownSelected, QueueUpSelected, Quit, RemoveSelected, SelectAll, ShowBothNets, ShowKeys,
-    StartSelected, TITLE_H, TogglePane, ToggleSide,
+    StartSelected, TogglePane, ToggleSide,
 };
 
 
@@ -848,7 +848,7 @@ impl ClassicView {
         });
         div()
             .id("cl-title")
-            .h(px(TITLE_H))
+            .h(px(super::title_h()))
             .flex_shrink_0()
             .flex()
             .items_center()

@@ -156,9 +156,9 @@ impl SettingsView {
                     "Раздачи через VPN эти правила не касаются",
                 ),
             ))
-            .row(seeds)
             .row(ratio)
             .row(seed_time)
+            .row(seeds)
             .rows(self.share_rows(s, p, window, cx));
 
         let peer_list = ui::Group::new(L("Peer list", "Список пиров"))

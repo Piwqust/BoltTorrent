@@ -9,6 +9,7 @@
 mod copy_path;
 mod files;
 mod journal;
+mod long_chart;
 mod options;
 mod overview;
 mod pane;
@@ -41,8 +42,8 @@ use gpui_kit::{
 
 use crate::{
     api::{
-        Backend, Call, FileRow, Haves, Kind, PeerDetail, StateName, Torrent, TorrentInfo,
-        TrackerRow,
+        Backend, Call, ChartSpan, FileRow, Haves, Kind, PeerDetail, StateName, Torrent,
+        TorrentInfo, TrackerRow, UploadDays,
     },
     i18n::{L, Lang, lang},
     model::{AppModel, DetailsTab, ToastAction, ToastTone},
@@ -141,6 +142,8 @@ pub struct DetailsView {
 
     haves: Option<Haves>,
     haves_failed: bool,
+    /// The torrent the user is about to give its first HTTP source: it has the tab meanwhile.
+    first_source: Option<String>,
     info: Option<TorrentInfo>,
     hash_copied: bool,
     magnet_copied: bool,
@@ -206,8 +209,12 @@ pub struct DetailsView {
     room: Option<f32>,
     /// The torrent's upload in each of the last 30 minutes (the panel's chart).
     minutes: Option<Vec<u64>>,
-    /// The panel's chart shows the last day by the hour instead of the half hour.
-    chart_day: bool,
+    /// The copy milestones of the tenfolds before this one are unfolded.
+    miles_open: bool,
+    /// Its upload by the quarter of a day, a month back; asked for while the chart shows it.
+    days: Option<UploadDays>,
+    /// What the panel's chart shows: the half hour, the day, the week or the month.
+    chart: ChartSpan,
     /// Always drawn as the pane, whatever the look: the details' own window (`views::popout`).
     pub always_docked: bool,
     /// That window is on screen (not minimized).
@@ -375,6 +382,7 @@ impl DetailsView {
             info_task: None,
             haves: None,
             haves_failed: false,
+            first_source: None,
             info: None,
             hash_copied: false,
             magnet_copied: false,
@@ -408,7 +416,9 @@ impl DetailsView {
             panel: false,
             room: None,
             minutes: None,
-            chart_day: false,
+            miles_open: false,
+            days: None,
+            chart: ChartSpan::HalfHour,
             always_docked: false,
             own_shown: true,
             seen: true,
@@ -581,6 +591,7 @@ impl DetailsView {
         self.own_open = Default::default();
         self.skip_blur = false;
         self.minutes = None;
+        self.days = None;
         self.moving = false;
         self.popup = None;
         self.popup_gone.set(None);
@@ -635,6 +646,14 @@ impl DetailsView {
                             })
                             .unwrap_or(false);
                         let mins = b.minutes(&hash).await;
+                        let long = |this: &mut Self| {
+                            matches!(this.chart, ChartSpan::Week | ChartSpan::Month)
+                        };
+                        let days = if this.update(cx, |this, _| long(this)).unwrap_or(false) {
+                            b.upload_days(&hash).await.ok()
+                        } else {
+                            None
+                        };
                         let haves = if want_pieces && n.is_multiple_of(2) {
                             Some(b.haves(&hash).await)
                         } else {
@@ -648,6 +667,9 @@ impl DetailsView {
                         let ok = this.update(cx, |this, cx| {
                             if let Ok(m) = mins {
                                 this.minutes = Some(m);
+                            }
+                            if days.is_some() {
+                                this.days = days;
                             }
                             if avail.is_some() {
                                 this.extra.avail = avail;
@@ -1382,13 +1404,9 @@ impl DetailsView {
     }
 
     /// The drawer's tabs for `t`: as the panel's, Files only with more than one file and HTTP
-    /// sources only for Intake (Air never uses them).
+    /// sources only when it has some.
     fn drawer_tabs(&self, t: &Torrent) -> Vec<DetailsTab> {
-        let mut tabs = panel::shown_tabs(self.files.as_ref().map(Vec::len));
-        if t.kind != Kind::Intake {
-            tabs.retain(|&k| k != DetailsTab::Sources);
-        }
-        tabs
+        panel::shown_tabs(self.files.as_ref().map(Vec::len), self.has_sources(t))
     }
 
     fn render_tabs(
@@ -1480,7 +1498,7 @@ impl DetailsView {
                                 .active(move |s| s.text_color(hover).border_color(line))
                         }
                     })
-                    .children(theme::tab_ring(on && focused))
+                    .children(theme::tab_wash(on && focused))
                     .flex_shrink_0()
                     .child(tab_label(k, t, name))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -1593,7 +1611,7 @@ impl Render for DetailsView {
             .track_focus(&self.focus)
             .occlude()
             .absolute()
-            .top(px(size::TITLE_BAR))
+            .top(px(size::title_bar()))
             .right_0()
             .bottom_0()
             .w(px(size::DRAWER))

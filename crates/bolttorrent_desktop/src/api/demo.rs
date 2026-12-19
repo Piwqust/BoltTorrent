@@ -3,7 +3,8 @@
 //! adapter can drop. The torrents and live graphs use the seeded generator from mock.ts, and
 //! the Statistics page has its own year of daily traffic.
 //!
-//! Scenario (`--scenario`): normal | lost | empty | starting | firstday | noadapter | troubles | unwell.
+//! Scenario (`--scenario`): normal | lost | empty | starting | firstday | young | noadapter | troubles |
+//! unwell | plain | few | miles.
 //! `--reach none`: nobody reached Air.
 
 use std::{
@@ -31,6 +32,10 @@ mod update;
 mod window;
 #[path = "demo_health.rs"]
 mod health;
+#[path = "demo_miles.rs"]
+mod miles;
+#[path = "demo_trend.rs"]
+mod trend;
 #[path = "demo_search.rs"]
 mod search_plugins;
 
@@ -63,6 +68,8 @@ pub enum Scenario {
     Starting,
     /// The torrents of Normal, but the daily history is today's alone (the first day).
     FirstDay,
+    /// The torrents of Normal with twelve days of history behind them.
+    Young,
     /// A first start without an adapter: Empty, and config.toml's default adapter is not
     /// there («Адаптер не выбран», the hints of round 13).
     NoAdapter,
@@ -75,6 +82,11 @@ pub enum Scenario {
     /// As most people have it: downloads and seeds on the regular network, no VPN adapter and
     /// no Air.
     Plain,
+    /// Four seeds whose long names differ only at the end, and nothing else (round 25: how the
+    /// owner's own list looks).
+    Few,
+    /// Torrents all along the road of copies, 0× to 34 000× (`demo_miles.rs`).
+    Miles,
 }
 
 impl Scenario {
@@ -85,10 +97,13 @@ impl Scenario {
             "empty" => Some(Scenario::Empty),
             "starting" => Some(Scenario::Starting),
             "firstday" => Some(Scenario::FirstDay),
+            "young" => Some(Scenario::Young),
             "noadapter" => Some(Scenario::NoAdapter),
             "troubles" => Some(Scenario::Troubles),
             "unwell" => Some(Scenario::Unwell),
             "plain" => Some(Scenario::Plain),
+            "few" => Some(Scenario::Few),
+            "miles" => Some(Scenario::Miles),
             _ => None,
         }
     }
@@ -567,6 +582,23 @@ fn seeds() -> Vec<Seed> {
     ]
 }
 
+/// The torrents of `Scenario::Few`.
+fn few() -> Vec<Seed> {
+    let of = |name, size: f64, copies, up: f64, peers, ago_days| Seed {
+        up: Some(up * MB),
+        peers: Some(peers),
+        ago_days,
+        folder: "E:\\Releases".to_owned(),
+        ..Seed::new(name, Kind::Air, size * GB, ContentHint::App, copies)
+    };
+    vec![
+        of("field-recorder-7-29-0-win64-installer-setup.exe", 1.7, 35.2, 0.0, 0, 4),
+        of("field-recorder-7-29-0-win64-installer.exe", 1.7, 41.3, 0.9, 2, 7),
+        of("node-composer-2026-33230-win64-installer-setup.exe", 2.6, 21.4, 2.3, 17, 10),
+        of("node-composer-2026-33230-macos-universal-repack.dmg", 0.72, 31.1, 0.0, 0, 10),
+    ]
+}
+
 fn make_torrent(r: &mut Rng, hash_n: &mut u32, s: &Seed, now: u64) -> MockTorrent {
     let files = files_for(r, s.name, s.size, s.content);
     let total: u64 = files.iter().map(|f| f.length).sum();
@@ -717,10 +749,8 @@ fn make_torrent(r: &mut Rng, hash_n: &mut u32, s: &Seed, now: u64) -> MockTorren
     } else {
         0.
     };
-    let reached: Vec<u32> = COPY_MILESTONES
-        .iter()
-        .copied()
-        .filter(|&m| copies >= f64::from(m))
+    let reached: Vec<u32> = copy_milestones()
+        .take_while(|&m| copies >= f64::from(m))
         .collect();
     let span = now.saturating_sub(t.added_unix).max(3600);
     let spread = |i: usize| t.added_unix + span * (i as u64 + 1) / (reached.len() as u64 + 1);
@@ -935,6 +965,8 @@ struct State {
     /// Intake runs on the regular network: the adapter coming and going never touches it.
     intake_link: IntakeLink,
     hist: HistF,
+    /// The longer spans of the chart (`demo_trend.rs`).
+    trend: bolttorrent_core::trend::Trend,
     log: Vec<EngineEvent>,
     events_rev: u64,
     days: Vec<DayTotal>,
@@ -969,7 +1001,7 @@ struct State {
 /// An event noted while the torrents are borrowed, logged right after.
 struct Pending {
     kind: EventKind,
-    text: &'static str,
+    text: String,
     hash: String,
     name: String,
     scope: Kind,
@@ -1006,6 +1038,7 @@ impl State {
                 down: Vec::new(),
                 disk: Vec::new(),
             },
+            trend: Default::default(),
             log: Vec::new(),
             events_rev: 1,
             days: Vec::new(),
@@ -1236,7 +1269,12 @@ impl State {
         };
 
         if !scenario.empty() {
-            for s in seeds() {
+            let list = match scenario {
+                Scenario::Few => few(),
+                Scenario::Miles => miles::seeds(),
+                _ => seeds(),
+            };
+            for s in list {
                 let t = make_torrent(&mut st.r, &mut st.hash_n, &s, now);
                 if scenario != Scenario::Plain || t.t.kind == Kind::Intake {
                     st.torrents.push(t);
@@ -1466,6 +1504,15 @@ impl State {
                 &spell(2.4 * GB, 2 * 3600 + 900, 4),
                 t,
             );
+            // For the marks of the longer charts: the downloads that finished days ago, and one
+            // long loss of the adapter.
+            for (name, ago) in [("Sintel", 3600 * 20), ("Big Buck", 3600 * 70)] {
+                let t = find(&st, name);
+                ev(&mut st, ago, EventKind::DownloadDone, "Download complete", t);
+            }
+            const LONG_AGO: u64 = 86400 * 5 + 7000;
+            ev(&mut st, LONG_AGO, EventKind::AdapterLost, NO_ADAPTER, None);
+            ev(&mut st, LONG_AGO - 1500, EventKind::AdapterBack, "Adapter available again", None);
             let t = find(&st, "Moby");
             ev(
                 &mut st,
@@ -1488,6 +1535,9 @@ impl State {
             if scenario == Scenario::Plain {
                 st.log.retain(|e| e.scope != Some(Kind::Air));
             }
+            if scenario == Scenario::Miles {
+                miles::set(&mut st);
+            }
             st.log.sort_by_key(|e| std::cmp::Reverse(e.at_unix));
         }
 
@@ -1500,6 +1550,7 @@ impl State {
         let mut detail_rng = Rng::new(29);
         let first = match scenario {
             Scenario::FirstDay => 0,
+            Scenario::Young => 11,
             // No history: the engine has noted today, and nothing moved yet.
             _ if scenario.empty() => 0,
             _ => 364,
@@ -1632,6 +1683,7 @@ impl State {
         if scenario == Scenario::Unwell {
             st.make_unwell();
         }
+        st.make_trend();
         st
     }
 
@@ -1712,10 +1764,10 @@ impl State {
             } else {
                 0
             };
-            let mut note = |t: &Torrent, kind, text| {
+            let mut note = |t: &Torrent, kind, text: &str| {
                 pending.push(Pending {
                     kind,
-                    text,
+                    text: text.to_owned(),
                     hash: t.info_hash.clone(),
                     name: t.name.clone(),
                     scope: t.kind,
@@ -1770,7 +1822,23 @@ impl State {
                 && t.t.uploaded_bytes >= t.t.total_bytes
             {
                 t.t.first_copy_unix = Some(now);
+                t.t.copy_marks.push(CopyMark {
+                    copies: 1,
+                    at_unix: Some(now),
+                });
                 note(&t.t, EventKind::FirstCopy, "Uploaded one full copy");
+            }
+            // The next milestone, marked and told as the engine does.
+            let last = t.t.copy_marks.last().map_or(0, |m| m.copies);
+            if last > 0
+                && let Some(next) = copy_milestones().find(|&m| m > last)
+                && t.t.uploaded_bytes >= u64::from(next) * t.t.selected_bytes
+            {
+                t.t.copy_marks.push(CopyMark {
+                    copies: next,
+                    at_unix: Some(now),
+                });
+                note(&t.t, EventKind::Copies, &next.to_string());
             }
             t.t.peers = if running {
                 peers_for(&mut self.r, t.t.peers_connected, t.t.up_bps as f64)
@@ -1795,7 +1863,7 @@ impl State {
             );
         }
         for p in pending {
-            self.event_raw(p.kind, p.text, Some((p.hash, p.name)), Some(p.scope));
+            self.event_raw(p.kind, &p.text, Some((p.hash, p.name)), Some(p.scope));
         }
         self.sess_up += up_all;
         self.sess_down += down_all;
@@ -1810,6 +1878,7 @@ impl State {
         let disk = (prev_down * (0.92 + self.r.next() * 0.1)).floor();
         push_capped(&mut self.hist.disk, disk);
         self.hist.end_unix = now;
+        self.trend_tick();
         if let Some(today) = self.days.last_mut() {
             today.up += up_all as u64;
             today.down += down_all as u64;
@@ -1933,10 +2002,13 @@ impl State {
         let round = |a: &Vec<f64>| a.iter().map(|v| v.round() as u64).collect();
         History {
             end_unix: self.hist.end_unix,
+            step: 1,
+            secs: vec![1; self.hist.up.len()],
             up: round(&self.hist.up),
             air_up: round(&self.hist.air_up),
             down: round(&self.hist.down),
             disk: round(&self.hist.disk),
+            ..History::default()
         }
     }
 
@@ -1958,6 +2030,7 @@ impl State {
                 out.push(WindowShare {
                     info_hash: t.t.info_hash.clone(),
                     name: t.t.name.clone(),
+                    air: t.t.kind == Kind::Air,
                     up: up as u64,
                     down: down as u64,
                     peers_max: peers,
@@ -3027,6 +3100,11 @@ impl State {
         if !self.opts.scenario.empty() {
             // A session that held 31 hours before this one.
             f.set(Metric::AirUptime, 31 * 3600);
+            // A few of the secrets found.
+            for m in [Metric::AllDay, Metric::FullMoon, Metric::Friday13] {
+                f.set(m, 1);
+            }
+            f.set(Metric::DayDownloads, 4);
         }
         let feeds = u64::from(!self.feeds.is_empty());
         f.set(
@@ -3089,6 +3167,15 @@ impl State {
                 Metric::Streak => streak_day(r.target),
                 _ => None,
             };
+            // The last such day there was.
+            let last = |fits: fn(chrono::NaiveDate) -> bool| {
+                (today.iter_days().rev().skip(1).take(400)).find(|d| fits(*d))
+            };
+            let day = day.or_else(|| match a {
+                Award::NewYear => last(|d| d.ordinal() == 1),
+                Award::Friday13 => last(|d| d.day() == 13 && d.weekday() == chrono::Weekday::Fri),
+                _ => None,
+            });
             if let Some(at) = day.and_then(at_noon) {
                 return Some(at);
             }
@@ -3110,6 +3197,8 @@ impl State {
                 Award::Rescuer => 58,
                 Award::NightShift => 44,
                 Award::AirDay => 30,
+                Award::AllDay => 81,
+                Award::FullMoon => 25,
                 _ => 5 + (a as u64 * 37) % 200,
             };
             Some(now.saturating_sub(days_ago * DAY))
@@ -3399,12 +3488,26 @@ impl Backend for DemoBackend {
         self.now(|s| Ok(s.snap()))
     }
 
-    fn history(&self) -> Call<History> {
-        self.now(|s| Ok(s.history()))
+    fn history(&self, span: ChartSpan) -> Call<History> {
+        self.now(|s| {
+            Ok(match span {
+                ChartSpan::HalfHour => s.history(),
+                long => s.long_history(long),
+            })
+        })
     }
 
-    fn window(&self, from_unix: u64, to_unix: u64) -> Call<Vec<WindowShare>> {
-        self.now(|s| Ok(s.window(from_unix, to_unix)))
+    fn window(&self, span: ChartSpan, from_unix: u64, to_unix: u64) -> Call<Vec<WindowShare>> {
+        self.now(|s| {
+            Ok(match span {
+                ChartSpan::HalfHour => s.window(from_unix, to_unix),
+                long => s.long_window(long, from_unix, to_unix),
+            })
+        })
+    }
+
+    fn upload_days(&self, hash: &str) -> Call<UploadDays> {
+        self.now(|s| Ok(s.upload_days(hash)))
     }
 
     fn engine_events(&self) -> Call<Vec<EngineEvent>> {
@@ -3450,7 +3553,14 @@ impl Backend for DemoBackend {
         } else {
             1400
         };
-        self.later(ms, move |s| Ok(s.preview(&source, air_folder)))
+        self.later(ms, move |s| {
+            // A link nobody has the files of.
+            anyhow::ensure!(
+                !source.key().contains("dn=nobody"),
+                "Could not fetch magnet metadata within 60 seconds"
+            );
+            Ok(s.preview(&source, air_folder))
+        })
     }
 
     fn add(&self, req: AddRequest) -> Call<String> {
@@ -4250,6 +4360,10 @@ impl Backend for DemoBackend {
     }
 
     fn achievements_seen(&self, _awards: Vec<Award>) -> Call<()> {
+        ready(Ok(()))
+    }
+
+    fn achievements_opened(&self) -> Call<()> {
         ready(Ok(()))
     }
 

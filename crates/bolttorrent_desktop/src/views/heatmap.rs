@@ -253,7 +253,7 @@ impl Render for HeatmapView {
                                 this.key(e, last, cx)
                             }))
                             .children(columns)
-                            .children(theme::list_ring(
+                            .children(theme::list_wash(
                                 self.active.is_none()
                                     && self.focus.is_focused(window)
                                     && window.last_input_was_keyboard(),

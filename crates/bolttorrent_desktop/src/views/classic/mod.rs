@@ -13,7 +13,7 @@
 mod anim;
 pub mod empty_pane;
 mod filter_acts;
-mod groups;
+pub(crate) mod groups;
 mod labels;
 pub mod many;
 pub mod picker;
@@ -21,7 +21,7 @@ mod pop;
 mod side;
 mod status;
 mod strip;
-mod table;
+pub(crate) mod table;
 mod title;
 #[cfg(target_os = "macos")]
 pub use title::mac as menu_bar;
@@ -65,7 +65,7 @@ use crate::{
 
 pub use status::drive_of;
 pub use strip::tab_look;
-pub use ui::text_w_in;
+pub use ui::{cat_color, text_w_in};
 pub use table::{Sort, leeches, seeds};
 pub use title::caption_buttons;
 pub use ui::grouped;
@@ -113,9 +113,20 @@ const ROOT: &str = "ClassicRoot";
 /// The table's context: the list keys of Tablo (`views::list::bind_keys`) apply in it.
 const LIST: &str = "TorrentList";
 
-pub const TITLE_H: f32 = 40.;
-pub const TOOL_H: f32 = 48.;
-pub const STATUS_H: f32 = 28.;
+pub fn title_h() -> f32 {
+    theme::fit().classic_title
+}
+pub fn tool_h() -> f32 {
+    theme::fit().tool
+}
+pub fn status_h() -> f32 {
+    theme::fit().status
+}
+/// The bar that holds a Mac's window buttons: Classic's own title bar, or on a Mac, which has
+/// none, the toolbar.
+pub fn bar_h() -> f32 {
+    if title_h() > 0. { title_h() } else { tool_h() }
+}
 /// The pane's tab strip; a folded pane keeps only it.
 pub const STRIP_H: f32 = 38.;
 /// The table keeps at least this much beside a pane docked on the right.
@@ -195,7 +206,7 @@ pub(crate) fn toast_room(
     vh: f32,
 ) -> crate::views::toasts::Spot {
     use crate::views::toasts::{Spot, TOAST_W};
-    let low = STATUS_H + 12.;
+    let low = status_h() + 12.;
     if l.side {
         let w = (ClassicView::side_w(l) - 16.).clamp(TOAST_MIN_W, TOAST_W);
         return Spot::left(8., low, w);
@@ -204,7 +215,7 @@ pub(crate) fn toast_room(
         _ if detached || stats => low,
         PaneDock::Bottom if folded => low + STRIP_H,
         PaneDock::Bottom => {
-            let main_h = vh - TITLE_H - TOOL_H - STATUS_H;
+            let main_h = vh - title_h() - tool_h() - status_h();
             low + l.pane_h.min(ClassicView::pane_max(main_h))
         }
         _ => low,
@@ -1069,7 +1080,7 @@ impl ClassicView {
     /// The highest the pane may be in a main column of `main_h`: the table keeps a header and
     /// three rows.
     fn pane_max(main_h: f32) -> f32 {
-        ClassicLayout::pane_max(main_h, table::HEAD_H, table::ROW_H)
+        ClassicLayout::pane_max(main_h, table::head_height(), table::row_height())
     }
 
     /// The pane's edge follows the pointer; `ev.bounds` is the main area (table and pane).
@@ -1292,7 +1303,7 @@ impl Render for ClassicView {
         }
         let vp = window.viewport_size();
         self.tall = Self::tall_enough(vp.height.as_f32());
-        let main_h = vp.height.as_f32() - TITLE_H - TOOL_H - STATUS_H;
+        let main_h = vp.height.as_f32() - title_h() - tool_h() - status_h();
         let main_w = vp.width.as_f32() - Self::side_room(&l);
         let folded = self.model.read(cx).pane_folded;
         // The details in a window of their own leave the table the whole main area.
@@ -1508,7 +1519,8 @@ impl Render for ClassicView {
                     window.prevent_default();
                 }),
             )
-            .child(self.render_title(window, cx))
+            // A Mac's menus are in its menu bar: the toolbar is the window's title bar there.
+            .when(title_h() > 0., |d| d.child(self.render_title(window, cx)))
             .child(self.render_toolbar(&f, window, cx))
             .child(
                 div()
@@ -1568,7 +1580,7 @@ mod tests {
         // Over the sidebar: at the left, just above the status bar, about as wide as it.
         let s = toast_room(&l, false, false, false, 820.);
         assert!(s.left);
-        assert_eq!(s.bottom, STATUS_H + 12.);
+        assert_eq!(s.bottom, status_h() + 12.);
         assert!(s.w >= TOAST_MIN_W);
         assert!(s.x + s.w <= ClassicView::side_w(&l), "inside the sidebar: {s:?}");
         // A wide sidebar: no wider than a toast.
@@ -1576,17 +1588,17 @@ mod tests {
         assert!(toast_room(&l, false, false, false, 820.).w <= crate::views::toasts::TOAST_W);
         // The pane under the table does not move them: they are beside it, not over it.
         l.pane = PaneDock::Bottom;
-        assert_eq!(toast_room(&l, false, false, false, 820.).bottom, STATUS_H + 12.);
+        assert_eq!(toast_room(&l, false, false, false, 820.).bottom, status_h() + 12.);
         // The sidebar hidden: the same corner, above the pane under the table.
         l.side = false;
         let s = toast_room(&l, false, false, false, 820.);
         assert!(s.left);
-        assert!(s.bottom > STATUS_H + 12. + 100., "clear of the pane: {s:?}");
+        assert!(s.bottom > status_h() + 12. + 100., "clear of the pane: {s:?}");
         assert_eq!(s.w, crate::views::toasts::TOAST_W);
-        assert_eq!(toast_room(&l, true, false, false, 820.).bottom, STATUS_H + 12. + STRIP_H);
+        assert_eq!(toast_room(&l, true, false, false, 820.).bottom, status_h() + 12. + STRIP_H);
         // With Statistics open (no pane) or the details in a window of their own: down low.
-        assert_eq!(toast_room(&l, false, false, true, 820.).bottom, STATUS_H + 12.);
-        assert_eq!(toast_room(&l, false, true, false, 820.).bottom, STATUS_H + 12.);
+        assert_eq!(toast_room(&l, false, false, true, 820.).bottom, status_h() + 12.);
+        assert_eq!(toast_room(&l, false, true, false, 820.).bottom, status_h() + 12.);
     }
 
     #[test]

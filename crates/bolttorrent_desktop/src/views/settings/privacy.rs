@@ -138,19 +138,9 @@ impl SettingsView {
         let mut banned = ui::Group::new(L("Banned peers", "Заблокированные пиры"))
             .icon("ban")
             .about(L(
-                "Addresses you banned yourself, here or in a torrent's peers",
-                "Адреса, которые вы заблокировали сами: здесь или в пирах раздачи",
+                "Addresses you banned yourself: here, or on the Peers tab of a torrent's details",
+                "Адреса, которые вы заблокировали сами: здесь или в подробностях раздачи, на вкладке «Пиры»",
             ));
-        if s.banned.is_empty() {
-            banned = banned.row(
-                ui::Row::new("set-banned-none", L("No one is banned", "Заблокированных нет"))
-                    .hint(L(
-                        "Ban a peer below, or in a torrent's details on the Peers tab.",
-                        "Заблокировать можно ниже или в\u{a0}подробностях раздачи, на вкладке «Пиры»",
-                    ))
-                    .keywords(words),
-            );
-        }
         for (i, ip) in s.banned.iter().enumerate() {
             let ip_c = ip.clone();
             banned = banned.row(
@@ -158,13 +148,17 @@ impl SettingsView {
                     .mono()
                     .keywords(words)
                     .control(
-                        ui::x_btn(
-                            SharedString::from(format!("set-unban-{i}")),
-                            "x",
-                            tr(format!("Unban {ip}"), format!("Разблокировать {ip}")),
-                            p,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| this.unban(ip_c.clone(), cx))),
+                        ui::acts().child(
+                            ui::x_btn(
+                                SharedString::from(format!("set-unban-{i}")),
+                                "x",
+                                tr(format!("Unban {ip}"), format!("Разблокировать {ip}")),
+                                p,
+                            )
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.unban(ip_c.clone(), cx)),
+                            ),
+                        ),
                     ),
             );
         }
@@ -318,7 +312,7 @@ impl SettingsView {
         let mut g = ui::Group::new(L("Watched folders", "Папки слежения"))
             .intake(self.air_on(cx))
             .row(switch)
-            .row(list);
+            .rows([list]);
         for (i, d) in dirs.iter().enumerate() {
             let label = tr(
                 format!("Stop watching {d}"),
@@ -326,13 +320,13 @@ impl SettingsView {
             );
             // The folder, then its own options under it (`watch_opts.rs`).
             let options = self.watch_options(i, d, s, p, window, cx);
-            g = g.row(
-                ui::Row::new(SharedString::from(format!("set-watch-{i}")), d.clone())
-                    .mono()
-                    .keywords(words)
-                    .below(options)
-                    .sub(on)
-                    .control(
+            let folder = ui::Row::new(SharedString::from(format!("set-watch-{i}")), d.clone())
+                .mono()
+                .keywords(words)
+                .below(options)
+                .sub(on)
+                .control(
+                    ui::acts().child(
                         ui::x_btn(
                             SharedString::from(format!("set-watch-del-{i}")),
                             "trash",
@@ -349,9 +343,10 @@ impl SettingsView {
                             })
                         })),
                     ),
-            );
+                );
+            g = g.rows([folder]);
         }
-        g.row(self.watch_after(s, on, p, cx))
+        g.rows([self.watch_after(s, on, p, cx)])
     }
 
     /// «Категории» of Downloads: a row for each category with its folder, and a row
@@ -393,7 +388,7 @@ impl SettingsView {
                 );
                 continue;
             }
-            let mut acts = div().flex().items_center().gap(px(2.)).child(
+            let mut acts = ui::acts().child(
                 ui::x_btn(
                     SharedString::from(format!("set-cat-ren-{i}")),
                     "pencil",
@@ -536,8 +531,8 @@ impl SettingsView {
         g.row(
             ui::Row::new("set-cat-new", L("New category", "Новая категория"))
                 .hint(L(
-                    "Categories sort downloads into folders: a category with a folder saves its new downloads there.",
-                    "Категории раскладывают загрузки по папкам: у\u{a0}категории с\u{a0}папкой новые загрузки сохраняются туда",
+                    "With a folder, its new downloads are saved there.",
+                    "Если задать папку, её новые загрузки сохраняются туда",
                 ))
                 .error(self.cat_error.clone())
                 .keywords(words)

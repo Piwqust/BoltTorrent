@@ -645,10 +645,7 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<ui::Group> {
-        let head = L(
-            "Web UI for qBittorrent clients",
-            "Веб-интерфейс для клиентов qBittorrent",
-        );
+        let head = L("Web UI", "Веб-интерфейс");
         let Some(view) = self.web.view.clone() else {
             let row = if self.web.failed {
                 self.retry_row(
@@ -677,15 +674,12 @@ impl SettingsView {
                 "set-web-on",
                 |s| &mut s.enabled,
                 s,
-                L(
-                    "Web UI and qBittorrent WebAPI",
-                    "Веб-интерфейс и WebAPI qBittorrent",
-                ),
+                L("Turn on the Web UI", "Включить веб-интерфейс"),
                 &ui::and_air(
                     air,
                     L(
-                        "Control BoltTorrent from a browser or another program, as qBittorrent's Web UI.",
-                        "Управление BoltTorrent из браузера или другой программы, как через веб-интерфейс qBittorrent",
+                        "The same page and WebAPI as qBittorrent's.",
+                        "Та\u{a0}же страница и\u{a0}тот\u{a0}же WebAPI, что у\u{a0}qBittorrent",
                     ),
                     L(
                         "Torrents seeded through the VPN are listed too, and their rules still apply.",
@@ -702,8 +696,8 @@ impl SettingsView {
         let (state_text, state_error) = if !s.enabled {
             (
                 L(
-                    "Off. qBittorrent clients (VueTorrent, Sonarr, Radarr, phone apps) connect here when it is on.",
-                    "Выключен. Когда включён, сюда подключаются клиенты qBittorrent: VueTorrent, Sonarr, Radarr, приложения для телефона.",
+                    "Off.",
+                    "Выключен",
                 )
                 .to_owned(),
                 None,
@@ -965,17 +959,15 @@ impl SettingsView {
         let server = ui::Group::new(head)
             .icon("globe")
             .about(L(
-                "Control BoltTorrent from a browser or from programs made for qBittorrent",
-                "Управление BoltTorrent из браузера или программ для qBittorrent",
+                "Control BoltTorrent from a browser, a phone or programs made for qBittorrent: VueTorrent, Sonarr, Radarr",
+                "Управление BoltTorrent из браузера, с телефона и из программ для qBittorrent: VueTorrent, Sonarr, Radarr",
             ))
             .row(enable)
             .row(status)
             .row(address)
             .row(port)
-            .row(upnp)
-            .row(https)
-            .row(cert)
-            .row(key);
+            .rows([https, cert, key])
+            .rows([upnp]);
 
         // ---- sign-in ------------------------------------------------------------------------------
         let user = self.web_field(
@@ -1134,12 +1126,7 @@ impl SettingsView {
             .row(user)
             .row(pass)
             .row(local)
-            .row(wl)
-            .row(wl_row)
-            .row(fails)
-            .row(ban)
-            .row(timeout)
-            .row(sessions);
+            .rows([wl, wl_row, fails, ban, timeout, sessions]);
 
         // ---- security -------------------------------------------------------------------------------
         let click = self.web_switch(
@@ -1329,17 +1316,10 @@ impl SettingsView {
                 "Guards the web UI against other pages and requests. Usually left alone",
                 "Защита веб-интерфейса от чужих страниц и запросов. Обычно не трогают",
             ))
-            .row(click)
-            .row(csrf)
-            .row(secure)
-            .row(host)
-            .row(domains)
-            .row(headers_t)
-            .row(headers)
-            .row(proxy)
-            .row(proxies)
-            .row(alt)
-            .row(alt_path);
+            .rows([
+                    click, csrf, secure, host, domains, headers_t, headers, proxy, proxies, alt,
+                    alt_path,
+                ]);
 
         // ---- dynamic DNS ------------------------------------------------------------------------------
         let dyn_on = s.dyndns_enabled;
@@ -1471,10 +1451,7 @@ impl SettingsView {
                 "Постоянное имя для меняющегося домашнего IP",
             ))
             .row(dyn_t)
-            .row(service)
-            .row(dyn_domain)
-            .row(dyn_user)
-            .row(dyn_pass);
+            .rows([service, dyn_domain, dyn_user, dyn_pass]);
 
         vec![server, sign_in, security, dyndns]
     }

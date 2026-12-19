@@ -218,7 +218,9 @@ pub struct Frame {
 
 /// The room a dialog leaves above it: the title bar stays in sight (and its window buttons in
 /// reach) with a margin under it.
-pub const DIALOG_TOP: f32 = sz::TITLE_BAR + 8.;
+pub fn dialog_top() -> f32 {
+    sz::title_bar() + 8.
+}
 /// The room a dialog leaves at the window's bottom and sides.
 pub const DIALOG_EDGE: f32 = 24.;
 
@@ -425,7 +427,7 @@ fn dialog_with<V: 'static>(
     let At { v, leaving } = f.at;
     let (c1, c2, c3, c4) = (close.clone(), close.clone(), close.clone(), close);
     let caps = crate::chrome::CAPTIONS;
-    let max_h = (window.viewport_size().height - px(DIALOG_TOP + DIALOG_EDGE)).max(px(200.));
+    let max_h = (window.viewport_size().height - px(dialog_top() + DIALOG_EDGE)).max(px(200.));
     let body_scrolls = f.body_scrolls;
     // The scroll of a body the dialog scrolls itself: kept while the dialog is drawn, so its
     // thumb shows how much is below (a short window, bigger text); a new opening starts at
@@ -596,14 +598,14 @@ fn dialog_with<V: 'static>(
                     .top_0()
                     .left_0()
                     .right(px(caps))
-                    .h(px(sz::TITLE_BAR))
+                    .h(px(sz::title_bar()))
                     .on_click(cx.listener(move |this, _, window, cx| c3(this, window, cx))),
             )
             .child(
                 div()
                     .id(SharedString::from(format!("{id}-out")))
                     .absolute()
-                    .top(px(sz::TITLE_BAR))
+                    .top(px(sz::title_bar()))
                     .left_0()
                     .right_0()
                     .bottom_0()
@@ -625,7 +627,7 @@ fn dialog_with<V: 'static>(
                 .flex()
                 .items_center()
                 .justify_center()
-                .pt(px(DIALOG_TOP))
+                .pt(px(dialog_top()))
                 .px(px(DIALOG_EDGE))
                 .pb(px(DIALOG_EDGE))
                 .child(card),
@@ -692,7 +694,7 @@ pub fn press_shade(rest: Hsla, hover: Hsla, p: &Palette) -> Hsla {
 /// `.btn` with its variant and size; a disabled one is dimmed and takes no hover (attach the
 /// click only when it is enabled). Hover and press change only the colours: the label keeps its
 /// weight and place. An enabled one is a Tab stop in the order it is drawn: Enter or Space
-/// presses it, and the keyboard's focus shows as a 2 px ring (`theme::focus_ring`).
+/// presses it, and who walks with Tab sees it washed (`theme::key_wash`).
 pub fn btn(
     id: impl Into<SharedString>,
     v: Btn,
@@ -756,8 +758,6 @@ fn btn_with(
         ),
     };
     let press_bg = press_shade(bg, hover_bg, p);
-    // Most of them sit in a dialog's footer.
-    let ring = theme::focus_ring_on(p, p.bg_2);
     let (h, pad, font) = match size {
         Size::Sm => (28., 10., 12.),
         Size::Md => (32., 14., 13.),
@@ -791,7 +791,7 @@ fn btn_with(
             } else {
                 this.cursor_pointer()
                     .tab_index(0)
-                    .focus_visible(move |s| s.shadow(ring))
+                    .focus_visible(theme::key_wash)
                     .key_spot()
                     .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                     .active(move |s| s.bg(press_bg).text_color(hover_fg))
@@ -807,8 +807,7 @@ pub fn glyph_el(g: char, size: f32) -> Div {
 }
 
 /// `.chk`: an 18 px box and its label; `mixed` draws the dash of a part-checked folder. A Tab
-/// stop: Space (or Enter) ticks it, and the keyboard's focus shows as a ring round box and
-/// label.
+/// stop: Space (or Enter) ticks it, and who walks with Tab sees box and label washed.
 pub fn check(
     id: impl Into<SharedString>,
     checked: bool,
@@ -816,8 +815,6 @@ pub fn check(
     label: impl IntoElement,
     p: &Palette,
 ) -> Stateful<Div> {
-    // In a dialog's body.
-    let ring = theme::focus_ring_on(p, p.surface);
     div()
         .id(id.into())
         .min_w_0()
@@ -827,10 +824,56 @@ pub fn check(
         .rounded(theme::r(4.))
         .cursor_pointer()
         .tab_index(0)
-        .focus_visible(move |s| s.shadow(ring))
+        .focus_visible(theme::key_wash)
         .key_spot()
         .child(theme::check_box(checked, mixed, p))
         .child(div().min_w_0().child(label))
+}
+
+/// The line that opens and closes a dialog's rare fields: «Ещё параметры», and while they are
+/// closed what they are set to, so nothing is hidden unseen. The caller adds the click.
+pub fn more_line(id: &'static str, open: bool, said: &[String], p: &Palette) -> Stateful<Div> {
+    let hover = p.text;
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        // Tab reaches it, Enter or Space opens it, as the dialog's buttons.
+        .tab_index(0)
+        .focus_visible(theme::key_wash)
+        .key_spot()
+        .rounded(theme::r(4.))
+        .mt(px(14.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .cursor_pointer()
+        .text_size(theme::fs(12.))
+        .text_color(p.text_2)
+        .hover(move |s| s.text_color(hover))
+        .child(glyph_el(
+            if open {
+                glyph::CHEVRON_DOWN
+            } else {
+                glyph::CHEVRON_RIGHT
+            },
+            12.,
+        ))
+        .child(
+            div()
+                .flex_shrink_0()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text)
+                .child(L("More options", "Ещё параметры")),
+        )
+        .when(!open, |d| {
+            d.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(p.text_3)
+                    .child(said.join(" · ")),
+            )
+        })
 }
 
 /// `.input` (and `.g-mask input`, `.field textarea`): the frame around a gpui-component input
@@ -843,10 +886,8 @@ pub fn input_frame(focused: bool, bad: bool, p: &Palette) -> Div {
         .border_1()
         .border_color(if bad {
             p.red
-        } else if focused {
-            p.k
         } else {
-            p.line_2
+            theme::field_edge(focused, p)
         })
         .text_size(theme::fs(13.))
         .text_color(p.text)
@@ -1092,7 +1133,7 @@ pub fn select<V: 'static>(
         .pr(px(6.))
         .rounded(theme::r(6.))
         .border_1()
-        .border_color(if is_open { p.k } else { p.line })
+        .border_color(if is_open { p.text_3 } else { p.line })
         .bg(p.raise_2)
         .flex()
         .items_center()

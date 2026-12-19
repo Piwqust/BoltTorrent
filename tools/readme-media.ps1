@@ -26,9 +26,9 @@ param(
     [string[]]$Only = @(),
     [ValidateSet("en", "ru")][string]$Lang = "en",
     [string]$Work,
-    # Where the update's button is in the 1120x740 window (its words, so its middle, change).
-    [string]$UpdateCheck = "948,202",
-    [string]$UpdateGo = "905,211",
+    # Where the update's button is in the 1120x740 window (its words, so its ends, change; both languages cover these).
+    [string]$UpdateCheck = "1019,208",
+    [string]$UpdateGo = "955,215",
     # Keep the window's pictures and films already in -Work (to lay them out or encode them again).
     [switch]$Reuse
 )

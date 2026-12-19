@@ -24,7 +24,10 @@ use crate::{
 };
 
 /// Round 21: big lists draw only what is in sight.
+mod awards;
 mod big;
+/// Round 25: how much time the speed charts show.
+mod chart;
 /// Round 21: the details, their share limits, boxes, trackers and HTTP sources.
 mod classic;
 mod details;
@@ -36,6 +39,10 @@ mod vpn;
 mod keyboard;
 /// Selection, filtering and row commands on the demo engine.
 mod list;
+/// Round 25: the road of copies.
+mod miles;
+/// Round 25: Tablo's table.
+mod table;
 /// Round 14: «Что починить» and the two halves for dropped files.
 mod troubles;
 /// Round 14, ideas 2 and 4: «Здоровье Эфира» and the health mark in a row.
@@ -44,6 +51,14 @@ mod health;
 mod updates;
 /// Round 21: the add dialogs' queue, "Add links" closed while it adds.
 mod dialogs;
+/// Round 25: tabs dragged into another order, hidden troubles, no box round what is picked.
+mod review25;
+/// Round 25: the row menu, the palette, the speed menu, adding and making a torrent.
+mod flow25;
+/// Rounds 25 and 26: the size of Settings, its table of contents and Appearance's preview.
+mod settings;
+/// Round 25: Statistics of one direction alone.
+mod stats;
 
 /// The text boxes made so far, in the order they were made.
 #[derive(Clone, Default)]
@@ -159,7 +174,8 @@ fn open_on(
     prefs.appearance.motion = crate::appearance::MotionPref::Reduced;
     let model = cx.new(|cx| AppModel::new_with_prefs(backend, prefs, None, start, cx));
     let m = model.clone();
-    let (w, h) = crate::theme::size::WINDOW_DEFAULT;
+    // The same window on every system: the checks below point at places in it.
+    let (w, h) = crate::theme::Fit::DESIGN.window;
     let window = cx.open_window(
         gpui_kit::size(gpui_kit::px(w), gpui_kit::px(h)),
         |window, cx| {
@@ -493,7 +509,7 @@ const LINKS_PLACEHOLDER: &str = "magnet:?xt=urn:btih:…\nhttps://example.org/re
 #[gpui_kit::test]
 fn ctrl_v_pastes_into_the_list_search_tablo(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
-    let search = w.find(&["Find", "Найти"]);
+    let search = w.find(&["Find in the list", "Найти в списке"]);
     w.click(&search);
     assert!(
         search.focused(&mut w.cx),
@@ -528,7 +544,7 @@ fn ctrl_v_outside_a_text_box_still_adds_the_link(cx: &mut TestAppContext) {
 /// A click on the first row of the list: it takes the focus (and the keys of a listbox).
 fn click_first_row(w: &mut Win, look: Look) {
     let below = match look {
-        Look::Tablo => w.find(&["Find", "Найти"]),
+        Look::Tablo => w.find(&["Find in the list", "Найти в списке"]),
         Look::Classic => w.find(&["Filter torrents", "Фильтр раздач"]),
     };
     let at = below.center(&mut w.cx);
@@ -622,7 +638,7 @@ fn ctrl_v_pastes_into_the_classic_filter(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn escape_in_the_list_search_empties_it(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
-    let search = w.find(&["Find", "Найти"]);
+    let search = w.find(&["Find in the list", "Найти в списке"]);
     w.click(&search);
     w.type_text("arch");
     assert_eq!(w.read(|m| m.search.clone()), "arch");
@@ -1250,6 +1266,8 @@ fn changed_by_you_lists_resets_one_and_resets_all_with_undo(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn often_needed_brings_its_row_into_sight(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
+    // The line stands where there is no room for the table of contents.
+    w.cx.simulate_resize(gpui_kit::size(px(960.), px(640.)));
     w.update_model(|m, cx| {
         m.open_settings(true, Some(crate::model::SettingsSection::Downloads), cx)
     });
@@ -1274,9 +1292,10 @@ fn often_needed_brings_its_row_into_sight(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn every_often_needed_link_has_its_row(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
+    w.cx.simulate_resize(gpui_kit::size(px(960.), px(640.)));
     let air = w.read(|m| m.air_on());
     for s in crate::model::SettingsSection::ALL {
-        let ids = crate::views::settings::often_ids(s, air);
+        let ids = crate::views::settings::often_ids(s, air, Look::Tablo);
         if ids.is_empty() {
             continue;
         }

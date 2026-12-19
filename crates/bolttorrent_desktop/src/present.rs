@@ -159,46 +159,42 @@ pub fn line(t: &Torrent, queue_no: Option<u32>) -> String {
             parts.push(queued_text(queue_no));
             parts.push(bytes(t.selected_bytes));
         }
-        StateName::Paused => {
-            parts.push(L("paused", "пауза").to_owned());
-            parts.push(if t.finished {
-                l2(
-                    format!("downloaded, shared {c}"),
-                    format!("скачано, роздано {c}"),
-                )
-            } else {
-                let p = percent(t.progress_bytes as f64 / t.selected_bytes.max(1) as f64);
-                let size = bytes(t.selected_bytes);
-                l2(format!("{p} of {size}"), format!("{p} из {size}"))
-            });
-        }
+        // Its sign and the right column say that it stands.
+        StateName::Paused => parts.push(if t.finished {
+            l2(
+                format!("downloaded, shared {c}"),
+                format!("скачано, роздано {c}"),
+            )
+        } else {
+            of(t.progress_bytes, t.selected_bytes)
+        }),
         StateName::Seeding => {
             parts.push(match t.ratio_limit {
                 Some(limit) => {
                     let limit = ratio(limit as f64);
                     l2(
-                        format!("downloaded · seeding to {limit}, now {c}"),
-                        format!("скачано · раздаём до {limit}, сейчас {c}"),
+                        format!("downloaded · seeding to {limit}"),
+                        format!("скачано · раздаём до {limit}"),
                     )
                 }
                 None => match (t.seed_time_limit_mins, t.inactive_limit_mins) {
                     (Some(m), _) => {
                         let d = duration(u64::from(m) * 60);
                         l2(
-                            format!("downloaded · seeding for {d} at most, {c}"),
-                            format!("скачано · раздаём не дольше {d}, {c}"),
+                            format!("downloaded · seeding for {d} at most"),
+                            format!("скачано · раздаём не дольше {d}"),
                         )
                     }
                     (None, Some(m)) => {
                         let d = duration(u64::from(m) * 60);
                         l2(
-                            format!("downloaded · seeding until idle for {d}, {c}"),
-                            format!("скачано · раздаём до простоя в {d}, {c}"),
+                            format!("downloaded · seeding until idle for {d}"),
+                            format!("скачано · раздаём до простоя в {d}"),
                         )
                     }
                     (None, None) => l2(
-                        format!("downloaded · seeding with no limit, {c}"),
-                        format!("скачано · раздаём без предела, {c}"),
+                        "downloaded · seeding with no limit".to_owned(),
+                        "скачано · раздаём без предела".to_owned(),
                     ),
                 },
             });
@@ -549,6 +545,10 @@ fn ru_part(s: &str) -> Option<String> {
             "В magnet-ссылке нет хеша BitTorrent v1",
         ),
         (
+            "Could not fetch magnet metadata within 60 seconds",
+            "За минуту никто не прислал список файлов",
+        ),
+        (
             "Could not fetch magnet metadata",
             "Не удалось получить данные по magnet-ссылке",
         ),
@@ -856,19 +856,27 @@ fn adapter_lost(reason: &str) -> String {
     )
 }
 
-/// "5 full copies given away" / "Отдано 5 полных копий"; one copy is the first.
+/// "5 full copies given away" / "Отдано 5 полных копий"; one copy is the first. A milestone that
+/// opens a rank names it: "10 full copies given away: a Tree now".
 pub fn copies_given(n: u32) -> String {
-    if n <= 1 {
-        return L("First full copy given away", "Ушла первая полная копия").to_owned();
-    }
-    let w = crate::i18n::plural(
-        u64::from(n),
-        ["full copy", "full copies"],
-        ["полная копия", "полные копии", "полных копий"],
-    );
-    match lang() {
-        Lang::En => format!("{n} {w} given away"),
-        Lang::Ru => format!("Отдано {n} {w}"),
+    let given = if n <= 1 {
+        L("First full copy given away", "Ушла первая полная копия").to_owned()
+    } else {
+        let w = crate::i18n::plural(
+            u64::from(n),
+            ["full copy", "full copies"],
+            ["полная копия", "полные копии", "полных копий"],
+        );
+        let n = crate::views::classic::grouped(u64::from(n));
+        match lang() {
+            Lang::En => format!("{n} {w} given away"),
+            Lang::Ru => format!("Отдано {n} {w}"),
+        }
+    };
+    match (crate::miles::Rank::opened_by(n.max(1)), lang()) {
+        (Some(r), Lang::En) => format!("{given}: a {} now", r.name()),
+        (Some(r), Lang::Ru) => format!("{given}: теперь {}", r.name()),
+        (None, _) => given,
     }
 }
 
@@ -902,6 +910,7 @@ pub fn event_text(e: &EngineEvent) -> String {
         EventKind::Copies => {
             return copies_given(e.text.trim().parse().unwrap_or(2));
         }
+        EventKind::FirstCopy => return copies_given(1),
         EventKind::Upload => {
             if let Some(s) = crate::api::UploadSpell::parse(&e.text) {
                 return spell_text(&s);
@@ -917,7 +926,6 @@ pub fn event_text(e: &EngineEvent) -> String {
             EventKind::AdapterBack => Some("Адаптер снова на месте"),
             EventKind::CheckDone => Some("Файлы проверены"),
             EventKind::DownloadDone => Some("Скачано"),
-            EventKind::FirstCopy => Some("Отдана первая полная копия"),
             EventKind::Added => Some("Добавлено"),
             EventKind::Removed => Some("Убрано"),
             _ => None,

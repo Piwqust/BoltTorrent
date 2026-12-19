@@ -12,7 +12,11 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
-use crate::{api::Kind, i18n::L, model::PaneTab};
+use crate::{
+    api::Kind,
+    i18n::L,
+    model::{Order, PaneTab, ViewMode},
+};
 
 // ---- reading leniently ----------------------------------------------------------------------
 
@@ -41,6 +45,32 @@ fn pick_list<T: DeserializeOwned>(m: &Map<String, Value>, k: &str, slot: &mut Ve
 fn pick_f32(m: &Map<String, Value>, k: &str, slot: &mut f32) {
     if let Some(x) = m.get(k).and_then(Value::as_f64).filter(|x| x.is_finite()) {
         *slot = x as f32;
+    }
+}
+
+/// The widths of a table's columns: those it knows, with a number.
+fn pick_widths(m: &Map<String, Value>) -> BTreeMap<Column, f32> {
+    let Some(Value::Object(w)) = m.get("widths") else {
+        return BTreeMap::new();
+    };
+    w.iter()
+        .filter_map(|(k, v)| {
+            let c = Column::deserialize(Value::String(k.clone())).ok()?;
+            let x = v.as_f64().filter(|x| x.is_finite())?;
+            Some((c, x as f32))
+        })
+        .collect()
+}
+
+/// A saved table lists every column it knew: one of `extra` that came since waits in the menu,
+/// as it does in a new layout.
+fn hide_new(m: &Map<String, Value>, extra: &[Column], hidden: &mut Vec<Column>) {
+    for c in extra {
+        let name = serde_json::to_value(c).unwrap_or_default();
+        let knew = matches!(m.get("columns"), Some(Value::Array(a)) if a.contains(&name));
+        if !knew && !hidden.contains(c) {
+            hidden.push(*c);
+        }
     }
 }
 
@@ -99,9 +129,10 @@ fn toggle<T: PartialEq>(v: &mut Vec<T>, x: T) {
     }
 }
 
-// ---- Classic: the table's columns -------------------------------------------------------------
+// ---- the tables' columns -----------------------------------------------------------------------
 
-/// The columns of Classic's table (`.t-cols` of variant A).
+/// The columns of the two tables: Classic's (`.t-cols` of variant A) and Tablo's («Таблица»,
+/// `ListTable`), each with an arrangement of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Column {
@@ -133,6 +164,8 @@ pub enum Column {
     Folder,
     /// Distributed copies among the connected peers (qBittorrent's Availability).
     Availability,
+    /// What went out in the last 24 hours, hour by hour.
+    Day,
 }
 
 /// The gap between cells and the padding at the table's sides.
@@ -146,7 +179,7 @@ pub const NAME_WIDE: f32 = 300.;
 pub const COL_MAX: f32 = 420.;
 
 impl Column {
-    pub const ALL: [Column; 23] = [
+    pub const ALL: [Column; 24] = [
         Column::Num,
         Column::Name,
         Column::Category,
@@ -170,11 +203,12 @@ impl Column {
         Column::Limits,
         Column::Folder,
         Column::Availability,
+        Column::Day,
     ];
 
     /// The columns that wait in the header's menu until the user shows them: with all of them
     /// the table would be a spreadsheet.
-    pub const EXTRA: [Column; 11] = [
+    pub const EXTRA: [Column; 12] = [
         Column::Tags,
         Column::Tracker,
         Column::Added,
@@ -186,10 +220,12 @@ impl Column {
         Column::Limits,
         Column::Folder,
         Column::Availability,
+        Column::Day,
     ];
 
     /// The columns a narrowing window lets go of, first to go first.
-    pub const DROP: [Column; 18] = [
+    pub const DROP: [Column; 19] = [
+        Column::Day,
         Column::Availability,
         Column::Limits,
         Column::Seeding,
@@ -223,6 +259,7 @@ impl Column {
         &[
             Column::Down,
             Column::Up,
+            Column::Day,
             Column::Seeds,
             Column::Peers,
             Column::Availability,
@@ -267,6 +304,7 @@ impl Column {
             Column::Limits => 120.,
             Column::Folder => 170.,
             Column::Availability => 58.,
+            Column::Day => 112.,
         }
     }
 
@@ -306,6 +344,7 @@ impl Column {
             Column::Limits => L("Limits", "Пределы"),
             Column::Folder => L("Folder", "Папка"),
             Column::Availability => L("Avail.", "Доступн."),
+            Column::Day => L("24 hours", "За сутки"),
         }
     }
 
@@ -323,6 +362,7 @@ impl Column {
             Column::Left => L("Left to download", "Осталось скачать"),
             Column::Seeding => L("Time seeding", "Время раздачи"),
             Column::Limits => L("Its own limits", "Свои пределы"),
+            Column::Day => L("Sent in 24 hours, a chart", "Отдано за сутки, график"),
             c => c.label(),
         }
     }
@@ -643,15 +683,7 @@ impl From<Value> for ClassicLayout {
         let mut l = Self::default();
         pick_list(&m, "columns", &mut l.columns);
         pick_list(&m, "hidden", &mut l.hidden);
-        // A saved layout lists every column it knew: one that came since shows or waits in the
-        // menu as it does in a new layout.
-        for c in Column::EXTRA {
-            let name = serde_json::to_value(c).unwrap_or_default();
-            let knew = matches!(m.get("columns"), Some(Value::Array(a)) if a.contains(&name));
-            if !knew && !l.hidden.contains(&c) {
-                l.hidden.push(c);
-            }
-        }
+        hide_new(&m, &Column::EXTRA, &mut l.hidden);
         pick(&m, "wide", &mut l.wide);
         pick(&m, "sort", &mut l.sort);
         pick(&m, "then", &mut l.then);
@@ -663,16 +695,7 @@ impl From<Value> for ClassicLayout {
         pick_list(&m, "hidden_tools", &mut l.hidden_tools);
         pick(&m, "speed_card", &mut l.speed_card);
         pick(&m, "hide_empty", &mut l.hide_empty);
-        if let Some(Value::Object(w)) = m.get("widths") {
-            l.widths = w
-                .iter()
-                .filter_map(|(k, v)| {
-                    let c = Column::deserialize(Value::String(k.clone())).ok()?;
-                    let x = v.as_f64().filter(|x| x.is_finite())?;
-                    Some((c, x as f32))
-                })
-                .collect();
-        }
+        l.widths = pick_widths(&m);
         pick(&m, "side", &mut l.side);
         pick_f32(&m, "side_w", &mut l.side_w);
         pick_list(&m, "sections", &mut l.sections);
@@ -963,10 +986,214 @@ pub const INSPECTOR_MAX: f32 = 520.;
 /// below it the list's header no longer fits on its lines.
 pub const LIST_MIN: f32 = 690.;
 
+/// The columns of Tablo's table («Таблица»): which show, in what order and how wide, and what
+/// its rows are gathered under. The name is always there and always first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Value")]
+pub struct ListTable {
+    /// Every column of `ListTable::ALL` once, in the table's order.
+    pub columns: Vec<Column>,
+    pub hidden: Vec<Column>,
+    /// Widths set by hand; the others are as wide as what they show.
+    pub widths: BTreeMap<Column, f32>,
+    /// By state only while the list is in the order «по состоянию» (`ListTable::groups_by`).
+    pub group: GroupBy,
+    /// The line of sums under the rows.
+    pub totals: bool,
+}
+
+impl Default for ListTable {
+    fn default() -> Self {
+        Self {
+            columns: Self::ALL.to_vec(),
+            hidden: Self::EXTRA.to_vec(),
+            widths: BTreeMap::new(),
+            group: GroupBy::Status,
+            totals: true,
+        }
+    }
+}
+
+impl From<Value> for ListTable {
+    fn from(v: Value) -> Self {
+        let m = object(v);
+        let mut l = Self::default();
+        pick_list(&m, "columns", &mut l.columns);
+        pick_list(&m, "hidden", &mut l.hidden);
+        hide_new(&m, &Self::EXTRA, &mut l.hidden);
+        pick(&m, "group", &mut l.group);
+        pick(&m, "totals", &mut l.totals);
+        l.widths = pick_widths(&m);
+        l.normalized()
+    }
+}
+
+impl ListTable {
+    /// Every column it can show, in the order out of the box (Classic's «#» is not one: the rows
+    /// have no number here).
+    pub const ALL: [Column; 23] = [
+        Column::Name,
+        Column::Category,
+        Column::Status,
+        Column::Progress,
+        Column::Down,
+        Column::Up,
+        Column::Day,
+        Column::Peers,
+        Column::Size,
+        Column::Uploaded,
+        Column::Tracker,
+        Column::Added,
+        Column::Tags,
+        Column::Eta,
+        Column::Left,
+        Column::Downloaded,
+        Column::Ratio,
+        Column::Seeds,
+        Column::Availability,
+        Column::Limits,
+        Column::Seeding,
+        Column::Finished,
+        Column::Folder,
+    ];
+
+    /// Those that wait in the menu of the heading until the user shows them.
+    pub const EXTRA: [Column; 11] = [
+        Column::Tags,
+        Column::Eta,
+        Column::Left,
+        Column::Downloaded,
+        Column::Ratio,
+        Column::Seeds,
+        Column::Availability,
+        Column::Limits,
+        Column::Seeding,
+        Column::Finished,
+        Column::Folder,
+    ];
+
+    /// What a narrowing table lets go of, first to go first: what the wide window only adds,
+    /// then what the user asked for himself, then the size and the peers. The state, the
+    /// progress and the speeds stay to the last.
+    pub const DROP: [Column; 18] = [
+        Column::Tracker,
+        Column::Category,
+        Column::Added,
+        Column::Uploaded,
+        Column::Day,
+        Column::Folder,
+        Column::Finished,
+        Column::Seeding,
+        Column::Limits,
+        Column::Availability,
+        Column::Seeds,
+        Column::Ratio,
+        Column::Downloaded,
+        Column::Left,
+        Column::Tags,
+        Column::Eta,
+        Column::Peers,
+        Column::Size,
+    ];
+
+    pub fn normalized(mut self) -> Self {
+        complete(&mut self.columns, &Self::ALL);
+        let first = self.columns[0];
+        move_in(&mut self.columns, Column::Name, Some(first), false);
+        dedup(&mut self.hidden);
+        self.hidden.retain(|c| *c != Column::Name);
+        self.widths.retain(|c, _| *c != Column::Name && Self::ALL.contains(c));
+        for (c, w) in self.widths.iter_mut() {
+            *w = w.clamp(c.min_width(), COL_MAX);
+        }
+        self
+    }
+
+    /// The columns the user keeps, after the name.
+    pub fn shown(&self) -> Vec<Column> {
+        self.columns
+            .iter()
+            .copied()
+            .filter(|c| *c != Column::Name && !self.hidden.contains(c))
+            .collect()
+    }
+
+    pub fn toggle_column(&mut self, c: Column) {
+        if c != Column::Name {
+            toggle(&mut self.hidden, c);
+        }
+    }
+
+    /// `c` before or after `target`; dropped on the name it comes right after it.
+    pub fn move_column(&mut self, c: Column, target: Column, after: bool) {
+        if c != Column::Name {
+            move_in(&mut self.columns, c, Some(target), after || target == Column::Name);
+        }
+    }
+
+    pub fn set_width(&mut self, c: Column, w: f32) {
+        if c != Column::Name && w.is_finite() {
+            self.widths.insert(c, w.clamp(c.min_width(), COL_MAX));
+        }
+    }
+
+    pub fn reset_columns(&mut self) {
+        let d = Self::default();
+        self.columns = d.columns;
+        self.hidden = d.hidden;
+        self.widths = d.widths;
+    }
+
+    /// What the rows are gathered under in this order. The states' headings go with the order
+    /// «по состоянию» alone: in any other they would tear apart the very row the user asked for.
+    pub fn groups_by(&self, order: Order) -> GroupBy {
+        if self.group == GroupBy::Status && order.by != crate::model::SortKey::State {
+            GroupBy::None
+        } else {
+            self.group
+        }
+    }
+}
+
+/// How Tablo's lists are ordered: the merged one and each network's own.
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(from = "Value")]
+pub struct Orders {
+    pub all: Order,
+    pub air: Order,
+    pub intake: Order,
+}
+
+impl From<Value> for Orders {
+    fn from(v: Value) -> Self {
+        let m = object(v);
+        let mut o = Self::default();
+        pick(&m, "all", &mut o.all);
+        pick(&m, "air", &mut o.air);
+        pick(&m, "intake", &mut o.intake);
+        o
+    }
+}
+
+impl Orders {
+    /// The order of the list of `scope` (none: the merged one).
+    pub fn of(&mut self, scope: Option<Kind>) -> &mut Order {
+        match scope {
+            None => &mut self.all,
+            Some(Kind::Air) => &mut self.air,
+            Some(Kind::Intake) => &mut self.intake,
+        }
+    }
+}
+
 /// «Табло».
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(from = "Value")]
 pub struct TabloLayout {
+    /// «Строки» or «Таблица», as last chosen.
+    pub view: ViewMode,
+    pub orders: Orders,
+    pub table: ListTable,
     /// The row of tiles shows.
     pub hero: bool,
     /// The tiles are folded to one line (Ctrl+H).
@@ -982,6 +1209,9 @@ pub struct TabloLayout {
 impl Default for TabloLayout {
     fn default() -> Self {
         Self {
+            view: ViewMode::Rows,
+            orders: Orders::default(),
+            table: ListTable::default(),
             hero: true,
             compact: false,
             tiles: Tile::ALL.to_vec(),
@@ -996,6 +1226,9 @@ impl From<Value> for TabloLayout {
     fn from(v: Value) -> Self {
         let m = object(v);
         let mut l = Self::default();
+        pick(&m, "view", &mut l.view);
+        pick(&m, "orders", &mut l.orders);
+        pick(&m, "table", &mut l.table);
         pick(&m, "hero", &mut l.hero);
         pick(&m, "compact", &mut l.compact);
         pick_list(&m, "tiles", &mut l.tiles);
@@ -1410,6 +1643,45 @@ mod tests {
         assert_eq!(c.sections[0], Section::Trackers);
         c.step_section(Section::Trackers, false);
         assert_eq!(c.sections[..2], [Section::Status, Section::Trackers]);
+    }
+
+    #[test]
+    fn tablos_table_is_kept_and_an_old_file_still_opens() {
+        use crate::model::SortKey;
+        // A file from before the table had columns of its own.
+        let old = read(r#"{"tablo": {"compact": true}}"#);
+        assert_eq!(old.tablo.table, ListTable::default());
+        assert_eq!((old.tablo.view, old.tablo.orders), (ViewMode::Rows, Orders::default()));
+
+        let mut l = Layout::default();
+        l.tablo.view = ViewMode::Table;
+        *l.tablo.orders.of(Some(Kind::Air)) = Order { by: SortKey::Col(Column::Day), turned: true };
+        let t = &mut l.tablo.table;
+        t.toggle_column(Column::Ratio);
+        t.toggle_column(Column::Name);
+        t.move_column(Column::Ratio, Column::Name, false);
+        t.move_column(Column::Name, Column::Size, true);
+        t.set_width(Column::Up, 5.);
+        t.group = GroupBy::Tracker;
+        t.totals = false;
+        assert_eq!(t.columns[..2], [Column::Name, Column::Ratio], "the name stays first");
+        assert_eq!(t.shown()[0], Column::Ratio);
+        assert_eq!(t.widths[&Column::Up], Column::Up.min_width());
+        assert_eq!(read(&serde_json::to_string(&l).unwrap()), l);
+
+        // Words of a newer version, a column that does not exist here, junk.
+        let t = read(
+            r#"{"tablo": {"view": "map", "orders": {"all": {"by": "moon", "turned": true}},
+                "table": {"columns": ["size", "num", "comet", "name"], "hidden": ["name", "up"],
+                    "group": "weather", "widths": {"num": 90, "down": 100}}}}"#,
+        )
+        .tablo;
+        assert_eq!((t.view, t.orders.all.by), (ViewMode::Rows, SortKey::State));
+        assert_eq!(t.table.columns[..2], [Column::Name, Column::Size]);
+        assert_eq!(t.table.columns.len(), ListTable::ALL.len());
+        assert_eq!(t.table.hidden[0], Column::Up);
+        assert_eq!(t.table.group, GroupBy::Status);
+        assert_eq!(t.table.widths.len(), 1);
     }
 
     #[test]

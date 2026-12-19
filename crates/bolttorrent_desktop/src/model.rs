@@ -16,14 +16,16 @@ use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 
 use crate::{
     api::{
-        AfterDone, AppSettings, Award, AwardState, Backend, BackendEvent, Call, DailyHistory,
+        AfterDone, AppSettings, Award, AwardState, Backend, BackendEvent, Call, ChartSpan,
+        DailyHistory,
         DayTotal, EngineEvent, EngineOptions, EngineSettings, EventKind, History, Kind, Link,
         LogLine, Snapshot, Source, SpeedMode, StateName, ThemePref, Torrent, WindowShare,
     },
     appearance::Appearance,
     format::{duration, speed},
     i18n::{L, Lang, lang},
-    layout::{Layout, Panel},
+    layout::{Column, Layout, Panel},
+    miles::{Grown, Rank},
     prefs::{LastOpen, Look, Prefs},
     tabs::{TabId, Tabs},
 };
@@ -140,7 +142,8 @@ impl<T> PerKind<T> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum SortKey {
     #[default]
     State,
@@ -150,9 +153,21 @@ pub enum SortKey {
     Progress,
     Added,
     Ratio,
+    /// A column of the table that the menu «Сортировка» has no line of its own for.
+    Col(Column),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+/// The order of one of Tablo's lists: by what, and whether turned round (the smallest first, the
+/// names from the end).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Order {
+    pub by: SortKey,
+    #[serde(default)]
+    pub turned: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ViewMode {
     #[default]
     Rows,
@@ -383,6 +398,8 @@ pub struct Toast {
     pub power: Option<AfterDone>,
     /// Achievements it announces, with their badges (`views::achievements`); empty for a note.
     pub awards: Vec<Award>,
+    /// An icon of the set in place of the dot: what the note is about.
+    pub icon: Option<&'static str>,
 }
 
 impl Toast {
@@ -425,6 +442,8 @@ pub struct StartOptions {
     pub section: Option<SettingsSection>,
     /// "a-b": minutes ago, from and to.
     pub brush: Option<(u64, u64)>,
+    /// `chart=30m|3h|12h|24h|7d|30d`: the span of the speed chart (and of Classic's speed tab).
+    pub chart: Option<ChartSpan>,
     /// The search window's query.
     pub q: Option<String>,
     /// `src=none`: the add dialog opens on its first step.
@@ -437,12 +456,15 @@ pub struct StartOptions {
     pub rss: Option<String>,
     /// `indexers=none`: the demo engine forgets its indexers (search's empty state).
     pub indexers_none: bool,
-    /// `stats-period=7d|30d|12m|all`: the period Statistics opens on.
+    /// `stats-period=1d|7d|30d|12m|all`: the period Statistics opens on.
     pub stats_period: Option<String>,
+    /// `stats-flow=all|sent|received`: what Statistics tells of.
+    pub stats_flow: Option<crate::prefs::Flow>,
     /// `stats-hover=<column>[,<weekday>,<hour>]`: Statistics as if pointed at (for pictures).
     pub stats_hover: Option<String>,
-    /// `settings-show=changed|help:<row id>|jump:<row id>`: Settings opens on «Изменено
-    /// вами», with a row's «?» card out, or brought to a row by «Часто нужно» (for pictures).
+    /// `settings-show=changed|tall|help:<row id>|jump:<row id>`: Settings opens on «Изменено
+    /// вами», as high as the window, with a row's «?» card out, or brought to a row by «Часто
+    /// нужно» (for pictures).
     pub settings_show: Option<String>,
 }
 
@@ -464,7 +486,12 @@ pub struct RaisePanel(pub Panel);
 pub struct AppModel {
     backend: Arc<dyn Backend>,
     pub snap: Option<Arc<Snapshot>>,
+    /// The last half hour, second by second.
     pub history: Option<History>,
+    /// The longer histories the charts show now (`model_chart.rs`), and how many times a chart
+    /// was asked for another one.
+    pub(crate) trends: Vec<(ChartSpan, History)>,
+    pub(crate) chart_turn: u32,
     /// What each download received minute by minute, counted by the window (`Received`).
     pub received: HashMap<String, Received>,
     /// The engine's journal, newest first.
@@ -492,8 +519,6 @@ pub struct AppModel {
     pub rss_rev: u64,
     /// `--rss rules|test`: what the RSS window opens on, taken by it once.
     pub rss_start: Option<String>,
-    /// `--stats-period`: the period Statistics shows until one is picked there.
-    pub stats_start: Option<String>,
     /// `--stats-hover`: where Statistics is pointed at when it first shows.
     pub stats_hover: Option<String>,
     /// `--settings-show`: what Settings shows when it first opens, taken by it once.
@@ -529,10 +554,9 @@ pub struct AppModel {
     /// Fixed end of a Shift range. A hash survives a reorder, a row number would not.
     range_anchor: Option<String>,
     pub filter: PerKind<Filter>,
-    pub sort: PerKind<SortKey>,
-    /// The merged tab's own filter and order (`cur_filter`, `cur_sort`).
+    /// The merged tab's own filter (`cur_filter`).
     pub merged_filter: Filter,
-    pub merged_sort: SortKey,
+    /// «Строки» or «Таблица»: the layout's, unless the command line asked for one.
     pub view: ViewMode,
     /// The side column in the table view, opened on demand.
     pub side_open: bool,
@@ -546,7 +570,12 @@ pub struct AppModel {
     /// by it once.
     pub create_path: Option<String>,
     /// The list «Что починить» (`views::fixes`) is open, over whatever tab is.
+    /// Goes up when the details are asked for while they already show: the panel lights up for a
+    /// moment, so that the command does not look like nothing.
+    pub details_called: usize,
     pub fixes_open: bool,
+    /// The hidden troubles are unfolded at the foot of that list.
+    pub fixes_hidden: bool,
     /// Where its badge was drawn last (the title bar in Tablo, the status bar in Classic): the
     /// list hangs from it.
     pub fixes_at: Rc<std::cell::Cell<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>,
@@ -608,6 +637,10 @@ pub struct AppModel {
     /// The main window is on screen (not hidden in the tray, minimized or covered): the views'
     /// own loads (piece maps, peers, files) wait while it is not.
     pub shown: bool,
+    /// The torrents whose new rank no note has told of yet, and the note that is out with the
+    /// ones it names (`miles::grown`).
+    grown: Vec<Grown>,
+    grown_toast: Option<(u64, Vec<Grown>)>,
     /// The lock, the open question and the refresh interval (`views::session_ctl`).
     pub win: crate::views::session_ctl::WindowState,
     /// New versions of BoltTorrent (`model_update.rs`).
@@ -670,7 +703,6 @@ impl AppModel {
             log_lines: Vec::new(),
             rss_rev: 0,
             rss_start: None,
-            stats_start: None,
             stats_hover: None,
             settings_start: None,
             mode: start.mode.or(prefs.last.tab).unwrap_or(Kind::Intake),
@@ -682,6 +714,8 @@ impl AppModel {
             search: String::new(),
             brush: None,
             shares: None,
+            trends: Vec::new(),
+            chart_turn: 0,
             gate: None,
             inbox: Vec::new(),
             gate_at: 1,
@@ -693,10 +727,8 @@ impl AppModel {
             picked: Vec::new(),
             range_anchor: None,
             filter: PerKind::default(),
-            sort: PerKind::default(),
             merged_filter: Filter::All,
-            merged_sort: SortKey::State,
-            view: start.view.unwrap_or_default(),
+            view: start.view.unwrap_or(prefs.layout.tablo.view),
             side_open: false,
             logs_open: false,
             rss_open: false,
@@ -704,7 +736,9 @@ impl AppModel {
             search_query: String::new(),
             create_open: false,
             create_path: None,
+            details_called: 0,
             fixes_open: false,
+            fixes_hidden: false,
             fixes_at: Rc::default(),
             fixes_shut_at: None,
             run_unix: unix_now(),
@@ -736,6 +770,8 @@ impl AppModel {
             start: Some(start),
             layout_save: None,
             shown: true,
+            grown: Vec::new(),
+            grown_toast: None,
             win: Default::default(),
             update: Default::default(),
             update_watch: Default::default(),
@@ -895,7 +931,7 @@ impl AppModel {
         }
     }
 
-    /// The list's filter and order: each tab keeps its own, the merged tab too.
+    /// The list's filter: each tab keeps its own, the merged tab too.
     pub fn cur_filter(&self) -> Filter {
         if self.merged() {
             self.merged_filter
@@ -904,12 +940,10 @@ impl AppModel {
         }
     }
 
-    pub fn cur_sort(&self) -> SortKey {
-        if self.merged() {
-            self.merged_sort
-        } else {
-            *self.sort.get(self.mode)
-        }
+    /// The list's order: each tab keeps its own, the merged tab too.
+    pub fn cur_order(&self) -> Order {
+        let mut o = self.prefs.layout.tablo.orders;
+        *o.of(self.scope())
     }
 
     /// How many torrents of a tab are busy: giving something away (Air) or downloading
@@ -986,8 +1020,13 @@ impl AppModel {
         let rx = b.events();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let first =
-                futures::future::try_join4(b.snapshot(), b.history(), b.app_settings(), b.logs())
-                    .await;
+                futures::future::try_join4(
+                    b.snapshot(),
+                    b.history(ChartSpan::HalfHour),
+                    b.app_settings(),
+                    b.logs(),
+                )
+                .await;
             let ok = this.update(cx, |m, cx| match first {
                 Ok((snap, history, app, logs)) => m.connected(snap, history, app, logs, cx),
                 Err(e) => {
@@ -1019,7 +1058,11 @@ impl AppModel {
                     .timer(Duration::from_secs(60))
                     .await;
                 let Ok(daily) = b.daily().await else { continue };
-                if this.update(cx, |m, cx| m.set_daily(daily, cx)).is_err() {
+                let told = this.update(cx, |m, cx| {
+                    m.set_daily(daily, cx);
+                    m.load_trends(cx);
+                });
+                if told.is_err() {
                     break;
                 }
             }
@@ -1042,6 +1085,7 @@ impl AppModel {
         self.snap = Some(Arc::new(snap));
         self.settle_mode();
         self.history = Some(history);
+        self.load_trends(cx);
         crate::format::set_eta_seconds(app.eta_seconds);
         self.app = Some(app.clone());
         // Locked when it last closed, and there is no password any more: nothing to ask for.
@@ -1108,11 +1152,13 @@ impl AppModel {
                 );
                 if !news && !due {
                     self.settle_engine_edits();
+                    self.note_trends(&s, cx);
                     self.history = with_sample(self.history.take(), &s);
                     self.note_received(&s);
                     return;
                 }
                 crate::format::set_eta_seconds(self.app.as_ref().is_some_and(|a| a.eta_seconds));
+                self.note_trends(&s, cx);
                 self.history = with_sample(self.history.take(), &s);
                 self.note_received(&s);
                 if let Some(tray) = cx.try_global::<crate::tray::Tray>() {
@@ -1136,7 +1182,12 @@ impl AppModel {
                 }
                 self.drop_missing_targets(&s);
                 let was = self.merged();
+                if let Some(old) = self.snap.as_deref() {
+                    self.grown.extend(crate::miles::grown(old, &s));
+                }
                 self.snap = Some(s);
+                self.settle_hidden_fixes();
+                self.tell_grown(cx);
                 self.settle_mode();
                 self.relist(was);
                 self.settle_engine_edits();
@@ -1395,9 +1446,61 @@ impl AppModel {
                 // What was earned meanwhile is greeted now.
                 let list = std::mem::take(&mut self.achievements);
                 self.set_achievements(list, cx);
+                self.tell_grown(cx);
                 cx.notify();
             }
         }
+    }
+
+    /// One note for the torrents that reached a new rank: those that come while it is still out
+    /// join it, and those of the time the window was away wait until it is back. Settings →
+    /// Notifications can turn it off.
+    fn tell_grown(&mut self, cx: &mut Context<Self>) {
+        if !self.shown || self.grown.is_empty() {
+            return;
+        }
+        let news = std::mem::take(&mut self.grown);
+        let call = self.backend.alerts();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            if call.await.is_ok_and(|a| a.show && a.ranks) {
+                let _ = this.update(cx, |m, cx| m.grown_note(news, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn grown_note(&mut self, news: Vec<Grown>, cx: &mut Context<Self>) {
+        let mut list = match self.grown_toast.take() {
+            Some((id, told)) if self.toasts.iter().any(|t| t.id == id) => {
+                self.dismiss(id, cx);
+                told
+            }
+            _ => Vec::new(),
+        };
+        // A torrent that grew twice in that time is named once, as it is now.
+        list.retain(|g| !news.iter().any(|n| n.hash == g.hash));
+        list.extend(news);
+        let open = match list.as_slice() {
+            [one] => {
+                let hash = one.hash.clone();
+                Some(ToastAction {
+                    label: L("Open", "Открыть").to_owned(),
+                    run: Rc::new(move |m: &mut AppModel, cx: &mut Context<AppModel>| {
+                        if m.torrent(&hash).is_some() {
+                            m.open_details(Some(hash.clone()), Some(DetailsTab::Overview), cx);
+                        }
+                    }),
+                })
+            }
+            _ => None,
+        };
+        let text = crate::miles::grown_text(&list);
+        let top = list.iter().map(|g| g.rank).max();
+        let id = self.toast(text, ToastTone::Ok, Some(9), open, cx);
+        if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
+            t.icon = top.map(Rank::icon);
+        }
+        self.grown_toast = Some((id, list));
     }
 
     /// `kind` while Air is on; with Air off everything belongs to the regular network.
@@ -1508,6 +1611,26 @@ impl AppModel {
         cx.notify();
     }
 
+    /// What Statistics tells of and over which period (its key, "30d"), kept for the next start.
+    pub fn edit_stats(
+        &mut self,
+        edit: impl FnOnce(&mut crate::prefs::StatsPrefs),
+        cx: &mut Context<Self>,
+    ) {
+        let was = self.prefs.stats.clone();
+        edit(&mut self.prefs.stats);
+        if self.prefs.stats == was {
+            return;
+        }
+        if !self.is_demo()
+            && let Some(path) = self.prefs_path.clone()
+        {
+            let saved = self.prefs.stats.save_to(&path);
+            self.prefs_saved(saved, cx);
+        }
+        cx.notify();
+    }
+
     /// Back from Statistics to the tab that was open.
     pub fn close_stats(&mut self, cx: &mut Context<Self>) {
         if self.stats_open {
@@ -1581,6 +1704,14 @@ impl AppModel {
             }
     }
 
+    /// Tablo's right column shows the details of this torrent already.
+    pub fn details_shown(&self, hash: &str) -> bool {
+        self.tablo_panel()
+            && self
+                .selected_torrent()
+                .is_some_and(|t| t.info_hash == hash)
+    }
+
     /// The selected torrent of the open tab, if it belongs to it (the merged tab has both).
     pub fn selected_torrent(&self) -> Option<&Torrent> {
         self.selected
@@ -1597,6 +1728,9 @@ impl AppModel {
         cx: &mut Context<Self>,
     ) {
         if let Some(h) = &hash {
+            if tab.is_none() && self.details_shown(h) {
+                self.details_called += 1;
+            }
             self.set_selected(Some(h.clone()));
             self.reveal_row = Some(h.clone());
         }
@@ -1641,9 +1775,9 @@ impl AppModel {
         cx.notify();
     }
 
-    /// F2: the torrent's Options with the cursor in the box of its name, all of it selected
-    /// (`DetailsView` takes `rename_wanted` when it draws the tab).
-    pub fn rename_torrent(&mut self, hash: String, cx: &mut Context<Self>) {
+    /// The torrent's Options (its category, tags and limits), where its details are. A pane
+    /// that Classic's layout hid comes back for them.
+    pub fn open_options(&mut self, hash: String, cx: &mut Context<Self>) {
         let detached = self.prefs.layout.windows.details.open;
         if self.look() == Look::Classic
             && !detached
@@ -1651,8 +1785,21 @@ impl AppModel {
         {
             self.edit_layout(|l| l.classic.pane = crate::layout::PaneDock::Bottom, cx);
         }
-        self.rename_wanted = Some(hash.clone());
+        // They stand there already: the panel answers as it does to «Подробнее».
+        if self.panel_tab == DetailsTab::Options
+            && self.details_shown(&hash)
+            && self.rename_wanted.is_none()
+        {
+            self.details_called += 1;
+        }
         self.open_details(Some(hash), Some(DetailsTab::Options), cx);
+    }
+
+    /// F2: the torrent's Options with the cursor in the box of its name, all of it selected
+    /// (`DetailsView` takes `rename_wanted` when it draws the tab).
+    pub fn rename_torrent(&mut self, hash: String, cx: &mut Context<Self>) {
+        self.rename_wanted = Some(hash.clone());
+        self.open_options(hash, cx);
     }
 
     pub fn set_search(&mut self, s: String, cx: &mut Context<Self>) {
@@ -1666,7 +1813,7 @@ impl AppModel {
         self.shares = None;
         cx.notify();
         let Some(b) = brush else { return };
-        let call = self.backend.window(b.from, b.to);
+        let call = self.backend.window(self.chart_span(), b.from, b.to);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             if let Ok(shares) = call.await {
                 let _ = this.update(cx, |m, cx| {
@@ -1837,17 +1984,20 @@ impl AppModel {
         cx.notify();
     }
 
+    /// The list in the order of `k`; picked again, the same order turns round.
     pub fn set_sort(&mut self, k: SortKey, cx: &mut Context<Self>) {
-        if self.merged() {
-            self.merged_sort = k;
-        } else {
-            *self.sort.get_mut(self.mode) = k;
-        }
-        cx.notify();
+        let now = self.cur_order();
+        let next = Order {
+            by: k,
+            turned: now.by == k && !now.turned,
+        };
+        let scope = self.scope();
+        self.edit_layout(|l| *l.tablo.orders.of(scope) = next, cx);
     }
 
     pub fn set_view(&mut self, v: ViewMode, cx: &mut Context<Self>) {
         self.view = v;
+        self.edit_layout(|l| l.tablo.view = v, cx);
         cx.notify();
     }
 
@@ -1893,6 +2043,7 @@ impl AppModel {
         let open = open && !crate::views::fixes::of(self).is_empty();
         if self.fixes_open != open {
             self.fixes_open = open;
+            self.fixes_hidden = false;
             cx.notify();
         }
     }
@@ -2172,6 +2323,10 @@ impl AppModel {
         if self.prefs.layout == l {
             return;
         }
+        // «Сбросить раскладку» brings the rows back too.
+        if self.prefs.layout.tablo.view != l.tablo.view {
+            self.view = l.tablo.view;
+        }
         self.prefs.layout = l;
         if !self.is_demo() {
             self.layout_save = Some(cx.spawn(
@@ -2231,6 +2386,45 @@ impl AppModel {
             }
         })
         .detach();
+    }
+
+    /// The speed menu: the limit of the upload (`up`) or of the download, KiB/s; None: no limit.
+    /// What is picked works at once: Quiet mode, when it holds this direction now, ends.
+    pub fn set_speed_limit(&mut self, up: bool, kib: Option<u32>, cx: &mut Context<Self>) {
+        let Some(s) = self.engine_now() else {
+            return;
+        };
+        let (u, d) = if up {
+            (kib, s.download_limit_kib)
+        } else {
+            (s.upload_limit_kib, kib)
+        };
+        let ends = s.speed_mode == SpeedMode::Quiet && (up || s.alt.down_kib.is_some());
+        self.save_engine_settings(
+            Lane::Settings,
+            L(
+                "Couldn't change the speed limits",
+                "Не удалось сменить пределы скорости",
+            ),
+            move |s| {
+                (s.upload_limit_kib, s.download_limit_kib) = (u, d);
+                if ends {
+                    s.speed_mode = SpeedMode::Full;
+                }
+            },
+            move |b| {
+                let limits = b.set_limits(u, d);
+                let full = ends.then(|| b.set_speed_mode(SpeedMode::Full));
+                Box::pin(async move {
+                    limits.await?;
+                    match full {
+                        Some(full) => full.await,
+                        None => Ok(()),
+                    }
+                })
+            },
+            cx,
+        );
     }
 
     /// Cycles `Dark -> Light -> System` theme and saves it in `window.json` + app settings.
@@ -2294,6 +2488,16 @@ impl AppModel {
         }
     }
 
+    /// The troubles the user hid, for the next start; not in the demo.
+    pub(crate) fn write_hidden_fixes(&self) -> anyhow::Result<()> {
+        match &self.prefs_path {
+            Some(path) if !self.is_demo() => {
+                crate::prefs::save_hidden_fixes(path, &self.prefs.hidden_fixes)
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Whether the window is locked, for the next start; not in the demo.
     pub fn save_locked(&mut self, locked: bool) {
         self.prefs.locked = locked;
@@ -2340,6 +2544,11 @@ impl AppModel {
                 });
             }),
         );
+    }
+
+    /// The window's own window.json, where it has one.
+    pub(crate) fn prefs_path(&self) -> Option<PathBuf> {
+        self.prefs_path.clone()
     }
 
     /// A window.json of a test's own, for what the window saves by itself.
@@ -2569,8 +2778,18 @@ impl AppModel {
     }
 
     fn open_network_at(&mut self, row: &str, cx: &mut Context<Self>) {
+        self.open_settings_at(SettingsSection::Network, row, cx);
+    }
+
+    /// Settings at `section`, brought to its row `row` (an id), which lights up for a moment.
+    pub fn open_settings_at(
+        &mut self,
+        section: SettingsSection,
+        row: &str,
+        cx: &mut Context<Self>,
+    ) {
         self.settings_start = Some(format!("jump:{row}"));
-        self.open_settings(true, Some(SettingsSection::Network), cx);
+        self.open_settings(true, Some(section), cx);
     }
 
     /// Settings → Network, from the connection in the title and the status bar; Air without its
@@ -2969,6 +3188,7 @@ impl AppModel {
             ttl,
             power: None,
             awards: Vec::new(),
+            icon: None,
         });
         // Keep four; drop the oldest plain ones first, so a countdown with its Cancel stays.
         while self.toasts.len() > 4 {
@@ -3047,7 +3267,12 @@ impl AppModel {
         let tab = o
             .tab
             .and_then(|n| DetailsTab::ALL.get(n.saturating_sub(1)).copied());
-        self.stats_start = o.stats_period.clone();
+        if o.stats_period.is_some() {
+            self.prefs.stats.period = o.stats_period.clone();
+        }
+        if let Some(flow) = o.stats_flow {
+            self.prefs.stats.flow = flow;
+        }
         self.stats_hover = o.stats_hover.clone();
         self.settings_start = o.settings_show.clone();
         match o.open.as_deref() {
@@ -3124,6 +3349,11 @@ impl AppModel {
         if !bulk.is_empty() {
             self.picked = bulk;
         }
+        if o.chart.is_some() {
+            self.prefs.charts.tile = o.chart.unwrap_or_default();
+            self.prefs.charts.pane = o.chart;
+            self.load_trends(cx);
+        }
         if let (Some((a, b)), Some(h)) = (o.brush, &self.history) {
             let end = h.end_unix;
             let brush = Brush {
@@ -3188,6 +3418,19 @@ impl AppModel {
         if which == "achievement" {
             self.demo_achievement_toasts(cx);
         }
+        if which == "rank" {
+            let list: Vec<Grown> = (self.snap.iter().flat_map(|s| &s.torrents))
+                .filter_map(|t| {
+                    Some(Grown {
+                        hash: t.info_hash.clone(),
+                        name: t.name.clone(),
+                        rank: Rank::of(crate::present::copies(t))?,
+                    })
+                })
+                .take(3)
+                .collect();
+            self.grown_note(list, cx);
+        }
     }
 }
 
@@ -3244,10 +3487,13 @@ pub fn with_sample(h: Option<History>, s: &Snapshot) -> Option<History> {
     if h.up.is_empty() {
         return Some(History {
             end_unix: smp.at_unix,
+            step: 1,
+            secs: vec![1],
             up: vec![smp.up],
             air_up: vec![smp.air_up],
             down: vec![smp.down],
             disk: vec![smp.disk],
+            ..History::default()
         });
     }
     let gap = ((smp.at_unix - h.end_unix) as usize).min(SPAN);
@@ -3258,6 +3504,12 @@ pub fn with_sample(h: Option<History>, s: &Snapshot) -> Option<History> {
             a.drain(..a.len() - SPAN);
         }
     };
+    // Seconds without news for over a minute: the computer slept through them.
+    let ran = u32::from(gap <= 60);
+    h.secs.extend(std::iter::repeat_n(ran, gap - 1));
+    h.secs.push(1);
+    let over = h.secs.len().saturating_sub(SPAN);
+    h.secs.drain(..over);
     grow(&mut h.up, smp.up);
     grow(&mut h.air_up, smp.air_up);
     grow(&mut h.down, smp.down);
@@ -3291,13 +3543,13 @@ mod tests {
     #[test]
     fn samples_extend_the_history() {
         let demo = DemoBackend::without_clock(Default::default());
-        let h = futures::executor::block_on(demo.history()).unwrap();
+        let h = futures::executor::block_on(demo.history(ChartSpan::HalfHour)).unwrap();
         demo.tick();
         demo.tick();
         let s = futures::executor::block_on(demo.snapshot()).unwrap();
         let h2 = with_sample(Some(h.clone()), &s).unwrap();
         assert_eq!(h2.end_unix, h.end_unix + 2);
-        assert_eq!(h2.up.len(), SPAN);
+        assert_eq!((h2.up.len(), h2.secs.len()), (SPAN, SPAN));
         // The skipped second is a zero, the new one is the sample.
         assert_eq!(h2.up[SPAN - 2], 0);
         assert_eq!(h2.up[SPAN - 1], s.sample.unwrap().up);

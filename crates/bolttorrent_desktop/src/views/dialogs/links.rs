@@ -14,9 +14,9 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{AddRequest, Kind, Source},
+    api::{AddRequest, Kind, Preview, Source},
     i18n::{L, Lang, count, lang},
-    model::{AppModel, ToastAction, ToastTone},
+    model::{AppModel, Gate, ToastAction, ToastTone},
     theme::{self, glyph},
     views::dialogs::{
         Btn, DialogFocus, Frame, Menus, Shown, Size, btn, check, dialog, field, field_err,
@@ -43,14 +43,28 @@ pub fn parse_links(text: &str) -> (Vec<Source>, Vec<String>) {
     (links, bad)
 }
 
-/// A link shortened for a line of text: the name of a magnet (`dn=`), else its start.
-fn short(link: &str) -> String {
-    if let Some(dn) = link
+/// The name a magnet carries (`dn=`), with its `+` and `%20` read.
+pub fn name_in(link: &str) -> Option<String> {
+    let dn = link
         .split(['?', '&'])
         .find_map(|p| p.strip_prefix("dn="))
-        .filter(|d| !d.is_empty())
-    {
-        return dn.replace('+', " ");
+        .filter(|d| !d.is_empty())?;
+    let (bytes, mut out, mut i) = (dn.as_bytes(), Vec::new(), 0);
+    while let Some(&b) = bytes.get(i) {
+        let hex = (b == b'%')
+            .then(|| dn.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        i += if hex.is_some() { 3 } else { 1 };
+        out.push(hex.unwrap_or(if b == b'+' { b' ' } else { b }));
+    }
+    Some(String::from_utf8_lossy(&out).trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+/// A link shortened for a line of text: the name of a magnet (`dn=`), else its start.
+pub fn short(link: &str) -> String {
+    if let Some(name) = name_in(link) {
+        return name;
     }
     if link.chars().count() > 60 {
         let head: String = link.chars().take(57).collect();
@@ -58,6 +72,84 @@ fn short(link: &str) -> String {
     } else {
         link.to_owned()
     }
+}
+
+/// Whether a torrent whose files were found may be added: one already here only when its
+/// trackers are to be merged (`merge`), never across the two networks.
+fn may_add(p: &Preview, merge: bool) -> anyhow::Result<()> {
+    if let Some(k) = p.already.filter(|k| !merge || *k == Kind::Air) {
+        anyhow::bail!(
+            "{}",
+            match (lang(), k) {
+                (Lang::En, Kind::Air) => "already seeded through the VPN",
+                (Lang::En, Kind::Intake) => "already in the list",
+                (Lang::Ru, Kind::Air) => "уже раздаётся через VPN",
+                (Lang::Ru, Kind::Intake) => "уже есть в списке",
+            }
+        );
+    }
+    Ok(())
+}
+
+/// "Merge trackers" lets a link to a download already here add its trackers to it.
+fn merges(m: &AppModel) -> bool {
+    m.snap
+        .as_deref()
+        .is_some_and(|s| s.settings.adding.merge_trackers)
+}
+
+/// «Скачать» of the add dialog was pressed before the files of its link were found, and the
+/// dialog is gone. Now the search is over (`found`): the torrent is added with all its files,
+/// or a note says what went wrong and opens the link again. `said`: the toast that the search
+/// goes on.
+pub async fn add_found(
+    model: &Entity<AppModel>,
+    (req, said): (AddRequest, u64),
+    found: anyhow::Result<Preview>,
+    cx: &mut AsyncApp,
+) {
+    let link = req.source.clone();
+    let (b, merge) = model.read_with(cx, |m, _| (m.backend(), merges(m)));
+    let result: anyhow::Result<String> = async {
+        let p = found?;
+        may_add(&p, merge)?;
+        b.add(req).await?;
+        Ok(super::quick::added_text(&p.name, p.already.is_some()))
+    }
+    .await;
+    model.update(cx, |m, cx| {
+        m.dismiss(said, cx);
+        let e = match result {
+            Ok(text) => {
+                m.toast(text, ToastTone::Ok, None, None, cx);
+                return;
+            }
+            Err(e) => e,
+        };
+        let why = crate::present::after_colon(&crate::present::engine_text(&format!("{e:#}")));
+        let (name, why) = (short(link.key()), why.trim_end_matches('.'));
+        let text = match lang() {
+            Lang::En => format!("Couldn't add “{name}”: {why}"),
+            Lang::Ru => format!("Не удалось добавить «{name}»: {why}"),
+        };
+        // The add dialog with the link in it, which looks for the files again.
+        let again = ToastAction {
+            label: L("Retry", "Повторить").to_owned(),
+            run: Rc::new(move |m: &mut AppModel, cx: &mut Context<AppModel>| {
+                let source = link.clone();
+                if m.gate.is_some() {
+                    // It waits behind what is open.
+                    return m.receive_as(Kind::Intake, vec![source], cx);
+                }
+                let gate = Gate {
+                    kind: Kind::Intake,
+                    source: Some(source),
+                };
+                m.open_gate(Some(gate), cx);
+            }),
+        };
+        m.toast(text, ToastTone::Error, None, Some(again), cx);
+    });
 }
 
 pub struct LinksView {
@@ -215,11 +307,7 @@ impl LinksView {
         let start_paused = !self.start_now;
         // A folder chosen here holds; else the default of Settings, as the folder shown says.
         let auto_tmm = self.by_hand.then_some(false);
-        // "Merge trackers" lets a link to a download already here add its trackers to it.
-        let merge = m
-            .snap
-            .as_deref()
-            .is_some_and(|s| s.settings.adding.merge_trackers);
+        let merge = merges(m);
         let total = links.len();
         let opening = self.opening;
         self.busy = Some((0, total, String::new()));
@@ -250,17 +338,7 @@ impl LinksView {
                 }
                 let result: anyhow::Result<()> = async {
                     let p = b.preview(source.clone(), None, Kind::Intake).await?;
-                    if let Some(k) = p.already.filter(|k| !merge || *k == Kind::Air) {
-                        anyhow::bail!(
-                            "{}",
-                            match (lang(), k) {
-                                (Lang::En, Kind::Air) => "already seeded through the VPN",
-                                (Lang::En, Kind::Intake) => "already in the list",
-                                (Lang::Ru, Kind::Air) => "уже раздаётся через VPN",
-                                (Lang::Ru, Kind::Intake) => "уже есть в списке",
-                            }
-                        );
-                    }
+                    may_add(&p, merge)?;
                     b.add(AddRequest {
                         source,
                         kind: Kind::Intake,
@@ -688,6 +766,11 @@ mod tests {
             short("magnet:?xt=urn:btih:aa&dn=Big+Buck+Bunny"),
             "Big Buck Bunny"
         );
+        assert_eq!(
+            short("magnet:?dn=%D0%A4%D0%B8%D0%BB%D1%8C%D0%BC%20100%&xt=urn:btih:aa"),
+            "Фильм 100%"
+        );
+        assert_eq!(name_in("magnet:?xt=urn:btih:aa"), None);
         assert_eq!(short("https://x.org/a.torrent"), "https://x.org/a.torrent");
         assert!(short(&format!("https://x.org/{}", "a".repeat(80))).ends_with('…'));
     }

@@ -280,10 +280,10 @@ impl SettingsView {
         );
         let up_hint = crate::i18n::here(tr(
             format!(
-                "Switch it with the lightning button in the title bar (Classic: the toolbar) or Ctrl+Shift+Q. Empty: {file_value} from config.toml."
+                "Switch it with the rocket button in the title bar (Classic: the feather in the toolbar) or Ctrl+Shift+Q. Empty: {file_value} from config.toml."
             ),
             format!(
-                "Включается кнопкой с\u{a0}молнией в\u{a0}заголовке окна (в\u{a0}Классике\u{a0}— на панели кнопок) или Ctrl+Shift+Q. Пусто\u{a0}— {file_value} из config.toml"
+                "Включается кнопкой с\u{a0}ракетой в\u{a0}заголовке окна (в\u{a0}Классике\u{a0}— с\u{a0}пером на панели кнопок) или Ctrl+Shift+Q. Пусто\u{a0}— {file_value} из config.toml"
             ),
         ));
         vec![

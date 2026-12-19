@@ -7,6 +7,7 @@
 
 use std::{borrow::Cow, sync::Arc};
 
+use gpui_kit::component::{Theme, ThemeRegistry};
 use gpui_kit::{App, FontFeatures, Hsla, Pixels, px, rgba};
 
 #[derive(Clone, Copy, Debug)]
@@ -119,6 +120,21 @@ const FONTS: [&[u8]; 4] = [
     include_bytes!("../../../bolttorrent_desktop/assets/fonts/Inter-SemiBold.ttf"),
     include_bytes!("../../../bolttorrent_desktop/assets/fonts/InterDisplay-SemiBold.ttf"),
 ];
+
+/// `gpui_kit::init` without the Kit's search for its mono font, which costs seconds on a PC with
+/// many fonts (the app's `theme::init_kit` says why); `mono` is ours.
+pub fn init_kit(cx: &mut App) {
+    let mut theme = Theme::default();
+    theme.mono_font_family = ".SystemUIFont".into();
+    cx.set_global(theme);
+    gpui_kit::init(cx);
+    let kit = ThemeRegistry::global(cx);
+    let light = kit.default_light_theme().clone();
+    let dark = kit.default_dark_theme().clone();
+    let theme = Theme::global_mut(cx);
+    theme.light_theme = light;
+    theme.dark_theme = dark;
+}
 
 pub fn load_fonts(cx: &App) {
     let fonts = FONTS.iter().map(|f| Cow::Borrowed(*f)).collect();

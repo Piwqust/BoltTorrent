@@ -91,6 +91,7 @@
   "folder-search": "folder-search",
   "folder-sync": "folder-lock",
   "folder-tree": "folder-tree",
+  "forest": "forest",
   "funnel": "filter",
   "funnel-x": "filter-x",
   "gauge": "gauge",
@@ -99,6 +100,7 @@
   "glasses": "glasses",
   "globe": "globe",
   "grip-vertical": "drag-handle",
+  "grove": "grove",
   "hand": "hand",
   "handshake": "handshake",
   "hard-drive": "hard-drive",
@@ -192,6 +194,7 @@
   "shield-check": "shield-check",
   "shield-half": "shield-half",
   "shield-x": "shield-x",
+  "shoot": "shoot",
   "signpost": "signpost",
   "sort-ascending": "sort-up",
   "sort-descending": "sort-down",
@@ -209,12 +212,14 @@
   "sunrise": "sunrise",
   "table-2": "table",
   "tag": "tag",
+  "taiga": "taiga",
   "telescope": "telescope",
   "text-search": "text-search",
   "timer": "timer",
   "timer-reset": "timer-reset",
   "toggle-right": "toggle",
   "trash": "trash-2",
+  "tree": "tree",
   "triangle": "triangle",
   "triangle-alert": "alert-triangle",
   "trophy": "trophy",
@@ -267,13 +272,23 @@
  "own": {
   "asterisk": "M12 5v14M5.94 8.5l12.12 7M18.06 8.5l-12.12 7",
   "backspace": "M9.4 5H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9.4a2 2 0 0 1-1.5-.68L3 12l4.9-6.32A2 2 0 0 1 9.4 5ZM12 9.5l5 5M17 9.5l-5 5",
+  "forest": "M8.6 2.8L13.2 9.6H11.6L15 16.2H2.2L5.6 9.6H4ZM17.4 8.8L22 16.2H18.6M8.6 21.2V16.2M18.6 21.2V16.2",
+  "grove": "M8 2.8a5 5 0 1 1 0 10a5 5 0 1 1 0-10ZM18.6 9.8a3.2 3.2 0 1 1 0 6.4a3.2 3.2 0 1 1 0-6.4ZM8 21.2V8.6M18.6 21.2V13.6",
+  "shoot": "M9 14.5C9 8.6 13 4.5 20.5 4.5C20.5 10.6 16.4 14.5 9 14.5ZM9 21V14.5M9 18.4C6.6 18.4 4.4 17.2 3.5 14.6",
   "sort-up": "M7 20V5M3 9l4-4l4 4M14 7h3M14 12h5M14 17h7",
-  "sort-down": "M7 4v15M3 15l4 4l4-4M14 7h7M14 12h5M14 17h3"
+  "sort-down": "M7 4v15M3 15l4 4l4-4M14 7h7M14 12h5M14 17h3",
+  "taiga": "M12 2.8L17 16.4H7ZM5.4 8.6L2 16.4H7L8.2 13.2ZM18.6 8.6L22 16.4H17L15.8 13.2ZM12 21.2V16.4M5 20V16.4M19 20V16.4",
+  "tree": "M12 2.8a6.4 6.4 0 1 1 0 12.8a6.4 6.4 0 1 1 0-12.8ZM12 21.2V9.4M12 14.6L14.8 12"
  },
  "solid": {
+  "forest": "<g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path fill=\"currentColor\" d=\"M8.6 2.8L13.2 9.6H11.6L15 16.2H2.2L5.6 9.6H4ZM17.4 8.8L22 16.2H18.4L16 11.4Z\"/><path fill=\"none\" stroke-width=\"2.4\" d=\"M8.6 21.2V16.2M18.6 21.2V16.2\"/></g>",
+  "grove": "<g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path fill=\"currentColor\" d=\"M8 2.8a5 5 0 1 1 0 10a5 5 0 1 1 0-10ZM18.6 9.8a3.2 3.2 0 1 1 0 6.4a3.2 3.2 0 1 1 0-6.4Z\"/><path fill=\"none\" stroke-width=\"2.4\" d=\"M8 21.2V8.6M18.6 21.2V13.6\"/></g>",
   "package": "<mask id=\"m\"><path fill=\"#fff\" d=\"M0 0h24v24H0z\"/><path fill=\"none\" stroke=\"#000\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"m4.2 7.6l7.8 3.9l7.8-3.9M12 11.5v8.6M7.5 4.75l9 4.5v3.9\"/></mask><path fill=\"currentColor\" stroke=\"currentColor\" stroke-linejoin=\"round\" stroke-width=\"2\" mask=\"url(#m)\" d=\"M12 2.5L21 7v10l-9 4.5L3 17V7Z\"/>",
   "radio-tower": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2.4\"><path d=\"M7.9 5.2a4.6 4.6 0 0 0 0 4.6m8.2-4.6a4.6 4.6 0 0 1 0 4.6M4.6 3.2a8.6 8.6 0 0 0 0 8.6m14.8-8.6a8.6 8.6 0 0 1 0 8.6\"/></g><path fill=\"currentColor\" stroke=\"currentColor\" stroke-linejoin=\"round\" stroke-width=\"1.75\" d=\"M12 7.5L6.9 21.5h2.9l2.2-3.2l2.2 3.2h2.9Z\"/><circle cx=\"12\" cy=\"7.5\" r=\"2.3\" fill=\"currentColor\"/>",
   "rss": "<mask id=\"m\"><path fill=\"#fff\" d=\"M0 0h24v24H0z\"/><path fill=\"none\" stroke=\"#000\" stroke-width=\"2.1\" stroke-linecap=\"round\" d=\"M7 7.2A9.8 9.8 0 0 1 16.8 17M7 11.6a5.4 5.4 0 0 1 5.4 5.4\"/><circle cx=\"7.9\" cy=\"16.1\" r=\"1.5\" fill=\"#000\"/></mask><path fill=\"currentColor\" mask=\"url(#m)\" d=\"M6 2h12a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4Z\"/>",
-  "circle-dashed": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2.4\"><path stroke-dasharray=\"3.6 3.86\" d=\"M12 2.6a9.4 9.4 0 1 1 0 18.8a9.4 9.4 0 1 1 0-18.8\"/></g><circle cx=\"12\" cy=\"12\" r=\"5.4\" fill=\"currentColor\"/>"
+  "circle-dashed": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2.4\"><path stroke-dasharray=\"3.6 3.86\" d=\"M12 2.6a9.4 9.4 0 1 1 0 18.8a9.4 9.4 0 1 1 0-18.8\"/></g><circle cx=\"12\" cy=\"12\" r=\"5.4\" fill=\"currentColor\"/>",
+  "shoot": "<g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path fill=\"currentColor\" d=\"M9 14.5C9 8.6 13 4.5 20.5 4.5C20.5 10.6 16.4 14.5 9 14.5Z\"/><path fill=\"none\" stroke-width=\"2.4\" d=\"M9 21V14.5M9 18.4C6.6 18.4 4.4 17.2 3.5 14.6\"/></g>",
+  "taiga": "<g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path fill=\"currentColor\" d=\"M12 2.8L17 16.4H7ZM5.4 8.6L2 16.4H7L8.2 13.2ZM18.6 8.6L22 16.4H17L15.8 13.2Z\"/><path fill=\"none\" stroke-width=\"2.4\" d=\"M12 21.2V16.4M5 20V16.4M19 20V16.4\"/></g>",
+  "tree": "<g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path fill=\"currentColor\" d=\"M12 2.8a6.4 6.4 0 1 1 0 12.8a6.4 6.4 0 1 1 0-12.8Z\"/><path fill=\"none\" stroke-width=\"2.4\" d=\"M12 21.2V10.2\"/></g>"
  }
 }

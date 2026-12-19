@@ -1,4 +1,4 @@
-//! Achievements («Награды»): forty rules over what the app really counts (the daily totals, the
+//! Achievements («Награды»): the rules over what the app really counts (the daily totals, the
 //! torrents, the engine's journal, RSS, search, the schedule), each with its progress and the
 //! moment it was earned.
 //!
@@ -8,19 +8,21 @@
 //!
 //! The rules run on snapshots, at most every 15 s. The first run (no file yet) measures the
 //! history there is: what it already shows is earned «in the past», with the real date where the
-//! history has one, and the window greets it with one summary toast.
+//! history has one, and the window greets it with one summary toast. The same goes for the awards
+//! a new version brings (`AwardRule::since`): what the history already shows of them is the past.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use chrono::{DateTime, Local, NaiveDate, TimeZone as _, Timelike as _};
+use chrono::{DateTime, Datelike as _, Local, NaiveDate, TimeZone as _, Timelike as _, Weekday};
 use parking_lot::Mutex;
 use bolttorrent_core::{
     DailyArchive, DayTotals, Event, EventKind, Kind, Link, SeedState, Snapshot, SpeedMode,
+    TorrentRow,
 };
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +42,20 @@ const MAX_STEP: u64 = 60;
 const SAVE_EVERY: Duration = Duration::from_secs(300);
 /// A night: upload between these local hours.
 const NIGHT: std::ops::Range<u32> = 1..5;
+/// The awards of this version: rules with a later `since` than the file's are new to it.
+const CATALOGUE: u32 = 2;
+/// «Спринтер»: at least this much, in less than this many seconds.
+const SPRINT_SIZE: u64 = 100 * MIB;
+const SPRINT_SECS: u64 = 60;
+/// «Тише едешь»: finished this long after it was added.
+const PATIENCE_SECS: u64 = 30 * DAY;
+/// «Верный друг»: still seeded this long after it was whole.
+const FAITHFUL_SECS: u64 = 365 * DAY;
+/// «Кит» and «Муравей»: the size of a torrent.
+const WHALE: u64 = 100 * GIB;
+const ANT: u64 = MIB;
+/// «Равновесие» counts once this much was downloaded: before it the two cross by chance.
+const BALANCE_FROM: u64 = 10 * GIB;
 
 /// One achievement. The order is the catalogue's (`RULES`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -48,17 +64,23 @@ pub enum Award {
     Copies10,
     Copies100,
     Copies1000,
+    Copies10000,
     Ratio2,
     Ratio5,
     Ratio10,
+    Ratio50,
+    Ratio100,
     Up100G,
     Up1T,
     Up10T,
+    Up100T,
     FirstDownload,
     Downloads10,
     Downloads100,
+    Downloads1000,
     Down100G,
     Down1T,
+    Down10T,
     FirstIncoming,
     AirDay,
     AirWeek,
@@ -70,7 +92,10 @@ pub enum Award {
     Streak100,
     Streak365,
     Veteran,
+    Veteran2,
+    Veteran3,
     Rescuer,
+    Rescuer10,
     LastSeed,
     Feeds,
     Seeker,
@@ -79,11 +104,26 @@ pub enum Award {
     Order,
     NightShift,
     NightOwl,
+    Night100,
     Phoenix,
     SuperSeed,
     Hush,
     Lightspeed,
+    Sprint,
+    Midnight,
+    AllDay,
+    BigCatch,
+    Patience,
+    Whale,
+    Ant,
+    Jackpot,
+    Balance,
+    Faithful,
+    FullMoon,
+    Friday13,
+    LeapDay,
     NewYear,
+    Anniversary,
 }
 
 /// The sections of the gallery. `Secret` ones are hidden until earned.
@@ -163,10 +203,36 @@ pub enum Metric {
     PeakSpeed,
     /// Upload on the 1st of January.
     NewYear,
+    /// A download of some size finished within a minute of being added.
+    Sprint,
+    /// A download finished in the first minute of a day.
+    Midnight,
+    /// Upload in each of the 24 hours of a day.
+    AllDay,
+    /// The most downloads finished in one day.
+    DayDownloads,
+    /// A download finished a month or more after it was added.
+    Patience,
+    /// A very big torrent downloaded to the end.
+    Whale,
+    /// A whole copy given of a very small torrent.
+    Ant,
+    /// All time, as much was uploaded as downloaded: one overtook the other.
+    Balance,
+    /// A torrent seeded a year after it was whole.
+    Faithful,
+    /// Upload in the night of a full moon.
+    FullMoon,
+    /// Upload on a Friday the 13th.
+    Friday13,
+    /// Upload on the 29th of February.
+    LeapDay,
+    /// The gallery was opened on the anniversary of the first day.
+    Anniversary,
 }
 
 impl Metric {
-    pub const ALL: [Metric; 23] = [
+    pub const ALL: [Metric; 36] = [
         Metric::BestRatio,
         Metric::Copies,
         Metric::Uploaded,
@@ -190,6 +256,19 @@ impl Metric {
         Metric::QuietMode,
         Metric::PeakSpeed,
         Metric::NewYear,
+        Metric::Sprint,
+        Metric::Midnight,
+        Metric::AllDay,
+        Metric::DayDownloads,
+        Metric::Patience,
+        Metric::Whale,
+        Metric::Ant,
+        Metric::Balance,
+        Metric::Faithful,
+        Metric::FullMoon,
+        Metric::Friday13,
+        Metric::LeapDay,
+        Metric::Anniversary,
     ];
 
     /// Its name in achievements.json.
@@ -218,6 +297,19 @@ impl Metric {
             Metric::QuietMode => "quiet_mode",
             Metric::PeakSpeed => "peak_speed",
             Metric::NewYear => "new_year",
+            Metric::Sprint => "sprint",
+            Metric::Midnight => "midnight",
+            Metric::AllDay => "all_day",
+            Metric::DayDownloads => "day_downloads",
+            Metric::Patience => "patience",
+            Metric::Whale => "whale",
+            Metric::Ant => "ant",
+            Metric::Balance => "balance",
+            Metric::Faithful => "faithful",
+            Metric::FullMoon => "full_moon",
+            Metric::Friday13 => "friday_13",
+            Metric::LeapDay => "leap_day",
+            Metric::Anniversary => "anniversary",
         }
     }
 
@@ -235,14 +327,27 @@ impl Metric {
             | Metric::AdapterBack
             | Metric::SuperSeeding
             | Metric::QuietMode
-            | Metric::NewYear => Unit::Flag,
+            | Metric::NewYear
+            | Metric::Sprint
+            | Metric::Midnight
+            | Metric::AllDay
+            | Metric::Patience
+            | Metric::Whale
+            | Metric::Ant
+            | Metric::Balance
+            | Metric::Faithful
+            | Metric::FullMoon
+            | Metric::Friday13
+            | Metric::LeapDay
+            | Metric::Anniversary => Unit::Flag,
             Metric::Downloads
             | Metric::Incoming
             | Metric::Peers
             | Metric::Rescued
             | Metric::Indexers
             | Metric::Created
-            | Metric::Nights => Unit::Count,
+            | Metric::Nights
+            | Metric::DayDownloads => Unit::Count,
         }
     }
 
@@ -280,6 +385,8 @@ pub struct AwardRule {
     pub tier: Option<Tier>,
     pub metric: Metric,
     pub target: u64,
+    /// The catalogue it came with: 1 is the first forty, 2 is round 25's.
+    pub since: u32,
 }
 
 const fn rule(
@@ -297,7 +404,13 @@ const fn rule(
         tier,
         metric,
         target,
+        since: 1,
     }
+}
+
+/// A rule of the second catalogue.
+const fn newer(r: AwardRule) -> AwardRule {
+    AwardRule { since: 2, ..r }
 }
 
 use AwardGroup as G;
@@ -305,22 +418,28 @@ use Tier::{Bronze, Gold, Platinum, Silver};
 
 /// The catalogue, in the order of `Award`.
 #[rustfmt::skip]
-pub static RULES: [AwardRule; 40] = [
+pub static RULES: [AwardRule; 64] = [
     rule(Award::FirstCopy,     "first_copy",     G::Sharing,    None,           Metric::BestRatio,    100),
     rule(Award::Copies10,      "copies_10",      G::Sharing,    Some(Bronze),   Metric::Copies,       1_000),
     rule(Award::Copies100,     "copies_100",     G::Sharing,    Some(Silver),   Metric::Copies,       10_000),
     rule(Award::Copies1000,    "copies_1000",    G::Sharing,    Some(Gold),     Metric::Copies,       100_000),
+    newer(rule(Award::Copies10000,   "copies_10000",   G::Sharing,    Some(Platinum), Metric::Copies,       1_000_000)),
     rule(Award::Ratio2,        "ratio_2",        G::Sharing,    Some(Bronze),   Metric::BestRatio,    200),
     rule(Award::Ratio5,        "ratio_5",        G::Sharing,    Some(Silver),   Metric::BestRatio,    500),
     rule(Award::Ratio10,       "ratio_10",       G::Sharing,    Some(Gold),     Metric::BestRatio,    1_000),
+    newer(rule(Award::Ratio50,       "ratio_50",       G::Sharing,    Some(Platinum), Metric::BestRatio,    5_000)),
+    newer(rule(Award::Ratio100,      "ratio_100",      G::Sharing,    Some(Platinum), Metric::BestRatio,    10_000)),
     rule(Award::Up100G,        "up_100g",        G::Sharing,    Some(Bronze),   Metric::Uploaded,     100 * GIB),
     rule(Award::Up1T,          "up_1t",          G::Sharing,    Some(Silver),   Metric::Uploaded,     TIB),
     rule(Award::Up10T,         "up_10t",         G::Sharing,    Some(Gold),     Metric::Uploaded,     10 * TIB),
+    newer(rule(Award::Up100T,        "up_100t",        G::Sharing,    Some(Platinum), Metric::Uploaded,     100 * TIB)),
     rule(Award::FirstDownload, "first_download", G::Intake,     None,           Metric::Downloads,    1),
     rule(Award::Downloads10,   "downloads_10",   G::Intake,     Some(Bronze),   Metric::Downloads,    10),
     rule(Award::Downloads100,  "downloads_100",  G::Intake,     Some(Silver),   Metric::Downloads,    100),
+    newer(rule(Award::Downloads1000, "downloads_1000", G::Intake,     Some(Gold),     Metric::Downloads,    1_000)),
     rule(Award::Down100G,      "down_100g",      G::Intake,     Some(Bronze),   Metric::Downloaded,   100 * GIB),
     rule(Award::Down1T,        "down_1t",        G::Intake,     Some(Silver),   Metric::Downloaded,   TIB),
+    newer(rule(Award::Down10T,       "down_10t",       G::Intake,     Some(Gold),     Metric::Downloaded,   10 * TIB)),
     rule(Award::FirstIncoming, "first_incoming", G::Network,    None,           Metric::Incoming,     1),
     rule(Award::AirDay,        "air_day",        G::Network,    Some(Bronze),   Metric::AirUptime,    DAY),
     rule(Award::AirWeek,       "air_week",       G::Network,    Some(Silver),   Metric::AirUptime,    7 * DAY),
@@ -332,7 +451,10 @@ pub static RULES: [AwardRule; 40] = [
     rule(Award::Streak100,     "streak_100",     G::Constancy,  Some(Gold),     Metric::Streak,       100),
     rule(Award::Streak365,     "streak_365",     G::Constancy,  Some(Platinum), Metric::Streak,       365),
     rule(Award::Veteran,       "veteran",        G::Constancy,  None,           Metric::Age,          365),
+    newer(rule(Award::Veteran2,      "veteran_2",      G::Constancy,  None,           Metric::Age,          2 * 365)),
+    newer(rule(Award::Veteran3,      "veteran_3",      G::Constancy,  None,           Metric::Age,          3 * 365)),
     rule(Award::Rescuer,       "rescuer",        G::Rarity,     None,           Metric::Rescued,      1),
+    newer(rule(Award::Rescuer10,     "rescuer_10",     G::Rarity,     None,           Metric::Rescued,      10)),
     rule(Award::LastSeed,      "last_seed",      G::Rarity,     None,           Metric::Lonely,       DAY),
     rule(Award::Feeds,         "feeds",          G::Master,     None,           Metric::Rss,          2),
     rule(Award::Seeker,        "seeker",         G::Master,     None,           Metric::Indexers,     1),
@@ -341,11 +463,26 @@ pub static RULES: [AwardRule; 40] = [
     rule(Award::Order,         "order",          G::Master,     None,           Metric::Labels,       1),
     rule(Award::NightShift,    "night_shift",    G::Night,      Some(Bronze),   Metric::Nights,       1),
     rule(Award::NightOwl,      "night_owl",      G::Night,      Some(Silver),   Metric::Nights,       30),
+    newer(rule(Award::Night100,      "night_100",      G::Night,      Some(Gold),     Metric::Nights,       100)),
     rule(Award::Phoenix,       "phoenix",        G::Secret,     None,           Metric::AdapterBack,  1),
     rule(Award::SuperSeed,     "super_seed",     G::Secret,     None,           Metric::SuperSeeding, 1),
     rule(Award::Hush,          "hush",           G::Secret,     None,           Metric::QuietMode,    1),
     rule(Award::Lightspeed,    "lightspeed",     G::Secret,     None,           Metric::PeakSpeed,    100 * MIB),
+    newer(rule(Award::Sprint,        "sprint",         G::Secret,     None,           Metric::Sprint,       1)),
+    newer(rule(Award::Midnight,      "midnight",       G::Secret,     None,           Metric::Midnight,     1)),
+    newer(rule(Award::AllDay,        "all_day",        G::Secret,     None,           Metric::AllDay,       1)),
+    newer(rule(Award::BigCatch,      "big_catch",      G::Secret,     None,           Metric::DayDownloads, 10)),
+    newer(rule(Award::Patience,      "patience",       G::Secret,     None,           Metric::Patience,     1)),
+    newer(rule(Award::Whale,         "whale",          G::Secret,     None,           Metric::Whale,        1)),
+    newer(rule(Award::Ant,           "ant",            G::Secret,     None,           Metric::Ant,          1)),
+    newer(rule(Award::Jackpot,       "jackpot",        G::Secret,     None,           Metric::Uploaded,     777 * GIB)),
+    newer(rule(Award::Balance,       "balance",        G::Secret,     None,           Metric::Balance,      1)),
+    newer(rule(Award::Faithful,      "faithful",       G::Secret,     None,           Metric::Faithful,     1)),
+    newer(rule(Award::FullMoon,      "full_moon",      G::Secret,     None,           Metric::FullMoon,     1)),
+    newer(rule(Award::Friday13,      "friday_13",      G::Secret,     None,           Metric::Friday13,     1)),
+    newer(rule(Award::LeapDay,       "leap_day",       G::Secret,     None,           Metric::LeapDay,      1)),
     rule(Award::NewYear,       "new_year",       G::Secret,     None,           Metric::NewYear,      1),
+    newer(rule(Award::Anniversary,   "anniversary",    G::Secret,     None,           Metric::Anniversary,  1)),
 ];
 
 impl Award {
@@ -363,8 +500,14 @@ impl Award {
 }
 
 /// What was measured now, one value per metric.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Facts([u64; Metric::ALL.len()]);
+
+impl Default for Facts {
+    fn default() -> Self {
+        Facts([0; Metric::ALL.len()])
+    }
+}
 
 impl Facts {
     pub fn get(&self, m: Metric) -> u64 {
@@ -470,6 +613,8 @@ pub struct Book {
     earned: BTreeMap<String, Earned>,
     /// Metric key → the best value reached.
     best: BTreeMap<String, u64>,
+    /// The newest catalogue this file has been measured by; 0 in a file from before it was kept.
+    catalogue: u32,
     /// The first 16 hex digits of an info hash → what that torrent did.
     torrents: BTreeMap<String, Track>,
     nights: u64,
@@ -535,6 +680,9 @@ impl Book {
             downloads += u64::from(t.done);
             rescued += u64::from(t.rare);
             f.raise(Metric::Lonely, t.lonely);
+            f.raise(Metric::Whale, u64::from(t.done && t.size >= WHALE));
+            let small = t.size > 0 && t.size < ANT;
+            f.raise(Metric::Ant, u64::from(small && t.up >= t.size));
         }
         f.raise(Metric::Copies, copies);
         f.raise(Metric::Downloads, downloads);
@@ -547,8 +695,14 @@ impl Book {
         self.best.get(m.key()).copied().unwrap_or(0)
     }
 
+    /// The file has not been measured by this version's awards yet.
+    fn behind(&self) -> bool {
+        self.catalogue < CATALOGUE
+    }
+
     /// Takes the facts in and returns what is earned now. `past`: this is the history, dated by
-    /// `date_of` where it can tell (else now).
+    /// `date_of` where it can tell (else now). The awards new to the file are measured by the
+    /// history too, the first time.
     pub fn update(
         &mut self,
         facts: &Facts,
@@ -563,10 +717,13 @@ impl Book {
             *best = (*best).max(f.get(m));
         }
         let mut new = Vec::new();
+        let known = self.catalogue.max(1);
+        self.catalogue = self.catalogue.max(CATALOGUE);
         for r in &RULES {
             if self.earned.contains_key(r.key) || self.value(r.metric) < r.target {
                 continue;
             }
+            let past = past || r.since > known;
             let at = if past {
                 date_of(r.award).map_or(now, |at| at.min(now))
             } else {
@@ -661,6 +818,115 @@ fn local(unix: u64) -> Option<DateTime<Local>> {
     Local.timestamp_opt(unix as i64, 0).single()
 }
 
+/// Days from the nearest full moon to a moment, at most about 15. The mean moon with the two
+/// biggest corrections (Meeus, «Astronomical Algorithms», 49): right to within an hour or so.
+fn from_full_moon(unix: u64) -> f64 {
+    const MONTH: f64 = 29.530_588_861;
+    let day = unix as f64 / 86_400. + 2_440_587.5;
+    let full = |k: f64| {
+        let rad = |deg: f64| deg.to_radians();
+        let sun = rad(2.5534 + 29.105_356_7 * k);
+        let moon = rad(201.5643 + 385.816_935_28 * k);
+        2_451_550.097_66 + MONTH * k - 0.406_14 * moon.sin() + 0.173_02 * sun.sin()
+            + 0.016_14 * (2. * moon).sin()
+    };
+    let near = ((day - 2_451_550.097_66) / MONTH - 0.5).round() + 0.5;
+    [near - 1., near, near + 1.]
+        .into_iter()
+        .map(|k| (day - full(k)).abs())
+        .fold(f64::MAX, f64::min)
+}
+
+/// The night of this date (its small hours) is the nearest one to a full moon, or beside it.
+fn full_moon_night(date: NaiveDate) -> bool {
+    let at = date
+        .and_hms_opt(3, 0, 0)
+        .and_then(|at| Local.from_local_datetime(&at).earliest());
+    at.is_some_and(|at| from_full_moon(at.timestamp().max(0) as u64) < 1.)
+}
+
+/// The same day of the year as the first one, in a later year. One who began on the 29th of
+/// February has the 28th in the years without it.
+fn is_anniversary(first: NaiveDate, today: NaiveDate) -> bool {
+    let day = first
+        .with_year(today.year())
+        .or_else(|| NaiveDate::from_ymd_opt(today.year(), 2, 28));
+    today.year() > first.year() && day == Some(today)
+}
+
+/// What a day can bring by itself: the metric and whether it has it.
+fn day_feats(date: NaiveDate, d: &DayTotals) -> [(Metric, bool); 5] {
+    let up = d.up > 0;
+    let (month, day) = (date.month(), date.day());
+    let by_hour = |pass: &dyn Fn(&[u64; 24]) -> bool| d.hours.as_ref().is_some_and(|h| pass(&h.up));
+    let night = by_hour(&|h| NIGHT.into_iter().any(|i| h[i as usize] > 0));
+    [
+        (Metric::NewYear, up && (month, day) == (1, 1)),
+        (Metric::LeapDay, up && (month, day) == (2, 29)),
+        (Metric::Friday13, up && day == 13 && date.weekday() == Weekday::Fri),
+        (Metric::AllDay, by_hour(&|h| h.iter().all(|up| *up > 0))),
+        (Metric::FullMoon, night && full_moon_night(date)),
+    ]
+}
+
+/// A download that came from the network to the end, and when.
+fn finished(t: &TorrentRow) -> Option<u64> {
+    (t.kind == Kind::Intake && t.finished && t.downloaded_bytes > 0)
+        .then_some(t.finished_unix)
+        .flatten()
+}
+
+/// What the end of one download can bring.
+fn download_feats(t: &TorrentRow, at: u64) -> [(Metric, bool); 3] {
+    let took = at.saturating_sub(t.added_unix);
+    let timed = t.added_unix > 0;
+    // Most of it came in that time: not files that were on the disk already.
+    let whole = t.downloaded_bytes >= SPRINT_SIZE && t.downloaded_bytes >= chosen(t) / 10 * 9;
+    [
+        (Metric::Midnight, at_midnight(at)),
+        (Metric::Sprint, timed && whole && took < SPRINT_SECS),
+        (Metric::Patience, timed && took >= PATIENCE_SECS),
+    ]
+}
+
+fn at_midnight(unix: u64) -> bool {
+    local(unix).is_some_and(|at| (at.hour(), at.minute()) == (0, 0))
+}
+
+/// The bytes of the chosen files.
+fn chosen(t: &TorrentRow) -> u64 {
+    if t.selected_bytes > 0 {
+        t.selected_bytes
+    } else {
+        t.total_bytes
+    }
+}
+
+/// Since when a torrent has been whole here.
+fn whole_since(t: &TorrentRow) -> u64 {
+    t.added_unix.max(t.finished_unix.unwrap_or(0))
+}
+
+/// The day the bytes given caught up with the bytes taken, or the other way round: somewhere
+/// on it they were the same.
+fn balanced_on(inp: &Inputs) -> Option<&str> {
+    let (mut up, mut down) = (inp.archive.up, inp.archive.down);
+    let mut side = None;
+    for (date, d) in &inp.days {
+        up = up.saturating_add(d.up);
+        down = down.saturating_add(d.down);
+        if down < BALANCE_FROM {
+            continue;
+        }
+        let now = up.cmp(&down);
+        if now.is_eq() || side.is_some_and(|before| before != now) {
+            return Some(date);
+        }
+        side = Some(now);
+    }
+    None
+}
+
 /// Measures everything; folds the torrents, the journal and the nights into the book. True in
 /// the second value if the book changed.
 pub fn measure(book: &mut Book, snap: &Snapshot, inp: &Inputs, dt: u64) -> (Facts, bool) {
@@ -676,9 +942,12 @@ pub fn measure(book: &mut Book, snap: &Snapshot, inp: &Inputs, dt: u64) -> (Fact
         let age = (inp.now.date_naive() - first).num_days().max(0) as u64;
         f.set(Metric::Age, age);
     }
+    f.set(Metric::Balance, u64::from(balanced_on(inp).is_some()));
     for (date, d) in &inp.days {
-        if date.ends_with("-01-01") && d.up > 0 {
-            f.set(Metric::NewYear, 1);
+        if let Some(date) = parse_day(date) {
+            for (metric, has) in day_feats(date, d) {
+                f.raise(metric, u64::from(has));
+            }
         }
         if let Some(peak) = d.peak {
             f.raise(Metric::PeakSpeed, peak.bytes_per_sec);
@@ -692,15 +961,26 @@ pub fn measure(book: &mut Book, snap: &Snapshot, inp: &Inputs, dt: u64) -> (Fact
         }
     }
     if snap.total_up_speed_bps > 0 && NIGHT.contains(&inp.now.hour()) {
-        changed |= book.add_night(&inp.now.date_naive().to_string());
+        let tonight = inp.now.date_naive();
+        changed |= book.add_night(&tonight.to_string());
+        f.raise(Metric::FullMoon, u64::from(full_moon_night(tonight)));
     }
 
+    // Local day → the torrents downloaded to the end on it.
+    let mut done_on: BTreeMap<NaiveDate, HashSet<&str>> = BTreeMap::new();
+    let mut note_day = |at: u64, hash| {
+        if let Some(at) = local(at) {
+            done_on.entry(at.date_naive()).or_default().insert(hash);
+        }
+    };
     for e in &inp.events {
         match e.kind {
             EventKind::DownloadDone => {
                 if let Some(h) = &e.info_hash {
                     changed |= book.note_done(h);
+                    note_day(e.at_unix, h.as_str());
                 }
+                f.raise(Metric::Midnight, u64::from(at_midnight(e.at_unix)));
             }
             EventKind::FirstCopy => f.raise(Metric::BestRatio, 100),
             EventKind::AdapterBack => f.set(Metric::AdapterBack, 1),
@@ -710,15 +990,10 @@ pub fn measure(book: &mut Book, snap: &Snapshot, inp: &Inputs, dt: u64) -> (Fact
 
     let mut peers = 0u64;
     for t in &snap.torrents {
-        let size = if t.selected_bytes > 0 {
-            t.selected_bytes
-        } else {
-            t.total_bytes
-        };
         changed |= book.track(
             Observed {
                 hash: &t.info_hash,
-                size,
+                size: chosen(t),
                 up: t.uploaded_bytes,
                 added: t.added_unix,
                 downloaded: t.kind == Kind::Intake && t.finished && t.downloaded_bytes > 0,
@@ -736,9 +1011,21 @@ pub fn measure(book: &mut Book, snap: &Snapshot, inp: &Inputs, dt: u64) -> (Fact
         if t.category.is_some() || !t.tags.is_empty() {
             f.set(Metric::Labels, 1);
         }
+        if let Some(at) = finished(t) {
+            note_day(at, &t.info_hash);
+            for (metric, has) in download_feats(t, at) {
+                f.raise(metric, u64::from(has));
+            }
+        }
+        if t.state == SeedState::Seeding && t.uploaded_bytes > 0 && t.added_unix > 0 {
+            let long = now.saturating_sub(whole_since(t)) >= FAITHFUL_SECS;
+            f.raise(Metric::Faithful, u64::from(long));
+        }
         peers += u64::from(t.peers_connected);
     }
     f.set(Metric::Peers, peers);
+    let most = done_on.values().map(HashSet::len).max().unwrap_or(0);
+    f.set(Metric::DayDownloads, most as u64);
 
     f.set(Metric::Incoming, snap.air_reach.incoming);
     if let (Link::Up { .. }, Some(since)) = (&snap.link, snap.air_reach.up_since_unix) {
@@ -800,11 +1087,31 @@ pub fn date_of(award: Award, snap: &Snapshot, inp: &Inputs) -> Option<u64> {
             let at = parse_day(&first)? + chrono::Days::new(r.target);
             noon(&at.to_string())
         }
-        Metric::NewYear => inp
+        Metric::NewYear
+        | Metric::LeapDay
+        | Metric::Friday13
+        | Metric::AllDay
+        | Metric::FullMoon => inp
             .days
             .iter()
-            .find(|(date, d)| date.ends_with("-01-01") && d.up > 0)
+            .find(|(date, d)| {
+                parse_day(date).is_some_and(|day| day_feats(day, d).contains(&(r.metric, true)))
+            })
             .and_then(|(date, _)| noon(date)),
+        Metric::Balance => balanced_on(inp).and_then(noon),
+        Metric::Midnight | Metric::Sprint | Metric::Patience => snap
+            .torrents
+            .iter()
+            .filter_map(|t| finished(t).map(|at| (t, at)))
+            .filter(|(t, at)| download_feats(t, *at).contains(&(r.metric, true)))
+            .map(|(_, at)| at)
+            .min(),
+        Metric::Whale => snap
+            .torrents
+            .iter()
+            .filter(|t| chosen(t) >= WHALE)
+            .filter_map(finished)
+            .min(),
         Metric::PeakSpeed => inp
             .days
             .iter()
@@ -921,11 +1228,12 @@ pub fn watch(state: &Arc<AppState>, snap: &Snapshot, force: bool) {
     let mut inner = ach.inner.lock();
     let (facts, changed) = measure(&mut inner.book, snap, &inp, dt);
     let past = inner.fresh;
+    let behind = inner.book.behind();
     let new = inner
         .book
         .update(&facts, inp.now_unix(), past, |a| date_of(a, snap, &inp));
     inner.dirty |= changed;
-    if !new.is_empty() || past {
+    if !new.is_empty() || past || behind {
         inner.fresh = false;
         if !new.is_empty() {
             tracing::info!("Achievements earned: {new:?}");
@@ -971,6 +1279,28 @@ pub fn note_created(state: &Arc<AppState>) {
 }
 
 impl crate::Services {
+    /// The window has opened the gallery: on the anniversary of the first day that is a feat.
+    pub fn achievements_opened(&self) {
+        let (days, archive) = self.state.engine.daily();
+        let first = archive
+            .first_day
+            .or_else(|| days.first().map(|(date, _)| date.clone()))
+            .and_then(|date| parse_day(&date));
+        if !first.is_some_and(|day| is_anniversary(day, Local::now().date_naive())) {
+            return;
+        }
+        let ach = &self.state.achievements;
+        {
+            let mut inner = ach.inner.lock();
+            let best = &mut inner.book.best;
+            if best.insert(Metric::Anniversary.key().to_owned(), 1) == Some(1) {
+                return;
+            }
+            inner.dirty = true;
+        }
+        watch(&self.state, &self.state.engine.snapshot(), true);
+    }
+
     /// Every achievement with its progress. The first call runs the rules if they have not run.
     pub fn achievements(&self) -> Vec<AwardState> {
         let ran = self.state.achievements.inner.lock().last_run.is_some();
@@ -997,7 +1327,7 @@ impl crate::Services {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bolttorrent_core::{AirReach, TorrentRow, store::DayPeak};
+    use bolttorrent_core::{AirReach, store::{DayHours, DayPeak}};
 
     fn day(date: &str, up: u64, down: u64) -> (String, DayTotals) {
         (
@@ -1305,6 +1635,200 @@ mod tests {
         assert_eq!(date_of(Award::Up1T, &snap, &inp), None);
         assert_eq!(date_of(Award::Veteran, &snap, &inp), noon("2026-01-01"));
         assert_eq!(date_of(Award::Hush, &snap, &inp), None);
+    }
+
+    fn date(text: &str) -> NaiveDate {
+        parse_day(text).unwrap()
+    }
+
+    /// What one day with this upload, hour by hour, brings.
+    fn feats(date_: &str, up: [u64; 24]) -> Vec<Metric> {
+        let d = DayTotals {
+            up: up.iter().sum(),
+            hours: Some(DayHours {
+                up,
+                ..DayHours::default()
+            }),
+            ..DayTotals::default()
+        };
+        day_feats(date(date_), &d)
+            .into_iter()
+            .filter_map(|(m, has)| has.then_some(m))
+            .collect()
+    }
+
+    #[test]
+    fn some_days_are_feats() {
+        let noon_only = std::array::from_fn(|h| u64::from(h == 12));
+        assert_eq!(feats("2026-01-01", noon_only), [Metric::NewYear]);
+        assert_eq!(feats("2028-02-29", noon_only), [Metric::LeapDay]);
+        assert_eq!(feats("2026-02-13", noon_only), [Metric::Friday13]);
+        assert_eq!(feats("2026-01-13", noon_only), [], "a Tuesday");
+        assert_eq!(feats("2026-02-13", [0; 24]), [], "nothing given");
+        // All 24 hours, or all but one.
+        assert_eq!(feats("2026-06-10", [5; 24]), [Metric::AllDay]);
+        assert_eq!(feats("2026-06-10", std::array::from_fn(|h| u64::from(h != 7))), []);
+    }
+
+    #[test]
+    fn the_full_moon_is_where_the_almanac_has_it() {
+        let at = |text: &str| {
+            let t = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap();
+            t.and_utc().timestamp() as u64
+        };
+        for full in [
+            "2024-08-19 18:26",
+            "2025-01-13 22:27",
+            "2026-01-03 10:03",
+            "2026-12-24 01:28",
+        ] {
+            assert!(from_full_moon(at(full)) < 0.1, "{full}: {}", from_full_moon(at(full)));
+        }
+        // A new moon is as far from it as it gets.
+        assert!(from_full_moon(at("2026-01-18 19:52")) > 13.5);
+        let small_hours = std::array::from_fn(|h| u64::from(h == 3));
+        assert_eq!(feats("2026-12-24", small_hours), [Metric::FullMoon]);
+        assert_eq!(feats("2026-12-28", small_hours), []);
+        let evening = std::array::from_fn(|h| u64::from(h == 20));
+        assert_eq!(feats("2026-12-24", evening), [], "not at night");
+        // One moon a month: one or two nights of it.
+        let nights = (0..354)
+            .filter(|i| full_moon_night(date("2026-01-01") + chrono::Days::new(*i)))
+            .count();
+        assert!((12..=25).contains(&nights), "{nights}");
+    }
+
+    /// An Intake download finished `took` seconds after it was added.
+    fn download(hash: &str, size: u64, added: u64, took: u64) -> TorrentRow {
+        TorrentRow {
+            kind: Kind::Intake,
+            finished: true,
+            downloaded_bytes: size,
+            added_unix: added,
+            finished_unix: Some(added + took),
+            ..torrent(hash, size, 0)
+        }
+    }
+
+    /// The award keys that a snapshot earns.
+    fn earns(rows: Vec<TorrentRow>, inp: &Inputs) -> Vec<Award> {
+        let mut book = Book::default();
+        let mut snap = Snapshot::empty("");
+        snap.torrents = rows;
+        let (f, _) = measure(&mut book, &snap, inp, 0);
+        book.update(&f, inp.now_unix(), false, |_| None)
+    }
+
+    #[test]
+    fn downloads_bring_their_feats() {
+        let inp = inputs("2026-06-15 18:00");
+        let noon = noon("2026-06-10").unwrap();
+        let big = 200 * MIB;
+        let first = Award::FirstDownload;
+        let got = |rows| earns(rows, &inp);
+        assert_eq!(got(vec![download("a", big, noon, 59)]), [first, Award::Sprint]);
+        assert_eq!(got(vec![download("a", big, noon, 60)]), [first]);
+        assert_eq!(got(vec![download("a", 5 * MIB, noon, 5)]), [first], "too small");
+        // Nearly all of it was on the disk already.
+        let mut half = download("a", 4 * GIB, noon, 30);
+        half.downloaded_bytes = big;
+        assert_eq!(got(vec![half]), [first]);
+        assert_eq!(
+            got(vec![download("a", big, noon - 12 * 3600 - 300, 330)]),
+            [first, Award::Midnight]
+        );
+        assert_eq!(
+            got(vec![download("a", big, noon - 31 * DAY, 31 * DAY)]),
+            [first, Award::Patience]
+        );
+        assert_eq!(got(vec![download("a", WHALE, noon, 9000)]), [first, Award::Whale]);
+        // Ten on one day; nine and one on the next are not.
+        let many = |last: u64| {
+            (0..10u64)
+                .map(|i| {
+                    let later = if i == 9 { last } else { 0 };
+                    download(&format!("{i:016}"), big, noon + i * 60 + later, 900)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(got(many(0)).contains(&Award::BigCatch));
+        assert!(!got(many(DAY)).contains(&Award::BigCatch));
+    }
+
+    #[test]
+    fn a_small_copy_and_a_year_with_one_torrent() {
+        let inp = inputs("2026-06-15 18:00");
+        let year = inp.now_unix() - 365 * DAY;
+        let mut t = torrent("aaaaaaaaaaaaaaaa", MIB - 1, MIB - 1);
+        t.added_unix = year + 60;
+        assert_eq!(earns(vec![t.clone()], &inp), [Award::FirstCopy, Award::Ant]);
+        t.added_unix = year;
+        assert!(earns(vec![t.clone()], &inp).contains(&Award::Faithful));
+        t.state = SeedState::Paused;
+        assert!(!earns(vec![t.clone()], &inp).contains(&Award::Faithful));
+        // Whole since a week: the year runs from there.
+        t.state = SeedState::Seeding;
+        t.finished_unix = Some(inp.now_unix() - 7 * DAY);
+        assert!(!earns(vec![t], &inp).contains(&Award::Faithful));
+    }
+
+    #[test]
+    fn the_balance_is_the_day_one_overtakes_the_other() {
+        let mut inp = inputs("2026-06-15 18:00");
+        inp.archive.add_day("2026-05-01", 2 * GIB, 30 * GIB);
+        inp.days = vec![
+            day("2026-06-01", 10 * GIB, 0),
+            day("2026-06-02", 30 * GIB, GIB),
+            day("2026-06-03", 90 * GIB, 0),
+        ];
+        assert_eq!(balanced_on(&inp), Some("2026-06-02"));
+        let snap = Snapshot::empty("");
+        assert_eq!(date_of(Award::Balance, &snap, &inp), noon("2026-06-02"));
+        // Always ahead: never the same.
+        inp.archive.up = 99 * GIB;
+        assert_eq!(balanced_on(&inp), None);
+        // Small numbers cross by chance.
+        inp.archive = DailyArchive::default();
+        inp.days = vec![day("2026-06-01", 1, GIB), day("2026-06-02", 5 * GIB, GIB)];
+        assert_eq!(balanced_on(&inp), None);
+    }
+
+    #[test]
+    fn an_anniversary_comes_once_a_year() {
+        let first = date("2024-02-29");
+        assert!(!is_anniversary(first, first), "the first day itself");
+        assert!(is_anniversary(first, date("2025-02-28")));
+        assert!(!is_anniversary(first, date("2025-03-01")));
+        assert!(is_anniversary(first, date("2028-02-29")));
+        assert!(!is_anniversary(first, date("2028-02-28")));
+        assert!(is_anniversary(date("2025-12-18"), date("2026-12-18")));
+    }
+
+    /// An update brings new awards: what the history already shows of them is the past (one
+    /// toast), and only the first time. The old ones go on as they were.
+    #[test]
+    fn new_awards_count_the_history_once() {
+        let text = r#"{"earned":{"streak_7":{"at":5,"seen":true}},"best":{"uploaded":1},"nights":100}"#;
+        let mut book: Book = serde_json::from_str(text).unwrap();
+        assert!(book.behind());
+        let mut f = Facts::default();
+        f.set(Metric::Uploaded, 800 * GIB);
+        f.set(Metric::Streak, 30);
+        f.set(Metric::Age, 800);
+        let new = book.update(&f, 9_000, false, |a| (a == Award::Jackpot).then_some(700));
+        let s = book.states();
+        let of = |a: Award| (s[a as usize].earned_unix, s[a as usize].past);
+        assert_eq!(of(Award::Streak7), (Some(5), false));
+        assert_eq!(of(Award::Streak30), (Some(9_000), false), "an old award is news");
+        assert_eq!(of(Award::Jackpot), (Some(700), true));
+        assert_eq!(of(Award::Veteran2), (Some(9_000), true));
+        assert_eq!(of(Award::Night100), (Some(9_000), true));
+        assert!(new.contains(&Award::Veteran2) && !book.behind());
+        // From now on a new award is news like any other.
+        f.set(Metric::Age, 3 * 365);
+        assert_eq!(book.update(&f, 9_500, false, |_| Some(1)), [Award::Veteran3]);
+        let s = &book.states()[Award::Veteran3 as usize];
+        assert_eq!((s.earned_unix, s.past), (Some(9_500), false));
     }
 
     fn services(data: &Path) -> crate::Services {

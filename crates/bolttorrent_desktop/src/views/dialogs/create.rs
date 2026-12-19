@@ -24,8 +24,8 @@ use crate::{
     theme::{self, glyph},
     views::dialogs::{
         Btn, DialogFocus, Frame, Menus, Shown, Size, btn, check, dialog, downloads_dir, field,
-        field_err, file_safe, folder_box, hint, input_frame, leaf, note, scroll_thumb, select,
-        tinted, wait,
+        field_err, file_safe, folder_box, hint, input_frame, leaf, more_line, note, scroll_thumb,
+        select, tinted, wait,
     },
 };
 
@@ -155,7 +155,9 @@ pub struct CreateView {
     shown: Shown<()>,
     inputs: Option<Inputs>,
     path: String,
-    private: bool,
+    /// The private tick as it was set by hand; until then it follows the trackers' box: an
+    /// address in it makes the torrent private (`private_now`).
+    private: Option<bool>,
     piece: usize,
     seed: bool,
     /// Index into `NETS`; counts while Air is on (`seed_on`).
@@ -173,6 +175,9 @@ pub struct CreateView {
     scroll: ScrollHandle,
     /// The name box's placeholder: the leaf of the chosen path.
     name_ph: String,
+    /// The rare fields are unfolded. It stays as it was left: who makes torrents every day
+    /// opens them once.
+    more: bool,
 }
 
 impl CreateView {
@@ -184,7 +189,7 @@ impl CreateView {
             shown: Shown::default(),
             inputs: None,
             path: String::new(),
-            private: true,
+            private: None,
             piece: 0,
             seed: true,
             net: 0,
@@ -198,7 +203,64 @@ impl CreateView {
             menus: Menus::default(),
             scroll: ScrollHandle::new(),
             name_ph: String::new(),
+            more: false,
         }
+    }
+
+    /// Whether the torrent is private: as ticked, else as the trackers' box says.
+    fn private_now(&self, cx: &App) -> bool {
+        self.private.unwrap_or_else(|| {
+            self.inputs
+                .as_ref()
+                .is_some_and(|i| !i.trackers.read(cx).value().trim().is_empty())
+        })
+    }
+
+    /// What the folded fields are set to: the format and the piece size, and whatever else is
+    /// not as it comes.
+    fn more_said(&self, cx: &App) -> Vec<String> {
+        let piece = match (PIECES[self.piece], lang()) {
+            (None, Lang::En) => "automatic piece size".to_owned(),
+            (None, Lang::Ru) => "размер куска подберём сами".to_owned(),
+            (Some(_), Lang::En) => format!("pieces of {}", piece_labels()[self.piece]),
+            (Some(_), Lang::Ru) => format!("куски по {}", piece_labels()[self.piece]),
+        };
+        let mut said = vec![
+            match FORMATS[self.format] {
+                TorrentFormat::V1 => "v1",
+                TorrentFormat::Hybrid => "v1 + v2",
+                TorrentFormat::V2 => "v2",
+            }
+            .to_owned(),
+            piece,
+        ];
+        if FORMATS[self.format] == TorrentFormat::V1 && ALIGN[self.align].is_some() {
+            said.push(L("files aligned to pieces", "файлы выровнены по кускам").to_owned());
+        }
+        if let Some(i) = &self.inputs {
+            let seeds = i.web_seeds.read(cx).value().split_whitespace().count() as u64;
+            if seeds > 0 {
+                said.push(count(
+                    seeds,
+                    ["web seed", "web seeds"],
+                    ["веб-сид", "веб-сида", "веб-сидов"],
+                ));
+            }
+            if !i.comment.read(cx).value().trim().is_empty() {
+                said.push(L("with a comment", "с комментарием").to_owned());
+            }
+            let source = i.source.read(cx).value().trim().to_owned();
+            if !source.is_empty() {
+                said.push(match lang() {
+                    Lang::En => format!("source {source}"),
+                    Lang::Ru => format!("источник {source}"),
+                });
+            }
+        }
+        if self.ignore_dotfiles {
+            said.push(L("without dot files", "без файлов с точки").to_owned());
+        }
+        said
     }
 
     /// The network it is seeded on right away; `None`: it is only made.
@@ -242,7 +304,7 @@ impl CreateView {
             return;
         }
         self.path.clear();
-        self.private = true;
+        self.private = None;
         self.piece = 0;
         self.seed = true;
         self.net = 0;
@@ -354,7 +416,8 @@ impl CreateView {
                 ),
             });
         }
-        if self.private && list.is_empty() {
+        let private = self.private_now(cx);
+        if private && list.is_empty() {
             e.trackers = Some(
                 L(
                     "A private torrent needs a tracker: paste the announce URL from your tracker.",
@@ -364,6 +427,8 @@ impl CreateView {
             );
         }
         let bad = e.path.is_some() || e.trackers.is_some() || e.web_seeds.is_some();
+        // What is wrong is in sight.
+        self.more |= e.web_seeds.is_some();
         self.errors = e;
         cx.notify();
         if bad {
@@ -383,7 +448,7 @@ impl CreateView {
             path: self.path.clone(),
             name: (!name.is_empty()).then_some(name),
             trackers: list,
-            private: self.private,
+            private,
             piece_length: PIECES[self.piece],
             comment: (!comment.is_empty()).then_some(comment),
             output: String::new(),
@@ -641,13 +706,11 @@ impl Render for CreateView {
         self.ensure_inputs(window, cx);
         if opened {
             self.reset(window, cx);
-            // Dropped on «Раздать свои файлы»: that folder or file, seeded at once. Not a
-            // private torrent, which would have to have a tracker first.
+            // Dropped on «Раздать свои файлы»: that folder or file, seeded at once.
             if let Some(path) = self.model.update(cx, |m, _| m.create_path.take())
                 && !self.busy
             {
                 self.path = path;
-                self.private = false;
                 self.seed = true;
             }
         }
@@ -742,6 +805,7 @@ impl Render for CreateView {
                     .line_height(theme::fs(19.))
                     .h(px(2.4 * 19. + 16.)),
             );
+            let trackers_box = trackers_box.debug_selector(|| "cr-trackers".into());
             let comment_box = input_frame(cm_focused, false, &p)
                 .h(px(32.))
                 .px(px(10.))
@@ -839,23 +903,6 @@ impl Render for CreateView {
                 .flex_col()
                 .child(field(L("What to seed", "Что раздавать"), what, &p))
                 .child(field(L("Name", "Название"), name_box, &p))
-                .child(
-                    // Short of room (bigger text, Russian) the last select moves to a line of
-                    // its own instead of running out of the card.
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_x(px(12.))
-                        .child(field(L("Format", "Формат"), formats, &p))
-                        .child(field(L("Piece size", "Размер куска"), pieces, &p))
-                        .when_some(align, |d, align| {
-                            d.child(field(
-                                L("Align files to pieces", "Выравнивать файлы по кускам"),
-                                align,
-                                &p,
-                            ))
-                        }),
-                )
                 .child(field(
                     L(
                         "Trackers, one per line; an empty line starts the next tier",
@@ -874,30 +921,14 @@ impl Render for CreateView {
                     &p,
                 )),
             };
-            form = form.child(field(
-                L(
-                    "Web seeds: HTTP mirrors of the files, separated by spaces",
-                    "Веб-сиды: HTTP-зеркала файлов через пробел",
-                ),
-                seeds_box,
-                &p,
-            ));
-            if let Some(e) = &self.errors.web_seeds {
-                form = form.child(field_err(e.clone(), &p));
-            }
+            let seeds_box = seeds_box.debug_selector(|| "cr-web-seeds".into());
+            let private = self.private_now(cx);
             form = form
                 .child(
-                    div()
-                        .flex()
-                        .gap(px(12.))
-                        .child(field(L("Comment", "Комментарий"), comment_box, &p).flex_1())
-                        .child(field(L("Source", "Источник"), source_box, &p).w(px(170.))),
-                )
-                .child(
-                    div().mt(px(8.)).flex().child(
+                    div().mt(px(12.)).flex().child(
                         check(
                             "cr-private",
-                            self.private,
+                            private,
                             false,
                             L(
                                 "Private torrent: no DHT or peer exchange, tracker only",
@@ -905,26 +936,9 @@ impl Render for CreateView {
                             ),
                             &p,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.private = !this.private;
-                            cx.notify();
-                        })),
-                    ),
-                )
-                .child(
-                    div().mt(px(8.)).flex().child(
-                        check(
-                            "cr-dotfiles",
-                            self.ignore_dotfiles,
-                            false,
-                            L(
-                                "Leave out files and folders whose names start with a dot",
-                                "Не включать файлы и папки, чьё имя начинается с точки",
-                            ),
-                            &p,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.ignore_dotfiles = !this.ignore_dotfiles;
+                        .debug_selector(|| "cr-private".into())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.private = Some(!private);
                             cx.notify();
                         })),
                     ),
@@ -952,7 +966,70 @@ impl Render for CreateView {
                             })),
                         )
                         .children(net),
+                )
+                .child(
+                    more_line("cr-more", self.more, &self.more_said(cx), &p).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.more = !this.more;
+                            this.menus.close();
+                            cx.notify();
+                        }),
+                    ),
                 );
+            if self.more {
+                form = form
+                    .child(
+                        // Short of room (bigger text, Russian) the last select moves to a line
+                        // of its own instead of running out of the card.
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_x(px(12.))
+                            .child(field(L("Format", "Формат"), formats, &p))
+                            .child(field(L("Piece size", "Размер куска"), pieces, &p))
+                            .when_some(align, |d, align| {
+                                d.child(field(
+                                    L("Align files to pieces", "Выравнивать файлы по кускам"),
+                                    align,
+                                    &p,
+                                ))
+                            }),
+                    )
+                    .child(field(
+                        L(
+                            "Web seeds: HTTP mirrors of the files, separated by spaces",
+                            "Веб-сиды: HTTP-зеркала файлов через пробел",
+                        ),
+                        seeds_box,
+                        &p,
+                    ))
+                    .children(self.errors.web_seeds.clone().map(|e| field_err(e, &p)))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(12.))
+                            .child(field(L("Comment", "Комментарий"), comment_box, &p).flex_1())
+                            .child(field(L("Source", "Источник"), source_box, &p).w(px(170.))),
+                    )
+                    .child(
+                        div().mt(px(12.)).flex().child(
+                            check(
+                                "cr-dotfiles",
+                                self.ignore_dotfiles,
+                                false,
+                                L(
+                                    "Leave out files and folders whose names start with a dot",
+                                    "Не включать файлы и папки, чьё имя начинается с точки",
+                                ),
+                                &p,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.ignore_dotfiles = !this.ignore_dotfiles;
+                                cx.notify();
+                            })),
+                        ),
+                    );
+            }
             if busy {
                 let text = match self.progress {
                     Some((done, total)) => {

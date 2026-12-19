@@ -156,6 +156,9 @@ fn a_refused_value_is_told_when_settings_closes(cx: &mut TestAppContext) {
     w.cx.update(|window, cx| window.blur(cx));
     w.settle();
     assert_eq!(told(&mut w), 1, "the error under the box says it");
+    // Long enough for «Изменено вами» to be counted again as the page changes: that builds every
+    // page, also the one with the refused box.
+    std::thread::sleep(Duration::from_millis(500));
     w.update_model(|m, cx| m.open_settings(true, Some(SettingsSection::General), cx));
     w.frames(3);
     assert_eq!((told(&mut w), up(&mut w)), (2, was));

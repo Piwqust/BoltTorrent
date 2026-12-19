@@ -713,7 +713,7 @@ pub fn run(launch: Launch) -> i32 {
     gpui_kit::application()
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
-            gpui_kit::init(cx);
+            theme::init_kit(cx);
             theme::load_fonts(cx);
             // Windows' «Animation effects» off: every step and value jumps
             cx.set_reduce_motion(!wsys::animations_enabled());
@@ -747,7 +747,10 @@ pub fn run(launch: Launch) -> i32 {
             let running = Rc::new(Cell::new(false));
             let offscreen = launch.offscreen;
             let view_cell: Rc<RefCell<Option<Entity<SetupView>>>> = Rc::new(RefCell::new(None));
-            let opened = cx.open_window(options, |window, cx| {
+            let made = view_cell.clone();
+            let shot = launch.shot.clone();
+            let film = launch.film.clone();
+            let opening = cx.open_window(options, move |window, cx| {
                 let dark = launch.dark.unwrap_or(matches!(
                     window.appearance(),
                     WindowAppearance::Dark | WindowAppearance::VibrantDark
@@ -763,26 +766,25 @@ pub fn run(launch: Launch) -> i32 {
                 window.on_window_should_close(cx, move |_, cx| {
                     weak.update(cx, |v, cx| v.should_close(cx)).unwrap_or(true)
                 });
-                *view_cell.borrow_mut() = Some(view.clone());
+                *made.borrow_mut() = Some(view.clone());
                 cx.new(|cx| gpui_kit::base::Root::new(view, window, cx))
             });
-            let window = match opened {
-                Ok(w) => w,
-                Err(e) => {
-                    eprintln!("Could not open the window: {e:#}");
-                    EXIT.store(code::FAILED, Ordering::SeqCst);
-                    cx.quit();
-                    return;
-                }
-            };
-            let target = window
-                .update(cx, |_, window, _| wsys::window_target(window))
-                .ok()
-                .flatten();
-            let shot = launch.shot.clone();
-            let film = launch.film.clone();
-            let view = view_cell.borrow().clone();
+            // GPUI makes the window after this closure has returned: the rest waits for it.
             cx.spawn(async move |cx: &mut AsyncApp| {
+                let window = match opening.await {
+                    Ok(w) => w,
+                    Err(e) => {
+                        eprintln!("Could not open the window: {e:#}");
+                        EXIT.store(code::FAILED, Ordering::SeqCst);
+                        cx.update(|cx| cx.quit());
+                        return;
+                    }
+                };
+                let target = window
+                    .update(cx, |_, window, _| wsys::window_target(window))
+                    .ok()
+                    .flatten();
+                let view = view_cell.borrow().clone();
                 if let Some(t) = target {
                     if offscreen {
                         wsys::park_window(t, SIZE);

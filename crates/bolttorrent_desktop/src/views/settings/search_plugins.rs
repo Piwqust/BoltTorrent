@@ -266,12 +266,23 @@ impl SettingsView {
             );
 
         let (py_line, py_small, py_ok) = python_line(&v);
+        let path = (!s.python_path.is_empty()).then(|| s.python_path.clone());
+        // With Python, its version: where it is, the field says.
+        let mut found = L("Found by itself", "Находится сам").to_owned();
         let py_text = match py_small {
-            Some(sm) if py_ok => format!("{py_line}: {sm}"),
+            Some(sm) if py_ok => {
+                found = sm;
+                match path {
+                    Some(_) => py_line,
+                    None => tr(
+                        format!("{py_line}, found by itself"),
+                        format!("{py_line}, нашёлся сам"),
+                    ),
+                }
+            }
             Some(sm) => format!("{py_line}. {sm}"),
             None => py_line,
         };
-        let path = (!s.python_path.is_empty()).then(|| s.python_path.clone());
         let browse: ui::OnClick = Box::new(cx.listener(|this, _, _, cx| {
             this.pick_path(false, cx, |this, f, cx| {
                 this.save_plugin_settings(cx, move |s| s.python_path = f)
@@ -283,7 +294,7 @@ impl SettingsView {
         let file = ui::file_control(
             "set-plug-py",
             path.as_deref(),
-            L("Found by itself", "Находится сам"),
+            &found,
             browse,
             Some((clear, L("Find it by itself", "Искать самому"))),
             p,
@@ -368,8 +379,8 @@ impl SettingsView {
                 "Возвращать вкладки поиска после перезапуска",
             ),
             L(
-                "The queries and filters of the open tabs come back.",
-                "Запросы и фильтры открытых вкладок вернутся",
+                "With their queries and filters.",
+                "С\u{a0}их запросами и\u{a0}фильтрами",
             ),
             &s,
             |s| &mut s.keep_tabs,
@@ -398,7 +409,7 @@ impl SettingsView {
                 "Close a search tab with a middle click",
                 "Закрывать вкладку поиска средней кнопкой мыши",
             ),
-            L("As in a web browser.", "Как в\u{a0}браузере"),
+            "",
             &s,
             |s| &mut s.middle_click_closes,
             None,
@@ -407,9 +418,9 @@ impl SettingsView {
             cx,
         );
         let tabs = ui::Group::new(L("Search tabs", "Вкладки поиска"))
-            .row(history)
             .row(keep_tabs)
             .row(keep_results)
+            .row(history)
             .row(middle);
         Some((plugins, tabs))
     }

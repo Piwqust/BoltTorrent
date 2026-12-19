@@ -64,6 +64,79 @@ impl Rows {
     }
 }
 
+/// A list of rows of one height with lower lines among them, whose places are known: the headings
+/// of the table's groups. What to draw, and where a line is, costs the same for any length.
+#[derive(Clone, Default, Debug)]
+pub(crate) struct Steps {
+    n: usize,
+    /// The height of a row, of a heading.
+    pub row: f32,
+    pub low: f32,
+    /// The places of the headings, in order.
+    heads: Vec<usize>,
+}
+
+impl Steps {
+    pub fn new(n: usize, row: f32, low: f32, heads: Vec<usize>) -> Self {
+        Self { n, row, low, heads }
+    }
+
+    /// Where line `i` begins; for `n`, where the last one ends.
+    pub fn top(&self, i: usize) -> f32 {
+        let heads = self.heads.partition_point(|h| *h < i);
+        i as f32 * self.row - heads as f32 * (self.row - self.low)
+    }
+
+    pub fn height(&self) -> f32 {
+        self.top(self.n)
+    }
+
+    /// The line at `y`.
+    fn at(&self, y: f32) -> usize {
+        // Between the answers for rows alone and for headings alone.
+        let (mut low, mut high) = (0, self.n);
+        while low < high {
+            let mid = (low + high) / 2;
+            if self.top(mid + 1) <= y { low = mid + 1 } else { high = mid }
+        }
+        low
+    }
+
+    /// The lines in sight (and a few beyond), with the room of those above and below them.
+    pub fn part(&self, scroll: &ScrollHandle, window: &Window) -> (Range<usize>, f32, f32) {
+        let viewport = scroll.bounds().size.height.as_f32();
+        let viewport = if viewport > 0. {
+            viewport
+        } else {
+            window.viewport_size().height.as_f32()
+        };
+        self.layout(-scroll.offset().y.as_f32(), viewport)
+    }
+
+    fn layout(&self, y: f32, viewport: f32) -> (Range<usize>, f32, f32) {
+        let y = y.clamp(0., (self.height() - viewport).max(0.));
+        let start = self.at(y).saturating_sub(OVERSCAN);
+        let end = (self.at(y + viewport) + 1 + OVERSCAN).min(self.n);
+        (start..end, self.top(start), self.height() - self.top(end))
+    }
+
+    /// Scrolls the least that brings line `i` in sight.
+    pub fn reveal(&self, scroll: &ScrollHandle, i: usize) {
+        let (top, bottom) = (self.top(i), self.top(i + 1));
+        let viewport = scroll.bounds().size.height.as_f32().max(bottom - top);
+        let mut offset = scroll.offset();
+        offset.y = px(-(-offset.y.as_f32()).clamp((bottom - viewport).max(0.), top));
+        scroll.set_offset(offset);
+    }
+
+    /// Under the start of line `i`, in the window (`Rows::under`).
+    pub fn under(&self, scroll: &ScrollHandle, i: usize) -> Point<Pixels> {
+        let b = scroll.bounds();
+        let y = b.top() + scroll.offset().y + px(self.top(i + 1));
+        point(b.left() + px(40.), y.max(b.top()).min(b.bottom()))
+    }
+}
+
 /// What a row is known by in `Lines`: its own identity, not its place, so a new order keeps the
 /// heights.
 pub(crate) fn line_key(of: impl Hash) -> u64 {
@@ -261,6 +334,25 @@ impl Lines {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn low_lines_among_the_rows_are_counted() {
+        let n = 20_003;
+        let s = Steps::new(n, 34., 26., vec![0, 5, 12_000]);
+        assert_eq!((s.top(0), s.top(1), s.top(5), s.top(6)), (0., 26., 162., 188.));
+        assert_eq!(s.height(), n as f32 * 34. - 24.);
+        assert_eq!((s.at(0.), s.at(25.9), s.at(26.), s.at(162.)), (0, 0, 1, 5));
+        for y in [0., 40., 170., 400_000., 9_000_000.] {
+            let (part, before, after) = s.layout(y, 780.);
+            let y = y.min(s.height() - 780.);
+            assert!(before <= y && s.top(part.end) >= y + 780., "{y} is covered");
+            assert_eq!(after, s.height() - s.top(part.end));
+            assert!(part.len() <= 780 / 34 + 3 + 2 * OVERSCAN);
+        }
+        // A list shorter than the view is drawn whole; an empty one is nothing.
+        assert_eq!(Steps::new(3, 34., 26., vec![0]).layout(500., 780.), (0..3, 0., 0.));
+        assert_eq!(Steps::new(0, 34., 26., vec![]).layout(0., 780.), (0..0, 0., 0.));
+    }
 
     #[test]
     fn uneven_rows_are_found_by_their_heights() {

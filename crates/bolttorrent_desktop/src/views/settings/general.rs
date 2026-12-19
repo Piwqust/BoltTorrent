@@ -55,8 +55,8 @@ impl SettingsView {
         // ---- Interface
         let look = ui::Row::new("set-go-appearance", L("Appearance", "Оформление"))
             .hint(L(
-                "Window look, theme, accent, fonts, text size and density",
-                "Вид окна, тема, акцент, шрифты, размер текста и плотность",
+                "Window look, theme, accent, fonts and text size",
+                "Вид окна, тема, акцент, шрифты и размер текста",
             ))
             .keywords("theme look tablo classic dark light тема вид табло классика тёмная светлая")
             .control(ui::chevron(p))
@@ -114,13 +114,12 @@ impl SettingsView {
         let interface = ui::Group::new(L("Interface", "Интерфейс"))
             .icon("languages")
             .about(L(
-                "The language, the window's look and where BoltTorrent keeps its data",
-                "Язык, вид окна и где BoltTorrent хранит свои данные",
+                "The language and the window's look",
+                "Язык и вид окна",
             ))
             .row(look)
             .row(language)
-            .row(eta)
-            .row(data);
+            .rows([eta, data]);
 
         // ---- Startup and the tray
         let tray_text = if app.tray {
@@ -161,14 +160,11 @@ impl SettingsView {
                 L("Start with Windows", "Запускать вместе с\u{a0}Windows"),
                 if self.air_on(cx) {
                     L(
-                        "BoltTorrent starts when you sign in to Windows. Seeding through the VPN starts once its adapter is up.",
-                        "BoltTorrent стартует при входе в\u{a0}Windows. Раздача через VPN начнётся, как только появится его адаптер",
+                        "Seeding through the VPN starts once its adapter is up.",
+                        "Раздача через VPN начнётся, как только появится его адаптер",
                     )
                 } else {
-                    L(
-                        "BoltTorrent starts when you sign in to Windows.",
-                        "BoltTorrent стартует при входе в\u{a0}Windows",
-                    )
+                    ""
                 },
                 |a| &mut a.start_with_windows,
                 p,
@@ -191,8 +187,8 @@ impl SettingsView {
         let power = ui::Group::new(L("Sleep", "Сон компьютера"))
             .icon("bed")
             .about(L(
-                "Keeps Windows from putting the computer to sleep in the middle of a transfer",
-                "Не даёт Windows усыпить компьютер посреди загрузки или отдачи",
+                "Keeps the computer awake in the middle of a transfer. The screen can still turn off",
+                "Не даёт компьютеру уснуть посреди загрузки или отдачи. Экран при этом может гаснуть",
             ))
             .row(self.app_switch(
                 "set-keep-awake",
@@ -202,10 +198,7 @@ impl SettingsView {
                     "Prevent sleep while downloading",
                     "Запрещать сон, пока идут загрузки",
                 ),
-                L(
-                    "While a torrent downloads, Windows won't put the PC to sleep. The screen can still turn off.",
-                    "Пока что-то качается, Windows не уводит компьютер в\u{a0}сон. Экран может гаснуть",
-                ),
+                "",
                 |a| &mut a.keep_awake,
                 p,
                 window,
@@ -219,10 +212,7 @@ impl SettingsView {
                     "Prevent sleep while seeding",
                     "Запрещать сон, пока идёт отдача",
                 ),
-                L(
-                    "While a torrent uploads, Windows won't put the PC to sleep. The screen can still turn off.",
-                    "Пока раздача что-то отдаёт, Windows не уводит компьютер в\u{a0}сон. Экран может гаснуть",
-                ),
+                "",
                 |a| &mut a.behaviour.keep_awake_seeding,
                 p,
                 window,
@@ -276,8 +266,8 @@ impl SettingsView {
                     "Спрашивать перед перепроверкой",
                 ),
                 L(
-                    "A recheck reads every piece and stops a download while it runs.",
-                    "Перепроверка заново читает все файлы раздачи; загрузка на это время встаёт",
+                    "A recheck reads every file again, and the download waits meanwhile.",
+                    "Она заново читает все файлы раздачи, а\u{a0}загрузка на это время встаёт",
                 ),
                 |a| &mut a.behaviour.confirm_recheck,
                 p,
@@ -298,8 +288,8 @@ impl SettingsView {
                 wd.speed_in_title,
                 L("Speeds in the title bar", "Скорость в\u{a0}заголовке окна"),
                 L(
-                    "The window's title and taskbar button show the download and upload speed.",
-                    "Заголовок окна и кнопка на панели задач показывают скорость приёма и отдачи",
+                    "On the taskbar button too.",
+                    "И\u{a0}на кнопке в\u{a0}панели задач",
                 ),
                 |a| &mut a.behaviour.speed_in_title,
                 p,
@@ -323,8 +313,8 @@ impl SettingsView {
                 ed.start_paused,
                 L("Start with every torrent paused", "Открываться с\u{a0}раздачами на паузе"),
                 L(
-                    "Every torrent starts stopped. To run them: “Resume the session” in the command palette (Ctrl+P), or untick Edit → Pause the session in Classic.",
-                    "Все раздачи стартуют остановленными. Запустить их: «Продолжить сессию» в\u{a0}палитре команд (Ctrl+P) или в\u{a0}Классике снять отметку «Правка → Приостановить сессию»",
+                    "Nothing runs until you choose “Resume the session” in the command palette (Ctrl+P) or untick Edit → Pause the session in Classic.",
+                    "Ничего не\u{a0}пойдёт, пока вы не\u{a0}выберете «Продолжить сессию» в\u{a0}палитре команд (Ctrl+P) или в\u{a0}Классике не\u{a0}снимете отметку «Правка → Приостановить сессию»",
                 ),
                 |b| &mut b.start_paused,
                 p,
@@ -544,10 +534,7 @@ impl SettingsView {
                     "Open .torrent files in BoltTorrent",
                     "Открывать .torrent в\u{a0}BoltTorrent",
                 ),
-                L(
-                    "A double click on a .torrent file opens the add window.",
-                    "Двойной щелчок по .torrent-файлу открывает окно добавления",
-                ),
+                "",
                 true,
             ),
             (
@@ -557,10 +544,7 @@ impl SettingsView {
                     "Open magnet links in BoltTorrent",
                     "Открывать magnet-ссылки в\u{a0}BoltTorrent",
                 ),
-                L(
-                    "A magnet link clicked in the browser opens the add window.",
-                    "Magnet-ссылка, нажатая в\u{a0}браузере, открывает окно добавления",
-                ),
+                "",
                 false,
             ),
         ];

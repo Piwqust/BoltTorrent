@@ -862,11 +862,13 @@ impl SettingsView {
 
     /// The parameters of the command lines, with what each stands for.
     fn params_row(&self, p: &Palette) -> ui::Row {
+        // Two columns that fill the row.
         let mut grid = div().w_full().flex().flex_wrap().gap_y(px(3.));
         for (k, v) in parameters() {
             grid = grid.child(
                 div()
-                    .w(px(300.))
+                    .w(gpui_kit::relative(0.5))
+                    .pr(px(12.))
                     .flex()
                     .gap(px(8.))
                     .text_size(theme::fs(12.))
@@ -879,13 +881,15 @@ impl SettingsView {
                             .text_color(p.text)
                             .child(k),
                     )
-                    .child(div().text_color(p.text_2).child(v)),
+                    .child(div().flex_1().min_w_0().text_color(p.text_2).child(v)),
             );
         }
         let note = div()
-            .text_size(theme::fs(12.))
-            .line_height(theme::fs(16.8))
-            .text_color(p.text_3)
+            // As readable a line as a hint's, a little longer.
+            .max_w(px(48. * f32::from(theme::fs(12.5))))
+            .text_size(theme::fs(12.5))
+            .line_height(theme::fs(18.))
+            .text_color(p.text_2)
             .child(L(
                 "The values also come as BOLTTORRENT_NAME, BOLTTORRENT_FOLDER, BOLTTORRENT_HASH, BOLTTORRENT_CONTENT, BOLTTORRENT_CATEGORY and BOLTTORRENT_TAGS. cmd.exe, PowerShell and other shells are refused as the program: point it at your own .exe, .cmd or .bat. Script hosts (python, wscript, bash, node…) get names and paths only in these variables, never in their arguments, because they can run an argument as code.",
                 "Значения приходят и в\u{a0}переменных BOLTTORRENT_NAME, BOLTTORRENT_FOLDER, BOLTTORRENT_HASH, BOLTTORRENT_CONTENT, BOLTTORRENT_CATEGORY и BOLTTORRENT_TAGS. cmd.exe, PowerShell и другие оболочки программой не принимаются: укажите свой .exe, .cmd или .bat. Интерпретаторы скриптов (python, wscript, bash, node…) получают названия и пути только в\u{a0}этих переменных, не в\u{a0}аргументах: аргумент они могут выполнить как код",
@@ -950,10 +954,7 @@ impl SettingsView {
         let show = self.alert_switch(
             "set-al-show",
             L("Show notifications", "Показывать уведомления"),
-            L(
-                "Off: BoltTorrent shows no Windows notifications at all, whatever is ticked below.",
-                "Выключено: BoltTorrent не показывает уведомлений Windows совсем, что бы ни было отмечено ниже",
-            ),
+            "",
             &a,
             |a| &mut a.show,
             None,
@@ -965,8 +966,8 @@ impl SettingsView {
             "set-al-added",
             L("Torrent added", "Раздача добавлена"),
             L(
-                "For every torrent added, also by RSS, watch folders and links.",
-                "О\u{a0}каждой добавленной раздаче, в\u{a0}том числе из RSS, папок слежения и по ссылкам",
+                "From RSS and watch folders too.",
+                "И\u{a0}из RSS, и\u{a0}из папок слежения",
             ),
             &a,
             |a| &mut a.added,
@@ -977,8 +978,8 @@ impl SettingsView {
             "set-notify-done",
             L("Download finished", "Загрузка завершена"),
             L(
-                "For each finished download, with a button to open its folder.",
-                "О\u{a0}каждой готовой загрузке, с\u{a0}кнопкой «Открыть папку»",
+                "With a button that opens its folder.",
+                "С\u{a0}кнопкой «Открыть папку»",
             ),
             app,
             a.show,
@@ -1005,8 +1006,8 @@ impl SettingsView {
             "set-al-io",
             L("Torrent errors", "Ошибки раздач"),
             L(
-                "When a torrent stops on a file or disk error (read, write, missing files).",
-                "Когда раздача встала из-за ошибки файлов или диска (чтение, запись, нет файлов)",
+                "When one stops because its files are missing or the disk can't be read or written.",
+                "Когда раздача встала: пропали файлы или диск не\u{a0}даёт читать и\u{a0}писать",
             ),
             &a,
             |a| &mut a.io_errors,
@@ -1017,26 +1018,39 @@ impl SettingsView {
             "set-al-tracker",
             L("Tracker errors", "Ошибки трекеров"),
             L(
-                "When a tracker answers with an error; at most once an hour for a torrent.",
-                "Когда трекер ответил ошибкой; не чаще раза в\u{a0}час для одной раздачи",
+                "At most once an hour for a torrent.",
+                "Не\u{a0}чаще раза в\u{a0}час для одной раздачи",
             ),
             &a,
             |a| &mut a.tracker_errors,
             p,
             cx,
         );
+        let ranks = self.alert_check(
+            "set-al-ranks",
+            L("A torrent has grown", "Раздача подросла"),
+            L(
+                "A note in BoltTorrent's own window when a torrent reaches 1, 10, 100, 1000 or 10,000 copies.",
+                "Записка в\u{a0}окне BoltTorrent, когда раздача отдала 1, 10, 100, 1000 или 10\u{a0}000 копий",
+            ),
+            &a,
+            |a| &mut a.ranks,
+            p,
+            cx,
+        );
         let windows = ui::Group::new(L("Windows notifications", "Уведомления Windows"))
             .icon("bell-ring")
             .about(L(
-                "Windows pop-ups: what BoltTorrent tells you about",
-                "Всплывающие сообщения Windows: о чём BoltTorrent сообщает",
+                "What BoltTorrent tells you about in a pop-up",
+                "О чём BoltTorrent сообщает всплывающим окном",
             ))
             .row(show)
             .row(added)
             .row(done)
             .rows(self.air_on(cx).then_some(adapter))
             .row(io)
-            .row(tracker);
+            .row(tracker)
+            .row(ranks);
 
         // ---- programs -----------------------------------------------------------------------
         let on_added = self.program_row(Prog::Added, a.run_on_added.clone(), p, window, cx);
@@ -1061,10 +1075,9 @@ impl SettingsView {
                 "A program or script of yours, run after a torrent is added or finished",
                 "Своя программа или скрипт после добавления или завершения загрузки",
             ))
-            .row(on_added)
             .row(on_done)
-            .row(console)
-            .row(self.params_row(p));
+            .row(on_added)
+            .rows([self.params_row(p), console]);
 
         // ---- e-mail -------------------------------------------------------------------------
         let mail_on = a.mail.enabled;
@@ -1206,7 +1219,7 @@ impl SettingsView {
             pw_title,
             String::new(),
             if pw_saved { "••••••••" } else { "" },
-            Some(if pw_saved { 286. } else { 320. }),
+            Some(320.),
             None,
             !auth_on,
             p,
@@ -1214,7 +1227,7 @@ impl SettingsView {
             cx,
         );
         let forget = pw_saved.then(|| {
-            ui::x_btn(
+            ui::field_btn(
                 "set-al-pw-x",
                 "x",
                 L("Forget the password", "Забыть пароль"),
@@ -1228,8 +1241,8 @@ impl SettingsView {
         let password = ui::Row::new("set-al-pw", pw_title)
             .hint(if pw_saved {
                 L(
-                    "Saved. A new one typed here replaces it, × forgets it.",
-                    "Сохранён. Новый, введённый здесь, заменит его, а ×\u{a0}— забудет",
+                    "Saved. Type a new one to replace it.",
+                    "Сохранён. Введите новый, чтобы сменить",
                 )
             } else {
                 L(
@@ -1239,14 +1252,7 @@ impl SettingsView {
             })
             .error(pw_error)
             .focus_on_label(pw_focus)
-            .control(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(pw_box)
-                    .children(forget),
-            )
+            .control(ui::with_btn(pw_box, forget))
             .sub(auth_on);
         let test = self.test_row(mail_on, p, cx);
         let email = ui::Group::new(L("E-mail when a download finishes", "Письмо о\u{a0}готовой загрузке"))
@@ -1256,14 +1262,7 @@ impl SettingsView {
                 "Письмо на почту, когда загрузка готова; уходит через ваш почтовый сервис",
             ))
             .row(mail)
-            .row(from)
-            .row(to)
-            .row(server)
-            .row(security)
-            .row(auth)
-            .row(user)
-            .row(password)
-            .row(test);
+            .rows([from, to, server, security, auth, user, password, test]);
 
         div()
             .flex()
@@ -1479,10 +1478,7 @@ impl SettingsView {
         let auto = self.rss_switch(
             "set-rss-auto",
             L("Download by the RSS rules", "Скачивать по правилам RSS"),
-            L(
-                "The rules add matching items by themselves.",
-                "Правила сами добавляют подходящие записи",
-            ),
+            "",
             &r,
             |r| &mut r.auto_download,
             p,
@@ -1546,12 +1542,11 @@ impl SettingsView {
             .intake(self.air_on(cx))
             .icon("bot")
             .about(L(
-                "New episodes download by themselves, by your rules",
-                "Новые серии качаются сами, по вашим правилам",
+                "New items that match your rules download by themselves",
+                "Новые записи, которые подходят под ваши правила, качаются сами",
             ))
             .row(auto)
-            .row(repacks)
-            .row(filters_row);
+            .rows([repacks, filters_row]);
 
         div()
             .flex()

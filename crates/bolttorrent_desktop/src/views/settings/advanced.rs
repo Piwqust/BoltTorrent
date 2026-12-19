@@ -2,7 +2,9 @@
 //! timeouts, DHT bootstrap nodes, window refresh interval and shutdown wait. Groups of rows
 //! (`ui`); the log rows are in `access.rs` (`logs`) and `behaviour.rs` (`log_file`).
 
-use gpui_kit::{Context, Div, Focusable as _, ParentElement as _, Styled as _, Window, div};
+use gpui_kit::{
+    Context, Div, Focusable as _, ParentElement as _, Styled as _, Window, div,
+};
 
 use super::{Key, Num, SettingsView, behaviour, defaults, help::Term, ui};
 use crate::{
@@ -57,8 +59,8 @@ impl SettingsView {
             .hint(ui::and_air(
                 air,
                 L(
-                    "How long to wait for a new peer before giving up. Empty: 10 s. Applies after BoltTorrent restarts.",
-                    "Сколько ждать нового пира, прежде чем бросить попытку. Пусто: 10 с. Действует после перезапуска BoltTorrent.",
+                    "Empty: 10 s.",
+                    "Пусто: 10\u{a0}с",
                 ),
                 air_default,
             ))
@@ -78,8 +80,8 @@ impl SettingsView {
             .hint(ui::and_air(
                 air,
                 L(
-                    "A peer that sends nothing this long is dropped. Empty: a minute if it owes us data, otherwise two and a half. Applies after BoltTorrent restarts.",
-                    "Пир, который столько ничего не шлёт, отключается. Пусто: минута, если он должен нам данные, иначе две с\u{a0}половиной. Действует после перезапуска BoltTorrent.",
+                    "Empty: a minute if it owes us data, otherwise two and a half.",
+                    "Пусто: минута, если он должен нам данные, иначе две с\u{a0}половиной",
                 ),
                 air_default,
             ))
@@ -93,11 +95,10 @@ impl SettingsView {
         let peers = ui::Group::new(L("Peer timeouts", "Тайм-ауты пиров"))
             .icon("timer-reset")
             .about(L(
-                "How long to wait for slow peers. Usually left alone",
-                "Сколько ждать медленных пиров. Обычно не трогают",
+                "How long to wait for slow peers. Usually left alone; applies after BoltTorrent restarts",
+                "Сколько ждать медленных пиров. Обычно не трогают; действует после перезапуска BoltTorrent",
             ))
-            .row(connect)
-            .row(exchange);
+            .rows([connect, exchange]);
 
         let dht = ui::Group::new("DHT")
             .icon("atom")
@@ -114,8 +115,8 @@ impl SettingsView {
                 Some(app.behaviour.refresh_ms),
             )
             .hint(L(
-                "How often the list and figures are redrawn. The speed graph still gets every half second.",
-                "Как часто перерисовываются список и цифры. График скорости всё равно получает каждые полсекунды",
+                "Less often takes less of the processor. The speed graph moves every half second anyway.",
+                "Реже\u{a0}— меньше нагрузка на процессор. График скорости идёт каждые полсекунды в\u{a0}любом случае",
             ))
             .unit(L("ms", "мс"))
             .empty("500")
@@ -155,8 +156,8 @@ impl SettingsView {
             .flex()
             .flex_col()
             .child(log.build(p))
-            .child(quitting.build(p))
             .child(file.build(p))
+            .child(quitting.build(p))
             .child(peers.build(p))
             .child(dht.build(p))
     }

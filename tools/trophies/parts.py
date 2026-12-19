@@ -73,6 +73,19 @@ def relief(g, paths, mat, box=None, w=7, lift=True):
     g.stroke(paths, lin(a, b, (0, mat.hi, 1), (0.45, mat.hi, 0.75), (1, mat.hi, 0.1)), 2.6)
 
 
+def jewel(g, x, y, radius, colour, metal=GOLD, aspect=1):
+    """A cabochon in a raised bezel with a bright patch in the lower half."""
+    r = radius
+    h = g.group(pivot=(x, y), s=(100, 100 * aspect))
+    disc = ell(x, y, r)
+    h.stroke(disc, metal.dark, r * 0.9)
+    h.stroke(disc, lin((x, y - r), (x, y + r), metal.hi, metal.fill[1], metal.lo, metal.hi), r * 0.56)
+    h.fill(disc, rad((x + 0.22 * r, y + 0.68 * r), r * 1.6,
+                     mix(colour, "#ffffff", 0.64), colour, tone(colour, -0.24, 1, 16)))
+    h.fill(ell(x - 0.32 * r, y - 0.42 * r, 0.41 * r, 0.24 * r, -26), "#ffffff")
+    return h
+
+
 def leaf(x, y, ang, l, wd):
     """A laurel leaf from its foot (x, y)."""
     p = Path([(0, 0, 0, 0, wd * 0.9, -l * 0.18), (0, -l, wd * 0.75, -l * 0.62, -wd * 0.75, -l * 0.62),
@@ -132,6 +145,17 @@ def lathe(cx, profile, k=0.2, top=True):
     return join(right, foot, left, head)
 
 
+def aurora(t, cy, r, colour):
+    """Two curtains of polar light, moving independently behind the subject."""
+    sky = t.layer("aurora").clip(ell(256, cy, r))
+    for i, tint in enumerate((colour, "#9373ff")):
+        def curtain(f, i=i):
+            points = [(40 + 43 * j, cy - 10 + 56 * math.sin(j * 0.62 + 2.1 * i + TAU * f / END)
+                       + 30 * math.cos(j + i + TAU * 2 * f / END)) for j in range(11)]
+            return join(spline(*points, closed=False), poly((470, cy - r), (40, cy - r), closed=False))
+        sky.fill(Morph(curtain, 9), lin((214, cy-r), (302, cy+57), (0, tint, 0), (0.72, tint, 0.46), (1, tint, 0.14)))
+
+
 def flame_path(cx, y, w, h, t, seed=0.0, lean=0.0, lick=1.0, cycles=3):
     """A flame standing on (cx, y); it sways and licks, and closes its loop."""
     def s(c, ph):
@@ -152,7 +176,7 @@ def flame_path(cx, y, w, h, t, seed=0.0, lean=0.0, lick=1.0, cycles=3):
     ])
 
 
-FIRE = ("#b3240a", ["#ff5a1c", "#ff8a1e", "#ffc02e"], ["#ffd23f", "#fff0a0"], "#fffbe0")
+FIRE = ("#c93814", ["#ff3438", "#ff7b00", "#ffbc0a"], ["#ffe01e", "#fff681"], "#fffde6")
 BLUE_FIRE = ("#2140b8", ["#3f6bff", "#4fa8ff", "#8be4ff"], ["#9ff0ff", "#e8fdff"], "#ffffff")
 
 
@@ -182,18 +206,15 @@ def hop(h=26, t0=14, air=34, squash=7, settle=True):
         k = (t - up) / air
         return -h * 4 * k * (1 - k)
 
+    # Keep launch, stretch and recovery on the same curve. A late squash after
+    # take-off used to make the rim of a large cup jump several pixels in a frame.
+    bend = keyed((0, 0), (max(5, up - 5), 0.46), (up + 5, -0.32),
+                 (up + air / 2, 0), (land - 4, -0.31), (land + 5, 0.71),
+                 (land + 16, -0.21 if settle else 0), (land + 32, 0))
     def s(t):
-        v = 0.0
-        if t < up:
-            v = squash * smooth(t / up) * 0.9
-            v *= 1 if t < up - 4 else (up - t) / 4
-        elif t <= land:
-            k = (t - up) / air
-            v = -squash * 0.8 * abs(math.cos(math.pi * k)) * smooth(min(k, 1 - k) * 8)
-        else:
-            v = ring(t, land, squash * 1.2, 28, 0.06) if settle else 0.0
+        v = squash * bend(t)
         return 100 + v, 100 - v
-    return B(lambda t: (0, y(t)), 3), B(s, 3)
+    return B(lambda t: (0, y(t)), 2), B(s, 2)
 
 
 def ground(t, cx=256, y=486, r=120, o=34):
@@ -230,7 +251,7 @@ def round_bands(mat):
     f, lo = mat.fill, mat.lo
     if len(f) < 8:
         return [mix(f[-1], lo, 0.35), f[0], mix(f[0], mat.hi, 0.55), f[0], f[1], f[2], mix(f[2], lo, 0.5), f[2]]
-    return [mix(f[0], lo, 0.45), f[1], f[3], f[2], f[4], f[5], mix(f[7], lo, 0.3), f[2], mix(f[7], lo, 0.35)]
+    return [mix(f[0], lo, 0.45), f[1], f[3], f[2], f[4], f[5], f[7], f[2], f[1], f[7]]
 
 
 def turnedsolid(g, prof, mat, k=0.2, up=0.35, down=0.6, dark=15):
@@ -239,6 +260,11 @@ def turnedsolid(g, prof, mat, k=0.2, up=0.35, down=0.6, dark=15):
     g.stroke(shape, mat.dark, dark)
     g.fill(shape, lin((x0, y0), (x1, y0 + 30), *round_bands(mat)))
     g.fill(shape, lin((CX, y0), (CX, y1), (0, mat.hi, up), (0.3, mat.hi, 0), (0.6, mat.lo, 0), (1, mat.lo, down)))
+    # The long strip lights follow the taper of the bowl and stem.
+    g.fill(shape, lin((x0, y0), (x1, y0 + 14), (0, mat.hi, 0), (0.17, mat.hi, 0),
+                      (0.18, mat.hi, 0.83), (0.21, mat.hi, 0.83), (0.22, mat.hi, 0),
+                      (0.69, mat.lo, 0), (0.7, mat.lo, 0.48), (0.78, mat.lo, 0.18),
+                      (0.79, mat.hi, 0.45), (0.81, mat.hi, 0.45), (0.82, mat.hi, 0)))
     return shape
 
 

@@ -15,6 +15,7 @@ A drawing in `icons.json` is the set's name (`"radio-tower"`), or `"flip-x:NAME"
 no «to the top»). `own` holds the few signs the set lacks, drawn here on its grid: only
 gpui-kit's controls ask for them. `solid` holds our solid twins for the signs whose own solid is
 just a thicker line, so the selected one (the Air tab, the RSS section) is told at a glance.
+The marks of the copy ranks (`shoot`, `tree`, `grove`, `forest`, `taiga`) are ours in both.
 
 The set's line is 1.75 of its 24 px; ours is 2 (`LINE`): at 16 px on a 125 % screen the thinner
 one looks pale beside the text.
@@ -49,7 +50,7 @@ def main():
 
     def body(drawing, solid):
         turn, _, name = drawing.rpartition(":")
-        if name in table["own"]:
+        if name in table["own"] and not (solid and name in table["solid"]):
             width = "2.5" if solid else LINE
             return (f'<path fill="none" stroke="currentColor" stroke-linecap="round" '
                     f'stroke-linejoin="round" stroke-width="{width}" d="{table["own"][name]}"/>')

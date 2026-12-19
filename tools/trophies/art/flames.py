@@ -41,11 +41,19 @@ def candle(t):
     c.stroke(b, wax.dark, 15)
     c.fill(b, lin((206, 200), (308, 210), "#e9c79b", "#fff8ea", "#fffdf8", "#fbe4c2", "#e2b582"))
     c.fill(b, lin((256, 176), (256, 396), (0, "#ffc25a", 0.75), (0.35, "#ffc25a", 0), (0.7, "#a8622a", 0), (1, "#a8622a", 0.45)))
-    # Seven notches, one for each day; they light up in turn.
+    melt = c.group(pivot=(238, 191), s=K((0, (100, 84)), (88, (100, 124)), (150, (100, 84))))
+    p = spline((212, 195), (236, 183), (263, 193), (283, 181), (298, 187), (281, 219),
+               (262, 210), (250, 235), (245, 286), (229, 282), (226, 225))
+    melt.stroke(p, "#d18a42", 7)
+    melt.fill(p, lin((240, 182), (241, 278), "#ffd572", "#fff0c7", "#ffe7a4"))
+    melt.stroke(spline((239, 230), (236, 256), (237, 273), closed=False), "#ffffff", 6)
+    # Seven points of light travel down a band of translucent wax.
+    c.fill(rrect(265, 222, 34, 153, 14), lin((267, 222), (293, 222), "#cc6140", "#f89037", "#b45129"))
     for i in range(7):
         y = 236 + i * 21
-        lit_ = B(lambda f, i=i: mix("#b9834c", "#ff7a1e", smooth((f - 12 - i * 12) / 8) * (1 - smooth((f - 130) / 30))), 4)
-        c.stroke(poly((268, y), (296, y), closed=False), lit_, 7)
+        lit_ = B(lambda f, i=i: mix("#ffdaa0", "#fffbb0", smooth((f - 12 - i * 12) / 8) * (1 - smooth((f - 130) / 30))), 4)
+        c.fill(spark_path(10, 0.46).move(282, y), lit_)
+        glow(c, (282, y), 22, "#ff7b12", 0.95, opacity=K((10+i*12, 0), (21+i*12, 100), (53+i*12, 0)))
     for p in (spline((206, 200), (206, 262), (213, 276), (222, 262), (224, 214), closed=False),):
         c.stroke(p, wax.dark, 5, o=45)
     drip = spline((292, 186, 0), (312, 190), (322, 214), (320, 262), (311, 274), (302, 262), (300, 216))
@@ -55,6 +63,14 @@ def candle(t):
     c.stroke(poly((219, 214), (219, 350), closed=False), "#ffffff", 8, o=70)
     c.stroke(b, lin((206, 180), (308, 390), *wax.line), 7)
     c.stroke(spline((256, 190), (258, 172), (254, 156), closed=False), "#3a1d10", 9)
+    # A small ruby on the saucer and two clusters of star anise.
+    for s in (-1, 1):
+        for i in range(2):
+            x, y = 256 + s*(86 - 29*i), 395 + i*23
+            pod = star(x, y, 23-i*5, 11-i*3, 6, rot=-73+s*13, round_out=4)
+            body(h, pod, enamel("#a94629"), w=5, edge=2)
+            h.fill(ell(x, y, 7-i), "#ffb64f")
+    jewel(c, 256, 455, 16, "#e53443", BRONZE)
     f = t.layer("flame", root)
     flame(f, 256, 168, 78, 142, seed=0.1)
     embers(t, root, 256, 70, 4, 22, 54)
@@ -70,13 +86,14 @@ def torch(t):
     for i, (x, y, w) in enumerate(((60, 250, 78), (30, 330, 104), (78, 404, 66), (44, 178, 60))):
         # Speed: the air it runs through.
         t0 = (i * 41) % 120
-        s = t.layer("wind", pivot=(0, 0), ip=t0, op=t0 + 50, d=K((t0, (150, 0), "soft"), (t0 + 50, (-50, 0))), o=K((t0, 0, "out"), (t0 + 14, 90, "in"), (t0 + 50, 0)))
+        s = t.layer("wind", pivot=(0, 0), ip=t0, op=t0 + 50, d=K((t0, (150, 0), "soft"), (t0 + 50, (-16, 0))), o=K((t0, 0, "out"), (t0 + 14, 90, "in"), (t0 + 50, 0)))
         s.stroke(poly((x, y), (x + w, y), closed=False), "#cfe0f5", 8)
     f = t.layer("flame", root)
     e = ell(256, 196, 78, 17)
     f.stroke(e, SILVER.dark, 16)
     f.fill(e, lin((178, 190), (334, 204), "#5a1c06", "#c4570f", "#ffb13a", "#8a3208"))
-    flame(f, 256, 209, 138, 178, seed=0.3, lean=-34, step=4, cycles=4)
+    flame(f, 292, 203, 86, 126, seed=0.5, lean=22, step=5, halo=False, cycles=3)
+    flame(f, 237, 209, 135, 174, seed=0.3, lean=-48, step=4, cycles=4)
     embers(t, root, 226, 96, 6, 40, 84, lean=-0.9, r=7)
     l = t.layer("torch", root)
     body_ = lathe(256, [(30, 258, 0), (27, 330), (20, 420), (14, 468, 0)], 0.3, top=False)
@@ -100,7 +117,12 @@ def torch(t):
     l.stroke(mouth_, SILVER.dark, 23)
     l.stroke(mouth_, lin((178, 196), (334, 200), *SILVER.fill), 10)
     l.stroke(mouth_.move(0, -2), "#ffffff", 3, o=90)
-    star_ = star(256, 238, 17, 8, 5, round_out=2)
+    for s in (-1, 1):
+        for i in range(3):
+            feather = leaf(256 + s*42, 244-i*10, s*(55+i*10), 98-18*i, 25)
+            body(l, feather, SILVER, w=6, edge=4)
+    jewel(l, 256, 239, 27, "#1764df", SILVER)
+    star_ = star(256, 238, 21, 10, 5, round_out=2)
     l.stroke(star_, GOLD.dark, 9)
     l.fill(star_, lin((240, 222), (272, 254), *GOLD.fill[:6]))
     for a, b in ((16, 54), (106, 146)):
@@ -133,10 +155,16 @@ def brazier(t):
     e = ell(256, 250, 158, 38)
     inn.stroke(e, GOLD.dark, 16)
     inn.fill(e, lin((98, 220), (414, 290), "#7a2c06", "#c4570f", "#ffb13a", "#c4570f", "#6a2404"))
+    for s in (-1, 1):
+        grip = ell(256 + 162*s, 274, 33, 39)
+        inn.stroke(grip, GOLD.dark, 25)
+        inn.stroke(grip, lin((0, 237), (0, 306), *GOLD.fill), 12)
+        jewel(inn, 256 + 188*s, 291, 12, "#ff203c")
     side_ = t.layer("side flames")
     flame(side_, 176, 262, 104, 138, seed=0.55, lean=-8, halo=False, cycles=3)
     flame(side_, 338, 262, 104, 146, seed=0.15, lean=8, halo=False, cycles=3)
-    main = t.layer("flame")
+    main = t.layer("flame", pivot=(256, 272), s=K((0, (100, 100)), (35, (109, 67)),
+                   (54, (89, 101)), (81, (105, 93)), (117, (100, 100))))
     flame(main, 256, 272, 172, 236, seed=0.0, halo=False, cycles=3)
     embers(t, None, 256, 110, 8, 92, 100, r=8)
     l = t.layer("bowl")
@@ -241,10 +269,13 @@ def year(t):
     sun.fill(m, rad(c, 112, (0.45, "#8be4ff"), (0.75, "#4f9dff"), (1, "#3f63ff")))
     sun.fill(Morph(lambda f: corona(f, 0.83, 1.4), 5), rad(c, 92, (0.5, "#ffffff"), (1, "#a6ecff")), o=70)
     heart = t.layer("heart", pivot=c, s=B(lambda f: (100 + 3 * math.sin(TAU * 2 * f / END),) * 2, 6))
+    for i in range(7):
+        a = i * TAU / 7
+        jewel(sun, 256+92*math.cos(a+0.1), 218+92*math.sin(a+0.1), 8, "#61e5ff", PLAT)
     k = ell(*c, 60)
     heart.stroke(k, "#3f7bff", 8, o=70)
     heart.fill(k, rad((240, 198), 84, (0, "#ffffff"), (0.45, "#dcf8ff"), (1, "#7fcfff")))
-    heart.fill(text("365", FONT, 42, 255, 219, -2), "#2348c4")
+    heart.fill(text("365", FONT, 48, 255, 219, -2), "#2034b5")
     near = t.layer("orbit front", tilt)
     hoop(near, 0, 180, rx, ry, PLAT)
     for i in range(12):

@@ -1,5 +1,5 @@
 //! Tablo's instruments, painted on canvases as solid shapes: piece bars whose present pieces
-//! merge into runs, copy segments, meters, day columns and the queue's blocks.
+//! merge into runs, the road of copies, meters, day columns and the queue's blocks.
 //!
 //! Every edge lands on a whole device pixel ([`Snap`]), so at 125 % a 6 px bar is a crisp
 //! 7 or 8 device pixels instead of a soft, smeared one; only the rounded ends are antialiased.
@@ -8,7 +8,13 @@
 //! flashes kept every downloading row blinking (the owner, 2026-12-11).
 
 use gpui_kit::{
-    Bounds, Canvas, Corners, Hsla, Pixels, Styled as _, Window, canvas, fill, point, px,
+    Bounds, Canvas, Corners, Div, Hsla, ParentElement as _, Pixels, Styled as _, Window, canvas,
+    div, fill, point, prelude::FluentBuilder as _, px,
+};
+
+use crate::{
+    miles::{Place, Rank, mile},
+    theme::{self, Palette},
 };
 
 // ---- device pixels ----------------------------------------------------------------------------
@@ -195,7 +201,7 @@ pub fn piece_bar(cells: Vec<f32>, st: BarStyle) -> Canvas<()> {
     .flex_shrink_0()
 }
 
-// ---- segments, meters and copies ---------------------------------------------------------------
+// ---- segments and meters -----------------------------------------------------------------------
 
 /// Segments side by side, `gap` apart, each a rounded track `h` high lit from the left by its
 /// share in `fracs`. The width comes from the layout.
@@ -230,72 +236,95 @@ pub fn meter(frac: f32, h: f32, on: Hsla, miss: Hsla) -> Canvas<()> {
     segments(vec![frac], 0., h, on, miss)
 }
 
-/// Copies given away as `groups` segments, one per full copy, the last lit by its share
-/// (Air rows, the mini window).
-pub fn copies(copies: f32, groups: usize, gap: f32, h: f32, on: Hsla, miss: Hsla) -> Canvas<()> {
-    let fracs = (0..groups)
-        .map(|k| (copies - k as f32).clamp(0., 1.))
-        .collect();
-    segments(fracs, gap, h, on, miss)
-}
+// ---- the road of copies («Вехи») ---------------------------------------------------------------
 
-// ---- milestones («Вехи») -----------------------------------------------------------------------
+/// A step of the road beside the one being walked, in a row's strip.
+const PIP: f32 = 8.;
+/// Between two steps.
+pub const STEP_GAP: f32 = 3.;
+/// A road narrower than this shows the step being walked alone.
+const PIPS_MIN: f32 = 52.;
+/// A strip narrower than this leaves out the milestone after its road («50×»), and one
+/// narrower still the rank's mark before it.
+const GOAL_MIN: f32 = 120.;
+const MARK_MIN: f32 = 78.;
 
-/// The copy milestones of the scale, from none.
-pub const MILES: [u32; 11] = [0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
-
-/// The seven bounds of the six steps that show `c` copies: 0…50 until 50 copies are passed,
-/// then the six steps that end at the next milestone, so the scale never fills up for good
-/// (past 1000 it stays on its last six).
-pub fn mile_bounds(c: f64) -> [u32; 7] {
-    let next = MILES
-        .iter()
-        .position(|&m| f64::from(m) > c)
-        .unwrap_or(MILES.len() - 1);
-    let start = next.max(6) - 6;
-    std::array::from_fn(|i| MILES[start + i])
-}
-
-/// The next milestone past `c` copies; None past the last.
-pub fn next_mile(c: f64) -> Option<u32> {
-    MILES.iter().copied().find(|&m| f64::from(m) > c)
-}
-
-/// How far each step of `bounds` is lit by `c` copies.
-pub fn mile_fracs(c: f64, bounds: &[u32; 7]) -> [f32; 6] {
-    std::array::from_fn(|k| {
-        let (a, b) = (f64::from(bounds[k]), f64::from(bounds[k + 1]));
-        ((c - a) / (b - a)).clamp(0., 1.) as f32
-    })
-}
-
-/// The six steps of the scale, `gap` apart and `h` high: a step passed in `past` (a softer
-/// ink), the one being filled in `on`.
-pub fn miles(c: f32, gap: f32, h: f32, on: Hsla, past: Hsla, miss: Hsla) -> Canvas<()> {
-    let fracs = mile_fracs(f64::from(c), &mile_bounds(f64::from(c)));
+/// The road to the next milestone, `h` high: the step being walked, lit by how far it is, with
+/// the other steps of its tenfold beside it, `pip` wide each: those behind in a softer ink, those
+/// ahead empty. Every tenfold has three (10, 20, 50), so the road never fills up for good. The
+/// width comes from the layout.
+pub fn road(at: &Place, pip: f32, h: f32, p: &Palette) -> Canvas<()> {
+    let (behind, ahead) = at.beside();
+    let (behind, ahead, share) = (behind.len(), ahead.len(), at.share);
+    let (on, past, miss) = (p.text, ink_soft(p), p.piece_miss);
     canvas(
         |_, _, _| {},
         move |bounds: Bounds<Pixels>, (), window, _| {
             let snap = Snap::new(window);
-            let n = fracs.len() as f32;
             let (left, y0) = (bounds.origin.x.as_f32(), bounds.origin.y.as_f32());
-            let seg = (bounds.size.width.as_f32() - gap * (n - 1.)) / n;
+            let w = bounds.size.width.as_f32();
+            let (behind, ahead) = if w < PIPS_MIN { (0, 0) } else { (behind, ahead) };
             let r = track_r(h);
-            for (k, &f) in fracs.iter().enumerate() {
-                let x0 = left + k as f32 * (seg + gap);
-                let x1 = x0 + seg;
-                snap.rect(window, [x0, y0, x1, y0 + h], [r; 4], miss);
-                if f > 0. {
-                    let full = f >= 0.999;
-                    let end = if full { x1 } else { x0 + seg * f };
-                    let c = if full { past } else { on };
-                    snap.rect(window, [x0, y0, end, y0 + h], ends(true, full, r), c);
-                }
+            let step = pip + STEP_GAP;
+            let mut pip_at = |x: f32, c: Hsla| {
+                snap.rect(window, [x, y0, x + pip, y0 + h], [r; 4], c);
+            };
+            for k in 0..behind {
+                pip_at(left + k as f32 * step, past);
+            }
+            for k in 0..ahead {
+                pip_at(left + w - pip - k as f32 * step, miss);
+            }
+            let x0 = left + behind as f32 * step;
+            let x1 = left + w - ahead as f32 * step;
+            snap.rect(window, [x0, y0, x1, y0 + h], [r; 4], miss);
+            if share > 0. {
+                // The first steps of a long way are seen too.
+                let end = (x0 + (x1 - x0) * share).max(x0 + 2.);
+                snap.rect(window, [x0, y0, end, y0 + h], ends(true, share >= 0.999, r), on);
             }
         },
     )
     .h(px(h))
     .flex_shrink_0()
+}
+
+/// The mark of a rank: solid once it is reached, a line while it is ahead.
+pub fn rank_mark(rank: Rank, reached: bool, color: Hsla) -> Div {
+    theme::svg_icon_as(rank.icon(), 16., color, reached)
+}
+
+/// The road of `copies` in a row or a cell `w` wide: what the torrent has grown into (the first
+/// rank as a line before the first copy), the way to the next milestone, and the milestone.
+/// When there is less room the milestone goes first, then the mark.
+pub fn copies_strip(copies: f64, w: f32, p: &Palette) -> Div {
+    let at = Place::of(copies);
+    let (mark, color) = match at.rank() {
+        Some(r) => ((r, true), p.text_2),
+        None => ((Rank::Shoot, false), p.text_3),
+    };
+    div()
+        .w(px(w))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .when(w >= MARK_MIN, |d| d.child(rank_mark(mark.0, mark.1, color)))
+        .child(road(&at, PIP, 5., p).flex_1())
+        .when(w >= GOAL_MIN, |d| {
+            d.child(
+                div()
+                    // One width up to 5000×, so the roads of a list end in one line.
+                    .min_w(theme::fs(35.))
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .text_size(theme::fs(11.))
+                    .line_height(theme::fs(12.))
+                    .text_color(p.text_3)
+                    .font_features(theme::tnum())
+                    .children(at.next.map(mile)),
+            )
+        })
 }
 
 /// The softer ink of the steps already passed.
@@ -357,6 +386,30 @@ pub fn columns(heights: Vec<f32>, hot: Option<usize>, on: Hsla, ghost: Hsla) -> 
     .flex_shrink_0()
 }
 
+/// A small chart in a table's cell: bars from the box's left edge, `heights` 0..1 each, all in
+/// one ink; where there is nothing, a dash on the line keeps the place. The size comes from the
+/// layout.
+pub fn spark(heights: Vec<f32>, on: Hsla, rest: Hsla) -> Canvas<()> {
+    canvas(
+        |_, _, _| {},
+        move |bounds: Bounds<Pixels>, (), window, _| {
+            let snap = Snap::new(window);
+            let (w, h) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+            let (left, bottom) = (bounds.origin.x.as_f32(), bounds.origin.y.as_f32() + h);
+            // Whole device pixels: the bars are alike and as far apart as a pixel or two.
+            let pitch = (w / snap.one() / heights.len().max(1) as f32).floor().max(2.);
+            let gap = if pitch >= 5. { 2. } else { 1. };
+            for (i, v) in heights.iter().enumerate() {
+                let x0 = snap.edge(left) + i as f32 * pitch * snap.one();
+                let x1 = x0 + (pitch - gap) * snap.one();
+                let (tall, c) = if *v > 0. { ((v * h).max(2.), on) } else { (1., rest) };
+                snap.rect(window, [x0, bottom - tall, x1, bottom], [1., 1., 0., 0.], c);
+            }
+        },
+    )
+    .flex_shrink_0()
+}
+
 /// The queue: `n` upright bars, the first `hot` solid (downloading), up to `on` half lit
 /// (waiting their turn), the rest empty.
 pub fn blocks(n: usize, on: usize, hot: usize, solid: Hsla, rest: Hsla) -> Canvas<()> {
@@ -391,20 +444,6 @@ pub fn blocks(n: usize, on: usize, hot: usize, solid: Hsla, rest: Hsla) -> Canva
 mod tests {
     use super::*;
     use crate::api::Haves;
-
-    #[test]
-    fn the_milestone_scale_moves_on_past_fifty() {
-        assert_eq!(mile_bounds(0.), [0, 1, 2, 5, 10, 20, 50]);
-        assert_eq!(mile_bounds(49.9), [0, 1, 2, 5, 10, 20, 50]);
-        assert_eq!(mile_bounds(50.), [1, 2, 5, 10, 20, 50, 100]);
-        assert_eq!(mile_bounds(5000.), [10, 20, 50, 100, 200, 500, 1000]);
-        assert_eq!(next_mile(3.4), Some(5));
-        assert_eq!(next_mile(1000.), None);
-        let f = mile_fracs(3.5, &mile_bounds(3.5));
-        assert_eq!(f[..2], [1., 1.]);
-        assert!((f[2] - 0.5).abs() < 1e-6);
-        assert_eq!(f[3..], [0., 0., 0.]);
-    }
 
     #[test]
     fn lengths_snap_to_whole_device_pixels() {

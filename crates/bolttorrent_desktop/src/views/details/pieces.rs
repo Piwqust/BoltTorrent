@@ -53,11 +53,6 @@ pub fn piece_map(haves: Option<&Haves>, failed: bool, _k: Hsla, p: &Palette) -> 
     let mut col = div().w_full().child(map);
     if let Some(h) = haves {
         let (n, all) = (present(h), h.pieces);
-        let pct = if all > 0 {
-            (n as f64 / all as f64) * 100.
-        } else {
-            0.
-        };
         col = col.child(
             div()
                 .mt(px(10.))
@@ -65,10 +60,9 @@ pub fn piece_map(haves: Option<&Haves>, failed: bool, _k: Hsla, p: &Palette) -> 
                 .text_color(p.text_3)
                 .font_features(crate::theme::tnum())
                 .child(match lang() {
-                    Lang::En => format!("{pct:.1}% · {n} of {all} pieces present"),
+                    Lang::En => format!("{n} of {all} pieces"),
                     Lang::Ru => format!(
-                        "{}\u{a0}% · {n} из {all} {}",
-                        format!("{pct:.1}").replace('.', ","),
+                        "{n} из {all} {}",
                         // "из" wants the genitive: из 1 куска, из 21 куска, из 333 кусков.
                         if all % 10 == 1 && all % 100 != 11 {
                             "куска"

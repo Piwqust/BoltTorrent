@@ -16,10 +16,11 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{Kind, PeerDetail, StateName, Torrent},
+    api::{ChartSpan, Kind, PeerDetail, StateName, Torrent},
     format::{ago, bytes, day, duration, local, speed},
     i18n::{L, Lang, lang},
     model::{DetailsTab, PaneTab},
+    model_chart::{ChartAt, span_short},
     present::copies,
     theme::{self, Palette, glyph},
     views::explain::{Explain, Term},
@@ -35,8 +36,41 @@ use super::{
 
 /// Cells of the pieces and availability bars (`.t-pcs`).
 const CELLS: usize = 180;
-/// The speed tab shows this many seconds.
+/// The speed tab shows this many seconds until another span is picked.
 const SPAN: usize = 300;
+/// The most points of a speed line: the graph is at most about this many pixels wide, and a
+/// line through more of them is a blur.
+const POINTS: usize = 480;
+
+/// The speeds of `vals` over the time BoltTorrent ran, in at most [`POINTS`] points; none where
+/// it did not.
+fn line(vals: &[u64], secs: &[u32]) -> Vec<Option<f32>> {
+    let n = vals.len();
+    let points = n.min(POINTS);
+    (0..points)
+        .map(|i| {
+            let part = i * n / points..(i + 1) * n / points;
+            let ran: u64 = secs.get(part.clone())?.iter().map(|s| u64::from(*s)).sum();
+            let sum: u64 = vals[part].iter().sum();
+            (ran > 0).then(|| (sum as f64 / ran as f64) as f32)
+        })
+        .collect()
+}
+
+/// The stretches of a line without a hole, each with where it begins.
+fn runs(v: &[Option<f32>]) -> Vec<(usize, Vec<f32>)> {
+    let mut out: Vec<(usize, Vec<f32>)> = Vec::new();
+    let mut open = false;
+    for (i, x) in v.iter().enumerate() {
+        match x {
+            Some(x) if open => out.last_mut().expect("open").1.push(*x),
+            Some(x) => out.push((i, vec![*x])),
+            None => {}
+        }
+        open = x.is_some();
+    }
+    out
+}
 
 /// The user's text size against the design's: widths made for text (labels, the peers'
 /// columns) grow with it, so bigger text keeps its room.
@@ -460,6 +494,17 @@ impl DetailsView {
                 format!("{} → goal {}", two(copies(t)), two(r as f64)),
                 format!("{} → цель {}", two(copies(t)), two(r as f64)),
             ),
+            // Without a limit the road goes on: the rank, and what is left to the next milestone.
+            None if t.finished || t.kind == Kind::Air => {
+                let at = crate::miles::Place::of(copies(t));
+                let rank = at.rank().map(|r| format!(" · {}", r.name())).unwrap_or_default();
+                let left = at.next.map(|m| {
+                    let left = bytes(crate::miles::left_to(m, t.selected_bytes, t.uploaded_bytes));
+                    let m = crate::miles::mile(m);
+                    l2(format!(" · {left} to {m}"), format!(" · до {m} ещё {left}"))
+                });
+                format!("{}{rank}{}", two(copies(t)), left.unwrap_or_default())
+            }
             None => two(copies(t)),
         };
         let (cs, ss) = crate::views::classic::seeds(t);
@@ -557,7 +602,7 @@ impl DetailsView {
                 let (row, col) = (i / 3, i % 3);
                 // The words people may not know: what they mean, and how to read the figures.
                 let help = match i {
-                    5 => Some(Explain::new("pane-ratio", &[Term::Ratio], p)),
+                    5 => Some(Explain::new("pane-ratio", &[Term::Ratio, Term::Miles], p)),
                     6 => Some(Explain::new("pane-seeds", &[Term::Seed], p).note(L(
                         "“3 of 12”: you are connected to 3, the tracker counts 12 in all.",
                         "«3 из 12» — вы соединены с тремя, всего трекер насчитал двенадцать.",
@@ -643,6 +688,8 @@ impl DetailsView {
                                 cx,
                             );
                         }));
+                } else if i == 5 && (t.finished || t.kind == Kind::Air) {
+                    cell = cell.tooltip(ui::tip(crate::miles::title(t, now)));
                 } else if v.chars().count() > 18 {
                     cell = cell.tooltip(ui::tip(full));
                 }
@@ -1301,16 +1348,19 @@ impl DetailsView {
 
     // ---- Speed --------------------------------------------------------------------------------
 
-    /// The whole session's speeds over the last five minutes, as qBittorrent's Speed tab.
+    /// Both networks' speeds over the last five minutes, or as long as was picked, as
+    /// qBittorrent's Speed tab.
     fn render_speed(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let m = self.model.read(cx);
-        let (down, up): (Vec<u64>, Vec<u64>) = match &m.history {
+        let span = m.prefs.charts.pane;
+        let (down, up) = match m.history_of(span.unwrap_or_default()) {
             Some(h) => {
-                let n = h.down.len().min(SPAN);
-                (
-                    h.down[h.down.len() - n..].to_vec(),
-                    h.up[h.up.len().saturating_sub(n)..].to_vec(),
-                )
+                let from = match span {
+                    None => h.down.len().saturating_sub(SPAN),
+                    Some(_) => 0,
+                };
+                let of = |v: &[u64]| line(&v[from..], &h.secs[from..]);
+                (of(&h.down), of(&h.up))
             }
             None => (Vec::new(), Vec::new()),
         };
@@ -1318,10 +1368,8 @@ impl DetailsView {
         let top = down
             .iter()
             .chain(up.iter())
-            .copied()
-            .max()
-            .unwrap_or(0)
-            .max(64 * 1024) as f32
+            .flatten()
+            .fold(64. * 1024., |a: f32, b| a.max(*b))
             * 1.15;
         let (blue, green, grid_c) = (p.blue, p.green, p.line);
         let legend = |c: Hsla, label: &str, v: u64| {
@@ -1350,46 +1398,41 @@ impl DetailsView {
                         grid_c,
                     ));
                 }
-                let at = |i: usize, n: usize, v: u64| {
+                let at = |i: usize, n: usize, v: f32| {
                     let x = x0
                         + if n > 1 {
                             i as f32 / (n - 1) as f32 * w
                         } else {
                             w
                         };
-                    let y = y0 + h - (v as f32 / top).min(1.) * (h - 2.);
+                    let y = y0 + h - (v / top).min(1.) * (h - 2.);
                     point(px(x), px(y))
                 };
-                if down.len() > 1 {
-                    let n = down.len();
-                    let mut area = PathBuilder::fill();
-                    area.move_to(point(px(x0), px(y0 + h)));
-                    for (i, &v) in down.iter().enumerate() {
-                        area.line_to(at(i, n, v));
-                    }
-                    area.line_to(point(px(x0 + w), px(y0 + h)));
-                    area.close();
-                    if let Ok(path) = area.build() {
-                        window.paint_path(path, blue.opacity(0.16));
-                    }
-                    let mut stroke = PathBuilder::stroke(px(1.5));
-                    stroke.move_to(at(0, n, down[0]));
-                    for (i, &v) in down.iter().enumerate().skip(1) {
-                        stroke.line_to(at(i, n, v));
-                    }
-                    if let Ok(path) = stroke.build() {
-                        window.paint_path(path, blue);
-                    }
-                }
-                if up.len() > 1 {
-                    let n = up.len();
-                    let mut stroke = PathBuilder::stroke(px(1.5));
-                    stroke.move_to(at(0, n, up[0]));
-                    for (i, &v) in up.iter().enumerate().skip(1) {
-                        stroke.line_to(at(i, n, v));
-                    }
-                    if let Ok(path) = stroke.build() {
-                        window.paint_path(path, green);
+                // The time BoltTorrent was not running leaves a hole in both lines.
+                for (line, color, filled) in [(&down, blue, true), (&up, green, false)] {
+                    let n = line.len();
+                    for (first, run) in runs(line).into_iter().filter(|(_, r)| r.len() > 1) {
+                        let last = first + run.len() - 1;
+                        if filled {
+                            let mut area = PathBuilder::fill();
+                            area.move_to(point(at(first, n, 0.).x, px(y0 + h)));
+                            for (i, &v) in run.iter().enumerate() {
+                                area.line_to(at(first + i, n, v));
+                            }
+                            area.line_to(point(at(last, n, 0.).x, px(y0 + h)));
+                            area.close();
+                            if let Ok(path) = area.build() {
+                                window.paint_path(path, color.opacity(0.16));
+                            }
+                        }
+                        let mut stroke = PathBuilder::stroke(px(1.5));
+                        stroke.move_to(at(first, n, run[0]));
+                        for (i, &v) in run.iter().enumerate().skip(1) {
+                            stroke.line_to(at(first + i, n, v));
+                        }
+                        if let Ok(path) = stroke.build() {
+                            window.paint_path(path, color);
+                        }
                     }
                 }
             },
@@ -1405,20 +1448,40 @@ impl DetailsView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(18.))
+                    .gap_x(px(18.))
+                    .gap_y(px(6.))
                     .child(legend(blue, L("Download", "Приём"), now_d))
                     .child(legend(green, L("Upload", "Отдача"), now_u))
                     .child(div().flex_1())
                     // The scale's top, not the peak: it stands a little above the fastest
                     // second (and at no less than 64 KiB/s).
-                    .child(div().text_color(p.text_3).child(l2(
-                        format!("whole session · scale to {} · last 5 min", speed(top as u64)),
-                        format!("вся сессия · шкала до {} · 5 мин", speed(top as u64)),
-                    ))),
+                    .child(div().text_color(p.text_3).whitespace_nowrap().child(l2(
+                        format!("all torrents · scale to {}", speed(top as u64)),
+                        format!("все торренты · шкала до {}", speed(top as u64)),
+                    )))
+                    .child(self.speed_spans(span, p, cx)),
             )
             .child(div().h(px(150.)).child(graph))
             .into_any_element()
+    }
+
+    /// The spans of the speed tab: its five minutes, then those of Tablo's chart.
+    fn speed_spans(&self, now: Option<ChartSpan>, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let all = std::iter::once(None).chain(ChartSpan::ALL.map(Some));
+        ui::seg(p).children(all.map(|span| {
+            let label = span.map_or(L("5 min", "5 мин"), span_short);
+            let key = span.map_or("5m", ChartSpan::key);
+            let id = SharedString::from(format!("speed-span-{key}"));
+            let name = id.to_string();
+            ui::seg_button(id, label, span == now, p)
+                .debug_selector(move || name.clone())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.model
+                        .update(cx, |m, cx| m.set_chart(ChartAt::Pane, span, cx))
+                }))
+        }))
     }
 }
 
@@ -1473,6 +1536,23 @@ mod tests {
         assert!((reachable(&t) - 1.0).abs() < 1e-6);
         t.peers.clear();
         assert_eq!(reachable(&t), 0.);
+    }
+
+    #[test]
+    fn a_speed_line_breaks_where_bolttorrent_was_closed() {
+        // Two hours of ten-second steps: a point for a few of them.
+        let (mut vals, mut secs) = (vec![10u64 * 4096; 720], vec![10u32; 720]);
+        secs[300..360].fill(0);
+        vals[300..360].fill(0);
+        let l = line(&vals, &secs);
+        assert_eq!(l.len(), POINTS);
+        assert_eq!((l[0], l[220]), (Some(4096.), None));
+        let parts = runs(&l);
+        assert_eq!(parts.len(), 2);
+        assert_eq!((parts[0].0, parts[0].1.len()), (0, 200));
+        assert_eq!(parts[1].0, 240);
+        assert!(parts.iter().flat_map(|r| &r.1).all(|v| *v == 4096.));
+        assert!(runs(&line(&[], &[])).is_empty());
     }
 
     #[test]

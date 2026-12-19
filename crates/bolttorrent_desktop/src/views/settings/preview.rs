@@ -3,16 +3,12 @@
 //! and the table. The torrents are made up and nothing in it moves or reads live data, so it
 //! costs one plain layout when the page is drawn. It takes the palette to show (the chosen
 //! theme, or the one under the pointer) and the window's own fonts, text size, corners and
-//! density, which `theme` already holds for every view.
-//!
-//! `pinned` keeps it at the top of the page's scrolled body while the groups slide under it.
-
-use std::panic::Location;
+//! density, which `theme` already holds for every view. It is as wide as the column it stands in
+//! (`appearance::aside_width`, 288 to 380 px), so it shows only what a narrow window would.
 
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, Element, ElementId, FontWeight, GlobalElementId, Hsla,
-    InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, ScrollHandle,
-    Styled as _, Window, div, point, prelude::FluentBuilder as _, px, relative,
+    AnyElement, Div, FontWeight, Hsla, IntoElement as _, ParentElement as _, Styled as _, div,
+    point, prelude::FluentBuilder as _, px, relative,
 };
 
 use crate::{
@@ -23,10 +19,6 @@ use crate::{
     theme::{self, Palette},
 };
 
-/// The size of the drawing.
-pub(super) const W: f32 = 420.;
-pub(super) const H: f32 = 196.;
-
 /// A made-up torrent of the drawing.
 struct Row {
     name: &'static str,
@@ -34,17 +26,16 @@ struct Row {
     ratio: (&'static str, &'static str),
     up: (&'static str, &'static str),
     done: f32,
-    err: bool,
 }
 
-const ROWS: [Row; 3] = [
+// `done` never ends under the figure in the middle of Classic's bar: the figure has one colour.
+const ROWS: [Row; 7] = [
     Row {
         name: "Blender Open Movies 4K",
         line: ("230 GB uploaded · 5 peers", "отдано 230 ГБ · 5 пиров"),
         ratio: ("3.6×", "3,6×"),
         up: ("1.7 MB/s", "1,7 МБ/с"),
         done: 0.72,
-        err: false,
     },
     Row {
         name: "Ubuntu 24.04.1 Desktop amd64",
@@ -52,7 +43,6 @@ const ROWS: [Row; 3] = [
         ratio: ("12×", "12×"),
         up: ("316 KB/s", "316 КБ/с"),
         done: 0.95,
-        err: false,
     },
     Row {
         name: "MIT 18.01 Calculus lectures, 2024",
@@ -60,7 +50,34 @@ const ROWS: [Row; 3] = [
         ratio: ("1.4×", "1,4×"),
         up: ("1.0 MB/s", "1,0 МБ/с"),
         done: 0.28,
-        err: false,
+    },
+    Row {
+        name: "Arch Linux 2026.12.01",
+        line: ("1.9 GB uploaded · 2 peers", "отдано 1,9 ГБ · 2 пира"),
+        ratio: ("1.2×", "1,2×"),
+        up: ("84 KB/s", "84 КБ/с"),
+        done: 0.22,
+    },
+    Row {
+        name: "Sintel 4K",
+        line: ("14.2 GB uploaded · 6 peers", "отдано 14,2 ГБ · 6 пиров"),
+        ratio: ("2.7×", "2,7×"),
+        up: ("640 KB/s", "640 КБ/с"),
+        done: 0.95,
+    },
+    Row {
+        name: "Fedora Workstation 43",
+        line: ("5.1 GB uploaded · 2 peers", "отдано 5,1 ГБ · 2 пира"),
+        ratio: ("2.2×", "2,2×"),
+        up: ("210 KB/s", "210 КБ/с"),
+        done: 0.81,
+    },
+    Row {
+        name: "LibriVox audiobooks, 2025",
+        line: ("3.4 GB uploaded · 1 peer", "отдано 3,4 ГБ · 1 пир"),
+        ratio: ("0.8×", "0,8×"),
+        up: ("48 KB/s", "48 КБ/с"),
+        done: 0.3,
     },
 ];
 
@@ -83,13 +100,18 @@ fn seg_on(q: &Palette) -> Hsla {
     if q.dark { q.raise_3 } else { gpui_kit::white() }
 }
 
-/// The window drawn in `q` as `look` shows it, `h` px high (`H`, or less in a low window: Tablo
-/// then leaves out the tile's bars, so its list still shows).
-pub(super) fn window(look: Look, q: &Palette, h: f32) -> Div {
+/// The window drawn in `q` as `look` shows it, `w` px wide and no higher than `room` px: as many
+/// rows as fit, three at least.
+pub(super) fn window(look: Look, q: &Palette, w: f32, room: f32) -> Div {
+    // What stands over the rows: Tablo's title bar and tiles, Classic's menu, tools and header.
+    let (over, row) = match look {
+        Look::Tablo => (130., row_h(42.)),
+        Look::Classic => (79., row_h(42. * 0.74)),
+    };
+    let n = (((room - over) / row) as usize).clamp(3, ROWS.len());
     let root = div()
         .flex_shrink_0()
-        .w(px(W))
-        .h(px(h))
+        .w(px(w))
         .flex()
         .flex_col()
         .overflow_hidden()
@@ -111,20 +133,20 @@ pub(super) fn window(look: Look, q: &Palette, h: f32) -> Div {
         .whitespace_nowrap();
     match look {
         Look::Tablo => root
-            .child(tablo_title(q))
-            .child(tablo_tiles(q, h >= H - 20.))
-            .child(tablo_list(q)),
+            .child(tablo_title(q, w >= 316. * super::ui::text_scale()))
+            .child(tablo_tiles(q))
+            .child(tablo_list(q, n)),
         Look::Classic => root
             .child(classic_menu(q))
             .child(classic_tools(q))
-            .child(classic_split(q)),
+            .child(classic_split(q, n)),
     }
 }
 
 // ---- Tablo -------------------------------------------------------------------------------------
 
-fn tablo_title(q: &Palette) -> Div {
-
+/// `words`: there is room for the second tab's name, not for its icon alone.
+fn tablo_title(q: &Palette, words: bool) -> Div {
     let tab = |icon: &str, name: &str, n: &str, on: bool| {
         div()
             .h(px(20.))
@@ -163,24 +185,17 @@ fn tablo_title(q: &Palette) -> Div {
                 .rounded(theme::r(7.))
                 .bg(q.raise_2)
                 .child(tab(TabId::All.icon(), TabId::All.default_name(), "8", true))
-                .child(tab(TabId::Stats.icon(), TabId::Stats.default_name(), "", false)),
+                .child(tab(
+                    TabId::Stats.icon(),
+                    if words { TabId::Stats.default_name() } else { "" },
+                    "",
+                    false,
+                )),
         )
-        .child(
-            div()
-                .ml_auto()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .overflow_hidden()
-                .text_size(theme::fs(10.))
-                .text_color(q.text_2)
-                .child(div().flex_shrink_0().size(px(6.)).rounded_full().bg(q.k))
-                .child(L("Connected", "Подключено")),
-        )
+        .child(div().ml_auto().flex_shrink_0().size(px(6.)).rounded_full().bg(q.k))
 }
 
-fn tablo_tiles(q: &Palette, with_bars: bool) -> Div {
+fn tablo_tiles(q: &Palette) -> Div {
     const BARS: [f32; 24] = [
         5., 7., 6., 9., 8., 6., 7., 10., 9., 7., 6., 8., 9., 7., 5., 6., 8., 9., 10., 8., 7., 6.,
         7., 9.,
@@ -241,39 +256,21 @@ fn tablo_tiles(q: &Palette, with_bars: bool) -> Div {
         .flex()
         .gap(px(8.))
         .child(
-            tile(Some(272.))
+            tile(None)
                 .child(small(L("Upload", "Отдача")))
                 .child(fig(L("4.9", "4,9"), L("MB/s", "МБ/с")))
-                .when(with_bars, |d| d.child(bars)),
+                .child(bars),
         )
         .child(
-            tile(None)
+            tile(Some(92.))
                 .child(small(L("Copies", "Копии")))
                 .child(fig(L("1.4", "1,4"), "×")),
         )
 }
 
-fn meter(done: f32, q: &Palette) -> Div {
-    let mut m = div().flex_shrink_0().w(px(64.)).flex().gap(px(2.));
-    for i in 0..5 {
-        let at = done * 5.;
-        let c = if at > i as f32 + 0.5 {
-            q.text_2
-        } else if at > i as f32 {
-            q.text_3
-        } else {
-            q.raise_3
-        };
-        m = m.child(div().flex_1().h(px(3.)).rounded(px(2.)).bg(c));
-    }
-    m
-}
-
-fn tablo_list(q: &Palette) -> Div {
+fn tablo_list(q: &Palette, n: usize) -> Div {
     let h = row_h(42.);
     let mut list = div()
-        .flex_1()
-        .min_h_0()
         .mx(px(10.))
         .mb(px(10.))
         .overflow_hidden()
@@ -283,7 +280,7 @@ fn tablo_list(q: &Palette) -> Div {
         .border_color(q.line)
         .flex()
         .flex_col();
-    for (i, r) in ROWS.iter().enumerate() {
+    for (i, r) in ROWS.iter().take(n).enumerate() {
         let sel = i == 0;
         let row = div()
             .relative()
@@ -311,14 +308,7 @@ fn tablo_list(q: &Palette) -> Div {
                     .w(px(14.))
                     .flex()
                     .justify_center()
-                    .child(if r.err {
-                        div()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(q.red)
-                            .child("!")
-                    } else {
-                        theme::svg_icon("circle-arrow-up", 11., q.text_2)
-                    }),
+                    .child(theme::svg_icon("circle-arrow-up", 11., q.text_2)),
             )
             .child(
                 div()
@@ -337,15 +327,13 @@ fn tablo_list(q: &Palette) -> Div {
                             .truncate()
                             .text_size(theme::fs(9.5))
                             .line_height(theme::fs(12.))
-                            .text_color(if r.err { q.red } else { q.text_3 })
+                            .text_color(q.text_3)
                             .child(l(r.line)),
                     ),
             )
-            .child(meter(r.done, q))
             .child(
                 div()
                     .flex_shrink_0()
-                    .w(px(32.))
                     .flex()
                     .justify_end()
                     .font_weight(FontWeight::MEDIUM)
@@ -368,7 +356,7 @@ fn tablo_list(q: &Palette) -> Div {
             } else {
                 div()
                     .flex_shrink_0()
-                    .w(px(54.))
+                    .min_w(px(54.))
                     .flex()
                     .justify_end()
                     .text_color(q.text_2)
@@ -446,13 +434,11 @@ fn classic_tools(q: &Palette) -> Div {
                 .child(theme::svg_icon("plus", 11., q.bg))
                 .child(L("Add torrent", "Добавить торрент")),
         )
-        .child(tool("play", L("Start", "Старт")))
         .child(tool("pause", L("Pause", "Пауза")))
         .child(
             div()
-                .ml_auto()
+                .flex_1()
                 .min_w_0()
-                .w(px(120.))
                 .h(px(21.))
                 .px(px(8.))
                 .flex()
@@ -468,7 +454,7 @@ fn classic_tools(q: &Palette) -> Div {
         )
 }
 
-fn classic_split(q: &Palette) -> Div {
+fn classic_split(q: &Palette, n: usize) -> Div {
     let item = |name: &str, n: &str, on: bool| {
         div()
             .flex_shrink_0()
@@ -510,15 +496,13 @@ fn classic_split(q: &Palette) -> Div {
         .child(item(L("Errors", "Ошибки"), "1", false));
 
     // The columns: the name takes what is left.
-    let cols = |d: Div, a: AnyElement, b: AnyElement, c: AnyElement, e: AnyElement| {
+    let cols = |d: Div, a: AnyElement, b: AnyElement| {
         d.px(px(9.))
             .flex()
             .items_center()
             .gap(px(8.))
             .child(div().flex_1().min_w_0().truncate().child(a))
-            .child(div().flex_shrink_0().w(px(96.)).child(b))
-            .child(div().flex_shrink_0().w(px(56.)).child(c))
-            .child(div().flex_shrink_0().w(px(30.)).child(e))
+            .child(div().flex_shrink_0().w(px(84.)).child(b))
     };
     let text = |t: &'static str| div().child(t).into_any_element();
     let head = cols(
@@ -531,15 +515,11 @@ fn classic_split(q: &Palette) -> Div {
             .border_color(q.line),
         text(L("Name", "Название")),
         text(L("Progress", "Прогресс")),
-        text(L("Upload", "Отдача")),
-        text(L("Ratio", "Рейт.")),
     );
     let mut table = div().flex_1().min_w_0().flex().flex_col().child(head);
     let h = row_h(42. * 0.74);
-    for (i, r) in ROWS.iter().enumerate() {
-        let fill = if r.err {
-            q.red
-        } else if r.done >= 0.95 {
+    for (i, r) in ROWS.iter().take(n).enumerate() {
+        let fill = if r.done >= 0.95 {
             q.green
         } else {
             q.blue
@@ -568,6 +548,7 @@ fn classic_split(q: &Palette) -> Div {
                     .text_size(theme::fs(9.))
                     .line_height(theme::fs(13.))
                     .font_weight(FontWeight::SEMIBOLD)
+                    .when(r.done > 0.5, |d| d.text_color(theme::ink_for(fill)))
                     .child(format!("{pct}\u{a0}%")),
             );
         table = table.child(cols(
@@ -579,84 +560,7 @@ fn classic_split(q: &Palette) -> Div {
                 .when(i == 0, |d| d.bg(q.sel)),
             text(r.name),
             bar.into_any_element(),
-            text(l(r.up)),
-            text(l(r.ratio).trim_end_matches('×')),
         ));
     }
-    div().flex_1().min_h_0().flex().child(side).child(table)
-}
-
-// ---- pinned to the top of a scrolled body ------------------------------------------------------
-
-/// `child`, laid out where it stands in its parent (absolutely, at the top), but drawn as if
-/// the box `scroll` moves had not moved: it stays at the top of the visible part while the rest
-/// of the page slides under it. The offset is read while the frame is laid out, after the
-/// scrolled box has clamped it, so the child never lags or overshoots by a frame. It paints
-/// after the parent's earlier children, so it must be the last child of its parent; give it a
-/// background and `block_mouse_except_scroll` so what slides under it is covered and the wheel
-/// still scrolls.
-pub(super) fn pinned(scroll: &ScrollHandle, child: impl IntoElement) -> Pinned {
-    Pinned {
-        scroll: scroll.clone(),
-        child: Some(child.into_any_element()),
-    }
-}
-
-pub(super) struct Pinned {
-    scroll: ScrollHandle,
-    child: Option<AnyElement>,
-}
-
-impl Element for Pinned {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        let child = self.child.as_mut().expect("laid out once");
-        (child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let back = -self.scroll.offset().y;
-        if let Some(child) = self.child.as_mut() {
-            window.with_element_offset(point(px(0.), back), |window| child.prepaint(window, cx));
-        }
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut (),
-        _prepaint: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if let Some(child) = self.child.as_mut() {
-            child.paint(window, cx);
-        }
-    }
+    div().flex().child(side).child(table)
 }

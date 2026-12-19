@@ -1,5 +1,6 @@
 //! Command Palette (`Ctrl+P`): instant keyboard-first launcher for actions, torrents, and
-//! settings sections, modeled after Raycast / Linear / Zed.
+//! settings, modeled after Raycast / Linear / Zed. What is typed is looked for at the starts of
+//! words, as Settings' own search does; a setting found opens with its row in sight.
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
@@ -11,11 +12,13 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{AfterDone, Kind, SpeedMode, StateName, Torrent},
+    api::{AfterDone, ChartSpan, Kind, SpeedMode, StateName, Torrent},
     format::{bytes, speed},
     i18n::{L, Lang, count, lang},
+    layout::Tile,
     model::{AppModel, Gate, SettingsSection, ViewMode},
-    prefs::Look,
+    model_chart::ChartAt,
+    prefs::{Flow, Look},
     present::{content_glyph, state_word},
     tabs::TabId,
     theme::{self, Palette, glyph, size as sz},
@@ -24,9 +27,20 @@ use crate::{
             actions as row_actions,
             menu::{RowAct, can_force, can_super_seed, force_label, playable, super_seed_label},
         },
+        settings::{self, SettingsView, found::Found, ui::word_at},
         smoke,
     },
 };
+
+/// The most rows of Settings listed for what was typed.
+const ROWS_MAX: usize = 8;
+
+/// Whether each of `words` (lowercase) starts a word in one of `texts`.
+fn said(words: &[&str], texts: &[&str]) -> bool {
+    words
+        .iter()
+        .all(|w| texts.iter().any(|t| word_at(t, w).is_some()))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Group {
@@ -55,15 +69,21 @@ enum PaletteAction {
     /// Settings → Network at the switch of seeding through a VPN.
     AirSetting,
     Stats,
+    /// Statistics of everything, or of one direction alone.
+    StatsFlow(Flow),
     Achievements,
     /// The list «Что починить» (`views::fixes`).
     Fixes,
+    /// The same list with its hidden part unfolded.
+    HiddenFixes,
     AddTorrent,
     CreateTorrent,
     ToggleQuiet,
     CycleTheme,
     ToggleLang,
     ToggleHero,
+    /// The speed tile's chart shows this much time.
+    Chart(ChartSpan),
     ToggleMini,
     ToggleView,
     OpenSearch,
@@ -71,6 +91,8 @@ enum PaletteAction {
     OpenRss,
     OpenLogs,
     OpenSettings(Option<SettingsSection>),
+    /// A row of Settings, by its id.
+    OpenSetting(SettingsSection, SharedString),
     /// The open tab's torrents; all of them in the one list.
     PauseAll(Option<Kind>),
     ResumeAll(Option<Kind>),
@@ -205,14 +227,15 @@ fn more_actions(after: AfterDone, air: bool) -> Vec<Command<PaletteAction>> {
     out
 }
 
-/// The torrent commands the palette offers for the selection; `t` is its first torrent.
-fn selection_commands(t: &Torrent) -> Vec<Command<RowAct>> {
+/// The torrent commands the palette offers for the selection; `t` is its first torrent, `many`:
+/// there are more.
+fn selection_commands(t: &Torrent, many: bool) -> Vec<Command<RowAct>> {
     let intake = t.kind == Kind::Intake;
     let mut out: Vec<Command<RowAct>> = vec![
         (
             "square-pen",
             L("Category, tags, limits…", "Категория, метки, пределы…").to_owned(),
-            "category tags limits edit speed категория метки пределы",
+            "category tags limits edit speed options категория метки пределы скорость параметры опции",
             Some("Alt+Enter"),
             RowAct::Edit,
         ),
@@ -310,14 +333,17 @@ fn selection_commands(t: &Torrent) -> Vec<Command<RowAct>> {
             None,
             RowAct::AddPeers,
         ),
-        (
+    ];
+    // For one the first command opens them.
+    if many {
+        out.push((
             "settings-2",
             L("Torrent options", "Параметры раздачи").to_owned(),
             "options settings torrent параметры раздачи",
             None,
             RowAct::Options,
-        ),
-    ];
+        ));
+    }
     if t.info_hash_v2.is_some() {
         out.push((
             "hash",
@@ -425,9 +451,41 @@ pub struct PaletteView {
     scroll: ScrollHandle,
     /// The language of the box's placeholder.
     input_lang: Option<Lang>,
+    /// Settings, whose pages are searched for rows.
+    settings: Option<Entity<SettingsView>>,
+    /// The rows found for `found_for` (the query and the language): looked for again when it
+    /// changes, and when Settings or the engine's state does.
+    found: Vec<Found>,
+    found_for: Option<(String, Lang)>,
+    _settings_sub: Option<Subscription>,
 }
 
 impl PaletteView {
+    /// The settings it finds the rows of.
+    pub fn with_settings(mut self, of: Entity<SettingsView>, cx: &mut Context<Self>) -> Self {
+        self._settings_sub = Some(cx.observe(&of, |this, _, cx| {
+            if this.was_open && this.found_for.take().is_some() {
+                cx.notify();
+            }
+        }));
+        self.settings = Some(of);
+        self
+    }
+
+    /// Looks for the rows of Settings that answer the query, while a frame is drawn.
+    fn find_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let q = self.query.trim().to_lowercase();
+        let key = Some((q.clone(), lang()));
+        if self.found_for == key {
+            return;
+        }
+        self.found_for = key;
+        self.found = match &self.settings {
+            Some(s) if !q.is_empty() => s.update(cx, |s, cx| s.find_rows(&q, window, cx)),
+            _ => Vec::new(),
+        };
+    }
+
     pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
         Self {
@@ -441,6 +499,10 @@ impl PaletteView {
             selected: 0,
             scroll: ScrollHandle::new(),
             input_lang: None,
+            settings: None,
+            found: Vec::new(),
+            found_for: None,
+            _settings_sub: None,
         }
     }
 
@@ -459,7 +521,13 @@ impl PaletteView {
         let inp = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
         let sub = cx.subscribe_in(&inp, window, |this, state, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::Change) {
-                this.query = state.read(cx).value().to_string();
+                let was = std::mem::replace(&mut this.query, state.read(cx).value().to_string());
+                if was.is_empty()
+                    && !this.query.is_empty()
+                    && let Some(s) = &this.settings
+                {
+                    s.update(cx, |s, cx| s.ready_for_palette(cx));
+                }
                 this.selected = 0;
                 this.scroll.set_offset(point(px(0.), px(0.)));
                 cx.notify();
@@ -495,8 +563,13 @@ impl PaletteView {
             PaletteAction::AirSetting => m.open_air_setting(cx),
             PaletteAction::ToggleMerge => m.edit_tabs(|t| t.merged = !t.merged, cx),
             PaletteAction::Stats => m.open_stats(cx),
+            PaletteAction::StatsFlow(flow) => {
+                m.edit_stats(|s| s.flow = flow, cx);
+                m.open_stats(cx);
+            }
             PaletteAction::Achievements => m.open_achievements(true, None, cx),
             PaletteAction::Fixes => m.open_fixes(true, cx),
+            PaletteAction::HiddenFixes => m.open_hidden_fixes(cx),
             PaletteAction::AddTorrent => m.open_gate(
                 Some(Gate {
                     kind: m.mode,
@@ -515,6 +588,7 @@ impl PaletteView {
                 m.set_lang(next, cx);
             }
             PaletteAction::ToggleHero => m.toggle_hero_compact(cx),
+            PaletteAction::Chart(s) => m.set_chart(ChartAt::Tile, Some(s), cx),
             PaletteAction::ToggleMini => cx.defer(super::mini::toggle),
             PaletteAction::ToggleView => {
                 let next = match m.view {
@@ -530,6 +604,7 @@ impl PaletteView {
             PaletteAction::Session(paused) => super::session_ctl::pause_in(m, paused, cx),
             PaletteAction::Lock => super::session_ctl::lock_in(m, cx),
             PaletteAction::OpenSettings(sec) => m.open_settings(true, sec, cx),
+            PaletteAction::OpenSetting(sec, id) => m.open_settings_at(sec, &id, cx),
             PaletteAction::PauseAll(k) | PaletteAction::ResumeAll(k) => {
                 let pause = matches!(action, PaletteAction::PauseAll(_));
                 let what = row_actions::pause_what(pause);
@@ -546,6 +621,11 @@ impl PaletteView {
         });
     }
 
+    #[cfg(test)]
+    pub fn look_for(&mut self, q: &str) {
+        self.query = q.to_owned();
+    }
+
     /// Every command and torrent as it reads, for the tests of what the window says.
     #[cfg(test)]
     pub fn words(&self, cx: &App) -> Vec<String> {
@@ -558,7 +638,7 @@ impl PaletteView {
     fn build_items(&self, p: &Palette, cx: &App) -> Vec<PaletteItem> {
         let m = self.model.read(cx);
         let q = self.query.trim().to_lowercase();
-        let matches = |hay: &str| q.is_empty() || hay.to_lowercase().contains(&q);
+        let words: Vec<&str> = q.split_whitespace().collect();
         let quiet_on = m
             .snap
             .as_deref()
@@ -662,6 +742,36 @@ impl PaletteView {
                 "stats statistics traffic статистика трафик",
                 key_of(TabId::Stats),
                 PaletteAction::Stats,
+            ),
+            (
+                "chart-column",
+                L(
+                    "Statistics: only what was sent",
+                    "Статистика: только отдача",
+                ),
+                "stats statistics sent upload only статистика отдача отдано раздача только",
+                None,
+                PaletteAction::StatsFlow(Flow::Up),
+            ),
+            (
+                "chart-column",
+                L(
+                    "Statistics: only what was received",
+                    "Статистика: только загрузка",
+                ),
+                "stats statistics received download only статистика загрузка скачано только",
+                None,
+                PaletteAction::StatsFlow(Flow::Down),
+            ),
+            (
+                "chart-column",
+                L(
+                    "Statistics: sent and received",
+                    "Статистика: отдача и загрузка вместе",
+                ),
+                "stats statistics all both everything статистика всё вместе отдача загрузка",
+                None,
+                PaletteAction::StatsFlow(Flow::All),
             ),
             (
                 "columns-3",
@@ -934,6 +1044,17 @@ impl PaletteView {
                 ),
             );
         }
+        let hidden_n = super::fixes::hidden(m).len();
+        let hidden_label = super::fixes::hidden_text(hidden_n);
+        if hidden_n > 0 {
+            action_defs.push((
+                "eye-off",
+                &hidden_label,
+                "hidden errors problems show скрытые ошибки проблемы неполадки показать вернуть",
+                None,
+                PaletteAction::HiddenFixes,
+            ));
+        }
         // The tiles and the rows are Tablo's: in Classic these would do nothing.
         let classic = m.look() == Look::Classic;
         for (svg, title, kw, sc, action) in action_defs {
@@ -953,7 +1074,7 @@ impl PaletteView {
             if !there {
                 continue;
             }
-            if matches(title) || matches(kw) {
+            if said(&words, &[title, kw]) {
                 items.push(PaletteItem {
                     group: Group::Actions,
                     svg: Some(svg),
@@ -966,9 +1087,33 @@ impl PaletteView {
                 });
             }
         }
+        // The spans of the speed tile's chart, where the tile is drawn; six more lines only for
+        // who looks for them.
+        let chart = !classic
+            && !compact
+            && arrangement.tablo.hero
+            && arrangement.tablo.tiles_of(mode).contains(&Tile::Speed);
+        for span in ChartSpan::ALL.into_iter().filter(|_| chart && !q.is_empty()) {
+            let title = AppModel::chart_command(span);
+            let kw = "speed chart graph time range period span history график скорость история \
+                      время период отрезок 30 минут 3 часа 12 часов 24 сутки день неделя месяц";
+            if said(&words, &[&title, kw]) {
+                items.push(PaletteItem {
+                    group: Group::Actions,
+                    svg: Some("chart-column"),
+                    glyph: None,
+                    accent: None,
+                    title,
+                    subtitle: (span == m.chart_span())
+                        .then(|| L("shown now", "показан сейчас").to_owned()),
+                    shortcut: None,
+                    action: PaletteAction::Chart(span),
+                });
+            }
+        }
         let after = m.app.as_ref().map_or(AfterDone::Nothing, |a| a.after_done);
         for (svg, title, kw, sc, action) in more_actions(after, air_on) {
-            if matches(&title) || matches(kw) {
+            if said(&words, &[&title, kw]) {
                 items.push(PaletteItem {
                     group: Group::Actions,
                     svg: Some(svg),
@@ -996,9 +1141,9 @@ impl PaletteView {
                 )
             };
             let cap = if q.is_empty() { 3 } else { usize::MAX };
-            for (svg, title, _, sc, act) in selection_commands(first)
+            for (svg, title, _, sc, act) in selection_commands(first, targets.len() > 1)
                 .into_iter()
-                .filter(|c| matches(&c.1) || matches(c.2))
+                .filter(|c| said(&words, &[&c.1, c.2]))
                 .take(cap)
             {
                 items.push(PaletteItem {
@@ -1013,6 +1158,10 @@ impl PaletteView {
                 });
             }
         }
+        // What is called so comes before what is only about it.
+        if !q.is_empty() {
+            items.sort_by_key(|i| !said(&words, &[&i.title]));
+        }
 
         // 2. Torrents
         if let Some(snap) = m.snap.as_deref() {
@@ -1022,9 +1171,15 @@ impl PaletteView {
                 (!active, t.kind != mode, t.name.to_lowercase())
             });
             let cap = if q.is_empty() { 4 } else { 8 };
+            let by_word = |t: &&&Torrent| {
+                said(&words, &[&t.name]) || t.tags.iter().any(|tag| said(&words, &[tag]))
+            };
+            // Names are often glued of words ("BigBuckBunny"): with none that starts so, a part
+            // of one will do.
+            let any = torrents.iter().any(|t| by_word(&t));
             for t in torrents
-                .into_iter()
-                .filter(|t| matches(&t.name) || t.tags.iter().any(|tag| matches(tag)))
+                .iter()
+                .filter(|t| if any { by_word(t) } else { t.name.to_lowercase().contains(&q) })
                 .take(cap)
             {
                 let (k_color, _) = p.accent(t.kind);
@@ -1052,27 +1207,53 @@ impl PaletteView {
             }
         }
 
-        // 3. Settings sections
-        let s_cap = if q.is_empty() {
-            4
-        } else {
-            SettingsSection::ALL.len()
+        // 3. Settings: the sections called so, the rows, then the sections about it without a
+        // row of theirs.
+        let place = |s: SettingsSection| format!("{} → {}", L("Settings", "Настройки"), s.label());
+        let page = |s: SettingsSection| PaletteItem {
+            group: Group::Settings,
+            svg: Some(settings::section_svg(s)),
+            glyph: None,
+            accent: None,
+            title: place(s),
+            subtitle: None,
+            shortcut: None,
+            action: PaletteAction::OpenSettings(Some(s)),
         };
-        for s in SettingsSection::ALL
+        let (called, others): (Vec<_>, Vec<_>) = SettingsSection::ALL
             .into_iter()
-            .filter(|s| matches(s.label()) || matches(section_keywords(*s)))
-            .take(s_cap)
-        {
+            .partition(|s| said(&words, &[s.label()]));
+        let called = called.into_iter().map(page);
+        items.extend(called.take(if q.is_empty() { 4 } else { usize::MAX }));
+        for f in self.found.iter().take(ROWS_MAX) {
             items.push(PaletteItem {
                 group: Group::Settings,
-                svg: Some(super::settings::section_svg(s)),
+                svg: Some(settings::section_svg(f.section)),
                 glyph: None,
                 accent: None,
-                title: format!("{} → {}", L("Settings", "Настройки"), s.label()),
-                subtitle: None,
+                title: f.title.to_string(),
+                subtitle: Some(place(f.section)),
                 shortcut: None,
-                action: PaletteAction::OpenSettings(Some(s)),
+                action: PaletteAction::OpenSetting(f.section, f.id.clone()),
             });
+        }
+        let rows_of = |s: SettingsSection| self.found.iter().any(|f| f.section == s);
+        let about = others
+            .into_iter()
+            .filter(|s| !rows_of(*s) && said(&words, &[s.label(), section_keywords(*s)]));
+        items.extend(about.map(page));
+
+        // A group with something called so goes before one that is only about it: «порт» is
+        // first of all the setting, not what the health of Air looks at.
+        if !q.is_empty() {
+            let named = |g: Group| {
+                items
+                    .iter()
+                    .any(|i| i.group == g && said(&words, &[&i.title]))
+            };
+            let groups = [Group::Actions, Group::Torrents, Group::Settings];
+            let after: Vec<Group> = groups.into_iter().filter(|g| !named(*g)).collect();
+            items.sort_by_key(|i| after.contains(&i.group));
         }
 
         items
@@ -1104,6 +1285,7 @@ impl gpui_kit::Render for PaletteView {
         }
 
         let p = theme::colors(cx);
+        self.find_rows(window, cx);
         let items = self.build_items(&p, cx);
         let found = items.len();
         if found > 0 && self.selected >= found {
@@ -1177,7 +1359,7 @@ impl gpui_kit::Render for PaletteView {
                     )
                     .child(div().text_size(theme::fs(12.)).child(L(
                         "Commands, settings and torrents are found by their names.",
-                        "Ищутся команды, разделы настроек и раздачи по названию.",
+                        "Ищутся команды, настройки и раздачи по названию.",
                     ))),
             );
         } else {
@@ -1424,14 +1606,14 @@ impl gpui_kit::Render for PaletteView {
                             .top_0()
                             .left_0()
                             .right(px(caps))
-                            .h(px(sz::TITLE_BAR))
+                            .h(px(sz::title_bar()))
                             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
                     )
                     .child(
                         div()
                             .id("palette-out")
                             .absolute()
-                            .top(px(sz::TITLE_BAR))
+                            .top(px(sz::title_bar()))
                             .left_0()
                             .right_0()
                             .bottom_0()

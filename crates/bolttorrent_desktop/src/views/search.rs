@@ -34,7 +34,7 @@ use crate::{
     theme::{self, Palette, glyph},
     views::{
         dialogs::{
-            Btn, DIALOG_EDGE, DIALOG_TOP, DialogFocus, Frame, Menus, Shown, Size, btn, dialog,
+            Btn, DIALOG_EDGE, dialog_top, DialogFocus, Frame, Menus, Shown, Size, btn, dialog,
             glyph_el, input_frame, scroll_thumb, select, spinner, tinted, tip, wait,
         },
         rss::{
@@ -933,7 +933,7 @@ impl Render for SearchView {
 
         let p = tinted(&theme::colors(cx), Kind::Intake);
         // The window's height less the dialog's header, footer and its room around it.
-        let body_h = (window.viewport_size().height.as_f32() - 202. - DIALOG_TOP - DIALOG_EDGE)
+        let body_h = (window.viewport_size().height.as_f32() - 202. - dialog_top() - DIALOG_EDGE)
             .clamp(340., 620.);
         let indexers = self.enabled_indexers();
         let plugins = self.enabled_plugins();
@@ -1602,7 +1602,7 @@ impl SearchView {
                     .bg(p.raise_2)
                     .border_1()
                     .border_color(if focused {
-                        p.k
+                        p.text_3
                     } else {
                         gpui_kit::transparent_black()
                     })

@@ -89,7 +89,7 @@ fn the_badge_opens_the_list_in_both_looks(cx: &mut TestAppContext) {
         // Beside it.
         w.click_at("fix-badge");
         let beside = match look {
-            Look::Tablo => point(px(300.), px(300.)),
+            Look::Tablo => point(px(200.), px(300.)),
             Look::Classic => point(px(700.), px(300.)),
         };
         w.cx.simulate_click(beside, Modifiers::none());

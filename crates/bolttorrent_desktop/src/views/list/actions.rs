@@ -19,7 +19,7 @@ use crate::{
     api::{AfterDone, Backend, Batch, Call, Kind, Torrent},
     i18n::{L, Lang, lang},
     keys,
-    model::{AppModel, DetailsTab, Gate, SettingsSection, ToastTone},
+    model::{AppModel, Gate, SettingsSection, ToastTone},
 };
 
 use super::{
@@ -684,9 +684,11 @@ pub(crate) fn run<V: 'static>(
         RowAct::Pause => set_paused(model, hashes(&|x| !starts(x)), true, cx),
         RowAct::Resume => set_paused(model, hashes(&starts), false, cx),
         RowAct::Details => model.update(cx, |m, cx| m.open_details(Some(h), None, cx)),
-        RowAct::Options => model.update(cx, |m, cx| {
-            m.open_details(Some(h), Some(DetailsTab::Options), cx)
-        }),
+        RowAct::DetailsWindow => {
+            model.update(cx, |m, cx| m.select(Some(h), cx));
+            cx.defer(|cx| crate::views::popout::take_out(cx, crate::layout::Panel::Details));
+        }
+        RowAct::Options => model.update(cx, |m, cx| m.open_options(h, cx)),
         RowAct::Rename => model.update(cx, |m, cx| m.rename_torrent(h, cx)),
         RowAct::OpenFolder => reveal(model, &t, cx),
         RowAct::Check => {
@@ -769,8 +771,8 @@ pub(crate) fn run<V: 'static>(
                 cx,
             );
         }
-        // Its two toggles open in the menu itself.
-        RowAct::PieceOrder => {}
+        // Their lists open in the menu itself.
+        RowAct::QueueMenu | RowAct::CopyMenu | RowAct::MoreMenu => {}
         RowAct::Sequential => {
             let on = !t.sequential;
             bulk(
@@ -835,8 +837,6 @@ pub(crate) fn run<V: 'static>(
             }
         }
         RowAct::CopyMagnet => copy_magnets(model, hashes(&|_| true), cx),
-        // Its choices open in the menu itself.
-        RowAct::CopyMenu => {}
         RowAct::CopyPath => {
             let said = copied(
                 all.len(),
@@ -875,6 +875,8 @@ pub(crate) fn run<V: 'static>(
             cx,
         ),
         RowAct::AddPeers => model.update(cx, |m, cx| m.ask_add_peers(Some(h), cx)),
+        // One has them among its Options; the dialog with «don't change» is for several.
+        RowAct::Edit if all.len() == 1 => model.update(cx, |m, cx| m.open_options(h, cx)),
         RowAct::Edit => {
             let list = hashes(&|_| true);
             model.update(cx, |m, cx| m.ask_edit(Some(list), cx));

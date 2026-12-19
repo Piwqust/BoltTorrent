@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use serde_json::{Map, Value};
 
 use crate::{
-    api::{Kind, ThemePref},
+    api::{ChartSpan, Kind, ThemePref},
     appearance::Appearance,
     i18n::Lang,
     layout::Layout,
@@ -40,6 +40,90 @@ pub struct Prefs {
     /// Seeding through a VPN adapter (Air), a feature for those who publish torrents: shown
     /// or not, as the user chose; `None` until then (`AppModel::air_on`).
     pub air: Option<bool>,
+    /// The troubles the user hid in «Что починить» (`views::fixes::Fix::mute`).
+    pub hidden_fixes: Vec<String>,
+    pub stats: StatsPrefs,
+    /// How much time the speed charts show.
+    pub charts: ChartPrefs,
+}
+
+/// What Statistics tells of: everything, only what was sent, or only what was received.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Flow {
+    #[default]
+    All,
+    Up,
+    Down,
+}
+
+impl Flow {
+    pub const ALL: [Flow; 3] = [Flow::All, Flow::Up, Flow::Down];
+
+    pub fn parse(s: &str) -> Option<Flow> {
+        match s {
+            "all" => Some(Flow::All),
+            "sent" => Some(Flow::Up),
+            "received" => Some(Flow::Down),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Flow::All => "all",
+            Flow::Up => "sent",
+            Flow::Down => "received",
+        }
+    }
+
+    /// Its part of what went up and what came down.
+    pub fn of(self, up: u64, down: u64) -> u64 {
+        match self {
+            Flow::All => up.saturating_add(down),
+            Flow::Up => up,
+            Flow::Down => down,
+        }
+    }
+}
+
+/// How Statistics was last looked at, for the next start.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct StatsPrefs {
+    pub flow: Flow,
+    /// The period by its key ("30d"); `None` until one is picked: the page then takes the one
+    /// its history fills.
+    pub period: Option<String>,
+}
+
+impl StatsPrefs {
+    pub fn save_to(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        bolttorrent_services::update_window_json(path, |m| {
+            m.insert("stats_flow".into(), self.flow.as_str().into());
+            if let Some(period) = &self.period {
+                m.insert("stats_period".into(), period.as_str().into());
+            }
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct ChartPrefs {
+    /// Tablo's speed tile.
+    pub tile: ChartSpan,
+    /// Classic's speed tab; `None`: its five minutes.
+    pub pane: Option<ChartSpan>,
+}
+
+impl ChartPrefs {
+    pub fn save_to(self, path: &std::path::Path) -> anyhow::Result<()> {
+        bolttorrent_services::update_window_json(path, |m| {
+            m.insert("chart_span".into(), self.tile.key().into());
+            m.insert(
+                "speed_tab_span".into(),
+                serde_json::json!(self.pane.map(ChartSpan::key)),
+            );
+        })
+    }
 }
 
 /// The network's tab and the torrent selected in it, for the next start
@@ -68,6 +152,13 @@ impl LastOpen {
 pub fn save_air(path: &std::path::Path, on: bool) -> anyhow::Result<()> {
     bolttorrent_services::update_window_json(path, |m| {
         m.insert("vpn_seeding".into(), on.into());
+    })
+}
+
+/// Keeps in window.json the hidden troubles (`Prefs::hidden_fixes`).
+pub fn save_hidden_fixes(path: &std::path::Path, hidden: &[String]) -> anyhow::Result<()> {
+    bolttorrent_services::update_window_json(path, |m| {
+        m.insert("hidden_troubles".into(), serde_json::json!(hidden));
     })
 }
 
@@ -234,6 +325,17 @@ impl Prefs {
             },
             locked: m.get("locked").and_then(Value::as_bool).unwrap_or_default(),
             air: m.get("vpn_seeding").and_then(Value::as_bool),
+            hidden_fixes: object_key(&m, "hidden_troubles"),
+            stats: StatsPrefs {
+                flow: key("stats_flow").and_then(Flow::parse).unwrap_or_default(),
+                period: key("stats_period").map(str::to_owned),
+            },
+            charts: ChartPrefs {
+                tile: key("chart_span")
+                    .and_then(ChartSpan::parse)
+                    .unwrap_or_default(),
+                pane: key("speed_tab_span").and_then(ChartSpan::parse),
+            },
         }
     }
 
@@ -243,6 +345,9 @@ impl Prefs {
         self.last = LastOpen::default();
         self.locked = false;
         self.air = None;
+        self.hidden_fixes.clear();
+        self.stats = StatsPrefs::default();
+        self.charts = ChartPrefs::default();
     }
 
     /// The saved choices; the file is created with the defaults when it is missing.
@@ -416,6 +521,31 @@ mod tests {
         p.forget_use();
         assert!(!p.locked, "the demo is never locked by the user's lock");
         assert!(!p.air_worked && p.last == LastOpen::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn how_statistics_was_looked_at_is_kept_and_junk_reads_as_everything() {
+        assert_eq!(Prefs::from_json(r#"{"theme":"dark"}"#).stats, StatsPrefs::default());
+        let odd = Prefs::from_json(r#"{"stats_flow":"sideways","stats_period":7}"#);
+        assert_eq!(odd.stats, StatsPrefs::default());
+        let dir = std::env::temp_dir().join(format!("sb-stats-prefs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("window.json");
+        std::fs::write(&file, r#"{"download_dir":"D:\\dl"}"#).unwrap();
+        for flow in Flow::ALL {
+            let stats = StatsPrefs {
+                flow,
+                period: Some("7d".into()),
+            };
+            stats.save_to(&file).unwrap();
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(text.contains("download_dir"));
+            let mut p = Prefs::from_json(&text);
+            assert_eq!(p.stats, stats);
+            p.forget_use();
+            assert_eq!(p.stats, StatsPrefs::default());
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

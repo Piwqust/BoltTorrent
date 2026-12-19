@@ -19,6 +19,17 @@ pub fn skips_dialog(m: &AppModel, kind: Kind) -> bool {
             .is_some_and(|s| !s.settings.adding.show_dialog)
 }
 
+/// What is said of a torrent just added; `here`: it was in the list already ("Merge trackers"
+/// is on, or the engine would have refused it).
+pub fn added_text(name: &str, here: bool) -> String {
+    match (lang(), here) {
+        (Lang::En, false) => format!("“{name}” — added"),
+        (Lang::Ru, false) => format!("«{name}» — торрент добавлен"),
+        (Lang::En, true) => format!("“{name}” is already here — its trackers were merged"),
+        (Lang::Ru, true) => format!("«{name}» уже есть — трекеры объединены"),
+    }
+}
+
 /// Adds every source to Intake, one after another, and says how it went.
 pub fn add_now(m: &mut AppModel, sources: Vec<Source>, cx: &mut Context<AppModel>) {
     let b = m.backend();
@@ -58,17 +69,8 @@ pub fn add_now(m: &mut AppModel, sources: Vec<Source>, cx: &mut Context<AppModel
             .await;
             let _ = this.update(cx, |m, cx| match result {
                 Ok((name, hash, here)) => {
-                    let text = match (lang(), here) {
-                        (Lang::En, false) => format!("“{name}” — added"),
-                        (Lang::Ru, false) => format!("«{name}» — торрент добавлен"),
-                        // "Merge trackers" is on, or the engine would have refused it.
-                        (Lang::En, true) => {
-                            format!("“{name}” is already here — its trackers were merged")
-                        }
-                        (Lang::Ru, true) => format!("«{name}» уже есть — трекеры объединены"),
-                    };
                     m.show_added(hash, cx);
-                    m.toast(text, ToastTone::Ok, None, None, cx);
+                    m.toast(added_text(&name, here), ToastTone::Ok, None, None, cx);
                 }
                 Err(e) => m.failed(L("Couldn't add the torrent", "Не удалось добавить"), &e, cx),
             });

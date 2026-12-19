@@ -538,8 +538,9 @@ impl Render for LookPicker {
                 self.hovered == Some(i) && self.closing.is_none(),
                 anim::SLIDE,
             );
-            // The arrows move the choice: the ring moves at once, as keyboard moves do.
+            // The arrows move the choice: its ground moves at once, as keyboard moves do.
             let ring = if self.hi == i { 1. } else { 0. };
+            let ground = if self.hi == i { theme::picked_bg(&p) } else { tk.card };
             let (name, text) = match look {
                 Look::Tablo => (
                     L("Tablo", "Табло"),
@@ -575,9 +576,9 @@ impl Render for LookPicker {
                     .mb(px(6. * lift))
                     .p(px(12.))
                     .rounded(theme::r(16.))
-                    .bg(tk.card)
+                    .bg(ground)
                     .border_2()
-                    .border_color(theme::mix(p.k, p.line_2, ring))
+                    .border_color(theme::mix(ground, p.line_2, ring))
                     .shadow(vec![shadow])
                     .flex()
                     .flex_col()
@@ -606,7 +607,7 @@ impl Render for LookPicker {
                                 theme::r(10.),
                                 1.,
                                 Some(p.line),
-                                tk.card,
+                                ground,
                             )),
                     )
                     .child(
@@ -687,7 +688,7 @@ impl Render for LookPicker {
             }))
             .child(
                 div()
-                    .h(px(super::TITLE_H))
+                    .h(px(crate::theme::Fit::DESIGN.classic_title))
                     .flex_shrink_0()
                     .flex()
                     .child(

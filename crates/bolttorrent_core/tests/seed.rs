@@ -1145,7 +1145,7 @@ async fn separate_sessions_use_read_only_air_and_download_cached_magnet() {
     assert_eq!(row(&engine, &incoming.hash).kind, Kind::Intake);
     assert_eq!(row(&engine, &air.hash).kind, Kind::Air);
     wait_until("sample includes reception and disk bytes", 5, || {
-        let history = engine.history();
+        let history = engine.history(bolttorrent_core::ChartSpan::HalfHour);
         history.down.iter().any(|&bytes| bytes > 0) && history.disk.iter().any(|&bytes| bytes > 0)
     })
     .await;

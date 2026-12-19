@@ -50,6 +50,7 @@ pub mod search_filter;
 pub mod search_plugins;
 pub mod settings;
 pub mod side;
+pub mod speed_menu;
 pub mod stats;
 pub mod status_bar;
 pub mod tablo;
@@ -69,7 +70,7 @@ use crate::theme::{self, Palette};
 /// Put the dialog over it, in a full-size box that centres it.
 pub fn smoke(id: &'static str, p: &Palette) -> Div {
     let caps = crate::chrome::CAPTIONS;
-    let top = theme::size::TITLE_BAR;
+    let top = theme::size::title_bar();
     div()
         .absolute()
         .top_0()

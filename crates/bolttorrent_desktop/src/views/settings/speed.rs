@@ -107,13 +107,15 @@ impl SettingsView {
                 "Запасные пределы на время, когда торренты не должны мешать: звонки, игры, медленный интернет",
             ))
             .rows(self.quiet_rows(s, p, window, cx));
+        let (switch, hours) = self.schedule_rows(app, p, window, cx);
         let schedule = ui::Group::new(L("Schedule", "Расписание"))
             .icon("calendar-clock")
             .about(L(
                 "Other limits at the hours and on the days you pick",
                 "Другие пределы в выбранные часы и дни",
             ))
-            .rows(self.schedule_rows(app, p, window, cx));
+            .row(switch)
+            .rows(hours);
         let rules = ui::Group::new(L("What the limits count", "Что считать в\u{a0}пределах"))
             .icon("calculator")
             .about(L(
@@ -131,15 +133,15 @@ impl SettingsView {
             .child(rules.build(p))
     }
 
-    /// The schedule: its switch, then (dimmed while it is off) the time, the days and the
-    /// limits of that time.
+    /// The schedule: its switch; then, for while it is on, the time, the days and the limits of
+    /// that time.
     fn schedule_rows(
         &mut self,
         app: &AppSettings,
         p: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<ui::Row> {
+    ) -> (ui::Row, [ui::Row; 4]) {
         let s = app.schedule.clone();
         let d = &defaults::window().schedule;
         let on = s.enabled;
@@ -159,8 +161,8 @@ impl SettingsView {
         .hint(ui::and_air(
             self.air_on(cx),
             L(
-                "At the hours below, these limits replace the full-speed ones.",
-                "В\u{a0}выбранные часы пределы ниже заменяют полную скорость",
+                "In those hours they replace the full-speed limits.",
+                "В\u{a0}эти часы они заменяют пределы полной скорости",
             ),
             L(
                 "Quiet mode still caps the upload through the VPN.",
@@ -318,7 +320,7 @@ impl SettingsView {
             window,
             cx,
         );
-        vec![switch, time, days_row, up, down]
+        (switch, [time, days_row, up, down])
     }
 
     /// A time of day ("HH:MM") as a box of the schedule's time row: saved on Enter or when the

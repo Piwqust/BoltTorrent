@@ -63,9 +63,9 @@ pub trait Backend: Send + Sync + 'static {
     fn events(&self) -> async_channel::Receiver<BackendEvent>;
 
     fn snapshot(&self) -> Call<Snapshot>;
-    fn history(&self) -> Call<History>;
-    /// What each torrent moved between two moments of the history (the hero's brush).
-    fn window(&self, from_unix: u64, to_unix: u64) -> Call<Vec<WindowShare>>;
+    fn history(&self, span: ChartSpan) -> Call<History>;
+    /// What each torrent moved between two moments of the history of `span` (the hero's brush).
+    fn window(&self, span: ChartSpan, from_unix: u64, to_unix: u64) -> Call<Vec<WindowShare>>;
     /// `events()` of api.ts: the journal of engine events, newest first.
     fn engine_events(&self) -> Call<Vec<EngineEvent>>;
     fn daily(&self) -> Call<DailyHistory>;
@@ -74,6 +74,8 @@ pub trait Backend: Send + Sync + 'static {
     /// Bytes the torrent uploaded in each of the last 30 minutes, oldest first (30 values; the
     /// last is the current minute so far).
     fn minutes(&self, hash: &str) -> Call<Vec<u64>>;
+    /// The torrent's upload by the quarter of a day, a month back.
+    fn upload_days(&self, hash: &str) -> Call<UploadDays>;
 
     /// A link for Air is resolved through the adapter, one for Intake on the regular network.
     fn preview(&self, source: Source, air_folder: Option<String>, kind: Kind) -> Call<Preview>;
@@ -215,6 +217,8 @@ pub trait Backend: Send + Sync + 'static {
     fn achievements(&self) -> Call<Vec<AwardState>>;
     /// The window has shown the toasts of these unlocks.
     fn achievements_seen(&self, awards: Vec<Award>) -> Call<()>;
+    /// The gallery was opened (one of the secrets waits for that on a certain day).
+    fn achievements_opened(&self) -> Call<()>;
 
     /// Demo only: drop or bring back the adapter (Ctrl+Shift+L). The live engine ignores it.
     fn toggle_adapter(&self) {}

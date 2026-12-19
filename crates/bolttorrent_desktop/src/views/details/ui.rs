@@ -366,7 +366,7 @@ pub fn popup_item(
         .child(div().flex_1().whitespace_nowrap().child(label.to_owned()))
 }
 
-/// `.input`: a text box, the tab colour around it while it has the focus.
+/// `.input`: a text box, its edge a shade stronger while it has the focus.
 pub fn input(state: &Entity<InputState>, focused: bool, p: &Palette) -> Div {
     div()
         .key_spot()
@@ -375,7 +375,7 @@ pub fn input(state: &Entity<InputState>, focused: bool, p: &Palette) -> Div {
         .rounded(theme::r(7.))
         .bg(p.raise_2)
         .border_1()
-        .border_color(if focused { p.k } else { p.line_2 })
+        .border_color(theme::field_edge(focused, p))
         .px(px(10.))
         .flex()
         .items_center()
@@ -401,7 +401,7 @@ pub fn textarea(state: &Entity<TextareaState>, focused: bool, p: &Palette) -> Di
         .rounded(theme::r(7.))
         .bg(p.raise_2)
         .border_1()
-        .border_color(if focused { p.k } else { p.line_2 })
+        .border_color(theme::field_edge(focused, p))
         .px(px(10.))
         .flex()
         .items_center()

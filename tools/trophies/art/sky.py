@@ -44,12 +44,19 @@ def balloon(t):
         return [(256 + r * s, y + (16 * math.cos(math.radians(a)) if i == len(ys) - 1 else 0)) for i, (r, y) in enumerate(prof)]
     full = spline(*meridian(90)[1:], *reversed(meridian(-90)[1:]), (256, top))
     env.stroke(full, "#5a1f0a", 16)
-    n, colours = 12, ("#e2702b", "#fff0d9")
+    env.fill(full, "#eb6939")
+    n, colours = 12, ("#fc4635", "#fff3c9")
     for i in range(n):
         def gore(f, i=i):
             mid = (360 * (i + 0.5) / n + 60 * f / END + 180) % 360 - 180
             a0, a1 = clamp(mid - 15, -90, 90), clamp(mid + 15, -90, 90)
-            return join(spline(*meridian(a0), closed=False), spline(*meridian(a1), closed=False).reverse())
+            # Keep both ends at the neck even when the gore is seen edge-on.
+            # join() normally welds coincident ends, which shifted the next vertex
+            # by a full panel when the second meridian came back into view.
+            left = spline(*meridian(a0), closed=False).pts
+            right = spline(*meridian(a1), closed=False).reverse().pts
+            pole = (*left[0][:2], *right[-1][2:4], *left[0][4:])
+            return Path([pole, *left[1:], *right[:-1]])
 
         def seen(f, i=i):
             mid = (360 * (i + 0.5) / n + 60 * f / END + 180) % 360 - 180
@@ -57,6 +64,14 @@ def balloon(t):
         m, c = Morph(gore, 6), colours[i % 2]
         env.fill(m, lin((110, 120), (402, 240), tone(c, 0.05), c, tone(c, -0.13, 1.1, -8)), o=B(seen, 6))
         env.stroke(m, "#8a3a12", 3, o=B(lambda f, s=seen: s(f) * 0.55, 6))
+    # A scalloped apron and gold fastenings around the equator.
+    apron = spline((114, 186, 0), (180, 214), (256, 221), (332, 214), (398, 186, 0),
+                   (384, 218), (340, 244), (315, 238, 0), (256, 265), (197, 238, 0),
+                   (172, 244), (128, 218))
+    body(env, apron, enamel("#108ab2"), w=7, edge=4)
+    env.stroke(spline((118, 191), (180, 218), (256, 226), (332, 218), (394, 191), closed=False), "#ffd465", 7)
+    for x, y in ((197, 231), (315, 231), (256, 250)):
+        jewel(env, x, y, 10, "#ff6539")
     env.fill(full, lin((120, 60), (400, 300), (0, "#ffffff", 0.45), (0.35, "#ffffff", 0), (0.55, "#7a2408", 0), (1, "#5a1406", 0.6)))
     env.fill(ell(196, 112, 30, 46, 28), rad((196, 112), 46, (0, "#ffffff", 0.95), (0.5, "#ffffff", 0.5), (1, "#ffffff", 0)))
     env.stroke(full, lin((110, 40), (400, 330), "#8f3812", "#6a240b", "#4c1606"), 8)
@@ -87,9 +102,13 @@ def rocket(t):
     for i, (x, l, t0, w) in enumerate(((120, 74, 0, 7), (398, 92, 22, 7), (70, 50, 46, 5), (446, 60, 70, 5), (152, 56, 92, 6), (366, 64, 112, 6), (100, 82, 128, 6))):
         # Streaks of the air it leaves behind.
         dur = 44
-        s = t.layer("streak", back, pivot=(0, 0), ip=t0, op=min(END, t0 + dur), d=K((t0, (x, -40), "lin"), (t0 + dur, (x, 560))))
+        # A line runs along a chord, fading before either end of it touches the edge.
+        half = math.sqrt(246 ** 2 - (x - 256) ** 2)
+        s = t.layer("streak", back, pivot=(0, 0), ip=t0, op=t0 + dur,
+                    d=K((t0, (x, 256 - half), "lin"), (t0 + dur, (x, 256 + half - l))),
+                    o=K((t0, 0), (t0 + 9, 100), (t0 + 33, 100), (t0 + dur, 0)))
         s.stroke(poly((0, 0), (0, l), closed=False), lin((0, 0), (0, l), (0, "#bfe0ff", 0), (0.3, "#bfe0ff", 0.9), (1, "#ffffff", 0.9)), w)
-    y = keyed((0, 0), (22, 20, "in"), (52, -34, "out"), (86, 8), (120, -12), (150, 3), (END, 0))
+    y = keyed((0, 0), (22, 20, "soft"), (54, -34, "soft"), (86, 8), (120, -12), (150, 3), (END, 0))
     ship = t.null("ship", back, pivot=(256, 256),
                   d=B(lambda f: (1.6 * math.sin(TAU * 11 * f / END) * smooth(f / 10) * smooth((END - f) / 10), y(f)), 3),
                   r=B(lambda f: 2.4 * math.sin(TAU * 2 * f / END), 5),
@@ -113,6 +132,8 @@ def rocket(t):
     nose.fill(cap, lin((190, 60), (322, 74), "#b81526", "#ff5a5f", "#ff8f8c", "#f0323e", "#b3101f", "#8d0718"))
     nose.stroke(arc(256, 118, 90, 22, 0, 180, 4), SILVER.dark, 7)
     nose.stroke(arc(256, 126, 90, 22, 0, 180, 4), "#ffffff", 4, o=70)
+    belly = svg("M160 186 Q182 325 360 282 L348 357 L160 357 Z")[0]
+    nose.fill(belly, lin((180, 261), (342, 329), "#104fae", "#65daff", "#095acd", "#292482"))
     for yy in (304, 330):
         nose.stroke(arc(256, yy, 92, 18, 0, 180, 4), red.dark, 13)
         nose.stroke(arc(256, yy, 92, 18, 0, 180, 4), lin((180, 0), (332, 0), "#ff7a78", "#e8313d", "#9c0d1d"), 7)
@@ -122,12 +143,22 @@ def rocket(t):
     win = t.layer("window", ship)
     win.stroke(hull, lin((172, 60), (340, 360), *SILVER.line), 8)
     c = (256, 206)
+    # A recessed port, with a second parallax layer behind the glass.
+    win = win.group(pivot=c, s=(128, 128))
     win.fill(ell(*c, 47), SILVER.dark)
     win.fill(ell(*c, 41), lin((222, 172), (292, 244), *GOLD.fill[:7]))
     win.fill(ell(*c, 32), GOLD.dark)
     win.fill(ell(*c, 28), rad((248, 194), 46, (0, "#8fe6ff"), (0.4, "#2f8cf0"), (1, "#102a8c")))
+    for i, (x, sy) in enumerate(((250, 212), (263, 207), (269, 196))):
+        star_ = win.group(pivot=(x, sy), d=B(lambda f: (6 * math.sin(TAU*f/END), 0), 5),
+                          s=B(lambda f, i=i: (77 + 22 * math.cos(TAU * f / 45 + i * 2),) * 2, 4))
+        star_.fill(spark_path(8 - i * 2).move(x, sy), "#d2ffff")
     win.stroke(arc(256, 206, 19, 19, 190, 262, 3), "#ffffff", 6, o=95)
     win.fill(ell(268, 220, 5), "#ffffff", o=70)
+    win = t.layer("keel", ship)
+    for x in (216, 296):
+        win.fill(ell(x, 282, 6), SILVER.dark)
+        win.fill(ell(x - 1, 280, 3), "#ffffff")
     mid = spline((256, 312, 0), (268, 350), (264, 426, 0), (248, 426, 0), (244, 350))
     win.stroke(mid, red.dark, 15)
     body(win, mid, red, w=6, edge=4)
@@ -159,15 +190,16 @@ def planet(t):
         g.stroke(arc(*c, rx * 1.095, ry * 1.095, a0 + 8, a1 - 8, 8), "#fffbd8", 3, o=80)
 
     def rocks(layer_name, front):
-        for i in range(7):
+        # Eight stones advance two places. Opposite phases must match at the seam.
+        for i in range(8):
             def ang(f, i=i):
-                return math.radians((360 * i / 7 + 360 / 7 * 2 * f / END) % 360)
-            k = 1 + 0.16 * math.sin(i * 2.4)
+                return math.radians((45 * i + 90 * f / END) % 360)
+            k = 1.17 if i % 2 else 0.89
             l = t.layer(layer_name, root, pivot=(0, 0),
                         d=B(lambda f, ang=ang: (c[0] + rx * 1.02 * math.cos(ang(f)), c[1] + ry * 1.02 * math.sin(ang(f))), 4),
                         s=B(lambda f, ang=ang, k=k: (100 * k * (1 + 0.25 * math.sin(ang(f))),) * 2, 6),
                         o=B(lambda f, ang=ang: 100 if (math.sin(ang(f)) > 0) == front else 0, 2))
-            col = ("#ff4d63", "#4fb6ff", "#ffffff")[i % 3]
+            col = ("#ff245c", "#54dcff")[i % 2]
             g = poly((-11, -4), (-4, -12), (6, -11), (12, -2), (5, 11), (-7, 9))
             l.stroke(g, GOLD.dark, 9)
             l.fill(g, lin((-10, -10), (10, 10), tone(col, 0.18, 0.6), col, tone(col, -0.2)))
@@ -199,6 +231,7 @@ def planet(t):
         s.stroke(arc(c[0], y, r * 0.75, r * 0.36, 150, 330, 4), "#ffffff", 3.4, o=80)
     skin.fill(b, rad((206, 196), 236, (0, "#ffffff", 0.35), (0.3, "#ffffff", 0), (0.6, "#5a2402", 0), (1, "#4a1a00", 0.75)))
     skin.stroke(arc(*c, rx * 0.98, ry * 0.98, 20, 160, 8).move(0, 30), "#5a2602", 20, o=38)
+    skin.stroke(arc(*c, R - 7, R - 7, -16, 95), "#ffad38", 10, o=80)
     skin.stroke(arc(*c, R - 9, R - 9, 178, 276, 5), "#fffce0", 7, o=85)
     ball2 = t.layer("edge", root)
     ball2.stroke(b, lin((150, 150), (360, 380), *GOLD.line), 8)

@@ -1,4 +1,4 @@
-"""Ratio: 2, 5, 10. Three cups, each richer than the last; they turn a little on their foot."""
+"""Cups for the five ratio tiers. The handles, crest and lettering turn with the bowl."""
 from art import trophy
 from parts import *  # noqa: F403
 
@@ -7,7 +7,7 @@ CX = 256
 
 def sway(amp=24):
     """Turns left, right and home."""
-    return keyed((0, 0), (46, -amp), (118, amp * 0.9), (170, 0), (END, 0))
+    return keyed((0, 0), (14, amp * 0.23), (49, -amp), (106, amp * 0.9), (148, -4), (172, 0), (END, 0))
 
 
 def handle(g, pts, mat, yaw, w=17, step=4):
@@ -29,20 +29,84 @@ def foot(g, y, mat, w, base, h=44):
 
 
 def cup(t, mat, label, size, prof, stem, handles, yaw, label_y, label_r, inside, w=17, base="#3a2c4a", extra=None):
-    d, s = hop(20, 12, 30, 5)
-    ground(t, y=484, r=132)
+    d, s = hop(17, 18, 38, 4)
+    shade = ground(t, y=484, r=132)
+    shade.tr["s"] = d.map(lambda p: (100 + 1.8*p[1], 14 + 0.23*p[1]))
     root = t.layer("cup", pivot=(CX, 476), d=d, s=s)
     foot(root, stem[-1][1], mat, stem[-1][0] * 2 + 16, enamel(base))
     st = turnedsolid(root, stem, mat, up=0, down=0.1)
     b = st.bbox()
     root.fill(st, lin((0, b[1]), (0, b[3]), (0, mat.lo, 0.8), (0.4, mat.lo, 0), (1, mat.lo, 0.1)))
-    handle(root, handles, mat, yaw, w)
+    accent = {"X2": "#17bdc3", "X5": "#3553ed", "X10": "#f82450", "X50": "#7245fa", "X100": "#0f99ff"}[label]
+    # The two collars sit over the stem. The stone mounts on the front, below the bowl.
+    for y, rad_ in ((325, 29), (353, 26)):
+        plinth(root, CX, y, rad_ * 2, 8, mat, k=0.16, r=2)
+    jewel(root, CX, 339, 13, accent, mat, 1.13)
+    if label == "X50":
+        # Two fans of cut crystal, each with a cyan plane and a violet reflection.
+        for side in (-1, 1):
+            fan = root.group(pivot=(CX, 255), s=B(lambda f: (100*math.cos(math.radians(yaw(f)*0.82)), 100), 4))
+            for i, (x, y) in enumerate(((156, 35), (231, 66), (216, 165))):
+                socket = (CX + side*(40 + 10*i), 262 + 2*i)
+                tip = (CX + side*x, y)
+                mid = (CX + side*(x-13), y + 56)
+                left = (mid[0]-side*36, mid[1]+4)
+                right = (mid[0]+side*32, mid[1]+14)
+                stone = poly(socket, left, tip, right, r=4)
+                fan.stroke(stone, "#3735a0", 12)
+                fan.fill(stone, lin(tip, socket, "#a6ffff", "#16cdff", "#4e42ea", "#241665"))
+                fan.fill(poly(socket, mid, right), lin(tip, socket, "#edfaff", "#8982ff", "#301093"))
+                fan.fill(poly(tip, mid, left), "#ffffff", o=82)
+                fan.stroke(poly(tip, mid, socket, closed=False), "#d8fcff", 4)
+                fan.stroke(stone, "#b0e8ff", 3)
+    elif handles:
+        handle(root, handles, mat, yaw, w)
+    else:
+        # Fold out from behind the fire. The two sides recoil as the trophy lands.
+        for side in (-1, 1):
+            feathers = root.group(pivot=(CX + 122 * side, 215),
+                                  r=K((0, 0), (14, -side * 9), (34, 13 * side), (54, -7 * side), (84, 0), (180, 0)))
+            for i in range(3):
+                p = spline((377, 228), (391, 142 + i * 27), (494 - i * 16, 5 + i * 66, 0),
+                           (464 - i * 11, 100 + i * 57), (398, 169 + i * 33))
+                if side < 0:
+                    p = p.mirror()
+                body(feathers, p, GOLD, w=8, ang=75)
+                edge = spline((382, 215), (427, 150 + 28*i), (481 - i*16, 38 + i*66), closed=False)
+                feathers.stroke(edge if side > 0 else edge.mirror(), "#fffaca", 5, o=86)
     sh = turnedsolid(root, prof, mat)
+    # The upper and lower portions of the same reflection must move together.
+    if label in ("X50", "X100"):
+        left, top, right, bottom = sh.bbox()
+        core = "#181384" if label == "X50" else "#164bdd"
+        root.fill(sh, lin((left, 142), (right, 171), (0, core, 0.6), (0.25, core, 0.07),
+                          (0.65, core, 0.58), (0.78, core, 0.85), (0.85, core, 0.17), (1, core, 0.82)))
+        root.fill(sh, lin((256, top), (256, bottom), (0, "#d5ffff", 0.9), (0.44, "#66eaff", 0.0),
+                          (0.83, "#9ba0ff", 0.24), (1, "#e4faff", 0.95)))
     if extra:
         extra(root, sh)
-    relief(on_front(root, CX, label_y, label_r, yaw), text(label, FONT, size, CX, label_y, -4), mat, w=6)
-    for a, c in ((24, 62), (118, 158)):
-        shine(root, sh, sh.bbox(), a, c, 0.75)
+    # Enamel escutcheons carry the multiplier. Vary their cut with the rank.
+    y = label_y
+    a, b = {"X2": (74, 51), "X5": (79, 51), "X10": (92, 48), "X50": (94, 47), "X100": (103, 45)}[label]
+    # Use the distance to the chord, not the radius of the bowl. A wide plaque would
+    # otherwise float off the rim on the outside of a turn.
+    reach = math.sqrt(label_r**2 - a**2)
+    face = on_front(root, CX, label_y, reach, yaw)
+    if label == "X2":
+        plate = ell(CX, y, a, b)
+    elif label in ("X5", "X50"):
+        plate = poly((CX-a, y), (CX-a*0.72, y-b), (CX+a*0.72, y-b), (CX+a, y),
+                     (CX+a*0.72, y+b), (CX-a*0.72, y+b), r=15)
+    else:
+        plate = poly((CX-a, y-b), (CX, y-b+5), (CX+a, y-b), (CX+a-13, y+b-12),
+                     (CX, y+b+19), (CX-a+13, y+b-12), r=14)
+    face.stroke(plate.move(0, 4), mat.dark, 16, o=58)
+    face.stroke(plate, lin(*diag(plate.bbox()), mat.hi, mat.fill[1], mat.lo, mat.hi), 11)
+    face.fill(plate, lin((CX, y-b), (CX, y+b), (0, tone(accent, -0.12)), (0.46, accent),
+                         (0.47, tone(accent, -0.09)), (1, tone(accent, -0.25, 1, 14))))
+    relief(face, text(label, FONT, size, CX, y, -4), mat, w=5)
+    for a, c in ((24, 70), (112, 163)):
+        shine(root, sh, sh.bbox(), a, c, 0.54)
     mouth(root, prof[0][1], prof[0][0], mat, inside=inside)
     return root
 

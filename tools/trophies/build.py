@@ -42,20 +42,23 @@ def main():
     missing = [k for k in art.ORDER if k not in art.ALL]
     problems = [f"{k}: not drawn" for k in missing]
     os.makedirs(OUT, exist_ok=True)
-    total = 0
+    output = {}
     for key in art.ALL:
         t = art.build(key)
         data = t.tgs()
         problems += check(key, t.lottie(), len(data))
-        total += len(data)
-        with open(os.path.join(OUT, key + ".tgs"), "wb") as f:
-            f.write(data)
+        output[key] = data
     for name in os.listdir(OUT):
         if name.endswith(".tgs") and name[:-4] not in art.ALL:
             problems.append(f"{name}: no such trophy")
-    print(f"{len(art.ALL)} trophies, {total // 1024} KB")
+    # Validate the entire set before replacing anything. A failed morph must
+    # leave the working collection intact for the running build.
     if problems:
         sys.exit("\n".join(problems))
+    for key, data in output.items():
+        with open(os.path.join(OUT, key + ".tgs"), "wb") as f:
+            f.write(data)
+    print(f"{len(output)} trophies, {sum(map(len, output.values())) // 1024} KB")
 
 
 if __name__ == "__main__":

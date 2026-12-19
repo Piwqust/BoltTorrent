@@ -357,7 +357,7 @@ pub fn page(s: &State, ui: &mut Ui) -> Page {
         .id("problem")
         .role(Role::Alert)
         .aria_label(said)
-        .a11y_synthetic_children(|b| b.parent_node().set_live(accesskit::Live::Assertive))
+        .a11y_synthetic_children(|b| b.parent_node().set_live(gpui_kit::accesskit::Live::Assertive))
         .w_full()
         .flex()
         .flex_col()

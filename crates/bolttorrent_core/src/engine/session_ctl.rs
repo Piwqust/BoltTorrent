@@ -52,6 +52,7 @@ impl Engine {
         if let Err(e) = self.shared.telemetry.lock().save_events() {
             tracing::warn!("Could not save events.json: {e:#}");
         }
+        self.shared.save_trend();
     }
 
     /// Start paused, Mark-of-the-Web, peer timeouts and DHT entry points. Timeouts and entry

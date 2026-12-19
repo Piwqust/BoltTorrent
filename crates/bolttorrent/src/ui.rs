@@ -2267,6 +2267,21 @@ impl Render for AppView {
     }
 }
 
+/// `gpui_kit::init` without the Kit's search for its mono font, which nothing here is drawn in
+/// and which costs seconds on a PC with many fonts (the main app's `theme::init_kit` says why).
+fn init_kit(cx: &mut App) {
+    let mut theme = Theme::default();
+    theme.mono_font_family = ".SystemUIFont".into();
+    cx.set_global(theme);
+    init(cx);
+    let kit = ThemeRegistry::global(cx);
+    let light = kit.default_light_theme().clone();
+    let dark = kit.default_dark_theme().clone();
+    let theme = Theme::global_mut(cx);
+    theme.light_theme = light;
+    theme.dark_theme = dark;
+}
+
 /// Registers the two themes of `theme.json` and picks one.
 fn install_theme(pref: ThemePref, themes: &str, cx: &mut App) {
     if let Err(e) = ThemeRegistry::global_mut(cx).load_themes_from_str(themes) {
@@ -2321,9 +2336,7 @@ pub fn run(
     theme: ThemePref,
     on_quit: impl FnOnce() + 'static,
 ) {
-    if offscreen {
-        crate::sys::show_own_window_invisibly();
-    } else {
+    if !offscreen {
         crate::sys::round_own_window_corners();
     }
     // The pictures of `--demo` use Windows' default blue; the real window the user's accent.
@@ -2336,7 +2349,7 @@ pub fn run(
     let mica = !offscreen && crate::sys::windows_build() >= MICA_BUILD;
 
     application().with_assets(assets::Assets).run(move |cx| {
-        init(cx);
+        init_kit(cx);
         install_theme(theme, &themes, cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -2379,7 +2392,7 @@ pub fn run(
         // The window's root is opened here rather than by `gpui_kit::open_window`, to make
         // its surface transparent: with Mica the backdrop shows through everything not
         // covered by a card or a pane.
-        cx.open_window(options, move |window, cx| {
+        let opening = cx.open_window(options, move |window, cx| {
             if theme == ThemePref::Auto {
                 // Follow Windows when the user switches between light and dark.
                 window
@@ -2399,8 +2412,18 @@ pub fn run(
                     root
                 }
             })
+        });
+        cx.spawn(async move |cx| match opening.await {
+            // Sized and shown from a thread of its own: only a finished window hears of its new
+            // size, one still being made would stay laid out for the old.
+            Ok(_) if offscreen => crate::sys::show_own_window_invisibly(),
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("Could not open the window: {e:#}");
+                cx.update(|cx| cx.quit());
+            }
         })
-        .expect("Could not open the window");
+        .detach();
     });
 }
 

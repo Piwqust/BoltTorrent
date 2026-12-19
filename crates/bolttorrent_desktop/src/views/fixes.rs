@@ -3,11 +3,15 @@
 //! head of Classic's status bar; a press opens the list over whatever tab is open.
 //!
 //! [`collect`] reads the troubles from the snapshot and the journal and knows nothing of the
-//! window; [`FixesView`] draws the list and runs the buttons. A trouble is never put away by
-//! hand: once mended it is not in the next snapshot, and its line goes.
+//! window; [`FixesView`] draws the list and runs the buttons. Once mended a trouble is not in the
+//! next snapshot, and its line goes. One the user can live with is put away by «Скрыть» (round
+//! 25): it leaves the badge's count and waits at the foot of the list, under «Скрытые», until it
+//! is brought back. A tracker stays hidden for good; anything else until it is mended, so that
+//! the next time it happens is told again.
 
 use std::{
     collections::{HashMap, HashSet},
+    rc::Rc,
     time::Duration,
 };
 
@@ -25,14 +29,14 @@ use crate::{
     app::CloseTop,
     format::{bytes, clock, duration, when},
     i18n::{L, Lang, lang, plural},
-    model::{AppModel, SettingsSection},
+    model::{AppModel, SettingsSection, ToastAction, ToastTone},
     motion,
     prefs::Look,
     present::{after_colon, engine_text, files_missing, human_error},
     theme::{self, KeyStop as _, Palette, size as sz},
     trouble,
     views::{
-        classic::STATUS_H,
+        classic::status_h,
         details,
         dialogs::{inert_cover, press_shade, scroll_thumb, tip},
     },
@@ -98,6 +102,15 @@ pub struct Fix {
     /// The torrent it is about, if it is about one.
     pub hash: Option<String>,
     pub acts: Vec<FixAct>,
+    /// What «Скрыть» remembers it by: its key, and for a torrent its error too, so that another
+    /// error of the same torrent shows.
+    pub mute: String,
+}
+
+/// A hidden tracker stays hidden though it answers now and then; the rest is forgotten once
+/// mended.
+fn for_good(mute: &str) -> bool {
+    mute.starts_with("tracker-")
 }
 
 /// What the troubles are read from.
@@ -197,6 +210,7 @@ fn session(f: &Facts, net: Kind, out: &mut Vec<Fix>) {
                 };
                 out.push(Fix {
                     key: "adapter".into(),
+                    mute: "adapter".into(),
                     net,
                     red: true,
                     icon: "unplug",
@@ -236,6 +250,7 @@ fn session(f: &Facts, net: Kind, out: &mut Vec<Fix>) {
                     .filter(|_| reason.to_lowercase().contains("port"));
                 out.push(Fix {
                     key: "intake-session".into(),
+                    mute: "intake-session".into(),
                     net,
                     red: true,
                     icon: "server",
@@ -298,6 +313,7 @@ fn session(f: &Facts, net: Kind, out: &mut Vec<Fix>) {
             let d = duration(alone);
             out.push(Fix {
                 key: "air-port".into(),
+                mute: "air-port".into(),
                 net,
                 red: false,
                 icon: "router",
@@ -322,6 +338,7 @@ fn session(f: &Facts, net: Kind, out: &mut Vec<Fix>) {
             });
             out.push(Fix {
                 key: "intake-port".into(),
+                mute: "intake-port".into(),
                 net,
                 red: false,
                 icon: "router",
@@ -452,6 +469,7 @@ fn trackers(f: &Facts, net: Kind, out: &mut Vec<Fix>) {
         ));
         out.push(Fix {
             key: format!("tracker-{net:?}-{}", b.host),
+            mute: format!("tracker-{net:?}-{}", b.host),
             net,
             red: !b.others_answer,
             icon: "server-off",
@@ -523,6 +541,7 @@ fn torrent(f: &Facts, t: &Torrent) -> Option<Fix> {
     });
     let fix = |icon, what: String, text: String, acts| Fix {
         key: format!("torrent-{}", t.info_hash),
+        mute: format!("torrent-{}|{error}", t.info_hash),
         net: t.kind,
         red: true,
         icon,
@@ -721,6 +740,7 @@ fn guarded(f: &Facts, net: Kind, out: &mut Vec<Fix>) {
         );
         out.push(Fix {
             key: format!("guard-{disk}"),
+            mute: format!("guard-{disk}"),
             net,
             red: false,
             icon: "circle-pause",
@@ -792,9 +812,104 @@ fn of_with(m: &AppModel, free: &HashMap<String, u64>) -> Vec<Fix> {
     })
 }
 
-/// Everything wrong now.
+/// Everything wrong now, but for what the user hid.
 pub fn of(m: &AppModel) -> Vec<Fix> {
-    of_with(m, &HashMap::new())
+    split(m, of_with(m, &HashMap::new())).0
+}
+
+/// What is wrong now and hidden.
+pub fn hidden(m: &AppModel) -> Vec<Fix> {
+    if m.prefs.hidden_fixes.is_empty() {
+        return Vec::new();
+    }
+    split(m, of_with(m, &HashMap::new())).1
+}
+
+/// The shown ones and the hidden ones.
+fn split(m: &AppModel, all: Vec<Fix>) -> (Vec<Fix>, Vec<Fix>) {
+    all.into_iter()
+        .partition(|x| !m.prefs.hidden_fixes.contains(&x.mute))
+}
+
+/// «Скрытые ошибки: 2».
+pub fn hidden_text(n: usize) -> String {
+    l2(format!("Hidden problems: {n}"), format!("Скрытые ошибки: {n}"))
+}
+
+/// The engine is given this long to say what is wrong before a hidden trouble counts as mended:
+/// at the start nothing has failed yet.
+const SETTLE_SECS: u64 = 3 * 60;
+
+impl AppModel {
+    /// «Скрыть»: the trouble leaves the badge, and the toast brings it back.
+    pub fn hide_fix(&mut self, mute: String, cx: &mut Context<Self>) {
+        if self.prefs.hidden_fixes.contains(&mute) {
+            return;
+        }
+        self.prefs.hidden_fixes.push(mute.clone());
+        self.save_hidden_fixes(cx);
+        let back = ToastAction {
+            label: L("Bring back", "Вернуть").to_owned(),
+            run: Rc::new(move |m: &mut AppModel, cx: &mut Context<AppModel>| {
+                m.show_fix(&mute, cx);
+            }),
+        };
+        let text = if for_good(self.prefs.hidden_fixes.last().map_or("", String::as_str)) {
+            L(
+                "Hidden: this tracker is no longer counted",
+                "Скрыто: этот трекер больше не считается ошибкой",
+            )
+        } else {
+            L(
+                "Hidden until it is mended and happens again",
+                "Скрыто, пока не починится и не случится снова",
+            )
+        };
+        self.toast(text, ToastTone::Info, Some(8), Some(back), cx);
+        cx.notify();
+    }
+
+    /// «Вернуть»: the trouble counts again.
+    pub fn show_fix(&mut self, mute: &str, cx: &mut Context<Self>) {
+        let n = self.prefs.hidden_fixes.len();
+        self.prefs.hidden_fixes.retain(|x| x != mute);
+        if self.prefs.hidden_fixes.len() != n {
+            self.save_hidden_fixes(cx);
+            cx.notify();
+        }
+    }
+
+    /// The list with its hidden part unfolded, even with nothing else in it.
+    pub fn open_hidden_fixes(&mut self, cx: &mut Context<Self>) {
+        self.fixes_open = !hidden(self).is_empty();
+        self.fixes_hidden = self.fixes_open;
+        cx.notify();
+    }
+
+    /// Forgets the hidden troubles that were mended (after each snapshot).
+    pub fn settle_hidden_fixes(&mut self) {
+        if self.prefs.hidden_fixes.iter().all(|x| for_good(x))
+            || crate::model::unix_now().saturating_sub(self.run_unix) < SETTLE_SECS
+        {
+            return;
+        }
+        let now: HashSet<String> = of_with(self, &HashMap::new())
+            .into_iter()
+            .map(|x| x.mute)
+            .collect();
+        let n = self.prefs.hidden_fixes.len();
+        self.prefs
+            .hidden_fixes
+            .retain(|x| for_good(x) || now.contains(x));
+        if self.prefs.hidden_fixes.len() != n {
+            let _ = self.write_hidden_fixes();
+        }
+    }
+
+    fn save_hidden_fixes(&mut self, cx: &mut Context<Self>) {
+        let saved = self.write_hidden_fixes();
+        self.prefs_saved(saved, cx);
+    }
 }
 
 /// What the badge says: how many, and whether any of them is red.
@@ -864,7 +979,7 @@ pub fn press_badge(m: &mut AppModel, e: &ClickEvent, cx: &mut Context<AppModel>)
 }
 
 /// The list's width, and the room it leaves at the window's edges.
-const WIDTH: f32 = 440.;
+const WIDTH: f32 = 470.;
 const EDGE: f32 = 8.;
 /// Between the badge and the list.
 const GAP: f32 = 6.;
@@ -875,8 +990,8 @@ pub struct FixesView {
     back: Option<FocusHandle>,
     open: bool,
     presence: motion::Presence,
-    /// What it showed last, to leave the way it was.
-    last: Vec<Fix>,
+    /// What it showed last, to leave the way it was: what counts, and what is hidden.
+    last: (Vec<Fix>, Vec<Fix>),
     scroll: ScrollHandle,
     free: HashMap<String, u64>,
     /// Asks for the free space while the list is open.
@@ -888,7 +1003,8 @@ impl FixesView {
         cx.observe(&model, |_, model, cx| {
             // Everything mended, or a dialog over it (a button of its own opens Settings).
             let m = model.read(cx);
-            if m.fixes_open && (m.modal_open() || of(m).is_empty()) {
+            let empty = || of(m).is_empty() && !(m.fixes_hidden && !hidden(m).is_empty());
+            if m.fixes_open && (m.modal_open() || empty()) {
                 model.update(cx, |m, cx| m.open_fixes(false, cx));
             }
             cx.notify();
@@ -900,7 +1016,7 @@ impl FixesView {
             back: None,
             open: false,
             presence: motion::Presence::default(),
-            last: Vec::new(),
+            last: Default::default(),
             scroll: ScrollHandle::new(),
             free: HashMap::new(),
             poll: None,
@@ -1157,6 +1273,14 @@ impl FixesView {
                 .map(|(j, b)| self.button(i, j, b, p, cx))
                 .collect::<Vec<_>>(),
         );
+        let aside = div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(px(1.))
+            .children(when)
+            .child(self.hide_button(i, x, p, cx));
         div()
             .flex()
             .items_start()
@@ -1184,16 +1308,98 @@ impl FixesView {
                             .items_start()
                             .gap(px(11.))
                             .child(div().flex_1().min_w_0().child(words))
-                            .children(when),
+                            .child(aside),
                     )
                     // Under the time too: two long buttons fit side by side.
                     .child(acts),
             )
     }
 
+    /// «Скрыть» at the end of a line's buttons: plain words, the quietest thing there.
+    fn hide_button(&self, i: usize, x: &Fix, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mute = x.mute.clone();
+        quiet_word(format!("fix-hide-{i}"), "eye-off", L("Hide", "Скрыть"), p)
+            .h(px(24.))
+            .mr(px(-8.))
+            .tooltip(tip(if for_good(&x.mute) {
+                L(
+                    "Stop counting this tracker as a problem",
+                    "Больше не считать этот трекер ошибкой",
+                )
+            } else {
+                L(
+                    "Put it away until it is mended and happens again",
+                    "Убрать, пока не починится и не случится снова",
+                )
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                let mute = mute.clone();
+                this.model.update(cx, |m, cx| m.hide_fix(mute, cx));
+            }))
+            .into_any_element()
+    }
+
+    /// The foot of the list: how many are hidden, and, unfolded, each with «Вернуть».
+    fn hidden_part(&self, list: &[Fix], p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
+        if list.is_empty() {
+            return None;
+        }
+        let open = self.model.read(cx).fixes_hidden;
+        let head = quiet_word(
+            "fixes-hidden".to_owned(),
+            if open { "chevron-down" } else { "chevron-right" },
+            &hidden_text(list.len()),
+            p,
+        )
+        .ml(px(-8.))
+        .on_click(cx.listener(|this, _, _, cx| {
+            cx.stop_propagation();
+            this.model.update(cx, |m, cx| {
+                m.fixes_hidden = !m.fixes_hidden;
+                cx.notify();
+            });
+        }));
+        let lines = list.iter().enumerate().filter(|_| open).map(|(i, x)| {
+            let mute = x.mute.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(theme::fs(12.))
+                        .line_height(theme::fs(17.))
+                        .text_color(p.text_2)
+                        .child(x.title.clone()),
+                )
+                .child(
+                    quiet_word(format!("fix-show-{i}"), "eye", L("Bring back", "Вернуть"), p)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            let mute = mute.clone();
+                            this.model.update(cx, |m, cx| m.show_fix(&mute, cx));
+                        })),
+                )
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .py(px(6.))
+                .child(head)
+                .child(div().w_full().flex().flex_col().children(lines)),
+        )
+    }
+
     fn card(
         &self,
         list: &[Fix],
+        hidden: &[Fix],
         leaving: bool,
         max_h: f32,
         p: &Palette,
@@ -1232,6 +1438,10 @@ impl FixesView {
                 body = body.child(self.line(i, x, k + 1 == n, p, cx));
             }
         }
+        let foot = self.hidden_part(hidden, p, cx);
+        body = body.children(foot.map(|d| {
+            d.when(!list.is_empty(), |d| d.border_t_1().border_color(p.line))
+        }));
         let head = div()
             .flex_shrink_0()
             .mx(px(14.))
@@ -1328,6 +1538,31 @@ impl FixesView {
     }
 }
 
+/// A button that is only an icon and a word: it lights under the pointer.
+fn quiet_word(id: String, icon: &'static str, label: &str, p: &Palette) -> Stateful<Div> {
+    let (hover, hover_bg) = (p.text, p.raise_2);
+    div()
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || id)
+        .relative()
+        .flex_shrink_0()
+        .h(px(28.))
+        .px(px(8.))
+        .rounded(theme::r(8.))
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .text_size(theme::fs(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .text_color(p.text_3)
+        .cursor_pointer()
+        .key_stop()
+        .hover(move |s| s.text_color(hover).bg(hover_bg))
+        .child(theme::svg_icon_inherit(icon, 16.))
+        .child(label.to_owned())
+}
+
 /// Where the list goes: its left edge, its top or its distance from the window's bottom, and
 /// how tall it may be. In Tablo it hangs under the badge, its right edge on the badge's; in
 /// Classic it stands on the status bar. It never leaves the window.
@@ -1358,11 +1593,12 @@ impl Render for FixesView {
             .presence
             .tick(open, motion::POP_IN, motion::POP_OUT, window, cx)
         else {
-            self.last.clear();
+            self.last = Default::default();
             return div().into_any_element();
         };
         if open {
-            self.last = of_with(self.model.read(cx), &self.free);
+            let m = self.model.read(cx);
+            self.last = split(m, of_with(m, &self.free));
         }
         let p = theme::colors(cx);
         let vp = window.viewport_size();
@@ -1370,8 +1606,8 @@ impl Render for FixesView {
         let badge = at.map_or_else(
             // Not drawn yet (the first frame): about where it will be.
             || match look {
-                Look::Tablo => (vw - 290., 8., vw - 240., sz::TITLE_BAR - 8.),
-                Look::Classic => (12., vh - STATUS_H, 90., vh),
+                Look::Tablo => (vw - 290., 8., vw - 240., sz::title_bar() - 8.),
+                Look::Classic => (12., vh - status_h(), 90., vh),
             },
             |b| {
                 (
@@ -1383,9 +1619,9 @@ impl Render for FixesView {
             },
         );
         let (x, y, w, max_h) = place(look, badge, vw, vh);
-        let list = std::mem::take(&mut self.last);
-        let card = self.card(&list, !open, max_h, &p, cx);
-        self.last = list;
+        let last = std::mem::take(&mut self.last);
+        let card = self.card(&last.0, &last.1, !open, max_h, &p, cx);
+        self.last = last;
         let card: AnyElement = if open {
             gpui_kit::base::FocusTrapElement::focus_trap(card, "fixes", &self.focus)
                 .into_any_element()
@@ -1767,7 +2003,7 @@ mod tests {
     fn the_list_never_leaves_the_window() {
         // Tablo: under the badge, its right edge on the badge's.
         let (x, y, w, h) = place(Look::Tablo, (900., 8., 950., 36.), 1200., 820.);
-        assert_eq!((x, y, w), (510., 42., 440.));
+        assert_eq!((x, y, w), (480., 42., 470.));
         assert_eq!(y + h, 812.);
         // A badge near the left edge of a narrow window.
         assert_eq!(place(Look::Tablo, (200., 8., 250., 36.), 960., 640.).0, 8.);

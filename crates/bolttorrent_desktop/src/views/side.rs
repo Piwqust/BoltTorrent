@@ -316,10 +316,17 @@ impl SideView {
         let aside = rows.first().map(|r| ago(r.at_unix, now_unix()));
         let body: AnyElement = if rows.is_empty() {
             note(
-                L(
-                    "VPN adapter drops, tracker errors and copies sent will show up here.",
-                    "Здесь появятся пропажи адаптера VPN, ошибки трекеров и отданные копии.",
-                ),
+                if mode == Kind::Air {
+                    L(
+                        "VPN adapter drops, tracker errors and copies sent will show up here.",
+                        "Здесь появятся пропажи адаптера VPN, ошибки трекеров и отданные копии.",
+                    )
+                } else {
+                    L(
+                        "What was downloaded and shared shows up here.",
+                        "Здесь появится, что скачано и что роздано.",
+                    )
+                },
                 p,
             )
             .mt_0()
@@ -517,8 +524,15 @@ impl SideView {
 
     // ---- Intake ----------------------------------------------------------------------------
 
-    fn intake(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn intake(&self, p: &Palette, wide: bool, cx: &mut Context<Self>) -> AnyElement {
         let m = self.model.read(cx);
+        // The queue's tile over the list has «когда всё»: a second one here only repeats it. A
+        // narrow row of tiles may have let that tile go.
+        let l = &m.prefs.layout.tablo;
+        let in_tile = wide
+            && l.hero
+            && !l.compact
+            && l.tiles_of(Kind::Intake).contains(&crate::layout::Tile::Queue);
         let list = m.torrents_of(Kind::Intake);
         let waiting = list
             .iter()
@@ -550,7 +564,16 @@ impl SideView {
         let limit = settings.and_then(|s| s.default_ratio_limit);
         let after = m.app.as_ref().map(|a| a.after_done);
 
-        let when_aside = if waiting > 0 {
+        let stands = list
+            .iter()
+            .filter(|t| t.state == StateName::Paused && !t.finished)
+            .count();
+        let when_aside = if waiting == 0 && stands > 0 {
+            match lang() {
+                Lang::En => format!("{stands} paused"),
+                Lang::Ru => format!("на паузе {stands}"),
+            }
+        } else if waiting > 0 {
             match lang() {
                 Lang::En => format!("{waiting} to go"),
                 Lang::Ru => format!("ждём ещё {waiting}"),
@@ -664,19 +687,22 @@ impl SideView {
                     .overflow_y_scroll()
                     .child(
                         div()
+                            .min_h_full()
                             .flex()
                             .flex_col()
                             .gap(px(8.))
-                            .child(
-                                card(
-                                    L("When done", "После завершения"),
-                                    Some("power"),
-                                    Some(when_aside),
-                                    p,
+                            .when(!in_tile, |d| {
+                                d.child(
+                                    card(
+                                        L("When done", "После завершения"),
+                                        Some("power"),
+                                        Some(when_aside),
+                                        p,
+                                    )
+                                    .child(after_seg)
+                                    .child(note(when_note, p)),
                                 )
-                                .child(after_seg)
-                                .child(note(when_note, p)),
-                            )
+                            })
                             .child(
                                 card(L("Queue", "Очередь"), Some("list-ordered"), None, p)
                                     .child(
@@ -695,15 +721,19 @@ impl SideView {
                                         p,
                                     )),
                             )
-                            .child(
-                                card(
-                                    L("Done", "Готово"),
-                                    Some("circle-check"),
-                                    done_aside,
-                                    p,
+                            .when(!tiles.is_empty(), |d| {
+                                d.child(
+                                    card(
+                                        L("Done", "Готово"),
+                                        Some("circle-check"),
+                                        done_aside,
+                                        p,
+                                    )
+                                    .child(self.library(tiles, p, cx)),
                                 )
-                                .child(self.library(tiles, p, cx)),
-                            ),
+                            })
+                            // What has been happening fills the rest of the column.
+                            .child(self.journal(Kind::Intake, p, cx).min_h(px(200.))),
                     ),
             )
             .children(crate::views::dialogs::scroll_thumb(
@@ -1005,7 +1035,9 @@ impl Render for SideView {
         self.ratio_v = ratio_v;
         let body = match mode {
             Kind::Air => self.air(&p, cx),
-            Kind::Intake => self.intake(&p, cx),
+            Kind::Intake => {
+                self.intake(&p, window.viewport_size().width.as_f32() >= 1200., cx)
+            }
         };
         let body = div().flex_1().min_h_0().flex().flex_col().child(body);
         div()

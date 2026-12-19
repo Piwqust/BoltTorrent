@@ -59,6 +59,13 @@ pub fn text(a: Award) -> (&'static str, &'static str) {
                 "Отдать 1000 копий — все раздачи вместе",
             ),
         ),
+        Award::Copies10000 => (
+            L("Ten thousand copies", "Десять тысяч копий"),
+            L(
+                "Give away 10,000 copies, all torrents together",
+                "Отдать 10\u{a0}000 копий — все раздачи вместе",
+            ),
+        ),
         Award::Ratio2 => (
             L("Twice over", "Вдвойне"),
             L("Reach ratio 2 on one torrent", "Рейтинг 2 на одной раздаче"),
@@ -74,6 +81,14 @@ pub fn text(a: Award) -> (&'static str, &'static str) {
                 "Рейтинг 10 на одной раздаче",
             ),
         ),
+        Award::Ratio50 => (
+            L("Fiftyfold", "Полсотни"),
+            L("Reach ratio 50 on one torrent", "Рейтинг 50 на одной раздаче"),
+        ),
+        Award::Ratio100 => (
+            L("Hundredfold", "Стократно"),
+            L("Reach ratio 100 on one torrent", "Рейтинг 100 на одной раздаче"),
+        ),
         Award::Up100G => (
             L("A hundred gigabytes", "Сто гигабайт"),
             L("Upload 100 GB in all", "Отдать 100 ГБ за всё время"),
@@ -85,6 +100,10 @@ pub fn text(a: Award) -> (&'static str, &'static str) {
         Award::Up10T => (
             L("Ten terabytes", "Десять терабайт"),
             L("Upload 10 TB in all", "Отдать 10 ТБ за всё время"),
+        ),
+        Award::Up100T => (
+            L("A hundred terabytes", "Сто терабайт"),
+            L("Upload 100\u{a0}TB in all", "Отдать 100\u{a0}ТБ за всё время"),
         ),
         Award::FirstDownload => (
             L("First download", "Первая загрузка"),
@@ -101,6 +120,10 @@ pub fn text(a: Award) -> (&'static str, &'static str) {
             L("A hundred downloads", "Сто загрузок"),
             L("Download 100 torrents", "Скачать 100 раздач"),
         ),
+        Award::Downloads1000 => (
+            L("A thousand downloads", "Тысяча загрузок"),
+            L("Download 1000 torrents", "Скачать 1000 раздач"),
+        ),
         Award::Down100G => (
             L("Stocked up", "Запасы"),
             L("Download 100 GB in all", "Скачать 100 ГБ за всё время"),
@@ -108,6 +131,10 @@ pub fn text(a: Award) -> (&'static str, &'static str) {
         Award::Down1T => (
             L("Full pantry", "Полная кладовая"),
             L("Download 1 TB in all", "Скачать 1 ТБ за всё время"),
+        ),
+        Award::Down10T => (
+            L("Dragon's hoard", "Сокровищница"),
+            L("Download 10\u{a0}TB in all", "Скачать 10\u{a0}ТБ за всё время"),
         ),
         Award::FirstIncoming => (
             L("Found you", "Вас нашли"),
@@ -174,11 +201,26 @@ pub fn text(a: Award) -> (&'static str, &'static str) {
                 "Год с первого дня в истории",
             ),
         ),
+        Award::Veteran2 => (
+            L("Two years", "Два года"),
+            L("Two years since the first day in the history", "Два года с первого дня в истории"),
+        ),
+        Award::Veteran3 => (
+            L("Three years", "Три года"),
+            L("Three years since the first day in the history", "Три года с первого дня в истории"),
+        ),
         Award::Rescuer => (
             L("Rescuer", "Спасатель"),
             L(
                 "Give a whole copy of a torrent that has one seed at most",
                 "Отдать целую копию раздачи, у которой не больше одного сида",
+            ),
+        ),
+        Award::Rescuer10 => (
+            L("Rescue service", "Служба спасения"),
+            L(
+                "Give whole copies of 10 torrents that have one seed at most",
+                "Отдать целые копии десяти раздач, у которых не больше одного сида",
             ),
         ),
         Award::LastSeed => (
@@ -222,6 +264,10 @@ pub fn text(a: Award) -> (&'static str, &'static str) {
             L("Night owl", "Сова"),
             L("30 nights with upload", "30 ночей с отдачей"),
         ),
+        Award::Night100 => (
+            L("Lighthouse", "Маяк"),
+            L("100 nights with upload", "100 ночей с отдачей"),
+        ),
         Award::Phoenix => (
             L("Phoenix", "Феникс"),
             L(
@@ -244,9 +290,83 @@ pub fn text(a: Award) -> (&'static str, &'static str) {
             L("Lightspeed", "Сверхсвет"),
             L("Reach 100 MB/s", "Разогнаться до 100 МБ/с"),
         ),
+        Award::Sprint => (
+            L("Sprinter", "Спринтер"),
+            L(
+                "Download 100\u{a0}MB or more in under a minute",
+                "Скачать раздачу от 100\u{a0}МБ быстрее чем за минуту",
+            ),
+        ),
+        Award::Midnight => (
+            L("Cuckoo", "Кукушка"),
+            L(
+                "A download finishes at midnight, 00:00",
+                "Загрузка закончилась ровно в полночь, в 00:00",
+            ),
+        ),
+        Award::AllDay => (
+            L("Round the clock", "Белка в колесе"),
+            L("Upload in every hour of one day", "Отдавать каждый час целые сутки"),
+        ),
+        Award::BigCatch => (
+            L("Big catch", "Большой улов"),
+            L("Finish 10 downloads in one day", "Скачать 10 раздач за один день"),
+        ),
+        Award::Patience => (
+            L("Slow and steady", "Тише едешь"),
+            L(
+                "Finish a download a month after adding it",
+                "Докачать раздачу через месяц после добавления",
+            ),
+        ),
+        Award::Whale => (
+            L("Whale", "Кит"),
+            L("Download a torrent of 100\u{a0}GB or more", "Скачать раздачу от 100\u{a0}ГБ"),
+        ),
+        Award::Ant => (
+            L("Ant", "Муравей"),
+            L(
+                "Give away a whole copy of a torrent under 1\u{a0}MB",
+                "Отдать целую копию раздачи меньше 1\u{a0}МБ",
+            ),
+        ),
+        Award::Jackpot => (
+            L("Jackpot", "Джекпот"),
+            L("Upload 777\u{a0}GB in all", "Отдать 777\u{a0}ГБ за всё время"),
+        ),
+        Award::Balance => (
+            L("Balance", "Равновесие"),
+            L(
+                "Upload exactly as much as you have downloaded",
+                "Отдать ровно столько, сколько скачано",
+            ),
+        ),
+        Award::Faithful => (
+            L("Faithful friend", "Верный друг"),
+            L("Still seed a torrent a year later", "Через год всё ещё раздавать ту же раздачу"),
+        ),
+        Award::FullMoon => (
+            L("Full moon", "Полнолуние"),
+            L("Upload on the night of a full moon", "Отдавать ночью в полнолуние"),
+        ),
+        Award::Friday13 => (
+            L("Black cat", "Чёрный кот"),
+            L("Upload on Friday the 13th", "Отдавать в пятницу, 13-го"),
+        ),
+        Award::LeapDay => (
+            L("Leap day", "Високосный"),
+            L("Upload on the 29th of February", "Отдавать 29 февраля"),
+        ),
         Award::NewYear => (
             L("New Year's seed", "Новогодний"),
             L("Upload on the 1st of January", "Раздавать 1 января"),
+        ),
+        Award::Anniversary => (
+            L("Anniversary", "Годовщина"),
+            L(
+                "Open the awards on the anniversary of your first day",
+                "Открыть награды в годовщину первого дня",
+            ),
         ),
     }
 }
@@ -263,14 +383,37 @@ pub fn name(s: &AwardState) -> &'static str {
 
 /// How it is earned, or a hint for a hidden secret.
 pub fn rule_text(s: &AwardState) -> &'static str {
-    if hidden(s) {
-        L(
-            "A secret: it shows itself when earned",
-            "Секрет: откроется, когда получите",
-        )
-    } else {
-        text(s.award).1
+    hint(s).unwrap_or(text(s.award).1)
+}
+
+/// What a secret not found yet says of itself: a few words to think about, never the rule.
+/// None: it is no secret, or no longer one.
+pub fn hint(s: &AwardState) -> Option<&'static str> {
+    if !hidden(s) {
+        return None;
     }
+    Some(match s.award {
+        Award::Phoenix => L("Fall, and rise again", "Упасть и подняться"),
+        Award::SuperSeed => L("A hero in disguise", "Герой под маской"),
+        Award::Hush => L("Hush now…", "Чш-ш-ш…"),
+        Award::Lightspeed => L("Faster than the wind", "Быстрее ветра"),
+        Award::Sprint => L("Blink and you miss it", "Не успеешь моргнуть"),
+        Award::Midnight => L("When the clock strikes", "Когда пробьют часы"),
+        Award::AllDay => L("No time to sleep", "Ни минуты покоя"),
+        Award::BigCatch => L("A day for the greedy", "День большого аппетита"),
+        Award::Patience => L("Good things take time", "Терпение и труд"),
+        Award::Whale => L("A big ship, deep water", "Большому кораблю…"),
+        Award::Ant => L("Small but mighty", "Мал золотник"),
+        Award::Jackpot => L("Three of a kind", "Три топора"),
+        Award::Balance => L("Fair is fair", "Долг платежом красен"),
+        Award::Faithful => L("Through thick and thin", "Не бросит и через год"),
+        Award::FullMoon => L("Something howls out there", "Кто-то воет в ночи"),
+        Award::Friday13 => L("An unlucky number", "Несчастливое число"),
+        Award::LeapDay => L("Rarer than a birthday", "Реже дня рождения"),
+        Award::NewYear => L("Under the fireworks", "Под бой курантов"),
+        Award::Anniversary => L("Come back on the day", "Загляните в тот же день"),
+        _ => L("A secret", "Секрет"),
+    })
 }
 
 fn amount(unit: Unit, v: u64) -> String {
@@ -284,15 +427,35 @@ fn amount(unit: Unit, v: u64) -> String {
             let s = if x < 10. {
                 format!("{:.1}", (x * 10.).floor() / 10.)
             } else {
-                format!("{}", x.floor())
+                return grouped(x as u64);
             };
             match lang() {
                 Lang::Ru => s.replace('.', ","),
                 Lang::En => s,
             }
         }
-        Unit::Count | Unit::Days | Unit::Steps | Unit::Flag => v.to_string(),
+        Unit::Count | Unit::Days | Unit::Steps | Unit::Flag => grouped(v),
     }
+}
+
+/// A whole number; five digits and more stand in threes: "10 000", "10,000".
+fn grouped(v: u64) -> String {
+    let digits = v.to_string();
+    if digits.len() < 5 {
+        return digits;
+    }
+    let comma = match lang() {
+        Lang::Ru => '\u{a0}',
+        Lang::En => ',',
+    };
+    let mut out = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(comma);
+        }
+        out.push(d);
+    }
+    out
 }
 
 /// "5 h", "3 d 4 h": whole hours, days past two of them.
@@ -417,6 +580,10 @@ mod tests {
             progress(&state(Award::Copies10, 420)).as_deref(),
             Some("4,2 из 10 копий")
         );
+        assert_eq!(
+            progress(&state(Award::Copies10000, 123_456)).as_deref(),
+            Some("1234 из 10\u{a0}000 копий")
+        );
         // Nothing yet reads as a whole zero, as the gallery's whole counts do.
         assert_eq!(
             progress(&state(Award::Copies10, 0)).as_deref(),
@@ -438,6 +605,14 @@ mod tests {
         // A hidden secret tells nothing.
         assert_eq!(progress(&state(Award::Lightspeed, 50 << 20)), None);
         assert_eq!(name(&state(Award::Lightspeed, 0)), "???");
+        // Every secret teases with words of its own, and no hint gives a number away.
+        let hints: Vec<&str> = Award::all().filter_map(|a| hint(&state(a, 0))).collect();
+        let own: std::collections::HashSet<&&str> = hints.iter().collect();
+        assert_eq!((hints.len(), own.len()), (19, 19));
+        assert!(!hints.iter().any(|h| h.contains(|c: char| c.is_ascii_digit())));
+        let mut found = state(Award::Jackpot, 0);
+        found.earned_unix = Some(1);
+        assert_eq!((hint(&found), rule_text(&found)), (None, text(Award::Jackpot).1));
         set_lang(Lang::En);
         assert_eq!(
             progress(&state(Award::Downloads10, 12)).as_deref(),

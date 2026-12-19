@@ -67,7 +67,12 @@ def mug(t):
     l.stroke(cof, BRONZE.dark, 4)
     l.stroke(arc(256, 280, 88, 14, 200, 300, 4), "#c98350", 5, o=80)
     l.stroke(arc(256, 276, 119, 25, 14, 166, 6), BRONZE.hi, 4.4, o=95)
-    # The badge of the shift: a small moon, pressed into the copper.
+    # Midnight blue glaze inside the copper rims. A constellation surrounds the moon.
+    glaze = join(arc(256, 295, 119, 26, 180, 0), spline((375, 295), (356, 376), (326, 416),
+                 (256, 433), (186, 416), (156, 376), (137, 295), closed=False))
+    l.fill(glaze, lin((136, 310), (366, 366), "#262a7f", "#536ecb", "#34328e", "#21195f", "#4840a6"))
+    for i, (x, y) in enumerate(((178, 344), (199, 384), (309, 388), (335, 330), (322, 365))):
+        l.fill(spark_path(9 + i%2*4).move(x, y), "#fff1c1", o=B(wave(28, 2, i/5, 72), 5))
     em = crescent(250, 372, 42, rot=-24)
     l.stroke(em.move(2, 4), BRONZE.lo, 12, o=50)
     l.stroke(em, BRONZE.dark, 12)
@@ -93,6 +98,7 @@ def owl(t):
         g = moon.group(pivot=(x, y), s=B(lambda f, i=i: (70 + 50 * math.sin(TAU * (2 * f / END + i * 0.3)),) * 2, 6))
         g.fill(spark_path(r * 3).move(x, y), "#e9f0ff")
     wood = enamel("#8a5a34")
+    aurora(t, 200, 190, "#8faeff")
     br = t.layer("branch")
     b = spline((48, 440), (150, 428), (256, 436), (372, 426), (468, 438), (470, 458), (372, 452), (256, 464), (150, 456), (50, 464))
     tw = spline((390, 432), (424, 396), (440, 388), (444, 402), (420, 436))
@@ -170,6 +176,7 @@ def owl(t):
         e.fill(ell(x, y, 47), "#27314a")
         e.fill(ell(x, y, 40), rad((x - 8, y - 12), 56, (0, "#fff8b0"), (0.45, "#ffd02e"), (1, "#f08a0c")))
         e.stroke(ell(x, y, 33), "#d8700a", 3, o=55)
+        e = e.group(d=K((0, (0, 0)), (21, (-6, 2)), (40, (-6, 2)), (54, (5, -4)), (107, (5, -4)), (132, (0, 0))))
         e.fill(ell(x + s * -3, y, 22), "#14121f")
         e.fill(ell(x - 13, y - 14, 10.5), "#ffffff")
         e.fill(ell(x + 9, y + 12, 5), "#ffffff", o=85)

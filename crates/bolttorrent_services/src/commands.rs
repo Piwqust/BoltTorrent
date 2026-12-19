@@ -7,10 +7,10 @@ use std::{
 
 use anyhow::{Context, Result, anyhow};
 use bolttorrent_core::{
-    AdapterRow, AddRequest, Batch, Category, CreateRequest, Created, DailyArchive, DayTotals,
-    EncryptionMode, EngineOptions, Event, FilePriority, FileRow, History, Kind, PeerDetail,
-    Preview, SessionStats, Snapshot, Source, SpeedMode, TorrentInfo, TorrentMeta, TrackerListRow,
-    WindowShare,
+    AdapterRow, AddRequest, Batch, Category, ChartSpan, CreateRequest, Created, DailyArchive,
+    DayTotals, EncryptionMode, EngineOptions, Event, FilePriority, FileRow, History, Kind,
+    PeerDetail, Preview, SessionStats, Snapshot, Source, SpeedMode, TorrentInfo, TorrentMeta,
+    TrackerListRow, UploadDays, WindowShare,
 };
 
 use crate::{AppSettings, LogLine, Services, automation, sys};
@@ -38,16 +38,25 @@ impl Services {
         self.state.engine.snapshot()
     }
 
-    pub fn history(&self) -> History {
-        self.state.engine.history()
+    pub fn history(&self, span: ChartSpan) -> History {
+        self.state.engine.history(span)
+    }
+
+    pub fn upload_days(&self, hash: &str) -> UploadDays {
+        self.state.engine.upload_days(hash)
     }
 
     pub fn minutes(&self, hash: &str) -> Vec<u64> {
         self.state.engine.minutes(hash)
     }
 
-    pub fn window_shares(&self, from_unix: u64, to_unix: u64) -> Vec<WindowShare> {
-        self.state.engine.window(from_unix, to_unix)
+    pub fn window_shares(
+        &self,
+        span: ChartSpan,
+        from_unix: u64,
+        to_unix: u64,
+    ) -> Vec<WindowShare> {
+        self.state.engine.window(span, from_unix, to_unix)
     }
 
     pub fn events(&self) -> Vec<Event> {

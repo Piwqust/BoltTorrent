@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     path::{Path, PathBuf},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -8,11 +8,12 @@ use anyhow::Context;
 use chrono::{DateTime, Local, NaiveDate};
 
 use crate::{
-    status::{Event, EventKind, History, Sample, WindowShare, sanitize},
-    store::{AirHours, CopyMark, Kind, Seed, UpDown, save_json},
+    miles::copy_milestones,
+    status::{Event, EventKind, History, Sample, WindowShare, largest_first, sanitize},
+    store::{AirHours, CopyMark, DayTotals, Kind, Seed, UpDown, save_json},
+    trend::{ChartSpan, Moved, Part, Trend, UploadDays},
 };
 
-const COPY_MILESTONES: [u32; 10] = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 const EVENT_CAP: usize = 1000;
 /// What comes by the hundred (a list of dead trackers, the checks of every start) leaves a full
 /// journal before anything else does, until this many of the kind are left.
@@ -128,7 +129,25 @@ pub(crate) struct TickDetail {
 
 struct Frame {
     sample: Sample,
+    /// BoltTorrent ran in this second; false for the time it was closed or the computer slept.
+    ran: bool,
     shares: HashMap<String, PendingTraffic>,
+}
+
+impl Frame {
+    fn empty(at_unix: u64, ran: bool) -> Self {
+        Self {
+            sample: Sample {
+                at_unix,
+                up: 0,
+                air_up: 0,
+                down: 0,
+                disk: 0,
+            },
+            ran,
+            shares: HashMap::new(),
+        }
+    }
 }
 
 struct UploadSpell {
@@ -153,7 +172,13 @@ pub(crate) struct Telemetry {
     events: VecDeque<(u64, Event)>,
     events_rev: u64,
     dirty: bool,
+    /// The last half hour, a frame a second without holes.
     history: VecDeque<Frame>,
+    /// This run has counted a second: the ones before it are an earlier run's.
+    counted: bool,
+    /// What is remembered past the half hour; `trend_new`: nothing was kept before this start.
+    trend: Trend,
+    trend_new: bool,
     pub observed: HashMap<String, Observation>,
     pending: HashMap<String, PendingTraffic>,
     spells: HashMap<String, UploadSpell>,
@@ -181,17 +206,78 @@ impl Telemetry {
         };
         events.truncate(EVENT_CAP);
         let events_rev = events.len() as u64;
-        Ok(Self {
+        let (trend, kept) = Trend::load(data_dir);
+        let mut out = Self {
             path,
             events_rev,
             events: (1..=events_rev).rev().zip(events).collect(),
             dirty: false,
             history: VecDeque::new(),
+            counted: false,
+            trend,
+            trend_new: !kept,
             observed: HashMap::new(),
             pending: HashMap::new(),
             spells: HashMap::new(),
             air_seen: None,
-        })
+        };
+        out.resume(unix_now());
+        Ok(out)
+    }
+
+    /// The half hour goes on over a restart: its seconds before this start are those of the ten
+    /// second steps kept.
+    fn resume(&mut self, now: u64) {
+        for (at, secs, moved, shares) in self.trend.recent(now) {
+            self.pad(at, false);
+            // The whole of a step, the rest of the division in its first second.
+            let of = |v: u64, i: u64| v / secs + if i == 0 { v % secs } else { 0 };
+            for i in 0..secs {
+                let mut frame = Frame::empty(at + i, true);
+                frame.sample.up = of(moved.up, i);
+                frame.sample.air_up = of(moved.air_up, i);
+                frame.sample.down = of(moved.down, i);
+                frame.sample.disk = of(moved.disk, i);
+                frame.shares = shares
+                    .iter()
+                    .map(|s| {
+                        let share = PendingTraffic {
+                            name: s.name.clone(),
+                            air: s.air,
+                            up: of(s.up, i),
+                            down: of(s.down, i),
+                            disk: 0,
+                            peers_max: s.peers_max,
+                        };
+                        (s.info_hash.clone(), share)
+                    })
+                    .collect();
+                self.push_frame(frame);
+            }
+        }
+    }
+
+    /// Frames for the seconds between the last one and `at_unix`, with nothing moved in them.
+    fn pad(&mut self, at_unix: u64, ran: bool) {
+        let Some(last) = self.history.back().map(|f| f.sample.at_unix) else {
+            return;
+        };
+        let start = (last + 1).max(at_unix.saturating_sub(HISTORY_SECONDS as u64 - 1));
+        for at_unix in start..at_unix {
+            self.push_frame(Frame::empty(at_unix, ran));
+        }
+    }
+
+    /// What the list knows, at the start: the hours the long history misses, and the torrents
+    /// that are still there.
+    pub fn settle(&mut self, daily: &BTreeMap<String, DayTotals>, seeds: &[Seed], now: u64) {
+        self.trend.import(daily, seeds, now, self.trend_new);
+        self.trend.keep_only(seeds);
+    }
+
+    /// A copy to write with no lock held.
+    pub fn trend(&self) -> Trend {
+        self.trend.clone()
     }
 
     pub fn record_event(&mut self, kind: EventKind, seed: Option<&Seed>, text: &str) {
@@ -293,7 +379,7 @@ impl Telemetry {
     ) -> bool {
         let total = seed.uploaded_total.checked_div(selected_bytes).unwrap_or(0);
         let first_copy_unix = seed.first_copy_unix;
-        let reached = COPY_MILESTONES.into_iter().take_while(|&copies| {
+        let reached = copy_milestones().take_while(|&copies| {
             u64::from(copies) <= total || (copies == 1 && first_copy_unix.is_some())
         });
         if seed.copy_marks_since.is_none() {
@@ -348,6 +434,7 @@ impl Telemetry {
         seed.downloaded_total = seed.downloaded_total.saturating_add(down);
         if up > 0 {
             seed.up_hours.add(at_unix, up);
+            self.trend.count_day(&seed.info_hash, at_unix, up);
             self.add_spell_upload(seed, up, peers, at_unix);
         }
         if up != 0 || down != 0 || disk != 0 {
@@ -439,6 +526,7 @@ impl Telemetry {
     pub fn remove_seed(&mut self, hash: &str) {
         self.observed.remove(hash);
         self.spells.remove(hash);
+        self.trend.forget(hash);
     }
 
     pub fn tick(&mut self, at_unix: u64) -> (Sample, TickDetail) {
@@ -473,6 +561,25 @@ impl Telemetry {
             detail.peers = detail.peers.saturating_add(traffic.peers_max);
         }
         sample.air_up = detail.air.up;
+        let moved = Moved {
+            up: sample.up,
+            air_up: sample.air_up,
+            down: sample.down,
+            disk: sample.disk,
+        };
+        let parts = shares
+            .iter()
+            .filter(|(_, s)| s.up > 0 || s.down > 0)
+            .map(|(hash, s)| Part {
+                info_hash: hash,
+                name: &s.name,
+                air: s.air,
+                up: s.up,
+                down: s.down,
+                peers: s.peers_max,
+            });
+        self.trend.add(at_unix, moved, parts);
+        let first = !std::mem::replace(&mut self.counted, true);
         if let Some(last) = self.history.back_mut()
             && sample.at_unix <= last.sample.at_unix
         {
@@ -481,6 +588,7 @@ impl Telemetry {
             last.sample.air_up = last.sample.air_up.saturating_add(sample.air_up);
             last.sample.down = last.sample.down.saturating_add(sample.down);
             last.sample.disk = last.sample.disk.saturating_add(sample.disk);
+            last.ran = true;
             for (hash, share) in shares {
                 let prev = last.shares.entry(hash).or_insert_with(|| PendingTraffic {
                     name: share.name.clone(),
@@ -492,23 +600,14 @@ impl Telemetry {
                 prev.peers_max = prev.peers_max.max(share.peers_max);
             }
         } else {
-            if let Some(last) = self.sample() {
-                let start =
-                    (last.at_unix + 1).max(at_unix.saturating_sub(HISTORY_SECONDS as u64 - 1));
-                for at_unix in start..at_unix {
-                    self.push_frame(Frame {
-                        sample: Sample {
-                            at_unix,
-                            up: 0,
-                            air_up: 0,
-                            down: 0,
-                            disk: 0,
-                        },
-                        shares: HashMap::new(),
-                    });
-                }
-            }
-            self.push_frame(Frame { sample, shares });
+            // A look that came late still looked; after a minute the computer slept, and before
+            // the first look BoltTorrent was closed.
+            let late = self
+                .history
+                .back()
+                .is_some_and(|f| at_unix - f.sample.at_unix <= LONGEST_STEP_SECS);
+            self.pad(at_unix, late && !first);
+            self.push_frame(Frame { sample, ran: true, shares });
         }
         (sample, detail)
     }
@@ -517,7 +616,7 @@ impl Telemetry {
     /// what was recorded moves with it, so the graph goes on from here. Without this every
     /// second would be added to the last one until the clock is there again.
     fn follow_clock(&mut self, at_unix: u64) {
-        let Some(last) = self.sample().map(|s| s.at_unix) else {
+        let Some(last) = self.history.back().map(|f| f.sample.at_unix) else {
             return;
         };
         if at_unix.saturating_add(CLOCK_SLACK_SECS) >= last {
@@ -532,6 +631,7 @@ impl Telemetry {
             spell.last = spell.last.saturating_sub(back);
             spell.date = local_date(spell.start);
         }
+        self.trend.set_back(back);
     }
 
     fn push_frame(&mut self, frame: Frame) {
@@ -541,17 +641,28 @@ impl Telemetry {
         self.history.push_back(frame);
     }
 
+    /// The last second this run counted.
     pub fn sample(&self) -> Option<Sample> {
-        self.history.back().map(|frame| frame.sample)
+        self.history
+            .back()
+            .filter(|_| self.counted)
+            .map(|frame| frame.sample)
     }
 
-    pub fn history(&self) -> History {
+    pub fn history(&self, span: ChartSpan) -> History {
+        let last = self.history.back().map(|f| f.sample.at_unix);
+        if span != ChartSpan::HalfHour {
+            return self.trend.history(span, last.unwrap_or_else(unix_now));
+        }
         History {
-            end_unix: self.sample().map_or(0, |sample| sample.at_unix),
+            end_unix: last.unwrap_or(0),
+            step: 1,
+            secs: self.history.iter().map(|f| u32::from(f.ran)).collect(),
             up: self.history.iter().map(|f| f.sample.up).collect(),
             air_up: self.history.iter().map(|f| f.sample.air_up).collect(),
             down: self.history.iter().map(|f| f.sample.down).collect(),
             disk: self.history.iter().map(|f| f.sample.disk).collect(),
+            ..History::default()
         }
     }
 
@@ -566,7 +677,14 @@ impl Telemetry {
         buckets
     }
 
-    pub fn window(&self, from_unix: u64, to_unix: u64) -> Vec<WindowShare> {
+    pub fn upload_days(&self, hash: &str) -> UploadDays {
+        self.trend.upload_days(hash, unix_now())
+    }
+
+    pub fn window(&self, span: ChartSpan, from_unix: u64, to_unix: u64) -> Vec<WindowShare> {
+        if span != ChartSpan::HalfHour {
+            return self.trend.window(span, from_unix, to_unix);
+        }
         let mut totals: HashMap<&str, WindowShare> = HashMap::new();
         for frame in &self.history {
             if !(from_unix..=to_unix).contains(&frame.sample.at_unix) {
@@ -576,6 +694,7 @@ impl Telemetry {
                 let total = totals.entry(hash).or_insert_with(|| WindowShare {
                     info_hash: hash.clone(),
                     name: share.name.clone(),
+                    air: share.air,
                     up: 0,
                     down: 0,
                     peers_max: 0,
@@ -589,11 +708,7 @@ impl Telemetry {
             .into_values()
             .filter(|s| s.up > 0 || s.down > 0)
             .collect();
-        shares.sort_unstable_by(|a, b| {
-            b.up.saturating_add(b.down)
-                .cmp(&a.up.saturating_add(a.down))
-                .then_with(|| a.info_hash.cmp(&b.info_hash))
-        });
+        largest_first(&mut shares);
         shares
     }
 }
@@ -640,7 +755,7 @@ mod tests {
         assert_eq!((sample.up, sample.down), (130, 500));
         assert_eq!(detail.air, UpDown { up: 100, down: 0 });
         assert_eq!(sample.air_up, 100);
-        assert_eq!(telemetry.history().air_up, [100]);
+        assert_eq!(telemetry.history(ChartSpan::HalfHour).air_up, [100]);
         // The idle torrent moved nothing: its peers did not exchange data.
         assert_eq!(detail.peers, 27);
         let (sample, detail) = telemetry.tick(1001);
@@ -667,6 +782,14 @@ mod tests {
             (210, 110, &[2][..], EventKind::Copies, "2"),
             (510, 120, &[5][..], EventKind::Copies, "5"),
             (5000, 130, &[10, 20, 50][..], EventKind::Copies, "50"),
+            // The marks do not stop at a thousand.
+            (
+                210_000,
+                140,
+                &[100, 200, 500, 1000, 2000][..],
+                EventKind::Copies,
+                "2000",
+            ),
         ] {
             let revision = telemetry.events_rev();
             let previous_marks = seed.copy_marks.len();
@@ -842,16 +965,16 @@ mod tests {
             telemetry.add_traffic(&mut seed, (up, 0, 0), 1, at_unix);
             telemetry.tick(at_unix);
         }
-        let history = telemetry.history();
+        let history = telemetry.history(ChartSpan::HalfHour);
         assert_eq!(history.up, [100, 200, 400, 100, 0], "a second stays a second");
         assert_eq!(history.end_unix, 10_002);
-        assert_eq!(telemetry.window(9_998, 9_999)[0].up, 300, "the old seconds moved along");
+        assert_eq!(telemetry.window(ChartSpan::HalfHour, 9_998, 9_999)[0].up, 300, "the old seconds moved along");
 
         // An ordinary correction of a second is folded into the last one, as before.
         telemetry.add_traffic(&mut seed, (850, 0, 0), 1, 10_001);
         telemetry.tick(10_001);
-        assert_eq!(telemetry.history().up, [100, 200, 400, 100, 50]);
-        assert_eq!(telemetry.history().end_unix, 10_002);
+        assert_eq!(telemetry.history(ChartSpan::HalfHour).up, [100, 200, 400, 100, 50]);
+        assert_eq!(telemetry.history(ChartSpan::HalfHour).end_unix, 10_002);
     }
 
     #[test]
@@ -1012,5 +1135,68 @@ mod tests {
         assert_eq!(telemetry.events().len(), 1);
         telemetry.close_spells(Kind::Intake);
         assert_eq!(telemetry.events().len(), 2);
+    }
+
+    /// The half hour over sleep, a slow disk and a restart: only the time BoltTorrent ran counts.
+    #[test]
+    fn the_half_hour_knows_when_it_was_not_running_and_goes_on_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = unix_now();
+        let mut t = Telemetry::load(dir.path()).unwrap();
+        let mut seed = Seed {
+            info_hash: "a".into(),
+            name: "Film".into(),
+            kind: Kind::Intake,
+            ..Seed::default()
+        };
+        // A step of ten seconds begins here: twenty seconds of it, 15 minutes ago.
+        let start = (now - 900) / 10 * 10;
+        for i in 0..20 {
+            t.add_traffic(&mut seed, (0, (i + 1) * 100, 0), 2, start + i);
+            t.tick(start + i);
+        }
+        // Twenty seconds without a look are zeros; two minutes asleep are not.
+        t.tick(start + 39);
+        t.tick(start + 160);
+        let h = t.history(ChartSpan::HalfHour);
+        assert_eq!((h.step, h.secs.len()), (1, 161));
+        assert!(h.secs[..40].iter().all(|&s| s == 1));
+        assert!(h.secs[40..160].iter().all(|&s| s == 0));
+        assert_eq!(h.secs[160], 1);
+
+        t.trend().save(dir.path()).unwrap();
+        let mut back = Telemetry::load(dir.path()).unwrap();
+        assert!(back.sample().is_none(), "this run has counted nothing yet");
+        let h = back.history(ChartSpan::HalfHour);
+        assert_eq!(h.down.iter().sum::<u64>(), 2000);
+        assert_eq!(h.secs[..40].iter().sum::<u32>(), 40);
+        back.tick(start + 200);
+        let h = back.history(ChartSpan::HalfHour);
+        assert_eq!((h.end_unix, h.secs.len()), (start + 200, 201));
+        assert_eq!(h.secs[161..200].iter().sum::<u32>(), 0, "closed");
+        assert_eq!(back.sample().map(|s| s.at_unix), Some(start + 200));
+        let who = back.window(ChartSpan::HalfHour, start, start + 9);
+        assert_eq!((who[0].name.as_str(), who[0].down, who[0].air), ("Film", 1000, false));
+        assert_eq!(back.window(ChartSpan::Week, start, start + 19)[0].down, 2000);
+    }
+
+    /// Midnight and a day change split nothing: the long history counts unix time.
+    #[test]
+    fn midnight_does_not_break_the_long_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut t = Telemetry::load(dir.path()).unwrap();
+        let mut seed = Seed { info_hash: "a".into(), ..Seed::default() };
+        let midnight = Local
+            .with_ymd_and_hms(2025, 1, 16, 0, 0, 0)
+            .unwrap()
+            .timestamp() as u64;
+        for i in 0..120 {
+            t.add_traffic(&mut seed, ((i + 1) * 10, 0, 0), 1, midnight - 60 + i);
+            t.tick(midnight - 60 + i);
+        }
+        let h = t.history(ChartSpan::Day);
+        assert_eq!(h.up[1438..], [600, 600]);
+        assert_eq!(h.secs[1438..], [60, 60]);
+        assert_eq!(t.window(ChartSpan::Day, midnight, midnight)[0].up, 600);
     }
 }

@@ -19,7 +19,7 @@ use crate::{
     views::list::sort::cmp_names,
 };
 
-use super::{ClassicView, site, table::ROW_H, ui::tok};
+use super::{ClassicView, site, table::row_height, ui::tok};
 
 /// A group as this frame shows it: what passes the filters.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -29,6 +29,11 @@ pub struct Group {
     pub bytes: u64,
     pub down: u64,
     pub up: u64,
+    /// Given away and received over all time, what the downloads still lack, peers connected.
+    pub sent: u64,
+    pub got: u64,
+    pub left: u64,
+    pub peers: u64,
     pub folded: bool,
 }
 
@@ -110,9 +115,17 @@ pub fn gather<'a>(
     if by == GroupBy::None {
         return (sorted.to_vec(), Vec::new(), Vec::new());
     }
+    gather_by(sorted, |t| group_of(by, t, now))
+}
+
+/// [`gather`] with the groups' places and names as `of` gives them.
+pub fn gather_by<'a>(
+    sorted: &[&'a Torrent],
+    of: impl Fn(&Torrent) -> (u8, String),
+) -> (Vec<&'a Torrent>, Vec<usize>, Vec<String>) {
     let mut groups: HashMap<(u8, String), Vec<&Torrent>> = HashMap::new();
     for t in sorted {
-        groups.entry(group_of(by, t, now)).or_default().push(t);
+        groups.entry(of(t)).or_default().push(t);
     }
     let mut groups: Vec<_> = groups.into_iter().collect();
     groups.sort_by(|((i, a), _), ((j, b), _)| {
@@ -167,6 +180,10 @@ impl Group {
         self.bytes += t.selected_bytes;
         self.down += t.down_bps;
         self.up += t.up_bps;
+        self.sent += t.uploaded_bytes;
+        self.got += t.downloaded_bytes;
+        self.left += super::table::left(t);
+        self.peers += u64::from(t.peers_connected);
     }
 }
 
@@ -213,7 +230,7 @@ impl ClassicView {
             .id(("cl-group", i))
             .debug_selector(|| format!("cl-group-{}", g.label))
             .flex_shrink_0()
-            .h(px(theme::row_h(ROW_H)))
+            .h(px(theme::row_h(row_height())))
             .flex()
             .items_center()
             .gap(px(8.))

@@ -4,12 +4,14 @@ import pkgutil
 
 from kit import Trophy
 
-ORDER = """first_copy copies_10 copies_100 copies_1000 ratio_2 ratio_5 ratio_10 up_100g up_1t up_10t
-first_download downloads_10 downloads_100 down_100g down_1t
+ORDER = """first_copy copies_10 copies_100 copies_1000 copies_10000 ratio_2 ratio_5 ratio_10 ratio_50 ratio_100
+up_100g up_1t up_10t up_100t
+first_download downloads_10 downloads_100 downloads_1000 down_100g down_1t down_10t
 first_incoming air_day air_week air_month crowd_25 crowd_100
-streak_7 streak_30 streak_100 streak_365 veteran rescuer last_seed
-feeds seeker author timetable order night_shift night_owl
-phoenix super_seed hush lightspeed new_year hidden""".split()
+streak_7 streak_30 streak_100 streak_365 veteran veteran_2 veteran_3 rescuer rescuer_10 last_seed
+feeds seeker author timetable order night_shift night_owl night_100
+phoenix super_seed hush lightspeed sprint midnight all_day big_catch patience whale ant jackpot balance
+faithful full_moon friday_13 leap_day new_year anniversary hidden""".split()
 _DRAW = {}
 
 

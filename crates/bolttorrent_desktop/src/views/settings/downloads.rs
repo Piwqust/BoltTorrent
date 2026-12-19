@@ -343,10 +343,7 @@ impl SettingsView {
         let top = self.adding_switch(
             "set-dl-top",
             L("Put new ones at the top of the queue", "Ставить новые в\u{a0}начало очереди"),
-            L(
-                "A new download goes ahead of the ones waiting, not after them.",
-                "Новая загрузка встаёт перед ожидающими, а не после них",
-            ),
+            "",
             |a| &mut a.add_to_top,
             &a,
             p,
@@ -400,8 +397,7 @@ impl SettingsView {
             .row(dialog)
             .row(paused)
             .row(top)
-            .row(stop)
-            .row(merge);
+            .rows([stop, merge]);
 
         // ---- where the files go -----------------------------------------------------------
         let layout = self.adding_choice(
@@ -468,8 +464,7 @@ impl SettingsView {
                 "Какие папки создавать и какие файлы пропускать",
             ))
             .row(layout)
-            .row(masks_row)
-            .row(no_ext);
+            .rows([masks_row, no_ext]);
 
         // ---- automatic torrent management --------------------------------------------------
         let relocate = [
@@ -539,10 +534,7 @@ impl SettingsView {
                 "Whether BoltTorrent moves a download into its category's folder by itself",
                 "Может ли BoltTorrent сам переносить загрузку в папку её категории",
             ))
-            .row(tmm)
-            .row(cat_change)
-            .row(cat_dir)
-            .row(save_dir);
+            .rows([tmm, cat_change, cat_dir, save_dir]);
 
         // ---- categories and watched folders -------------------------------------------------
         let categories = self.categories(&s.categories, p, window, cx).icon("tag").about(L(
@@ -613,17 +605,15 @@ impl SettingsView {
                 "A check after downloading and copies of .torrent files",
                 "Проверка после загрузки и копии файлов .torrent",
             ))
-            .row(recheck)
-            .row(copy_added)
-            .row(copy_done);
+            .rows([recheck, copy_added, copy_done]);
 
         // ---- removing ------------------------------------------------------------------------
         let remove = self.adding_choice(
             "set-dl-remove",
             L("Where deleted files go", "Куда уходят удалённые файлы"),
             L(
-                "For “Remove with files”. Files in the Recycle Bin can be restored. If one doesn't fit there, Windows asks before deleting it; at a share limit or from the Web UI it stays. Only a download's own files go.",
-                "Для команды «Удалить с\u{a0}файлами». Из корзины файлы можно вернуть. Если файл туда не\u{a0}помещается, Windows спросит, удалять ли его, а\u{a0}по пределу раздачи и\u{a0}из Web\u{a0}UI он останется. Удаляются только файлы самой загрузки.",
+                "Files in the Recycle Bin can be restored. If one doesn't fit there, Windows asks before deleting it; at a share limit or from the Web UI it stays.",
+                "Из корзины файлы можно вернуть. Если файл туда не\u{a0}помещается, Windows спросит, удалять ли его, а\u{a0}по пределу раздачи и\u{a0}из Web\u{a0}UI он останется",
             ),
             &[
                 (RemoveMode::RecycleBin, L("To the Recycle Bin", "В\u{a0}корзину")),
@@ -638,22 +628,20 @@ impl SettingsView {
         let removing = ui::Group::new(L("Removing", "Удаление"))
             .icon("eraser")
             .about(L(
-                "What “Remove with files” does with them",
-                "Что значит «Удалить с файлами»",
+                "What “Remove with files” does. Only a download's own files go",
+                "Что делает команда «Удалить с файлами». Посторонние файлы в папке она не трогает",
             ))
             .row(remove);
 
-        let qb = self.qb_group(p, cx);
-
         // By how often people need them: folders, adding and categories first; the
         // automatic management last. qBittorrent's torrents are there only until they are
-        // brought over.
+        // brought over. (Built in this order: the page's table of contents keeps it.)
+        let first = [storage.build(p), adding.build(p)];
         div()
             .flex()
             .flex_col()
-            .child(storage.build(p))
-            .child(adding.build(p))
-            .children(qb)
+            .children(first)
+            .children(self.qb_group(p, cx))
             .child(categories.build(p))
             .child(watched.build(p))
             .child(files.build(p))

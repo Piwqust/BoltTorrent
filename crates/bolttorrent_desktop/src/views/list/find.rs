@@ -142,6 +142,8 @@ pub fn tracker_groups(
         let n = all.iter().filter(|t| f.passes(t)).count();
         (f, n)
     })
+    // A line with nothing behind it is only in the way; the chosen one stays to be let go.
+    .filter(|(f, n)| *n > 0 || chosen == Some(f))
     .collect();
     let mut by_site: BTreeMap<String, usize> = BTreeMap::new();
     for t in all {

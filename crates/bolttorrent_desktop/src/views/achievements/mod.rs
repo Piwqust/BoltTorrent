@@ -102,6 +102,11 @@ impl AppModel {
     pub fn open_achievements(&mut self, open: bool, focus: Option<Award>, cx: &mut Context<Self>) {
         self.achievements_open = open;
         self.achievements_focus = focus;
+        if open {
+            let call = self.backend().achievements_opened();
+            let failed = L("Couldn't save the awards", "Не удалось сохранить награды");
+            self.act(failed, call, cx).detach();
+        }
         cx.notify();
     }
 
@@ -250,7 +255,7 @@ pub fn status_line(s: &AwardState, w: f32, p: &Palette) -> Div {
         );
     } else if let Some(text) = copy::progress(s) {
         d = d
-            .child(meters::meter(s.fraction(), 4., accent(p), p.piece_miss).w(px(w)))
+            .child(meters::meter(s.fraction(), 4., accent(p), p.piece_miss).w(px(w)).max_w_full())
             .child(
                 div()
                     .max_w_full()
@@ -263,16 +268,18 @@ pub fn status_line(s: &AwardState, w: f32, p: &Palette) -> Div {
                     .child(text),
             );
     } else {
+        // A secret teases; what is simply done or not says that it is not.
+        let hint = copy::hint(s);
         d = d.child(
             div()
+                .max_w_full()
                 .text_size(theme::fs(11.))
                 .line_height(theme::fs(14.))
-                .text_color(p.text_3)
-                .child(if copy::hidden(s) {
-                    L("Secret", "Секрет")
-                } else {
-                    L("Not yet", "Пока нет")
-                }),
+                .text_color(if hint.is_some() { p.text_2 } else { p.text_3 })
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(hint.unwrap_or(L("Not yet", "Пока нет"))),
         );
     }
     d
@@ -287,11 +294,11 @@ pub fn toast_line(t: &Toast, narrow: bool, p: &Palette, action: Option<AnyElemen
     let single = t.awards.len() == 1;
     let mut stack = div().relative().flex_shrink_0();
     if single {
-        let since = Some(t.born + motion::d(motion::TOAST_IN));
+        let tick = art::tick(t.born + motion::d(motion::TOAST_IN), Instant::now());
         let (a, place) = (t.awards[0], Place::Toast(t.id));
         stack = stack
             .my(px(-2.))
-            .child(playing(a, Shown::Earned, TOAST_ONE, place, since));
+            .child(playing(a, Shown::Earned, TOAST_ONE, place, tick));
     } else {
         let n = t.awards.len().min(3);
         stack = stack
@@ -389,16 +396,23 @@ pub fn toast_line(t: &Toast, narrow: bool, p: &Palette, action: Option<AnyElemen
 
 // ---- the gallery --------------------------------------------------------------------------------
 
-/// The width of the panel with the picked award.
-const DETAIL_W: f32 = 276.;
-/// The trophies' sizes, px: the picked one, a card's, a step's in the panel; in a toast the only
-/// one, one of several and how far apart those stand.
-const PANEL_TROPHY: f32 = 176.;
-const CARD_TROPHY: f32 = 84.;
-const STEP_TROPHY: f32 = 38.;
-const TOAST_ONE: f32 = 68.;
-const TOAST_MANY: f32 = 44.;
-const TOAST_STEP: f32 = 34.;
+/// The trophies' sizes, px: a card's, a step's in the panel; in a toast the only one, one of
+/// several and how far apart those stand. The picked one's follows the window (`Room`).
+const CARD_TROPHY: f32 = 136.;
+const STEP_TROPHY: f32 = 48.;
+const STEP_PAD: f32 = 3.;
+const TOAST_ONE: f32 = 96.;
+const TOAST_MANY: f32 = 58.;
+const TOAST_STEP: f32 = 46.;
+/// Between the cards, and between the grid and the panel.
+const GAP: f32 = 12.;
+/// A card is at least this wide: its trophy with air round it and a name in two lines.
+const CARD_MIN: f32 = 176.;
+/// The panel's padding.
+const PANEL_PAD: f32 = 18.;
+/// The gallery's pictures are kept this long after it closes: opened again soon, it is at once
+/// as it was.
+const KEEP: Duration = Duration::from_secs(60);
 /// A trophy plays once the pointer has rested on it this long: one passed over stays still.
 const REST: Duration = Duration::from_millis(120);
 
@@ -410,12 +424,47 @@ enum Filter {
     Ahead,
 }
 
+/// How the gallery fills a window: nearly all of it, the panel with the picked award about a
+/// quarter, the rest for as many cards in a row as stand in it without being cramped.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Room {
+    width: f32,
+    panel: f32,
+    /// The picked trophy.
+    trophy: f32,
+    cols: f32,
+    card: f32,
+}
+
+impl Room {
+    fn of(vw: f32, vh: f32) -> Room {
+        let width = (vw - 2. * dialogs::DIALOG_EDGE).min(1640.);
+        let panel = (width * 0.28).clamp(260., 400.).floor();
+        // As wide as the panel lets it be, and the words under it stay in sight.
+        let trophy = (panel - 2. * PANEL_PAD).min((vh - 300.) * 0.6).clamp(180., 300.);
+        let grid = width - CARD_EDGES - panel - GRID_SIDE;
+        let cols = ((grid + GAP) / (CARD_MIN + GAP)).floor().max(2.);
+        Room {
+            width,
+            panel,
+            trophy: trophy.floor(),
+            cols,
+            card: ((grid - GAP * (cols - 1.)) / cols).floor(),
+        }
+    }
+}
+
+/// The dialog's own padding and hairlines, left and right.
+const CARD_EDGES: f32 = 2. * (24. + 1.);
+/// Beside the grid: the gap to the panel and the room for the grid's scroll bar.
+const GRID_SIDE: f32 = 16. + 10.;
+
 pub struct AchievementsView {
     model: Entity<AppModel>,
     focus: DialogFocus,
     presence: dialogs::Shown<()>,
     picked: Option<Award>,
-    /// When the reader last picked another award: its panel fades in from then.
+    /// When the reader last picked another award: its words fade in from then.
     picked_at: Option<Instant>,
     /// The trophies that play and since when; each comes to rest after one loop.
     plays: HashMap<Place, Instant>,
@@ -424,6 +473,8 @@ pub struct AchievementsView {
     filter: Filter,
     scroll: ScrollHandle,
     detail_scroll: ScrollHandle,
+    /// It is in the window, coming or going too.
+    drawn: bool,
 }
 
 impl AchievementsView {
@@ -440,7 +491,24 @@ impl AchievementsView {
             filter: Filter::All,
             scroll: ScrollHandle::new(),
             detail_scroll: ScrollHandle::new(),
+            drawn: false,
         }
+    }
+
+    /// Out of the window: its pictures go a while later, unless it is opened again.
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.drawn) {
+            return;
+        }
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(KEEP).await;
+            let _ = this.update(cx, |this, cx| {
+                if !this.drawn {
+                    art::put_away(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -482,13 +550,15 @@ impl AchievementsView {
     }
 
     /// Takes the finished loops away; the one under the pointer starts again.
-    fn tick_plays(&mut self) {
+    fn tick_plays(&mut self, now: Instant) {
         let (length, hovered) = (art::length(), self.hovered);
         self.plays.retain(|place, since| {
-            if since.elapsed() < length {
+            let played = now.saturating_duration_since(*since);
+            if played < length {
                 return true;
             }
-            *since = Instant::now();
+            // In step with the loop before it, unless nothing was drawn for long.
+            *since = if played < length * 2 { *since + length } else { now };
             hovered == Some(*place)
         });
     }
@@ -564,8 +634,10 @@ impl Render for AchievementsView {
         };
         let opened = self.focus.sync(open, window, cx);
         let Some(at) = self.presence.tick_open(open, window, cx) else {
+            self.leave(cx);
             return div().into_any_element();
         };
+        self.drawn = true;
         let list = self.model.read(cx).awards();
         if opened {
             self.picked = asked;
@@ -593,7 +665,9 @@ impl Render for AchievementsView {
             self.detail_scroll
                 .set_offset(gpui_kit::point(px(0.), px(0.)));
         }
-        self.tick_plays();
+        // One moment for the whole frame: no loop ends between here and the painting.
+        let now = Instant::now();
+        self.tick_plays(now);
         let classic = p.look == Look::Classic;
         let radius = if classic { 6. } else { 12. };
         let card_bg = flat(p.raise, p.surface);
@@ -686,23 +760,21 @@ impl Render for AchievementsView {
         // The sections and their cards; the cards share the width of the grid evenly.
         let vh = f32::from(window.viewport_size().height);
         let vw = f32::from(window.viewport_size().width);
-        let width = (vw - 48.).min(1080.);
-        let (gap, detail_w) = (10., DETAIL_W);
-        let grid_w = width - 48. - detail_w - 16. - 8.;
-        let cols = ((grid_w + gap) / (118. + gap)).floor().max(2.);
-        let card_w = ((grid_w - gap * (cols - 1.)) / cols).floor();
+        let room = Room::of(vw, vh);
+        let card_w = room.card;
         let mut grid = div()
             .id("ach-grid")
             .track_scroll(&self.scroll)
             .key_scroll(&self.scroll)
             .size_full()
             .overflow_y_scroll()
-            .pr(px(8.))
+            .pr(px(10.))
             .font_features(theme::tnum())
             .flex()
             .flex_col()
-            .gap(px(16.));
-        let accent = accent(&p);
+            .gap(px(22.));
+        // Picked: a filled ground, a step brighter than under the pointer.
+        let on = flat(p.raise_3, p.surface);
         let hover = flat(p.raise_2, p.surface);
         let press = dialogs::press_shade(card_bg, hover, &p);
         for g in AwardGroup::ALL {
@@ -720,48 +792,62 @@ impl Render for AchievementsView {
                 continue;
             }
             let got = in_group.iter().filter(|s| s.earned()).count();
-            let mut cards = div().flex().flex_wrap().gap(px(gap));
+            let mut cards = div().flex().flex_wrap().gap(px(GAP));
             for s in shown {
                 let a = s.award;
                 let picked = self.picked == Some(a);
                 let dim = !s.earned();
                 let place = Place::Card(a);
-                let since = self.plays.get(&place).copied();
+                let tick = self.plays.get(&place).and_then(|since| art::tick(*since, now));
                 cards = cards.child(
                     div()
                         .id(SharedString::from(format!("ach-{}", a.rule().key)))
+                        .debug_selector(|| format!("ach-{}", a.rule().key))
                         .w(px(card_w))
-                        .h(px(166.))
                         .flex()
                         .flex_col()
                         .items_center()
-                        .gap(px(4.))
-                        .px(px(8.))
-                        .pt(px(8.))
+                        .px(px(10.))
+                        .pt(px(12.))
+                        .pb(px(12.))
                         .rounded(theme::r(radius))
-                        .bg(card_bg)
                         .border_1()
-                        .border_color(if picked { accent } else { p.line })
                         .cursor_pointer()
                         .key_stop()
-                        .hover(move |st| st.bg(hover))
-                        .active(move |st| st.bg(press))
-                        .child(playing(a, Shown::of(s), CARD_TROPHY, place, since))
+                        .map(|d| {
+                            if picked {
+                                d.bg(on).border_color(on)
+                            } else {
+                                d.bg(card_bg)
+                                    .border_color(p.line)
+                                    .hover(move |st| st.bg(hover))
+                                    .active(move |st| st.bg(press))
+                            }
+                        })
+                        .child(playing(a, Shown::of(s), CARD_TROPHY, place, tick))
                         .child(
                             div()
-                                .h(px(30.))
+                                .mt(px(6.))
+                                .mb(px(4.))
+                                .h(theme::fs(34.))
                                 .w_full()
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .text_center()
-                                .text_size(theme::fs(12.))
-                                .line_height(theme::fs(15.))
+                                .text_size(theme::fs(13.))
+                                .line_height(theme::fs(17.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(if dim { p.text_2 } else { p.text })
                                 .child(copy::name(s)),
                         )
-                        .child(status_line(s, card_w - 44., &p))
+                        // As high with a bar as without one: the cards of a row are even.
+                        .child(
+                            div()
+                                .w_full()
+                                .h(theme::fs(16.) + px(8.))
+                                .child(status_line(s, card_w - 56., &p)),
+                        )
                         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                             this.hover(place, *over, cx)
                         }))
@@ -797,16 +883,16 @@ impl Render for AchievementsView {
         }
 
         let fade = self.detail_fade(window, cx);
-        let since = self.plays.get(&Place::Panel).copied();
+        let tick = self.plays.get(&Place::Panel).and_then(|since| art::tick(*since, now));
         let detail = self
             .picked
             .and_then(|a| list.iter().find(|s| s.award == a))
-            .map(|s| detail(s, &list, fade, since, &self.detail_scroll, &p, cx));
+            .map(|s| detail(s, &list, room, fade, tick, &self.detail_scroll, &p, cx));
 
         // As tall as the window leaves, whatever the header takes at the text size in use: the
         // body asks for all of it and gives way to the card's height (`body_scrolls`), so the
         // grid scrolls and the dialog never scrolls around it.
-        let body_h = (vh - dialogs::DIALOG_TOP - dialogs::DIALOG_EDGE).max(240.);
+        let body_h = (vh - dialogs::dialog_top() - dialogs::DIALOG_EDGE).max(240.);
         let body = div()
             .h(px(body_h))
             .flex_shrink(1.)
@@ -840,7 +926,7 @@ impl Render for AchievementsView {
         dialog(
             Frame {
                 id: "achievements",
-                width,
+                width: room.width,
                 title: L("Awards", "Награды").into(),
                 sub: Some(copy::counter(earned, total).into()),
                 body: body.into_any_element(),
@@ -857,13 +943,15 @@ impl Render for AchievementsView {
     }
 }
 
-/// The panel on the right: the picked award in full, and its family's steps. `since`: when its
-/// trophy began to play.
+/// The panel on the right: the picked award in full, and the ladder it is a step of. `tick`: the
+/// frame of its trophy's loop, None at rest.
+#[allow(clippy::too_many_arguments)]
 fn detail(
     s: &AwardState,
     list: &[AwardState],
+    room: Room,
     fade: f32,
-    since: Option<Instant>,
+    tick: Option<u32>,
     detail_scroll: &ScrollHandle,
     p: &Palette,
     cx: &mut Context<AchievementsView>,
@@ -894,11 +982,12 @@ fn detail(
         div()
             .flex()
             .items_center()
+            .justify_center()
             .gap(px(8.))
             .text_size(theme::fs(12.5))
             .text_color(p.text)
             .child(theme::svg_icon("circle-check", 16., done_color(p)).flex_shrink_0())
-            .child(div().flex_1().min_w_0().child(text))
+            .child(div().min_w_0().child(text))
     } else if let Some(progress) = copy::progress(s) {
         div()
             .flex()
@@ -916,7 +1005,7 @@ fn detail(
                     .child(crate::format::percent(f64::from(s.fraction()))),
             )
     } else {
-        div()
+        div().text_center()
             .text_size(theme::fs(12.5))
             .text_color(p.text_2)
             .child(if hidden {
@@ -926,23 +1015,31 @@ fn detail(
             })
     };
 
-    // Its section, the picked one marked: the steps of a family side by side.
-    let family: Vec<&AwardState> = list.iter().filter(|o| o.group == s.group).collect();
+    // The ladder: the awards of its section for the same thing, the picked one marked.
+    let family: Vec<&AwardState> = (list.iter())
+        .filter(|o| o.group == s.group && o.award.rule().metric == s.award.rule().metric)
+        .collect();
     let got = family.iter().filter(|o| o.earned()).count();
     let (step_hover, step_press) = (p.raise_2, p.raise_3);
+    // All in one row: a long ladder's steps are a little smaller.
+    let n = family.len() as f32;
+    let step = ((room.panel - 2. * PANEL_PAD - 2. - 2. * (n - 1.)) / n - 2. * STEP_PAD)
+        .min(STEP_TROPHY)
+        .floor();
     let steps = (family.len() > 1).then(|| {
-        let mut row = div().flex().gap(px(2.)).flex_wrap();
+        let mut row = div().flex().justify_center().gap(px(2.));
         for f in &family {
             let a = f.award;
             let on = a == s.award;
             row = row.child(
                 div()
                     .id(SharedString::from(format!("ach-step-{}", a.rule().key)))
+                    .debug_selector(|| format!("ach-step-{}", a.rule().key))
                     .flex()
                     .flex_col()
                     .items_center()
                     .gap(px(2.))
-                    .p(px(3.))
+                    .p(px(STEP_PAD))
                     .rounded(theme::r(if classic { 4. } else { 8. }))
                     .map(|d| {
                         if on {
@@ -954,25 +1051,22 @@ fn detail(
                     })
                     .cursor_pointer()
                     .key_stop()
-                    .child(badge(a, Shown::of(f), STEP_TROPHY))
+                    .child(playing(a, Shown::of(f), step, Place::Step(a), None))
                     .on_click(cx.listener(move |this, _, _, cx| this.pick(a, cx))),
             );
         }
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(8.))
             .child(
                 div()
-                    .text_size(theme::fs(11.5))
+                    .text_center()
+                    .text_size(theme::fs(12.))
                     .text_color(p.text_3)
                     .child(match lang() {
-                        Lang::En => {
-                            format!("{}: {got} of {}", copy::group_name(s.group), family.len())
-                        }
-                        Lang::Ru => {
-                            format!("{}: {got} из {}", copy::group_name(s.group), family.len())
-                        }
+                        Lang::En => format!("Step {got} of {}", family.len()),
+                        Lang::Ru => format!("Ступень {got} из {}", family.len()),
                     }),
             )
             .child(row)
@@ -980,7 +1074,7 @@ fn detail(
 
     div()
         .relative()
-        .w(px(DETAIL_W))
+        .w(px(room.panel))
         .flex_shrink_0()
         .min_h_0()
         .flex()
@@ -1001,20 +1095,21 @@ fn detail(
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(12.))
-                .p(px(18.))
-                // Picking another award is quick and frequent: the panel's content only fades in.
+                .gap(px(14.))
+                .p(px(PANEL_PAD))
+                // Picking another award is quick and frequent: the panel's words only fade in. The
+                // trophies change at once: a big picture that dims and comes back is a blink.
                 .child(
                     div()
                         .id("ach-trophy")
-                        .opacity(fade)
+                        .debug_selector(|| format!("ach-picked-{}", s.award.rule().key))
                         .my(px(-6.))
                         .child(playing(
                             s.award,
                             Shown::of(s),
-                            PANEL_TROPHY,
+                            room.trophy,
                             Place::Panel,
-                            since,
+                            tick,
                         ))
                         .on_hover(cx.listener(|this, over: &bool, _, cx| {
                             this.hover(Place::Panel, *over, cx)
@@ -1030,7 +1125,7 @@ fn detail(
                         .text_center()
                         .child(
                             div()
-                                .text_size(theme::fs(11.5))
+                                .text_size(theme::fs(12.))
                                 .text_color(match s.tier {
                                     Some(t) if !hidden => tier_color(t, p),
                                     _ => p.text_3,
@@ -1041,22 +1136,22 @@ fn detail(
                         .child(
                             div()
                                 .font_family(theme::font_display())
-                                .text_size(theme::fs(19.))
-                                .line_height(theme::fs(24.))
+                                .text_size(theme::fs(22.))
+                                .line_height(theme::fs(28.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.text)
                                 .child(copy::name(s)),
                         )
                         .child(
                             div()
-                                .text_size(theme::fs(13.))
-                                .line_height(theme::fs(18.))
+                                .text_size(theme::fs(13.5))
+                                .line_height(theme::fs(19.))
                                 .text_color(p.text_2)
                                 .child(copy::rule_text(s)),
                         ),
                 )
                 .child(div().w_full().pt(px(4.)).opacity(fade).child(state_line))
-                .children(steps.map(|s| div().w_full().pt(px(4.)).opacity(fade).child(s))),
+                .children(steps.map(|s| div().w_full().pt(px(4.)).child(s))),
         )
         .children(dialogs::scroll_thumb(detail_scroll, p.line_2))
         .into_any_element()
@@ -1121,6 +1216,29 @@ mod tests {
         );
         let got = state(Award::Feeds, Some(3), false);
         assert_eq!(first_pick(&[far, near, got]), Some(Award::Feeds));
+    }
+
+    /// The trophies are the point: half as big again as before round 25 on the cards and in the
+    /// panel, never cramped, and the parts add up to the window.
+    #[test]
+    fn the_gallery_fills_the_window() {
+        for (vw, vh, cols) in [
+            (960., 640., 3.),
+            (1300., 820., 4.),
+            (1600., 900., 5.),
+            (1920., 1080., 6.),
+            (3840., 2000., 6.),
+        ] {
+            let r = Room::of(vw, vh);
+            assert_eq!(r.cols, cols, "{vw}×{vh}: {r:?}");
+            assert!(r.card >= CARD_MIN, "{r:?}");
+            assert!(r.trophy <= r.panel - 2. * PANEL_PAD, "{r:?}");
+            let used = r.cols * r.card + (r.cols - 1.) * GAP + GRID_SIDE + r.panel + CARD_EDGES;
+            assert!(used <= r.width && r.width - used < r.cols, "{used} of {r:?}");
+            assert!(r.width <= vw - 2. * dialogs::DIALOG_EDGE);
+        }
+        assert!(Room::of(1300., 820.).trophy >= 1.5 * 176.);
+        const { assert!(CARD_TROPHY >= 1.5 * 84. && CARD_MIN >= CARD_TROPHY + 2. * 11.) };
     }
 
     #[test]

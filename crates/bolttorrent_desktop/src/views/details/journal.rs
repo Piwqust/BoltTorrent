@@ -18,6 +18,7 @@ use crate::{
     api::{EngineEvent, EventKind, Kind, Torrent},
     format::{clock, day, local},
     i18n::L,
+    miles::Rank,
     present::{copies_given, event_text},
     theme::{self, Palette},
 };
@@ -81,7 +82,8 @@ pub fn entries(t: &Torrent, events: &[EngineEvent]) -> Vec<Entry> {
         if let Some(at) = m.at_unix {
             out.push(Entry {
                 at,
-                icon: "flag",
+                // The mark of the rank it opened; a flag for one on the way.
+                icon: Rank::opened_by(m.copies).map_or("flag", Rank::icon),
                 text: copies_given(m.copies),
                 mark: Mark::Mile,
                 kind: EventKind::Copies,
@@ -177,6 +179,8 @@ fn day_title(d: NaiveDate, today: NaiveDate) -> String {
 
 /// The 26 px circle of an entry's icon.
 fn icon_dot(icon: &'static str, mark: Mark, p: &Palette) -> AnyElement {
+    // A rank that was reached is solid, as it is everywhere.
+    let solid = Rank::ALL.iter().any(|r| r.icon() == icon);
     let (bg, fg): (Hsla, Hsla) = match mark {
         Mark::Mile => (p.k, p.k_ink),
         Mark::Warn => (p.amber.opacity(0.14), p.amber),
@@ -191,7 +195,7 @@ fn icon_dot(icon: &'static str, mark: Mark, p: &Palette) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .child(theme::svg_icon(icon, 16., fg))
+        .child(theme::svg_icon_as(icon, 16., fg, solid))
         .into_any_element()
 }
 
@@ -428,7 +432,7 @@ mod tests {
                 (6_000, "upload"),
                 (5_000, "flag"),
                 (4_000, "unplug"),
-                (2_000, "flag"),
+                (2_000, "shoot"),
                 (1_000, "circle-plus"),
             ]
         );
@@ -456,7 +460,7 @@ mod tests {
         let hit = |e: &EngineEvent| entry_of(&list, e).map(|i| (list[i].at, list[i].icon));
         assert_eq!(hit(&events[0]), Some((3_000, "badge-check")));
         assert_eq!(hit(&events[1]), Some((3_000, "server-off")));
-        assert_eq!(hit(&events[2]), Some((2_003, "flag")));
+        assert_eq!(hit(&events[2]), Some((2_003, "shoot")));
         assert_eq!(hit(&events[3]), Some((2_000, "plug")));
         assert_eq!(hit(&ev(3_000, EventKind::TorrentError, Some("aa"), "")), None);
         assert_eq!(hit(&ev(9_000, EventKind::CheckDone, Some("aa"), "")), None);

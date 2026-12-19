@@ -260,6 +260,13 @@ $views = [ordered]@{
     "stats-week"     = "open=stats&stats-period=7d&theme=dark"
     "stats-year"     = "open=stats&stats-period=12m&theme=dark"
     "stats-all"      = "open=stats&stats-period=all&theme=light"
+    # One direction alone, today by the hour, and a history of twelve days.
+    "stats-sent"     = "open=stats&stats-flow=sent&theme=dark"
+    "stats-received" = "open=stats&stats-flow=received&theme=dark"
+    "stats-today"    = "open=stats&stats-period=1d&theme=dark"
+    "stats-young"    = "open=stats&scenario=young&theme=dark"
+    "classic-stats-sent"     = "look=classic&theme=dark&open=stats&stats-flow=sent"
+    "classic-stats-received" = "look=classic&theme=light&open=stats&stats-flow=received"
     "stats-empty"    = "open=stats&scenario=empty&theme=dark"
     "stats-firstday" = "open=stats&scenario=firstday&theme=light"
     # The pointer on a column of the chart and on an hour of the week's map.

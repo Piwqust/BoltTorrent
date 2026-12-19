@@ -29,6 +29,7 @@ use crate::{
     theme::{self, Palette, glyph, size},
     views::{
         drag, fixes,
+        speed_menu::{self, SpeedMenu},
         tablo::{
             anim::{self, hit_area, pressed},
             text_width,
@@ -54,6 +55,8 @@ pub struct TitleBarView {
     menu_gone: Option<(Entity<PopupMenu>, Point<Pixels>)>,
     /// Where a dragged tab would land: beside which tab, after it or before.
     tab_drop: Option<(TabId, bool)>,
+    /// The speed menu under the rocket.
+    speed: SpeedMenu,
 }
 
 /// A tab being dragged to another place.
@@ -71,6 +74,7 @@ impl TitleBarView {
             menu: None,
             menu_gone: None,
             tab_drop: None,
+            speed: SpeedMenu::default(),
         }
     }
 
@@ -392,11 +396,15 @@ fn pill(p: &Palette, m: &AppModel) -> Pill {
                 } else {
                     L("Connected", "Подключено")
                 };
-                let mut label = short.to_owned();
-                for e in extras {
-                    label.push_str(" · ");
-                    label.push_str(e);
-                }
+                // How peers are found is for the tooltip: nobody acts on «DHT · UPnP · LSD».
+                let on = (!extras.is_empty()).then(|| {
+                    let list = extras.join(", ");
+                    match lang() {
+                        Lang::En => format!(" Also on: {list}."),
+                        Lang::Ru => format!(" Включены {list}."),
+                    }
+                });
+                let label = short.to_owned();
                 let tip = match (lang(), air, listen_port) {
                     (Lang::En, true, n) => format!(
                         "Everything except VPN seeding uses your regular internet connection{}. It keeps going when the VPN adapter is gone.",
@@ -417,7 +425,7 @@ fn pill(p: &Palette, m: &AppModel) -> Pill {
                         "Щёлкните, чтобы открыть настройки сети.",
                     )
                     .to_owned(),
-                };
+                } + &on.unwrap_or_default();
                 tinted(p.blue, 0.11, 0.32, glyph::GLOBE, label, short, tip)
             }
         };
@@ -518,6 +526,8 @@ const GAP: f32 = 12.;
 const SPACER: f32 = 8.;
 /// The network pill at its narrowest with some text left in it; below this it keeps its dot.
 const NET_MIN: f32 = 96.;
+/// The speed button with its sign alone while something holds the speeds: the padding and the sign.
+const SPEED_HELD: f32 = 9. * 2. + 16.;
 /// A tab's name is never cut below this.
 const TAB_MIN: f32 = 48.;
 /// A tab's name at its longest (a name of the user's).
@@ -542,8 +552,10 @@ struct Widths {
     net_full: f32,
     net_short: f32,
     net_dot: f32,
-    /// Quiet, the theme and Settings (the gaps between them are among the bar's seven).
+    /// The speed, the theme and Settings (the gaps between them are among the bar's seven).
     tools: f32,
+    /// What the speed button says beside its sign, with the gap: the limits or «Тихо».
+    limits: f32,
     /// The badge of what needs mending with its gap; 0 while there is nothing.
     fixes: f32,
 }
@@ -561,6 +573,7 @@ struct Fit {
     net: Net,
     kbd: bool,
     word: bool,
+    limits: bool,
     name: bool,
     counts: bool,
     /// The widest a tab's name may be.
@@ -569,7 +582,8 @@ struct Fit {
 
 /// A narrow window or big text: the bar gives way in a planned order. The network status
 /// shortens (and is cut with "…" at the last), then keeps only its dot; the command box drops
-/// its shortcut, then its word; the name beside the mark goes; the tabs drop their counts, and
+/// its shortcut, then its word; the speed button its limits (it stays amber); the name beside the
+/// mark goes; the tabs drop their counts, and
 /// at last their names are cut short. The tabs, the badge «Что починить» and the window buttons
 /// always stay.
 fn fit(w: &Widths) -> Fit {
@@ -577,6 +591,7 @@ fn fit(w: &Widths) -> Fit {
         net: Net::Full,
         kbd: true,
         word: true,
+        limits: true,
         name: true,
         counts: true,
         tab_max: TAB_MAX,
@@ -596,6 +611,7 @@ fn fit(w: &Widths) -> Fit {
             + if f.word { w.word } else { 0. }
             + if f.kbd { w.kbd } else { 0. }
             + w.tools
+            + if f.limits { w.limits } else { 0. }
             + w.fixes
             + SPACER
             + GAP * 7.
@@ -613,9 +629,10 @@ fn fit(w: &Widths) -> Fit {
     }
     f.net = Net::Dot;
     let fits = |f: &Fit| rest(f) + w.net_dot <= w.room;
-    let steps: [fn(&mut Fit); 4] = [
+    let steps: [fn(&mut Fit); 5] = [
         |f| f.kbd = false,
         |f| f.word = false,
+        |f| f.limits = false,
         |f| f.name = false,
         |f| f.counts = false,
     ];
@@ -640,10 +657,15 @@ impl Render for TitleBarView {
         // As the first chip under the tab counts («Отдают», «Качаются», «Активные»), so the
         // number on the tab is one the list explains.
         let busy = [m.active_count(Kind::Air), m.active_count(Kind::Intake)];
-        let quiet_on = m
-            .snap
-            .as_deref()
-            .is_some_and(|s| s.settings.speed_mode == SpeedMode::Quiet);
+        // What holds the speeds now, with a change that is still on its way.
+        let engine = m.engine_now();
+        let quiet_on = engine.as_ref().is_some_and(|s| s.speed_mode == SpeedMode::Quiet);
+        let limits = engine.as_ref().and_then(speed_menu::limits_text);
+        let held = if quiet_on {
+            Some(L("Quiet", "Тихо").to_owned())
+        } else {
+            limits.clone()
+        };
         let theme_pref = m.prefs.theme;
         let settings_open = m.settings_open;
         let pill = pill(&p, m);
@@ -667,11 +689,9 @@ impl Render for TitleBarView {
             };
             let n = shown.len().min(3) as f32;
             let dot = if pill.spin { 12. } else { 6. };
-            let quiet = if quiet_on {
-                9. * 2. + 2. + 16. + 5. + tw(window, L("Quiet", "Тихо"), 12., FontWeight::SEMIBOLD)
-            } else {
-                34.
-            };
+            let held_w = held
+                .as_deref()
+                .map_or(0., |s| 5. + tw(window, s, 12., FontWeight::SEMIBOLD));
             let mut tab_widths = Vec::new();
             for &t in shown.iter().take(3) {
                 let label = if renaming_tab == Some(t) {
@@ -710,7 +730,8 @@ impl Render for TitleBarView {
                 net_full: 16. + dot + 8. + tw(window, &pill.label, 11.5, FontWeight::MEDIUM),
                 net_short: 16. + dot + 8. + tw(window, &pill.short, 11.5, FontWeight::MEDIUM),
                 net_dot: 16. + dot,
-                tools: quiet + 2. * 34.,
+                tools: if held.is_some() { SPEED_HELD } else { 34. } + 2. * 34.,
+                limits: held_w,
                 fixes: if fixes_n > 0 {
                     let n = tw(window, &fixes_n.to_string(), 12., FontWeight::SEMIBOLD);
                     GAP + 2. + 20. + 12. + 6. + n
@@ -887,6 +908,7 @@ impl Render for TitleBarView {
             tab_buttons.push(
                 div()
                     .id(SharedString::from(format!("tab-{t:?}")))
+                    .debug_selector(move || format!("tab-{t:?}"))
                     .occlude()
                     .relative()
                     .flex()
@@ -940,6 +962,9 @@ impl Render for TitleBarView {
                             this.tab_drag_over(t, ev, cx)
                         }),
                     )
+                    // The tabs lie over the switch and take the pointer from it (`occlude`):
+                    // a drop is told to the tab under it, not to the switch.
+                    .on_drop(cx.listener(|this, m: &TabMove, _, cx| this.drop_tab(m.0, cx)))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
@@ -1018,7 +1043,7 @@ impl Render for TitleBarView {
             .id("tb-pill")
             .debug_selector(|| "tb-pill".into())
             .occlude()
-            .h(px(28.))
+            .h(theme::ctl(28.))
             .px(px(8.))
             .rounded(theme::r(8.))
             .flex()
@@ -1057,7 +1082,7 @@ impl Render for TitleBarView {
                 .occlude()
                 .relative()
                 .flex_shrink_0()
-                .h(px(28.))
+                .h(theme::ctl(28.))
                 .px(px(10.))
                 .rounded(theme::r(8.))
                 .border_1()
@@ -1087,7 +1112,7 @@ impl Render for TitleBarView {
         // Short of room it drops its shortcut, then its word: a square with the magnifier.
         let palette_face = div()
             .flex_shrink_0()
-            .h(px(28.))
+            .h(theme::ctl(28.))
             .map(|d| {
                 if fit.word {
                     d.pl(px(10.)).pr(px(8.))
@@ -1135,57 +1160,80 @@ impl Render for TitleBarView {
             this.model.update(cx, |m, cx| m.toggle_palette(cx));
         }));
 
-        let (quiet_bg, quiet_hover_bg, quiet_fg) = if quiet_on {
-            (p.amber.opacity(0.16), p.amber.opacity(0.24), p.amber)
+        // The speed: a rocket while nothing holds it; amber, with what does, when a limit or
+        // Quiet mode is on. A press opens its menu, Ctrl+Shift+Q is Quiet at once.
+        let speed_open = self.speed.is_open();
+        let (speed_bg, speed_hover, speed_fg, speed_hover_fg) = if held.is_some() {
+            let on = p.amber.opacity(0.24);
+            let ground = if speed_open { on } else { p.amber.opacity(0.16) };
+            (ground, on, p.amber, p.amber)
+        } else if speed_open {
+            (tool_hover_bg, tool_hover_bg, tool_hover_fg, tool_hover_fg)
         } else {
-            (gpui_kit::transparent_black(), tool_hover_bg, p.text_2)
+            (gpui_kit::transparent_black(), tool_hover_bg, p.text_2, tool_hover_fg)
         };
-        let quiet_face = div()
+        let speed_tip = match (&limits, quiet_on, lang()) {
+            (None, _, Lang::En) => "No speed limits. Click to set one\nCtrl+Shift+Q: Quiet mode at once".to_owned(),
+            (None, _, Lang::Ru) => "Скорость без пределов. Щёлкните, чтобы задать предел\nCtrl+Shift+Q — сразу тихий режим".to_owned(),
+            (Some(l), true, Lang::En) => format!("Quiet mode: {l}. Click to change the limits\nCtrl+Shift+Q: back to full speed"),
+            (Some(l), true, Lang::Ru) => format!("Тихий режим: {l}. Щёлкните, чтобы сменить пределы\nCtrl+Shift+Q — вернуть полную скорость"),
+            (Some(l), false, Lang::En) => format!("Speed limits: {l}. Click to change them\nCtrl+Shift+Q: Quiet mode at once"),
+            (Some(l), false, Lang::Ru) => format!("Пределы скорости: {l}. Щёлкните, чтобы сменить\nCtrl+Shift+Q — сразу тихий режим"),
+        };
+        let speed_face = div()
+            .relative()
             .flex_shrink_0()
-            .when(quiet_on, |d| {
-                d.h(px(28.))
-                    .px(px(9.))
-                    .rounded(theme::r(7.))
-                    .border_1()
-                    .border_color(p.amber.opacity(0.38))
-                    .gap(px(5.))
-                    .text_size(theme::fs(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
+            .map(|d| {
+                if held.is_some() {
+                    d.h(theme::ctl(28.))
+                        .px(px(9.))
+                        .rounded(theme::r(7.))
+                        .gap(px(5.))
+                        .text_size(theme::fs(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_features(theme::tnum())
+                        .whitespace_nowrap()
+                } else {
+                    d.w(px(34.)).h(theme::ctl(32.)).rounded(theme::r(6.))
+                }
             })
-            .when(!quiet_on, |d| d.w(px(34.)).h(px(32.)).rounded(theme::r(6.)))
             .flex()
             .items_center()
             .justify_center()
-            .bg(quiet_bg)
-            .text_color(quiet_fg)
-            // On, the feather is filled.
+            .bg(speed_bg)
+            .text_color(speed_fg)
+            .child(self.speed.probe())
+            // What is on is filled.
             .child(theme::svg_icon_inherit_as(
-                if quiet_on { "feather" } else { "rocket" },
+                match (quiet_on, held.is_some()) {
+                    (true, _) => "feather",
+                    (_, true) => "gauge",
+                    _ => "rocket",
+                },
                 16.,
-                quiet_on,
+                held.is_some(),
             ))
-            .when(quiet_on, |d| d.child(L("Quiet", "Тихо")));
-        let quiet_btn = tool(
-            "tb-quiet",
-            quiet_face,
-            quiet_hover_bg,
-            if quiet_on { quiet_fg } else { tool_hover_fg },
-            None,
-        )
-        .tooltip(tip(if quiet_on {
-            L(
-                "Quiet upload mode is on (Ctrl+Shift+Q)",
-                "Тихий режим отдачи включён (Ctrl+Shift+Q)",
+            .children(held.filter(|_| fit.limits));
+        let speed_btn = tool("tb-speed", speed_face, speed_hover, speed_hover_fg, None)
+            .debug_selector(|| "tb-speed".into())
+            .when(!speed_open, |d| d.tooltip(tip(speed_tip)))
+            // On the press, so that a second one puts the menu away.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    let model = this.model.clone();
+                    SpeedMenu::press(this, |v| &mut v.speed, &model, false, window, cx);
+                }),
             )
-        } else {
-            L(
-                "Full upload speed — click for Quiet mode (Ctrl+Shift+Q)",
-                "Полная скорость отдачи — нажмите для «Тихо» (Ctrl+Shift+Q)",
-            )
-        }))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.model.update(cx, |m, cx| m.toggle_quiet(cx));
-        }));
+            .on_click(cx.listener(|this, e: &ClickEvent, window, cx| {
+                if matches!(e, ClickEvent::Keyboard(_)) {
+                    let model = this.model.clone();
+                    SpeedMenu::press(this, |v| &mut v.speed, &model, false, window, cx);
+                }
+            }));
+        let speed_menu = self.speed.draw("tb-speed-menu", false, window, cx);
 
         let (theme_icon, theme_tip) = match theme_pref {
             ThemePref::Dark => (
@@ -1214,7 +1262,7 @@ impl Render for TitleBarView {
             div()
                 .flex_shrink_0()
                 .w(px(34.))
-                .h(px(32.))
+                .h(theme::ctl(32.))
                 .rounded(theme::r(6.))
                 .flex()
                 .items_center()
@@ -1338,11 +1386,12 @@ impl Render for TitleBarView {
                 } else if let Some((menu, _, _)) = &this.menu {
                     let menu = menu.clone();
                     menu.update(cx, |_, cx| cx.emit(DismissEvent));
+                } else if this.speed.close(cx) {
                 } else {
                     cx.propagate();
                 }
             }))
-            .h(px(size::TITLE_BAR))
+            .h(px(size::title_bar()))
             .flex_shrink_0()
             .border_b_1()
             .border_color(p.line)
@@ -1372,12 +1421,13 @@ impl Render for TitleBarView {
                     .child(div().flex_1().min_w(px(SPACER)))
                     .children(fixes_badge)
                     .child(net)
-                    .child(quiet_btn)
+                    .child(speed_btn)
                     .child(theme_btn)
                     .child(settings),
             )
             .children((chrome::CAPTIONS > 0.).then_some(caps))
             .children(menu_el)
+            .children(speed_menu)
     }
 }
 
@@ -1399,6 +1449,7 @@ mod tests {
             net_short: 110.,
             net_dot: 22.,
             tools: 126.,
+            limits: 0.,
             fixes: 0.,
         }
     }
@@ -1418,6 +1469,22 @@ mod tests {
         assert_eq!(with(REST + 60. + 220.), fit(&widths(REST + 220.)));
         assert_eq!(with(REST + 220.).net, Net::Short);
         assert_eq!(with(REST + 22.), fit(&widths(REST + 22. - 60.)));
+    }
+
+    /// The words of the speed button go after those of the command box, before the name.
+    #[test]
+    fn the_limits_give_way_after_the_commands() {
+        let with = |room: f32| {
+            fit(&Widths {
+                limits: 80.,
+                ..widths(room)
+            })
+        };
+        assert!(with(REST + 80. + 220.).limits);
+        let f = with(REST + 80. + 22. - 110.);
+        assert!(!f.word && f.limits && f.name);
+        let f = with(REST + 80. + 22. - 111.);
+        assert!(!f.limits && f.name);
     }
 
     #[test]

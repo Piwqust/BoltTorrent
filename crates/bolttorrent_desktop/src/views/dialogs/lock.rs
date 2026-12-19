@@ -213,7 +213,7 @@ impl Render for LockView {
             .top_0()
             .left_0()
             .right_0()
-            .h(px(theme::size::TITLE_BAR))
+            .h(px(theme::size::title_bar()))
             .flex()
             .child(
                 div()

@@ -5,7 +5,7 @@
 use std::{ffi::OsString, path::PathBuf};
 
 use crate::{
-    api::{Kind, ThemePref, demo::Scenario},
+    api::{ChartSpan, Kind, ThemePref, demo::Scenario},
     appearance::Appearance,
     i18n::Lang,
     model::{SettingsSection, StartOptions, ViewMode},
@@ -113,6 +113,7 @@ pub const HELP: &str = "bolttorrent: BoltTorrent's window on GPUI + GPUI Kit
                              http sources
   --view rows|table          the list view
   --section <name>           the Settings section (general, speed, network, access, …)
+  --chart 30m|3h|12h|24h|7d|30d      the time the speed charts show
   --brush <a>-<b>            pick the graph from a to b minutes ago
   --q <text>                 the search window's query
   --indexers none            the search window starts without indexers
@@ -120,13 +121,15 @@ pub const HELP: &str = "bolttorrent: BoltTorrent's window on GPUI + GPUI Kit
   --src none                 the add dialog starts without a file
   --bulk <n>                 pick n rows
   --toast countdown|error|info|achievement|all   show these toasts at start (for pictures)
-  --stats-period 7d|30d|12m|all      the period Statistics opens on
+  --stats-period 1d|7d|30d|12m|all   the period Statistics opens on
+  --stats-flow all|sent|received     what Statistics tells of
   --stats-hover <col>[,<wd>,<h>]     Statistics as if the pointer were on a column of the chart
                                      (and on a weekday 1-7 and hour of the week's map)
-  --scenario normal|lost|empty|starting|firstday|noadapter   the demo engine's situation
+  --scenario normal|lost|empty|starting|firstday|young|noadapter   the demo engine's situation
              troubles        something to mend of every kind (the list «Что починить»)
              unwell          nobody gets into Air, downloads in trouble («Здоровье Эфира»)
              plain           no VPN and no Air: what most people see
+             few             four seeds whose long names differ only at the end
   --reach none               nobody has reached Air yet
   --help                     show this help
 ";
@@ -222,7 +225,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                 out.scenario = Scenario::parse(&value("a scenario")?).ok_or_else(|| {
                     bad(
                         &key,
-                        "normal, lost, empty, starting, firstday, noadapter, troubles, or unwell",
+                        "normal, lost, empty, starting, firstday, young, noadapter, troubles, unwell, plain, few or miles",
                     )
                 })?
             }
@@ -302,6 +305,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                     bad(&key, &all.join(", "))
                 })?);
             }
+            "--chart" => {
+                let what = "30m, 3h, 12h, 24h, 7d, or 30d";
+                out.start.chart =
+                    Some(ChartSpan::parse(&value(what)?).ok_or_else(|| bad(&key, what))?);
+            }
             "--brush" => {
                 let v = value("<a>-<b>")?;
                 let ab = v
@@ -337,19 +345,27 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                 out.start.indexers_none = true;
             }
             "--toast" => {
-                const TOASTS: [&str; 5] = ["countdown", "error", "info", "achievement", "all"];
-                let v = value("countdown, error, info, achievement, or all")?;
+                const TOASTS: [&str; 6] =
+                    ["countdown", "error", "info", "achievement", "rank", "all"];
+                let v = value("countdown, error, info, achievement, rank, or all")?;
                 if !TOASTS.contains(&v.as_str()) {
-                    return Err(bad(&key, "countdown, error, info, achievement, or all"));
+                    return Err(bad(&key, "countdown, error, info, achievement, rank, or all"));
                 }
                 out.start.toast = Some(v);
             }
             "--stats-period" => {
-                let v = value("7d, 30d, 12m, or all")?;
-                if !["7d", "30d", "12m", "all"].contains(&v.as_str()) {
-                    return Err(bad(&key, "7d, 30d, 12m, or all"));
+                let v = value("1d, 7d, 30d, 12m, or all")?;
+                if !["1d", "7d", "30d", "12m", "all"].contains(&v.as_str()) {
+                    return Err(bad(&key, "1d, 7d, 30d, 12m, or all"));
                 }
                 out.start.stats_period = Some(v);
+            }
+            "--stats-flow" => {
+                let v = value("all, sent, or received")?;
+                match crate::prefs::Flow::parse(&v) {
+                    Some(flow) => out.start.stats_flow = Some(flow),
+                    None => return Err(bad(&key, "all, sent, or received")),
+                }
             }
             "--stats-hover" => {
                 let what = "<column> or <column>,<weekday 1-7>,<hour 0-23>";
@@ -366,9 +382,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                 out.start.stats_hover = Some(v);
             }
             "--settings-show" => {
-                let what = "changed, help:<row id> or jump:<row id>";
+                let what = "changed, tall, help:<row id> or jump:<row id>";
                 let v = value(what)?;
-                if !(v == "changed" || v.starts_with("help:") || v.starts_with("jump:")) {
+                let known = matches!(v.as_str(), "changed" | "tall");
+                if !(known || v.starts_with("help:") || v.starts_with("jump:")) {
                     return Err(bad(&key, what));
                 }
                 out.start.settings_show = Some(v);
@@ -511,6 +528,8 @@ mod tests {
             Some("default")
         );
         assert!(p(&["--layout"]).is_err());
+        assert_eq!(p(&["--chart", "7d"]).unwrap().start.chart, Some(ChartSpan::Week));
+        assert!(p(&["--chart", "1y"]).is_err());
         assert_eq!(
             p(&["--open", "details-window"])
                 .unwrap()
@@ -529,6 +548,11 @@ mod tests {
             Some("12m")
         );
         assert!(p(&["--stats-period", "week"]).is_err());
+        assert_eq!(
+            p(&["--stats-flow", "sent"]).unwrap().start.stats_flow,
+            Some(crate::prefs::Flow::Up)
+        );
+        assert!(p(&["--stats-flow", "up"]).is_err());
         assert_eq!(
             p(&["--stats-hover", "25,6,21"])
                 .unwrap()

@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock, RwLock},
 };
 
-use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
 use gpui_kit::{
     App, BoxShadow, FontFeatures, Global, Hsla, Pixels, Rgba, SharedString, point, px, rgba,
 };
@@ -679,15 +679,145 @@ pub const SWATCHES: [(&str, &str, u32); 10] = [
 
 /// Layout measures of the Tablo window, in px.
 pub mod size {
-    pub const TITLE_BAR: f32 = 44.;
+    use super::fit;
+
+    /// Tablo's title bar.
+    pub fn title_bar() -> f32 {
+        fit().title
+    }
     /// The row of tiles that replaced the hero.
-    pub const HERO: f32 = 158.;
-    pub const STATUS_BAR: f32 = 28.;
+    pub fn hero() -> f32 {
+        fit().hero
+    }
+    pub fn status_bar() -> f32 {
+        fit().status
+    }
     pub const DRAWER: f32 = 520.;
     /// Window buttons of the title bar.
     pub const CAPTION_BUTTON: f32 = 46.;
-    pub const WINDOW_MIN: (f32, f32) = (960., 640.);
-    pub const WINDOW_DEFAULT: (f32, f32) = (1200., 820.);
+    pub fn window_min() -> (f32, f32) {
+        fit().window_min
+    }
+    pub fn window_default() -> (f32, f32) {
+        fit().window
+    }
+}
+
+/// The sizes of the window that a Mac has its own of (round 24): its frame, its rows, its
+/// controls and its text, measured against Apple's guidelines and the Mac's own programs. Windows
+/// keeps the design's sizes (`Fit::DESIGN`); every view asks `fit()` instead of a number of its
+/// own wherever the two differ.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fit {
+    /// Tablo's title bar.
+    pub title: f32,
+    /// Tablo's row of tiles.
+    pub hero: f32,
+    /// Both status bars.
+    pub status: f32,
+    /// A row of Tablo's list («Строки»), before the density.
+    pub tablo_row: f32,
+    /// Classic's toolbar; on a Mac also its title bar.
+    pub tool: f32,
+    /// Classic's own title bar: none on a Mac, whose menu bar is the system's.
+    pub classic_title: f32,
+    /// The header and the rows of Classic's table, before the density.
+    pub head: f32,
+    pub row: f32,
+    /// A row of Classic's sidebar and its step.
+    pub side_item: f32,
+    pub side_pitch: f32,
+    /// Factor on the height of buttons, fields, chips and tabs (`ctl`).
+    pub control: f32,
+    /// Factor on the padding of panels, tiles and lists (`pad`).
+    pub space: f32,
+    /// Factor on every text size, under the user's own text size.
+    pub text: f32,
+    /// The system's font (SF Pro) where the user chose none, instead of Inter.
+    pub system_font: bool,
+    /// The line height of text that sets none, as a share of its size: GPUI's own (1.618) where
+    /// None; a Mac sets its text tighter (13 pt on 16).
+    pub leading: Option<f32>,
+    pub window: (f32, f32),
+    pub window_min: (f32, f32),
+}
+
+impl Fit {
+    /// The design's sizes: Windows, and the Mac before round 24.
+    pub const DESIGN: Fit = Fit {
+        title: 44.,
+        hero: 158.,
+        status: 28.,
+        tablo_row: 52.,
+        tool: 48.,
+        classic_title: 40.,
+        head: 32.,
+        row: 34.,
+        side_item: 29.,
+        side_pitch: 30.,
+        control: 1.,
+        space: 1.,
+        text: 1.,
+        system_font: false,
+        leading: None,
+        window: (1200., 820.),
+        window_min: (960., 640.),
+    };
+
+    /// A Mac's own (round 24, «Родной»; docs/internal/round24/mac-fit.html): the system's font
+    /// at 13 pt on a tighter line, Apple's heights (table rows 24, sidebar rows 28, one bar of
+    /// 52 on top as in Finder, status bar 24), controls and padding a size smaller, and a
+    /// smaller window. Rejected: «Плотный» (Inter 11.5, rows 22: below Apple's 13 pt; the
+    /// «Компактная» density gives it on top of this) and «Свой, легче» (Inter, rows 28: the
+    /// least gain, still not a Mac's).
+    pub const MAC: Fit = Fit {
+        title: 38.,
+        hero: 132.,
+        status: 24.,
+        tablo_row: 44.,
+        tool: 52.,
+        classic_title: 0.,
+        head: 24.,
+        row: 24.,
+        side_item: 27.,
+        side_pitch: 28.,
+        control: 0.86,
+        space: 0.8,
+        text: 1.04,
+        system_font: true,
+        leading: Some(1.3),
+        window: (1120., 720.),
+        window_min: (780., 500.),
+    };
+}
+
+/// The sizes of this system.
+pub fn fit() -> Fit {
+    if cfg!(target_os = "macos") {
+        Fit::MAC
+    } else {
+        Fit::DESIGN
+    }
+}
+
+/// A row's height `h` at the user's text size: a Mac's rows are set close around their text, so
+/// they grow with it; the design's rows have room enough for any size and stay as they are.
+pub fn grow(h: f32) -> f32 {
+    let scale = live().scale;
+    if fit() == Fit::DESIGN || scale <= 1. {
+        return h;
+    }
+    (h * (1. + (scale - 1.) * 0.8)).round()
+}
+
+/// The height of a button, field, chip or tab of the design (`h` px) on this system.
+pub fn ctl(h: f32) -> Pixels {
+    px((h * fit().control).round())
+}
+
+/// A padding or gap of a panel of the design on this system.
+pub fn pad(v: f32) -> Pixels {
+    px((v * fit().space).round())
 }
 
 /// With the Mica backdrop the window's background lets this much of the token through: the same
@@ -889,35 +1019,61 @@ fn shadow_of((color, y, blur): (u32, f32, f32)) -> BoxShadow {
     }
 }
 
-/// The ring of a control the keyboard is on (`focus_visible`): 2 px of the third grey, which
-/// stands 4.5:1 on every ground, hugging the control's own corners. For a control with an
-/// opaque face; one that is see-through takes `focus_ring_on`.
-pub fn focus_ring(p: &Palette) -> Vec<BoxShadow> {
-    vec![ring_shadow(p.text_3, 2.)]
-}
-
-/// `focus_ring` for a see-through control (a ghost button, a check, a chip) on `ground`: GPUI
-/// paints a shadow as a filled box under the control, which would show through it, so a box of
-/// the ground's colour covers the inside again, leaving a 1 px gap and the 2 px ring outside.
-pub fn focus_ring_on(p: &Palette, ground: Hsla) -> Vec<BoxShadow> {
-    vec![ring_shadow(p.text_3, 3.), ring_shadow(ground, 1.)]
-}
-
-fn ring_shadow(color: Hsla, spread: f32) -> BoxShadow {
-    BoxShadow {
-        color,
-        offset: point(px(0.), px(0.)),
-        blur_radius: px(0.),
-        spread_radius: px(spread),
-        inset: false,
-    }
-}
-
 thread_local! {
-    /// The palette's grey of the keyboard ring and the window's ground, for `KeyStop` (its
-    /// builders have no palette at hand); set with the palette.
-    static KEY_RING: std::cell::Cell<(Hsla, Hsla)> =
-        const { std::cell::Cell::new((gpui_kit::hsla(0., 0., 0.6, 1.), gpui_kit::hsla(0., 0., 0., 1.))) };
+    /// The palette's third grey, for `key_wash` (`KeyStop`'s builders have no palette at hand);
+    /// set with the palette.
+    static KEY_INK: std::cell::Cell<Hsla> =
+        const { std::cell::Cell::new(gpui_kit::hsla(0., 0., 0.6, 1.)) };
+    /// Somebody walks the window with Tab: its last press has not been followed by one of the
+    /// pointer's buttons.
+    static WALKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Watches for Tab (before the key does its work, so that the stop it reaches is drawn at once).
+pub fn watch_tab(cx: &mut gpui_kit::App) {
+    cx.intercept_keystrokes(|e, _, _| {
+        let m = &e.keystroke.modifiers;
+        if e.keystroke.key == "tab" && !m.alt && !m.control && !m.platform {
+            WALKING.with(|w| w.set(true));
+        }
+    })
+    .detach();
+}
+
+/// Whether the keyboard's place is shown: only to somebody who walks the window with Tab. A
+/// control pressed with the pointer, or a shortcut pressed after that, shows nothing: no box
+/// stands around what is picked (the owner's word, round 25).
+pub fn walking() -> bool {
+    WALKING.with(std::cell::Cell::get)
+}
+
+/// The keyboard's place for who walks with Tab: a wash of grey over the control's own face, no
+/// ring. The middle grey shows on every ground and on the accent alike.
+pub fn key_wash(s: gpui_kit::StyleRefinement) -> gpui_kit::StyleRefinement {
+    use gpui_kit::Styled as _;
+    if !walking() {
+        return s;
+    }
+    // An inner shadow whose hole lies far away covers all of the face, its corners too.
+    s.shadow(vec![BoxShadow {
+        color: KEY_INK.with(std::cell::Cell::get).opacity(0.38),
+        offset: point(px(20_000.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(0.),
+        inset: true,
+    }])
+}
+
+/// The ground of a picked card, as of a picked row: a stronger grey. The check on it has the
+/// accent (round 25: no frames round what is chosen, and no coloured fields).
+pub fn picked_bg(p: &Palette) -> Hsla {
+    p.raise_3
+}
+
+/// The edge of a text box or a list of choices: a shade stronger while it is open or typed
+/// into. The cursor tells the rest.
+pub fn field_edge(on: bool, p: &Palette) -> Hsla {
+    if on { p.text_3 } else { p.line_2 }
 }
 
 thread_local! {
@@ -944,19 +1100,9 @@ pub trait KeyStop:
     gpui_kit::InteractiveElement + gpui_kit::ParentElement + Sized + 'static
 {
     /// What takes a click is a Tab stop: Enter and Space press it (GPUI turns them into a
-    /// click), and the keyboard's focus shows as a ring drawn inside its edge, over its own
-    /// face, so it needs no ground to stand on and no room around it.
+    /// click), and who walks with Tab sees where they are by a wash over its face (`key_wash`).
     fn key_stop(self) -> Self {
-        use gpui_kit::Styled as _;
-        let (ring, ground) = KEY_RING.with(std::cell::Cell::get);
-        self.tab_index(0)
-            .focus_visible(move |s| {
-                s.shadow(vec![
-                    ring_shadow(ground, 3.).inset(),
-                    ring_shadow(ring, 2.).inset(),
-                ])
-            })
-            .key_spot()
+        self.tab_index(0).focus_visible(key_wash).key_spot()
     }
 
     /// Says where it stands when Tab brings the focus to it or into it, so the scroll area
@@ -1005,34 +1151,40 @@ pub trait KeyStop:
         })
     }
 
-    /// The window's root: the next Tab starts afresh.
+    /// The window's root: the next Tab starts afresh, and a press of the pointer ends the walk.
     fn key_root(self) -> Self {
         self.on_key_up(|_, _, _| KEY_SPOT.with(|k| k.set(None)))
+            .capture_any_mouse_down(|_, window, _| {
+                if WALKING.with(|w| w.replace(false)) {
+                    window.refresh();
+                }
+            })
     }
 }
 
-/// The keyboard's ring around a whole list, over its rows: for one that has the focus and no
-/// row to show it on.
-pub fn list_ring(on: bool) -> Option<gpui_kit::Div> {
+/// Tab stands on a whole list (or a chart) that has no row to show it on: a light wash over it.
+pub fn list_wash(on: bool) -> Option<gpui_kit::Div> {
     use gpui_kit::Styled as _;
-    on.then(|| {
+    (on && walking()).then(|| {
         gpui_kit::div()
             .absolute()
             .inset_0()
-            .border_2()
-            .border_color(KEY_RING.with(std::cell::Cell::get).0)
+            .bg(KEY_INK.with(std::cell::Cell::get).opacity(0.1))
     })
 }
 
-/// The keyboard's ring around the open tab of a text strip, a little outside its words.
-pub fn tab_ring(on: bool) -> Option<gpui_kit::Div> {
+/// Tab stands on a strip of text tabs: a wash behind the open one, a little outside its words.
+pub fn tab_wash(on: bool) -> Option<gpui_kit::Div> {
     use gpui_kit::Styled as _;
-    list_ring(on).map(|d| {
-        d.left(px(-4.))
+    (on && walking()).then(|| {
+        gpui_kit::div()
+            .absolute()
+            .left(px(-4.))
             .right(px(-4.))
             .top(px(-4.))
             .bottom(px(2.))
             .rounded(r(5.))
+            .bg(KEY_INK.with(std::cell::Cell::get).opacity(0.38))
     })
 }
 
@@ -1274,15 +1426,37 @@ fn set_live(cx: &App, a: &Appearance) {
     *LIVE.write().unwrap_or_else(|e| e.into_inner()) = next;
 }
 
-/// `--font`: Inter, the text cut, or the user's interface font.
+/// `--font`: Inter, the text cut (the system's font on a Mac), or the user's interface font.
 pub fn font_text() -> &'static str {
-    live().text.unwrap_or(INTER)
+    live().text.unwrap_or_else(default_text)
 }
+
+/// The text font without a choice: the system's on a Mac, Inter elsewhere.
+pub fn default_text() -> &'static str {
+    if fit().system_font { SYSTEM } else { INTER }
+}
+
+/// The font of big figures and headings without a choice.
+pub fn default_display() -> &'static str {
+    if fit().system_font {
+        SYSTEM
+    } else {
+        INTER_DISPLAY
+    }
+}
+
+/// The name a family is shown by: the system's font by its own name.
+pub fn font_name(family: &str) -> &str {
+    if family == SYSTEM { "SF Pro" } else { family }
+}
+
+/// The system's interface font (SF Pro on a Mac), by GPUI's name for it.
+pub const SYSTEM: &str = ".SystemUIFont";
 
 /// `--font-d`: big numbers and headings, Inter's display cut (Medium, SemiBold, Bold), or the
 /// user's font for them.
 pub fn font_display() -> &'static str {
-    live().display.unwrap_or(INTER_DISPLAY)
+    live().display.unwrap_or_else(default_display)
 }
 
 /// Tabular figures: live numbers keep their width while they change. Set it on the element that
@@ -1357,6 +1531,12 @@ pub fn default_mono() -> &'static str {
 /// A text size of the design, in the user's text size. Body text follows it fully; big
 /// figures less and less (not at all from 40 px), so tiles and headings keep their room.
 pub fn fs(size: f32) -> Pixels {
+    let t = fit().text;
+    let size = if t == 1. {
+        size
+    } else {
+        (size * t * 2.).round() / 2.
+    };
     px(scaled(size, live().scale))
 }
 
@@ -1501,6 +1681,10 @@ pub mod glyph {
     pub const DISC: char = '\u{F824}';
     pub const BOOK: char = '\u{F825}';
     pub const SIDE: char = '\u{F826}';
+    pub const QUEUE: char = '\u{F827}';
+    pub const QUEUE_BOTTOM: char = '\u{F828}';
+    /// Back from a list that stands in a menu's place.
+    pub const BACK: char = '\u{F829}';
 }
 
 /// The icon key (`crate::icons`) a glyph constant draws. `None` only for the window caption
@@ -1587,6 +1771,9 @@ pub fn glyph_key(g: char) -> Option<&'static str> {
         glyph::DISC => "disc",
         glyph::BOOK => "book-open",
         glyph::SIDE => "panel-right",
+        glyph::QUEUE => "chevrons-up-down",
+        glyph::QUEUE_BOTTOM => "arrow-down-to-line",
+        glyph::BACK => "chevron-left",
         _ => return None,
     })
 }
@@ -1627,6 +1814,37 @@ pub fn menu_title(text: &'static str) -> gpui_kit::component::menu::PopupMenuIte
     gpui_kit::component::menu::PopupMenuItem::element(move |_, _| gpui_kit::div().child(text))
         .icon(menu_icon(None, false))
         .disabled(true)
+}
+
+/// A gpui-kit menu's line with its shortcut faint on the right, as Tablo's own menu shows it.
+pub fn menu_hinted(
+    label: impl Into<SharedString>,
+    keys: &'static str,
+    disabled: bool,
+) -> gpui_kit::component::menu::PopupMenuItem {
+    use gpui_kit::{ParentElement as _, Styled as _, div};
+    let label = label.into();
+    let name = label.clone();
+    gpui_kit::component::menu::PopupMenuItem::element(move |_, cx| {
+        let p = colors(cx);
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(16.))
+            .child(div().min_w_0().truncate().child(label.clone()))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(fs(11.5))
+                    .text_color(if disabled { p.faint } else { p.text_3 })
+                    .child(crate::keys::shown(keys)),
+            )
+    })
+    .accessibility_label(name)
+    .disabled(disabled)
 }
 
 /// An icon of the set (`crate::icons`) by its key (e.g. `"folder"`), as a line, in a fixed colour,
@@ -1719,6 +1937,24 @@ pub fn caption_icon(g: char, size: f32) -> gpui_kit::Div {
 
 // ---- gpui-component's theme -----------------------------------------------------------------
 
+/// `gpui_kit::init` that leaves the Kit no mono font to look for. To learn whether Consolas is
+/// installed, the Kit (1.0) also asks for a font nobody has, and on Windows GPUI reads all the
+/// system's fonts again for every font it does not find: 12 s at each start on a PC with 2800
+/// families. Nothing here is drawn in the Kit's mono font (`font_mono` is ours), so it gets one
+/// that is always there.
+pub fn init_kit(cx: &mut App) {
+    let mut theme = Theme::default();
+    theme.mono_font_family = SYSTEM.into();
+    cx.set_global(theme);
+    gpui_kit::init(cx);
+    let kit = ThemeRegistry::global(cx);
+    let light = kit.default_light_theme().clone();
+    let dark = kit.default_dark_theme().clone();
+    let theme = Theme::global_mut(cx);
+    theme.light_theme = light;
+    theme.dark_theme = dark;
+}
+
 /// Puts the tokens of `dark`/`kind` into gpui-component's theme and the `Palette` global, and
 /// refreshes the windows. Called at start, when the tab changes, when light/dark changes and
 /// when the appearance changes: its preset of the look, accent, fonts, sizes and corners
@@ -1733,7 +1969,7 @@ pub fn apply(
 ) {
     set_live(cx, appearance);
     let p = Palette::themed(dark, kind, mica, look, appearance);
-    KEY_RING.with(|r| r.set((p.text_3, p.bg)));
+    KEY_INK.with(|k| k.set(p.text_3));
     cx.set_global(p);
     Theme::change(
         if dark {
@@ -1749,8 +1985,6 @@ pub fn apply(
     Theme::update(cx, |t| {
         t.font_family = font_text().into();
         t.font_size = fs(14.);
-        t.mono_font_family = font_mono().into();
-        t.mono_font_size = fs(13.);
         t.radius = r(8.);
         t.radius_lg = r(16.);
         t.shadow = true;
@@ -1920,6 +2154,32 @@ const DARK_INK: Hsla = Hsla {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mac_has_apples_sizes_and_windows_keeps_the_design() {
+        assert_eq!(fit() == Fit::MAC, cfg!(target_os = "macos"));
+        let m = Fit::MAC;
+        // Table rows 24, sidebar rows 28, one bar of 52 on top, no title bar of Classic's own.
+        assert_eq!(
+            (m.row, m.head, m.side_pitch, m.tool, m.classic_title),
+            (24., 24., 28., 52., 0.)
+        );
+        // The design's 12.5 px body is 13 pt, Apple's body size.
+        assert_eq!((12.5 * m.text * 2.).round() / 2., 13.);
+        // Windows: the sizes before round 24.
+        let d = Fit::DESIGN;
+        assert_eq!(
+            (d.title, d.hero, d.row, d.tool, d.classic_title),
+            (44., 158., 34., 48., 40.)
+        );
+        assert_eq!((d.control, d.space, d.text, d.leading), (1., 1., 1., None));
+    }
+
+    #[test]
+    fn the_system_font_is_shown_by_its_name() {
+        assert_eq!(font_name(SYSTEM), "SF Pro");
+        assert_eq!(font_name(INTER), INTER);
+    }
 
     #[test]
     fn the_tab_colour_follows_the_tab() {
@@ -2108,12 +2368,36 @@ mod tests {
     #[test]
     fn what_tab_reaches_is_scrolled_into_sight() {
         let view = (100., 500.);
-        assert_eq!(scroll_to_show(view, (200., 232.), -50., 900.), None, "in sight");
-        assert_eq!(scroll_to_show(view, (600., 632.), 0., 900.), Some(-144.), "below");
-        assert_eq!(scroll_to_show(view, (60., 92.), -300., 900.), Some(-248.), "above");
-        assert_eq!(scroll_to_show(view, (600., 632.), -890., 900.), Some(-900.), "the end");
-        assert_eq!(scroll_to_show(view, (90., 120.), 0., 900.), None, "the very top");
-        assert_eq!(scroll_to_show(view, (520., 1200.), 0., 900.), Some(-408.), "a tall one");
+        assert_eq!(
+            scroll_to_show(view, (200., 232.), -50., 900.),
+            None,
+            "in sight"
+        );
+        assert_eq!(
+            scroll_to_show(view, (600., 632.), 0., 900.),
+            Some(-144.),
+            "below"
+        );
+        assert_eq!(
+            scroll_to_show(view, (60., 92.), -300., 900.),
+            Some(-248.),
+            "above"
+        );
+        assert_eq!(
+            scroll_to_show(view, (600., 632.), -890., 900.),
+            Some(-900.),
+            "the end"
+        );
+        assert_eq!(
+            scroll_to_show(view, (90., 120.), 0., 900.),
+            None,
+            "the very top"
+        );
+        assert_eq!(
+            scroll_to_show(view, (520., 1200.), 0., 900.),
+            Some(-408.),
+            "a tall one"
+        );
     }
 
     /// One tick box in both looks (round 13): a 16 px square with 4 px corners.
@@ -2309,6 +2593,9 @@ mod tests {
             glyph::DISC,
             glyph::BOOK,
             glyph::SIDE,
+            glyph::QUEUE,
+            glyph::QUEUE_BOTTOM,
+            glyph::BACK,
         ] {
             let key = glyph_key(g).unwrap_or_else(|| panic!("no icon for glyph {g:?}"));
             let path = icon_path(key, false);

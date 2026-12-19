@@ -340,23 +340,44 @@ pub struct Sample {
     pub disk: u64,
 }
 
-#[derive(Debug, Default, Clone)]
+/// Bytes moved, a value a step, oldest first; the last step is the one `end_unix` is in.
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct History {
     pub end_unix: u64,
+    /// Seconds in a step (`ChartSpan::step`): 1 in the half hour.
+    pub step: u64,
+    /// For how many seconds of each step BoltTorrent ran; 0: closed, asleep, or not counted yet.
+    pub secs: Vec<u32>,
     pub up: Vec<u64>,
     /// Air's part of `up`.
     pub air_up: Vec<u64>,
     pub down: Vec<u64>,
     pub disk: Vec<u64>,
+    /// The fastest ten seconds of each step, bytes a second; empty in the half hour, where every
+    /// second is there.
+    pub peak_up: Vec<u64>,
+    pub peak_air_up: Vec<u64>,
+    pub peak_down: Vec<u64>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WindowShare {
     pub info_hash: String,
     pub name: String,
+    /// Air's torrent, though it may have left the list since.
+    pub air: bool,
     pub up: u64,
     pub down: u64,
     pub peers_max: u32,
+}
+
+/// Who moved the most comes first.
+pub(crate) fn largest_first(shares: &mut [WindowShare]) {
+    shares.sort_unstable_by(|a, b| {
+        b.up.saturating_add(b.down)
+            .cmp(&a.up.saturating_add(a.down))
+            .then_with(|| a.info_hash.cmp(&b.info_hash))
+    });
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

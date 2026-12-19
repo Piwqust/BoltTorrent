@@ -15,7 +15,7 @@ use crate::{
     format::{bytes, percent, ratio, speed},
     i18n::{L, Lang, lang},
     present::{Tone, copies, line, tone},
-    theme::{Palette, glyph},
+    theme::{self, Palette, glyph},
     views::{
         health_mark::{SIDE, sign},
         tablo::{
@@ -38,7 +38,8 @@ pub(super) struct Marks {
     pub picked: bool,
     pub hl: bool,
     pub dim: bool,
-    pub ring: bool,
+    /// The details of the selected torrent stand beside the list.
+    pub panel: bool,
 }
 
 impl ListView {
@@ -78,7 +79,6 @@ impl ListView {
         &self,
         f: &Frame,
         picked: &HashSet<&str>,
-        ring: bool,
         extra: Option<AnyElement>,
         p: &Palette,
         window: &mut Window,
@@ -94,9 +94,10 @@ impl ListView {
             .flex_col();
         let n = f.rows.len();
         // One strip width for every row, so the strips stand in one column.
-        let shown = super::viewport::Rows::new(&self.scroll, n, crate::theme::row_h(52.), window);
+        let shown = super::viewport::Rows::new(&self.scroll, n, crate::theme::row_h(crate::theme::grow(crate::theme::fit().tablo_row)), window);
         let strip = self.strip_width(&f.rows[shown.range.clone()], window);
         list = list.children(shown.before());
+        let panel = self.model.read(cx).tablo_panel();
         for i in shown.range.clone() {
             let t = f.rows[i];
             let share = f.shares.as_ref().and_then(|s| s.get(&t.info_hash));
@@ -105,11 +106,7 @@ impl ListView {
                 picked: picked.contains(t.info_hash.as_str()),
                 hl: f.brush && share.is_some(),
                 dim: f.brush && share.is_none(),
-                ring: false,
-            };
-            let marks = Marks {
-                ring: ring && marks.selected,
-                ..marks
+                panel,
             };
             let amount = share
                 .map(|s| if t.kind == Kind::Air { s.up } else { s.down })
@@ -310,6 +307,8 @@ impl ListView {
             false
         };
         let story_shown = fit_story(window, &story, room);
+        // A tooltip says what the row could not: never the words that stand under the pointer.
+        let story_cut = story_shown != story;
         let name_line = div()
             .flex()
             .items_center()
@@ -346,7 +345,7 @@ impl ListView {
                     // grey (the third is for captions).
                     .text_color(if tn == Tone::Red { p.red } else { p.text_2 })
                     .child(story_shown)
-                    .when(tips, |d| d.tooltip(tip(story))),
+                    .when(tips && story_cut, |d| d.tooltip(tip(story))),
             );
 
         // The strip: pieces while it downloads, copies given away in Air.
@@ -357,37 +356,21 @@ impl ListView {
         // In a narrow list the strip gives way to the name: narrower, then gone (the number
         // after it stays).
         let meter: Option<AnyElement> = strip_w.map(|w| {
-            if t.kind == Kind::Air && t.state != StateName::Checking {
-                // «Вехи»: six steps 0–1–2–5–10–20–50 copies, each lit by its share, and the
-                // next milestone after them (when the strip has room for it).
-                let shown = copies(t) as f32;
-                let next = meters::next_mile(f64::from(shown));
+            if gives(t) {
+                // «Вехи»: what it has grown into, the way from the last milestone to the next,
+                // and the next one.
                 div()
                     .id(SharedString::from(format!("copies-{h}")))
-                    .w(px(w))
-                    .py(px(10.))
+                    .py(px(6.))
                     .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .child(
-                        meters::miles(shown, 3., STRIP_H - 1., p.text, meters::ink_soft(p), miss)
-                            .flex_1(),
+                    .when(
+                        matches!(t.state, StateName::Paused | StateName::Queued),
+                        |d| d.opacity(0.55),
                     )
-                    .when(w >= NEXT_MILE_MIN, |d| {
-                        d.child(
-                            div()
-                                .w(px(30.))
-                                .flex_shrink_0()
-                                .whitespace_nowrap()
-                                .text_size(crate::theme::fs(11.))
-                                .line_height(crate::theme::fs(12.))
-                                .text_color(p.text_3)
-                                .font_features(crate::theme::tnum())
-                                .child(next.map(|m| format!("{m}×")).unwrap_or_default()),
-                        )
+                    .child(meters::copies_strip(copies(t), w, p))
+                    .when(tips, |d| {
+                        d.tooltip(tip(crate::miles::title(t, crate::model::unix_now())))
                     })
-                    .when(tips, |d| d.tooltip(tip(copies_title(t))))
                     .into_any_element()
             } else {
                 let fill = fill_of(t);
@@ -444,7 +427,10 @@ impl ListView {
             window,
             cx,
             key("tools"),
-            marks.selected || self.hovered.as_ref() == Some(&h),
+            // The selected torrent has the same buttons in the panel beside it: its row keeps
+            // its speed until the pointer or Tab comes to it.
+            self.hovered.as_ref() == Some(&h)
+                || (marks.selected && (!marks.panel || crate::theme::walking())),
             self.kbd,
         );
         let speed_el = div()
@@ -546,7 +532,7 @@ impl ListView {
         let slot = div()
             .relative()
             .w(px(104.))
-            .h(px(30.))
+            .h(theme::ctl(30.))
             .flex_shrink_0()
             .child(speed_el)
             .child(actions);
@@ -554,7 +540,7 @@ impl ListView {
         // The height follows the density (theme::row_h); the selection mark stays centred. It
         // comes with the row's shade: it fades in from two thirds of its height (never from
         // nothing) and goes the same way.
-        let row_h = crate::theme::row_h(52.);
+        let row_h = crate::theme::row_h(crate::theme::grow(crate::theme::fit().tablo_row));
         let mark_v = sel.max(pk);
         let mark_h = MARK_H * (0.66 + 0.34 * mark_v);
         let el = div()
@@ -589,19 +575,6 @@ impl ListView {
                         .bg(p.k.opacity(mark_v)),
                 )
             })
-            .when(marks.ring, |s| {
-                s.child(
-                    div()
-                        .absolute()
-                        .top(px(2.))
-                        .bottom(px(2.))
-                        .left(px(2.))
-                        .right(px(2.))
-                        .rounded(crate::theme::r(10.))
-                        .border_1()
-                        .border_color(p.k),
-                )
-            })
             .child(state_mark)
             .child(text)
             .children(health)
@@ -618,8 +591,6 @@ const STRIP_W: f32 = 190.;
 const STRIP_MIN: f32 = 64.;
 const STRIP_H: f32 = 6.;
 const STRIP_CELLS: usize = 96;
-/// An Air strip narrower than this leaves out the next milestone («5×») after its steps.
-const NEXT_MILE_MIN: f32 = 120.;
 /// The mark on the selected row's left edge, at full height.
 const MARK_H: f32 = 28.;
 /// The gap between a row's parts.
@@ -703,29 +674,18 @@ fn fill_of(t: &Torrent) -> f32 {
     }
 }
 
-fn copies_title(t: &Torrent) -> String {
-    let c = copies(t);
-    let sent = match lang() {
-        Lang::En => format!("Sent {}, {} of the size", bytes(t.uploaded_bytes), ratio(c)),
-        Lang::Ru => format!(
-            "Отдано {} — это {} от размера",
-            bytes(t.uploaded_bytes),
-            ratio(c)
-        ),
-    };
-    match meters::next_mile(c) {
-        Some(m) => {
-            let left = bytes((u64::from(m) * t.selected_bytes).saturating_sub(t.uploaded_bytes));
-            match lang() {
-                Lang::En => format!("{sent}. {left} more to {m}×"),
-                Lang::Ru => format!("{sent}. До {m}× ещё {left}"),
-            }
-        }
-        None => sent,
+/// Its strip is the road of copies: everything in Air, and a download that is here in full and
+/// gives itself away. One that its limit has stopped keeps the full bar of what is done.
+fn gives(t: &Torrent) -> bool {
+    let files = t.state.on_files();
+    if t.kind == Kind::Air {
+        t.state != StateName::Checking
+    } else {
+        t.finished && !files && !matches!(t.state, StateName::Done | StateName::Error)
     }
 }
 
-fn progress_title(t: &Torrent) -> String {
+pub(super) fn progress_title(t: &Torrent) -> String {
     if t.state == StateName::Moving {
         return crate::present::line(t, None);
     }

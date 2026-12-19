@@ -10,8 +10,10 @@ use std::{
 use crate::{
     api::{Kind, StateName, Torrent},
     i18n::L,
-    model::{Filter, SortKey},
+    layout::{Column, GroupBy},
+    model::{Filter, Order, SortKey},
     present::copies,
+    views::classic::{groups, table},
 };
 
 /// Where a state stands in Air's default order (`ORDER` of List.tsx): trouble first.
@@ -127,9 +129,19 @@ pub fn sorted<'a>(list: &[&'a Torrent], kind: Kind, key: SortKey) -> Vec<&'a Tor
             Kind::Intake => t.selected_bytes as f64,
             Kind::Air => t.total_bytes as f64,
         }),
-        SortKey::Progress => by(&mut v, &|t| share_of(t).0),
+        // How far each has come in its life: the downloads by their share, then, past 100 %,
+        // what is whole by the copies it gave away.
+        SortKey::Progress => by(&mut v, &|t| {
+            let share = share_of(t).0;
+            if share < 1. { share } else { 1. + copies(t) }
+        }),
         SortKey::Added => by(&mut v, &|t| t.added_unix as f64),
         SortKey::Ratio => by(&mut v, &copies),
+        SortKey::Col(c) => v.sort_by(|a, b| {
+            let o = table::cmp(c, a, b);
+            let o = if c.first_desc() { o.reverse() } else { o };
+            o.then_with(|| cmp_names(&a.name, &b.name, false))
+        }),
         SortKey::State => match kind {
             // Unfinished in queue order first, then the finished ones, newest first.
             Kind::Intake => v.sort_by(|a, b| {
@@ -268,7 +280,103 @@ pub fn sort_label(k: SortKey) -> &'static str {
         SortKey::Progress => L("By progress", "по готовности"),
         SortKey::Ratio => L("By amount shared", "по отданному"),
         SortKey::Added => L("By date added", "по дате добавления"),
+        SortKey::Col(c) => match c {
+            Column::Down => L("By download speed", "по приёму"),
+            Column::Up => L("By upload speed", "по отдаче"),
+            Column::Day => L("By sent in 24 hours", "по отданному за сутки"),
+            Column::Peers => L("By peers", "по пирам"),
+            Column::Seeds => L("By seeds", "по сидам"),
+            Column::Uploaded => L("By bytes sent", "по объёму отданного"),
+            Column::Downloaded => L("By bytes received", "по принятому"),
+            Column::Left => L("By bytes left", "по остатку"),
+            Column::Eta => L("By time left", "по времени до конца"),
+            Column::Category => L("By category", "по категории"),
+            Column::Tags => L("By tags", "по меткам"),
+            Column::Tracker => L("By tracker", "по трекеру"),
+            Column::Folder => L("By folder", "по папке"),
+            Column::Finished => L("By date completed", "по дате скачивания"),
+            Column::Seeding => L("By time seeding", "по времени раздачи"),
+            Column::Limits => L("By limits", "по пределам"),
+            Column::Availability => L("By availability", "по доступности"),
+            c => c.label(),
+        },
     }
+}
+
+/// What a click on the heading of `c` sorts by in a list of `scope`: the menu's own line where
+/// there is one that means the same.
+pub fn key_of(c: Column, scope: Option<Kind>) -> SortKey {
+    match c {
+        Column::Name => SortKey::Name,
+        Column::Status => SortKey::State,
+        Column::Size => SortKey::Size,
+        Column::Added => SortKey::Added,
+        Column::Ratio => SortKey::Ratio,
+        // Everything in Air is whole: there only the copies tell one from another.
+        Column::Progress if scope == Some(Kind::Air) => SortKey::Ratio,
+        Column::Progress => SortKey::Progress,
+        Column::Down if scope == Some(Kind::Intake) => SortKey::Speed,
+        Column::Up if scope == Some(Kind::Air) => SortKey::Speed,
+        c => SortKey::Col(c),
+    }
+}
+
+/// Whether the heading of `c` carries the mark of the order `by`: its own key, and what the menu
+/// sorts by when `c` is where that is seen («по скорости» of one list is both speeds together,
+/// the copies are in the progress cell while they have no column of their own).
+pub fn marked(c: Column, scope: Option<Kind>, by: SortKey, ratio_shown: bool) -> bool {
+    by == key_of(c, scope)
+        || match by {
+            SortKey::Speed => scope.is_none() && matches!(c, Column::Down | Column::Up),
+            SortKey::Ratio => c == Column::Progress && !ratio_shown,
+            _ => false,
+        }
+}
+
+/// `sorted_in` the way `order` runs: turned round, the last one first.
+pub fn ordered<'a>(list: &[&'a Torrent], scope: Option<Kind>, order: Order) -> Vec<&'a Torrent> {
+    let mut v = sorted_in(list, scope, order.by);
+    if order.turned {
+        v.reverse();
+    }
+    v
+}
+
+/// The rows of `sorted` under the headings of `by`: the rows, the group of each and the groups'
+/// names. The states are few here, as the order «по состоянию» has them: trouble, what is on its
+/// way (the queue and all), what is given away, what was stopped; the other way round when the
+/// order is `turned`. A heading for each of the ten states would stand over a row or two.
+pub fn gathered<'a>(
+    sorted: &[&'a Torrent],
+    by: GroupBy,
+    turned: bool,
+    now: u64,
+) -> (Vec<&'a Torrent>, Vec<usize>, Vec<String>) {
+    if by != GroupBy::Status {
+        return groups::gather(sorted, by, now);
+    }
+    groups::gather_by(sorted, |t| {
+        let (place, name) = state_group(t);
+        (if turned { 4 - place } else { place }, name.to_owned())
+    })
+}
+
+/// The heading a torrent stands under in the order «по состоянию», and that heading's place.
+pub fn state_group(t: &Torrent) -> (u8, &'static str) {
+    match t.state {
+        StateName::Error => (0, errors_heading()),
+        StateName::Paused | StateName::Done => (4, L("Stopped", "Остановлены")),
+        StateName::WaitingAdapter | StateName::WaitingNetwork => {
+            (3, L("Waiting for network", "Ждут сеть"))
+        }
+        _ if t.kind == Kind::Intake && !t.finished => (1, L("Downloading", "Качаются")),
+        _ => (2, L("Seeding", "Раздаются")),
+    }
+}
+
+/// The one heading in red.
+pub fn errors_heading() -> &'static str {
+    L("Errors", "Ошибки")
 }
 
 // ---- a list of one network, or of both (the merged tab) ---------------------------------------
@@ -547,6 +655,68 @@ pub(crate) mod tests {
         let s1 = order_key(&[&a, &b], SortKey::Speed, 100);
         assert_eq!(s1, order_key(&[&a, &b], SortKey::Speed, 104));
         assert_ne!(s1, order_key(&[&a, &b], SortKey::Speed, 105));
+    }
+
+    #[test]
+    fn progress_goes_on_past_a_hundred_percent_by_the_copies() {
+        let of = |name: &str, kind, have: u64, sent: u64| {
+            let mut t = torrent(name, kind, StateName::Downloading);
+            t.progress_bytes = have;
+            t.uploaded_bytes = sent;
+            t
+        };
+        let (half, done, seed) = (
+            of("half", Kind::Intake, 50, 900),
+            of("done", Kind::Intake, 100, 40),
+            of("seed", Kind::Air, 100, 360),
+        );
+        let list = [&half, &done, &seed];
+        let order = |by, turned| names(&ordered(&list, None, Order { by, turned }));
+        assert_eq!(order(SortKey::Progress, false), ["seed", "done", "half"]);
+        assert_eq!(order(SortKey::Progress, true), ["half", "done", "seed"]);
+        // A column of its own: the biggest first, the other way round when turned.
+        let sent = SortKey::Col(Column::Uploaded);
+        assert_eq!(order(sent, false), ["half", "seed", "done"]);
+        assert_eq!(order(sent, true), ["done", "seed", "half"]);
+    }
+
+    #[test]
+    fn a_heading_and_the_sort_menu_mean_the_same_order() {
+        for scope in [None, Some(Kind::Air), Some(Kind::Intake)] {
+            // Every line of the menu is marked on some heading.
+            for key in sorts_in(scope) {
+                let on = |c: &&Column| marked(**c, scope, key, false);
+                assert!(
+                    crate::layout::ListTable::ALL.iter().any(|c| on(&c)),
+                    "{scope:?} {key:?}"
+                );
+            }
+            // And a click on a heading marks that very heading.
+            for c in crate::layout::ListTable::ALL {
+                assert!(marked(c, scope, key_of(c, scope), true), "{scope:?} {c:?}");
+            }
+        }
+        assert_eq!(key_of(Column::Up, Some(Kind::Air)), SortKey::Speed);
+        assert_eq!(key_of(Column::Up, None), SortKey::Col(Column::Up));
+        assert!(marked(Column::Down, None, SortKey::Speed, true));
+    }
+
+    #[test]
+    fn the_headings_of_states_start_with_trouble() {
+        let _g = crate::i18n::TEST_LOCK.lock();
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let a = torrent("a", Kind::Air, StateName::Seeding);
+        let b = torrent("b", Kind::Intake, StateName::Paused);
+        let c = torrent("c", Kind::Air, StateName::Error);
+        let d = torrent("d", Kind::Intake, StateName::Downloading);
+        let e = torrent("e", Kind::Intake, StateName::Queued);
+        let (rows, of, heads) = gathered(&[&a, &b, &c, &e, &d], GroupBy::Status, false, 0);
+        assert_eq!(heads, ["Errors", "Downloading", "Seeding", "Stopped"]);
+        // Within a group the order is the list's own: the queue's.
+        assert_eq!(names(&rows), ["c", "e", "d", "a", "b"]);
+        assert_eq!(of, [0, 1, 1, 2, 3]);
+        let heads = gathered(&[&a, &b, &c], GroupBy::Status, true, 0).2;
+        assert_eq!(heads, ["Stopped", "Seeding", "Errors"]);
     }
 
     #[test]

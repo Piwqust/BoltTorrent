@@ -18,7 +18,7 @@ use crate::{
     api::Kind,
     i18n::L,
     motion,
-    prefs::Look,
+    prefs::{Flow, Look},
     theme::{self, Palette, mix},
     views::hero,
 };
@@ -194,7 +194,9 @@ impl Skin {
                     .child(c)
             }))
             .child(div().flex_1())
-            .children(right)
+            // A switch is a little taller than the title: the line keeps its height, so the
+            // titles of two panels side by side stand level.
+            .children(right.map(|d| d.my(px(-2.))))
     }
 
     /// A line of quiet text where there is nothing to show yet.
@@ -211,6 +213,40 @@ impl Skin {
             .line_height(theme::fs(17.))
             .text_color(self.p.text_2)
             .child(text.to_owned())
+    }
+
+    /// The colour of the pictures that tell of `flow` in one ink: the page's accent, and for
+    /// what was received alone Intake's. Tablo's, a grey beside Air's colour, is nearer to full
+    /// ink where it has the page to itself.
+    pub fn ink(&self, flow: Flow) -> Hsla {
+        match flow {
+            Flow::All | Flow::Up => self.accent,
+            Flow::Down if self.classic => self.intake,
+            Flow::Down => self.p.text.opacity(if self.p.dark { 0.8 } else { 0.66 }),
+        }
+    }
+
+    /// A square of a map where nothing moved: below the faintest ink, in light themes too.
+    pub fn off(&self) -> Hsla {
+        let c = self.p.piece_miss;
+        c.opacity(c.a * if self.p.dark { 1. } else { 0.55 })
+    }
+
+    /// The line of the period before, behind the one of now.
+    pub fn past(&self) -> Hsla {
+        self.p.text_3.opacity(self.p.text_3.a * 0.6)
+    }
+
+    /// A legend's key with its number beside it (none when `value` is empty).
+    pub fn key_with(&self, color: Hsla, label: &str, value: String) -> Div {
+        self.key(color, label).when(!value.is_empty(), |d| {
+            d.child(
+                self.tnum()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(self.p.text)
+                    .child(value),
+            )
+        })
     }
 
     /// A square of colour and a word: a legend.
@@ -250,6 +286,12 @@ impl Skin {
     pub fn down(&self, c: Hsla) -> Hsla {
         c.opacity(c.a * if self.classic { 0.62 } else { 0.78 })
     }
+}
+
+/// `n` times the size of a text of the design: the room for a few words or figures of it, which
+/// grows with the user's text size (`theme::fs` keeps big sizes as they are).
+pub fn em(size: f32, n: f32) -> Pixels {
+    px((theme::fs(size).as_f32() * n).round())
 }
 
 /// Choices side by side, one of them on: the period switch and the tabs of the panels.
@@ -341,6 +383,7 @@ pub fn segmented(
             let k = if selected { 1. } else { 0. };
             div()
                 .id(SharedString::from(format!("{id}-{i}")))
+                .debug_selector(|| format!("{id}-{i}"))
                 .relative()
                 .h(px(h))
                 .px(px(pad))
@@ -399,7 +442,7 @@ pub fn stat_row(label: &str, value: String, note: String, skin: &Skin) -> Div {
         .child(
             skin.tnum()
                 .flex_shrink_0()
-                .w(px(150.))
+                .w(px(172.))
                 .text_right()
                 .whitespace_nowrap()
                 .overflow_hidden()

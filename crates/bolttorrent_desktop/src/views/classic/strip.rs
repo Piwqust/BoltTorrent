@@ -16,7 +16,7 @@ use crate::{i18n::L, layout::PaneDock, model::PaneTab, theme};
 
 use super::{
     ClassicView, Frame, STRIP_H,
-    ui::{self, tip, tok},
+    ui::{self, tip},
 };
 
 /// Where the selected torrent's name is drawn (`ClassicView::probes`).
@@ -49,7 +49,6 @@ impl ClassicView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = theme::colors(cx);
-        let tk = tok(&p);
         let m = self.model.read(cx);
         let (open, folded) = (m.pane_tab, m.pane_folded);
         let t = f
@@ -169,15 +168,15 @@ impl ClassicView {
             let (hover_bg, press_bg) = (p.raise_2, p.raise_3);
             let hover_fg = p.text;
             // Beside the table (or where the names don't fit) only the open tab says its name;
-            // with no room even for that, it is told by its frame and says it in a tooltip.
+            // with no room even for that, it is told by its ground and says it in a tooltip.
             let icon_only = ((right || level >= 2) && !on) || level >= 3;
-            // The open tab is told by its frame and colour; every tab keeps one weight, so
+            // The open tab is told by its ground and colour; every tab keeps one weight, so
             // switching moves no names.
             strip = strip.child(
                 div()
                     .id(SharedString::from(format!("cl-tab-{tab:?}")))
                     .flex_shrink_0()
-                    .h(px(28.))
+                    .h(theme::ctl(28.))
                     .px(px(if icon_only { 7. } else { 11. }))
                     .rounded(theme::r(7.))
                     .flex()
@@ -186,11 +185,9 @@ impl ClassicView {
                     .whitespace_nowrap()
                     .cursor_pointer()
                     .text_color(if on { p.text } else { p.text_2 })
-                    .when(on, |d| d.bg(tk.card2).border_1().border_color(p.line_2))
+                    .when(on, |d| d.bg(p.raise_3))
                     .when(!on, |d| {
-                        d.border_1()
-                            .border_color(gpui_kit::transparent_black())
-                            .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                        d.hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                             .active(move |s| s.bg(press_bg).text_color(hover_fg))
                     })
                     // The open tab's icon is filled.

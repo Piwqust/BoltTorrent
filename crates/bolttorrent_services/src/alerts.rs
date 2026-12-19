@@ -57,6 +57,8 @@ pub struct Alerts {
     pub io_errors: bool,
     /// A notification when a tracker answers with an error (at most once an hour a torrent).
     pub tracker_errors: bool,
+    /// A note in the window when a torrent reaches a new rank by its copies.
+    pub ranks: bool,
     /// Started when a torrent is added (the same parameters as on completion).
     pub run_on_added: Option<String>,
     /// qBittorrent's "Show console window" (Windows): a console program gets a window.
@@ -71,6 +73,7 @@ impl Default for Alerts {
             added: false,
             io_errors: false,
             tracker_errors: false,
+            ranks: yes(),
             run_on_added: None,
             console: false,
             mail: Mail::default(),

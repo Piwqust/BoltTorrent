@@ -22,7 +22,6 @@ use crate::{
             copy, status_line,
         },
         dialogs::tip,
-        hero::tile as panel,
     },
 };
 
@@ -59,13 +58,17 @@ fn pick(list: &[AwardState]) -> Vec<&AwardState> {
 /// The tile fits the 180 px the Statistics screen gives its lower row at the smallest window:
 /// a line of four badges; the head's caption («Все награды →») opens the gallery.
 /// `docked`: on the main window's Statistics; in the Statistics window of its own the gallery
-/// opens in the main window, which comes forward to show it.
+/// opens in the main window, which comes forward to show it. `panel`: the screen's own card.
 pub(super) fn tile(
     list: &[AwardState],
     model: &Entity<AppModel>,
     docked: bool,
+    panel: Div,
+    wide: bool,
     p: &Palette,
 ) -> Div {
+    // In a window that has the room the trophies take it.
+    let trophy = if wide { 92. } else { 68. };
     let earned = list.iter().filter(|s| s.earned()).count();
     let caption = match lang() {
         Lang::En => format!("{earned} of {} · All awards →", list.len()),
@@ -94,7 +97,7 @@ pub(super) fn tile(
             .hover(move |s| s.bg(hover))
             .active(move |s| s.bg(press))
             .tooltip(tip(copy::name(s)))
-            .child(badge(a, Shown::of(s), 64.))
+            .child(badge(a, Shown::of(s), trophy))
             .child(
                 div()
                     .max_w_full()
@@ -107,7 +110,7 @@ pub(super) fn tile(
                     .text_ellipsis()
                     .child(copy::name(s)),
             )
-            .child(status_line(s, 68., p))
+            .child(status_line(s, trophy + 4., p))
             .on_click(move |_, _, cx| {
                 model.update(cx, |m, cx| m.open_achievements(true, Some(a), cx));
                 if !docked {
@@ -145,7 +148,7 @@ pub(super) fn tile(
         row = row.child(group(L("Latest", "Последние"), &got));
     }
     if !got.is_empty() && !ahead.is_empty() {
-        row = row.child(div().w(px(1.)).h(px(100.)).mt(px(6.)).bg(p.line));
+        row = row.child(div().w(px(1.)).h(px(trophy + 36.)).mt(px(6.)).bg(p.line));
     }
     if !ahead.is_empty() {
         row = row.child(group(L("Next", "Следующие"), &ahead));
@@ -188,7 +191,7 @@ pub(super) fn tile(
                     }
                 }),
         );
-    panel(p)
+    panel
         .flex_1()
         .flex_grow(1.2)
         .min_w_0()

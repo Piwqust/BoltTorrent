@@ -171,7 +171,7 @@ impl DetailsView {
                 .child(ui::input(&r.input, focused, p).border_color(if r.error.is_some() {
                     p.red
                 } else if focused {
-                    p.k
+                    p.text_3
                 } else {
                     p.line_2
                 }))

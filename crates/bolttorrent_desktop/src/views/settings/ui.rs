@@ -3,10 +3,10 @@
 //! # «Группы» (round 11): how to build a page
 //!
 //! The «Группы» look. A page
-//! is a column of **groups**. A group is a plain semibold heading (13 px, no caps, no dot), with
+//! is a column of **groups**. A group is a plain semibold heading (15.5 px, no caps, no dot), with
 //! an optional scope tag such as «↓ Обычная сеть», over **one rounded card** that holds the group's
-//! **rows**, one under another with hairlines between them. A row is a title (13.5 px medium), an
-//! optional hint under it (12 px, quiet) and its control on the right. There is one row system for
+//! **rows**, one under another with hairlines between them. A row is a title (14 px medium), an
+//! optional hint under it (12.5 px, quiet) and its control on the right. There is one row system for
 //! everything: switches, numbers, folders, choices, lists, text areas.
 //!
 //! Everything saves the moment it changes. The frame (`mod.rs`) then shows «Сохранено: <title of
@@ -60,8 +60,13 @@
 //!   `.about(text)` (round 12, «Подписи»: one quiet line under the heading saying what the group
 //!   is for, in plain words, no full stop; search finds it too), `.row(r)`, `.rows(iter)`,
 //!   `.row_if(cond, || r)`, then `.build(p)`. Put the groups in order of how often they are
-//!   needed. A page that draws a group without [`Group`] uses [`group_head`] and, if a «Часто
-//!   нужно» link points into it, [`jump_anchor`].
+//!   needed. Nothing is folded away (round 26, the owner: «зачем какие-то разделы скрывать, если
+//!   и так места достаточно?»): the rare rows come last in their group, the dependents of a
+//!   switch that is off are dimmed (`.sub(false)`). A page that draws a group without [`Group`]
+//!   uses [`group_frame`] inside [`part`] and, if a «Часто нужно» link points into it,
+//!   [`jump_anchor`].
+//! * [`part`]: every group is a part of its page, listed beside it («На этой странице», drawn by
+//!   the frame where there is room): the part being read is lit there, a press goes to one.
 //! * [`Row::new`]`(id, title)` → `.hint(..)`, `.error(Some(..))` (red, instead of the hint),
 //!   `.warn(Some(..))` (amber, instead of the hint: a state to watch out for), `.control(el)`
 //!   (right side), `.lead(el)` (before the title: a square check box),
@@ -77,8 +82,10 @@
 //! * Ready rows: [`switch_row`] (on/off), [`check_row`] (a SQUARE tick box before the title, for
 //!   items of a list: which notifications, which columns), `SettingsView::num_row`
 //!   ([`super::Num`]: a number box with its unit and «без предела» inside), and
-//!   `SettingsView::folder_row` (the one folder control: a path field with a folder icon,
-//!   «Обзор…» and × where clearing makes sense; empty it reads «Не выбрана»).
+//!   `SettingsView::folder_row` (the one folder control: a path field with a folder icon, × inside
+//!   it while there is a folder that may be cleared, and «Обзор…»; empty it reads «Не выбрана»).
+//!   A control never keeps room for a button that is not there: the last thing of every row ends
+//!   on the card's one right edge ([`acts`] for a row of quiet icon buttons).
 //! * Controls for `.control(..)`: [`choice`] (segmented, content-sized), [`button`] (`.c-btn`),
 //!   [`x_btn`] (a quiet × or other icon), [`folder_control`] ([`folder_control_open`]: one that
 //!   is always set, opened by its tail), [`file_control`] (the same for a file: a python.exe),
@@ -171,22 +178,6 @@ fn card_surface(d: Div, p: &Palette) -> Div {
     }
 }
 
-/// *Deprecated: use [`Row::new`] in a [`Group`].* `.set-row`: an elevated rounded setting card
-/// (`p.raise` + hairline border).
-pub fn row(p: &Palette) -> Div {
-    card_surface(
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(16.))
-            .px(px(16.))
-            .py(px(13.))
-            .mb(px(8.)),
-        p,
-    )
-}
-
 /// What a pass over a page is for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -242,6 +233,82 @@ thread_local! {
     static HELP: RefCell<Option<HelpCtx>> = const { RefCell::new(None) };
     /// The row a «Часто нужно» link brought into view, and how strongly it is lit (1 → 0).
     static FLASH: RefCell<Option<(SharedString, f32)>> = const { RefCell::new(None) };
+    /// The parts of the page being built, for its table of contents (`parts_begin`).
+    static PARTS: RefCell<Option<Vec<Part>>> = const { RefCell::new(None) };
+}
+
+/// A part of a page, as the table of contents beside it lists it: its name, and where it was laid
+/// out.
+#[derive(Clone)]
+pub struct Part {
+    pub name: SharedString,
+    /// Air's part where the regular network has one of the same name.
+    pub air: bool,
+    pub at: Spot,
+}
+
+/// From here on the parts of the page are written down ([`part`]).
+pub fn parts_begin() {
+    PARTS.with(|f| *f.borrow_mut() = Some(Vec::new()));
+}
+
+/// The parts of the page built since [`parts_begin`], from its top to its end.
+pub fn parts_end() -> Vec<Part> {
+    PARTS.with(|f| f.borrow_mut().take().unwrap_or_default())
+}
+
+/// The id [`flash`] takes for the whole part `nth` of the page.
+pub fn part_id(nth: usize) -> SharedString {
+    format!("part:{nth}").into()
+}
+
+/// `frame` ([`group_frame`]) as a part of its page: the table of contents lists it by `name`,
+/// and a press there lights it for a moment.
+pub fn part(name: impl Into<SharedString>, air: bool, frame: Div, p: &Palette) -> Div {
+    let Some((at, nth)) = PARTS.with(|f| {
+        let mut f = f.borrow_mut();
+        let parts = f.as_mut()?;
+        let (at, nth) = (Spot::default(), parts.len());
+        parts.push(Part {
+            name: name.into(),
+            air,
+            at: at.clone(),
+        });
+        Some((at, nth))
+    }) else {
+        return frame;
+    };
+    let id = part_id(nth);
+    let lit = FLASH.with(|f| {
+        (f.borrow().as_ref()).filter(|(i, v)| *i == id && *v > 0.001).map(|(_, v)| *v)
+    });
+    // The wash lies under the heading and the card, a little wider than both: a large area, so
+    // half as strong as a row's.
+    let tint = theme::mix(p.k, p.surface, if p.dark { 0.06 } else { 0.05 });
+    div()
+        .debug_selector(move || format!("set-part-at-{nth}"))
+        .relative()
+        .flex_shrink_0()
+        .child(
+            canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {})
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+        )
+        .when_some(lit, |d, v| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(GROUP_GAP - 10.))
+                    .left(px(-12.))
+                    .right(px(-12.))
+                    .bottom(px(-12.))
+                    .rounded(theme::r(18.))
+                    .bg(tint.opacity(v)),
+            )
+        })
+        .child(frame)
 }
 
 /// The page about to be built is shown: the rows and titles that hold `q` (lowercase; empty:
@@ -372,6 +439,34 @@ pub fn search_end(p: &Palette) -> Vec<AnyElement> {
     drawn
 }
 
+/// The rows that answered the search and hold each of `words` (in the name of their section,
+/// `place`, at the least), for the palette: how far the words are (0: all in the title, 1: in
+/// the title and the keywords, 2: elsewhere), the row's id and its title. The pass is over.
+pub fn search_hits(words: &[&str], place: &str) -> Vec<(u8, SharedString, SharedString)> {
+    let found = PASS.with(|f| f.borrow_mut().take()).map_or(Vec::new(), |f| f.found);
+    found
+        .into_iter()
+        .filter_map(|r| {
+            let within = |texts: &[&str]| {
+                words
+                    .iter()
+                    .all(|w| texts.iter().any(|t| word_at(t, w).is_some()))
+            };
+            let hint = r.hint.clone().unwrap_or_default();
+            let far = if within(&[&r.title]) {
+                0
+            } else if within(&[&r.title, r.keywords]) {
+                1
+            } else if within(&[&r.title, r.keywords, &hint, place]) {
+                2
+            } else {
+                return None;
+            };
+            Some((far, r.id, r.title))
+        })
+        .collect()
+}
+
 /// The rows that answered the search, by id; the pass is over.
 #[cfg(test)]
 pub fn search_ids() -> Vec<String> {
@@ -461,70 +556,6 @@ pub fn word_at(text: &str, q: &str) -> Option<std::ops::Range<usize>> {
         }
     }
     None
-}
-
-/// *Deprecated: [`Row`] draws its own title.* `<b>` of a settings row. A title that holds the
-/// search that led to the page is in the tab colour, and the first such title reports where it
-/// is (the page scrolls it into view).
-pub fn title(text: impl Into<SharedString>, p: &Palette) -> Div {
-    let text: SharedString = text.into();
-    let mark = PASS.with(|f| {
-        let mut f = f.borrow_mut();
-        let f = f.as_mut()?;
-        if f.mode != Mode::Page || f.q.is_empty() || !text.to_lowercase().contains(&f.q) {
-            return None;
-        }
-        let first = !f.hit;
-        f.hit = true;
-        Some(first.then(|| f.at.clone()))
-    });
-    div()
-        .relative()
-        .text_size(theme::fs(13.5))
-        .line_height(theme::fs(19.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(if mark.is_some() { p.k } else { p.text })
-        .child(text)
-        .when_some(mark.flatten(), |this, at| {
-            this.child(
-                canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
-            )
-        })
-}
-
-/// *Deprecated: use the «Группы» blocks.* `.set-row small`: the quiet line under a title, in `color` (`.set-err`, `.st-amber`).
-pub fn small(text: impl Into<SharedString>, color: Hsla) -> Div {
-    div()
-        .mt(px(2.))
-        .text_size(theme::fs(12.))
-        .line_height(theme::fs(16.))
-        .text_color(color)
-        .child(text.into())
-}
-
-/// *Deprecated: use the «Группы» blocks.* `.set-row > div:first-child`: the title and, under it, a line.
-pub fn label(
-    title_text: impl Into<SharedString>,
-    line: Option<(SharedString, Hsla)>,
-    p: &Palette,
-) -> Div {
-    div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .child(title(title_text, p))
-        .when_some(line, |this, (t, c)| this.child(small(t, c)))
-}
-
-/// *Deprecated: use the «Группы» blocks.* `.chk-box`: the 18 px tick box.
-#[allow(dead_code)] // kept while pages move; no page uses it any more
-pub fn check_box(on: bool, p: &Palette) -> Div {
-    theme::check_box(on, false, p)
 }
 
 /// Animated 38×22 pill toggle switch keyed by `id`: slides smoothly over `motion::TOGGLE`
@@ -645,54 +676,6 @@ fn seg_item_inner(
             this.child(crate::theme::svg_icon_inherit(icon, 16.))
         })
         .child(text.into())
-}
-
-/// *Deprecated: use the «Группы» blocks.* `.input` (`mono`: `.input-m`) of `width` (None: the whole width) around a text box. Clicks
-/// inside it stay inside, so the card's click-to-blur does not take the focus back.
-pub fn input_box(
-    state: &Entity<InputState>,
-    focused: bool,
-    bad: bool,
-    mono: bool,
-    width: Option<f32>,
-    height: f32,
-    p: &Palette,
-) -> Div {
-    let size = if mono { 12. } else { 13. };
-    let mut input = Input::new(state)
-        .appearance(false)
-        .bordered(false)
-        .h(px(height - 2.))
-        .px_0()
-        .text_size(theme::fs(size));
-    if mono {
-        input = input.font_family(theme::font_mono());
-    }
-    div()
-        .key_spot()
-        .map(|this| match width {
-            Some(w) => this.flex_shrink_0().w(px(w)),
-            None => this.flex_1().min_w_0(),
-        })
-        .h(px(height))
-        .rounded(theme::r(7.))
-        .bg(p.raise_2)
-        .border_1()
-        .border_color(if bad {
-            p.red
-        } else if focused {
-            p.k
-        } else {
-            p.line_2
-        })
-        .px(px(10.))
-        .flex()
-        .items_center()
-        .text_size(theme::fs(size))
-        .text_color(p.text)
-        .when(mono, |this| this.font_family(theme::font_mono()))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(input)
 }
 
 /// `.ibtn`: a 30 px glyph button with its label as a tooltip; attach the click.
@@ -894,9 +877,12 @@ pub fn kbd_chord(keys: &str, p: &Palette) -> Div {
 /// What a press on a row or on one of its buttons does: a page's `cx.listener(…)`.
 pub type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// The width a hint wraps at: about 62 characters of 12 px text.
+/// The room between a card's edge and what is in its rows.
+pub const ROW_X: f32 = 20.;
+
+/// The width a hint wraps at: about 85 characters, so most of them take one line.
 fn hint_width() -> Pixels {
-    px(36. * f32::from(theme::fs(12.)))
+    px(47. * f32::from(theme::fs(12.5)))
 }
 
 /// `--field`: the background of a box (a number, a path, a text area).
@@ -964,7 +950,7 @@ impl Group {
 
     /// «↑ Эфир»: the group is about Air only.
     pub fn air(self) -> Self {
-        self.scope("radio-tower", L("Air", "Эфир"))
+        self.scope(AIR_ICON, L("Air", "Эфир"))
     }
 
     pub fn row(mut self, row: Row) -> Self {
@@ -1015,17 +1001,56 @@ impl Group {
         if self.rows.is_empty() {
             return div().into_any_element();
         }
-        let rows = in_card(self.rows, p);
-        let iconed = self.icon.is_some();
-        div()
-            .mt(px(20.))
-            .flex()
-            .flex_col()
-            .child(heading_with(self.icon, self.title, self.scope, p))
-            .when_some(self.about, |d, a| d.child(about_line(a, iconed, p)))
-            .child(card(rows, p))
-            .into_any_element()
+        let air = self.scope.as_ref().is_some_and(|(icon, _)| *icon == AIR_ICON);
+        let rows = card(in_card(self.rows, p), p);
+        let frame = group_frame(self.icon, self.title.clone(), self.scope, self.about, rows, p);
+        part(self.title, air, frame, p).into_any_element()
     }
+}
+
+/// The icon of the tag «↑ Эфир».
+const AIR_ICON: &str = "radio-tower";
+
+/// The room over a group: more than anything inside one takes, so a page reads as a few blocks.
+pub const GROUP_GAP: f32 = 36.;
+
+/// A group on its page: its heading (the icon, the words, the scope tag), the «что здесь» line
+/// and `content` (its card) under them.
+pub fn group_frame(
+    icon: Option<&'static str>,
+    title: impl IntoElement,
+    scope: Option<(&'static str, SharedString)>,
+    about: Option<SharedString>,
+    content: impl IntoElement,
+    p: &Palette,
+) -> Div {
+    let iconed = icon.is_some();
+    div()
+        .pt(px(GROUP_GAP))
+        .flex()
+        .flex_col()
+        .child(heading_with(icon, title, scope, p))
+        .when_some(about, |d, a| d.child(about_line(a, iconed, p)))
+        .child(div().mt(px(12.)).child(content))
+}
+
+/// A quiet line of the page that is no group («Часто нужно»).
+pub fn line_frame(label: &'static str, content: Div, p: &Palette) -> Div {
+    div()
+        .mt(px(20.))
+        .flex()
+        .items_start()
+        .text_size(theme::fs(12.5))
+        .line_height(theme::fs(18.))
+        .child(
+            div()
+                .flex_shrink_0()
+                .ml(px(2.))
+                .mr(px(14.))
+                .text_color(p.text_3)
+                .child(label),
+        )
+        .child(content.flex_1().min_w_0())
 }
 
 /// The room a group's icon takes before its heading: the «что здесь» line starts under the
@@ -1035,53 +1060,38 @@ const ICON_ROOM: f32 = 26.;
 /// `.g-about`: the quiet line under a group's heading (under its words when it has an icon).
 fn about_line(text: SharedString, iconed: bool, p: &Palette) -> Div {
     div()
-        .mt(px(-4.))
-        .mb(px(9.))
+        .mt(px(3.))
         .ml(px(2. + if iconed { ICON_ROOM } else { 0. }))
         .mr(px(2.))
-        .max_w(px(42. * f32::from(theme::fs(12.))))
-        .text_size(theme::fs(12.))
-        .line_height(theme::fs(16.8))
-        .text_color(p.text_3)
+        .max_w(hint_width())
+        .text_size(theme::fs(13.))
+        .line_height(theme::fs(19.))
+        .text_color(p.text_2)
         .child(super::help::nb(&text))
 }
 
-/// The head of a group a page draws without [`Group`] (Appearance's tiles): the heading with
-/// its icon and the «что здесь» line under it.
-pub fn group_head(
-    icon: Option<&'static str>,
-    title: impl Into<SharedString>,
-    about: Option<&str>,
-    p: &Palette,
-) -> Div {
+/// The icon before a group's heading: 16 px, in the second text colour, in a place as wide for
+/// every group.
+fn heading_icon(i: &'static str, p: &Palette) -> Div {
     div()
+        .flex_shrink_0()
+        .w(px(ICON_ROOM - 8.))
+        .mr(px(8.))
         .flex()
-        .flex_col()
-        .child(heading_with(icon, title.into(), None, p))
-        .when_some(about, |d, a| {
-            d.child(about_line(SharedString::from(a.to_owned()), icon.is_some(), p))
-        })
+        .items_center()
+        .justify_center()
+        .text_color(p.text_2)
+        .child(theme::svg_icon_inherit(i, 16.))
 }
 
-/// [`heading`] with an icon before the words (16 px, in the second text colour).
-pub fn heading_with(
+/// [`heading`] with an icon before the words.
+fn heading_with(
     icon: Option<&'static str>,
     title: impl IntoElement,
     scope: Option<(&'static str, SharedString)>,
     p: &Palette,
 ) -> Div {
-    let text_2 = p.text_2;
-    let lead = icon.map(|i| {
-        div()
-            .flex_shrink_0()
-            .w(px(ICON_ROOM - 8.))
-            .mr(px(8.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(text_2)
-            .child(theme::svg_icon_inherit(i, 16.))
-    });
+    let lead = icon.map(|i| heading_icon(i, p));
     heading(div().flex().items_center().children(lead).child(title), scope, p)
 }
 
@@ -1116,7 +1126,7 @@ fn keep(rows: Vec<Row>, q: &str) -> Vec<Row> {
     out
 }
 
-/// `.g-gh`: the heading of a group (13 px semibold, the scope tag after it).
+/// `.g-gh`: the heading of a group (15.5 px semibold, the scope tag after it).
 pub fn heading(
     title: impl IntoElement,
     scope: Option<(&'static str, SharedString)>,
@@ -1126,24 +1136,20 @@ pub fn heading(
         .flex()
         .items_center()
         .mx(px(2.))
-        .mb(px(8.))
-        .text_size(theme::fs(13.))
-        .line_height(theme::fs(18.))
+        .text_size(theme::fs(15.5))
+        .line_height(theme::fs(22.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.text)
         .child(title)
         .when_some(scope, |d, (icon, text)| d.child(scope_tag(icon, text, p)))
 }
 
-/// The heading of a section's search results: «Передача ›» quiet, then the section.
-pub fn crumb(group: &str, section: &str, p: &Palette) -> Div {
-    heading(crumb_words(group, section, p), None, p)
-}
-
-/// The words of [`crumb`]: «Передача ›» quiet, then the section.
+/// The heading of a section's rows among search results and «Изменено вами»: «Передача ›»
+/// quiet, then the section.
 pub fn crumb_words(group: &str, section: &str, p: &Palette) -> Div {
     div()
         .flex()
+        .flex_wrap()
         .items_center()
         .child(
             div()
@@ -1223,6 +1229,7 @@ pub struct Row {
     label_focus: Option<FocusHandle>,
     /// First and last in its card: its shade on hover takes the card's round corners.
     ends: (bool, bool),
+    slim: bool,
     /// The terms its «?» explains (none: no «?»).
     help: Vec<Term>,
 }
@@ -1253,6 +1260,7 @@ impl Row {
             keywords: "",
             label_focus: None,
             ends: (false, false),
+            slim: false,
             help: Vec::new(),
         }
     }
@@ -1261,7 +1269,6 @@ impl Row {
     pub fn id(&self) -> &SharedString {
         &self.id
     }
-
 
     /// What «Вернуть как было» runs, while the value is not the default.
     pub fn reset(&self) -> Option<Reset> {
@@ -1275,6 +1282,12 @@ impl Row {
         self
     }
 
+    /// A row of a list that is only read (a shortcut and its keys): as low as a line of a table.
+    pub fn slim(mut self) -> Self {
+        self.slim = true;
+        self
+    }
+
     /// The row is the first (`top`) or the last (`bottom`) of its card. [`Group`] says it; a
     /// row drawn alone into a card of its own says `ends(true, true)`.
     pub fn ends(mut self, top: bool, bottom: bool) -> Self {
@@ -1282,9 +1295,11 @@ impl Row {
         self
     }
 
-    /// The quiet line under the title: what it does, what empty means.
+    /// The quiet line under the title: what it does, what empty means. Only what the title does
+    /// not already say; an empty one is none.
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.hint = Some(hint.into());
+        let hint = hint.into();
+        self.hint = (!hint.is_empty()).then_some(hint);
         self
     }
 
@@ -1434,6 +1449,7 @@ impl Row {
             keywords: _,
             label_focus,
             ends,
+            slim,
             help,
         } = self;
         let indent = sub.is_some();
@@ -1465,7 +1481,32 @@ impl Row {
             }
         };
 
-        let size = if indent { 13. } else { 13.5 };
+        // «Вернуть как было», quiet and only under the pointer, follows the title and the dot it
+        // answers: at the control it would keep an empty place beside every changed one. In
+        // «Изменено вами» it is a button before the control, in view on every row.
+        let listed = mode == Mode::Changed;
+        let reset_btn = reset.filter(|_| !inert).map(|f| {
+            let reset_id = SharedString::from(format!("{id}-reset"));
+            let btn = if listed {
+                button(reset_id, Some("undo-2"), L("Reset", "Вернуть"), p)
+            } else {
+                x_btn(reset_id, "undo-2", L("Reset to default", "Вернуть как было"), p)
+                    // No higher than the title's line.
+                    .my(px(-5.))
+                    .ml(px(4.))
+                    .opacity(0.)
+                    .group_hover(group.clone(), |s| s.opacity(1.))
+                    .focus(|s| s.opacity(1.))
+            };
+            btn.on_click(move |e, window, cx| {
+                cx.stop_propagation();
+                f(e, window, cx)
+            })
+            .into_any_element()
+        });
+        let (in_title, reset_btn) = if listed { (None, reset_btn) } else { (reset_btn, None) };
+
+        let size = if indent { 13.5 } else { 14. };
         let title_line = div()
             .flex()
             .items_center()
@@ -1474,7 +1515,7 @@ impl Row {
                 div()
                     .min_w_0()
                     .text_size(theme::fs(size))
-                    .line_height(theme::fs(size + 5.))
+                    .line_height(theme::fs(size + 6.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if inert { p.text_3 } else { p.text })
                     .when(mono, |d| {
@@ -1493,18 +1534,22 @@ impl Row {
                         .bg(p.k),
                 )
             })
-            .children(help_btn);
+            .children(help_btn)
+            .children(in_title);
         let line = match (error, warn, hint) {
             (Some(e), _, _) => Some(div().text_color(p.red).child(e)),
             (None, Some(w), _) => Some(div().text_color(warn_color(p)).child(w)),
-            (None, None, Some(h)) => Some(div().text_color(p.text_3).child(marked(h))),
+            (None, None, Some(h)) => {
+                let quiet = if inert { p.text_3 } else { p.text_2 };
+                Some(div().text_color(quiet).child(marked(h)))
+            }
             _ => None,
         }
         .map(|d| {
-            d.mt(px(2.))
+            d.mt(px(3.))
                 .max_w(hint_width())
-                .text_size(theme::fs(12.))
-                .line_height(theme::fs(16.8))
+                .text_size(theme::fs(12.5))
+                .line_height(theme::fs(18.))
         });
 
         // The text takes the room the control leaves, and never less than about 220 px: a
@@ -1548,26 +1593,6 @@ impl Row {
             None => column(text),
         };
 
-        let reset_btn = reset.filter(|_| !inert).map(|f| {
-            let reset_id = SharedString::from(format!("{id}-reset"));
-            if mode == Mode::Changed {
-                // «Изменено вами»: «Вернуть» is in view on every row.
-                return button(reset_id, Some("undo-2"), L("Reset", "Вернуть"), p)
-                    .on_click(move |e, window, cx| {
-                        cx.stop_propagation();
-                        f(e, window, cx)
-                    })
-                    .into_any_element();
-            }
-            x_btn(reset_id, "undo-2", L("Reset to default", "Вернуть как было"), p)
-                .opacity(0.)
-                .group_hover(group.clone(), |s| s.opacity(1.))
-                .on_click(move |e, window, cx| {
-                    cx.stop_propagation();
-                    f(e, window, cx)
-                })
-                .into_any_element()
-        });
         let cover = |d: Div| -> Div { if inert { d.opacity(0.5) } else { d } };
 
         let raise_2 = p.raise_2;
@@ -1578,11 +1603,16 @@ impl Row {
             .relative()
             .w_full()
             .flex()
-            .min_h(px(if indent { 48. } else { 54. }))
-            .pt(px(11.))
-            .pb(px(11.))
-            .pr(px(12.))
-            .pl(px(if indent { 40. } else { 16. }))
+            .min_h(px(if slim {
+                40.
+            } else if indent {
+                54.
+            } else {
+                60.
+            }))
+            .py(px(if slim { 7. } else { 14. }))
+            .pr(px(ROW_X))
+            .pl(px(if indent { ROW_X + 24. } else { ROW_X }))
             .when(ends.0, |d| d.rounded_t(theme::r_in(12., 1.)))
             .when(ends.1, |d| d.rounded_b(theme::r_in(12., 1.)))
             // Brought into view by «Часто нужно»: a soft wash of the tab colour that fades.
@@ -1602,7 +1632,7 @@ impl Row {
                 d.child(
                     div()
                         .absolute()
-                        .left(px(22.))
+                        .left(px(ROW_X + 6.))
                         .top_0()
                         .h(gpui_kit::relative(0.5))
                         .w(px(10.))
@@ -1632,7 +1662,7 @@ impl Row {
         if wide {
             row = row
                 .flex_col()
-                .gap(px(10.))
+                .gap(px(12.))
                 .child(
                     div()
                         .w_full()
@@ -1644,22 +1674,22 @@ impl Row {
                 )
                 .children(control.map(|c| cover(div().relative().w_full().child(c))));
         } else {
-            // «Вернуть как было» comes before the control, so the controls of a card stay in
-            // one line at its right edge whether a row is changed or not.
+            // «Вернуть» comes before the control, so the controls of a card stay in one line at
+            // its right edge.
             let controls = (control.is_some() || reset_btn.is_some()).then(|| {
                 div()
                     .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(8.))
                     .children(reset_btn)
                     .children(control.map(|c| cover(div().relative().child(c))))
             });
             row = row
                 .flex_wrap()
                 .items_center()
-                .gap_x(px(18.))
-                .gap_y(px(10.))
+                .gap_x(px(24.))
+                .gap_y(px(12.))
                 .child(text)
                 .children(controls);
         }
@@ -1786,10 +1816,7 @@ fn help_button(
         .cursor_pointer()
         .hover(move |s| s.bg(raise_2).text_color(text))
         .key_spot()
-        .focus_visible({
-            let k = p.k;
-            move |s| s.border_1().border_color(k)
-        })
+        .focus_visible(theme::key_wash)
         .on_click(move |e, window, cx| {
             cx.stop_propagation();
             let at = match e {
@@ -1940,6 +1967,9 @@ pub(in crate::views) fn help_card(
 pub fn and_air(air: bool, hint: &str, more: &str) -> String {
     if !air {
         return hint.to_owned();
+    }
+    if hint.is_empty() {
+        return more.to_owned();
     }
     let stop = if hint.ends_with(['.', '!', '?']) { "" } else { "." };
     format!("{hint}{stop} {more}")
@@ -2150,9 +2180,53 @@ pub fn x_btn(
         .tooltip(tip(label.into()))
 }
 
+/// The quiet icon buttons ([`x_btn`]) at the end of a row: the last icon, not the empty part of
+/// its button, ends on the line of the other rows' controls.
+pub fn acts() -> Div {
+    div().flex().items_center().gap(px(2.)).mr(px(-6.))
+}
+
+/// A quiet icon button inside a field, at its right end: × that empties it, or open.
+pub fn field_btn(
+    id: impl Into<SharedString>,
+    glyph: &'static str,
+    label: &str,
+    p: &Palette,
+) -> gpui_kit::Stateful<Div> {
+    let id: SharedString = id.into();
+    crate::views::dialogs::icon_button(
+        id.clone(),
+        theme::svg_icon_inherit(glyph, if glyph == "x" { 12. } else { 16. }),
+        22.,
+        28.,
+        6.,
+        p.text_3,
+        p.text,
+        p,
+    )
+    .debug_selector(move || id.to_string())
+    .tooltip(tip(label.to_owned()))
+}
+
+/// A text box with a button of its own ([`field_btn`]) at its right end, over the box.
+pub fn with_btn(boxed: Div, btn: Option<impl IntoElement>) -> Div {
+    div().relative().flex_shrink_0().child(boxed).when_some(btn, |d, b| {
+        d.child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right(px(4.))
+                .flex()
+                .items_center()
+                .child(b),
+        )
+    })
+}
+
 /// `.c-path`: the one folder control: the folder in a field with a folder icon («Не выбрана»
-/// when there is none), «Обзор…» (`browse`) and, where the folder may be empty, × (`clear`,
-/// shown only while there is one). Use it through `SettingsView::folder_row`.
+/// when there is none) and «Обзор…» (`browse`); where the folder may be empty, × inside the
+/// field while there is one (`clear`). Use it through `SettingsView::folder_row`.
 pub fn folder_control(
     id: &str,
     path: Option<&str>,
@@ -2173,8 +2247,8 @@ pub fn folder_control(
     )
 }
 
-/// [`folder_control`] for a folder that is always there (the log's): its tail opens it in
-/// Explorer (`open`) instead of clearing it.
+/// [`folder_control`] for a folder that is always there (the log's): the button inside the field
+/// opens it in Explorer (`open`) instead of clearing it.
 pub fn folder_control_open(
     id: &str,
     path: &str,
@@ -2194,8 +2268,8 @@ pub fn folder_control_open(
 }
 
 /// The file sibling of [`folder_control`] (a program, a python.exe): the file in a field with a
-/// file icon (`empty` says what no file means: «Находится сам»), «Обзор…» (`browse`) and,
-/// where no file is allowed, × (`clear`, with its tooltip; shown only while there is one).
+/// file icon (`empty` says what no file means: «Находится сам») and «Обзор…» (`browse`); where no
+/// file is allowed, × inside the field while there is one (`clear`, with its tooltip).
 pub fn file_control(
     id: &str,
     path: Option<&str>,
@@ -2210,8 +2284,12 @@ pub fn file_control(
     path_control(id, "file", path, empty, browse, clear, p)
 }
 
+/// The width of a field that holds a path, with the button after it.
+const PATH_W: f32 = 312.;
+
 /// `.c-path` with its icon, what an empty one says and its tail: a quiet icon button (×, or
-/// open), or the room of one, so that the paths of a card line up.
+/// open) inside the field, only when there is one. So «Обзор…» always ends the row, and the
+/// paths of a card line up.
 fn path_control(
     id: &str,
     icon: &'static str,
@@ -2221,6 +2299,12 @@ fn path_control(
     tail: Option<(OnClick, &'static str, &str)>,
     p: &Palette,
 ) -> Div {
+    let tail = tail.map(|(f, glyph, label)| {
+        let which = if glyph == "x" { "clear" } else { glyph };
+        field_btn(format!("{id}-{which}"), glyph, label, p).on_click(f)
+    });
+    // What an empty field says may be a path too (the Python that was found).
+    let whole = path.or(Some(empty).filter(|e| e.contains(['\\', '/'])));
     let value = div()
         .id(SharedString::from(format!("{id}-path")))
         .flex_1()
@@ -2229,7 +2313,8 @@ fn path_control(
         .flex()
         .items_center()
         .gap(px(8.))
-        .px(px(10.))
+        .pl(px(10.))
+        .pr(px(if tail.is_some() { 4. } else { 10. }))
         .rounded(theme::r(7.))
         .border_1()
         .border_color(p.line_2)
@@ -2241,29 +2326,17 @@ fn path_control(
         .child(theme::svg_icon(icon, 16., p.text_3))
         .child(
             div()
+                .id(SharedString::from(format!("{id}-path-text")))
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .child(path.map_or_else(|| empty.to_owned(), str::to_owned)),
+                .child(path.map_or_else(|| empty.to_owned(), str::to_owned))
+                .when_some(whole, |d, f| d.tooltip(tip(f.to_owned()))),
         )
-        .when_some(path, |d, f| d.tooltip(tip(f.to_owned())));
-    let tail = match tail {
-        Some((f, glyph, label)) => {
-            let which = if glyph == "x" { "clear" } else { glyph };
-            x_btn(
-                SharedString::from(format!("{id}-{which}")),
-                glyph,
-                label.to_owned(),
-                p,
-            )
-            .on_click(f)
-            .into_any_element()
-        }
-        None => div().flex_shrink_0().w(px(28.)).into_any_element(),
-    };
+        .children(tail);
     div()
         .flex_shrink_0()
-        .w(px(340.))
+        .w(px(PATH_W))
         .flex()
         .items_center()
         .gap(px(6.))
@@ -2272,7 +2345,6 @@ fn path_control(
             button(SharedString::from(format!("{id}-pick")), None, L("Browse…", "Обзор…"), p)
                 .on_click(browse),
         )
-        .child(tail)
 }
 
 /// `.c-num`: a number box 140 px wide (more at a larger text size) with its unit inside on the
@@ -2309,7 +2381,7 @@ pub fn num_box(
         .border_color(if bad {
             p.red
         } else if focused {
-            p.k
+            p.text_3
         } else {
             p.line_2
         })
@@ -2384,7 +2456,7 @@ pub fn text_box_inert(
         .border_color(if bad {
             p.red
         } else if focused {
-            p.k
+            p.text_3
         } else {
             p.line_2
         })
@@ -2420,11 +2492,12 @@ pub fn text_area(focused: bool, bad: bool, p: &Palette) -> Div {
         .border_color(if bad {
             p.red
         } else if focused {
-            p.k
+            p.text_3
         } else {
             p.line_2
         })
-        .px(px(10.))
+        // The text editor has 10 px of its own.
+        .px(px(1.))
         .py(px(4.))
         .text_size(theme::fs(12.))
         .text_color(p.text)

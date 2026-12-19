@@ -198,16 +198,22 @@ fn card(
         line.items_center()
     };
     // Beside several lines of a narrow toast the dot stands at the first.
-    let dot = div()
-        .flex_shrink_0()
-        .size(px(7.))
-        .rounded_full()
-        .bg(color)
-        .when(narrow, |d| d.mt(theme::fs(7.)));
+    let dot = match t.icon {
+        Some(icon) => theme::svg_icon_as(icon, 16., color, true)
+            .when(narrow, |d| d.mt(theme::fs(2.))),
+        None => div()
+            .flex_shrink_0()
+            .size(px(7.))
+            .rounded_full()
+            .bg(color)
+            .when(narrow, |d| d.mt(theme::fs(7.))),
+    };
+    // The words start past the dot (or the icon): so do the button and the bar under them.
+    let words = if t.icon.is_some() { 26. } else { 17. };
     let mut under = None;
     line = if t.awards.is_empty() {
         let action = if narrow {
-            under = action.map(|a| div().pl(px(17.)).flex().child(a));
+            under = action.map(|a| div().pl(px(words)).flex().child(a));
             None
         } else {
             action
@@ -274,7 +280,7 @@ fn card(
             d.child(
                 div()
                     // In line with the words: past the dot, or under the badges.
-                    .pl(px(if narrow && !t.awards.is_empty() { 0. } else { 17. }))
+                    .pl(px(if narrow && !t.awards.is_empty() { 0. } else { words }))
                     .pr(px(if t.power.is_some() { 6. } else { 34. }))
                     .child(meters::meter(l, 3., p.text_3, p.piece_miss).w_full()),
             )
@@ -289,7 +295,7 @@ fn corner(m: &AppModel, window: &Window, cx: &gpui_kit::App) -> Spot {
     use crate::layout::{InspectorDock, LIST_MIN};
     let vp = window.viewport_size();
     let (vw, vh) = (vp.width.as_f32(), vp.height.as_f32());
-    let plain = Spot::right(16., size::STATUS_BAR + 12.);
+    let plain = Spot::right(16., size::status_bar() + 12.);
     match m.look() {
         Look::Classic => crate::views::classic::toast_room(
             &m.prefs.layout.classic,

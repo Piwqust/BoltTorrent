@@ -189,8 +189,8 @@ impl DropHalves {
             .unwrap_or(1.);
         let p = theme::colors(cx);
         let (top, bottom) = match look {
-            Look::Tablo => (sz::TITLE_BAR, sz::STATUS_BAR),
-            Look::Classic => (classic::TITLE_H + classic::TOOL_H, classic::STATUS_H),
+            Look::Tablo => (sz::title_bar(), sz::status_bar()),
+            Look::Classic => (classic::title_h() + classic::tool_h(), classic::status_h()),
         };
         let areas = if model.read(cx).air_on() {
             let vpn = model
@@ -390,8 +390,8 @@ fn half(
         .p(px(24.))
         .rounded(theme::r(18.))
         .border_2()
-        .border_color(if on { p.k } else { p.line_2 })
-        .bg(if on { p.card2 } else { p.bg_2 })
+        .border_color(if on { theme::picked_bg(p) } else { p.line_2 })
+        .bg(if on { theme::picked_bg(p) } else { p.bg_2 })
         .text_center()
         .child(circle)
         .child(

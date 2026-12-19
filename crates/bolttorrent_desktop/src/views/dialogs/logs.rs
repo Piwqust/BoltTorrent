@@ -2,9 +2,10 @@
 //! a search, a pause of the stream and a copy of what is shown. The lines are in
 //! `AppModel::log_lines`; the list sticks to the bottom unless the reader scrolled up.
 //!
-//! Its second page is the engine's event journal (`AppModel::events`: adapter drops, finished
-//! downloads, tracker errors, copies sent), the one Tablo shows in its side panel, so Classic
-//! has it too.
+//! Its first page is the engine's event journal (`AppModel::events`: adapter drops, finished
+//! downloads, tracker errors, copies sent), what «Журнал» of the status bar opens: what happened,
+//! for anybody. Then the refused addresses (`logs_peers`), and the log itself, for who looks for
+//! a cause (Ctrl+L).
 
 use crate::theme::KeyStop as _;
 use std::rc::Rc;
@@ -814,11 +815,12 @@ impl Render for LogsView {
             .rounded(theme::r(8.))
             .bg(p.raise_2);
         for (id, label, on) in [
-            ("pg-log", L("Log", "Журнал"), log_page),
             ("pg-events", L("Events", "События"), events),
-            ("pg-peers", L("Peers", "Пиры"), peers),
+            ("pg-peers", L("Refused", "Отказано"), peers),
+            ("pg-log", L("Technical", "Технический"), log_page),
         ] {
-            pages = pages.child(seg(id, label, on, &p).on_click(cx.listener(
+            let page = seg(id, label, on, &p).debug_selector(move || id.into());
+            pages = pages.child(page.on_click(cx.listener(
                 move |this, _, _, cx| {
                     let (events, peers) = (id == "pg-events", id == "pg-peers");
                     if (events, peers) != (this.events, this.peers) {
@@ -854,7 +856,7 @@ impl Render for LogsView {
                     .bg(p.raise_2)
                     .border_1()
                     .border_color(if focused {
-                        p.k
+                        p.text_3
                     } else {
                         gpui_kit::transparent_black()
                     })

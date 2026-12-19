@@ -1,7 +1,7 @@
 //! The row of tiles at the top of a tab (Tablo; it took the hero's place), 158 px high.
 //!
-//! The first tile is the tab's speed in big figures over half an hour of traffic in solid
-//! columns, with the engine's events riding over them as signs (▲ ✓ ! ✕, round 13 «Знаки»: a
+//! The first tile is the tab's speed in big figures over half an hour of traffic (or as much as
+//! its button says, up to a month: `ChartSpan`) in solid columns, with the engine's events riding over them as signs (▲ ✓ ! ✕, round 13 «Знаки»: a
 //! click opens the journal at the event) and the brush that picks a stretch (drag, or ← → with
 //! Shift). Then three small tiles: Intake shows upload, the queue and today; Air the
 //! adapter, the copies given away and today.
@@ -31,14 +31,16 @@ use gpui_kit::{
 
 use crate::{
     api::{
-        AfterDone, EngineEvent, EventKind, History, IntakeLink, Kind, Link, Snapshot, StateName,
-        WindowShare,
+        AfterDone, ChartSpan, EngineEvent, EventKind, History, IntakeLink, Kind, Link, Snapshot,
+        StateName, WindowShare,
     },
     app::CloseTop,
-    format::{NB, ago, bytes, clock, duration, local, month_short, speed, speed_parts},
+    format::{NB, bytes, clock, duration, local, month_short, speed, speed_parts, weekday_short},
     i18n::{L, Lang, count, lang, plural},
     layout::Tile,
-    model::{self, AppModel, Brush, SettingsSection},
+    miles::{Place, left_to, mile},
+    model::{AppModel, Brush, SettingsSection},
+    model_chart::{ChartAt, span_name, span_short},
     motion,
     present::{EventTone, after_colon, engine_text, event_for, event_text, event_tone},
     theme::{self, Palette},
@@ -59,19 +61,29 @@ use crate::{
 struct TileMove(Tile);
 
 /// The height of a tile's title, which is its drag handle.
-const HANDLE_H: f32 = 32.;
+fn handle_h() -> f32 {
+    (32. * k()).round()
+}
 
-/// Half an hour, in seconds.
-const SPAN: u64 = model::SPAN as u64;
-const H: f32 = theme::size::HERO;
+/// The row's height, and its share of the design's height, which the parts inside follow.
+fn h() -> f32 {
+    theme::size::hero()
+}
+fn k() -> f32 {
+    h() / theme::Fit::DESIGN.hero
+}
 /// The height of the row in its compact form (Ctrl+H).
 pub const COMPACT_H: f32 = 52.;
 /// The chart: the pitch of its columns (a column and its gap), their height, and the band for
 /// the event marks above them.
 const PITCH: f32 = 6.3;
-const BARS_H: f32 = 38.;
+fn bars_h() -> f32 {
+    (38. * k()).round()
+}
 const MARKS_H: f32 = 9.;
-const CHART_H: f32 = MARKS_H + BARS_H;
+fn chart_h() -> f32 {
+    MARKS_H + bars_h()
+}
 /// The chart's width before its first paint.
 const FIRST_WIDTH: f32 = 320.;
 /// The three small tiles.
@@ -113,31 +125,37 @@ fn fitting(order: &[Tile], room: f32) -> Vec<Tile> {
     out
 }
 /// The size of the big figure and of the small tiles' figures, and of their units.
-const BIG: f32 = 48.;
-const SMALL: f32 = 30.;
+fn big_size() -> f32 {
+    (48. * k()).round()
+}
+fn small_size() -> f32 {
+    (30. * k()).round()
+}
 const UNIT: f32 = 13.;
 
-/// Averages the seconds of the half hour into `n` columns; a column before the history begins
-/// is `None`.
-fn columns(vals: &[u64], n: usize) -> Vec<Option<f64>> {
-    let span = SPAN as i64;
-    let n = n.max(1) as i64;
-    // Seconds before the history begins.
-    let offset = span - vals.len() as i64;
-    (0..n)
+/// The steps of the history a column of `n` shows, out of `total`.
+fn steps_of(c: usize, n: usize, total: usize) -> std::ops::Range<usize> {
+    let n = n.max(1);
+    let a = c * total / n;
+    a..((c + 1) * total / n).max(a + 1)
+}
+
+/// The speeds of `total` steps (the last of them are `vals`) in `n` columns, each an average
+/// over the time BoltTorrent ran (`secs`); `None` where it did not, or before the history begins.
+fn columns(vals: &[u64], secs: &[u32], total: usize, n: usize) -> Vec<Option<f64>> {
+    // Steps before the history begins.
+    let offset = total.saturating_sub(vals.len());
+    (0..n.max(1))
         .map(|c| {
-            let a = c * span / n;
-            let z = ((c + 1) * span / n).max(a + 1);
-            let (mut s, mut k) = (0f64, 0u32);
-            for i in a..z {
-                let j = i - offset;
-                if j < 0 {
+            let (mut sum, mut ran) = (0f64, 0u64);
+            for i in steps_of(c, n, total) {
+                let Some(j) = i.checked_sub(offset) else {
                     continue;
-                }
-                s += vals.get(j as usize).copied().unwrap_or(0) as f64;
-                k += 1;
+                };
+                sum += vals.get(j).copied().unwrap_or(0) as f64;
+                ran += u64::from(secs.get(j).copied().unwrap_or(0));
             }
-            (k > 0).then(|| s / k as f64)
+            (ran > 0).then(|| sum / ran as f64)
         })
         .collect()
 }
@@ -176,9 +194,22 @@ fn lost_spans(events: &[EngineEvent], now: u64, up: bool) -> Vec<(u64, u64)> {
     out
 }
 
-/// The events each tab marks on its chart.
-fn marked(mode: Kind, k: EventKind) -> bool {
+/// A chart of a day and more: an event is a point on it, not a moment.
+fn far(span: ChartSpan) -> bool {
+    span.secs() >= ChartSpan::Day.secs()
+}
+
+/// On the chart of a day and more only a loss of the adapter this long has a mark: most are the
+/// seconds a VPN takes to connect again.
+const LONG_LOSS: u64 = 300;
+
+/// The events each tab marks on its chart. The chart of a day and more leaves out what comes by
+/// the dozen: the checks of every start, a tracker that does not answer.
+fn marked(mode: Kind, span: ChartSpan, k: EventKind) -> bool {
     use EventKind::*;
+    if far(span) && matches!(k, CheckDone | TrackerError) {
+        return false;
+    }
     match mode {
         Kind::Air => matches!(
             k,
@@ -266,26 +297,86 @@ pub(crate) fn since(t: u64, now: u64) -> String {
     }
 }
 
-/// Where the seconds of the half hour are: x of a time and the time under an x.
+/// A moment as the chart says it: the clock, with the day where the chart has several.
+fn moment(t: u64, span: ChartSpan, seconds: bool) -> String {
+    match day_of(t, span) {
+        Some(day) => format!("{day} {}", clock(t, false)),
+        None => clock(t, seconds),
+    }
+}
+
+/// The day of a moment for the charts longer than one: "Thu" in a week, "5 Dec," in a month.
+fn day_of(t: u64, span: ChartSpan) -> Option<String> {
+    use chrono::Datelike as _;
+    let at = local(t);
+    match span {
+        ChartSpan::Week => {
+            Some(weekday_short(at.weekday().num_days_from_sunday() as usize).to_owned())
+        }
+        ChartSpan::Month => {
+            let date = at.date_naive();
+            Some(format!("{}{NB}{},", date.day(), month_short(date)))
+        }
+        _ => None,
+    }
+}
+
+/// A stretch of the chart: "14:02–14:08", "Thu 18:00–21:00", "Thu 18:00 – Fri 03:00".
+fn stretch(from: u64, to: u64, span: ChartSpan) -> String {
+    if day_of(from, span) == day_of(to, span) {
+        format!("{}–{}", moment(from, span, false), clock(to, false))
+    } else {
+        format!("{} – {}", moment(from, span, false), moment(to, span, false))
+    }
+}
+
+/// Where the seconds of the chart are: x of a time and the time under an x.
 #[derive(Clone, Copy, Debug)]
 struct Axis {
     start: u64,
+    /// Seconds in a step of the history, and how many steps.
+    step: u64,
+    total: usize,
     w: f32,
 }
 
 impl Axis {
-    fn new(end: u64, w: f32) -> Self {
+    /// The chart ends with the step `end` is in.
+    fn new(span: ChartSpan, end: u64, w: f32) -> Self {
+        let step = span.step();
         Axis {
-            start: end.saturating_sub(SPAN - 1),
+            start: (end / step * step).saturating_sub(span.secs() - step),
+            step,
+            total: (span.secs() / step) as usize,
             w: w.max(1.),
         }
     }
+    /// From the first second to the last one.
+    fn secs(&self) -> f64 {
+        (self.total as u64 * self.step - 1) as f64
+    }
     fn x_of(&self, t: u64) -> f32 {
-        (t as f64 - self.start as f64) as f32 / (SPAN - 1) as f32 * self.w
+        ((t as f64 - self.start as f64) / self.secs()) as f32 * self.w
     }
     fn t_of(&self, x: f32) -> u64 {
         let x = x.clamp(0., self.w);
-        self.start + ((x / self.w) * (SPAN - 1) as f32).round() as u64
+        self.start + (f64::from(x / self.w) * self.secs()).round() as u64
+    }
+    /// The step a time is in.
+    fn step_of(&self, t: u64) -> usize {
+        ((t.saturating_sub(self.start) / self.step) as usize).min(self.total - 1)
+    }
+    /// The first second of a column of `n`.
+    fn column(&self, c: usize, n: usize) -> u64 {
+        self.start + (c * self.total / n.max(1)) as u64 * self.step
+    }
+    /// A stretch between two times, in whole steps: what it says is what it counts.
+    fn brush(&self, from: u64, to: u64) -> Brush {
+        let cut = |t: u64| self.start + self.step_of(t) as u64 * self.step;
+        Brush {
+            from: cut(from),
+            to: cut(to) + self.step - 1,
+        }
     }
 }
 
@@ -293,7 +384,7 @@ impl Axis {
 struct Scene {
     cols: Vec<Option<f64>>,
     peak: f64,
-    /// Nothing moved in the whole half hour.
+    /// Nothing moved in the whole span.
     empty: bool,
     lost: Vec<bool>,
     hover: Option<usize>,
@@ -306,15 +397,15 @@ struct Scene {
 }
 
 /// The columns: one a pitch, two device pixels of air between them, a faint ghost of the full
-/// height behind each (the board's panel). A stretch without the adapter is a red floor. A half
-/// hour with no traffic at all shows only the floor of each column: a row of full-height ghosts
-/// and nothing in them read as a chart at its top.
+/// height behind each (the board's panel). A stretch without the adapter is a red floor. Where
+/// BoltTorrent was not running, and in a span with no traffic at all, only the floor of each
+/// column shows: a row of full-height ghosts and nothing in them read as a chart at its top.
 fn paint_columns(s: &Scene, bounds: Bounds<Pixels>, window: &mut Window) {
     let snap = Snap::new(window);
     let n = s.cols.len();
     let left = snap.edge(bounds.origin.x.as_f32());
     let top = bounds.origin.y.as_f32() + MARKS_H;
-    let bottom = top + BARS_H;
+    let bottom = top + bars_h();
     let gap = 2. * snap.one();
     for (x, v) in s.cols.iter().enumerate() {
         let x0 = left + x as f32 * s.pitch;
@@ -325,7 +416,7 @@ fn paint_columns(s: &Scene, bounds: Bounds<Pixels>, window: &mut Window) {
             snap.rect(window, [x0, bottom - 2., x1, bottom], [0.; 4], s.red);
             continue;
         }
-        if s.empty {
+        if s.empty || v.is_none() {
             let floor = Hsla {
                 a: (s.off.a * 2.).min(1.),
                 ..s.off
@@ -345,7 +436,7 @@ fn paint_columns(s: &Scene, bounds: Bounds<Pixels>, window: &mut Window) {
         } else {
             s.on.opacity(s.on.a * 0.86)
         };
-        let tall = (l * BARS_H).max(2.);
+        let tall = (l * bars_h()).max(2.);
         snap.rect(window, [x0, bottom - tall, x1, bottom], r, c);
     }
 }
@@ -357,8 +448,9 @@ pub struct HeroView {
     bounds: Rc<Cell<Bounds<Pixels>>>,
     /// The row's width as last painted (0: not yet): a narrow one keeps the tiles that fit.
     row_w: Rc<Cell<f32>>,
-    /// The end of the half hour as last drawn.
+    /// The end of the chart and its span, as last drawn.
     end: u64,
+    span: ChartSpan,
     /// A drag in progress: where it started and where the pointer is, in chart pixels.
     drag: Option<(f32, f32)>,
     hover: Option<f32>,
@@ -381,6 +473,10 @@ pub struct HeroView {
     menu_gone: Option<(Entity<PopupMenu>, Point<Pixels>)>,
     /// Where the focus was before the tile's menu took it; Esc gives it back.
     menu_back: Option<FocusHandle>,
+    /// Where the button of the chart's span was last drawn (its menu hangs from it), and
+    /// whether that menu is the one open.
+    span_at: Rc<Cell<Bounds<Pixels>>>,
+    span_open: bool,
 }
 
 impl HeroView {
@@ -392,6 +488,7 @@ impl HeroView {
             bounds: Rc::new(Cell::new(Bounds::default())),
             row_w: Rc::new(Cell::new(0.)),
             end: now_unix(),
+            span: ChartSpan::default(),
             drag: None,
             hover: None,
             cursor: None,
@@ -404,6 +501,8 @@ impl HeroView {
             menu: None,
             menu_gone: None,
             menu_back: None,
+            span_at: Rc::new(Cell::new(Bounds::default())),
+            span_open: false,
         }
     }
 
@@ -436,7 +535,78 @@ impl HeroView {
         cx.notify();
     }
 
-    /// The menu of a tile's title: hide the tile or the whole row.
+    /// The choices of the chart's span, the current one ticked.
+    fn span_items(mut menu: PopupMenu, model: &Entity<AppModel>, now: ChartSpan) -> PopupMenu {
+        for span in ChartSpan::ALL {
+            let m = model.clone();
+            menu = menu.item(
+                PopupMenuItem::new(span_name(span))
+                    .checked(span == now)
+                    .on_click(move |_, _, cx| {
+                        m.update(cx, |m, cx| m.set_chart(ChartAt::Tile, Some(span), cx))
+                    }),
+            );
+        }
+        menu
+    }
+
+    /// The menu of the button «30 мин ⌄».
+    fn span_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (model, now) = (self.model.clone(), self.model.read(cx).chart_span());
+        let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+            Self::span_items(menu, &model, now).min_w(px(148.))
+        });
+        let b = self.span_at.get();
+        let at = gpui_kit::point(b.left(), b.bottom() + px(4.));
+        self.show_menu(menu, at, window, cx);
+        self.span_open = true;
+    }
+
+    /// «30 мин ⌄» in the speed tile's title: how much time the chart shows.
+    fn span_button(&self, span: ChartSpan, p: &Palette, cx: &Context<Self>) -> AnyElement {
+        // On paper the first raised ground is the tile's own white.
+        let (rest, hover, press) = if p.dark {
+            (p.raise, p.raise_2, p.raise_3)
+        } else {
+            (p.raise_2, p.raise_3, p.raise_3)
+        };
+        let open = self.span_open;
+        let at = self.span_at.clone();
+        div()
+            .id("hero-span")
+            .debug_selector(|| "hero-span".into())
+            // The title under it drags the tile.
+            .occlude()
+            .relative()
+            .flex_shrink_0()
+            .h(theme::fs(20.))
+            .pl(px(7.))
+            .pr(px(5.))
+            .rounded(theme::r(6.))
+            .flex()
+            .items_center()
+            .gap(px(3.))
+            .text_size(theme::fs(11.5))
+            .text_color(if open { p.text } else { p.text_2 })
+            .bg(if open { hover } else { rest })
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .key_stop()
+            .hover(|s| s.bg(hover).text_color(p.text))
+            .active(|s| s.bg(press))
+            .child(canvas(move |b, _, _| at.set(b), |_, (), _, _| {}).absolute().top_0().left_0().size_full())
+            .child(span_short(span))
+            .child(theme::svg_icon_inherit("chevron-down", 12.))
+            // The hint would cover the menu it opens.
+            .when(self.menu.is_none(), |d| {
+                d.tooltip(tip(L("How much time the chart shows", "За какое время график")))
+            })
+            .on_click(cx.listener(|this, _, window, cx| this.span_menu(window, cx)))
+            .into_any_element()
+    }
+
+    /// The menu of a tile's title: hide the tile or the whole row; the speed tile's chooses the
+    /// span of its chart too.
     fn tile_menu(
         &mut self,
         t: Tile,
@@ -444,9 +614,13 @@ impl HeroView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let model = self.model.clone();
-        let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+        let (model, now) = (self.model.clone(), self.model.read(cx).chart_span());
+        let menu = PopupMenu::build(window, cx, move |mut menu, _, _| {
             let (m1, m2, m3) = (model.clone(), model.clone(), model.clone());
+            if t == Tile::Speed {
+                menu = menu.label(L("Chart for", "График за"));
+                menu = Self::span_items(menu, &model, now).separator();
+            }
             menu.label(t.name())
                 .item(
                     PopupMenuItem::new(L("Hide this tile", "Скрыть плитку")).on_click(
@@ -515,6 +689,7 @@ impl HeroView {
         let sub = cx.subscribe_in(&menu, window, |this, _, _: &DismissEvent, _, cx| {
             // It leaves as it was drawn; the subscription goes with it.
             this.menu_gone = this.menu.take().map(|(menu, at, _)| (menu, at));
+            this.span_open = false;
             cx.notify();
         });
         let fh = menu.read(cx).focus_handle(cx);
@@ -523,6 +698,7 @@ impl HeroView {
         }
         window.focus(&fh, cx);
         self.menu_gone = None;
+        self.span_open = false;
         self.menu = Some((menu, at, sub));
         cx.notify();
     }
@@ -553,7 +729,7 @@ impl HeroView {
             .top_0()
             .left_0()
             .right_0()
-            .h(px(HANDLE_H))
+            .h(px(handle_h()))
             // Windows has no open hand in GPUI's cursors: the pointing hand says "take me".
             .cursor_pointer()
             .on_drag(TileMove(t), move |_, at, _, cx| {
@@ -593,8 +769,14 @@ impl HeroView {
                     this.tile_drag_over(t, ev, cx)
                 }),
             )
-            .child(el)
-            .child(handle)
+            // The speed tile's title has a button of its own: the handle lies under it.
+            .map(|d| {
+                if t == Tile::Speed {
+                    d.child(handle).child(el)
+                } else {
+                    d.child(el).child(handle)
+                }
+            })
             .children(marker);
         // The tiles are simply there, at start and when the tab changes (that happens all day
         // long); only a tile the user just dropped rises into its new place.
@@ -622,7 +804,7 @@ impl HeroView {
     }
 
     fn axis(&self) -> Axis {
-        Axis::new(self.end, self.grid().1)
+        Axis::new(self.span, self.end, self.grid().1)
     }
 
     fn local_x(&self, x: Pixels) -> f32 {
@@ -648,26 +830,25 @@ impl HeroView {
         };
         let (a, b) = (x0.min(x), x0.max(x));
         let axis = self.axis();
-        let brush = (b - a >= 6.).then(|| Brush {
-            from: axis.t_of(a),
-            to: axis.t_of(b),
-        });
+        let brush = (b - a >= 6.).then(|| axis.brush(axis.t_of(a), axis.t_of(b)));
         self.model.update(cx, |m, cx| m.set_brush(brush, cx));
         cx.notify();
     }
 
     fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
         let k = e.keystroke.key.as_str();
+        let all = self.span.secs();
+        // A minute and five of the half hour, and as far on the longer charts.
         let step = if k == "pageup" || k == "pagedown" {
-            300
+            all / 6
         } else {
-            60
+            all / 30
         };
         let cur = self.cursor.unwrap_or(0);
         let next = match k {
-            "left" | "pageup" => (cur + step).min(SPAN - 1),
+            "left" | "pageup" => (cur + step).min(all - 1),
             "right" | "pagedown" => cur.saturating_sub(step),
-            "home" => SPAN - 1,
+            "home" => all - 1,
             "end" => 0,
             _ => return,
         };
@@ -677,9 +858,10 @@ impl HeroView {
             self.anchor = Some(a);
             let from = self.end.saturating_sub(a.max(next));
             let to = self.end.saturating_sub(a.min(next));
-            if to - from >= 30 {
+            if to - from >= all / 60 {
+                let brush = self.axis().brush(from, to);
                 self.model
-                    .update(cx, |m, cx| m.set_brush(Some(Brush { from, to }), cx));
+                    .update(cx, |m, cx| m.set_brush(Some(brush), cx));
             }
         } else {
             self.anchor = None;
@@ -695,9 +877,9 @@ pub(super) fn tile(p: &Palette) -> Div {
         .relative()
         .flex()
         .flex_col()
-        .gap(px(6.))
-        .px(px(14.))
-        .py(px(12.))
+        .gap(theme::pad(6.))
+        .px(theme::pad(14.))
+        .py(theme::pad(12.))
         .rounded(theme::r(16.))
         .bg(p.bg_2)
         .border_1()
@@ -806,15 +988,17 @@ pub(super) fn readout(digits: Div, unit: impl Into<SharedString>, size: f32, p: 
 }
 
 /// The room inside a small tile: its width less its padding and hairline.
-const SMALL_ROOM: f32 = TILE_W - 2. * 14. - 2.;
+fn small_room() -> f32 {
+    TILE_W - 2. * theme::pad(14.).as_f32() - 2.
+}
 
-/// How wide a small tile's figure and its unit are drawn (`readout` at `SMALL`).
+/// How wide a small tile's figure and its unit are drawn (`readout` at `small_size()`).
 fn readout_width(window: &mut Window, num: &str, unit: &str) -> f32 {
-    let figure = text_width(window, num, theme::fs(SMALL), FontWeight::SEMIBOLD);
+    let figure = text_width(window, num, theme::fs(small_size()), FontWeight::SEMIBOLD);
     if unit.is_empty() {
         return figure;
     }
-    let gap = (SMALL * 0.13).round().max(3.);
+    let gap = (small_size() * 0.13).round().max(3.);
     figure + gap + text_width(window, unit, theme::fs(UNIT), FontWeight::MEDIUM)
 }
 
@@ -880,8 +1064,8 @@ enum Smalls {
     },
     Air {
         adapter: AdapterInfo,
-        copies: Option<f32>,
-        first_copy: Option<u64>,
+        /// The bytes given and the bytes of all the torrents; None without any.
+        copies: Option<(u64, u64)>,
     },
 }
 
@@ -920,7 +1104,7 @@ impl Render for HeroView {
         // the keyboard it is simply there.
         let bubbled = {
             let m = self.model.read(cx);
-            m.brush.is_some() && m.history.is_some() && self.drag.is_none()
+            m.brush.is_some() && m.history_of(m.chart_span()).is_some() && self.drag.is_none()
         };
         let bubble_v = motion::tween_unless(
             window,
@@ -948,10 +1132,12 @@ impl Render for HeroView {
                 d.w(px(TILE_W))
             }
         };
-        let history: Option<&History> = m.history.as_ref();
+        let span = m.chart_span();
+        let history: Option<&History> = m.history_of(span);
         self.end = history.map_or_else(now_unix, |h| h.end_unix);
+        self.span = span;
         let end = self.end;
-        let axis = Axis::new(end, wc);
+        let axis = Axis::new(span, end, wc);
         let start = axis.start;
 
         let series: &[u64] = match (history, mode) {
@@ -963,9 +1149,17 @@ impl Render for HeroView {
             (Some(h), Kind::Intake) => Some(&h.disk),
             _ => None,
         };
-        let cols = columns(series, n);
+        let secs: &[u32] = history.map_or(&[], |h| &h.secs);
+        let cols = columns(series, secs, axis.total, n);
         let top = cols.iter().flatten().fold(0f64, |a, &b| a.max(b));
         let has_data = top > 0.;
+        // A long chart's column is an average of hours: the peak is the fastest ten seconds.
+        let peaks: &[u64] = match (history, mode) {
+            (Some(h), Kind::Air) => &h.peak_air_up,
+            (Some(h), Kind::Intake) => &h.peak_down,
+            (None, _) => &[],
+        };
+        let fastest = peaks.iter().copied().max().unwrap_or(0).max(top as u64);
         let peak = top.max(64. * 1024.);
 
         let snap = m.snap.as_deref();
@@ -975,10 +1169,15 @@ impl Render for HeroView {
         } else {
             Vec::new()
         };
+        // Red where the adapter was gone for most of the column; ▲ tells of the shorter losses.
         let lost: Vec<bool> = (0..n)
             .map(|c| {
-                let t = axis.t_of((c as f32 + 0.5) * pitch);
-                spans.iter().any(|&(a, b)| t >= a && t <= b)
+                let (from, to) = (axis.column(c, n), axis.column(c + 1, n));
+                let gone: u64 = spans
+                    .iter()
+                    .map(|&(a, b)| (b + 1).min(to).saturating_sub(a.max(from)))
+                    .sum();
+                gone * 2 > to - from && cols[c].is_some()
             })
             .collect();
 
@@ -986,7 +1185,18 @@ impl Render for HeroView {
         let marks: Vec<EngineEvent> = m
             .events
             .iter()
-            .filter(|e| e.at_unix >= start && marked(mode, e.kind) && event_for(e, mode, kind_of))
+            .filter(|e| {
+                let passing = || {
+                    let lasted = spans.iter().find(|s| s.0 == e.at_unix).map(|s| s.1 - s.0);
+                    far(span)
+                        && e.kind == EventKind::AdapterLost
+                        && lasted.is_some_and(|secs| secs < LONG_LOSS)
+                };
+                e.at_unix >= start
+                    && marked(mode, span, e.kind)
+                    && event_for(e, mode, kind_of)
+                    && !passing()
+            })
             .cloned()
             .collect();
         // A label shows on hover only: the tiles beside the chart have no room for one that
@@ -996,7 +1206,7 @@ impl Render for HeroView {
             .iter()
             .map(|e| (axis.x_of(e.at_unix), event_tone(e)))
             .collect();
-        let groups = signs(&places, MARK_DISC);
+        let groups = signs(&places, if far(span) { MARK_FAR } else { MARK_DISC });
         // Over a sign its own label speaks: the column's tip would lie across it.
         let on_mark = self.hover_mark.is_some_and(|(at, i)| {
             groups.get(i).is_some_and(|g| marks[g[0]].at_unix == at)
@@ -1010,7 +1220,7 @@ impl Render for HeroView {
                 let show = self.hover_mark == Some((head.at_unix, i));
                 // Where a click leads: a torrent's journal, or the window's.
                 let to_torrent = m.journal_of(head).is_some();
-                event_mark(&told, i, x, show, to_torrent, sign, &p, cx)
+                event_mark(&told, span, i, x, show, to_torrent, sign, &p, cx)
             })
             .collect();
 
@@ -1020,38 +1230,38 @@ impl Render for HeroView {
             _ => None,
         };
         let bubble = match (m.brush, band, history, self.drag) {
-            (Some(b), Some(band), Some(_), None) => Some(bubble(
-                b,
-                band,
-                wc,
-                series,
-                disk,
-                start,
-                mode,
-                m.shares.as_deref(),
-                kind_of,
-                bubble_v,
-                &p,
-            )),
+            (Some(b), Some(band), Some(h), None) => {
+                // The window's edges, as the chart counts its own width.
+                let left = self.bounds.get().origin.x.as_f32();
+                let room = (8. - left, window.viewport_size().width.as_f32() - left - 8.);
+                Some(bubble(
+                    b,
+                    span,
+                    band,
+                    room,
+                    &axis,
+                    Counted { secs: &h.secs, series, disk },
+                    mode,
+                    m.shares.as_deref(),
+                    bubble_v,
+                    window,
+                    &p,
+                ))
+            }
             _ => None,
         };
 
         let cursor_x = self.cursor.map(|c| axis.x_of(end.saturating_sub(c)));
+        // A menu over the chart has the pointer to itself.
         let pointer = self
             .hover
             .or(cursor_x)
-            .filter(|x| !on_mark && *x >= 0. && *x < wc);
+            .filter(|x| !on_mark && self.menu.is_none() && *x >= 0. && *x < wc);
         let hover_col = pointer.map(|x| ((x / pitch).floor() as usize).min(n - 1));
-        let tip_el = match (pointer, self.drag, history) {
-            (Some(x), None, Some(_)) => {
-                let t = axis.t_of(x);
-                let i = t as i64 - start as i64 - (SPAN as i64 - series.len() as i64);
-                let v = usize::try_from(i)
-                    .ok()
-                    .and_then(|i| series.get(i))
-                    .copied()
-                    .unwrap_or(0);
-                Some((x, format!("{} · {}", clock(t, true), speed(v))))
+        let tip_el = match (pointer, hover_col, self.drag, history) {
+            (Some(x), Some(c), None, Some(h)) => {
+                let of = Counted { secs: &h.secs, series, disk };
+                Some((x, readout_at(of, span, &cols, &axis, x, c)))
             }
             _ => None,
         };
@@ -1269,8 +1479,7 @@ impl Render for HeroView {
                 let sent: u64 = list.iter().map(|t| t.uploaded_bytes).sum();
                 Smalls::Air {
                     adapter,
-                    copies: (size > 0).then(|| sent as f32 / size as f32),
-                    first_copy: list.iter().filter_map(|t| t.first_copy_unix).max(),
+                    copies: (size > 0).then_some((sent, size)),
                 }
             }
         };
@@ -1281,12 +1490,17 @@ impl Render for HeroView {
         let big = figure(
             "hero-led",
             &num,
-            BIG,
+            big_size(),
             if value > 0 { p.text } else { p.faint },
             window,
             cx,
         );
-        let today_led = figure("hero-today", &today_num, SMALL, p.text, window, cx);
+        // The tip's place: it begins at the pointer and never leaves the chart.
+        let tip_el = tip_el.map(|(x, text)| {
+            let chip = text_width(window, &text, theme::fs(11.5), FontWeight::MEDIUM) + 16.;
+            ((x - 6.).min(wc - chip).max(0.), text)
+        });
+        let today_led = figure("hero-today", &today_num, small_size(), p.text, window, cx);
 
         let scene = Scene {
             cols,
@@ -1343,8 +1557,9 @@ impl Render for HeroView {
 
         let chart = div()
             .id("hero-chart")
+            .debug_selector(|| "hero-chart".into())
             .relative()
-            .h(px(CHART_H))
+            .h(px(chart_h()))
             .w_full()
             .flex_shrink_0()
             .cursor_crosshair()
@@ -1356,6 +1571,13 @@ impl Render for HeroView {
                     this.drag = Some((x, x));
                     this.hover = None;
                     cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    this.tile_menu(Tile::Speed, e.position, window, cx);
+                    window.prevent_default();
                 }),
             )
             .child(graph)
@@ -1379,7 +1601,7 @@ impl Render for HeroView {
                 let chip = div()
                     .debug_selector(|| "hero-tip".to_owned())
                     .absolute()
-                    .bottom(px(CHART_H + 4.))
+                    .bottom(px(chart_h() + 4.))
                     .px(px(7.))
                     .py(px(2.))
                     .rounded(theme::r(6.))
@@ -1391,63 +1613,51 @@ impl Render for HeroView {
                     .text_color(p.text)
                     .whitespace_nowrap()
                     .child(text);
-                let chip = if x > wc - 150. {
-                    chip.right(px(wc - x - 6.))
-                } else {
-                    chip.left(px(x - 6.))
-                };
-                el.child(deferred(chip).with_priority(1))
+                el.child(deferred(chip.left(px(x))).with_priority(1))
             })
-            .children(bubble.map(|b| deferred(b).with_priority(2)))
-            .when(focused && self.cursor.is_some(), |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .top(px(-3.))
-                        .bottom(px(-3.))
-                        .left(px(-4.))
-                        .right(px(-4.))
-                        .rounded(theme::r(5.))
-                        .border_1()
-                        .border_color(p.k),
-                )
-            });
+            .children(bubble.map(|b| deferred(b).with_priority(2)));
 
         let caption = if self.cursor.is_some() {
-            L(
+            let hint = L(
                 "← → time · Shift to select · Esc to clear",
                 "← → время · Shift — выделить · Esc — снять",
-            )
-            .to_owned()
-        } else if has_data {
-            format!(
-                "{} · {} {}",
-                L("30 min", "30 мин"),
-                L("peak", "пик"),
-                speed(top as u64)
-            )
+            );
+            Some(hint.to_owned())
         } else {
-            L("30 min", "30 мин").to_owned()
+            has_data.then(|| format!("{} {}", L("peak", "пик"), speed(fastest)))
         };
+        let span_button = self.cursor.is_none().then(|| self.span_button(span, &p, cx));
         let main = tile(&p)
             .flex_1()
             .min_w(px(250.))
-            .child(tile_head(
-                if mode == Kind::Air {
-                    L("Upload", "Отдача")
-                } else {
-                    L("Download", "Приём")
-                },
-                Some((caption, false)),
-                true,
-                &p,
-            ))
+            .child(
+                tile_head(
+                    if mode == Kind::Air {
+                        L("Upload", "Отдача")
+                    } else {
+                        L("Download", "Приём")
+                    },
+                    None,
+                    true,
+                    &p,
+                )
+                .children(span_button)
+                .children(caption.map(|text| {
+                    div()
+                        .text_size(theme::fs(11.5))
+                        .text_color(p.text_3)
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(text)
+                })),
+            )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(readout(big, unit, BIG, &p))
+                    .child(readout(big, unit, big_size(), &p))
                     .when(value > 0, |d| d.child(motion::status_dot(6., p.k, true)))
                     .when(switch, |d| {
                         d.child(div().flex_1()).child(kind_switch(mode, &p, cx))
@@ -1456,7 +1666,7 @@ impl Render for HeroView {
             .child(div().flex_1())
             .child(match session_down {
                 Some(msg) => div()
-                    .h(px(CHART_H))
+                    .h(px(chart_h()))
                     .flex()
                     .items_end()
                     .text_size(theme::fs(12.))
@@ -1468,7 +1678,7 @@ impl Render for HeroView {
             })
             // Tab is on the chart: ← and → walk along it, and then its cursor shows where.
             .children(
-                theme::list_ring(
+                theme::list_wash(
                     focused && window.last_input_was_keyboard() && self.cursor.is_none(),
                 )
                 .map(|d| d.rounded(theme::r(16.))),
@@ -1491,7 +1701,7 @@ impl Render for HeroView {
                 false,
                 &p,
             ))
-            .child(readout(today_led, today_unit, SMALL, &p))
+            .child(readout(today_led, today_unit, small_size(), &p))
             .child(
                 div()
                     .mt_auto()
@@ -1523,7 +1733,7 @@ impl Render for HeroView {
                 let up_led = figure(
                     "hero-up",
                     &up_num,
-                    SMALL,
+                    small_size(),
                     if up_bps > 0 { p.text } else { p.faint },
                     window,
                     cx,
@@ -1543,7 +1753,7 @@ impl Render for HeroView {
                 };
                 // Big text or a narrow font: the unit keeps its first word rather than running
                 // into the tile's edge.
-                let eta_unit = if readout_width(window, &eta_num, eta_unit) <= SMALL_ROOM {
+                let eta_unit = if readout_width(window, &eta_num, eta_unit) <= small_room() {
                     eta_unit
                 } else {
                     eta_short
@@ -1551,7 +1761,7 @@ impl Render for HeroView {
                 let eta_led = figure(
                     "hero-eta",
                     &eta_num,
-                    SMALL,
+                    small_size(),
                     if eta.is_some() { p.text } else { p.faint },
                     window,
                     cx,
@@ -1574,7 +1784,7 @@ impl Render for HeroView {
                         false,
                         &p,
                     ))
-                    .child(readout(up_led, up_unit, SMALL, &p))
+                    .child(readout(up_led, up_unit, small_size(), &p))
                     .child(tile_foot(L("peers", "пиры"), peers.to_string(), false, &p));
                 let (shown, on, hot) = blocks;
                 let queue_tile = tile(&p)
@@ -1595,7 +1805,7 @@ impl Render for HeroView {
                         false,
                         &p,
                     ))
-                    .child(readout(eta_led, eta_unit, SMALL, &p))
+                    .child(readout(eta_led, eta_unit, small_size(), &p))
                     .when(shown > 0, |d| {
                         d.child(meters::blocks(shown, on, hot, p.text, p.line_2))
                     })
@@ -1631,16 +1841,16 @@ impl Render for HeroView {
             Smalls::Air {
                 adapter,
                 copies,
-                first_copy,
             } => {
-                let (copies_num, copies_unit) = match copies {
-                    Some(c) => split_sign(&crate::format::ratio(c as f64)),
+                let given = copies.map(|(sent, size)| sent as f64 / size as f64);
+                let (copies_num, copies_unit) = match given {
+                    Some(c) => split_sign(&crate::format::ratio(c)),
                     None => ("—".to_owned(), String::new()),
                 };
                 let copies_led = figure(
                     "hero-copies",
                     &copies_num,
-                    SMALL,
+                    small_size(),
                     if copies.is_some() { p.text } else { p.faint },
                     window,
                     cx,
@@ -1653,7 +1863,7 @@ impl Render for HeroView {
                 let warn = adapter.warn;
                 // The status on one line when it fits; else it breaks where its «·» is, each part
                 // on a line of its own, never a word left alone on the second.
-                let status_room = SMALL_ROOM - 6. - 7.;
+                let status_room = small_room() - 6. - 7.;
                 let status_lines: Vec<String> = if text_width(
                     window,
                     &adapter.status,
@@ -1665,25 +1875,25 @@ impl Render for HeroView {
                 } else {
                     adapter.status.split(" · ").map(str::to_owned).collect()
                 };
-                // The first full copy as the rest of the window writes a time ("ср в 02:12",
-                // "2 окт"), or shorter ("ср") when the line has no room for it.
-                let first_label = L("first full copy", "первая копия");
-                let first_copy = first_copy.map_or_else(
-                    || "—".to_owned(),
-                    |t| {
-                        let now = now_unix();
-                        let long = ago(t, now);
-                        let need =
-                            text_width(window, first_label, theme::fs(11.), FontWeight::NORMAL)
-                                + 6.
-                                + text_width(window, &long, theme::fs(11.), FontWeight::SEMIBOLD);
-                        if need <= SMALL_ROOM {
-                            long
-                        } else {
-                            crate::format::when(t, now)
-                        }
-                    },
-                );
+                // The road of copies, for all the torrents together: to the next milestone.
+                let road = copies.zip(given).and_then(|((sent, size), c)| {
+                    let at = Place::of(c);
+                    let m = at.next?;
+                    let left = crate::format::bytes(left_to(m, size, sent));
+                    let (to, left) = match lang() {
+                        Lang::En => (format!("to {}", mile(m)), format!("{left} more")),
+                        Lang::Ru => (format!("до {}", mile(m)), format!("ещё {left}")),
+                    };
+                    Some(
+                        div()
+                            .mt_auto()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .child(meters::road(&at, 8., 6., &p).w_full())
+                            .child(tile_foot(&to, left, false, &p)),
+                    )
+                });
                 // Tighter than the other tiles: a lost adapter needs two lines of status and two
                 // of note. Bigger text leaves the note fewer lines (the tile does not grow): what
                 // it may take is the tile's height less its padding and hairline, the head, the
@@ -1691,7 +1901,7 @@ impl Render for HeroView {
                 let s = theme::fs(16.).as_f32() / 16.;
                 let used = 2. * 12. + 2. + 3. * 4. + 2. + 1.
                     + s * ((12.5 + 10.5) * 1.618 + status_lines.len() as f32 * 15. + 11. * 1.618);
-                let fit = ((H - used) / (13.5 * s)).floor().clamp(0., 2.) as usize;
+                let fit = ((h() - used) / (13.5 * s)).floor().clamp(0., 2.) as usize;
                 // A warning keeps a line (it says why to press the tile); the foot gives way.
                 let squeezed = warn && fit == 0 && adapter.note.is_some();
                 let note_lines = if squeezed { 1 } else { fit };
@@ -1806,8 +2016,8 @@ impl Render for HeroView {
                         false,
                         &p,
                     ))
-                    .child(readout(copies_led, copies_unit, SMALL, &p))
-                    .child(tile_foot(first_label, first_copy, false, &p));
+                    .child(readout(copies_led, copies_unit, small_size(), &p))
+                    .children(road);
                 vec![
                     (Tile::Adapter, adapter_tile.into_any_element()),
                     (Tile::Copies, copies_tile.into_any_element()),
@@ -1883,7 +2093,7 @@ impl Render for HeroView {
             .relative()
             .flex()
             .gap(px(TILE_GAP))
-            .h(px(H))
+            .h(px(h()))
             .w_full()
             .flex_shrink_0()
             .font_features(theme::tnum())
@@ -1933,6 +2143,9 @@ fn mark_sign(k: EventKind) -> (&'static str, bool) {
 /// The side of a mark's target and of the disc its sign sits on.
 const MARK_HIT: f32 = 24.;
 const MARK_DISC: f32 = 16.;
+/// How near two signs of a long chart may stand: its events are many, and a row of signs side by
+/// side says nothing.
+const MARK_FAR: f32 = 36.;
 
 /// The side of a mark's sign at this display scale: 13 px, in whole device pixels so it stays
 /// as crisp as the icon set's own sizes (`icons::SIZES` has no 13).
@@ -1976,6 +2189,7 @@ const MARK_LINES: usize = 3;
 #[allow(clippy::too_many_arguments)]
 fn event_mark(
     told: &[&EngineEvent],
+    span: ChartSpan,
     i: usize,
     x: f32,
     show: bool,
@@ -1989,7 +2203,7 @@ fn event_mark(
     let line = |e: &EngineEvent| {
         let text = format!(
             "{} · {}{}",
-            clock(e.at_unix, false),
+            moment(e.at_unix, span, false),
             e.name
                 .as_ref()
                 .map(|n| format!("{n}: "))
@@ -2266,40 +2480,95 @@ fn render_compact_hero(
         )
 }
 
+/// What the chart counted: for how long BoltTorrent ran in each step, the series it draws, and
+/// for downloads the disk's.
+struct Counted<'a> {
+    secs: &'a [u32],
+    series: &'a [u64],
+    disk: Option<&'a [u64]>,
+}
+
+/// What the pointer reads off the chart at `x`, over column `c`: the second under it in the half
+/// hour, the column's average on the longer charts, or that BoltTorrent was not running.
+fn readout_at(
+    of: Counted,
+    span: ChartSpan,
+    cols: &[Option<f64>],
+    axis: &Axis,
+    x: f32,
+    c: usize,
+) -> String {
+    let offset = axis.total.saturating_sub(of.series.len());
+    let off = L("BoltTorrent was not running", "BoltTorrent не работал");
+    if span == ChartSpan::HalfHour {
+        let t = axis.t_of(x);
+        let i = axis.step_of(t).checked_sub(offset);
+        let ran = i.and_then(|i| of.secs.get(i)).is_some_and(|s| *s > 0);
+        let v = i.and_then(|i| of.series.get(i)).copied().unwrap_or(0);
+        let said = if ran { speed(v) } else { off.to_owned() };
+        return format!("{} · {said}", clock(t, true));
+    }
+    let said = match cols.get(c).copied().flatten() {
+        Some(v) if v >= 1. => format!("{} {}", L("on average", "в среднем"), speed(v as u64)),
+        Some(_) => L("quiet", "тихо").to_owned(),
+        None => {
+            // Before the first step that was ever counted nobody knows.
+            let first = of.secs.iter().position(|s| *s > 0).map(|i| i + offset);
+            let known = first.is_some_and(|i| steps_of(c, cols.len(), axis.total).end > i);
+            if known { off } else { L("not counted yet", "ещё не считали") }.to_owned()
+        }
+    };
+    format!("{} · {said}", moment(axis.column(c, cols.len()), span, false))
+}
+
+/// Where a bubble `w` wide begins beside the band `a`–`b`: after it, else before it, and always
+/// inside `room`, the window's edges.
+fn bubble_x((a, b): (f32, f32), w: f32, room: (f32, f32)) -> f32 {
+    let (after, before) = (b + 10., a - 10. - w);
+    let x = if after + w > room.1 && before >= room.0 {
+        before
+    } else {
+        after
+    };
+    x.min(room.1 - w).max(room.0)
+}
+
 /// `.bubble`: what moved in the brushed stretch and who moved the most; `shown` 0..1 as it
 /// rises in.
 #[allow(clippy::too_many_arguments)]
 fn bubble(
     brush: Brush,
-    (a, b): (f32, f32),
-    w: f32,
-    series: &[u64],
-    disk: Option<&[u64]>,
-    start: u64,
+    span: ChartSpan,
+    band: (f32, f32),
+    room: (f32, f32),
+    axis: &Axis,
+    of: Counted,
     mode: Kind,
     shares: Option<&[WindowShare]>,
-    kind_of: impl Fn(&str) -> Option<Kind>,
     shown: f32,
+    window: &mut Window,
     p: &Palette,
 ) -> AnyElement {
-    let pad = SPAN as i64 - series.len() as i64;
-    let from = (brush.from as i64 - start as i64 - pad).max(0) as usize;
-    let to = (brush.to as i64 - start as i64 - pad).max(0) as usize;
-    let mut sum = 0u64;
-    let mut sum_disk = 0u64;
-    for i in from..=to.min(series.len().saturating_sub(1)) {
-        if i >= series.len() {
-            break;
-        }
-        sum += series[i];
-        sum_disk += disk.and_then(|d| d.get(i)).copied().unwrap_or(0);
-    }
+    let offset = axis.total.saturating_sub(of.series.len());
+    let steps = axis.step_of(brush.from)..=axis.step_of(brush.to);
+    let over = |v: &[u64]| -> u64 {
+        let at = |i: usize| v.get(i.checked_sub(offset)?).copied();
+        steps.clone().filter_map(at).sum()
+    };
+    let sum = over(of.series);
+    let sum_disk = of.disk.map_or(0, over);
+    let ran = steps
+        .clone()
+        .filter_map(|i| of.secs.get(i.checked_sub(offset)?))
+        .any(|s| *s > 0);
     let moved = |s: &WindowShare| if mode == Kind::Air { s.up } else { s.down };
     let mine: Vec<&WindowShare> = shares
         .unwrap_or_default()
         .iter()
-        .filter(|s| kind_of(&s.info_hash) == Some(mode) && moved(s) > 0)
+        .filter(|s| s.air == (mode == Kind::Air) && moved(s) > 0)
         .collect();
+    // The steps of the long charts remember the largest torrents alone.
+    let cut = mine.iter().map(|s| moved(s)).sum::<u64>() < sum / 100 * 98;
 
     let bold = |t: String| {
         div()
@@ -2311,22 +2580,24 @@ fn bubble(
     // The line wraps only between its facts, and a separator stays at the end of the fact
     // before it: a wrapped line never starts with «·».
     let fact = || div().flex().gap(px(4.));
-    let mut first = div().flex().flex_wrap().gap(px(4.)).child(
-        fact()
-            .child(bold(format!(
-                "{}–{}",
-                clock(brush.from, false),
-                clock(brush.to, false)
-            )))
-            .child(plain("·".to_owned())),
-    );
+    // A long chart's stretch ends where its last step does.
+    let when = stretch(brush.from, brush.to + u64::from(axis.step > 1), span);
+    let mut line = format!("{when} · ");
+    let mut first = div()
+        .flex()
+        .flex_wrap()
+        .gap(px(4.))
+        .child(fact().child(bold(when)).child(plain("·".to_owned())));
     if mode == Kind::Air {
+        line += &format!("{} {}", L("sent", "ушло"), bytes(sum));
         first = first.child(
             fact()
                 .child(plain(L("sent", "ушло").to_owned()))
                 .child(bold(bytes(sum))),
         );
     } else {
+        let disk = format!("{} {}", L("to disk", "на диск"), bytes(sum_disk));
+        line += &format!("{} {} · {disk}", L("received", "пришло"), bytes(sum));
         first = first
             .child(
                 fact()
@@ -2334,11 +2605,7 @@ fn bubble(
                     .child(bold(bytes(sum)))
                     .child(plain("·".to_owned())),
             )
-            .child(plain(format!(
-                "{} {}",
-                L("to disk", "на диск"),
-                bytes(sum_disk)
-            )));
+            .child(plain(disk));
     }
 
     let second = match (shares, mine.first()) {
@@ -2368,6 +2635,17 @@ fn bubble(
                 bytes(moved(top)),
             )
         }
+        // Hours taken from the daily totals at the first start with a long history.
+        (Some(_), None) if sum > 0 => L(
+            "which torrents those were was not kept",
+            "какие это были торренты, не записано",
+        )
+        .to_owned(),
+        (Some(_), None) if !ran => L(
+            "BoltTorrent was not running then",
+            "BoltTorrent тогда не работал",
+        )
+        .to_owned(),
         (Some(_), None) => L(
             "nothing moved in this time",
             "в это время ничего не передавалось",
@@ -2380,17 +2658,30 @@ fn bubble(
             ["more", "more"],
             ["раздача", "раздачи", "раздач"],
         );
-        match crate::i18n::lang() {
-            crate::i18n::Lang::En => format!("and {n}, highlighted in the list"),
-            crate::i18n::Lang::Ru => format!("и ещё {n} — подсвечены в списке"),
+        match (crate::i18n::lang(), cut) {
+            (Lang::En, false) => format!("and {n}, highlighted in the list"),
+            (Lang::En, true) => format!("and {n} of the largest, highlighted in the list"),
+            (Lang::Ru, false) => format!("и ещё {n} — подсвечены в списке"),
+            (Lang::Ru, true) => format!("и ещё {n} из самых крупных — подсвечены в списке"),
         }
     });
 
+    // As wide as its longest line: a narrow tile does not squeeze it, the window alone does.
+    let size = theme::fs(12.);
+    // The tile's figures are tabular: a «1» takes the room of any other.
+    let mut wide = |t: &str, w| text_width(window, &t.replace('1', "0"), size, w);
+    let w = (wide(&line, FontWeight::BOLD) + 8.)
+        .max(wide(&second, FontWeight::NORMAL))
+        .max(third.as_ref().map_or(0., |t| wide(t, FontWeight::NORMAL)));
+    let w = (w.ceil() + 27.).min(440. * size.as_f32() / 12.).min(room.1 - room.0);
+
     let el = div()
         .id("hero-bubble")
+        .debug_selector(|| "hero-bubble".into())
         .absolute()
-        .bottom(px(CHART_H + 8.))
-        .max_w(px(380.))
+        .bottom(px(chart_h() + 8.))
+        .left(px(bubble_x(band, w, room)))
+        .w(px(w))
         .px(px(12.))
         .py(px(8.))
         .rounded(theme::r(8.))
@@ -2411,12 +2702,7 @@ fn bubble(
                 .child(second),
         )
         .children(third.map(|t| div().text_color(p.text_3).child(t)));
-    let placed = if b > w * 0.68 {
-        el.right(px(w - a + 10.))
-    } else {
-        el.left(px(b + 10.))
-    };
-    motion::rise_by(placed, shown, 6.).into_any_element()
+    motion::rise_by(el, shown, 6.).into_any_element()
 }
 
 #[cfg(test)]
@@ -2462,7 +2748,7 @@ mod tests {
     fn columns_skip_the_time_before_the_history() {
         // 600 s of history: the first two thirds of the columns have none.
         let vals = vec![100u64; 600];
-        let c = columns(&vals, 30);
+        let c = columns(&vals, &[1; 600], 1800, 30);
         assert_eq!(c.len(), 30);
         assert!(c[..19].iter().all(Option::is_none));
         assert!(
@@ -2472,11 +2758,33 @@ mod tests {
         );
     }
 
+    /// A long chart: a column is the average over the time BoltTorrent ran, and the time it did
+    /// not is a gap, whatever is around it.
+    #[test]
+    fn columns_average_the_time_it_ran_and_leave_the_gaps() {
+        // Twelve hours of a week (672 steps of 15 minutes), 28 columns of six hours.
+        let (mut vals, mut secs) = (vec![0u64; 672], vec![900u32; 672]);
+        vals[..24].fill(900 * 1000);
+        // A night closed, and a step it ran for a minute of.
+        secs[24..48].fill(0);
+        secs[48..71].fill(0);
+        (secs[71], vals[71]) = (60, 60 * 500);
+        let c = columns(&vals, &secs, 672, 28);
+        assert_eq!(c[..4], [Some(1000.), None, Some(500.), Some(0.)]);
+        // Every column has a step of its own in the widest tile there is.
+        for span in ChartSpan::ALL {
+            let total = (span.secs() / span.step()) as usize;
+            let n = 3840 / PITCH as usize;
+            assert!((0..n).all(|c| steps_of(c, n, total).end <= total), "{span:?}");
+            assert!(total >= n, "{span:?}");
+        }
+    }
+
     #[test]
     fn a_single_busy_second_lights_its_column() {
-        let mut vals = vec![0u64; SPAN as usize];
+        let mut vals = vec![0u64; 1800];
         vals[900] = 4000;
-        let c = columns(&vals, 40);
+        let c = columns(&vals, &[1; 1800], 1800, 40);
         let busy: Vec<_> = c.iter().filter(|v| v.is_some_and(|v| v > 0.)).collect();
         assert_eq!(busy.len(), 1);
         let peak = c.iter().flatten().fold(0f64, |a, &b| a.max(b));
@@ -2505,7 +2813,7 @@ mod tests {
 
     #[test]
     fn axis_maps_both_ways() {
-        let a = Axis::new(10_000, 1799.);
+        let a = Axis::new(ChartSpan::HalfHour, 10_000, 1799.);
         assert_eq!(a.start, 10_000 - 1799);
         assert!((a.x_of(a.start)).abs() < 1e-3);
         assert!((a.x_of(10_000) - 1799.).abs() < 1e-3);
@@ -2514,12 +2822,102 @@ mod tests {
         assert_eq!(a.t_of(a.x_of(9_000)), 9_000);
     }
 
+    /// The longer charts end with the step that runs now, and a brush takes whole steps.
+    #[test]
+    fn a_long_axis_ends_with_the_step_that_runs_now() {
+        let now = 1_797_249_600 + 1234;
+        for span in ChartSpan::ALL {
+            let (step, w) = (span.step(), 350.);
+            let a = Axis::new(span, now, w);
+            let end = now / step * step + step;
+            assert_eq!(end - a.start, span.secs(), "{span:?}");
+            assert!(a.x_of(now) <= w + 0.01 && a.x_of(now) > w * 0.99, "{span:?}");
+            assert_eq!(a.step_of(now), a.total - 1);
+            assert_eq!((a.column(0, 55), a.column(55, 55)), (a.start, end));
+            let t = a.start + span.secs() / 3;
+            assert!(a.t_of(a.x_of(t)).abs_diff(t) <= span.secs() / 1_000_000 + 1, "{span:?}");
+            let b = a.brush(t, t + span.secs() / 10);
+            assert_eq!((b.from % step, (b.to + 1) % step), (0, 0), "{span:?}");
+            assert!(b.from <= t && b.to >= t + span.secs() / 10);
+        }
+    }
+
+    #[test]
+    fn the_bubble_stays_in_the_window() {
+        // The leftmost tile of a wide window, then the rightmost of a narrow one.
+        let room = (-20., 1200.);
+        assert_eq!(bubble_x((100., 150.), 300., room), 160.);
+        assert_eq!(bubble_x((300., 350.), 300., room), 360.);
+        let room = (-500., 360.);
+        assert_eq!(bubble_x((100., 150.), 300., room), -210.);
+        // Neither side has the place: as far as the window goes.
+        assert_eq!(bubble_x((100., 150.), 300., (-20., 360.)), 60.);
+        assert_eq!(bubble_x((0., 350.), 390., (-20., 370.)), -20.);
+    }
+
+    #[test]
+    fn times_say_the_day_where_the_chart_has_several() {
+        use chrono::TimeZone as _;
+        let _g = crate::i18n::TEST_LOCK.lock();
+        crate::i18n::set_lang(Lang::Ru);
+        let at = |d, h, m| {
+            let t = chrono::Local.with_ymd_and_hms(2026, 12, d, h, m, 7).unwrap();
+            t.timestamp() as u64
+        };
+        let (a, b, c) = (at(3, 18, 0), at(3, 21, 30), at(4, 3, 0));
+        assert_eq!(moment(a, ChartSpan::HalfHour, true), "18:00:07");
+        assert_eq!(moment(a, ChartSpan::Day, true), "18:00:07");
+        assert_eq!(moment(a, ChartSpan::Week, true), "чт 18:00");
+        assert_eq!(moment(a, ChartSpan::Month, false), "3\u{a0}дек, 18:00");
+        assert_eq!(stretch(a, b, ChartSpan::Hours12), "18:00–21:30");
+        assert_eq!(stretch(a, c, ChartSpan::Hours12), "18:00–03:00");
+        assert_eq!(stretch(a, b, ChartSpan::Week), "чт 18:00–21:30");
+        assert_eq!(stretch(a, c, ChartSpan::Week), "чт 18:00 – пт 03:00");
+        crate::i18n::set_lang(Lang::En);
+    }
+
+    /// The tip tells a quiet time from one BoltTorrent was closed, and both from the time
+    /// before anything was counted.
+    #[test]
+    fn the_tip_tells_quiet_from_closed_from_unknown() {
+        let _g = crate::i18n::TEST_LOCK.lock();
+        crate::i18n::set_lang(Lang::Ru);
+        let axis = Axis::new(ChartSpan::Week, 1_797_249_600, 28.);
+        let (mut vals, mut secs) = (vec![0u64; 672], vec![0u32; 672]);
+        secs[48..].fill(900);
+        vals[72..96].fill(900 << 20);
+        secs[96..120].fill(0);
+        let cols = columns(&vals, &secs, 672, 28);
+        let said = |c: usize| {
+            let of = Counted { secs: &secs, series: &vals, disk: None };
+            let text = readout_at(of, ChartSpan::Week, &cols, &axis, c as f32, c);
+            text.split_once(" · ").unwrap().1.to_owned()
+        };
+        assert_eq!(said(0), "ещё не считали");
+        assert_eq!(said(2), "тихо");
+        assert_eq!(said(3), "в среднем 1,0\u{a0}МБ/с");
+        assert_eq!(said(4), "BoltTorrent не работал");
+        // The half hour reads the second, and has fewer of them at first.
+        let axis = Axis::new(ChartSpan::HalfHour, 10_000, 1799.);
+        let of = |secs: &'static [u32]| Counted { secs, series: &[2048, 0, 2048], disk: None };
+        let at = |secs, x| readout_at(of(secs), ChartSpan::HalfHour, &[], &axis, x, 0);
+        assert!(at(&[1, 1, 1], 1799.).ends_with("2,0\u{a0}КБ/с"));
+        assert!(at(&[1, 0, 1], 1798.).ends_with("не работал"));
+        assert!(at(&[1, 1, 1], 1000.).ends_with("не работал"));
+        crate::i18n::set_lang(Lang::En);
+    }
+
     #[test]
     fn marks_follow_the_tab() {
-        assert!(marked(Kind::Air, EventKind::AdapterLost));
-        assert!(!marked(Kind::Intake, EventKind::AdapterLost));
-        assert!(marked(Kind::Intake, EventKind::DownloadDone));
-        assert!(!marked(Kind::Air, EventKind::Added));
+        let half = ChartSpan::HalfHour;
+        assert!(marked(Kind::Air, half, EventKind::AdapterLost));
+        assert!(!marked(Kind::Intake, half, EventKind::AdapterLost));
+        assert!(marked(Kind::Intake, half, EventKind::DownloadDone));
+        assert!(!marked(Kind::Air, half, EventKind::Added));
+        // What comes by the dozen has no place over a month.
+        assert!(marked(Kind::Air, ChartSpan::Hours12, EventKind::TrackerError));
+        assert!(!marked(Kind::Air, ChartSpan::Month, EventKind::TrackerError));
+        assert!(marked(Kind::Air, ChartSpan::Month, EventKind::AdapterLost));
     }
 
     /// «Знаки»: the four kinds of Air's marks have four shapes, and every marked event of
@@ -2549,7 +2947,8 @@ mod tests {
             FirstCopy, RatioReached, Added, Removed, TorrentError, SessionError, Copies, Upload,
         ];
         for k in all {
-            if marked(Kind::Air, k) || marked(Kind::Intake, k) {
+            let half = ChartSpan::HalfHour;
+            if marked(Kind::Air, half, k) || marked(Kind::Intake, half, k) {
                 let (icon, solid) = mark_sign(k);
                 assert!(crate::icons::find(&format!("icons/{icon}.svg")).is_some(), "{k:?}");
                 assert!(crate::icons::find(&crate::icons::path(icon, solid)).is_some(), "{k:?}");

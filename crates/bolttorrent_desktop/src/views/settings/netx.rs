@@ -801,9 +801,7 @@ impl SettingsView {
                 "A tracker inside BoltTorrent, for your own torrents at home or among friends",
                 "Трекер внутри BoltTorrent: для своих раздач дома или среди друзей",
             ))
-            .row(tracker_t)
-            .row(port_row)
-            .row(forward_t);
+            .rows([tracker_t, port_row, forward_t]);
 
         // ---- announcing to trackers -------------------------------------------------------------
         let tier_t = self.net_switch(
@@ -942,14 +940,7 @@ impl SettingsView {
                 "How often and to whom downloads report themselves. Usually left alone",
                 "Как часто и кому загрузки сообщают о себе. Обычно не трогают",
             ))
-            .row(tier_t)
-            .row(tiers_t)
-            .row(ip_row)
-            .row(aport_row)
-            .row(http_row)
-            .row(stop_row)
-            .row(change_t)
-            .row(tls_t);
+            .rows([tier_t, tiers_t, ip_row, aport_row, http_row, stop_row, change_t, tls_t]);
 
         vec![trackers, tracker, announce]
     }

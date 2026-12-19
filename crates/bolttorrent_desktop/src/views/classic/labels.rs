@@ -533,7 +533,7 @@ impl ClassicView {
                 .rounded(theme::r(7.))
                 .bg(tok(p).card)
                 .border_1()
-                .border_color(p.k.opacity(0.7))
+                .border_color(theme::field_edge(true, p))
                 .child(
                     div().flex_1().min_w_0().text_color(p.text).child(
                         Input::new(&n.input)

@@ -78,7 +78,7 @@ impl RenderOnce for Explain {
             motion::POP_OUT,
         );
         let btn = SharedString::from(format!("{id}-help"));
-        let (hover_bg, hover_fg, ring) = (p.raise_2, p.text, p.k);
+        let (hover_bg, hover_fg) = (p.raise_2, p.text);
         let (toggle, esc, esc_key, outside) =
             (state.clone(), state.clone(), state.clone(), state.clone());
         div()
@@ -99,7 +99,7 @@ impl RenderOnce for Explain {
             .tab_index(0)
             .key_spot()
             .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-            .focus_visible(move |s| s.border_1().border_color(ring))
+            .focus_visible(theme::key_wash)
             .child(theme::svg_icon_inherit("circle-question-mark", 16.))
             .on_click(move |e, _, cx| {
                 cx.stop_propagation();

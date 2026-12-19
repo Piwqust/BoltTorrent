@@ -5,16 +5,16 @@
 //!
 //! Top: the kind and what it is, the name, the state in a line, the big copies figure (the
 //! share while it downloads) with sent, size and peers beside it. Underline tabs: Overview
-//! (the upload chart for the half hour or the day, the copy milestones, the facts, where it
+//! (the upload chart from the half hour to the month, the copy milestones, the facts, where it
 //! lies, the .torrent file), Journal, Peers, Trackers, Files (only with more than one file),
 //! Options. Bottom: round buttons and the wide button, whose label follows the state
 //! ([`MainAct`]); only a finished download's «Открыть папку» and an error's way out are lit
 //! with the accent (round 13, «Ярко только по делу»).
 
 use crate::theme::KeyStop as _;
-use chrono::Timelike as _;
+use chrono::{Datelike as _, Timelike as _};
 use gpui_kit::{
-    AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, Hsla,
+    AnimationExt as _, AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, Hsla,
     InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, SharedString,
     Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, point,
@@ -22,9 +22,10 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{ContentHint, Kind, StateName, Torrent},
+    api::{ChartSpan, ContentHint, CopyMark, Kind, StateName, Torrent},
     format::{ago, bytes, duration, local, percent, ratio, speed},
     i18n::{L, Lang, count, lang},
+    miles::{self, Place, Rank, left_to, mile},
     model::{DetailsTab, UiEvent},
     present::copies,
     theme::{self, Palette, glyph},
@@ -37,7 +38,13 @@ use crate::{
 };
 
 use super::{
-    DetailsView, l2, pieces::piece_map, trackers::tracker_sub, ui, ui::text_width, unix_now,
+    DetailsView, l2,
+    long_chart::{bar_start, long_bars, long_caption, long_label},
+    pieces::piece_map,
+    trackers::tracker_sub,
+    ui,
+    ui::text_width,
+    unix_now,
 };
 
 /// The big figure and its unit.
@@ -78,19 +85,22 @@ fn status(t: &Torrent, place: Option<u32>, p: &Palette) -> (Hsla, bool, String, 
         return (p.red, false, word.into(), crate::present::engine_text(e));
     }
     match t.state {
-        StateName::Paused | StateName::Done => (
+        // Its share is the big figure right under the line.
+        StateName::Paused => (
             p.text_3,
             false,
             L("Paused", "На паузе").into(),
             if air || t.finished {
                 L("not announced to the trackers", "трекерам не сообщает").into()
             } else {
-                let share = t.progress_bytes as f64 / t.selected_bytes.max(1) as f64;
-                l2(
-                    format!("{} downloaded", percent(share)),
-                    format!("скачано {}", percent(share)),
-                )
+                String::new()
             },
+        ),
+        StateName::Done => (
+            p.text_3,
+            false,
+            L("Done", "Готово").into(),
+            L("seeded to its limit", "роздано до предела").into(),
         ),
         StateName::Checking => (
             p.text_2,
@@ -294,7 +304,7 @@ fn ib(id: String, icon: &str, tip: &str, p: &Palette) -> Stateful<Div> {
         .tooltip(ui::tip(tip.to_owned()))
 }
 
-/// A round 40 px button with a hairline; a play triangle sits a pixel toward its point.
+/// A round 40 px button; a play triangle sits a pixel toward its point.
 fn round(id: String, g: char, p: &Palette) -> Stateful<Div> {
     let (hover_bg, hover_fg) = (p.raise_3, p.text);
     let press = anim::pressed(hover_bg, hover_fg);
@@ -303,9 +313,7 @@ fn round(id: String, g: char, p: &Palette) -> Stateful<Div> {
         .flex_shrink_0()
         .size(px(40.))
         .rounded_full()
-        .border_1()
-        .border_color(p.line_2)
-        .bg(p.bg_2)
+        .bg(p.raise_2)
         .flex()
         .items_center()
         .justify_center()
@@ -318,42 +326,48 @@ fn round(id: String, g: char, p: &Palette) -> Stateful<Div> {
         .child(theme::icon_inherit(g, 16.))
 }
 
-/// The wide 40 px button of the foot. Loud ([`MainAct::loud`]): the accent with its ink. Quiet
-/// (Pause, Resume): the raised grey of a ghost button with a hairline, the text colour, still
-/// plainly a button: it lightens under the pointer, darkens when pressed, and Tab reaches it
-/// with the 2 px focus ring.
-fn main_button(id: String, act: MainAct, label: &str, p: &Palette) -> Stateful<Div> {
+/// The disc at the head of the wide button, and the room round it.
+const DISC: f32 = 30.;
+const DISC_PAD: f32 = 5.;
+
+/// The wide 40 px button of the foot. Loud ([`MainAct::loud`]): the accent with its ink. Pause
+/// and Resume are a key of a player: a filled pill with the sign on a disc of its own, light for
+/// Pause, the accent for Resume, and at its end what the press would stop or start (`tail`).
+/// No outline: the fill says it is a button.
+fn main_button(
+    id: String,
+    act: MainAct,
+    label: &str,
+    tail: Option<String>,
+    p: &Palette,
+) -> Stateful<Div> {
     let loud = act.loud();
-    let (bg, fg, hover) = if loud {
-        (
+    let (bg, fg, hover, disc) = match act {
+        MainAct::OpenFolder | MainAct::Mend => (
             p.k,
             p.k_ink,
             theme::mix(p.k, gpui_kit::white(), 0.88),
-        )
-    } else {
-        (p.raise_2, p.text, p.raise_3)
+            None,
+        ),
+        MainAct::Pause => (p.raise_3, p.text, p.text.opacity(0.17), Some((p.text, p.bg_2))),
+        MainAct::Resume => (p.k.opacity(0.16), p.text, p.k.opacity(0.24), Some((p.k, p.k_ink))),
     };
     let press = anim::pressed(hover, fg);
-    // A quiet face is see-through in the dark themes: its ring keeps the panel's ground inside.
-    let ring = if loud {
-        theme::focus_ring(p)
-    } else {
-        theme::focus_ring_on(p, p.bg_2)
-    };
+    let sign = theme::icon_inherit(act.glyph(), 16.);
     div()
         .id(SharedString::from(id))
         .flex_1()
         .min_w_0()
         .h(px(40.))
-        .px(px(12.))
         .rounded_full()
         .bg(bg)
         .text_color(fg)
-        .when(!loud, |d| d.border_1().border_color(p.line_2))
         .flex()
         .items_center()
-        .justify_center()
-        .gap(px(7.))
+        .map(|d| match disc {
+            Some(_) => d.pl(px(DISC_PAD)).pr(px(16.)).gap(px(10.)),
+            None => d.justify_center().px(px(12.)).gap(px(7.)),
+        })
         .text_size(theme::fs(13.))
         .font_weight(if loud {
             FontWeight::BOLD
@@ -363,12 +377,37 @@ fn main_button(id: String, act: MainAct, label: &str, p: &Palette) -> Stateful<D
         .whitespace_nowrap()
         .cursor_pointer()
         .tab_index(0)
-        .focus_visible(move |s| s.shadow(ring))
+        .focus_visible(theme::key_wash)
         .key_spot()
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(press))
-        .child(theme::icon_inherit(act.glyph(), 16.))
+        .child(match disc {
+            Some((ground, ink)) => div()
+                .flex_shrink_0()
+                .size(px(DISC))
+                .rounded_full()
+                .bg(ground)
+                .text_color(ink)
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(act == MainAct::Resume, |d| d.pl(px(1.)))
+                .child(sign),
+            None => sign,
+        })
         .child(div().min_w_0().truncate().child(label.to_owned()))
+        .when_some(tail, |d, tail| {
+            d.child(
+                div()
+                    .ml_auto()
+                    .flex_shrink_0()
+                    .text_size(theme::fs(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .font_features(theme::tnum())
+                    .text_color(p.text_2)
+                    .child(tail),
+            )
+        })
 }
 
 /// What the wide button at the foot of the panel does: it follows the torrent's state.
@@ -397,8 +436,8 @@ impl MainAct {
         }
     }
 
-    /// Lit with the accent only when there is something to do; Pause and Resume are quiet,
-    /// never the loudest thing on screen.
+    /// All of it in the accent only when there is something to do; Pause and Resume are never
+    /// the loudest thing on screen.
     pub fn loud(self) -> bool {
         matches!(self, MainAct::OpenFolder | MainAct::Mend)
     }
@@ -417,11 +456,14 @@ pub fn text_scale() -> f32 {
     theme::fs(16.).as_f32() / 16.
 }
 
-/// The tabs the panel shows for `t`: Files only with more than one file.
-pub fn shown_tabs(files: Option<usize>) -> Vec<DetailsTab> {
+/// The tabs the panel shows for a torrent: Files only with more than one file, HTTP sources only
+/// when it has some (or the user is about to add the first one, from Trackers): a tab most
+/// torrents have nothing in took the words from all the others.
+pub fn shown_tabs(files: Option<usize>, sources: bool) -> Vec<DetailsTab> {
     DetailsTab::SHOWN
         .into_iter()
         .filter(|&k| k != DetailsTab::Files || files.is_some_and(|n| n > 1))
+        .filter(|&k| k != DetailsTab::Sources || sources)
         .collect()
 }
 
@@ -460,6 +502,15 @@ impl DetailsView {
         self.set_tab(tab, cx);
     }
 
+    /// Turns to a tab wherever the details are drawn.
+    pub(super) fn turn_to(&mut self, tab: DetailsTab, cx: &mut Context<Self>) {
+        if self.panel {
+            self.panel_to(tab, cx);
+        } else {
+            self.set_tab(tab, cx);
+        }
+    }
+
     pub(super) fn render_panel(
         &mut self,
         window: &mut Window,
@@ -472,13 +523,9 @@ impl DetailsView {
         };
         let want = t.as_ref().map(|t| t.info_hash.clone());
         let files_n = self.files.as_ref().map(Vec::len);
-        let mut tabs = shown_tabs(files_n);
-        // HTTP sources are Intake's: Air never uses them.
-        if t.as_ref().is_some_and(|t| t.kind != Kind::Intake) {
-            tabs.retain(|&k| k != DetailsTab::Sources);
-        }
+        let tabs = shown_tabs(files_n, t.as_ref().is_some_and(|t| self.has_sources(t)));
         // A tab the torrent has not got (Files of a single file) shows the Overview.
-        let tab = if tabs.contains(&tab) || files_n.is_none() {
+        let tab = if tabs.contains(&tab) || (files_n.is_none() && tab == DetailsTab::Files) {
             tab
         } else {
             DetailsTab::Overview
@@ -551,8 +598,24 @@ impl DetailsView {
             body
         };
 
+        // Asked for while it shows already: it lights up once and fades.
+        let called = self.model.read(cx).details_called;
+        let called = (called > 0 && !cx.reduce_motion()).then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(theme::r(18.))
+                .bg(p.text.opacity(0.10))
+                .with_animation(
+                    ("panel-called", called),
+                    gpui_kit::Animation::new(std::time::Duration::from_millis(600)),
+                    |d, v| d.opacity((1. - v).powi(2)),
+                )
+        });
+
         div()
             .id("panel")
+            .relative()
             // A click in the panel gives it the focus (not the window's root), so Esc reaches
             // its open select or peer menu first, and ↑ ↓ still move through the list.
             .track_focus(&self.focus)
@@ -615,6 +678,7 @@ impl DetailsView {
             )
             .children(files_apply)
             .child(self.panel_foot(&t, &p, window, cx))
+            .children(called)
             .into_any_element()
     }
 
@@ -630,12 +694,14 @@ impl DetailsView {
             .category
             .clone()
             .unwrap_or_else(|| content_word(t.content).to_owned());
-        // Only seeding through a VPN is worth naming: the rest is as in any client.
-        let eyebrow = if air {
-            format!("{} · {}", L("AIR · VPN", "ЭФИР · VPN"), what.to_uppercase())
-        } else {
+        // The panel is called as the command that opens it («Подробнее»). Only seeding through a
+        // VPN is worth naming: the rest is as in any client.
+        let eyebrow = format!(
+            "{}{} · {}",
+            L("DETAILS", "ПОДРОБНЕЕ"),
+            if air { L(" · AIR", " · ЭФИР") } else { "" },
             what.to_uppercase()
-        };
+        );
         let place = {
             let m = self.model.read(cx);
             crate::views::list::sort::queue_numbers(&m.list_torrents())
@@ -656,7 +722,8 @@ impl DetailsView {
             } else {
                 t.progress_bytes as f64 / t.selected_bytes.max(1) as f64
             };
-            (format!("{:.0}", (f * 100.).floor()), "%".to_owned())
+            // Rounded as the row does it: 41 % there is 41 % here.
+            split_sign(&percent(f))
         } else {
             split_sign(&ratio(copies(t)))
         };
@@ -787,6 +854,7 @@ impl DetailsView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.text)
                     .line_clamp(2)
+                    .text_ellipsis()
                     .child(t.name.clone())
                     .tooltip(ui::tip(t.name.clone())),
             )
@@ -975,7 +1043,7 @@ impl DetailsView {
                                 .active(move |s| s.text_color(hover).border_color(line))
                         }
                     })
-                    .children(theme::tab_ring(on && focused))
+                    .children(theme::tab_wash(on && focused))
                     // The open tab's icon is filled.
                     .when(with_icon, |d| {
                         d.child(theme::svg_icon_inherit_as(super::tab_icon(k), 16., on))
@@ -1084,13 +1152,30 @@ impl DetailsView {
             MainAct::OpenFolder => L("Open folder", "Открыть папку"),
             MainAct::Mend => Self::mend_label(t),
         };
-        // Its icon, gap, padding and hairline beside the words; 46 px a round button.
-        let words = text_width(window, label, theme::fs(13.), FontWeight::BOLD) + 16. + 7. + 26.;
+        // Its sign, gap and padding beside the words; 46 px a round button.
+        let face = if matches!(act, MainAct::Pause | MainAct::Resume) {
+            DISC_PAD + DISC + 10. + 16.
+        } else {
+            16. + 7. + 24.
+        };
+        let words = text_width(window, label, theme::fs(13.), FontWeight::BOLD) + face;
         let room = self.room.unwrap_or(f32::MAX);
         while !rounds.is_empty() && words > room - 46. * (rounds.len() + 1) as f32 {
             rounds.pop();
         }
-        let wide = main_button(format!("panel-pause-{h}"), act, label, p);
+        // What a pause would stop, where there is room for it: the speed now.
+        let now = if t.kind == Kind::Intake && !t.finished {
+            (t.down_bps, "↓")
+        } else {
+            (t.up_bps, "↑")
+        };
+        let tail = (act == MainAct::Pause && now.0 > 0)
+            .then(|| format!("{} {}", now.1, speed(now.0)))
+            .filter(|s| {
+                let w = text_width(window, s, theme::fs(12.), FontWeight::MEDIUM) + 12.;
+                words + w <= room - 46. * (rounds.len() + 1) as f32
+            });
+        let wide = main_button(format!("panel-pause-{h}"), act, label, tail, p);
         let wide = match act {
             MainAct::Mend => {
                 let t2 = t.clone();
@@ -1494,6 +1579,21 @@ impl DetailsView {
         (t.kind == Kind::Intake && !t.finished) || t.state == StateName::Checking
     }
 
+    /// Whether the torrent has a tab of HTTP sources (Air never uses them).
+    pub(super) fn has_sources(&self, t: &Torrent) -> bool {
+        t.kind == Kind::Intake
+            && (t.web_seeds > 0 || self.first_source.as_deref() == Some(&t.info_hash))
+    }
+
+    /// Whether the torrent does anything now; one that stands shows no empty chart and no empty
+    /// map of its pieces.
+    fn at_work(t: &Torrent) -> bool {
+        !matches!(
+            t.state,
+            StateName::Paused | StateName::Done | StateName::Queued | StateName::Error
+        )
+    }
+
     fn panel_overview(&mut self, t: &Torrent, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let air = t.kind == Kind::Air;
         let downloading = !air && !t.finished;
@@ -1527,7 +1627,8 @@ impl DetailsView {
             first = false;
             v
         };
-        if self.shows_pieces(t) {
+        let some_pieces = self.haves.as_ref().is_some_and(|h| h.bits.iter().any(|b| *b > 0));
+        if self.shows_pieces(t) && (some_pieces || Self::at_work(t)) {
             body = body.child(
                 sec_with(
                     L("Pieces", "Куски"),
@@ -1541,9 +1642,11 @@ impl DetailsView {
             );
         }
         if !downloading {
-            body = body.child(self.panel_miles(t, p, top()));
+            body = body.child(self.panel_miles(t, p, top(), cx));
         }
-        body = body.child(self.panel_chart(t, p, top(), cx));
+        if Self::at_work(t) || self.moved_lately(t, cx) {
+            body = body.child(self.panel_chart(t, p, top(), cx));
+        }
         body = body.child(self.panel_facts(t, p, top(), cx));
         body = body.child(self.panel_where(t, p, top(), cx));
         if self.info.is_some() {
@@ -1552,124 +1655,292 @@ impl DetailsView {
         body.into_any_element()
     }
 
-    /// «Вехи»: the six steps toward the next milestone, the bytes still to go, and the
-    /// milestones reached with their dates.
-    fn panel_miles(&self, t: &Torrent, p: &Palette, top: f32) -> AnyElement {
-        let c = copies(t);
-        let shown = c as f32;
-        let bounds = meters::mile_bounds(c);
-        let next = meters::next_mile(c);
+    /// «Вехи», the road of copies: the step being walked with its neighbours, the way to the
+    /// next milestone in words, what lies past it (the answer to «а что дальше?») and what is
+    /// behind, the older tenfolds folded into one line.
+    fn panel_miles(
+        &self,
+        t: &Torrent,
+        p: &Palette,
+        top: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let now = unix_now();
+        let at = Place::of(copies(t));
+        let scale = text_scale();
+        // What it has grown into: the block's one spot of colour.
+        let rank = at.rank().map(|r| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .text_size(theme::fs(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text)
+                .child(meters::rank_mark(
+                    r,
+                    true,
+                    crate::views::achievements::accent(p),
+                ))
+                .child(r.name())
+                .into_any_element()
+        });
+
+        // The milestones under the ends of their steps; the next one stands out.
+        let (behind, ahead) = at.beside();
+        let wide = behind.iter().chain(&ahead).any(|&m| m >= 10_000);
+        let pip = if wide { 52. } else { 38. } * scale;
+        let tick = |m: u32, on: bool| {
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(4.))
+                .pr(px(1.))
+                .whitespace_nowrap()
+                .text_color(p.text_3)
+                // What the next milestone makes of it stands right at its number.
+                .when_some(Rank::opened_by(m).filter(|_| on), |d, r| {
+                    d.child(theme::svg_icon(r.icon(), 12., p.text_3)).child(r.name())
+                })
+                .child(
+                    div()
+                        .when(on, |d| {
+                            d.text_color(p.text).font_weight(FontWeight::SEMIBOLD)
+                        })
+                        .child(mile(m)),
+                )
+        };
         let ticks = div()
             .flex()
+            .gap(px(meters::STEP_GAP))
             .text_size(theme::fs(10.5))
             .line_height(theme::fs(12.))
             .font_features(theme::tnum())
-            .children(bounds[1..].iter().map(|&m| {
-                let on = Some(m) == next;
-                div()
-                    .flex_1()
-                    .flex()
-                    .justify_end()
-                    .pr(px(1.))
-                    .text_color(if on { p.text } else { p.text_3 })
-                    .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .child(format!("{m}×"))
-            }));
-        let to_go = match next {
-            Some(m) => {
-                let left =
-                    bytes((u64::from(m) * t.selected_bytes).saturating_sub(t.uploaded_bytes));
-                match lang() {
-                    Lang::En => format!("{left} more to {m}×"),
-                    Lang::Ru => format!("До {m}× осталось отдать {left}"),
-                }
-            }
-            None => L(
-                "Past a thousand copies: no milestones left",
-                "Больше тысячи копий — дальше вех нет",
-            )
-            .to_owned(),
+            .children(behind.iter().map(|&m| tick(m, false).w(px(pip)).flex_shrink_0()))
+            .children(at.next.map(|m| tick(m, true).flex_1()))
+            .children(ahead.iter().map(|&m| tick(m, false).w(px(pip)).flex_shrink_0()));
+
+        let caption = |s: &str| {
+            div()
+                .pb(px(2.))
+                .text_size(theme::fs(11.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text_3)
+                .child(s.to_owned())
         };
-        let mut reached = div().flex().flex_col();
-        let marks: Vec<_> = t.copy_marks.iter().rev().take(6).collect();
-        if marks.is_empty() {
-            reached = reached.child(
+        // The numbers' column, wider on the far stretch of the road.
+        let later = at.later();
+        let far = (later.iter().copied().chain(t.copy_marks.iter().map(|m| m.copies)))
+            .max()
+            .unwrap_or(0);
+        let num_w = match far {
+            100_000.. => 64.,
+            10_000.. => 56.,
+            _ => 44.,
+        } * scale;
+        // A milestone's line: the number, what it makes of the torrent, and its fact.
+        let line = |m: u32, reached: bool, what: AnyElement, fact: String| {
+            div()
+                .debug_selector(move || format!("panel-mile-{m}"))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .min_h(theme::fs(23.))
+                .text_size(theme::fs(12.))
+                .font_features(theme::tnum())
+                .child(
+                    div()
+                        .w(px(num_w))
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if reached { p.text } else { p.text_2 })
+                        .child(mile(m)),
+                )
+                .child(div().flex_1().min_w_0().child(what))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_color(p.text_3)
+                        .child(fact),
+                )
+        };
+        let grows = |r: Rank, reached: bool| {
+            let (mark, name) = if reached {
+                (p.text_2, p.text)
+            } else {
+                (p.text_3, p.text_2)
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .text_color(name)
+                .child(meters::rank_mark(r, reached, mark))
+                .child(r.name())
+                .into_any_element()
+        };
+
+        // What its share limit lets it reach; past that the way ends by the user's own choice.
+        let limit = miles::stops_at(t);
+        let cut = |m: u32| limit.is_some_and(|l| l < f64::from(m));
+        let stop = limit.filter(|_| !at.next.is_some_and(cut) && later.iter().any(|&m| cut(m)));
+        let mut next = div().flex().flex_col();
+        let reachable: Vec<u32> = later.into_iter().filter(|&m| !cut(m)).collect();
+        let ahead_of_it = !reachable.is_empty() || stop.is_some();
+        for m in reachable {
+            let left = bytes(left_to(m, t.selected_bytes, t.uploaded_bytes));
+            next = next.child(line(
+                m,
+                false,
+                Rank::opened_by(m).map_or_else(|| div().into_any_element(), |r| grows(r, false)),
+                l2(format!("{left} more"), format!("ещё {left}")),
+            ));
+        }
+        next = next.when_some(stop, |d, l| {
+            d.child(
                 div()
                     .text_size(theme::fs(12.))
+                    .line_height(theme::fs(17.))
                     .text_color(p.text_3)
-                    .child(L(
-                        "The first full copy hasn't gone yet",
-                        "Первая полная копия ещё не ушла",
+                    .child(l2(
+                        format!("At {} seeding stops: the limit is in Options", ratio(l)),
+                        format!("На\u{a0}{} раздача остановится: предел задан в\u{a0}«Опциях»", ratio(l)),
                     )),
-            );
-        }
-        for m in marks {
-            let what = if m.copies == 1 {
-                L("first full copy", "первая полная копия").to_owned()
-            } else {
-                count(
-                    u64::from(m.copies),
-                    ["copy", "copies"],
-                    ["копия", "копии", "копий"],
-                )
-            };
+            )
+        });
+
+        // The milestones behind, the newest first; those before this tenfold wait in one line.
+        let marks: Vec<CopyMark> = t.copy_marks.iter().rev().copied().collect();
+        let this = 10u32.pow(at.last.max(1).ilog10());
+        let fresh = marks.iter().filter(|m| m.copies >= this).count();
+        let older = &marks[fresh..];
+        let open = self.miles_open || older.len() < 2;
+        let shown = if open { marks.len() } else { fresh };
+        let mut reached = div().flex().flex_col();
+        for (i, m) in marks.iter().enumerate().take(shown) {
             let when = m.at_unix.map_or_else(
                 || L("earlier", "раньше").to_owned(),
-                |at| ago(at, unix_now()),
+                |at| ago(at, now),
             );
+            // How long the way from the milestone before it took, when both days are known.
+            let before = marks.get(i + 1).map_or(Some(t.added_unix), |b| b.at_unix);
+            let took = m
+                .at_unix
+                .zip(before)
+                .map(|(a, b)| a.saturating_sub(b))
+                .filter(|&s| s >= 60)
+                // After ten days the hours say nothing.
+                .map(|s| duration(if s < 10 * 86_400 { s } else { s / 86_400 * 86_400 }))
+                .map(|s| l2(format!("in {s}"), format!("за {s}")));
+            let what = match Rank::opened_by(m.copies) {
+                Some(r) => grows(r, true),
+                None => div()
+                    .truncate()
+                    .text_color(p.text_3)
+                    .children(took)
+                    .into_any_element(),
+            };
+            reached = reached.child(line(m.copies, true, what, when));
+        }
+        if older.len() >= 2 {
+            let (from, to) = (older[older.len() - 1].copies, older[0].copies);
+            let hover = p.text;
+            let label = if open {
+                L("Show less", "Свернуть").to_owned()
+            } else {
+                let n = older.len() as u64;
+                l2(
+                    format!("Earlier: {n} milestones, {} to {}", mile(from), mile(to)),
+                    format!(
+                        "Раньше: {}, от {} до {}",
+                        count(n, ["", ""], ["веха", "вехи", "вех"]),
+                        mile(from),
+                        mile(to)
+                    ),
+                )
+            };
             reached = reached.child(
                 div()
+                    .id("panel-miles-older")
+                    .debug_selector(|| "panel-miles-older".into())
                     .flex()
-                    .items_baseline()
-                    .gap(px(8.))
-                    .py(px(3.))
+                    .items_center()
+                    .gap(px(4.))
+                    .min_h(theme::fs(23.))
                     .text_size(theme::fs(12.))
-                    .font_features(theme::tnum())
-                    .child(
-                        div()
-                            .w(px(40.))
-                            .flex_shrink_0()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child(format!("{}×", m.copies)),
-                    )
-                    // A short phrase wraps rather than losing its last word to an ellipsis.
-                    .child(div().flex_1().min_w_0().text_color(p.text_2).child(what))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .whitespace_nowrap()
-                            .text_color(p.text_3)
-                            .child(when),
-                    ),
+                    .text_color(p.text_3)
+                    .cursor_pointer()
+                    .key_stop()
+                    .hover(move |s| s.text_color(hover))
+                    .child(label)
+                    .child(theme::svg_icon_inherit(
+                        if open { "chevron-up" } else { "chevron-down" },
+                        12.,
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.miles_open = !this.miles_open;
+                        cx.notify();
+                    })),
             );
         }
-        // The copies given away are the ratio of other clients.
-        let help = Explain::new("pn-ratio", &[Term::Ratio], p);
-        sec_with(L("Copies", "Копии"), Some(help), None, top, p)
+
+        let (way, why) = miles::way(t, now);
+        let help = Explain::new("pn-miles", &[Term::Miles], p);
+        sec_with(L("Copies", "Копии"), Some(help), rank, top, p)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .child(
-                        meters::miles(shown, 3., 6., p.text, meters::ink_soft(p), p.piece_miss)
-                            .w_full(),
-                    )
+                    .child(meters::road(&at, pip, 6., p).w_full())
                     .child(ticks),
             )
             .child(
                 div()
                     .text_size(theme::fs(12.))
+                    .line_height(theme::fs(17.))
                     .text_color(p.text_2)
                     .font_features(theme::tnum())
-                    .child(to_go),
+                    .child(way)
+                    .children(why.map(|w| div().text_color(p.text_3).child(w))),
             )
-            .child(reached)
+            .when(ahead_of_it, |d| {
+                d.child(
+                    div()
+                        .pt(px(4.))
+                        .child(caption(L("What comes next", "Дальше")))
+                        .child(next),
+                )
+            })
+            .when(!marks.is_empty(), |d| {
+                d.child(
+                    div()
+                        .pt(px(4.))
+                        .child(caption(L("Reached", "Пройдено")))
+                        .child(reached),
+                )
+            })
             .into_any_element()
     }
 
-    /// The upload by the minute (the half hour) or by the hour (the day).
+    /// Whether the chart has anything to show at any of its spans.
+    fn moved_lately(&self, t: &Torrent, cx: &Context<Self>) -> bool {
+        if t.kind == Kind::Intake && !t.finished {
+            self.model
+                .read(cx)
+                .received
+                .get(&t.info_hash)
+                .is_some_and(|r| r.minutes(unix_now()).0.iter().any(|v| *v > 0))
+        } else {
+            t.uploaded_bytes > 0
+        }
+    }
+
+    /// The upload by the minute (the half hour), the hour (the day), the quarter of a day (the
+    /// week) or the day (the month).
     fn panel_chart(
         &self,
         t: &Torrent,
@@ -1680,8 +1951,15 @@ impl DetailsView {
         // A download still fetching shows what came in (the window's own count, minute by
         // minute: the engine counts the hours of uploads only); after 100 %, what went out.
         let receiving = t.kind == Kind::Intake && !t.finished;
-        let day = self.chart_day && !receiving;
+        let span = if receiving { ChartSpan::HalfHour } else { self.chart };
+        let (day, long) = (
+            span == ChartSpan::Day,
+            matches!(span, ChartSpan::Week | ChartSpan::Month),
+        );
         let now = unix_now();
+        // The quarter of a day, or the day, a bar of the long charts is (local, since 1970).
+        let days = self.days.as_ref().filter(|_| long);
+        let last_bar = days.map_or(0, |d| if span == ChartSpan::Week { d.end } else { d.end / 4 });
         let mut counted = 30;
         let mut vals: Vec<u64> = if receiving {
             let (v, c) = self
@@ -1694,10 +1972,12 @@ impl DetailsView {
             v
         } else if day {
             t.up_hours.clone()
+        } else if long {
+            days.map(|d| long_bars(d, span)).unwrap_or_default()
         } else {
             self.minutes.clone().unwrap_or_default()
         };
-        if !day && !receiving {
+        if span == ChartSpan::HalfHour && !receiving {
             // A torrent added within the half hour: the minutes before it belong to an earlier
             // life of the same torrent (removed and added again), not to this one.
             let n = vals.len();
@@ -1708,18 +1988,25 @@ impl DetailsView {
                 }
             }
         }
+        // The four names need about 300 px with the title beside them: in a narrower column they
+        // take a line of their own.
+        let narrow = self.room.is_some_and(|w| w < 305. * text_scale());
         let seg =
-            |id: &'static str, label: &str, on: bool, to_day: bool, cx: &mut Context<Self>| {
+            |id: &'static str, label: &str, to: ChartSpan, cx: &mut Context<Self>| {
+                let on = span == to;
                 let (hover, raise) = (p.text, p.raise);
                 div()
                     .id(id)
+                    .debug_selector(move || id.to_owned())
                     .h(px(22.))
-                    .px(px(8.))
+                    .px(px(if narrow { 2. } else { 8. }))
+                    .when(narrow, |d| d.flex_1().justify_center())
                     .rounded(theme::r(6.))
                     .flex()
                     .items_center()
                     .text_size(theme::fs(11.5))
                     .font_weight(FontWeight::MEDIUM)
+                    .whitespace_nowrap()
                     .cursor_pointer()
                     .key_stop()
                     .map(|d| {
@@ -1733,8 +2020,7 @@ impl DetailsView {
                     })
                     .child(label.to_owned())
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.chart_day = to_day;
-                        cx.notify();
+                        this.show_chart(to, cx);
                     }))
             };
         // Hours are counted for uploads only: a download has the half hour.
@@ -1745,8 +2031,10 @@ impl DetailsView {
                 .gap(px(1.))
                 .rounded(theme::r(8.))
                 .bg(p.raise_2)
-                .child(seg("panel-span-30", L("30 min", "30 мин"), !day, false, cx))
-                .child(seg("panel-span-day", L("Day", "Сутки"), day, true, cx))
+                .child(seg("panel-span-30", L("30 min", "30 мин"), ChartSpan::HalfHour, cx))
+                .child(seg("panel-span-day", L("Day", "Сутки"), ChartSpan::Day, cx))
+                .child(seg("panel-span-week", L("Week", "Неделя"), ChartSpan::Week, cx))
+                .child(seg("panel-span-month", L("Month", "Месяц"), ChartSpan::Month, cx))
                 .into_any_element()
         });
         let title = if receiving {
@@ -1754,7 +2042,11 @@ impl DetailsView {
         } else {
             L("Upload", "Отдача")
         };
-        let sec = sec(title, switch, top, p);
+        let sec = if narrow {
+            sec(title, None, top, p).children(switch)
+        } else {
+            sec(title, switch, top, p)
+        };
         if vals.is_empty() {
             let text = if day {
                 L(
@@ -1778,7 +2070,9 @@ impl DetailsView {
         // The engine counts whole hours of the clock (unix time) and minutes back from the last
         // second it saw: the labels say exactly those spans, in local time.
         let label_of = |i: usize| -> String {
-            if day {
+            if long {
+                long_label(last_bar.saturating_sub((n - 1 - i) as u64), span)
+            } else if day {
                 let back = (n - 1 - i) as u64;
                 let start = (now / 3600).saturating_sub(back) * 3600;
                 let (s, e) = (local(start), local(start + 3600));
@@ -1803,7 +2097,7 @@ impl DetailsView {
             .h(px(CHART_H))
             .flex()
             .items_end()
-            .gap(px(if day { 3. } else { 2. }));
+            .gap(px(if day || span == ChartSpan::Week { 3. } else { 2. }));
         for (i, &v) in vals.iter().enumerate() {
             let h = if v == 0 {
                 2.
@@ -1821,6 +2115,7 @@ impl DetailsView {
             bars = bars.child(
                 div()
                     .id(SharedString::from(format!("panel-bar-{i}")))
+                    .debug_selector(move || format!("panel-bar-{i}"))
                     .flex_1()
                     .h(px(h))
                     .rounded_t(px(if v == 0 { 1. } else { 2. }))
@@ -1836,7 +2131,17 @@ impl DetailsView {
             );
         }
         let axis_label = |s: String| div().child(s);
-        let axis = if day {
+        let axis = if long {
+            let first = |i: usize| {
+                let date = bar_start(last_bar.saturating_sub((n - 1 - i) as u64), span).date();
+                format!("{}\u{a0}{}", date.day(), crate::format::month_short(date))
+            };
+            vec![
+                axis_label(first(0)),
+                axis_label(first(n / 2)),
+                axis_label(L("today", "сегодня").into()),
+            ]
+        } else if day {
             let first = label_of(0);
             let first = first.split('–').next().unwrap_or("").to_owned();
             let mid = label_of(n / 2);
@@ -1871,6 +2176,8 @@ impl DetailsView {
                 ),
                 (_, Lang::Ru) => format!("{} за {counted} мин, с открытия окна", bytes(total)),
             }
+        } else if let Some(d) = days {
+            long_caption(d, span, t.added_unix, now, total, peak.map(&label_of))
         } else if total == 0 {
             if day {
                 L(
@@ -1932,6 +2239,15 @@ impl DetailsView {
         .into_any_element()
     }
 
+    /// Another span of the panel's chart; the long ones are asked of the engine at once.
+    fn show_chart(&mut self, span: ChartSpan, cx: &mut Context<Self>) {
+        self.chart = span;
+        if matches!(span, ChartSpan::Week | ChartSpan::Month) && self.days.is_none() {
+            self.restart(cx);
+        }
+        cx.notify();
+    }
+
     /// The facts the top does not already say.
     fn panel_facts(
         &self,
@@ -1941,38 +2257,17 @@ impl DetailsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let now = unix_now();
+        // What it has of how much, its share and the time left stand at the top of the panel.
         let mut items: Vec<AnyElement> = Vec::new();
-        if t.kind == Kind::Intake && !t.finished {
-            let share = t.progress_bytes as f64 / t.selected_bytes.max(1) as f64;
-            items.push(
-                row(
-                    L("Downloaded", "Скачано"),
-                    val(
-                        l2(
-                            format!("{} of {}", bytes(t.progress_bytes), bytes(t.selected_bytes)),
-                            format!("{} из {}", bytes(t.progress_bytes), bytes(t.selected_bytes)),
-                        ),
-                        Some(format!("· {}", percent(share))),
-                        p,
-                    ),
-                    p,
-                )
-                .into_any_element(),
-            );
-            if let Some(eta) = t.eta_secs.filter(|_| t.down_bps > 0) {
-                items.push(
-                    row(L("Time left", "Осталось"), crate::format::eta(eta), p).into_any_element(),
-                );
-            }
-        }
         // qBittorrent's Availability: the copies the connected peers hold between them.
-        if let Some(a) = t.availability {
+        // A download has it at the bar under its pieces.
+        let at_bar =
+            self.shows_pieces(t) && self.extra.avail.as_ref().is_some_and(|c| !c.is_empty());
+        if let Some(a) = t.availability.filter(|_| !at_bar) {
             items.push(
                 row_with(
                     L("Availability", "Доступность"),
-                    // A download explains it at the bar under its pieces already.
-                    (!self.shows_pieces(t) || self.extra.avail.as_ref().is_none_or(|c| c.is_empty()))
-                        .then(|| Explain::new("pn-avail-fact", &[Term::Availability], p)),
+                    Some(Explain::new("pn-avail-fact", &[Term::Availability], p)),
                     super::peer_extra::copies_text(a),
                     p,
                 )
@@ -2395,11 +2690,14 @@ mod tests {
 
     #[test]
     fn files_have_a_tab_only_when_there_are_several() {
-        assert!(!shown_tabs(None).contains(&DetailsTab::Files));
-        assert!(!shown_tabs(Some(1)).contains(&DetailsTab::Files));
-        assert!(shown_tabs(Some(3)).contains(&DetailsTab::Files));
+        assert!(!shown_tabs(None, false).contains(&DetailsTab::Files));
+        assert!(!shown_tabs(Some(1), false).contains(&DetailsTab::Files));
+        // A torrent without HTTP sources has no tab of them.
+        assert!(!shown_tabs(Some(1), false).contains(&DetailsTab::Sources));
+        assert!(shown_tabs(Some(1), true).contains(&DetailsTab::Sources));
+        assert!(shown_tabs(Some(3), false).contains(&DetailsTab::Files));
         assert_eq!(
-            shown_tabs(Some(1))[..2],
+            shown_tabs(Some(1), false)[..2],
             [DetailsTab::Overview, DetailsTab::Journal]
         );
     }
