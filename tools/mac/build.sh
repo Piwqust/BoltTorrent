@@ -122,7 +122,10 @@ say "$out/BoltTorrent.app  $(du -sh "$out/BoltTorrent.app" | cut -f1)"
 if [ -n "$dmg" ]; then
     image=$out/bolttorrent-$version-macos-$arch.dmg
     tools=$target/dmg-tools
-    [ -x "$tools/bin/python" ] || python3 -m venv "$tools"
+    # A cache of target/ (GitHub's) keeps the links of this folder and loses its files: python is there,
+    # but it is the system's, which takes no packages. Such a folder is made anew.
+    "$tools/bin/python" -c 'import sys; sys.exit(sys.prefix == sys.base_prefix)' 2>/dev/null \
+        || { rm -rf "$tools"; python3 -m venv "$tools"; }
     "$tools/bin/python" -m pip install --quiet --disable-pip-version-check --only-binary :all: --require-hashes \
         -r "$here/dmg/requirements.txt"
     "$tools/bin/python" "$here/dmg/make.py" "$app" "$image" --lang "$lang"
