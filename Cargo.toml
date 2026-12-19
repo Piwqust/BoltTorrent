@@ -41,6 +41,8 @@ opt-level = 3
 librqbit-dualstack-sockets = { path = "crates/dualstack_sockets" }
 # Checks certificates without asking anybody over the regular network (see its Cargo.toml).
 schannel = { path = "vendor/schannel" }
+# Two fixes that are not on crates.io yet (see its Cargo.toml).
+librqbit-utp = { path = "vendor/librqbit-utp" }
 
 [workspace.dependencies]
 # Internal crates - keys are import names used in source code, package is the actual crate name

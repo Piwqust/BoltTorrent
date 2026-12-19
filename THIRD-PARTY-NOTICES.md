@@ -25,12 +25,12 @@ Downloaded at run time, not part of the repository or the installer:
 
 | Crate | Licence | Origin |
 | --- | --- | --- |
-| bolttorrent 2.4.0 | Apache-2.0 | BoltTorrent |
+| bolttorrent 2.4.1 | Apache-2.0 | BoltTorrent |
 | bolttorrent-core 0.1.0 | Apache-2.0 | BoltTorrent |
-| bolttorrent-desktop 2.4.0 | Apache-2.0 | BoltTorrent |
-| bolttorrent-services 2.4.0 | Apache-2.0 | BoltTorrent |
-| bolttorrent-setup 2.4.0 | Apache-2.0 | BoltTorrent |
-| bolttorrent-winint 2.4.0 | Apache-2.0 | BoltTorrent |
+| bolttorrent-desktop 2.4.1 | Apache-2.0 | BoltTorrent |
+| bolttorrent-services 2.4.1 | Apache-2.0 | BoltTorrent |
+| bolttorrent-setup 2.4.1 | Apache-2.0 | BoltTorrent |
+| bolttorrent-winint 2.4.1 | Apache-2.0 | BoltTorrent |
 | librqbit 9.1.0 | Apache-2.0 | https://github.com/ikatson/rqbit |
 | librqbit-bencode 9.1.0 | Apache-2.0 | https://github.com/ikatson/rqbit |
 | librqbit-buffers 9.1.0 | Apache-2.0 | BoltTorrent |
@@ -51,11 +51,11 @@ By licence expression (as each crate declares it):
 
 | Licence | Crates |
 | --- | --- |
-| MIT OR Apache-2.0 | 335 |
+| MIT OR Apache-2.0 | 336 |
 | MIT | 149 |
 | Apache-2.0 OR MIT | 60 |
 | Apache-2.0 | 39 |
-| MIT/Apache-2.0 | 34 |
+| MIT/Apache-2.0 | 33 |
 | Unicode-3.0 | 22 |
 | Zlib OR Apache-2.0 OR MIT | 20 |
 | Unlicense OR MIT | 17 |
@@ -289,7 +289,7 @@ By licence expression (as each crate declares it):
 | foreign-types | 0.5.0 | MIT/Apache-2.0 | https://github.com/sfackler/foreign-types |
 | foreign-types-macros | 0.2.4 | MIT/Apache-2.0 | https://github.com/sfackler/foreign-types |
 | foreign-types-shared | 0.3.1 | MIT/Apache-2.0 | https://github.com/sfackler/foreign-types |
-| form_urlencoded | 1.2.2 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
+| form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
 | fs_extra | 1.3.0 | MIT | https://github.com/webdesus/fs_extra |
 | funty | 2.0.0 | MIT | https://github.com/myrrlyn/funty |
 | futf | 0.1.5 | MIT / Apache-2.0 | https://github.com/servo/futf |
@@ -530,7 +530,7 @@ By licence expression (as each crate declares it):
 | pico-args | 0.5.0 | MIT | https://github.com/RazrFalcon/pico-args |
 | pin-project | 1.2.0 | Apache-2.0 OR MIT | https://github.com/taiki-e/pin-project |
 | pin-project-internal | 1.2.0 | Apache-2.0 OR MIT | https://github.com/taiki-e/pin-project |
-| pin-project-lite | 0.2.17 | Apache-2.0 OR MIT | https://github.com/taiki-e/pin-project-lite |
+| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | https://github.com/taiki-e/pin-project-lite |
 | piper | 0.2.5 | MIT OR Apache-2.0 | https://github.com/smol-rs/piper |
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/pkg-config-rs |
 | plotters | 0.3.7 | MIT | https://github.com/plotters-rs/plotters |
@@ -594,7 +594,7 @@ By licence expression (as each crate declares it):
 | resvg | 0.49.0 | Apache-2.0 OR MIT | https://github.com/linebender/resvg |
 | rgb | 0.8.53 | MIT | https://github.com/kornelski/rust-rgb |
 | ring | 0.17.14 | Apache-2.0 AND ISC | https://github.com/briansmith/ring |
-| ringbuf | 0.4.8 | MIT/Apache-2.0 | https://github.com/agerasev/ringbuf.git |
+| ringbuf | 0.5.2 | MIT OR Apache-2.0 | https://github.com/agerasev/ringbuf.git |
 | rlimit | 0.11.0 | MIT | https://github.com/Nugine/rlimit/ |
 | ropey | 2.0.0-beta.1 | MIT OR Apache-2.0 | https://github.com/cessen/ropey |
 | roxmltree | 0.21.2 | MIT OR Apache-2.0 | https://github.com/RazrFalcon/roxmltree |
@@ -626,12 +626,12 @@ By licence expression (as each crate declares it):
 | security-framework | 3.7.0 | MIT OR Apache-2.0 | https://github.com/kornelski/rust-security-framework |
 | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | https://github.com/kornelski/rust-security-framework |
 | semver | 1.0.28 | MIT OR Apache-2.0 | https://github.com/dtolnay/semver |
-| serde | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
+| serde | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | serde-saphyr | 1.3.0 | MIT OR Apache-2.0 | https://github.com/bourumir-wyngs/serde-saphyr |
-| serde_core | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
-| serde_derive | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
+| serde_derive | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | serde_derive_internals | 0.30.0 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
 | serde_repr | 0.1.21 | MIT OR Apache-2.0 | https://github.com/dtolnay/serde-repr |
 | serde_spanned | 0.6.9 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
 | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
@@ -748,7 +748,7 @@ By licence expression (as each crate declares it):
 | unicode-width | 0.2.3 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-width |
 | untrusted | 0.7.1 | ISC | https://github.com/briansmith/untrusted |
 | untrusted | 0.9.0 | ISC | https://github.com/briansmith/untrusted |
-| url | 2.5.8 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
+| url | 2.5.9 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
 | urlencoding | 2.1.3 | MIT | https://github.com/kornelski/rust_urlencoding |
 | usvg | 0.49.0 | Apache-2.0 OR MIT | https://github.com/linebender/resvg |
 | utf-8 | 0.7.6 | MIT OR Apache-2.0 | https://github.com/SimonSapin/rust-utf8 |
@@ -946,7 +946,7 @@ Used by 312 crate(s), with their copyright lines:
 - flate2 1.1.10: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - flume 0.12.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - fnv 1.0.7: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
-- form_urlencoded 1.2.2: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
+- form_urlencoded 1.2.3: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - futf 0.1.5: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - futures 0.3.34: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
 - futures-channel 0.3.34: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
@@ -1052,7 +1052,7 @@ Used by 312 crate(s), with their copyright lines:
 - regex-automata 0.4.18: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - regex-syntax 0.8.11: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - reqwest 0.13.5: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright 2016 Sean McArthur
-- ringbuf 0.4.8: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
+- ringbuf 0.5.2: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - roxmltree 0.21.2: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - rustc-demangle 0.1.28: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - rustc_version 0.4.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
@@ -1109,7 +1109,7 @@ Used by 312 crate(s), with their copyright lines:
 - unicode-segmentation 1.13.3: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - unicode-vo 0.1.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - unicode-width 0.2.3: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
-- url 2.5.8: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
+- url 2.5.9: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - utf8_iter 1.0.4: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - uuid 1.29.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - version_check 0.9.5: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
@@ -1478,7 +1478,7 @@ Used by 382 crate(s), with their copyright lines:
 - foreign-types 0.5.0: Copyright (c) 2017 The foreign-types Developers
 - foreign-types-macros 0.2.4: Copyright (c) 2017 The foreign-types Developers
 - foreign-types-shared 0.3.1: Copyright (c) 2017 The foreign-types Developers
-- form_urlencoded 1.2.2: Copyright (c) 2013-2016 The rust-url developers
+- form_urlencoded 1.2.3: Copyright (c) 2013-2016 The rust-url developers
 - futf 0.1.5: Copyright (c) 2015 Keegan McAllister
 - futures 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
 - futures-channel 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
@@ -1590,7 +1590,7 @@ Used by 382 crate(s), with their copyright lines:
 - pico-args 0.5.0: Copyright (c) 2019 Yevhenii Reizner
 - pin-project 1.2.0
 - pin-project-internal 1.2.0
-- pin-project-lite 0.2.17
+- pin-project-lite 0.2.19
 - piper 0.2.5
 - pkg-config 0.3.34: Copyright (c) 2014 Alex Crichton
 - png 0.18.1: Copyright (c) 2015 nwin
@@ -1635,7 +1635,7 @@ Used by 382 crate(s), with their copyright lines:
 - regex-syntax 0.8.11: Copyright (c) 2014 The Rust Project Developers
 - reqwest 0.13.5: Copyright (c) 2016-2026 Sean McArthur
 - resvg 0.49.0: Copyright 2017 the Resvg Authors
-- ringbuf 0.4.8: Copyright (c) 2019 Alexey Gerasev
+- ringbuf 0.5.2: Copyright (c) 2019 Alexey Gerasev
 - rustc-demangle 0.1.28: Copyright (c) 2014 Alex Crichton
 - rustc-hash 2.1.3
 - rustc_version 0.4.1: Copyright (c) 2016 The Rust Project Developers
@@ -1648,12 +1648,12 @@ Used by 382 crate(s), with their copyright lines:
 - schannel 0.1.30: Copyright (c) 2015 steffengy
 - scopeguard 1.2.0: Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers
 - semver 1.0.28
-- serde 1.0.229
+- serde 1.0.230
 - serde-saphyr 1.3.0
-- serde_core 1.0.229
-- serde_derive 1.0.229
+- serde_core 1.0.230
+- serde_derive 1.0.230
 - serde_derive_internals 0.30.0
-- serde_json 1.0.154
+- serde_json 1.0.157
 - serde_repr 0.1.21
 - serde_spanned 0.6.9: Copyright (c) Individual contributors
 - serde_spanned 1.1.3: Copyright (c) Individual contributors
@@ -1725,7 +1725,7 @@ Used by 382 crate(s), with their copyright lines:
 - unicode-ident 1.0.27
 - unicode-segmentation 1.13.3: Copyright (c) 2015 The Rust Project Developers
 - unicode-width 0.2.3: Copyright (c) 2015 The Rust Project Developers
-- url 2.5.8: Copyright (c) 2013-2025 The rust-url developers
+- url 2.5.9: Copyright (c) 2013-2025 The rust-url developers
 - urlencoding 2.1.3: © 2016 Bertram Truong; © 2021 Kornel Lesiński
 - usvg 0.49.0: Copyright 2017 the Resvg Authors
 - utf-8 0.7.6
@@ -2321,7 +2321,7 @@ Used by 67 crate(s), with their copyright lines:
 - pastey 0.1.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - pin-project 1.2.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - pin-project-internal 1.2.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
-- pin-project-lite 0.2.17: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
+- pin-project-lite 0.2.19: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - portable-atomic 1.15.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - portable-atomic-util 0.2.8: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - proc-macro2 1.0.107: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
@@ -2334,12 +2334,12 @@ Used by 67 crate(s), with their copyright lines:
 - rustversion 1.0.23: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - ryu 1.0.23: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - semver 1.0.28: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
-- serde 1.0.229: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
+- serde 1.0.230: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - serde-saphyr 1.3.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
-- serde_core 1.0.229: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
-- serde_derive 1.0.229: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
+- serde_core 1.0.230: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
+- serde_derive 1.0.230: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - serde_derive_internals 0.30.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
-- serde_json 1.0.154: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
+- serde_json 1.0.157: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - serde_repr 0.1.21: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - serde_urlencoded 0.7.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - simdutf8 0.1.5: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works

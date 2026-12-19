@@ -1,0 +1,83 @@
+<!doctype html>
+<!-- BoltTorrent 2.4.1: fresh parts. The cover's motif is the other kind of bolt: hexagon nuts in a row, one of them new, and the
+     screw they go on. Drawn by tools/release-art/render.py, one <section> a picture. -->
+<meta charset="utf-8">
+<title>BoltTorrent 2.4.1</title>
+<link rel="stylesheet" href="../kit.css">
+<style>
+  #cover svg, #utp svg { position: absolute; inset: 0; }
+  #cover .logo { position: absolute; left: 56px; top: 44px; width: 214px; }
+  #cover .number { position: absolute; left: 47px; top: 78px; font: 700 190px/1 Display; letter-spacing: -0.05em; }
+  #cover .number i { font-style: normal; margin-left: 12px; }
+  #cover .words { position: absolute; left: 490px; top: 196px; font: 700 46px/1 Display; letter-spacing: -0.02em; }
+  #parts .list { position: absolute; left: 44px; right: 44px; top: 40px; }
+  #parts .list div { display: flex; align-items: baseline; height: 64px; border-bottom: 2px solid var(--line); font: 700 30px/64px Display; letter-spacing: -0.02em; }
+  #parts .list div:last-child { border: 0; }
+  #parts .list span { margin-left: auto; font: 400 25px/64px Text; color: var(--soft); text-decoration: line-through; letter-spacing: 0; }
+  #parts .list b { width: 132px; text-align: right; font: 700 30px/64px Display; }
+</style>
+
+<section class="card wide lemon" id="cover" data-full>
+  <svg viewBox="0 0 1200 400" width="1200" height="400"></svg>
+  <img class="logo" src="../../../docs/media/logo-light.svg" alt="">
+  <div class="number">2.4<i>.1</i></div>
+  <div class="words">Fresh parts</div>
+</section>
+
+<!-- one peer is gone, the line goes on -->
+<section class="card ink" id="utp">
+  <svg viewBox="0 0 600 400" width="600" height="400"></svg>
+  <img src="../../../crates/bolttorrent_services/src/webui/assets/icon.svg" width="112" height="112" style="position:absolute;left:44px;top:144px" alt="">
+</section>
+
+<section class="card paper" id="parts">
+  <div class="list">
+    <div>serde_json<span>1.0.154</span><b>1.0.157</b></div>
+    <div>url<span>2.5.8</span><b>2.5.9</b></div>
+    <div>ringbuf<span>0.4.8</span><b>0.5.2</b></div>
+    <div>serde<span>1.0.229</span><b>1.0.230</b></div>
+    <div>pin-project-lite<span>0.2.17</span><b>0.2.19</b></div>
+  </div>
+</section>
+
+<script>
+  const hex = (x, y, r, turn = 0) => "M" + [0, 1, 2, 3, 4, 5].map((i) => {
+    const a = (i * 60 + turn) * Math.PI / 180;
+    return `${(x + r * Math.cos(a)).toFixed(1)} ${(y + r * Math.sin(a)).toFixed(1)}`;
+  }).join("L") + "Z";
+  const ring = (x, y, r) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`;
+  {
+    const ink = "#0a0a0b", soft = "#b4c010", out = [];
+    const nut = (x, y, r, turn, color) => out.push(
+      `<path fill-rule="evenodd" d="${hex(x, y, r, turn)}${ring(x, y, r * 0.5)}" fill="${color}" stroke="${color}" stroke-width="${r * 0.12}" stroke-linejoin="round"/>`);
+    // worn nuts lie in a row, the new one stands on the screw
+    [62, 128, 194, 260, 326, 392].forEach((x, i) => nut(x + 12, 358, 27, [0, 8, 0, -6, 0, 4][i], soft));
+    // the screw: a head, a shank with a thread, seen from the side
+    const y = 222, h = 92, from = 800;
+    out.push(`<rect x="${from}" y="${y - h / 2}" width="300" height="${h}" fill="${ink}"/>`);
+    for (let x = from; x < from + 300; x += 23)
+      out.push(`<path d="M${x} ${y - h / 2 + 1}l11.5 -13l11.5 13ZM${x} ${y + h / 2 - 1}l11.5 13l11.5 -13Z" fill="${ink}"/><path d="M${x + 5} ${y - h / 2}L${x + 17} ${y + h / 2}" stroke="#e4f21a" stroke-width="4"/>`);
+    out.push(`<path d="M${from + 1} ${y - h / 2}L${from - 22} ${y - h / 2 + 18}V${y + h / 2 - 18}L${from + 1} ${y + h / 2}Z" fill="${ink}"/>`);
+    out.push(`<rect x="1088" y="${y - 108}" width="130" height="216" rx="14" fill="${ink}"/><path d="M1088 ${y - 40}H1200M1088 ${y + 40}H1200" stroke="#e4f21a" stroke-width="5"/>`);
+    // the new nut on it, from the side: three faces
+    out.push(`<rect x="888" y="${y - 94}" width="92" height="188" rx="12" fill="#e4f21a" stroke="#e4f21a" stroke-width="20"/><rect x="888" y="${y - 94}" width="92" height="188" rx="12" fill="${ink}"/><path d="M888 ${y - 36}H980M888 ${y + 36}H980" stroke="#e4f21a" stroke-width="5"/>`);
+    document.querySelector("#cover svg").innerHTML = out.join("");
+  }
+  {
+    const lemon = "#e4f21a", grey = "#4a4a52", out = [];
+    const me = [100, 200], peers = [[486, 76], [512, 200], [486, 324]];
+    peers.forEach(([x, y], i) => {
+      const gone = i === 0, far = Math.hypot(x - me[0], y - me[1]);
+      for (let at = 112; at < far - 52; at += 38) {
+        if (gone && at > 270) break;
+        const px = me[0] + (x - me[0]) * at / far, py = me[1] + (y - me[1]) * at / far;
+        out.push(`<rect x="${px - 9}" y="${py - 9}" width="18" height="18" rx="5" fill="${gone ? grey : lemon}"/>`);
+      }
+      out.push(gone
+        ? `<circle cx="${x}" cy="${y}" r="31" fill="none" stroke="${grey}" stroke-width="7" stroke-dasharray="11 11"/><path d="M${x - 11} ${y - 11}l22 22m0 -22l-22 22" stroke="${grey}" stroke-width="7" stroke-linecap="round"/>`
+        : `<circle cx="${x}" cy="${y}" r="34" fill="${lemon}"/>`);
+    });
+    document.querySelector("#utp svg").innerHTML = out.join("");
+  }
+</script>
+<script src="../kit.js"></script>
