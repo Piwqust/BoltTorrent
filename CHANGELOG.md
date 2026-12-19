@@ -4,10 +4,18 @@ What changes for you in each version. BoltTorrent shows the same list in **Setti
 Updates** before you install a version. The list in Russian: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
 <!-- One "## X.Y.Z — YYYY-MM-DD" per version, newest first, with plain "- " items: one change each,
-in the words of the person using BoltTorrent. bolttorrent-sign puts the items of the released version into
-the signed update file, and the release page is made from them (.github/workflows/release.yml). -->
+in the words of the person using BoltTorrent. What is not released yet stands under "## Next", written in the
+commit that makes the change; tools/release.ps1 gives it the version and the date. A released version starts with
+its cover and a link to its story (docs/releases), then the items under "###" headings. bolttorrent-sign puts the
+items into the signed update file. -->
 
 ## 2.4.0 — 2026-12-19
+
+![BoltTorrent 2.4: torrents that grow](docs/media/releases/2.4.0/cover.png)
+
+**Torrents that grow.** [What is new, in pictures](docs/releases/2.4.0.md)
+
+### New
 
 - Statistics can show only what you sent or only what you received: one switch changes the whole page and
   the CSV. There is a new Today by the hour, and a running total beside the period before.
@@ -21,6 +29,9 @@ the signed update file, and the release page is made from them (.github/workflow
   window and the trophies are much larger, and a trophy no longer blinks when its animation ends.
 - Refreshed the artwork and animations for all 64 awards. Medals, cups and magnets are easier to tell apart by tier.
 - What is wrong can be hidden: each line of "What to fix" has "Hide", and hidden ones can be brought back.
+
+### Easier
+
 - Settings take nearly the whole window and are easier to read: larger text and more room between the groups.
   "On this page" on the right shows where you are and takes you to a group. In Appearance the preview stands
   there.
@@ -35,6 +46,9 @@ the signed update file, and the release page is made from them (.github/workflow
 - "Create .torrent" asks only for what is needed, and a torrent without trackers is no longer private by
   default. The add dialog also leads to sharing your own files.
 - The details and the rows no longer repeat themselves, and the status bar shows the free space on the disk.
+
+### On a Mac
+
 - On a Mac the window has the system's own font and sizes, with one bar on top instead of two.
 
 ## 2.3.0 — 2026-12-17

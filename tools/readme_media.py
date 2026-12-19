@@ -296,7 +296,7 @@ def pointer_at(path, t, glide=620):
     return x, y, since
 
 
-def draw_pointer(im, x, y, since, scale=1.5):
+def draw_pointer(im, x, y, since, scale=1.5, ring=(110, 231, 183)):
     """The arrow of Windows (and a ring that opens where it clicked), drawn big and shrunk."""
     k = 4
     box = 96
@@ -309,7 +309,7 @@ def draw_pointer(im, x, y, since, scale=1.5):
     if since is not None:
         p = since / 420
         r = (8 + 18 * (1 - (1 - p) ** 2)) * k
-        d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(110, 231, 183, round(230 * (1 - p))), width=3 * k)
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(*ring, round(230 * (1 - p))), width=3 * k)
     arrow = [(0, 0), (0, 16.5), (3.8, 12.9), (6.3, 18.6), (8.8, 17.5), (6.4, 11.9), (11.6, 11.9)]
     pts = [(cx + px * scale * k, cy + py * scale * k) for px, py in arrow]
     d.polygon(pts, fill=(255, 255, 255, 255))

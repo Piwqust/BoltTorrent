@@ -1,0 +1,124 @@
+<!doctype html>
+<!-- BoltTorrent 2.4.0: the version where torrents grow. The cover's chart of the speed turns into a taiga, from the first bar to
+     the tallest spruce: the ranks of the road of copies. Drawn by tools/release-art/render.py, one <section> a picture. -->
+<meta charset="utf-8">
+<title>BoltTorrent 2.4.0</title>
+<link rel="stylesheet" href="../kit.css">
+<style>
+  #cover svg { position: absolute; inset: 0; }
+  #cover .logo { position: absolute; left: 56px; top: 44px; width: 214px; }
+  #cover .number { position: absolute; left: 47px; top: 78px; font: 700 190px/1 Display; letter-spacing: -0.05em; }
+  #cover .words { position: absolute; left: 400px; top: 196px; font: 700 46px/1 Display; letter-spacing: -0.02em; }
+  #road .ranks { position: absolute; left: 24px; right: 24px; top: 34px; height: 214px; border-bottom: 4px solid var(--ink); display: flex; justify-content: space-between; align-items: end; }
+  #road .ranks img { display: block; }
+  #road .names { position: absolute; left: 24px; right: 24px; top: 266px; height: 40px; font: 700 27px/1.1 Display; letter-spacing: -0.02em; }
+  #road .names b { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  #awards { background: #131316; }
+  #awards i { position: absolute; display: block; }
+  /* macOS draws its three buttons over the window; the picture is taken without it */
+  #mac .lights { position: absolute; left: 61px; top: 55px; display: flex; gap: 6px; }
+  #mac .lights i { width: 14px; height: 14px; border-radius: 50%; background: #ff5f57; }
+  #mac .lights i:nth-child(2) { background: #febc2e; }
+  #mac .lights i:nth-child(3) { background: #28c840; }
+</style>
+
+<section class="card wide lemon" id="cover" data-full>
+  <svg viewBox="0 0 1200 400" width="1200" height="400"></svg>
+  <img class="logo" src="../../../docs/media/logo-light.svg" alt="">
+  <div class="number">2.4</div>
+  <div class="words">Torrents that grow</div>
+</section>
+
+<section class="card ink" id="stats">
+  <figure class="win" data-film="stats" data-of="1120" data-box="10,50,716,464" style="left:32px;top:32px;width:572px"></figure>
+</section>
+
+<section class="card lemon" id="chart">
+  <figure class="win" data-film="chart" data-of="1120" data-box="9,52,416,290" style="left:36px;top:36px;width:528px"></figure>
+</section>
+
+<section class="card paper" id="table">
+  <figure class="win" data-shot="table" data-of="1200" data-box="13.5,308.5,592,392" style="left:32px;top:32px;width:570px;border-radius:14px 0 0 0"></figure>
+</section>
+
+<section class="card lemon" id="road">
+  <div class="ranks">
+    <img src="../../../crates/bolttorrent_desktop/assets/icons/fill/shoot.svg" width="56" height="56" style="margin-bottom:-4px" alt="">
+    <img src="../../../crates/bolttorrent_desktop/assets/icons/fill/tree.svg" width="86" height="86" style="margin-bottom:-6px" alt="">
+    <img src="../../../crates/bolttorrent_desktop/assets/icons/fill/grove.svg" width="112" height="112" style="margin-bottom:-8px" alt="">
+    <img src="../../../crates/bolttorrent_desktop/assets/icons/fill/forest.svg" width="136" height="136" style="margin-bottom:-10px" alt="">
+    <img src="../../../crates/bolttorrent_desktop/assets/icons/fill/taiga.svg" width="160" height="160" style="margin-bottom:-12px" alt="">
+  </div>
+  <div class="names"></div>
+</section>
+
+<!-- ten in the open; the secret ones under their cloth, as in the window -->
+<section class="card ink" id="awards" data-quality="72" data-fps="15" data-px="800"></section>
+
+<section class="card paper" id="settings">
+  <figure class="win" data-shot="settings" data-of="960" data-box="246,54,704,470" style="left:32px;top:32px;width:572px;border-radius:12px 0 0 0"></figure>
+</section>
+
+<section class="card ink" id="fixes">
+  <figure class="win" data-shot="fixes" data-of="1120" data-box="320,42,473,330" style="left:36px;top:46px;width:528px;border-radius:17px 17px 0 0"></figure>
+</section>
+
+<section class="card lemon" id="mac">
+  <figure class="win" data-shot="mac-light" data-of="1120" data-box="0,0,560,370" style="left:43px;top:43px;width:560px"></figure>
+  <div class="lights"><i></i><i></i><i></i></div>
+</section>
+
+<script>
+  // The cover: columns of a speed chart that turn into sprouts, trees and spruces.
+  {
+    const rnd = (i) => { const v = Math.sin(i * 12.9898 + 4.1) * 43758.5453; return v - Math.floor(v); };
+    const base = 400, ink = "#0a0a0b", ground = "#e4f21a", out = [];
+    // one outline from the tip down one side and up the other; `tiers` steps, each wider than the one above
+    const spruce = (x, h, tiers, color = ink) => {
+      const w = h * 0.2, top = base - h, foot = base - h * 0.085, side = [];
+      for (let i = 1; i <= tiers; i++) {
+        const y = top + (foot - top) * (i / tiers) ** 0.86, half = w * (0.3 + 0.7 * (i / tiers));
+        side.push([half, y], [half * (i < tiers ? 0.52 : 0), y - (i < tiers ? h * 0.012 : 0)]);
+      }
+      const pts = [[0, top], ...side.slice(0, -1), ...side.slice(0, -1).reverse().map(([dx, y]) => [-dx, y])];
+      const d = "M" + pts.map(([dx, y]) => `${(x + dx).toFixed(1)} ${y.toFixed(1)}`).join("L") + "Z";
+      const r = Math.max(2.5, h * 0.016);
+      out.push(`<path d="${d}" fill="${ground}" stroke="${ground}" stroke-width="${r + 13}" stroke-linejoin="round"/>`,
+        `<rect x="${x - h * 0.02}" y="${foot - 2}" width="${h * 0.04}" height="${h * 0.1 + 6}" fill="${color}"/>`,
+        `<path d="${d}" fill="${color}" stroke="${color}" stroke-width="${r}" stroke-linejoin="round"/>`);
+    };
+    const round = (x, h) => {
+      const r = h * 0.29;
+      out.push(`<circle cx="${x}" cy="${base - h + r}" r="${r + 6}" fill="${ground}"/><circle cx="${x}" cy="${base - h + r}" r="${r}" fill="${ink}"/><rect x="${x - 3}" y="${base - h + r}" width="6" height="${h}" fill="${ink}"/>`);
+    };
+    const sprout = (x, h) => {
+      const k = h / 17;
+      out.push(`<g transform="translate(${x - 9 * k} ${base - 21 * k}) scale(${k})" stroke="${ink}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path fill="${ink}" d="M9 14.5C9 8.6 13 4.5 20.5 4.5C20.5 10.6 16.4 14.5 9 14.5Z"/><path fill="none" stroke-width="2.4" d="M9 23V14.5M9 18.4C6.6 18.4 4.4 17.2 3.5 14.6"/></g>`);
+    };
+    // the chart
+    for (let i = 0; i < 20; i++) { const h = 16 + i * 1.6 + 28 * rnd(i) * (0.5 + i / 30); out.push(`<rect x="${56 + i * 21}" y="${base - h}" width="13" height="${h + 8}" rx="3.5" fill="${ink}"/>`); }
+    [[510, 42], [560, 56]].forEach(([x, h]) => sprout(x, h));
+    [[620, 84], [666, 106], [716, 92]].forEach(([x, h]) => round(x, h));
+    // far trees first, then the near ones from the tallest to the smallest
+    [[1016, 244, 5], [1120, 312, 6], [884, 184, 4], [790, 128, 3]].forEach(([x, h, n]) => spruce(x, h, n, "#b4c010"));
+    [[1180, 378, 7], [1070, 308, 6], [970, 238, 5], [914, 164, 4], [838, 180, 4], [764, 126, 3], [1020, 160, 4], [1126, 192, 4], [1196, 140, 4]].forEach(([x, h, n]) => spruce(x, h, n));
+    document.querySelector("#cover svg").innerHTML = out.join("");
+  }
+  // The ranks' numbers, each under the middle of its trees.
+  addEventListener("load", () => {
+    const at = document.querySelector("#road .names");
+    document.querySelectorAll("#road .ranks img").forEach((im, i) => {
+      const b = document.createElement("b");
+      b.textContent = ["1×", "10×", "100×", "1000×", "10,000×"][i];
+      b.style.left = `${im.offsetLeft + im.offsetWidth / 2}px`;
+      at.append(b);
+    });
+  });
+  // The awards of this version.
+  {
+    const open = ["ratio_50", "ratio_100", "copies_10000", "up_100t", "down_10t", "downloads_1000", "rescuer_10", "veteran_2", "veteran_3", "night_100"];
+    document.getElementById("awards").innerHTML = [...open, ...Array(5).fill("hidden")].map((key, i) =>
+      `<i data-trophy="${key}"${key === "hidden" ? " data-still" : ""} style="left:${18 + (i % 5) * 114}px;top:${14 + Math.floor(i / 5) * 126}px;width:108px;height:108px"></i>`).join("");
+  }
+</script>
+<script src="../kit.js"></script>

@@ -5,12 +5,14 @@ For maintainers. A release is a tag; GitHub Actions builds it, signs it and leav
 
 ## A new version, step by step
 
-1. Write what changes for the user under a new heading, `## 2.2.0 — 2027-01-15`, at the top of
-   [CHANGELOG.md](../CHANGELOG.md) and [CHANGELOG.ru.md](../CHANGELOG.ru.md). Plain words, one change per
-   `- ` item: the app shows this list before it installs the version.
-2. `tools\release.ps1 -Version 2.2.0` sets the version, refreshes `Cargo.lock` and the third-party
-   notices, runs the tests and commits.
-3. Send the version with its tag. `release.ps1` says which of the two ways is yours:
+1. What changes for the user stands at the top of [CHANGELOG.md](../CHANGELOG.md) under `## Next` and of
+   [CHANGELOG.ru.md](../CHANGELOG.ru.md) under `## Дальше`, written in the commits that made the changes. Plain
+   words, one change per `- ` item: the app shows this list before it installs the version. Read it through once more,
+   group the items under `###` headings, put the cover and the link to the story over them.
+2. Make the story of the version and its pictures (next section).
+3. `tools\release.ps1 -Version 2.2.0` gives `Next` its number and date, sets the version, refreshes `Cargo.lock` and the
+   third-party notices, runs the tests and commits. Without the story it stops.
+4. Send the version with its tag. `release.ps1` says which of the two ways is yours:
 
    - a checkout with `tools\publish.ps1` (the maintainer's working repository, whose own history stays
      private): `tools\publish.ps1`, look at the commit it made, then `tools\publish.ps1 -Push`.
@@ -23,15 +25,43 @@ For maintainers. A release is a tag; GitHub Actions builds it, signs it and leav
      git push origin main v2.2.0
      ```
 
-4. The [Release workflow](../.github/workflows/release.yml) checks that the tag, the crates and the
+5. The [Release workflow](../.github/workflows/release.yml) checks that the tag, the crates and the
    changelogs agree, runs the tests on Windows and on a Mac, builds and packs both, signs, checks the signature with the keys
    built into the app, and makes a **draft** release. If a job fails for a reason outside the code,
    press **Re-run failed jobs**: what is built already stays.
-5. Open the draft, try `bolttorrent-setup.exe` from it (and the `.dmg` on a Mac), press **Publish release**. Keep **Set as the latest
+6. Open the draft, try `bolttorrent-setup.exe` from it (and the `.dmg` on a Mac), press **Publish release**. Keep **Set as the latest
    release** on: installed copies look only at the latest one.
 
 Published files never change. If something is wrong with a version, release the next one: an app
 never goes back to a lower version by itself.
+
+## The story of a version and its pictures
+
+Every version has its own, in English: `docs/releases/<version>.md`. The release page is made of it
+(`tools\release-notes.ps1`, which the workflow runs), with all the changes folded below and then the files. Keep it short: what
+is new should be seen in about two screens.
+
+- **Cover.** A wide, low drawing for this version alone, with a motif from its main feature; never the last one again. 2.4.0,
+  where torrents got ranks from Sprout to Taiga, has a speed chart that grows into a forest.
+- **Features.** A grid of two in a row, six to eight in all: a picture, the name in bold, one or two sentences on what it is and
+  where to find it. The rest goes into one line under the grid. What is written must be seen in the window or the code.
+  `<!-- only here -->` … `<!-- /only here -->` keeps a paragraph off the release page.
+- **Pictures.** `tools\release-art\<version>\media.psd1` lists what to photograph and film in the demo window;
+  `cards.html` beside it lays the pictures out, one `<section class="card">` each. Start from the last version's two files:
+  keep the way a card is written, make new cards. GitHub shows a card about 400 px wide, so show a small part of the window,
+  close up; use a film where something changes when you press it.
+
+```powershell
+tools\release-media.ps1 -Version 2.5.0                        # photographs, films, draws: docs\media\releases\2.5.0
+tools\release-media.ps1 -Version 2.5.0 -Reuse -Only cover     # draws again without photographing
+tools\release-notes.ps1 -Version 2.5.0 -Out notes.md          # the release page as it will be
+```
+
+Nothing appears on screen. Look at every picture before committing. Films are WebP, a third of a GIF's weight; a version
+should stay under 3 MB. Pictures of the Mac's window come from a Mac (`tools/mac/shots.sh` with the version's `mac-views`).
+
+The text of a published release can still be changed (`gh release edit v2.5.0 --notes-file notes.md`). When the pictures came after
+the tag, give `-Ref` the commit that has them.
 
 ## How the app updates itself
 

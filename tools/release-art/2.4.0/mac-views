@@ -1,0 +1,2 @@
+# tools/mac/shots.sh <bolttorrent built with --features pictures> <work> tools/release-art/2.4.0/mac-views 1120x720
+mac-light --look tablo --theme light --scenario plain --open details --pick sintel

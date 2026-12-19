@@ -1,6 +1,6 @@
-﻿# Gets the tree ready for a new version: checks that both changelogs tell about it, sets it in the
-# crates, refreshes Cargo.lock and THIRD-PARTY-NOTICES.md, runs the tests and commits. It tags and
-# sends nothing: docs\RELEASING.md says what comes after.
+﻿# Gets the tree ready for a new version: checks that both changelogs tell about it and that its story with
+# pictures is there (docs\releases), sets it in the crates, refreshes Cargo.lock and THIRD-PARTY-NOTICES.md,
+# runs the tests and commits. It tags and sends nothing: docs\RELEASING.md says what comes after.
 #
 #   tools\release.ps1 -Version 2.2.0            # everything
 #   tools\release.ps1 -Version 2.2.0 -NoTests   # when they have just run
@@ -27,12 +27,25 @@ if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "-Version is like 2.2.0" }
 if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = "C:\sb-target" }   # a long path breaks the linker (LNK1104)
 Push-Location $root
 try {
+    # What was gathered under "Next" since the last version gets its number and its day.
+    foreach ($log in @{ File = "CHANGELOG.md"; Next = "Next" }, @{ File = "CHANGELOG.ru.md"; Next = "Дальше" }) {
+        $path = Join-Path $root $log.File
+        $text = [IO.File]::ReadAllText($path)
+        if ($text -match "(?m)^## $([regex]::Escape($Version)) ") { continue }
+        $named = [regex]::Replace($text, "(?m)^## $($log.Next)[ \t]*(?=\r?$)", "## $Version — $(Get-Date -Format yyyy-MM-dd)")
+        if ($named -ne $text) { [IO.File]::WriteAllText($path, $named, $utf8); Write-Host "   $($log.File): $($log.Next) -> $Version" }
+    }
     $missing = @("CHANGELOG.md", "CHANGELOG.ru.md" | Where-Object {
         -not (Select-String -Path $_ -Pattern "^## $([regex]::Escape($Version)) " -Quiet)
     })
     if ($missing) {
         throw "$($missing -join ' and '): no section `"## $Version — $(Get-Date -Format yyyy-MM-dd)`". Write what changes for the user first: the app shows it before installing."
     }
+    # A version without its own cover, pictures and words about each feature is not ready (docs\RELEASING.md).
+    foreach ($f in "docs\releases\$Version.md", "docs\media\releases\$Version\cover.png") {
+        if (-not (Test-Path (Join-Path $root $f))) { throw "$f is missing: every version tells its story with pictures of its own (docs\RELEASING.md)" }
+    }
+    & "$PSScriptRoot\release-notes.ps1" -Version $Version -Out (Join-Path $env:TEMP "bolttorrent-notes.md")
 
     foreach ($c in $crates) {
         $file = Join-Path $root "crates\$c\Cargo.toml"
@@ -60,7 +73,7 @@ try {
     }
 
     Invoke-Tool "commit" {
-        git add -- Cargo.lock THIRD-PARTY-NOTICES.md CHANGELOG.md CHANGELOG.ru.md ($crates | ForEach-Object { "crates/$_/Cargo.toml" })
+        git add -- Cargo.lock THIRD-PARTY-NOTICES.md CHANGELOG.md CHANGELOG.ru.md docs/releases docs/media/releases ($crates | ForEach-Object { "crates/$_/Cargo.toml" })
         git diff --cached --quiet
         if ($LASTEXITCODE) { git commit -q -m "BoltTorrent $Version" } else { Write-Host "   nothing to commit: the tree is at $Version already" }
     }

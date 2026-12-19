@@ -52,7 +52,8 @@ jobs:
           ref: ${{ env.TAG }}
           persist-credentials: false
 
-      # Before an hour of building: the tag, the crates and both changelogs speak of one version.
+      # Before an hour of building: the tag, the crates and both changelogs speak of one version, and its story
+      # with pictures is there, for the release page is made of it.
       - name: Check the version
         id: version
         shell: pwsh
@@ -67,6 +68,7 @@ jobs:
           foreach ($f in "CHANGELOG.md", "CHANGELOG.ru.md") {
             if (-not (Select-String $f -Pattern "^## $([regex]::Escape($ver)) " -Quiet)) { throw "$f says nothing about $ver" }
           }
+          .\tools\release-notes.ps1 -Version $ver -Ref $env:TAG -Repo "${{ github.server_url }}/${{ github.repository }}" -Out notes.md
           "VERSION=$ver" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           "version=$ver" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
 
@@ -111,7 +113,7 @@ jobs:
           } | Set-Content -Encoding ascii "$out\SHA256SUMS.txt"
           Get-Content "$out\SHA256SUMS.txt"
 
-      # What the next jobs need: the text to sign, the changes for the release page, the checker.
+      # What the next jobs need: the text to sign, the words of the release page, the checker.
       - name: Prepare the update
         shell: pwsh
         run: |
@@ -123,9 +125,7 @@ jobs:
           & $sign prepare --setup out\bolttorrent-setup.exe --version $env:VERSION --out "$for\manifest.json" `
             --changelog CHANGELOG.md --changelog-ru CHANGELOG.ru.md
           if ($LASTEXITCODE) { throw "no manifest" }
-          $changes = & $sign notes CHANGELOG.md $env:VERSION
-          if ($LASTEXITCODE) { throw "no notes" }
-          $changes | Set-Content -Encoding utf8 "$for\changes.md"
+          Copy-Item notes.md $for
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -303,56 +303,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           $ErrorActionPreference = "Stop"
-          $changes = Get-Content -Encoding utf8 next\changes.md
           $repo = "${{ github.server_url }}/${{ github.repository }}"
-          $media = "$repo/raw/$env:TAG/docs/media"
-          @"
-          <picture>
-            <source media="(prefers-color-scheme: dark)" srcset="$media/hero-dark.gif">
-            <source media="(prefers-color-scheme: light)" srcset="$media/hero-light.gif">
-            <img alt="BoltTorrent in motion" src="$media/hero-light.gif" width="100%">
-          </picture>
-
-          ## What's new
-
-          $($changes -join "`n")
-
-          [По-русски]($repo/blob/$env:TAG/CHANGELOG.ru.md) · [All versions]($repo/blob/$env:TAG/CHANGELOG.md)
-
-          ## Install
-
-          | File | For |
-          | --- | --- |
-          | **bolttorrent-setup.exe** | The installer: for your user only, no administrator rights, with a Start menu shortcut and an entry in Settings → Apps. It updates itself from here |
-          | **bolttorrent-$env:VERSION-windows-x64.zip** | The portable copy: unpack it anywhere and run ``bolttorrent.exe``. It tells you about new versions, you replace the files |
-          | **bolttorrent-$env:VERSION-macos-universal.dmg** | For a Mac, Apple silicon or Intel: open it and drag BoltTorrent into Applications. It tells you about new versions, you replace the app |
-
-          Already have BoltTorrent 2.1 or later? It finds this version by itself: **Settings → General → Updates**.
-
-          Windows 10 or 11, 64-bit. Your list and settings live in ``%APPDATA%\bolttorrent`` and survive updates.
-          The files have no Windows code signature yet, so SmartScreen may ask before the first start: **More info → Run anyway**.
-
-          macOS 13 or later. The list and the settings live in ``~/Library/Application Support/BoltTorrent``.
-          The app is not notarized by Apple, so macOS stops its first start: open **System Settings → Privacy & Security** and press **Open Anyway**.
-
-          <details>
-          <summary>Check what you downloaded</summary>
-
-          Checksums are in ``SHA256SUMS.txt``. To see that a file was built by this repository:
-
-          ``````
-          gh attestation verify bolttorrent-setup.exe --repo ${{ github.repository }}
-          ``````
-
-          ``bolttorrent-update.json`` is for the app: the version, the installer's checksum and the changes, signed with BoltTorrent's key.
-
-          </details>
-          "@ | Set-Content -Encoding utf8 notes.md
-
           $files = (Get-ChildItem out -File).FullName
           gh release view $env:TAG --json isDraft,assets *> view.json
           if ($LASTEXITCODE) {
-            gh release create $env:TAG --draft --verify-tag --title "BoltTorrent $env:VERSION" --notes-file notes.md $files
+            gh release create $env:TAG --draft --verify-tag --title "BoltTorrent $env:VERSION" --notes-file next\notes.md $files
           } else {
             $there = Get-Content view.json -Raw | ConvertFrom-Json
             if (-not $there.isDraft) { throw "$env:TAG is published already: its files do not change, release the next version" }
@@ -363,6 +318,7 @@ jobs:
               if ($LASTEXITCODE) { throw "could not remove $($a.name) from the draft" }
             }
             gh release upload $env:TAG $files
+            if (-not $LASTEXITCODE) { gh release edit $env:TAG --notes-file next\notes.md }
           }
           if ($LASTEXITCODE) { throw "gh failed ($LASTEXITCODE)" }
 
