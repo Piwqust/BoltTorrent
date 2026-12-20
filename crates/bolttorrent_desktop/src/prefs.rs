@@ -6,7 +6,7 @@
 //! written here; every other key is kept as it is. The engine's own files next to it
 //! (config.toml, seeds.json) are never touched.
 
-use std::path::PathBuf;
+use std::{collections::BTreeSet, path::PathBuf};
 
 use serde_json::{Map, Value};
 
@@ -42,9 +42,61 @@ pub struct Prefs {
     pub air: Option<bool>,
     /// The troubles the user hid in «Что починить» (`views::fixes::Fix::mute`).
     pub hidden_fixes: Vec<String>,
+    pub cleared_marks: BTreeSet<JournalMark>,
     pub stats: StatsPrefs,
     /// How much time the speed charts show.
     pub charts: ChartPrefs,
+}
+
+/// Some journal rows come from torrent metadata, or are shared by every Air torrent.
+/// Keep just their keys so clearing one torrent never changes its stats or another journal.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub struct JournalMark {
+    pub hash: String,
+    pub added: u64,
+    pub row: JournalRow,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub enum JournalRow {
+    Added,
+    Copies(u32),
+    Downloaded(u64),
+    AdapterLost(u64, usize),
+    AdapterBack(u64, usize),
+}
+
+impl JournalMark {
+    /// The same milestone can appear as an engine event and as a row built from the torrent.
+    pub fn for_event(t: &crate::api::Torrent, e: &crate::api::EngineEvent) -> Option<Self> {
+        use crate::api::EventKind;
+        if e.at_unix < t.added_unix || e.info_hash.as_ref() != Some(&t.info_hash) {
+            return None;
+        }
+        let row = match e.kind {
+            EventKind::Added => JournalRow::Added,
+            EventKind::FirstCopy => JournalRow::Copies(1),
+            EventKind::Copies => JournalRow::Copies(e.text.parse().ok()?),
+            EventKind::DownloadDone => JournalRow::Downloaded(t.finished_unix?),
+            _ => return None,
+        };
+        Some(Self {
+            hash: t.info_hash.clone(),
+            added: t.added_unix,
+            row,
+        })
+    }
+}
+
+pub fn save_cleared_marks(
+    path: &std::path::Path,
+    marks: &BTreeSet<JournalMark>,
+) -> anyhow::Result<()> {
+    bolttorrent_services::update_window_json(path, |m| {
+        m.insert("cleared_journal_marks".into(), serde_json::json!(marks));
+    })
 }
 
 /// What Statistics tells of: everything, only what was sent, or only what was received.
@@ -326,6 +378,7 @@ impl Prefs {
             locked: m.get("locked").and_then(Value::as_bool).unwrap_or_default(),
             air: m.get("vpn_seeding").and_then(Value::as_bool),
             hidden_fixes: object_key(&m, "hidden_troubles"),
+            cleared_marks: object_key(&m, "cleared_journal_marks"),
             stats: StatsPrefs {
                 flow: key("stats_flow").and_then(Flow::parse).unwrap_or_default(),
                 period: key("stats_period").map(str::to_owned),
@@ -346,6 +399,7 @@ impl Prefs {
         self.locked = false;
         self.air = None;
         self.hidden_fixes.clear();
+        self.cleared_marks.clear();
         self.stats = StatsPrefs::default();
         self.charts = ChartPrefs::default();
     }
@@ -441,6 +495,25 @@ mod tests {
         assert_eq!(v["tray"], true);
         assert_eq!(v["theme"], "dark");
         assert_eq!(v["lang"], "ru");
+    }
+
+    #[test]
+    fn cleared_journal_marks_are_scoped_to_one_lifetime_and_reset_for_demo() {
+        let mark = JournalMark {
+            hash: "aa".into(),
+            added: 10,
+            row: JournalRow::Copies(5),
+        };
+        let saved = serde_json::json!({ "cleared_journal_marks": [&mark] });
+        let mut prefs = Prefs::from_json(&saved.to_string());
+        assert!(prefs.cleared_marks.contains(&mark));
+        assert!(
+            !prefs
+                .cleared_marks
+                .contains(&JournalMark { added: 11, ..mark })
+        );
+        prefs.forget_use();
+        assert!(prefs.cleared_marks.is_empty());
     }
 
     #[test]

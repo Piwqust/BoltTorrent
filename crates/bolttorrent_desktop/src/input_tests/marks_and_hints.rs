@@ -91,6 +91,50 @@ fn a_torrents_mark_opens_its_journal_at_the_event(cx: &mut TestAppContext) {
     assert!(!w.drawn("journal-lit"), "a pick is shown once");
 }
 
+#[gpui_kit::test]
+fn clear_one_event_then_cancel_and_confirm_clear_all(cx: &mut TestAppContext) {
+    let mut w = open_with(
+        cx,
+        Look::Tablo,
+        Scenario::Normal,
+        air_on(),
+        StartOptions::default(),
+    );
+    w.wait(|m| m.event_ids.len() > 1);
+    w.update_model(|m, cx| m.open_events(cx));
+    let before = w.read(|m| m.event_ids.clone());
+    w.click_at("events-clear-0");
+    w.wait(|m| !m.event_ids.contains(&before[0]));
+    assert_eq!(w.read(|m| m.event_ids.clone()), before[1..]);
+    w.click_at("events-clear-all");
+    w.click_at("confirm-cancel");
+    assert_eq!(w.read(|m| m.event_ids.len()), before.len() - 1);
+    w.frames(3);
+    w.click_at("events-clear-all");
+    w.click_at("confirm-ok");
+    w.wait(|m| m.events.is_empty());
+    assert!(!w.drawn("events-clear-all"));
+    assert!(w.read(|m| !m.log_lines.is_empty()));
+}
+
+#[gpui_kit::test]
+fn clearing_a_torrent_journal_keeps_shared_adapter_events(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Tablo);
+    w.wait(|m| !m.event_ids.is_empty());
+    let error = w.event(EventKind::TorrentError);
+    let hash = error.info_hash.unwrap();
+    w.update_model(|m, cx| {
+        m.set_mode(Kind::Air, cx);
+        m.open_details(Some(hash.clone()), Some(DetailsTab::Journal), cx);
+    });
+    w.click_at("journal-clear-all");
+    w.click_at("confirm-ok");
+    w.wait(|m| m.prefs.cleared_marks.iter().any(|mark| mark.hash == hash));
+    assert!(!w.drawn("journal-clear-all"));
+    assert!(w.read(|m| m.events.iter().any(|e| e.kind == EventKind::AdapterLost)));
+    assert!(w.read(|m| m.torrent(&hash).is_some()));
+}
+
 /// Over a sign only its own label shows, under it and clear of the column's tip.
 #[gpui_kit::test]
 fn a_marks_label_stands_alone_under_its_sign(cx: &mut TestAppContext) {

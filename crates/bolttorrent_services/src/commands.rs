@@ -63,6 +63,14 @@ impl Services {
         self.state.engine.events()
     }
 
+    pub fn journal(&self) -> (u64, Vec<(u64, Event)>) {
+        self.state.engine.journal()
+    }
+
+    pub fn clear_events(&self, ids: &[u64]) -> Result<()> {
+        self.state.engine.clear_events(ids)
+    }
+
     pub fn daily(&self) -> (Vec<(String, DayTotals)>, DailyArchive) {
         self.state.engine.daily()
     }

@@ -1181,6 +1181,14 @@ impl Engine {
         self.shared.telemetry.lock().events()
     }
 
+    pub fn journal(&self) -> (u64, Vec<(u64, Event)>) {
+        self.shared.telemetry.lock().journal()
+    }
+
+    pub fn clear_events(&self, ids: &[u64]) -> anyhow::Result<()> {
+        self.shared.telemetry.lock().clear_events(ids)
+    }
+
     /// Writes a problem the app had with a torrent (a program it did not start) into the
     /// journal as a torrent error, so the window shows it.
     pub fn note_torrent_problem(&self, hash: &str, text: &str) {

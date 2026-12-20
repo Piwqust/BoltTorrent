@@ -287,6 +287,66 @@ pub fn scroll_thumb(handle: &gpui_kit::ScrollHandle, color: Hsla) -> Option<Div>
     })
 }
 
+/// Rows selected when the button was drawn. New arrivals survive a pending confirmation.
+#[derive(Clone, Default)]
+pub struct ClearJournal {
+    pub ids: Vec<u64>,
+    pub marks: Vec<crate::prefs::JournalMark>,
+}
+
+impl ClearJournal {
+    pub fn one(self, model: Entity<AppModel>, id: String, p: &Palette) -> Stateful<Div> {
+        icon_button(
+            id.clone(),
+            glyph_el(glyph::DELETE, 14.),
+            20.,
+            24.,
+            5.,
+            p.text_3,
+            p.red,
+            p,
+        )
+        .debug_selector(move || id)
+        .tooltip(tip(L("Clear entry", "Удалить запись")))
+        .on_click(move |_, _, cx| {
+            model.update(cx, |m, cx| {
+                m.clear_journal(self.ids.clone(), self.marks.clone(), cx)
+            });
+        })
+    }
+
+    pub fn all(
+        self,
+        model: Entity<AppModel>,
+        id: &'static str,
+        label: &'static str,
+        question: &'static str,
+        p: &Palette,
+    ) -> Stateful<Div> {
+        use crate::views::session_ctl::{Confirm, ask};
+
+        btn(id, Btn::Caution, Size::Sm, Some(glyph::DELETE), label, false, p)
+            .on_click(move |_, _, cx| {
+                let selection = self.clone();
+                model.update(cx, |m, cx| {
+                    ask(m, Confirm {
+                        title: question.into(),
+                        text: L(
+                            "This cannot be undone. Your torrents, files and statistics will stay intact.",
+                            "Это действие нельзя отменить. Раздачи, файлы и статистика сохранятся.",
+                        ).into(),
+                        ok: L("Clear", "Очистить").into(),
+                        danger: true,
+                        other: None,
+                        run: Rc::new(move |m, cx| {
+                            m.clear_journal(selection.ids.clone(), selection.marks.clone(), cx);
+                        }),
+                    }, cx);
+                });
+            })
+    }
+}
+
 /// An icon button `visual` px to the eye on a `hit` px target: the target grows into the free
 /// space around it (negative margins keep the layout), the shades show on the visible square.
 #[allow(clippy::too_many_arguments)]

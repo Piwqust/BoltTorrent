@@ -51,5 +51,5 @@ pub(super) fn set(st: &mut State) {
             t.t.up_hours[14..].fill(0);
         }
     }
-    st.log.retain(|e| e.info_hash.is_some());
+    st.log.retain(|(_, e)| e.info_hash.is_some());
 }

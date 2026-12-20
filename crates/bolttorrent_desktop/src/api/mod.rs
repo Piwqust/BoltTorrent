@@ -22,6 +22,9 @@ pub use types::*;
 /// What every engine call returns.
 pub type Call<T> = BoxFuture<'static, anyhow::Result<T>>;
 
+/// The journal revision and its rows with stable, session-local IDs, newest first.
+pub type Journal = (u64, Vec<(u64, EngineEvent)>);
+
 /// Everything the engine tells the window without being asked, in one stream
 /// (`Backend::events`). api.ts had a callback per kind of news.
 #[derive(Clone, Debug)]
@@ -67,7 +70,8 @@ pub trait Backend: Send + Sync + 'static {
     /// What each torrent moved between two moments of the history of `span` (the hero's brush).
     fn window(&self, span: ChartSpan, from_unix: u64, to_unix: u64) -> Call<Vec<WindowShare>>;
     /// `events()` of api.ts: the journal of engine events, newest first.
-    fn engine_events(&self) -> Call<Vec<EngineEvent>>;
+    fn engine_events(&self) -> Call<Journal>;
+    fn clear_events(&self, ids: Vec<u64>) -> Call<()>;
     fn daily(&self) -> Call<DailyHistory>;
     fn files(&self, hash: &str) -> Call<Vec<FileRow>>;
     fn haves(&self, hash: &str) -> Call<Haves>;

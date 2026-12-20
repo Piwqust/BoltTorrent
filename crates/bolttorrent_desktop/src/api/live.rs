@@ -155,8 +155,18 @@ impl Backend for LiveBackend {
         self.call(async move |s| Ok(s.window_shares(span, from_unix, to_unix)))
     }
 
-    fn engine_events(&self) -> Call<Vec<EngineEvent>> {
-        self.call(async move |s| Ok(s.events().into_iter().map(Into::into).collect()))
+    fn engine_events(&self) -> Call<Journal> {
+        self.call(async move |s| {
+            let (rev, rows) = s.journal();
+            Ok((
+                rev,
+                rows.into_iter().map(|(id, e)| (id, e.into())).collect(),
+            ))
+        })
+    }
+
+    fn clear_events(&self, ids: Vec<u64>) -> Call<()> {
+        self.call(async move |s| s.clear_events(&ids))
     }
 
     fn daily(&self) -> Call<DailyHistory> {

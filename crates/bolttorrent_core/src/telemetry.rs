@@ -366,6 +366,29 @@ impl Telemetry {
         self.events.iter().map(|(_, e)| e.clone()).collect()
     }
 
+    /// Revisions identify rows for this run, even after a new event moves them down the list.
+    pub fn journal(&self) -> (u64, Vec<(u64, Event)>) {
+        (self.events_rev, self.events.iter().cloned().collect())
+    }
+
+    pub fn clear_events(&mut self, ids: &[u64]) -> anyhow::Result<()> {
+        let ids: std::collections::HashSet<_> = ids.iter().copied().collect();
+        // Commit the remaining journal first. A failed write leaves memory and revision intact.
+        let kept: Vec<_> = self
+            .events
+            .iter()
+            .filter(|(id, _)| !ids.contains(id))
+            .map(|(_, event)| event)
+            .collect();
+        if kept.len() != self.events.len() {
+            save_json(&self.path, &kept)?;
+            self.events.retain(|(id, _)| !ids.contains(id));
+            self.events_rev += 1;
+            self.dirty = false;
+        }
+        Ok(())
+    }
+
     pub fn events_since(&self, revision: u64) -> (u64, Vec<Event>) {
         let new = self.events.iter().take_while(|(rev, _)| *rev > revision);
         (self.events_rev, new.map(|(_, e)| e.clone()).collect())
@@ -904,6 +927,45 @@ mod tests {
         assert_eq!(obs.running_secs(at(161)), 61);
         obs.note_running(false, at(170));
         assert_eq!(obs.running_secs(at(171)), 0);
+    }
+
+    #[test]
+    fn clearing_journal_rows_is_exact_durable_and_does_not_replay_notifications() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut t = Telemetry::load(dir.path()).unwrap();
+        for _ in 0..2 {
+            t.record_event_at(EventKind::CheckDone, None, "same", 10);
+        }
+        let (before, rows) = t.journal();
+        t.record_event_at(EventKind::Added, None, "later", 11);
+        t.clear_events(&[rows[0].0]).unwrap();
+        let (after, kept) = t.journal();
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[1].0, rows[1].0);
+        assert_eq!(t.events_since(before).1.len(), 1);
+        assert_eq!(Telemetry::load(dir.path()).unwrap().events().len(), 2);
+
+        t.clear_events(&[rows[0].0]).unwrap();
+        assert_eq!(t.events_rev(), after);
+        t.clear_events(&[kept[0].0, kept[1].0]).unwrap();
+        assert!(t.events_rev() > after);
+        assert!(t.events_since(after).1.is_empty());
+        assert!(Telemetry::load(dir.path()).unwrap().events().is_empty());
+        t.record_event_at(EventKind::Added, None, "new", 12);
+        assert_eq!(t.events_since(after).1.len(), 1);
+    }
+
+    #[test]
+    fn a_failed_clear_preserves_the_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut t = Telemetry::load(dir.path()).unwrap();
+        t.record_event_at(EventKind::CheckDone, None, "keep", 10);
+        let rev = t.events_rev();
+        std::fs::create_dir(&t.path).unwrap();
+        assert!(t.clear_events(&[rev]).is_err());
+        assert_eq!(t.events_rev(), rev);
+        assert_eq!(t.events().len(), 1);
+        assert!(t.dirty);
     }
 
     #[test]

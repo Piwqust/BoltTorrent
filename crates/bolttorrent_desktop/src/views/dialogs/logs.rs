@@ -32,21 +32,23 @@ use crate::{
 };
 
 /// What the window's journal holds: all of it, or without Air's part while Air is off.
-fn journal(m: &AppModel) -> Vec<EngineEvent> {
+fn journal(m: &AppModel) -> Vec<(u64, &EngineEvent)> {
     let air = m.air_on();
-    m.events
+    m.event_ids
         .iter()
-        .filter(|e| air || (e.scope != Some(Kind::Air) && !e.kind.is_adapter()))
-        .cloned()
+        .copied()
+        .zip(&m.events)
+        .filter(|(_, e)| air || (e.scope != Some(Kind::Air) && !e.kind.is_adapter()))
         .collect()
 }
 
-/// The events that match the search (name or text), newest first as the engine keeps them.
-pub fn filter_events<'a>(events: &'a [EngineEvent], q: &str) -> Vec<&'a EngineEvent> {
+/// Keep each ID with its event through filtering, including identical rows.
+fn filter_events<'a>(events: &[(u64, &'a EngineEvent)], q: &str) -> Vec<(u64, &'a EngineEvent)> {
     let needle = q.trim().to_lowercase();
     events
         .iter()
-        .filter(|e| {
+        .copied()
+        .filter(|(_, e)| {
             needle.is_empty()
                 || e.text.to_lowercase().contains(&needle)
                 || event_text(e).to_lowercase().contains(&needle)
@@ -254,7 +256,7 @@ impl LogsView {
             } else if self.events {
                 filter_events(&journal(m), &self.q)
                     .iter()
-                    .map(|e| event_line(e))
+                    .map(|(_, e)| event_line(e))
                     .collect::<Vec<_>>()
                     .join("\n")
             } else {
@@ -301,7 +303,7 @@ impl LogsView {
     /// event picked over the chart. `tags`: each says whose it is (with Air on).
     fn render_events(
         &self,
-        shown: &[EngineEvent],
+        shown: &[(u64, &EngineEvent)],
         tags: bool,
         empty: Option<AnyElement>,
         lit: Option<usize>,
@@ -320,7 +322,7 @@ impl LogsView {
             rows = rows.children(empty);
         }
         let hover = p.raise;
-        for (i, e) in shown.iter().enumerate() {
+        for (i, &(id, e)) in shown.iter().enumerate() {
             let (c, svg) = match event_tone(e) {
                 EventTone::Red => (p.red, "triangle-alert"),
                 EventTone::Amber => (p.amber, "triangle-alert"),
@@ -401,6 +403,17 @@ impl LogsView {
                                     })
                                     .child(event_text(e)),
                             ),
+                    )
+                    .child(
+                        super::ClearJournal {
+                            ids: vec![id],
+                            ..Default::default()
+                        }
+                        .one(
+                            self.model.clone(),
+                            format!("events-clear-{i}"),
+                            p,
+                        ),
                     ),
             );
         }
@@ -621,10 +634,7 @@ impl Render for LogsView {
         let m = self.model.read(cx);
         let air_on = m.air_on();
         let journal = journal(m);
-        let events_shown: Vec<EngineEvent> = filter_events(&journal, &self.q)
-            .into_iter()
-            .cloned()
-            .collect();
+        let events_shown = filter_events(&journal, &self.q);
         let events_total = journal.len();
         let lines = self.frozen.as_deref().unwrap_or(&m.log_lines);
         let total = lines.len();
@@ -925,7 +935,7 @@ impl Render for LogsView {
             Lang::Ru => format!("{n} из {total}"),
         }
         .into();
-        let footer = vec![
+        let mut footer = vec![
             div()
                 .flex_1()
                 .text_size(theme::fs(13.))
@@ -955,6 +965,33 @@ impl Render for LogsView {
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
             .into_any_element(),
         ];
+
+        if events && !events_shown.is_empty() {
+            let (label, question) = if self.q.trim().is_empty() {
+                (
+                    L("Clear all", "Очистить всё"),
+                    L("Clear the event journal?", "Очистить журнал событий?"),
+                )
+            } else {
+                (
+                    L("Clear matches", "Удалить найденные"),
+                    L(
+                        "Clear all matching events?",
+                        "Удалить все найденные события?",
+                    ),
+                )
+            };
+            let selection = super::ClearJournal {
+                ids: events_shown.iter().map(|(id, _)| *id).collect(),
+                ..Default::default()
+            };
+            footer.insert(
+                1,
+                selection
+                    .all(self.model.clone(), "events-clear-all", label, question, &p)
+                    .into_any_element(),
+            );
+        }
 
         let list = if peers {
             self.render_peers(&banned, total == 0, window, &p)
@@ -1004,7 +1041,7 @@ impl Render for LogsView {
             let lit = self
                 .events_mark
                 .as_ref()
-                .and_then(|mark| events_shown.iter().position(|e| e == mark));
+                .and_then(|mark| events_shown.iter().position(|(_, e)| *e == mark));
             if let Some(i) = lit
                 && std::mem::take(&mut self.events_to)
             {
@@ -1088,6 +1125,24 @@ mod tests {
             target: target.into(),
             text: text.into(),
         }
+    }
+
+    #[test]
+    fn search_keeps_the_original_ids_even_for_duplicates() {
+        let e = EngineEvent {
+            at_unix: 10,
+            kind: crate::api::EventKind::TrackerError,
+            info_hash: None,
+            name: Some("Debian".into()),
+            text: "timeout".into(),
+            scope: None,
+        };
+        let other = EngineEvent {
+            name: None,
+            ..e.clone()
+        };
+        let rows = [(8, &other), (7, &e), (2, &e)];
+        assert_eq!(filter_events(&rows, " DEBIAN "), rows[1..]);
     }
 
     #[test]

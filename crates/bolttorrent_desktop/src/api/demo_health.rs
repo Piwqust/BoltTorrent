@@ -154,7 +154,7 @@ impl State {
             level(&mut t.hist.up);
         }
 
-        self.log.retain(|e| {
+        self.log.retain(|(_, e)| {
             !matches!(
                 e.kind,
                 EventKind::AdapterLost
@@ -164,14 +164,16 @@ impl State {
             )
         });
         let mut tell = |ago: u64, kind, text: &str| {
-            self.log.push(EngineEvent {
+            let event = EngineEvent {
                 at_unix: now - ago,
                 kind,
                 info_hash: None,
                 name: None,
                 text: text.to_owned(),
                 scope: Some(Kind::Air),
-            });
+            };
+            self.events_rev += 1;
+            self.log.push((self.events_rev, event));
         };
         const BACK: &str = "Adapter available again";
         tell(RESTARTED + 5, EventKind::AdapterLost, "Adapter address changed");
@@ -190,7 +192,7 @@ impl State {
             EventKind::TrackerError,
             &format!("{DEAD} · {NO_HOST}"),
         );
-        self.log.sort_by_key(|e| std::cmp::Reverse(e.at_unix));
+        self.log.sort_by_key(|(_, e)| std::cmp::Reverse(e.at_unix));
     }
 }
 

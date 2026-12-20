@@ -18,7 +18,7 @@ use chrono::{Datelike as _, TimeZone as _};
 use futures_timer::Delay;
 use parking_lot::Mutex;
 
-use super::{Backend, BackendEvent, Batch, Call, TorrentMeta, ready, types::*};
+use super::{Backend, BackendEvent, Batch, Call, Journal, TorrentMeta, ready, types::*};
 
 mod qb;
 use qb::{demo_peer_extra, demo_piece_availability};
@@ -967,7 +967,7 @@ struct State {
     hist: HistF,
     /// The longer spans of the chart (`demo_trend.rs`).
     trend: bolttorrent_core::trend::Trend,
-    log: Vec<EngineEvent>,
+    log: Vec<(u64, EngineEvent)>,
     events_rev: u64,
     days: Vec<DayTotal>,
     settings: EngineSettings,
@@ -1409,14 +1409,18 @@ impl State {
                     Some((h, n, _)) => (Some(h), Some(n)),
                     None => (None, None),
                 };
-                st.log.push(EngineEvent {
-                    at_unix: now - ago,
-                    kind,
-                    info_hash,
-                    name,
-                    text: text.to_owned(),
-                    scope: Some(scope),
-                });
+                st.events_rev += 1;
+                st.log.push((
+                    st.events_rev,
+                    EngineEvent {
+                        at_unix: now - ago,
+                        kind,
+                        info_hash,
+                        name,
+                        text: text.to_owned(),
+                        scope: Some(scope),
+                    },
+                ));
             };
             let t = find(&st, "Debian");
             ev(
@@ -1533,12 +1537,12 @@ impl State {
                 ev(&mut st, 95, EventKind::AdapterLost, NO_ADAPTER, None);
             }
             if scenario == Scenario::Plain {
-                st.log.retain(|e| e.scope != Some(Kind::Air));
+                st.log.retain(|(_, e)| e.scope != Some(Kind::Air));
             }
             if scenario == Scenario::Miles {
                 miles::set(&mut st);
             }
-            st.log.sort_by_key(|e| std::cmp::Reverse(e.at_unix));
+            st.log.sort_by_key(|(_, e)| std::cmp::Reverse(e.at_unix));
         }
 
         // The last 365 days, with exactly 23 consecutive upload days in the demo. The details
@@ -1900,18 +1904,16 @@ impl State {
             Some((h, n)) => (Some(h), Some(n)),
             None => (None, None),
         };
-        self.log.insert(
-            0,
-            EngineEvent {
-                at_unix: self.now,
-                kind,
-                info_hash,
-                name,
-                text: text.to_owned(),
-                scope: Some(scope.unwrap_or(Kind::Air)),
-            },
-        );
         self.events_rev += 1;
+        let event = EngineEvent {
+            at_unix: self.now,
+            kind,
+            info_hash,
+            name,
+            text: text.to_owned(),
+            scope: Some(scope.unwrap_or(Kind::Air)),
+        };
+        self.log.insert(0, (self.events_rev, event));
     }
 
     fn event(&mut self, kind: EventKind, text: &str, hash: &str) {
@@ -3129,6 +3131,7 @@ impl State {
         let back = self
             .log
             .iter()
+            .map(|(_, e)| e)
             .filter(|e| e.kind == EventKind::AdapterBack)
             .map(|e| e.at_unix)
             .min();
@@ -3510,8 +3513,20 @@ impl Backend for DemoBackend {
         self.now(|s| Ok(s.upload_days(hash)))
     }
 
-    fn engine_events(&self) -> Call<Vec<EngineEvent>> {
-        self.now(|s| Ok(s.log.clone()))
+    fn engine_events(&self) -> Call<Journal> {
+        self.now(|s| Ok((s.events_rev, s.log.clone())))
+    }
+
+    fn clear_events(&self, ids: Vec<u64>) -> Call<()> {
+        self.now(|s| {
+            let ids: HashSet<_> = ids.into_iter().collect();
+            let before = s.log.len();
+            s.log.retain(|(id, _)| !ids.contains(id));
+            if s.log.len() != before {
+                s.events_rev += 1;
+            }
+            Ok(())
+        })
     }
 
     fn daily(&self) -> Call<DailyHistory> {

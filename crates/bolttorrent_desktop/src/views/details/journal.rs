@@ -19,8 +19,10 @@ use crate::{
     format::{clock, day, local},
     i18n::L,
     miles::Rank,
+    prefs::{JournalMark, JournalRow},
     present::{copies_given, event_text},
     theme::{self, Palette},
+    views::dialogs::ClearJournal,
 };
 
 use super::{DetailsView, ui, unix_now};
@@ -45,6 +47,36 @@ pub struct Entry {
     pub mark: Mark,
     /// The kind of event it tells about.
     pub kind: EventKind,
+    source: Source,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Source {
+    Event(usize),
+    Mark(JournalRow),
+}
+
+fn mark(t: &Torrent, row: JournalRow) -> JournalMark {
+    JournalMark {
+        hash: t.info_hash.clone(),
+        added: t.added_unix,
+        row,
+    }
+}
+
+impl Entry {
+    fn selection(&self, t: &Torrent, ids: &[u64]) -> ClearJournal {
+        let mut selection = ClearJournal::default();
+        match self.source {
+            Source::Event(index) => {
+                if let Some(&id) = ids.get(index) {
+                    selection.ids.push(id);
+                }
+            }
+            Source::Mark(row) => selection.marks.push(mark(t, row)),
+        }
+        selection
+    }
 }
 
 /// The event picked over the chart (`AppModel::journal_focus`, taken once): whose journal shows
@@ -87,6 +119,7 @@ pub fn entries(t: &Torrent, events: &[EngineEvent]) -> Vec<Entry> {
                 text: copies_given(m.copies),
                 mark: Mark::Mile,
                 kind: EventKind::Copies,
+                source: Source::Mark(JournalRow::Copies(m.copies)),
             });
         }
     }
@@ -100,9 +133,10 @@ pub fn entries(t: &Torrent, events: &[EngineEvent]) -> Vec<Entry> {
         .to_owned(),
         mark: Mark::Plain,
         kind: EventKind::Added,
+        source: Source::Mark(JournalRow::Added),
     });
     let mut done_seen = false;
-    for e in events {
+    for (index, e) in events.iter().enumerate() {
         // Only this life of the torrent: one removed and added again starts a new journal.
         let ours =
             e.info_hash.as_deref() == Some(t.info_hash.as_str()) && e.at_unix >= t.added_unix;
@@ -147,6 +181,26 @@ pub fn entries(t: &Torrent, events: &[EngineEvent]) -> Vec<Entry> {
             text,
             mark,
             kind: e.kind,
+            source: if adapter {
+                // The adapter can reconnect and drop again in the same second. Count
+                // older duplicates so a new arrival never takes the cleared row's place.
+                let older = events[index + 1..]
+                    .iter()
+                    .filter(|other| {
+                        other.info_hash.is_none()
+                            && other.kind == e.kind
+                            && other.at_unix == e.at_unix
+                            && other.scope.is_none_or(|scope| scope == Kind::Air)
+                    })
+                    .count();
+                Source::Mark(if e.kind == EventKind::AdapterLost {
+                    JournalRow::AdapterLost(e.at_unix, older)
+                } else {
+                    JournalRow::AdapterBack(e.at_unix, older)
+                })
+            } else {
+                Source::Event(index)
+            },
         });
     }
     if !done_seen && let Some(at) = t.finished_unix.filter(|_| t.kind == Kind::Intake) {
@@ -156,6 +210,7 @@ pub fn entries(t: &Torrent, events: &[EngineEvent]) -> Vec<Entry> {
             text: L("Downloaded", "Скачана").to_owned(),
             mark: Mark::Plain,
             kind: EventKind::DownloadDone,
+            source: Source::Mark(JournalRow::Downloaded(at)),
         });
     }
     out.sort_by_key(|e| std::cmp::Reverse(e.at));
@@ -206,7 +261,18 @@ impl DetailsView {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let list = entries(t, &self.model.read(cx).events);
+        let model = self.model.read(cx);
+        let mut list = entries(t, &model.events);
+        list.retain(|e| match e.source {
+            Source::Event(_) => true,
+            Source::Mark(row) => !model.prefs.cleared_marks.contains(&mark(t, row)),
+        });
+        let mut all = ClearJournal::default();
+        for entry in &list {
+            let selection = entry.selection(t, &model.event_ids);
+            all.ids.extend(selection.ids);
+            all.marks.extend(selection.marks);
+        }
         // An event picked over the chart for this torrent: taken once, then lit and scrolled to.
         let picked = self
             .model
@@ -235,6 +301,19 @@ impl DetailsView {
         let me = cx.entity().downgrade();
         let today = local(unix_now()).date_naive();
         let mut body = div().flex().flex_col().px(px(16.)).pt(px(12.)).pb(px(16.));
+        if !list.is_empty() {
+            body = body.child(div().flex().justify_end().child(all.all(
+                self.model.clone(),
+                "journal-clear-all",
+                L("Clear all", "Очистить всё"),
+                L(
+                    "Clear this torrent’s journal?",
+                    "Очистить журнал этой раздачи?",
+                ),
+                p,
+            )));
+        }
+        let ids = &self.model.read(cx).event_ids;
         let mut i = 0;
         while i < list.len() {
             let d = local(list[i].at).date_naive();
@@ -294,6 +373,11 @@ impl DetailsView {
                                 .text_color(p.text)
                                 .child(e.text.clone()),
                         )
+                        .child(e.selection(t, ids).one(
+                            self.model.clone(),
+                            format!("journal-clear-{}", i + k),
+                            p,
+                        ))
                         // The thread from this icon down to the next one of the day.
                         .when(!last, |d| {
                             d.child(
@@ -310,14 +394,14 @@ impl DetailsView {
             }
             i = j;
         }
-        let quiet = list.len() <= 1;
+        let quiet = list.is_empty() || (list.len() == 1 && list[0].kind == EventKind::Added);
         if quiet {
             // Under the one line of its adding "nothing has happened yet" would contradict it.
             body = body.child(ui::note(
                 if list.is_empty() {
                     L(
-                        "Nothing has happened yet: milestones, spells of uploading and problems will show up here.",
-                        "Пока ничего не случилось: здесь появятся вехи, сеансы отдачи и неполадки.",
+                        "The journal is empty. New events will appear here.",
+                        "Журнал пуст. Здесь появятся новые события.",
                     )
                 } else {
                     L(
@@ -436,6 +520,22 @@ mod tests {
                 (1_000, "circle-plus"),
             ]
         );
+    }
+
+    #[test]
+    fn shared_adapter_rows_are_individual_and_scoped_to_the_torrent() {
+        let _g = crate::i18n::TEST_LOCK.lock();
+        let mut t = crate::views::list::sort::tests::torrent("aa", Kind::Air, StateName::Seeding);
+        t.added_unix = 10;
+        t.copy_marks.clear();
+        let event = ev(20, EventKind::AdapterLost, None, "lost");
+        let rows = entries(&t, &[event.clone(), event]);
+        let first = rows[0].selection(&t, &[4, 2]);
+        let second = rows[1].selection(&t, &[4, 2]);
+        assert!(first.ids.is_empty() && second.ids.is_empty());
+        assert_ne!(first.marks, second.marks);
+        t.info_hash = "bb".into();
+        assert_ne!(rows[0].selection(&t, &[4, 2]).marks, first.marks);
     }
 
     /// A mark over the chart finds the entry of its own kind, not the nearest of any kind; one

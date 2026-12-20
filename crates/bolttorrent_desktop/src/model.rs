@@ -496,6 +496,9 @@ pub struct AppModel {
     pub received: HashMap<String, Received>,
     /// The engine's journal, newest first.
     pub events: Vec<EngineEvent>,
+    /// The engine's session-local IDs in the same order as events.
+    pub event_ids: Vec<u64>,
+    journal_rev: u64,
     events_rev: Option<u64>,
     pub daily: Vec<DayTotal>,
     pub daily_archive: bolttorrent_core::DailyArchive,
@@ -687,6 +690,8 @@ impl AppModel {
             history: None,
             received: HashMap::new(),
             events: Vec::new(),
+            event_ids: Vec::new(),
+            journal_rev: 0,
             events_rev: None,
             daily: Vec::new(),
             daily_archive: Default::default(),
@@ -1291,14 +1296,107 @@ impl AppModel {
         self.events_rev = Some(rev);
         let call = self.backend.engine_events();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            if let Ok(events) = call.await {
-                let _ = this.update(cx, |m, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |m, cx| match result {
+                Ok((revision, rows)) if revision >= m.journal_rev => {
+                    m.journal_rev = revision;
+                    let (ids, events) = rows.into_iter().unzip();
+                    m.event_ids = ids;
                     m.take_journal(events);
                     cx.notify();
+                }
+                Ok(_) => {}                    // An older read finished after a clear.
+                Err(_) => m.events_rev = None, // Retry on the next snapshot.
+            });
+        })
+        .detach();
+    }
+
+    /// Clear exactly the rows the user saw, even if a newer snapshot has arrived since.
+    pub fn clear_journal(
+        &mut self,
+        mut ids: Vec<u64>,
+        mut marks: Vec<crate::prefs::JournalMark>,
+        cx: &mut Context<Self>,
+    ) {
+        // Clear a milestone in both views, without removing the torrent's underlying stats.
+        // Adapter events belong to all Air torrents, so a local clear only hides their rows.
+        let selected: HashSet<_> = ids.iter().copied().collect();
+        let local: std::collections::BTreeSet<_> = marks.iter().cloned().collect();
+        for (&id, event) in self.event_ids.iter().zip(&self.events) {
+            if !matches!(
+                event.kind,
+                EventKind::Added
+                    | EventKind::FirstCopy
+                    | EventKind::Copies
+                    | EventKind::DownloadDone
+            ) {
+                continue;
+            }
+            let Some(t) = event.info_hash.as_deref().and_then(|h| self.torrent(h)) else {
+                continue;
+            };
+            let Some(mark) = crate::prefs::JournalMark::for_event(t, event) else {
+                continue;
+            };
+            if selected.contains(&id) {
+                marks.push(mark);
+            } else if event.kind != EventKind::DownloadDone && local.contains(&mark) {
+                ids.push(id);
+            }
+        }
+        if ids.is_empty() {
+            self.clear_marks(marks, cx);
+            return;
+        }
+        let call = self.backend.clear_events(ids);
+        let task = self.act(
+            L("Couldn't clear the journal", "Не удалось очистить журнал"),
+            call,
+            cx,
+        );
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            if task.await.is_some() {
+                let _ = this.update(cx, |m, cx| {
+                    m.clear_marks(marks, cx);
+                    m.refresh_events(m.events_rev.unwrap_or_default(), cx);
                 });
             }
         })
         .detach();
+    }
+
+    fn clear_marks(&mut self, marks: Vec<crate::prefs::JournalMark>, cx: &mut Context<Self>) {
+        if marks.is_empty() {
+            return;
+        }
+        let mut cleared = self.prefs.cleared_marks.clone();
+        cleared.extend(marks);
+        // Forget torrents that have been removed or added again.
+        if let Some(snap) = &self.snap {
+            let current: HashMap<_, _> = snap
+                .torrents
+                .iter()
+                .map(|t| (t.info_hash.as_str(), t.added_unix))
+                .collect();
+            cleared.retain(|mark| current.get(mark.hash.as_str()) == Some(&mark.added));
+        }
+        if !self.is_demo()
+            && let Some(path) = &self.prefs_path
+            && let Err(e) = crate::prefs::save_cleared_marks(path, &cleared)
+        {
+            self.failed(
+                L(
+                    "Couldn't clear journal milestones",
+                    "Не удалось очистить вехи журнала",
+                ),
+                &e,
+                cx,
+            );
+            return;
+        }
+        self.prefs.cleared_marks = cleared;
+        cx.notify();
     }
 
     /// The engine's journal, newest first.
