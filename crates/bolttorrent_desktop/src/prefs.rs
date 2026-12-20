@@ -35,6 +35,8 @@ pub struct Prefs {
     pub air_worked: bool,
     /// The tab and the torrent open when the window was last used.
     pub last: LastOpen,
+    /// Last manual destination shared by the two download dialogs.
+    pub last_download: Option<LastDownload>,
     /// The window was locked when BoltTorrent closed: it opens locked.
     pub locked: bool,
     /// Seeding through a VPN adapter (Air), a feature for those who publish torrents: shown
@@ -122,6 +124,21 @@ impl ChartPrefs {
                 "speed_tab_span".into(),
                 serde_json::json!(self.pane.map(ChartSpan::key)),
             );
+        })
+    }
+}
+
+/// A new default in Settings takes precedence over an older manual choice.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LastDownload {
+    pub folder: String,
+    pub default_dir: String,
+}
+
+impl LastDownload {
+    pub fn save_to(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        bolttorrent_services::update_window_json(path, |m| {
+            m.insert("last_download".into(), serde_json::json!(self));
         })
     }
 }
@@ -313,6 +330,7 @@ impl Prefs {
                 .get("air_worked")
                 .and_then(Value::as_bool)
                 .unwrap_or_default(),
+            last_download: object_key(&m, "last_download"),
             last: LastOpen {
                 // A file from before the one list kept the tab of the two: the one list opens
                 // on the tiles of everything.
@@ -339,10 +357,23 @@ impl Prefs {
         }
     }
 
+    /// Only manual additions can use a remembered folder. A removable drive may be gone.
+    pub fn add_folder(&self, default_dir: &str, auto: bool) -> String {
+        if !auto
+            && let Some(last) = &self.last_download
+            && last.default_dir == default_dir
+            && std::path::Path::new(&last.folder).is_dir()
+        {
+            return last.folder.clone();
+        }
+        default_dir.to_owned()
+    }
+
     /// Without what the window noted about the user's own torrents: the demo has others.
     pub fn forget_use(&mut self) {
         self.air_worked = false;
         self.last = LastOpen::default();
+        self.last_download = None;
         self.locked = false;
         self.air = None;
         self.hidden_fixes.clear();
@@ -477,6 +508,45 @@ mod tests {
             None
         );
         assert_eq!(Prefs::from_json(r#"{"main_window":[1,2]}"#).main, None);
+    }
+
+    #[test]
+    fn the_last_download_survives_restart_without_changing_the_default() {
+        let dir = std::env::temp_dir().join(format!("sb-last-download-{}", std::process::id()));
+        let picked = dir.join("Selected folder");
+        std::fs::create_dir_all(&picked).unwrap();
+        let file = dir.join("window.json");
+        std::fs::write(&file, r#"{"download_dir":"default","other":42}"#).unwrap();
+        let last = LastDownload {
+            folder: picked.display().to_string(),
+            default_dir: "default".into(),
+        };
+        last.save_to(&file).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let saved: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(saved["download_dir"], "default");
+        assert_eq!(saved["other"], 42);
+        let mut prefs = Prefs::from_json(&text);
+        assert_eq!(prefs.add_folder("default", false), last.folder);
+        assert_eq!(prefs.add_folder("default", true), "default");
+        assert_eq!(prefs.add_folder("new default", false), "new default");
+        std::fs::remove_dir(&picked).unwrap();
+        assert_eq!(prefs.add_folder("default", false), "default");
+        prefs.forget_use();
+        assert!(prefs.last_download.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn missing_or_invalid_folder_preferences_use_the_default() {
+        for text in [
+            "{}",
+            r#"{"last_download":3}"#,
+            r#"{"last_download":{"folder":""}}"#,
+        ] {
+            let prefs = Prefs::from_json(text);
+            assert_eq!(prefs.add_folder("default", false), "default");
+        }
     }
 
     #[test]

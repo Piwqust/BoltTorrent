@@ -47,6 +47,50 @@ fn a_queue_of_torrents_counts_skips_twins_and_is_cancelled_at_once(cx: &mut Test
     assert_eq!(w.read(|m| m.gate_at), 1);
 }
 
+/// An explicit destination in Add Torrent carries over to Add Links. Cancelling a new
+/// choice leaves the previous one alone, and the configured download folder never changes.
+#[gpui_kit::test]
+fn the_add_dialogs_share_the_last_manual_destination(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Tablo);
+    let picked = std::env::temp_dir();
+    let folder = picked.display().to_string();
+    let default = w.read(|m| m.add_folder(true));
+    w.update_model(|m, cx| {
+        m.receive_as(
+            Kind::Intake,
+            vec![Source::File("manual.torrent".into())],
+            cx,
+        );
+    });
+    w.tick_until("the file preview", |w| w.drawn("g-folder"));
+    w.click_at("g-folder");
+    w.cx.simulate_path_prompt_response(|_| Some(vec![picked.clone()]));
+    w.click_at("g-start");
+    w.wait(|m| m.gate.is_none());
+    assert_eq!(w.read(|m| m.add_folder(false)), folder);
+    assert_eq!(w.read(|m| m.add_folder(true)), default);
+
+    w.update_model(|m, cx| m.open_links(Some(magnet(8).key().to_owned()), cx));
+    w.click_at("ln-folder");
+    w.cx.simulate_path_prompt_response(|_| Some(vec![picked.join("cancelled")]));
+    w.click_at("ln-cancel");
+    assert_eq!(
+        w.read(|m| m.prefs.last_download.as_ref().unwrap().folder.clone()),
+        folder
+    );
+
+    w.update_model(|m, cx| m.open_links(Some(magnet(9).key().to_owned()), cx));
+    w.click_at("ln-go");
+    w.wait(|m| {
+        m.links.is_none()
+            && m.snap.as_ref().is_some_and(|s| {
+                s.torrents
+                    .iter()
+                    .any(|t| t.name.starts_with("Wikipedia") && t.folder.starts_with(&folder))
+            })
+    });
+}
+
 /// "Add links" closed while it adds and opened again for other links: the old run neither
 /// closes the new dialog nor writes over its box, and what it did not add can be had back.
 #[gpui_kit::test]

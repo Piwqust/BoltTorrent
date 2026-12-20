@@ -308,6 +308,10 @@ impl LinksView {
         // A folder chosen here holds; else the default of Settings, as the folder shown says.
         let auto_tmm = self.by_hand.then_some(false);
         let merge = merges(m);
+        if self.by_hand {
+            self.model
+                .update(cx, |m, cx| m.remember_add_folder(&folder, cx));
+        }
         let total = links.len();
         let opening = self.opening;
         self.busy = Some((0, total, String::new()));
@@ -428,7 +432,6 @@ impl Render for LinksView {
         let m = self.model.read(cx);
         let wanted = m.links.clone();
         let open = wanted.is_some();
-        let download_dir = m.app.as_ref().map(|a| a.download_dir.clone());
         let categories = m
             .snap
             .as_deref()
@@ -447,7 +450,7 @@ impl Render for LinksView {
             // A new opening: the text it was opened with, the download folder, no leftovers.
             let start = wanted.clone().unwrap_or_default();
             text.update(cx, |s, cx| s.set_value(start, window, cx));
-            self.folder = download_dir.clone().unwrap_or_default();
+            self.folder = self.model.read(cx).add_folder(auto);
             self.by_hand = false;
             self.busy = None;
             self.refill = None;
@@ -600,7 +603,6 @@ impl Render for LinksView {
                 .position(|c| c.name == self.category)
                 .map_or(0, |i| i + 1);
             let cats = categories.clone();
-            let dir = download_dir.clone().unwrap_or_default();
             let sel = select(
                 "ln-cat",
                 &choices,
@@ -618,6 +620,7 @@ impl Render for LinksView {
                     }
                     // Its own folder, or the download folder again, as in the add dialog.
                     if !this.by_hand {
+                        let dir = this.model.read(cx).add_folder(auto);
                         this.folder = opts::folder_of(auto, &cats, &this.category, &dir);
                     }
                     cx.notify();

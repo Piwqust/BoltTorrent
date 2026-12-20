@@ -350,26 +350,11 @@ impl GateView {
 
     /// A new gate: everything from what it was opened with.
     fn reset(&mut self, g: Gate, window: &mut Window, cx: &mut Context<Self>) {
-        let (dir, ratio) = {
-            let m = self.model.read(cx);
-            (
-                m.app
-                    .as_ref()
-                    .map(|a| a.download_dir.clone())
-                    .unwrap_or_default(),
-                m.snap
-                    .as_deref()
-                    .map(|s| s.settings.default_ratio_limit)
-                    .unwrap_or(Some(2.0)),
-            )
-        };
-        let adding = self
-            .model
-            .read(cx)
-            .snap
-            .as_deref()
-            .map(|s| s.settings.adding.clone())
-            .unwrap_or_default();
+        let m = self.model.read(cx);
+        let settings = m.snap.as_deref().map(|s| &s.settings);
+        let ratio = settings.map(|s| s.default_ratio_limit).unwrap_or(Some(2.0));
+        let adding = settings.map(|s| s.adding.clone()).unwrap_or_default();
+        let dir = m.add_folder(adding.auto_tmm);
         self.kind = g.kind;
         self.source = g.source;
         self.preview = None;
@@ -689,6 +674,9 @@ impl GateView {
             opts,
         };
         let said = self.model.update(cx, |m, cx| {
+            if self.by_hand {
+                m.remember_add_folder(&req.folder, cx);
+            }
             m.open_gate(None, cx);
             m.toast(text, ToastTone::Info, Some(6), None, cx)
         });
@@ -738,6 +726,9 @@ impl GateView {
         cx.notify();
         let model = self.model.clone();
         let task = model.update(cx, |m, cx| {
+            if !air && !merging && self.by_hand {
+                m.remember_add_folder(&req.folder, cx);
+            }
             let call = m.backend().add(req);
             m.act(
                 L("Couldn't add the torrent", "Не удалось добавить"),
@@ -2318,15 +2309,8 @@ impl GateView {
                         this.category = c.name.clone();
                     }
                     if !this.by_hand {
-                        // The category's folder, the download folder without one.
-                        let dir = this
-                            .model
-                            .read(cx)
-                            .app
-                            .as_ref()
-                            .map(|a| a.download_dir.clone())
-                            .unwrap_or_default();
                         let auto = this.adding.auto_tmm;
+                        let dir = this.model.read(cx).add_folder(auto);
                         this.folder = opts::folder_of(auto, &cats, &this.category, &dir);
                         this.load_free(cx);
                     }

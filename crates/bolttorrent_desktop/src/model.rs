@@ -2883,6 +2883,28 @@ impl AppModel {
         known
     }
 
+    /// The initial destination for interactive downloads only.
+    pub fn add_folder(&self, auto: bool) -> String {
+        let default_dir = self.app.as_ref().map_or("", |a| a.download_dir.as_str());
+        self.prefs.add_folder(default_dir, auto)
+    }
+
+    pub fn remember_add_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        let Some(app) = &self.app else { return };
+        let last = crate::prefs::LastDownload {
+            folder: folder.to_owned(),
+            default_dir: app.download_dir.clone(),
+        };
+        if !self.is_demo()
+            && let Some(path) = &self.prefs_path
+        {
+            let saved = last.save_to(path);
+            self.prefs_saved(saved, cx);
+        }
+        self.prefs.last_download = Some(last);
+        cx.notify();
+    }
+
     /// New downloads go to `folder` («Изменить» on the line over the empty Intake): saved as
     /// Settings saves it, with «Отменить» in the toast.
     pub fn set_download_dir(&mut self, folder: String, cx: &mut Context<Self>) {
