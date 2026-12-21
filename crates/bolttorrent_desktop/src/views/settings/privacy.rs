@@ -49,6 +49,14 @@ impl SettingsView {
                     "Загружено: {} {word}. BoltTorrent не соединяется с\u{a0}пирами из них",
                     fmt_num(n)
                 ),
+                if n == 1 {
+                    "1 faixa carregada. O BoltTorrent não se conecta a peers nela.".to_owned()
+                } else {
+                    format!(
+                        "{} {word} carregadas. O BoltTorrent não se conecta a peers nelas.",
+                        fmt_num(n)
+                    )
+                },
             )
         } else {
             list_warn = Some(L(
@@ -152,7 +160,11 @@ impl SettingsView {
                             ui::x_btn(
                                 SharedString::from(format!("set-unban-{i}")),
                                 "x",
-                                tr(format!("Unban {ip}"), format!("Разблокировать {ip}")),
+                                tr(
+                                    format!("Unban {ip}"),
+                                    format!("Разблокировать {ip}"),
+                                    format!("Desbanir {ip}"),
+                                ),
                                 p,
                             )
                             .on_click(
@@ -287,6 +299,10 @@ impl SettingsView {
                         "{count} {}. У\u{a0}каждой могут быть свои настройки: куда качать, категория, раскладка, пауза",
                         plural(count, ["", ""], ["папка", "папки", "папок"])
                     ),
+                    format!(
+                        "{count} {}. Cada uma pode ter opções próprias: onde baixar, categoria, layout, pausado.",
+                        if count == 1 { "pasta" } else { "pastas" }
+                    ),
                 )
             })
             .keywords(words)
@@ -317,6 +333,7 @@ impl SettingsView {
             let label = tr(
                 format!("Stop watching {d}"),
                 format!("Перестать следить за {d}"),
+                format!("Parar de monitorar {d}"),
             );
             // The folder, then its own options under it (`watch_opts.rs`).
             let options = self.watch_options(i, d, s, p, window, cx);
@@ -395,6 +412,7 @@ impl SettingsView {
                     tr(
                         format!("Rename {name}"),
                         format!("Переименовать «{name}»"),
+                        format!("Renomear “{name}”"),
                     ),
                     p,
                 )
@@ -412,6 +430,7 @@ impl SettingsView {
                     tr(
                         format!("Choose a folder for {name}"),
                         format!("Выбрать папку для «{name}»"),
+                        format!("Escolher uma pasta para “{name}”"),
                     ),
                     p,
                 )
@@ -433,6 +452,7 @@ impl SettingsView {
                         tr(
                             format!("Save {name} to the download folder"),
                             format!("Сохранять «{name}» в папку загрузок"),
+                            format!("Salvar “{name}” na pasta de downloads"),
                         ),
                         p,
                     )
@@ -452,6 +472,7 @@ impl SettingsView {
                     tr(
                         format!("Remove category {name}"),
                         format!("Удалить категорию «{name}»"),
+                        format!("Remover categoria “{name}”"),
                     ),
                     p,
                 )
@@ -639,6 +660,7 @@ impl SettingsView {
             Some(tr(
                 format!("There is already a category “{to}”."),
                 format!("Категория «{to}» уже есть."),
+                format!("Já existe uma categoria “{to}”."),
             ))
         } else {
             None
@@ -703,6 +725,7 @@ impl SettingsView {
             self.cat_error = Some(tr(
                 format!("There is already a category “{n}”."),
                 format!("Категория «{n}» уже есть."),
+                format!("Já existe uma categoria “{n}”."),
             ));
             cx.notify();
             return;

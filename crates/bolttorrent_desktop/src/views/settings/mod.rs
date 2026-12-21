@@ -583,35 +583,35 @@ fn section_desc(s: SettingsSection) -> &'static str {
 fn section_keywords(s: SettingsSection) -> &'static str {
     match s {
         SettingsSection::General => {
-            "update version release обновление версия language eta seconds time left tray startup launch notifications magnet associations window confirm exit remove lock password recheck speed title paused motw wake sleep защита экран сон язык папка секунды осталось трей автозапуск уведомления ссылки подтверждение выход удаление блокировка пароль заголовок"
+            "update version release обновление версия language eta seconds time left tray startup launch notifications magnet associations window confirm exit remove lock password recheck speed title paused motw wake sleep защита экран сон язык папка секунды осталось трей автозапуск уведомления ссылки подтверждение выход удаление блокировка пароль заголовок atualização atualizacao versão versao idioma segundos tempo restante bandeja inicialização inicializacao notificações notificacoes associações associacoes janela confirmar sair remover bloqueio senha reverificar velocidade título titulo pausado suspensão suspensao tela"
         }
         SettingsSection::Appearance => {
-            "theme dark light look tablo classic colors accent font size density corners motion mica тема тёмная светлая вид окна табло классика цвет акцент шрифт размер плотность углы анимация оформление"
+            "theme dark light look tablo classic colors accent font size density corners motion mica тема тёмная светлая вид окна табло классика цвет акцент шрифт размер плотность углы анимация оформление tema escuro claro visual janela tablo clássico classico cores destaque fonte tamanho densidade cantos movimento animação animacao aparência aparencia"
         }
         SettingsSection::Layout => {
-            "tabs rename merge panels columns dock tiles move вкладки переименовать объединить панели колонки плитки раскладка"
+            "tabs rename merge panels columns dock tiles move вкладки переименовать объединить панели колонки плитки раскладка abas renomear mesclar dividir painéis paineis colunas encaixe blocos mover layout"
         }
         SettingsSection::Notifications => alerts::ALERTS_KEYWORDS,
         SettingsSection::Downloads => downloads::DOWNLOADS_KEYWORDS,
         SettingsSection::Speed => {
-            "limit upload download quiet bandwidth alternative utp lan overhead schedule hours days calendar weekdays weekends скорость лимит тихо запасная локальная служебные расписание часы дни будни выходные"
+            "limit upload download quiet bandwidth alternative utp lan overhead schedule hours days calendar weekdays weekends скорость лимит тихо запасная локальная служебные расписание часы дни будни выходные velocidade limite silencioso banda alternativo cabeçalho cabecalho agendamento horas dias calendário calendario semana fim de semana"
         }
         SettingsSection::Connections => {
-            "peers queue ratio time slots slow inactive idle share action remove super seeding requests outgoing country countries geoip flag host dns resolve очередь пиры порты предел слоты медленные простой суперсид запросы страна страны хост имена"
+            "peers queue ratio time slots slow inactive idle share action remove super seeding requests outgoing country countries geoip flag host dns resolve очередь пиры порты предел слоты медленные простой суперсид запросы страна страны хост имена fila proporção proporcao tempo lentos inativo ocioso compartilhamento ação acao remover semeadura solicitações solicitacoes saída saida país pais países paises bandeira"
         }
         SettingsSection::Network => {
-            "vpn adapter dht utp upnp lsd encryption port адаптер сеть шифрование порт nat-pmp natpmp tracker trackers embedded announce tier webtorrent трекер трекеры встроенный анонс уровень роутер проброс i2p sam b32 mixed tunnels pex router смешанный туннели маршрутизатор"
+            "vpn adapter dht utp upnp lsd encryption port адаптер сеть шифрование порт nat-pmp natpmp tracker trackers embedded announce tier webtorrent трекер трекеры встроенный анонс уровень роутер проброс i2p sam b32 mixed tunnels pex router смешанный туннели маршрутизатор adaptador rede criptografia porta roteador embutido anúncio anuncio nível nivel túneis tuneis misto"
         }
         SettingsSection::Privacy => {
-            "blocklist proxy socks anonymous ban range cidr прокси приватность анонимный блокировка диапазон"
+            "blocklist proxy socks anonymous ban range cidr прокси приватность анонимный блокировка диапазон lista bloqueio privacidade anônimo anonimo banimento faixa"
         }
         SettingsSection::Search => {
-            "torznab jackett prowlarr indexers индексаторы поиск plugins python history tabs middle плагины питон история вкладки"
+            "torznab jackett prowlarr indexers индексаторы поиск plugins python history tabs middle плагины питон история вкладки indexadores busca pesquisa histórico historico abas"
         }
         SettingsSection::Rss => alerts::RSS_KEYWORDS,
-        SettingsSection::Access => "http api localhost loopback port webui web ui qbittorrent vuetorrent sonarr radarr remote https password dyndns доступ порт веб-интерфейс пароль удалённый",
+        SettingsSection::Access => "http api localhost loopback port webui web ui qbittorrent vuetorrent sonarr radarr remote https password dyndns доступ порт веб-интерфейс пароль удалённый acesso porta interface web senha remoto",
         SettingsSection::Advanced => advanced::ADVANCED_KEYWORDS,
-        SettingsSection::Keys => "shortcuts hotkeys keyboard клавиши команды",
+        SettingsSection::Keys => "shortcuts hotkeys keyboard клавиши команды atalhos teclas teclado comandos",
     }
 }
 
@@ -1141,6 +1141,7 @@ impl SettingsView {
                 let text = tr(
                     format!("Reset to default: {}", b.done),
                     format!("Возвращено как было: {}", b.done),
+                    format!("Restaurado ao padrão: {}", b.done),
                 );
                 this.model.update(cx, |m, cx| {
                     m.toast(text, ToastTone::Ok, Some(8), Some(undo), cx);
@@ -1157,6 +1158,7 @@ impl SettingsView {
         let name = tr(
             format!("Reset to default: {n}"),
             format!("Возвращено как было: {n}"),
+            format!("Restaurado ao padrão: {n}"),
         );
         self.show_saved(
             Some(name.into()),
@@ -1404,8 +1406,16 @@ impl SettingsView {
         }
         let Some((title, why)) = told else { return };
         let text = match title {
-            Some(t) => tr(format!("Not saved: {t}. {why}"), format!("Не сохранено: {t}. {why}")),
-            None => tr(format!("Not saved. {why}"), format!("Не сохранено. {why}")),
+            Some(t) => tr(
+                format!("Not saved: {t}. {why}"),
+                format!("Не сохранено: {t}. {why}"),
+                format!("Não salvo: {t}. {why}"),
+            ),
+            None => tr(
+                format!("Not saved. {why}"),
+                format!("Не сохранено. {why}"),
+                format!("Não salvo. {why}"),
+            ),
         };
         self.model
             .update(cx, |m, cx| m.toast(text, ToastTone::Error, None, None, cx));
@@ -2992,6 +3002,7 @@ impl SettingsView {
                         .child(tr(
                             format!("Nothing for “{q}”"),
                             format!("По «{q}» ничего нет"),
+                            format!("Nada encontrado para “{q}”"),
                         )),
                 )
                 .child(
@@ -3472,9 +3483,14 @@ impl Render for SettingsView {
                 tr(
                     format!("Sections: {links}"),
                     format!("Разделов: {links}"),
+                    format!("Seções: {links}"),
                 )
             } else {
-                tr(format!("Found: {total}"), format!("Найдено: {total}"))
+                tr(
+                    format!("Found: {total}"),
+                    format!("Найдено: {total}"),
+                    format!("{}: {total}", if total == 1 { "Encontrado" } else { "Encontrados" }),
+                )
             };
             ui::parts_begin();
             let body = self.results(&q, found, &p, cx);
@@ -3510,6 +3526,11 @@ impl Render for SettingsView {
                     format!(
                         "{n} {} не как после установки",
                         plural_ru(n, "настройка", "настройки", "настроек")
+                    ),
+                    format!(
+                        "{n} {} diferente{} da instalação",
+                        if n == 1 { "configuração" } else { "configurações" },
+                        if n == 1 { "" } else { "s" }
                     ),
                 )
             };
@@ -3722,6 +3743,10 @@ fn number_spec(key: Key) -> (u32, u32, String) {
             "Целое число от 1 до {}, или пусто\u{a0}— без предела",
             fmt_num(max as u64)
         ),
+        Lang::PtBr => format!(
+            "Digite um número inteiro de 1 a {}, ou deixe vazio para sem limite.",
+            fmt_num(max as u64)
+        ),
     };
     match key {
         Key::DiskGuardMinGb => (
@@ -3756,6 +3781,10 @@ fn number_spec(key: Key) -> (u32, u32, String) {
                 ),
                 Lang::Ru => format!(
                     "Целое число минут от 1 до {} (год), или пусто.",
+                    fmt_num(525_600)
+                ),
+                Lang::PtBr => format!(
+                    "Digite um número inteiro de minutos de 1 a {} (um ano), ou deixe vazio.",
                     fmt_num(525_600)
                 ),
             },
@@ -3796,6 +3825,7 @@ fn fmt_num(n: u64) -> String {
     let sep = match lang() {
         Lang::En => ",",
         Lang::Ru => "\u{a0}",
+        Lang::PtBr => ".",
     };
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -3807,11 +3837,12 @@ fn fmt_num(n: u64) -> String {
     out
 }
 
-/// The text in the current language, both already made.
-fn tr(en: String, ru: String) -> String {
+/// The text in the current language, all already made.
+fn tr(en: String, ru: String, pt_br: String) -> String {
     match lang() {
         Lang::En => en,
         Lang::Ru => ru,
+        Lang::PtBr => pt_br,
     }
 }
 
@@ -3854,6 +3885,7 @@ fn dht_nodes(text: &str) -> Result<Vec<String>, String> {
         Some(bad) => Err(tr(
             format!("“{bad}” is not host:port, such as router.bittorrent.com:6881."),
             format!("«{bad}»\u{a0}— не хост:порт, например router.bittorrent.com:6881"),
+            format!("“{bad}” não está no formato host:porta, como router.bittorrent.com:6881."),
         )),
         None => Ok(nodes),
     }
@@ -4010,6 +4042,9 @@ mod tests {
         assert_eq!(fmt_num(16), "16");
         crate::i18n::set_lang(Lang::Ru);
         assert_eq!(fmt_num(100_000), "100\u{a0}000");
+        crate::i18n::set_lang(Lang::PtBr);
+        assert_eq!(fmt_num(525_600), "525.600");
+        assert_eq!(fmt_num(100_000), "100.000");
         crate::i18n::set_lang(Lang::En);
         assert!(same_path("D:\\Torrents\\", "d:\\torrents"));
     }

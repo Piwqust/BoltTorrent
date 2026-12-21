@@ -258,9 +258,8 @@ pub fn path() -> Option<PathBuf> {
 /// The language until one is chosen: on a Mac, which has no installer to ask, the system's.
 fn first_lang() -> Lang {
     #[cfg(all(target_os = "macos", not(test)))]
-    if crate::sys::speaks_russian() {
-        return Lang::Ru;
-    }
+    return crate::sys::system_lang();
+    #[cfg(not(all(target_os = "macos", not(test))))]
     Lang::default()
 }
 
@@ -417,6 +416,12 @@ mod tests {
             ..Prefs::default()
         };
         assert_eq!(Prefs::from_json(&p.merged_into(None)), p);
+        let p_pt = Prefs {
+            lang: Lang::PtBr,
+            theme: ThemePref::Dark,
+            ..Prefs::default()
+        };
+        assert_eq!(Prefs::from_json(&p_pt.merged_into(None)), p_pt);
         assert_eq!(Prefs::from_json("not json"), Prefs::default());
         assert_eq!(
             Prefs::from_json(r#"{"lang":"de","theme":"dark"}"#),

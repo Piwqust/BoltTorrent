@@ -152,6 +152,7 @@ pub fn removed(s: &State, ui: &mut Ui) -> Page {
         match bolttorrent_setup::i18n::lang() {
             Lang::En => format!("Your list and settings stay in {dir}. A new install picks them up"),
             Lang::Ru => format!("Список раздач и\u{a0}настройки остались в\u{a0}{dir}. Если установите BoltTorrent снова, он их подхватит"),
+            Lang::PtBr => format!("Sua lista e configurações permanecem em {dir}. Uma nova instalação voltará a usá-las"),
         }
     } else {
         L(

@@ -573,6 +573,7 @@ fn entries(state: &MenuState, locked: bool) -> Vec<Entry> {
             match crate::i18n::lang() {
                 crate::i18n::Lang::En => format!("Restart and update to {version}"),
                 crate::i18n::Lang::Ru => format!("Обновить до {version} и перезапустить"),
+                crate::i18n::Lang::PtBr => format!("Reiniciar e atualizar para {version}"),
             },
         ));
     }

@@ -45,10 +45,12 @@ fn scheduled_now(s: &EngineSettings) -> Option<String> {
         Some(t) => tr(
             format!("Until {t} the schedule's limits apply: ↑ {up}, ↓ {down}. Then the limits in these boxes return."),
             format!("До\u{a0}{t} действуют пределы расписания: ↑\u{a0}{up}, ↓\u{a0}{down}. Потом вернутся пределы из этих полей"),
+            format!("Até {t}, valem os limites do agendamento: ↑ {up}, ↓ {down}. Depois, voltam os limites destes campos."),
         ),
         None => tr(
             format!("Today the schedule's limits apply: ↑ {up}, ↓ {down}. Then the limits in these boxes return."),
             format!("Сегодня действуют пределы расписания: ↑\u{a0}{up}, ↓\u{a0}{down}. Потом вернутся пределы из этих полей"),
+            format!("Hoje valem os limites do agendamento: ↑ {up}, ↓ {down}. Depois, voltam os limites destes campos."),
         ),
     })
 }
@@ -188,6 +190,7 @@ impl SettingsView {
             tr(
                 format!("Overnight: from {} until {} the next day.", s.from, s.to),
                 format!("Через полночь: с\u{a0}{} до {} следующего дня", s.from, s.to),
+                format!("Durante a madrugada: das {} até {} do dia seguinte.", s.from, s.to),
             )
         } else {
             L(

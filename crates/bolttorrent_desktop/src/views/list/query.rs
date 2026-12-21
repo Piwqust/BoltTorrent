@@ -26,17 +26,17 @@ enum Field {
 
 /// The names of each field, the one the hints write first in each language.
 const FIELDS: [(Field, &[&str]); 11] = [
-    (Field::Category, &["cat", "категория", "category", "кат"]),
-    (Field::Tag, &["tag", "метка", "tags", "метки", "тег"]),
-    (Field::Tracker, &["tracker", "трекер"]),
-    (Field::Folder, &["folder", "папка", "path", "путь"]),
-    (Field::State, &["state", "статус", "status", "состояние"]),
-    (Field::Size, &["size", "размер"]),
-    (Field::Ratio, &["ratio", "рейтинг"]),
-    (Field::Progress, &["progress", "прогресс", "готово", "done"]),
-    (Field::Down, &["down", "загрузка", "приём", "прием"]),
-    (Field::Up, &["up", "отдача"]),
-    (Field::Added, &["added", "добавлен", "age", "возраст"]),
+    (Field::Category, &["cat", "категория", "category", "кат", "categoria"]),
+    (Field::Tag, &["tag", "метка", "tags", "метки", "тег", "etiqueta", "etiquetas"]),
+    (Field::Tracker, &["tracker", "трекер", "rastreador"]),
+    (Field::Folder, &["folder", "папка", "path", "путь", "pasta", "caminho"]),
+    (Field::State, &["state", "статус", "status", "состояние", "estado"]),
+    (Field::Size, &["size", "размер", "tamanho"]),
+    (Field::Ratio, &["ratio", "рейтинг", "proporção", "proporcao"]),
+    (Field::Progress, &["progress", "прогресс", "готово", "done", "progresso", "concluído", "concluido"]),
+    (Field::Down, &["down", "загрузка", "приём", "прием", "download", "baixando"]),
+    (Field::Up, &["up", "отдача", "upload", "enviando"]),
+    (Field::Added, &["added", "добавлен", "age", "возраст", "adicionado", "idade"]),
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,7 +94,7 @@ fn number(s: &str, per: f64) -> Option<f64> {
         "g" | "gb" | "г" | "гб" => k * k * k,
         "t" | "tb" | "т" | "тб" => k * k * k * k,
         "d" | "д" | "дн" => 1.,
-        "w" | "н" | "нед" => 7.,
+        "w" | "н" | "нед" | "sem" => 7.,
         "x" | "×" => 1.,
         _ => return None,
     };
@@ -130,15 +130,15 @@ fn between(s: &str, per: f64) -> Option<Want> {
 /// A state by the first letters of its name in either language.
 fn status(s: &str) -> Option<Status> {
     const NAMES: [(Status, &[&str]); 9] = [
-        (Status::Active, &["active", "активные", "активна"]),
-        (Status::Downloading, &["downloading", "качается", "качаются", "загрузка"]),
-        (Status::Seeding, &["seeding", "раздаётся", "раздаются", "раздается", "раздача"]),
-        (Status::Completed, &["completed", "завершены", "завершён", "завершен", "done", "готово"]),
-        (Status::Paused, &["paused", "пауза", "на паузе", "stopped"]),
-        (Status::Queued, &["queued", "очередь", "в очереди"]),
-        (Status::Stalled, &["stalled", "застряли", "застрял", "стоит"]),
-        (Status::Checking, &["checking", "moving", "проверка", "перенос"]),
-        (Status::Errors, &["errors", "ошибки", "ошибка"]),
+        (Status::Active, &["active", "активные", "активна", "ativos", "ativo"]),
+        (Status::Downloading, &["downloading", "качается", "качаются", "загрузка", "baixando"]),
+        (Status::Seeding, &["seeding", "раздаётся", "раздаются", "раздается", "раздача", "semeando", "enviando"]),
+        (Status::Completed, &["completed", "завершены", "завершён", "завершен", "done", "готово", "concluídos", "concluído", "concluido"]),
+        (Status::Paused, &["paused", "пауза", "на паузе", "stopped", "pausado", "pausados", "parado", "parados"]),
+        (Status::Queued, &["queued", "очередь", "в очереди", "na fila", "fila"]),
+        (Status::Stalled, &["stalled", "застряли", "застрял", "стоит", "aguardando"]),
+        (Status::Checking, &["checking", "moving", "проверка", "перенос", "verificando", "movendo"]),
+        (Status::Errors, &["errors", "ошибки", "ошибка", "erros", "erro"]),
     ];
     if s.chars().count() < 2 {
         return None;
@@ -194,7 +194,7 @@ impl Term {
             Want::Status(s) => s.passes(t),
             Want::Text(q) => {
                 let has = |s: &str| s.to_lowercase().contains(q.as_str());
-                let none = matches!(q.as_str(), "none" | "нет" | "-");
+                let none = matches!(q.as_str(), "none" | "нет" | "nenhum" | "nenhuma" | "sem" | "-");
                 match self.field {
                     Field::Category if none => t.category.is_none(),
                     Field::Category => t.category.as_deref().is_some_and(has),
@@ -316,7 +316,7 @@ mod tests {
     #[test]
     fn every_example_is_understood() {
         let _g = crate::i18n::TEST_LOCK.lock();
-        for lang in [crate::i18n::Lang::En, crate::i18n::Lang::Ru] {
+        for lang in [crate::i18n::Lang::En, crate::i18n::Lang::Ru, crate::i18n::Lang::PtBr] {
             crate::i18n::set_lang(lang);
             for (_, q) in examples() {
                 let q = if q.ends_with(':') {

@@ -303,6 +303,7 @@ impl StatsView {
                     let text = match lang() {
                         Lang::En => format!("Saved: {shown}"),
                         Lang::Ru => format!("Сохранено: {shown}"),
+                        Lang::PtBr => format!("Salvo: {shown}"),
                     };
                     m.toast(text, ToastTone::Ok, None, None, cx);
                 }

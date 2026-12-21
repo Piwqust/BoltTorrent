@@ -100,6 +100,9 @@ impl FileDrag {
                         Lang::Ru => {
                             format!("Торрент делается из одного файла или папки: взяли «{name}»")
                         }
+                        Lang::PtBr => {
+                            format!("Um torrent é feito de um arquivo ou pasta: usamos “{name}”")
+                        }
                     };
                     m.toast(text, ToastTone::Info, None, None, cx);
                 }
@@ -272,6 +275,7 @@ fn folder_note(model: &Entity<AppModel>, cx: &mut App) -> Option<(&'static str, 
         (None, _) => String::new(),
         (Some(b), Lang::En) => format!(" · {} free", bytes(b)),
         (Some(b), Lang::Ru) => format!(" · свободно {}", bytes(b)),
+        (Some(b), Lang::PtBr) => format!(" · {} livres", bytes(b)),
     };
     Some(("folder", format!("{folder}{room}")))
 }
@@ -318,17 +322,26 @@ fn seed_half(drag: &FileDrag, on: bool, vpn: &str, p: &Palette) -> AnyElement {
         (FileDrag::Torrents(_), Lang::Ru) => {
             format!("Через {vpn}. Спросим, в какой папке лежат файлы этого торрента")
         }
+        (FileDrag::Torrents(_), Lang::PtBr) => {
+            format!("Via {vpn}. Vamos perguntar em qual pasta estão os arquivos deste torrent")
+        }
         (FileDrag::Folder { .. }, Lang::En) => {
             format!("We'll make a .torrent of this folder and seed it through {vpn}")
         }
         (FileDrag::Folder { .. }, Lang::Ru) => {
             format!("Сделаем .torrent из этой папки и раздадим через {vpn}")
         }
+        (FileDrag::Folder { .. }, Lang::PtBr) => {
+            format!("Vamos criar um .torrent desta pasta e semear via {vpn}")
+        }
         (FileDrag::File { .. }, Lang::En) => {
             format!("We'll make a .torrent of this file and seed it through {vpn}")
         }
         (FileDrag::File { .. }, Lang::Ru) => {
             format!("Сделаем .torrent из этого файла и раздадим через {vpn}")
+        }
+        (FileDrag::File { .. }, Lang::PtBr) => {
+            format!("Vamos criar um .torrent deste arquivo e semear via {vpn}")
         }
     };
     half(

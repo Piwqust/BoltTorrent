@@ -75,6 +75,43 @@ const T = {
     lost: "BoltTorrent не отвечает: список устарел. Когда он вернётся, страница продолжит сама",
     refused: "BoltTorrent не принял эту страницу: адрес в вашем браузере ему не знаком. На компьютере с BoltTorrent проверьте Настройки, Веб-интерфейс: «Домены сервера» и «За обратным прокси»",
   },
+  "pt-BR": {
+    signIn: "Entrar", user: "Nome de usuário", pass: "Senha", wrong: "Nome de usuário ou senha incorretos",
+    banned: "Muitas tentativas sem sucesso: este endereço foi bloqueado temporariamente", add: "Adicionar",
+    start: "Iniciar", stop: "Parar", remove: "Remover", recheck: "Verificar arquivos",
+    reannounce: "Anunciar", search: "Filtrar por nome", logout: "Sair",
+    settings: "Configurações", limits: "Limites de velocidade", quiet: "Modo silencioso", status: "Status",
+    categories: "Categorias", tags: "Etiquetas", all: "Todos", downloading: "Baixando", seeding: "Semeando",
+    completed: "Concluídos", running: "Em execução", stopped: "Parados", active: "Ativos",
+    inactive: "Inativos", stalled: "Aguardando", errored: "Com erro", none: "Nenhuma",
+    name: "Nome", size: "Tamanho", progress: "Progresso", state: "Estado", down: "Download",
+    up: "Upload", eta: "Restante", ratio: "Proporção", category: "Categoria", added: "Adicionado",
+    general: "Geral", trackers: "Trackers", peers: "Peers", files: "Arquivos", savePath: "Pasta de destino",
+    links: "Links (um por linha)", torrentFiles: "Arquivos .torrent", startStopped: "Adicionar parado",
+    skipCheck: "Pular verificação de arquivos", sequential: "Baixar em ordem", cancel: "Cancelar",
+    save: "Salvar", ok: "OK", deleteFiles: "Também excluir os arquivos baixados",
+    removeOne: "Remover este torrent?",
+    removeMany: (n) => (n === 1 ? "Remover 1 torrent?" : `Remover ${n} torrents?`),
+    more: (n) => `e mais ${n}`, newCategory: "Nova categoria", catName: "Nome",
+    catFolder: "Pasta (opcional)", setCategory: "Categoria…", setTags: "Etiquetas…",
+    tagsHint: "Etiquetas separadas por vírgula", rename: "Renomear", newName: "Novo nome",
+    priority: "Prioridade", skip: "Pular", normal: "Normal", high: "Alta",
+    dlLimit: "Limite de download, KiB/s (0 = sem limite)", upLimit: "Limite de upload, KiB/s (0 = sem limite)",
+    altDl: "Download no modo silencioso, KiB/s", altUp: "Upload no modo silencioso, KiB/s",
+    maxActive: "Downloads simultâneos", ratioLimit: "Parar de semear na proporção (vazio = nunca)",
+    downloadFolder: "Pasta de downloads", startPausedPref: "Adicionar novos torrents parados",
+    dht: "DHT para downloads", lsd: "Descoberta de peers locais", upnp: "Redirecionamento de porta (UPnP / NAT-PMP)",
+    port: "Porta para downloads", saved: "Salvo", nothingSel: "Selecione um torrent para ver os detalhes",
+    hash: "Hash de informações", comment: "Comentário", created: "Criado", pieces: "Partes", seeds: "Seeds",
+    leechers: "Leechers", uploaded: "Enviado", downloadedT: "Baixado", url: "URL", tier: "Nível",
+    msg: "Mensagem", client: "Cliente", conn: "Conexão", air: "Air", disconnected: "Desconectado",
+    connected: "Conectado", firewalled: "Sem conexões de entrada", dhtNodes: "Nós DHT",
+    free: "Espaço livre", empty: "Nenhum torrent aqui", shown: "exibidos",
+    keepCategory: "Diferentes: manter como estão",
+    otherTags: "Alguns também têm outras etiquetas: elas serão mantidas",
+    lost: "O BoltTorrent não responde: a lista está desatualizada. Esta página continuará sozinha quando ele voltar",
+    refused: "O BoltTorrent recusou esta página: ele não reconhece o endereço no seu navegador. No computador com o BoltTorrent, verifique Configurações, Interface Web: Domínios do servidor e Atrás de um proxy reverso",
+  },
 };
 
 function plural(n, one, few, many) {
@@ -83,7 +120,15 @@ function plural(n, one, few, many) {
   return d >= 2 && d <= 4 && (h < 12 || h > 14) ? few : many;
 }
 
-let lang = (navigator.language || "en").toLowerCase().startsWith("ru") ? "ru" : "en";
+function detectLang(raw) {
+  const s = (raw || "").toLowerCase().replace("_", "-");
+  if (s.startsWith("ru")) return "ru";
+  if (s.startsWith("pt-br") || s === "pt") return "pt-BR";
+  if (s.startsWith("en")) return "en";
+  return null;
+}
+
+let lang = detectLang(navigator.language) || "en";
 const t = (k) => (T[lang] && T[lang][k]) || T.en[k] || k;
 
 const STATES = {
@@ -100,6 +145,13 @@ const STATES = {
     checkingDL: "Проверка", uploading: "Раздаётся", stalledUP: "Раздаётся",
     forcedUP: "Раздаётся вне очереди", queuedUP: "В очереди", stoppedUP: "Готов",
     checkingUP: "Проверка", error: "Ошибка", missingFiles: "Нет файлов", moving: "Перенос",
+  },
+  "pt-BR": {
+    downloading: "Baixando", stalledDL: "Aguardando peers", metaDL: "Obtendo lista de arquivos",
+    forcedDL: "Baixando (forçado)", queuedDL: "Na fila", stoppedDL: "Parado",
+    checkingDL: "Verificando", uploading: "Semeando", stalledUP: "Semeando",
+    forcedUP: "Semeando (forçado)", queuedUP: "Na fila", stoppedUP: "Concluído",
+    checkingUP: "Verificando", error: "Erro", missingFiles: "Arquivos ausentes", moving: "Movendo",
   },
 };
 
@@ -122,8 +174,12 @@ function el(tag, attrs, ...kids) {
   return e;
 }
 
+function localeTag() {
+  return lang === "ru" ? "ru-RU" : lang === "pt-BR" ? "pt-BR" : "en-US";
+}
+
 function num(n, digits) {
-  return Number(n).toLocaleString(lang === "ru" ? "ru-RU" : "en-US", {
+  return Number(n).toLocaleString(localeTag(), {
     maximumFractionDigits: digits, minimumFractionDigits: digits,
   });
 }
@@ -153,7 +209,7 @@ function eta(s) {
 
 function date(unix) {
   if (!unix || unix < 0) return "";
-  return new Date(unix * 1000).toLocaleString(lang === "ru" ? "ru-RU" : "en-US");
+  return new Date(unix * 1000).toLocaleString(localeTag());
 }
 
 async function api(path, params, opts) {
@@ -272,8 +328,8 @@ async function tick() {
 async function start() {
   try {
     S.prefs = await get("app/preferences");
-    if (S.prefs.locale && S.prefs.locale.startsWith("ru")) lang = "ru";
-    else if (S.prefs.locale && S.prefs.locale.startsWith("en")) lang = "en";
+    const detected = detectLang(S.prefs.locale);
+    if (detected) lang = detected;
     document.documentElement.lang = lang;
   } catch (e) {
     if (e.message === "signed out") return;

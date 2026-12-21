@@ -290,15 +290,25 @@ pub fn startup_disk() -> String {
     .clone()
 }
 
-/// Russian comes before English among the user's languages.
+/// The first supported language among the user's preferred languages, else English.
 #[cfg_attr(test, allow(dead_code))]
-pub fn speaks_russian() -> bool {
+pub fn system_lang() -> crate::i18n::Lang {
     NSLocale::preferredLanguages()
         .to_vec()
         .iter()
-        .map(|l| l.to_string())
-        .find(|l| l.starts_with("ru") || l.starts_with("en"))
-        .is_some_and(|l| l.starts_with("ru"))
+        .map(|l| l.to_string().to_ascii_lowercase())
+        .find_map(|l| {
+            if l.starts_with("ru") {
+                Some(crate::i18n::Lang::Ru)
+            } else if l.starts_with("pt-br") || l == "pt" {
+                Some(crate::i18n::Lang::PtBr)
+            } else if l.starts_with("en") {
+                Some(crate::i18n::Lang::En)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(crate::i18n::Lang::En)
 }
 
 /// macOS opened the app at login, not the user: it starts with its window closed.

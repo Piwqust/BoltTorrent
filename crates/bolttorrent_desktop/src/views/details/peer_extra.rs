@@ -55,11 +55,12 @@ struct PeerMenu {
     focused: std::cell::Cell<bool>,
 }
 
-/// A share with one decimal, not capped (a contribution can pass 100 %): "65.8%" / "65,8 %".
+/// A share with one decimal, not capped (a contribution can pass 100 %): "65.8%" / "65,8 %" / "65,8%".
 pub fn pct1(v: f64) -> String {
     let s = format!("{:.1}", (v * 100.).max(0.));
     match lang() {
         Lang::Ru => format!("{}\u{a0}%", s.replace('.', ",")),
+        Lang::PtBr => format!("{}%", s.replace('.', ",")),
         Lang::En => format!("{s}%"),
     }
 }
@@ -105,6 +106,7 @@ pub fn country_tip(code: &str) -> String {
     l2(
         format!("Country: {code} (IP to Country Lite by DB-IP.com)"),
         format!("Страна: {code} (IP to Country Lite от DB-IP.com)"),
+        format!("País: {code} (IP to Country Lite por DB-IP.com)"),
     )
 }
 
@@ -245,6 +247,7 @@ impl DetailsView {
                     l2(
                         format!("HTTP source {host} removed"),
                         format!("HTTP-источник {host} убран"),
+                        format!("Fonte HTTP {host} removida"),
                     ),
                     L(
                         "Couldn't put the HTTP source back",
@@ -320,7 +323,11 @@ impl DetailsView {
             .on_click(cx.listener({
                 let addr = addr.clone();
                 move |this, _, _, cx| {
-                    let said = l2(format!("Copied {addr}"), format!("Скопировано: {addr}"));
+                    let said = l2(
+                        format!("Copied {addr}"),
+                        format!("Скопировано: {addr}"),
+                        format!("Copiado: {addr}"),
+                    );
                     this.copy_and_say(addr.clone(), said, cx);
                 }
             })),
@@ -335,7 +342,11 @@ impl DetailsView {
                     p,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let said = l2(format!("Copied {host}"), format!("Скопировано: {host}"));
+                    let said = l2(
+                        format!("Copied {host}"),
+                        format!("Скопировано: {host}"),
+                        format!("Copiado: {host}"),
+                    );
                     this.copy_and_say(host.clone(), said, cx);
                 })),
             );
@@ -356,6 +367,9 @@ impl DetailsView {
                         format!("Banned {a}. Unban it in Settings → Privacy."),
                         format!(
                             "{a} заблокирован. Снять блокировку — в настройках, «Приватность»."
+                        ),
+                        format!(
+                            "{a} banido. Para desbanir, acesse Configurações → Privacidade."
                         ),
                     );
                     this.fire_then_toast(
@@ -599,6 +613,9 @@ impl DetailsView {
                                     format!(
                                         "{url}\nHTTP-сид BEP 17: отдаёт куски целиком по номеру"
                                     ),
+                                    format!(
+                                        "{url}\nHTTP seed BEP 17: fornece partes inteiras por número"
+                                    ),
                                 )
                             } else {
                                 url.clone()
@@ -618,7 +635,11 @@ impl DetailsView {
                             SharedString::from(format!("dt-src-edit-{i}")),
                             EDIT,
                             false,
-                            &l2(format!("Edit {url}"), format!("Изменить {url}")),
+                            &l2(
+                                format!("Edit {url}"),
+                                format!("Изменить {url}"),
+                                format!("Editar {url}"),
+                            ),
                             p,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -632,7 +653,11 @@ impl DetailsView {
                             SharedString::from(format!("dt-src-rm-{i}")),
                             glyph::DELETE,
                             false,
-                            &l2(format!("Remove {url_r}"), format!("Убрать {url_r}")),
+                            &l2(
+                                format!("Remove {url_r}"),
+                                format!("Убрать {url_r}"),
+                                format!("Remover {url_r}"),
+                            ),
                             p,
                         )
                         .debug_selector(move || format!("dt-src-rm-{i}"))
@@ -713,11 +738,11 @@ impl DetailsView {
     }
 }
 
-/// "2.37 copies" / "2,37 копии".
+/// "2.37 copies" / "2,37 копии" / "2,37".
 pub fn copies_text(v: f32) -> String {
     let s = format!("{v:.2}");
     match lang() {
-        Lang::Ru => s.replace('.', ","),
+        Lang::Ru | Lang::PtBr => s.replace('.', ","),
         Lang::En => s,
     }
 }

@@ -37,6 +37,7 @@ impl DetailsView {
         let tip = l2(
             format!("Copy the path of “{name}”"),
             format!("Скопировать путь к «{name}»"),
+            format!("Copiar o caminho de “{name}”"),
         );
         let model = self.model.clone();
         ui::icon_button(id, glyph::COPY, true, &tip, p)

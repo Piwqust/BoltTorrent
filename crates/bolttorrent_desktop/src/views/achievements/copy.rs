@@ -430,7 +430,7 @@ fn amount(unit: Unit, v: u64) -> String {
                 return grouped(x as u64);
             };
             match lang() {
-                Lang::Ru => s.replace('.', ","),
+                Lang::Ru | Lang::PtBr => s.replace('.', ","),
                 Lang::En => s,
             }
         }
@@ -438,7 +438,7 @@ fn amount(unit: Unit, v: u64) -> String {
     }
 }
 
-/// A whole number; five digits and more stand in threes: "10 000", "10,000".
+/// A whole number; five digits and more stand in threes: "10 000", "10,000", "10.000".
 fn grouped(v: u64) -> String {
     let digits = v.to_string();
     if digits.len() < 5 {
@@ -447,6 +447,7 @@ fn grouped(v: u64) -> String {
     let comma = match lang() {
         Lang::Ru => '\u{a0}',
         Lang::En => ',',
+        Lang::PtBr => '.',
     };
     let mut out = String::new();
     for (i, d) in digits.chars().enumerate() {
@@ -504,6 +505,7 @@ pub fn progress(s: &AwardState) -> Option<String> {
             let copies = match lang() {
                 Lang::En => "copies",
                 Lang::Ru => "копий",
+                Lang::PtBr => "cópias",
             };
             format!("{v} {of} {t} {copies}")
         }
@@ -523,6 +525,10 @@ pub fn counter(earned: usize, all: usize) -> String {
     match lang() {
         Lang::En => format!("Earned {earned} of {all}"),
         Lang::Ru => format!("Получено {earned} из {all}"),
+        Lang::PtBr => {
+            let word = if earned == 1 { "obtida" } else { "obtidas" };
+            format!("{earned} de {all} {word}")
+        }
     }
 }
 
@@ -536,9 +542,14 @@ pub fn summary(n: usize, past: bool) -> String {
     match (lang(), past) {
         (Lang::En, true) => format!("From your history: {n} {what}"),
         (Lang::Ru, true) => format!("За прошлое: {n} {what}"),
+        (Lang::PtBr, true) => format!("Do seu histórico: {n} {what}"),
         (Lang::En, false) => format!("{n} new {what}"),
         (Lang::Ru, false) => {
             let new = plural(n as u64, ["", ""], ["новая", "новые", "новых"]);
+            format!("{n} {new} {what}")
+        }
+        (Lang::PtBr, false) => {
+            let new = if n == 1 { "nova" } else { "novas" };
             format!("{n} {new} {what}")
         }
     }
@@ -623,5 +634,36 @@ mod tests {
         assert_eq!(summary(2, false), "2 новые награды");
         assert_eq!(summary(5, true), "За прошлое: 5 наград");
         assert_eq!(summary(21, true), "За прошлое: 21 награда");
+        set_lang(Lang::PtBr);
+        assert_eq!(
+            progress(&state(Award::Streak30, 23)).as_deref(),
+            Some("23 de 30 dias")
+        );
+        assert_eq!(
+            progress(&state(Award::Up1T, 412 << 30)).as_deref(),
+            Some("412\u{a0}GB de 1\u{a0}TB")
+        );
+        assert_eq!(
+            progress(&state(Award::Copies10, 420)).as_deref(),
+            Some("4,2 de 10 cópias")
+        );
+        assert_eq!(
+            progress(&state(Award::Copies10000, 123_456)).as_deref(),
+            Some("1234 de 10.000 cópias")
+        );
+        assert_eq!(
+            progress(&state(Award::Ratio2, 140)).as_deref(),
+            Some("1,4× de 2×")
+        );
+        assert_eq!(
+            progress(&state(Award::AirWeek, 31 * 3600)).as_deref(),
+            Some("31 h de 7 d")
+        );
+        assert_eq!(counter(1, 40), "1 de 40 obtida");
+        assert_eq!(counter(12, 40), "12 de 40 obtidas");
+        assert_eq!(summary(1, false), "1 nova conquista");
+        assert_eq!(summary(2, false), "2 novas conquistas");
+        assert_eq!(summary(5, true), "Do seu histórico: 5 conquistas");
+        set_lang(Lang::En);
     }
 }

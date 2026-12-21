@@ -1,5 +1,6 @@
-//! Two languages: English (the default) and Russian. Each text sits next to its use as a pair,
-//! `L("English", "Русский")`, so a change never leaves one language behind (ui/src/app/i18n.ts).
+//! Three languages: English (the default), Russian, and Brazilian Portuguese (`pt-BR`). Each text
+//! sits next to its use as a pair, `L("English", "Русский")`, so a change never leaves one
+//! language behind (ui/src/app/i18n.ts); Brazilian Portuguese is resolved through `crate::pt_br`.
 //!
 //! The choice is saved in `%APPDATA%\bolttorrent\window.json` by `prefs`; Settings changes it with
 //! `set_lang` and every view draws again.
@@ -11,6 +12,7 @@ pub enum Lang {
     #[default]
     En,
     Ru,
+    PtBr,
 }
 
 impl Lang {
@@ -18,6 +20,7 @@ impl Lang {
         match s {
             "en" => Some(Lang::En),
             "ru" => Some(Lang::Ru),
+            "pt-BR" | "pt-br" | "pt_BR" | "pt_br" | "pt" => Some(Lang::PtBr),
             _ => None,
         }
     }
@@ -26,6 +29,7 @@ impl Lang {
         match self {
             Lang::En => "en",
             Lang::Ru => "ru",
+            Lang::PtBr => "pt-BR",
         }
     }
 }
@@ -53,6 +57,7 @@ fn current<R>(f: impl FnOnce(&AtomicU8) -> R) -> R {
 pub fn lang() -> Lang {
     match current(|c| c.load(Ordering::Relaxed)) {
         1 => Lang::Ru,
+        2 => Lang::PtBr,
         _ => Lang::En,
     }
 }
@@ -68,6 +73,7 @@ pub fn L<'a>(en: &'a str, ru: &'a str) -> &'a str {
     of_here(match lang() {
         Lang::En => en,
         Lang::Ru => ru,
+        Lang::PtBr => crate::pt_br::of(en, ru),
     })
 }
 
@@ -110,6 +116,7 @@ fn ru_form(n: u64) -> usize {
 pub fn plural<'a>(n: u64, en: [&'a str; 2], ru: [&'a str; 3]) -> &'a str {
     match lang() {
         Lang::Ru => ru[ru_form(n)],
+        Lang::PtBr => crate::pt_br::plural(n, en, ru),
         Lang::En if n == 1 => en[0],
         Lang::En => en[1],
     }
@@ -167,6 +174,21 @@ mod tests {
         }
         assert_eq!(count(3, PEER_EN, PEER_RU), "3 пира");
         assert_eq!(L("Air", "Эфир"), "Эфир");
+        set_lang(Lang::En);
+    }
+
+    #[test]
+    fn brazilian_portuguese_has_one_and_many() {
+        let _g = TEST_LOCK.lock();
+        set_lang(Lang::PtBr);
+        assert_eq!(Lang::parse("pt-BR"), Some(Lang::PtBr));
+        assert_eq!(Lang::parse("pt-br"), Some(Lang::PtBr));
+        assert_eq!(Lang::parse("pt_BR"), Some(Lang::PtBr));
+        assert_eq!(Lang::PtBr.as_str(), "pt-BR");
+        assert_eq!(count(0, ["file", "files"], ["файл", "файла", "файлов"]), "0 arquivos");
+        assert_eq!(count(1, ["file", "files"], ["файл", "файла", "файлов"]), "1 arquivo");
+        assert_eq!(count(2, ["file", "files"], ["файл", "файла", "файлов"]), "2 arquivos");
+        assert_eq!(L("Settings", "Настройки"), "Configurações");
         set_lang(Lang::En);
     }
 }

@@ -33,7 +33,7 @@ pub struct SessionStatsView {
 fn dec(v: f64, digits: usize) -> String {
     let s = format!("{v:.digits$}");
     match lang() {
-        Lang::Ru => s.replace('.', ","),
+        Lang::Ru | Lang::PtBr => s.replace('.', ","),
         Lang::En => s,
     }
 }
@@ -47,7 +47,7 @@ fn ms(v: f64) -> String {
     };
     match lang() {
         Lang::Ru => format!("{n}\u{a0}мс"),
-        Lang::En => format!("{n}\u{a0}ms"),
+        Lang::En | Lang::PtBr => format!("{n}\u{a0}ms"),
     }
 }
 

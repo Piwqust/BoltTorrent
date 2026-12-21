@@ -54,8 +54,10 @@ fn quiet_text(s: &EngineSettings) -> String {
     match (s.alt.down_kib, lang()) {
         (None, Lang::En) => format!("Quiet: upload up to {up}"),
         (None, Lang::Ru) => format!("Тихо: отдача до {up}"),
+        (None, Lang::PtBr) => format!("Silencioso: upload até {up}"),
         (Some(d), Lang::En) => format!("Quiet: ↓ {} · ↑ {up}", kib(d)),
         (Some(d), Lang::Ru) => format!("Тихо: ↓ {} · ↑ {up}", kib(d)),
+        (Some(d), Lang::PtBr) => format!("Silencioso: ↓ {} · ↑ {up}", kib(d)),
     }
 }
 
@@ -273,6 +275,10 @@ mod tests {
         assert_eq!(said(20 * 1024), "20 МБ/с");
         assert_eq!(said(1536), "1,5 МБ/с");
         assert_eq!(said(512), "512 КБ/с");
+        set_lang(Lang::PtBr);
+        assert_eq!(said(20 * 1024), "20 MB/s");
+        assert_eq!(said(1536), "1,5 MB/s");
+        assert_eq!(said(512), "512 KB/s");
         set_lang(Lang::En);
         assert_eq!(kib(1024).replace('\u{a0}', " "), "1 MB/s");
     }

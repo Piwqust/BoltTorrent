@@ -157,6 +157,14 @@ const checks = {
     for (const [n, word] of [[1, "торрент"], [3, "торрента"], [5, "торрентов"], [11, "торрентов"], [14, "торрентов"], [21, "торрент"], [112, "торрентов"]]) {
       assert.equal(ru.js(`T.ru.removeMany(${n})`), `Убрать ${n} ${word}?`);
     }
+    const pt = page(many, { prefs: { locale: "pt-BR" } });
+    await pt.settle();
+    pt.js("S.selected = new Set(Object.keys(S.torrents)); render()");
+    await pt.click("Remover");
+    assert.match(pt.dialog().textContent, /Remover 22 torrents\?Torrent 0Torrent 1Torrent 2Torrent 3Torrent 4e mais 17/);
+    assert.equal(pt.js("T['pt-BR'].removeMany(1)"), "Remover 1 torrent?");
+    assert.equal(pt.js("T['pt-BR'].removeMany(2)"), "Remover 2 torrents?");
+    assert.equal(pt.js("document.documentElement.lang"), "pt-BR");
   },
 
   async "tags and category change only what was changed"() {

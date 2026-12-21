@@ -104,6 +104,7 @@ fn number(t: &str, lo: u32, hi: u32) -> Result<u32, String> {
         _ => Err(tr(
             format!("A whole number from {lo} to {hi}"),
             format!("Нужно целое число от {lo} до {hi}"),
+            format!("Um número inteiro de {lo} a {hi}"),
         )),
     }
 }
@@ -154,10 +155,18 @@ fn ago_text(unix: u64) -> String {
     if mins < 1 {
         L("just now", "только что").to_owned()
     } else if mins < 60 {
-        tr(format!("{mins} min ago"), format!("{mins} мин назад"))
+        tr(
+            format!("{mins} min ago"),
+            format!("{mins} мин назад"),
+            format!("há {mins} min"),
+        )
     } else {
         let h = mins / 60;
-        tr(format!("{h} h ago"), format!("{h} ч назад"))
+        tr(
+            format!("{h} h ago"),
+            format!("{h} ч назад"),
+            format!("há {h} h"),
+        )
     }
 }
 
@@ -411,6 +420,7 @@ impl SettingsView {
             self.net.list_error = Some(tr(
                 format!("Line {first} is not a tracker address: use http://, https:// or udp://"),
                 format!("В строке {first} не адрес трекера: нужен http://, https:// или udp://"),
+                format!("A linha {first} não é um endereço de tracker: use http://, https:// ou udp://"),
             ));
             cx.notify();
             return;
@@ -539,6 +549,7 @@ impl SettingsView {
                 .warn(Some(tr(
                     format!("NAT-PMP: {e}. UPnP may still have opened the port."),
                     format!("NAT-PMP: {e}. Порт мог открыть UPnP."),
+                    format!("NAT-PMP: {e}. O UPnP ainda pode ter aberto a porta."),
                 )))
         } else if !st.natpmp_mapped.is_empty() {
             let ext = st
@@ -549,6 +560,7 @@ impl SettingsView {
             row.hint(tr(
                 format!("NAT-PMP: the router forwards {list}; external address {ext}."),
                 format!("NAT-PMP: роутер пробрасывает {list}; внешний адрес {ext}."),
+                format!("NAT-PMP: o roteador redireciona {list}; endereço externo {ext}."),
             ))
         } else {
             row.hint(L(
@@ -665,6 +677,7 @@ impl SettingsView {
             url_warn = Some(tr(
                 format!("Couldn't load it: {e}. Trying again in 10 minutes."),
                 format!("Не удалось загрузить: {e}. Новая попытка через 10 минут."),
+                format!("Não foi possível carregar: {e}. Tentando novamente em 10 minutos."),
             ));
             L(
                 "A link to a text file with one tracker a line.",
@@ -681,6 +694,11 @@ impl SettingsView {
             tr(
                 format!("Loaded {n} {word}, {}.", ago_text(at)),
                 format!("Загружено: {n} {word}, {}.", ago_text(at)),
+                if n == 1 {
+                    format!("1 {word} carregado, {}.", ago_text(at))
+                } else {
+                    format!("{n} {word} carregados, {}.", ago_text(at))
+                },
             )
         } else {
             L(
@@ -744,6 +762,7 @@ impl SettingsView {
                 tracker_warn = Some(tr(
                     format!("Not listening: {e}."),
                     format!("Не слушает: {e}"),
+                    format!("Não está escutando: {e}."),
                 ));
                 L("The port it listens on.", "Порт, который он слушает").to_owned()
             }
@@ -754,6 +773,7 @@ impl SettingsView {
                 tr(
                     format!("Listening on port {port}: {t} {tw}, {n} {pw}."),
                     format!("Слушает порт {port}: {t} {tw}, {n} {pw}"),
+                    format!("Escutando na porta {port}: {t} {tw}, {n} {pw}."),
                 )
             }
             _ => L(
@@ -1067,6 +1087,7 @@ impl SettingsView {
         let what = tr(
             format!("Couldn't ban {text}"),
             format!("Не удалось заблокировать {text}"),
+            format!("Não foi possível banir {text}"),
         );
         let t = text.clone();
         let task = self.model.update(cx, |m, cx| {
@@ -1085,6 +1106,7 @@ impl SettingsView {
         let what = tr(
             format!("Couldn't unban {text}"),
             format!("Не удалось разблокировать {text}"),
+            format!("Não foi possível desbanir {text}"),
         );
         let t = text.clone();
         let task = self.model.update(cx, |m, cx| {

@@ -143,6 +143,7 @@ pub fn restore_port(m: &mut AppModel, kind: Kind, cx: &mut Context<AppModel>) {
     let what = match lang() {
         Lang::En => format!("Couldn't go back to port {back}"),
         Lang::Ru => format!("Не удалось вернуть порт {back}"),
+        Lang::PtBr => format!("Não foi possível voltar para a porta {back}"),
     };
     let call = m.backend().set_ports(Some(air), Some(intake));
     m.act(what, call, cx).detach();
@@ -201,6 +202,7 @@ pub fn remove_tracker(
                 let text = match lang() {
                     Lang::En => format!("{host} removed from {n}"),
                     Lang::Ru => format!("{host} убран у {n}"),
+                    Lang::PtBr => format!("{host} removido de {n}"),
                 };
                 m.toast(text, ToastTone::Ok, None, None, cx);
             }

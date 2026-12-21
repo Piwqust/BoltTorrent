@@ -1079,16 +1079,19 @@ impl Render for SearchView {
                         l2(
                             format!("Searching\u{2026} {n} so far"),
                             format!("Ищем\u{2026} Пока {n}"),
+                            format!("Buscando\u{2026} {n} até agora"),
                         )
                     } else if shown as usize != total {
                         l2(
                             format!("Showing {shown} of {n} for \u{201c}{q}\u{201d}"),
                             format!("Показано {shown} из {n} по запросу «{q}»"),
+                            format!("Mostrando {shown} de {n} para \u{201c}{q}\u{201d}"),
                         )
                     } else if total > 0 {
                         l2(
                             format!("{n} for \u{201c}{q}\u{201d}"),
                             format!("{n} по запросу «{q}»"),
+                            format!("{n} para \u{201c}{q}\u{201d}"),
                         )
                     } else {
                         String::new()
@@ -1241,6 +1244,7 @@ impl SearchView {
                 l2(
                     format!("\u{201c}{q}\u{201d} from last time"),
                     format!("«{q}» с прошлого раза"),
+                    format!("\u{201c}{q}\u{201d} da última vez"),
                 ),
                 L(
                     "Its results weren't kept. Search again to see what the engines have now.",
@@ -1277,6 +1281,7 @@ impl SearchView {
                 l2(
                     format!("Nobody to ask about \u{201c}{cat}\u{201d}"),
                     format!("В категории «{cat}» искать не через что"),
+                    format!("Ninguém para consultar sobre \u{201c}{cat}\u{201d}"),
                 ),
                 L(
                     "None of the indexers and plugins that are on knows this category, so none was asked.",
@@ -1348,6 +1353,7 @@ impl SearchView {
                 l2(
                     format!("Nothing found for \u{201c}{q}\u{201d}"),
                     format!("По запросу «{q}» ничего нет"),
+                    format!("Nada encontrado para \u{201c}{q}\u{201d}"),
                 ),
                 if errors.is_empty() {
                     L("Try fewer or other words.", "Попробуйте меньше слов или другие.")
@@ -1443,11 +1449,15 @@ impl SearchView {
             PythonState::TooOld => l2(
                 format!(
                     "Search plugins need Python {min} or later; this computer has {}. BoltTorrent searches only your indexers until it's updated.",
-                    v.python.version.clone().unwrap_or_default()
+                    v.python.version.as_deref().unwrap_or_default()
                 ),
                 format!(
                     "Поисковым плагинам нужен Python {min} или новее, а здесь {}. Пока он не обновлён, BoltTorrent ищет только по индексаторам.",
-                    v.python.version.clone().unwrap_or_default()
+                    v.python.version.as_deref().unwrap_or_default()
+                ),
+                format!(
+                    "Os plugins de busca precisam do Python {min} ou superior; este computador tem o {}. O BoltTorrent busca apenas nos seus indexadores até que ele seja atualizado.",
+                    v.python.version.as_deref().unwrap_or_default()
                 ),
             ),
             PythonState::BadPath => l2(
@@ -1457,6 +1467,9 @@ impl SearchView {
                 format!(
                     "Путь к Python в настройках поиска не запускает Python {min}. Пока путь не исправлен, BoltTorrent ищет только по индексаторам."
                 ),
+                format!(
+                    "O caminho do Python em Configurações \u{2192} Busca não executa o Python {min}. O BoltTorrent busca apenas nos seus indexadores até que isso seja corrigido."
+                ),
             ),
             _ => l2(
                 format!(
@@ -1464,6 +1477,9 @@ impl SearchView {
                 ),
                 format!(
                     "Поисковым плагинам нужен Python {min} или новее, а он не установлен. BoltTorrent его не ставит: скачайте с python.org и повторите поиск."
+                ),
+                format!(
+                    "Os plugins de busca precisam do Python {min} ou superior, e ele não está instalado. O BoltTorrent não o instala: baixe em python.org e busque novamente."
                 ),
             ),
         };
@@ -1803,6 +1819,15 @@ impl SearchView {
                 count(p, ["", ""], ["плагин", "плагина", "плагинов"])
             ),
         };
+        let who_pt = match (n_ix, n_pl) {
+            (0, p) => count(p, ["search plugin", "search plugins"], ["", "", ""]),
+            (i, 0) => count(i, ["indexer", "indexers"], ["", "", ""]),
+            (i, p) => format!(
+                "{} e {}",
+                count(i, ["indexer", "indexers"], ["", "", ""]),
+                count(p, ["search plugin", "search plugins"], ["", "", ""])
+            ),
+        };
         let names = names.join(", ");
         empty_state(
             glyph::FIND,
@@ -1810,6 +1835,7 @@ impl SearchView {
             l2(
                 format!("Type a name and press Enter. BoltTorrent asks {who_en}: {names}. Each search opens a tab of its own."),
                 format!("Введите название и нажмите Enter. BoltTorrent спросит {who_ru}: {names}. Каждый поиск открывается в своей вкладке."),
+                format!("Digite um nome e pressione Enter. O BoltTorrent consulta {who_pt}: {names}. Cada busca abre em uma aba própria."),
             ),
             None,
             p,
@@ -2192,6 +2218,7 @@ impl SearchView {
             .tooltip(tip(l2(
                 format!("Download {}", r.title),
                 format!("Скачать {}", r.title),
+                format!("Baixar {}", r.title),
             )))
             .when(!fetching, |b| {
                 b.on_click(cx.listener(move |this, _, _, cx| this.download(hit.clone(), cx)))

@@ -1013,6 +1013,7 @@ fn settings_search_finds_rows_and_enter_opens_their_page(cx: &mut TestAppContext
     let word = match crate::i18n::lang() {
         crate::i18n::Lang::En => "minimum",
         crate::i18n::Lang::Ru => "минимум",
+        crate::i18n::Lang::PtBr => "mínimo",
     };
     w.type_text(word);
     // The rows that answer, from Downloads, live: the minimum's box (empty means 2); the queue
@@ -2353,6 +2354,8 @@ fn the_palettes_box_follows_the_language(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.set_lang(crate::i18n::Lang::Ru, cx));
     w.keys("ctrl-p");
     w.find(&["Введите команду, настройку или торрент…"]);
+    w.update_model(|m, cx| m.set_lang(crate::i18n::Lang::PtBr, cx));
+    w.find(&["Digite um comando, configuração ou torrent…"]);
     w.update_model(|m, cx| m.set_lang(crate::i18n::Lang::En, cx));
     w.find(&["Type a command, setting, or torrent…"]);
 }

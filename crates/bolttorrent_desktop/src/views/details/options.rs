@@ -692,6 +692,7 @@ impl DetailsView {
                         .child(super::l2(
                             format!("When it is complete, it moves to {to}"),
                             format!("Когда загрузится, переедет в {to}"),
+                            format!("Quando concluir, será movido para {to}"),
                         )),
                 );
             }

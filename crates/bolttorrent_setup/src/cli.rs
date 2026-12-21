@@ -35,7 +35,7 @@ bolttorrent-setup: installs BoltTorrent for this Windows user (no administrator 
   --root <folder>                    a sandbox: files, a fake registry and fake shortcuts all
                                      inside this folder; nothing else on the computer is touched
   --verify                           check this setup's files against their checksum and list them
-  --lang en|ru, --theme dark|light   for this run
+  --lang en|ru|pt-BR, --theme dark|light   for this run
   --offscreen --shot <png> --screen <name>
                                      a picture of a screen with sample data, the window off screen:
                                      welcome, options, ask, closing, progress, stop, done,
@@ -144,7 +144,7 @@ pub fn parse(args: &[OsString]) -> Result<Cli, String> {
             "--lang" => {
                 let v = value("--lang")?;
                 c.lang = Some(
-                    Lang::parse(&v.to_string_lossy()).ok_or("--lang wants en or ru")?,
+                    Lang::parse(&v.to_string_lossy()).ok_or("--lang wants en, ru or pt-BR")?,
                 );
             }
             "--theme" => {
@@ -260,6 +260,8 @@ mod tests {
         let c = p(&["--offscreen", "--shot", "a.png", "--screen", "welcome", "--lang", "ru"]).unwrap();
         assert_eq!(c.screen.as_deref(), Some("welcome"));
         assert_eq!(c.lang, Some(Lang::Ru));
+        let c_pt = p(&["--offscreen", "--shot", "a.png", "--screen", "welcome", "--lang", "pt-BR"]).unwrap();
+        assert_eq!(c_pt.lang, Some(Lang::PtBr));
         assert!(p(&["--shot", "a.png"]).is_err());
         let c = p(&["--offscreen", "--film", "D:\\f", "--screen", "welcome", "--film-span", "0-2500"]).unwrap();
         assert_eq!(c.film_span, Some((0, 2500)));

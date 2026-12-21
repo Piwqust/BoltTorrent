@@ -975,8 +975,12 @@ impl ClassicView {
                     (true, Lang::Ru) => {
                         "Включена тихая отдача. Нажмите, чтобы сменить пределы скорости"
                     }
+                    (true, Lang::PtBr) => {
+                        "Envio silencioso ativado. Clique para alterar os limites de velocidade"
+                    }
                     (false, Lang::En) => "Speed limits: click to change them",
                     (false, Lang::Ru) => "Пределы скорости: нажмите, чтобы сменить",
+                    (false, Lang::PtBr) => "Limites de velocidade: clique para alterar",
                 }))
             })
             // The menu opens on the press, so a second press can put it away.

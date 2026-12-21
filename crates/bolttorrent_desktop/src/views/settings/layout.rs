@@ -65,10 +65,13 @@ fn tab_keys(n: usize) -> String {
     crate::i18n::here(match (lang(), n) {
         (Lang::En, 1) => "Ctrl+1 opens it.".to_owned(),
         (Lang::Ru, 1) => "Ctrl+1 открывает её.".to_owned(),
+        (Lang::PtBr, 1) => "Ctrl+1 abre a aba.".to_owned(),
         (Lang::En, 2) => "Ctrl+1 and 2 open them in this order.".to_owned(),
         (Lang::Ru, 2) => "Ctrl+1 и 2 открывают их в этом порядке.".to_owned(),
+        (Lang::PtBr, 2) => "Ctrl+1 e 2 abrem as abas nesta ordem.".to_owned(),
         (Lang::En, _) => "Ctrl+1, 2 and 3 open them in this order.".to_owned(),
         (Lang::Ru, _) => "Ctrl+1, 2 и 3 открывают их в этом порядке.".to_owned(),
+        (Lang::PtBr, _) => "Ctrl+1, 2 e 3 abrem as abas nesta ordem.".to_owned(),
     })
 }
 
@@ -454,6 +457,7 @@ impl SettingsView {
                             crate::i18n::here(match lang() {
                                 Lang::En => format!("Hidden: Ctrl+{n} still opens it"),
                                 Lang::Ru => format!("Скрыта: Ctrl+{n} по-прежнему открывает"),
+                                Lang::PtBr => format!("Oculta: Ctrl+{n} ainda a abre"),
                             })
                         } else {
                             tab_line(t).to_owned()
@@ -528,7 +532,7 @@ impl SettingsView {
             ),
             tab_keys(n_shown)
         ))
-        .keywords("tabs rename order statistics вкладки переименовать порядок статистика")
+        .keywords("tabs rename order statistics вкладки переименовать порядок статистика abas renomear ordem estatísticas estatisticas")
         .wide()
         .control(list)
         .changed(
@@ -561,7 +565,7 @@ impl SettingsView {
             "Off: one list, with trouble first, then downloads, then what you seed. In Tablo the speed tile's switch picks which of the two networks the tiles show.",
             "Выключено: один список, сначала ошибки, потом загрузки, потом раздачи. В\u{a0}Табло переключатель в\u{a0}плитке скорости выбирает, о\u{a0}какой из двух сетей говорят плитки",
         ))
-        .keywords("merge split all together объединить разделить все вместе")
+        .keywords("merge split all together объединить разделить все вместе mesclar dividir separar todas juntas")
         .on_click(cx.listener(|this, _, _, cx| this.edit_tab_bar(cx, |t| t.merged = !t.merged)))
         .changed(
             tabs.merged != d.merged,
@@ -594,6 +598,7 @@ impl SettingsView {
             Some(w) => match lang() {
                 Lang::En => format!("{w:.0} px, set by dragging its edge."),
                 Lang::Ru => format!("{w:.0} пкс\u{a0}— задана перетаскиванием края"),
+                Lang::PtBr => format!("{w:.0} px, definida ao arrastar a borda."),
             },
             // The widths of `layout::Tablo::inspector_width`.
             None => {
@@ -604,6 +609,9 @@ impl SettingsView {
                     ),
                     Lang::Ru => format!(
                         "Следует за окном: {wide:.0} пкс, в\u{a0}узком\u{a0}— {narrow:.0}. Перетащите внутренний край, чтобы изменить"
+                    ),
+                    Lang::PtBr => format!(
+                        "Segue a janela: {wide:.0} px, {narrow:.0} em uma janela estreita. Arraste a borda interna para alterar."
                     ),
                 }
             }
@@ -645,7 +653,7 @@ impl SettingsView {
                 "The speed, the chart and the small tiles over the list. Ctrl+H makes it compact for a while.",
                 "Скорость, график и малые плитки над списком. Ctrl+H ненадолго делает его компактным",
             ))
-            .keywords("hero")
+            .keywords("hero blocos fileira")
             .on_click(cx.listener(|this, _, _, cx| {
                 this.edit_arrangement(cx, |l| l.tablo.hero = !l.tablo.hero);
             }))
@@ -674,7 +682,7 @@ impl SettingsView {
             );
         let inspector = ui::Row::new("lay-insp-row", L("Details column", "Колонка подробностей"))
             .hint(width_line)
-            .keywords("details panel column подробности панель колонка")
+            .keywords("details panel column подробности панель колонка detalhes painel coluna")
             .control(dock)
             .when(t.inspector_w.is_some(), |r| {
                 r.below(
@@ -740,6 +748,10 @@ impl SettingsView {
             ),
             Lang::Ru => format!(
                 "{:.0} пкс. Перетащите правый край, чтобы изменить; двойной щелчок по нему вернёт\u{a0}214",
+                c.side_w
+            ),
+            Lang::PtBr => format!(
+                "{:.0} px. Arraste a borda direita para alterar; um clique duplo nela volta para 214.",
                 c.side_w
             ),
         };
@@ -863,6 +875,8 @@ impl SettingsView {
                     (Lang::En, false) => format!("{w:.0} px"),
                     (Lang::Ru, true) => format!("{w:.0} пкс, задана вручную"),
                     (Lang::Ru, false) => format!("{w:.0} пкс"),
+                    (Lang::PtBr, true) => format!("{w:.0} px, definida manualmente"),
+                    (Lang::PtBr, false) => format!("{w:.0} px"),
                 }
                 .into()
             };
@@ -887,7 +901,7 @@ impl SettingsView {
                 "In the window: drag a header to move its column, drag its edge to resize it (a double click fits it), right click the header for this list. A narrow window still lets the minor ones go.",
                 "В\u{a0}окне: перетащите заголовок, чтобы переставить колонку, его край\u{a0}— чтобы изменить ширину (двойной щелчок\u{a0}— по содержимому); правый щелчок по заголовкам\u{a0}— этот же список. Узкое окно по-прежнему убирает второстепенные",
             ))
-            .keywords("width ширина")
+            .keywords("width ширина largura")
             .wide()
             .control(columns)
             .changed(

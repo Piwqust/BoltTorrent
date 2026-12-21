@@ -92,6 +92,8 @@ pub fn render<V: 'static>(
     let title = match lang() {
         Lang::En => format!("{} torrents selected", s.n),
         Lang::Ru => format!("Выбрано раздач: {}", s.n),
+        Lang::PtBr if s.n == 1 => "1 torrent selecionado".to_owned(),
+        Lang::PtBr => format!("{} torrents selecionados", s.n),
     };
     let mut chips = div().flex().flex_wrap().gap(px(6.));
     for (t, word, n) in states(list, p) {

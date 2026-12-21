@@ -37,14 +37,11 @@ pub fn adapter_button() -> &'static str {
 /// «Качаем в D:\Downloads · свободно 412 ГБ»: the words before it, the folder, and its disk's free space once known.
 pub fn folder_text(folder: &str, free: Option<u64>) -> (String, String, Option<String>) {
     let (before, room) = match lang() {
-        Lang::En => ("Downloading to", "free"),
-        Lang::Ru => ("Качаем в", "свободно"),
+        Lang::En => ("Downloading to", free.map(|b| format!("free {}", bytes(b)))),
+        Lang::Ru => ("Качаем в", free.map(|b| format!("свободно {}", bytes(b)))),
+        Lang::PtBr => ("Baixando em", free.map(|b| format!("{} livres", bytes(b)))),
     };
-    (
-        before.to_owned(),
-        folder.to_owned(),
-        free.map(|b| format!("{room} {}", bytes(b))),
-    )
+    (before.to_owned(), folder.to_owned(), room)
 }
 
 /// The line's button.
@@ -160,14 +157,21 @@ pub fn folder_line(
 
 /// «Из qBittorrent можно перенести 87 раздач».
 pub fn qb_text(n: usize) -> String {
-    let n = count(
+    let count_text = count(
         n as u64,
         ["torrent", "torrents"],
         ["раздачу", "раздачи", "раздач"],
     );
     match lang() {
-        Lang::En => format!("{n} can be brought over from qBittorrent"),
-        Lang::Ru => format!("Из\u{a0}qBittorrent можно перенести {n}"),
+        Lang::En => format!("{count_text} can be brought over from qBittorrent"),
+        Lang::Ru => format!("Из\u{a0}qBittorrent можно перенести {count_text}"),
+        Lang::PtBr => {
+            if n == 1 {
+                format!("{count_text} pode ser trazido do qBittorrent")
+            } else {
+                format!("{count_text} podem ser trazidos do qBittorrent")
+            }
+        }
     }
 }
 

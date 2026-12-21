@@ -70,6 +70,7 @@ pub fn assoc_hint(s: &State) -> String {
     match &s.opener {
         Some(name) => match bolttorrent_setup::i18n::lang() {
             bolttorrent_setup::i18n::Lang::Ru => format!("Сейчас их открывает {name}"),
+            bolttorrent_setup::i18n::Lang::PtBr => format!("{name} abre esses arquivos agora"),
             bolttorrent_setup::i18n::Lang::En => format!("{name} opens them now"),
         },
         None => L(

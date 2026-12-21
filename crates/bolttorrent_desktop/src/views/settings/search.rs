@@ -478,7 +478,11 @@ impl SettingsView {
         let remove_label = if x.name.is_empty() {
             L("Remove this indexer", "Удалить этот индексатор").to_owned()
         } else {
-            tr(format!("Remove {}", x.name), format!("Удалить {}", x.name))
+            tr(
+                format!("Remove {}", x.name),
+                format!("Удалить {}", x.name),
+                format!("Remover {}", x.name),
+            )
         };
         let (show_label, show_icon, show_tip) = if shown {
             (L("Hide", "Скрыть"), "eye-off", L("Hide the API key", "Скрыть API-ключ"))

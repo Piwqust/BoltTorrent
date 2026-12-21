@@ -358,10 +358,11 @@ pub(crate) fn report_batch(
     };
 }
 
-fn l2(en: String, ru: String) -> String {
+fn l2(en: String, ru: String, pt_br: String) -> String {
     match lang() {
         Lang::En => en,
         Lang::Ru => ru,
+        Lang::PtBr => pt_br,
     }
 }
 
@@ -375,12 +376,17 @@ pub(crate) fn batch_trouble(m: &AppModel, what: &str, batch: &Batch) -> Option<S
         return Some(format!("{what}: {}.", crate::present::after_colon(why)));
     }
     let first = match m.torrent(hash) {
-        Some(t) => l2(format!("“{}”: ", t.name), format!("«{}»: ", t.name)),
+        Some(t) => l2(
+            format!("“{}”: ", t.name),
+            format!("«{}»: ", t.name),
+            format!("“{}”: ", t.name),
+        ),
         None => String::new(),
     };
     Some(l2(
         format!("{what}: failed for {n} of {total}. {first}{why}."),
         format!("{what}: не получилось для {n} из {total}. {first}{why}."),
+        format!("{what}: falhou para {n} de {total}. {first}{why}."),
     ))
 }
 
@@ -395,6 +401,7 @@ fn left_text(batch: &Batch) -> Option<String> {
         more => l2(
             format!("{text}. Other torrents with files left: {more}."),
             format!("{text}. Ещё раздач, от которых остались файлы: {more}."),
+            format!("{text}. Outros torrents com arquivos restantes: {more}."),
         ),
     })
 }
@@ -407,10 +414,12 @@ fn unlimited_text(m: &AppModel, hashes: &[String]) -> Option<String> {
         (Some(t), 1) => l2(
             format!("“{}” seeds on with no limit. You can set a new one in its options", t.name),
             format!("«{}» раздаётся дальше, без предела. Новый можно задать в её настройках", t.name),
+            format!("“{}” continua semeando sem limite. Você pode definir um novo nas opções dele", t.name),
         ),
         (_, n) => l2(
             format!("Seeding on with no limit: {n}"),
             format!("Раздаются дальше, без предела: {n}"),
+            format!("Continuam semeando sem limite: {n}"),
         ),
     })
 }
@@ -476,6 +485,13 @@ pub(crate) fn remove_now(m: &AppModel, hashes: Vec<String>, cx: &mut Context<App
     let ok = match lang() {
         Lang::En => format!("Removed from the list: {}", hashes.len()),
         Lang::Ru => format!("Убрано из списка: {}", hashes.len()),
+        Lang::PtBr => {
+            if hashes.len() == 1 {
+                "Removido da lista: 1".to_owned()
+            } else {
+                format!("Removidos da lista: {}", hashes.len())
+            }
+        }
     };
     batch_in(
         m,
@@ -511,6 +527,9 @@ pub(crate) fn report(
                 Lang::En => format!("{what}: failed for {n} of {total}. The first: {why}"),
                 Lang::Ru => {
                     format!("{what}: не получилось для {n} из {total}. Первая причина: {why}")
+                }
+                Lang::PtBr => {
+                    format!("{what}: falhou para {n} de {total}. Primeiro motivo: {why}")
                 }
             };
             m.toast(text, ToastTone::Error, None, None, cx);
@@ -637,12 +656,14 @@ fn copy<V: 'static>(model: &Entity<AppModel>, text: String, said: String, cx: &m
 }
 
 /// "Name copied" for one, "Names copied: 3" for several.
-fn copied(n: usize, one: (&str, &str), many: (&str, &str)) -> String {
+fn copied(n: usize, one: (&str, &str, &str), many: (&str, &str, &str)) -> String {
     match (lang(), n) {
         (Lang::En, 1) => one.0.to_owned(),
         (Lang::Ru, 1) => one.1.to_owned(),
+        (Lang::PtBr, 1) => one.2.to_owned(),
         (Lang::En, n) => format!("{}: {n}", many.0),
         (Lang::Ru, n) => format!("{}: {n}", many.1),
+        (Lang::PtBr, n) => format!("{}: {n}", many.2),
     }
 }
 
@@ -807,8 +828,8 @@ pub(crate) fn run<V: 'static>(
             let text = all.iter().map(|x| x.name.as_str()).collect::<Vec<_>>();
             let said = copied(
                 text.len(),
-                ("Name copied", "Название скопировано"),
-                ("Names copied", "Скопировано названий"),
+                ("Name copied", "Название скопировано", "Nome copiado"),
+                ("Names copied", "Скопировано названий", "Nomes copiados"),
             );
             copy(model, text.join("\n"), said, cx);
         }
@@ -816,8 +837,16 @@ pub(crate) fn run<V: 'static>(
             let text = all.iter().map(|x| x.info_hash.as_str()).collect::<Vec<_>>();
             let said = copied(
                 text.len(),
-                ("Info hash copied", "Хеш скопирован"),
-                ("Info hashes copied", "Скопировано хешей"),
+                (
+                    "Info hash copied",
+                    "Хеш скопирован",
+                    "Hash de informações copiado",
+                ),
+                (
+                    "Info hashes copied",
+                    "Скопировано хешей",
+                    "Hashes de informações copiados",
+                ),
             );
             copy(model, text.join("\n"), said, cx);
         }
@@ -830,8 +859,16 @@ pub(crate) fn run<V: 'static>(
             if !text.is_empty() {
                 let said = copied(
                     text.len(),
-                    ("Info hash v2 copied", "Хеш v2 скопирован"),
-                    ("Info hashes v2 copied", "Скопировано хешей v2"),
+                    (
+                        "Info hash v2 copied",
+                        "Хеш v2 скопирован",
+                        "Hash de informações v2 copiado",
+                    ),
+                    (
+                        "Info hashes v2 copied",
+                        "Скопировано хешей v2",
+                        "Hashes de informações v2 copiados",
+                    ),
                 );
                 copy(model, text.join("\n"), said, cx);
             }
@@ -840,8 +877,16 @@ pub(crate) fn run<V: 'static>(
         RowAct::CopyPath => {
             let said = copied(
                 all.len(),
-                ("Content path copied", "Путь к содержимому скопирован"),
-                ("Content paths copied", "Скопировано путей"),
+                (
+                    "Content path copied",
+                    "Путь к содержимому скопирован",
+                    "Caminho do conteúdo copiado",
+                ),
+                (
+                    "Content paths copied",
+                    "Скопировано путей",
+                    "Caminhos do conteúdo copiados",
+                ),
             );
             // The disk is asked whether the torrent has a folder of its own: a sleeping or a
             // network one takes its time, and the window must not wait with it.
@@ -977,8 +1022,12 @@ fn copy_comments<V: 'static>(model: &Entity<AppModel>, hashes: Vec<String>, cx: 
             }
             let said = copied(
                 comments.len(),
-                ("Comment copied", "Комментарий скопирован"),
-                ("Comments copied", "Скопировано комментариев"),
+                ("Comment copied", "Комментарий скопирован", "Comentário copiado"),
+                (
+                    "Comments copied",
+                    "Скопировано комментариев",
+                    "Comentários copiados",
+                ),
             );
             report(
                 m,
@@ -1016,8 +1065,16 @@ fn copy_magnets<V: 'static>(model: &Entity<AppModel>, hashes: Vec<String>, cx: &
             }
             let said = copied(
                 links.len(),
-                ("Magnet link copied", "Magnet-ссылка скопирована"),
-                ("Magnet links copied", "Скопировано magnet-ссылок"),
+                (
+                    "Magnet link copied",
+                    "Magnet-ссылка скопирована",
+                    "Link magnet copiado",
+                ),
+                (
+                    "Magnet links copied",
+                    "Скопировано magnet-ссылок",
+                    "Links magnet copiados",
+                ),
             );
             report(
                 m,

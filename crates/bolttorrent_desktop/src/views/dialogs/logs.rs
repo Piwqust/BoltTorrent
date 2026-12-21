@@ -717,6 +717,8 @@ impl Render for LogsView {
             let label = match lang() {
                 Lang::En => format!("Show {more} earlier · {skip} hidden"),
                 Lang::Ru => format!("Показать ещё {more} · скрыто {skip}"),
+                Lang::PtBr if more == 1 => format!("Mostrar 1 anterior · {skip} oculta"),
+                Lang::PtBr => format!("Mostrar {more} anteriores · {skip} ocultas"),
             };
             rows = rows.child(div().flex().justify_center().py(px(4.)).child(
                 btn("logs-earlier", Btn::Ghost, Size::Sm, None, label, false, &p).on_click(
@@ -923,6 +925,7 @@ impl Render for LogsView {
         let sum: SharedString = match lang() {
             Lang::En => format!("{n} of {total}"),
             Lang::Ru => format!("{n} из {total}"),
+            Lang::PtBr => format!("{n} de {total}"),
         }
         .into();
         let footer = vec![

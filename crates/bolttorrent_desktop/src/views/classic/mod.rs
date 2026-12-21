@@ -185,6 +185,7 @@ pub(crate) fn about(m: &mut AppModel, cx: &mut Context<AppModel>) {
         _ if !m.air_on() => String::new(),
         Lang::En => format!(" · Air seeds only through {name}"),
         Lang::Ru => format!(" · Эфир раздаёт только через {name}"),
+        Lang::PtBr => format!(" · O Air semeia apenas via {name}"),
     };
     let text = format!("BoltTorrent {}{more}", bolttorrent_services::update::VERSION);
     m.toast(text, ToastTone::Info, None, None, cx);

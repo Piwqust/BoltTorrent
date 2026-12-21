@@ -25,8 +25,10 @@ pub fn added_text(name: &str, here: bool) -> String {
     match (lang(), here) {
         (Lang::En, false) => format!("“{name}” — added"),
         (Lang::Ru, false) => format!("«{name}» — торрент добавлен"),
+        (Lang::PtBr, false) => format!("“{name}” — adicionado"),
         (Lang::En, true) => format!("“{name}” is already here — its trackers were merged"),
         (Lang::Ru, true) => format!("«{name}» уже есть — трекеры объединены"),
+        (Lang::PtBr, true) => format!("“{name}” já está na lista — os trackers foram mesclados"),
     }
 }
 

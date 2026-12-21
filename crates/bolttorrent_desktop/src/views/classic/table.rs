@@ -305,6 +305,7 @@ fn day_title(t: &Torrent, now: u64) -> Option<String> {
     Some(match lang() {
         Lang::En => format!("{sum} sent in 24 hours, most of it at {at}"),
         Lang::Ru => format!("За сутки отдано {sum}, больше всего в {at}"),
+        Lang::PtBr => format!("{sum} enviados em 24 horas, a maior parte às {at}"),
     })
 }
 
@@ -392,11 +393,11 @@ pub fn order<'a>(base: &[&'a Torrent], sort: Sort) -> Vec<&'a Torrent> {
     v
 }
 
-/// "64.2%" / "64,2 %": one decimal while it moves.
+/// "64.2%" / "64,2 %" / "64,2%": one decimal while it moves.
 fn pct(f: f64) -> String {
     let p = (f.clamp(0., 1.) * 100.).max(0.);
     let sign = match lang() {
-        Lang::En => "%",
+        Lang::En | Lang::PtBr => "%",
         Lang::Ru => " %",
     };
     if p >= 100. {
@@ -408,7 +409,7 @@ fn pct(f: f64) -> String {
     // 100% only when everything is there.
     let s = format!("{:.1}", p.min(99.9));
     let s = match lang() {
-        Lang::Ru => s.replace('.', ","),
+        Lang::Ru | Lang::PtBr => s.replace('.', ","),
         Lang::En => s,
     };
     format!("{s}{sign}")
@@ -1459,7 +1460,7 @@ impl ClassicView {
             let n = row_actions::targets(model.read(cx), Some(&v.0)).len();
             let label = if n > 1 {
                 match lang() {
-                    Lang::En => format!("{n} torrents"),
+                    Lang::En | Lang::PtBr => format!("{n} torrents"),
                     Lang::Ru => format!("Раздач: {n}"),
                 }
             } else if name.chars().count() > 40 {
@@ -2277,6 +2278,9 @@ mod tests {
         assert_eq!(pct(0.0), "0%");
         crate::i18n::set_lang(Lang::Ru);
         assert_eq!(pct(0.094), "9,4 %");
+        crate::i18n::set_lang(Lang::PtBr);
+        assert_eq!(pct(0.642), "64,2%");
+        assert_eq!(pct(1.0), "100%");
         crate::i18n::set_lang(Lang::En);
     }
 }

@@ -93,6 +93,9 @@ fn fixed_port(row: ui::Row, port: u16, key: &str, p: &Palette) -> ui::Row {
         format!(
             "Задан в\u{a0}config.toml ({key}), поэтому здесь не меняется. Смените его там и перезапустите BoltTorrent или впишите туда 0, чтобы задавать порт здесь"
         ),
+        format!(
+            "Definida em config.toml ({key}), por isso não pode ser alterada aqui. Altere lá e reinicie o BoltTorrent, ou coloque 0 lá para definir aqui."
+        ),
     ))
     .control(state_word(&port.to_string(), p))
 }
@@ -274,6 +277,7 @@ impl SettingsView {
         let text = tr(
             format!("{name} doesn't look like a VPN: through it, peers and trackers would see your ordinary address."),
             format!("{name} не похож на VPN: через него пиры и\u{a0}трекеры увидят ваш обычный адрес."),
+            format!("{name} não parece ser uma VPN: por ele, peers e trackers veriam o seu endereço normal."),
         );
         let use_it = ToastAction {
             label: L("Use it anyway", "Всё равно выбрать").to_owned(),
@@ -502,6 +506,9 @@ impl SettingsView {
                     format!(
                         "Через VPN раздаётся торрентов: {held}. Чтобы выключить, сначала уберите их из\u{a0}списка"
                     ),
+                    format!(
+                        "Torrents semeados pela VPN: {held}. Remova-os primeiro para poder desativar."
+                    ),
                 ))
                 .control(div().opacity(0.5).child(ui::switch_at(
                     crate::model::AIR_ROW,
@@ -549,6 +556,7 @@ impl SettingsView {
                 tr(
                     format!("{} doesn't look like a VPN: peers and trackers see your ordinary address.", a.name),
                     format!("{} не похож на VPN: пиры и\u{a0}трекеры видят ваш обычный адрес", a.name),
+                    format!("{} não parece ser uma VPN: peers e trackers veem o seu endereço normal.", a.name),
                 )
             });
         let mut adapter = ui::Row::new(crate::model::ADAPTER_ROW, L("VPN adapter", "Адаптер VPN"))
@@ -610,6 +618,9 @@ impl SettingsView {
                 ),
                 format!(
                     "Сейчас {n}, не меняется при перезапуске. Если VPN пробрасывает вам другой порт, впишите его и\u{a0}нажмите «Задать»"
+                ),
+                format!(
+                    "Agora {n}, mantida ao reiniciar. Se sua VPN redireciona outra porta para você, digite-a e clique em Definir."
                 ),
             ),
             None => L(
@@ -696,6 +707,14 @@ impl SettingsView {
                         "Да: {} входящих подключений с\u{a0}запуска Эфира",
                         reach.incoming
                     ),
+                    if reach.incoming == 1 {
+                        "Sim: 1 conexão de entrada desde que o Air iniciou.".to_owned()
+                    } else {
+                        format!(
+                            "Sim: {} conexões de entrada desde que o Air iniciou.",
+                            reach.incoming
+                        )
+                    },
                 ),
                 false,
             )
@@ -832,6 +851,7 @@ impl SettingsView {
                         Some(n) => tr(
                             format!("Running, port {n}."),
                             format!("Работает, порт {n}."),
+                            format!("Em execução, porta {n}."),
                         ),
                         None => L("Running.", "Работает.").to_owned(),
                     };
@@ -840,6 +860,7 @@ impl SettingsView {
                 IntakeLink::Error { reason } => r.hint(session_note).error(Some(tr(
                     format!("Not working: {reason}"),
                     format!("Не работает: {reason}"),
+                    format!("Não está funcionando: {reason}"),
                 ))),
                 IntakeLink::Starting { .. } => {
                     r.hint(format!("{} {session_note}", L("Starting…", "Запускается…")))
@@ -858,20 +879,17 @@ impl SettingsView {
             (Some(name), _) => tr(
                 format!("Traffic goes through {name} only."),
                 format!("Трафик идёт только через {name}."),
+                format!("O tráfego passa apenas por {name}."),
             ),
             (None, Some(w)) if w.vpn => crate::i18n::here(tr(
-                format!(
-                    "Windows sends traffic through {}, a VPN. Pick your Wi-Fi or Ethernet to keep downloads off the VPN.",
-                    w.name
-                ),
-                format!(
-                    "Windows отправляет трафик через {}\u{a0}— это VPN. Выберите Wi-Fi или Ethernet, чтобы загрузки шли мимо VPN.",
-                    w.name
-                ),
+                format!("Windows sends traffic through {}, a VPN. Pick your Wi-Fi or Ethernet to keep downloads off the VPN.", w.name),
+                format!("Windows отправляет трафик через {}\u{a0}— это VPN. Выберите Wi-Fi или Ethernet, чтобы загрузки шли мимо VPN.", w.name),
+                format!("O Windows envia o tráfego por {}, que é uma VPN. Escolha seu Wi-Fi ou Ethernet para manter os downloads fora da VPN.", w.name),
             )),
             (None, Some(w)) => crate::i18n::here(tr(
                 format!("Windows sends traffic through {}.", w.name),
                 format!("Windows отправляет трафик через {}.", w.name),
+                format!("O Windows envia o tráfego por {}.", w.name),
             )),
             (None, None) => L(
                 "Windows decides where the traffic goes.",
@@ -933,6 +951,7 @@ impl SettingsView {
                 let text = tr(
                     format!("{name} isn't connected: it can be picked once it has an address."),
                     format!("{name} не подключён: его можно выбрать, когда у него появится адрес."),
+                    format!("{name} não está conectado: ele pode ser escolhido quando tiver um endereço."),
                 );
                 this.toast_info(&text, cx);
                 return;
@@ -973,6 +992,9 @@ impl SettingsView {
                 ),
                 format!(
                     "Сейчас {n}, не меняется при перезапуске. Нужен другой (например, проброшенный на роутере) — впишите его и нажмите «Задать»."
+                ),
+                format!(
+                    "Agora {n}, mantida ao reiniciar. Para usar outra (uma porta redirecionada no roteador), digite-a e clique em Definir."
                 ),
             ),
             None => L(

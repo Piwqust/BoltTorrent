@@ -18,13 +18,18 @@ const MONTHS_EN: [&str; 12] = [
 const MONTHS_RU: [&str; 12] = [
     "янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек",
 ];
+const MONTHS_PT_BR: [&str; 12] = [
+    "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez",
+];
 const WEEKDAYS_EN: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WEEKDAYS_RU: [&str; 7] = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
+const WEEKDAYS_PT_BR: [&str; 7] = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 
 fn months() -> &'static [&'static str; 12] {
     match lang() {
         Lang::En => &MONTHS_EN,
         Lang::Ru => &MONTHS_RU,
+        Lang::PtBr => &MONTHS_PT_BR,
     }
 }
 
@@ -32,6 +37,7 @@ fn weekdays() -> &'static [&'static str; 7] {
     match lang() {
         Lang::En => &WEEKDAYS_EN,
         Lang::Ru => &WEEKDAYS_RU,
+        Lang::PtBr => &WEEKDAYS_PT_BR,
     }
 }
 
@@ -51,15 +57,15 @@ fn to_fixed(v: f64, digits: usize) -> String {
 fn num(v: f64, digits: usize) -> String {
     let s = to_fixed(v, digits);
     match lang() {
-        Lang::Ru => s.replace('.', ","),
+        Lang::Ru | Lang::PtBr => s.replace('.', ","),
         Lang::En => s,
     }
 }
 
-/// "4.2 GB" / "4,2 ГБ".
+/// "4.2 GB" / "4,2 ГБ" / "4,2 GB".
 pub fn bytes(n: u64) -> String {
     let units = match lang() {
-        Lang::En => &UNITS_EN,
+        Lang::En | Lang::PtBr => &UNITS_EN,
         Lang::Ru => &UNITS_RU,
     };
     if n == 0 {
@@ -131,7 +137,7 @@ pub fn ratio(r: f64) -> String {
 pub fn percent(f: f64) -> String {
     let p = f.clamp(0.0, 1.0) * 100.0;
     let sign = match lang() {
-        Lang::En => "%",
+        Lang::En | Lang::PtBr => "%",
         Lang::Ru => "\u{a0}%",
     };
     if p > 0.0 && p < 1.0 {
@@ -147,7 +153,7 @@ pub fn percent(f: f64) -> String {
 /// "6 min", "1 h 20 min", "2 d 3 h".
 pub fn duration(secs: u64) -> String {
     let [s_, m_, h_, d_] = match lang() {
-        Lang::En => ["s", "min", "h", "d"],
+        Lang::En | Lang::PtBr => ["s", "min", "h", "d"],
         Lang::Ru => ["с", "мин", "ч", "дн"],
     };
     let s = secs;
@@ -190,7 +196,7 @@ pub fn eta(secs: u64) -> String {
 
 fn eta_with_seconds(secs: u64) -> String {
     let [s_, m_, h_] = match lang() {
-        Lang::En => ["s", "min", "h"],
+        Lang::En | Lang::PtBr => ["s", "min", "h"],
         Lang::Ru => ["с", "мин", "ч"],
     };
     let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
@@ -258,6 +264,7 @@ pub fn ago(unix: u64, now: u64) -> String {
         return match lang() {
             Lang::En => format!("{m} min ago"),
             Lang::Ru => format!("{m} мин назад"),
+            Lang::PtBr => format!("há {m} min"),
         };
     }
     let d = local(unix);
@@ -266,16 +273,19 @@ pub fn ago(unix: u64, now: u64) -> String {
         0 => match lang() {
             Lang::En => format!("today at {at}"),
             Lang::Ru => format!("сегодня в {at}"),
+            Lang::PtBr => format!("hoje às {at}"),
         },
         1 => match lang() {
             Lang::En => format!("yesterday at {at}"),
             Lang::Ru => format!("вчера в {at}"),
+            Lang::PtBr => format!("ontem às {at}"),
         },
         2..=6 => {
             let wd = d.weekday().num_days_from_sunday() as usize;
             match lang() {
                 Lang::En => format!("{} at {at}", WEEKDAYS_EN[wd]),
                 Lang::Ru => format!("{} в {at}", WEEKDAYS_RU[wd]),
+                Lang::PtBr => format!("{} às {at}", WEEKDAYS_PT_BR[wd]),
             }
         }
         _ => {
@@ -429,6 +439,15 @@ mod tests {
         set_lang(Lang::Ru);
         assert_eq!(day(date), "вт, 8 дек");
         assert_eq!(ago(at(2026, 12, 6, 14, 2), now), "вчера в 14:02");
+        set_lang(Lang::PtBr);
+        assert_eq!(day(date), "ter, 8 dez");
+        assert_eq!(ago(now - 30, now), "agora mesmo");
+        assert_eq!(ago(now - 300, now), "há 5 min");
+        assert_eq!(ago(at(2026, 12, 7, 9, 5), now), "hoje às 09:05");
+        assert_eq!(ago(at(2026, 12, 6, 14, 2), now), "ontem às 14:02");
+        assert_eq!(ago(thu, now), "qui às 10:00");
+        assert_eq!(bytes(4_509_715_661), "4,2\u{a0}GB");
+        assert_eq!(percent(0.65), "65%");
         set_lang(Lang::En);
     }
 }

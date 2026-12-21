@@ -158,6 +158,7 @@ impl AppModel {
         match lang() {
             Lang::En => format!("Speed chart: {}", name.to_lowercase()),
             Lang::Ru => format!("График скорости: {}", name.to_lowercase()),
+            Lang::PtBr => format!("Gráfico de velocidade: {}", name.to_lowercase()),
         }
     }
 }

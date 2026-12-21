@@ -35,35 +35,49 @@ fn ratio_label(r: Option<f32>) -> String {
 fn ratio_note(t: &Torrent, every: bool) -> String {
     let r = ratio_label(t.ratio_limit);
     let more = every && (t.seed_time_limit_mins.is_some() || t.inactive_limit_mins.is_some());
-    let (then, en, ru) = match t.share_action {
-        ShareAction::Stop => ("seeding stops", "by itself", "раздача остановится сама"),
+    let (then, en, ru, pt_br) = match t.share_action {
+        ShareAction::Stop => (
+            "seeding stops",
+            "by itself",
+            "раздача остановится сама",
+            "a semeadura para automaticamente",
+        ),
         ShareAction::Remove => (
             "the torrent leaves the list",
             "by itself; its files stay",
             "раздача сама уйдёт из списка, файлы останутся",
+            "o torrent sai da lista automaticamente; os arquivos permanecem",
         ),
         ShareAction::RemoveWithFiles => (
             "the torrent leaves the list",
             "by itself, together with its files",
             "раздача сама уйдёт из списка вместе с файлами",
+            "o torrent sai da lista automaticamente junto com os arquivos",
         ),
         ShareAction::SuperSeed => (
             "super seeding switches on",
             "by itself",
             "суперсид включится сам",
+            "a super-semeadura é ativada automaticamente",
         ),
     };
-    let (when_en, when_ru) = if more {
+    let (when_en, when_ru, when_pt_br) = if more {
         (
             "once this much is uploaded and the other limits are reached too",
             "когда отдадим столько и достигнем остальных пределов",
+            "quando esse volume for enviado e os outros limites também forem atingidos",
         )
     } else {
-        ("once this much is uploaded", "когда отдадим столько")
+        (
+            "once this much is uploaded",
+            "когда отдадим столько",
+            "quando esse volume for enviado",
+        )
     };
     l2(
         format!("Ratio limit {r}: {when_en}, {then} {en}."),
         format!("Предел {r}: {when_ru}, {ru}."),
+        format!("Limite de proporção {r}: {when_pt_br}, {pt_br}."),
     )
 }
 
@@ -72,7 +86,11 @@ pub fn kv_rows(t: &Torrent, now: u64) -> Vec<(String, String)> {
     let mut kv: Vec<(String, String)> = Vec::new();
     let size = if t.selected_bytes != t.total_bytes {
         let (a, b) = (bytes(t.selected_bytes), bytes(t.total_bytes));
-        l2(format!("{a} of {b}"), format!("{a} из {b}"))
+        l2(
+            format!("{a} of {b}"),
+            format!("{a} из {b}"),
+            format!("{a} de {b}"),
+        )
     } else {
         bytes(t.total_bytes)
     };
@@ -99,6 +117,7 @@ pub fn kv_rows(t: &Torrent, now: u64) -> Vec<(String, String)> {
             l2(
                 format!("swarm: {s} seeding, {l} downloading"),
                 format!("в рое {s} раздают, {l} качают"),
+                format!("enxame: {s} semeando, {l} baixando"),
             )
         }
         None => L(
@@ -186,7 +205,11 @@ impl DetailsView {
 
         let size_val = if t.selected_bytes != t.total_bytes {
             let (a, b) = (bytes(t.selected_bytes), bytes(t.total_bytes));
-            l2(format!("{a} / {b}"), format!("{a} / {b}"))
+            l2(
+                format!("{a} / {b}"),
+                format!("{a} / {b}"),
+                format!("{a} / {b}"),
+            )
         } else {
             bytes(t.total_bytes)
         };
@@ -479,6 +502,7 @@ impl DetailsView {
             text(l2(
                 format!("{pieces} of {len}"),
                 format!("{pieces} по {len}"),
+                format!("{pieces} de {len}"),
             )),
         ));
         if t.web_seeds > 0 {
@@ -493,6 +517,11 @@ impl DetailsView {
                 text(l2(
                     format!("{n}, used while downloading"),
                     format!("{n}, качаем и с них"),
+                    if t.web_seeds == 1 {
+                        format!("{n}, usada durante o download")
+                    } else {
+                        format!("{n}, usadas durante o download")
+                    },
                 )),
             ));
         }

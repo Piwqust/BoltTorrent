@@ -8,7 +8,7 @@ pub fn start(
     probe: Arc<dyn AdapterProbe>,
     handle: tokio::runtime::Handle,
     interactive: bool,
-    russian: Option<bool>,
+    lang: Option<&str>,
 ) -> anyhow::Result<Option<Engine>> {
     let error = match Engine::start(cfg.clone(), probe.clone(), handle.clone()) {
         Ok(engine) => return Ok(Some(engine)),
@@ -20,13 +20,12 @@ pub fn start(
     else {
         return Err(error);
     };
-    let ru = russian.unwrap_or_else(|| {
-        std::fs::read(root.join("window.json"))
-            .ok()
-            .and_then(|s| serde_json::from_slice::<serde_json::Value>(&s).ok())
-            .is_some_and(|s| s["lang"] == "ru")
-    });
-    if !confirm(&offer.message(ru), ru) {
+    let saved = std::fs::read(root.join("window.json"))
+        .ok()
+        .and_then(|s| serde_json::from_slice::<serde_json::Value>(&s).ok())
+        .and_then(|s| s["lang"].as_str().map(str::to_owned));
+    let lang = lang.or(saved.as_deref()).unwrap_or("en");
+    if !confirm(&offer.message_for(lang), lang) {
         return Ok(None);
     }
     offer.restore()?;
@@ -34,15 +33,15 @@ pub fn start(
 }
 
 #[cfg(windows)]
-fn confirm(message: &str, ru: bool) -> bool {
+fn confirm(message: &str, lang: &str) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO, MessageBoxW,
     };
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
-    let title = wide(if ru {
-        "BoltTorrent — Восстановление списка"
-    } else {
-        "BoltTorrent — Recover torrent list"
+    let title = wide(match lang {
+        "ru" => "BoltTorrent — Восстановление списка",
+        "pt-BR" | "pt-br" | "pt_BR" | "pt_br" | "pt" => "BoltTorrent — Recuperar lista de torrents",
+        _ => "BoltTorrent — Recover torrent list",
     });
     let body = wide(message);
     // SAFETY: the two strings stay nul-terminated and live until the modal call returns.
@@ -57,17 +56,21 @@ fn confirm(message: &str, ru: bool) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn confirm(message: &str, ru: bool) -> bool {
+fn confirm(message: &str, lang: &str) -> bool {
     use bolttorrent_services::mac::{Alert, alert};
-    let (title, leave, go) = if ru {
-        ("Восстановить список раздач?", "Не трогать", "Восстановить")
-    } else {
-        ("Recover the torrent list?", "Leave it", "Recover")
+    let (title, leave, go) = match lang {
+        "ru" => ("Восстановить список раздач?", "Не трогать", "Восстановить"),
+        "pt-BR" | "pt-br" | "pt_BR" | "pt_br" | "pt" => (
+            "Recuperar a lista de torrents?",
+            "Manter como está",
+            "Recuperar",
+        ),
+        _ => ("Recover the torrent list?", "Leave it", "Recover"),
     };
     alert(Alert::Caution, title, message, leave, Some(go))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn confirm(_: &str, _: bool) -> bool {
+fn confirm(_: &str, _: &str) -> bool {
     false
 }

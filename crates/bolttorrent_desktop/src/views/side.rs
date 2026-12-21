@@ -462,6 +462,9 @@ impl SideView {
             (SpeedMode::Quiet, Lang::Ru) => {
                 format!("Не больше {quiet} на всё — сеть остаётся свободной для игр и звонков.")
             }
+            (SpeedMode::Quiet, Lang::PtBr) => {
+                format!("No máximo {quiet} no total, para a rede ficar livre para jogos e chamadas.")
+            }
         };
         let speed_seg = segmented(
             "speed",
@@ -572,11 +575,19 @@ impl SideView {
             match lang() {
                 Lang::En => format!("{stands} paused"),
                 Lang::Ru => format!("на паузе {stands}"),
+                Lang::PtBr => format!(
+                    "{stands} {}",
+                    if stands == 1 { "pausado" } else { "pausados" }
+                ),
             }
         } else if waiting > 0 {
             match lang() {
                 Lang::En => format!("{waiting} to go"),
                 Lang::Ru => format!("ждём ещё {waiting}"),
+                Lang::PtBr => format!(
+                    "{} {waiting}",
+                    if waiting == 1 { "falta" } else { "faltam" }
+                ),
             }
         } else {
             L("all downloaded", "всё скачано").to_owned()

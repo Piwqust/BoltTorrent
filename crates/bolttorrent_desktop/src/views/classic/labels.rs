@@ -439,6 +439,7 @@ impl ClassicView {
         let text = match lang() {
             Lang::En => format!("Category “{name}” removed"),
             Lang::Ru => format!("Категория «{name}» удалена"),
+            Lang::PtBr => format!("Categoria “{name}” removida"),
         };
         let filed: Vec<crate::api::Filed> = was
             .iter()
@@ -477,6 +478,11 @@ impl ClassicView {
         let text = match lang() {
             Lang::En => format!("Tag “{tag}” removed from {} torrents", back.len()),
             Lang::Ru => format!("Метка «{tag}» снята, раздач: {}", back.len()),
+            Lang::PtBr => {
+                let n = back.len();
+                let word = if n == 1 { "torrent" } else { "torrents" };
+                format!("Etiqueta “{tag}” removida de {n} {word}")
+            }
         };
         self.undo_toast(text, cx, move |m, cx| {
             let back = back.clone();

@@ -111,6 +111,9 @@ impl AddPeersView {
                     Lang::Ru => format!(
                         "Не похоже на адрес: {few}. Нужен вид 1.2.3.4:51413 или [2001:db8::1]:51413."
                     ),
+                    Lang::PtBr => format!(
+                        "Não é um endereço: {few}. Use o formato 1.2.3.4:51413 ou [2001:db8::1]:51413."
+                    ),
                 }
             });
             cx.notify();
@@ -149,6 +152,10 @@ impl AddPeersView {
                     format!("Пиров принято: {n} из {total}. Соединение пойдёт через адаптер VPN.")
                 }
                 (Lang::Ru, false) => format!("Пиров принято: {n} из {total}."),
+                (Lang::PtBr, true) => {
+                    format!("Peers aceitos: {n} de {total}. Eles se conectam pelo adaptador VPN.")
+                }
+                (Lang::PtBr, false) => format!("Peers aceitos: {n} de {total}."),
             };
             model.update(cx, |m, cx| {
                 m.ask_add_peers(None, cx);

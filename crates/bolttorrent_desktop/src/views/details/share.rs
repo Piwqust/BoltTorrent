@@ -92,7 +92,7 @@ pub fn ratio_text(r: f32) -> String {
     let s = format!("{}×", ratio_digits(r));
     match lang() {
         Lang::En => s,
-        Lang::Ru => s.replace('.', ","),
+        Lang::Ru | Lang::PtBr => s.replace('.', ","),
     }
 }
 
@@ -105,7 +105,7 @@ pub fn ratio_num(s: &str) -> Result<f32, ()> {
 }
 
 fn mins_text(m: u32) -> String {
-    l2(format!("{m} min"), format!("{m} мин"))
+    l2(format!("{m} min"), format!("{m} мин"), format!("{m} min"))
 }
 
 pub fn action_label(a: ShareAction) -> &'static str {
@@ -405,6 +405,7 @@ impl DetailsView {
                     .child(l2(
                         format!("Nothing uploaded for {m} min."),
                         format!("Ничего не отдано уже {m} мин."),
+                        format!("Nada enviado há {m} min."),
                     )),
             );
         }
@@ -449,7 +450,11 @@ impl DetailsView {
         if !air {
             options.push((
                 Choice::Global,
-                l2(format!("General: {global}"), format!("Общий: {global}")),
+                l2(
+                    format!("General: {global}"),
+                    format!("Общий: {global}"),
+                    format!("Geral: {global}"),
+                ),
             ));
         }
         options.push((Choice::None, L("None", "Нет").to_owned()));
@@ -639,6 +644,10 @@ impl DetailsView {
             None => l2(
                 format!("As in Settings: {}", action_label(*global).to_lowercase()),
                 format!("Как в настройках: {}", action_label(*global).to_lowercase()),
+                format!(
+                    "Como nas Configurações: {}",
+                    action_label(*global).to_lowercase()
+                ),
             ),
             Some(a) => action_label(a).to_owned(),
         };

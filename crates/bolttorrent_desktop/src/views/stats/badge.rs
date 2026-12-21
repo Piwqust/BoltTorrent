@@ -73,6 +73,7 @@ pub(super) fn tile(
     let caption = match lang() {
         Lang::En => format!("{earned} of {} · All awards →", list.len()),
         Lang::Ru => format!("{earned} из {} · Все награды →", list.len()),
+        Lang::PtBr => format!("{earned} de {} · Todas as conquistas →", list.len()),
     };
     let (hover, press) = (p.raise_2, p.raise_3);
     let item = |s: &AwardState| {

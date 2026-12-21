@@ -131,15 +131,22 @@ fn status(t: &Torrent, place: Option<u32>, p: &Palette) -> (Hsla, bool, String, 
             false,
             L("Queued", "В очереди").into(),
             place
-                .map(|q| l2(format!("number {q}"), format!("№ {q}")))
+                .map(|q| l2(format!("number {q}"), format!("№ {q}"), format!("nº {q}")))
                 .unwrap_or_default(),
         ),
         StateName::Downloading => {
             let mut rest = format!("↓ {}", speed(t.down_bps));
             if let Some(eta) = t.eta_secs.filter(|_| t.down_bps > 0) {
+                let d = crate::format::eta(eta);
+                let left = if d.starts_with("1\u{a0}") && !d.contains(' ') {
+                    "restante"
+                } else {
+                    "restantes"
+                };
                 rest += &l2(
-                    format!(" · {} left", crate::format::eta(eta)),
-                    format!(" · ещё {}", crate::format::eta(eta)),
+                    format!(" · {d} left"),
+                    format!(" · ещё {d}"),
+                    format!(" · {d} {left}"),
                 );
             }
             (
@@ -170,6 +177,7 @@ fn status(t: &Torrent, place: Option<u32>, p: &Palette) -> (Hsla, bool, String, 
                     l2(
                         format!("{}, nobody is downloading now", peers_n(t.peers_connected)),
                         format!("{}, сейчас никто не качает", peers_n(t.peers_connected)),
+                        format!("{}, ninguém baixando agora", peers_n(t.peers_connected)),
                     ),
                 )
             } else {
@@ -1282,11 +1290,20 @@ impl DetailsView {
                         l2(
                             format!("{live} of {known} connected"),
                             format!("на связи {live} из {known}"),
+                            format!(
+                                "{live} de {known} {}",
+                                if live == 1 { "conectado" } else { "conectados" }
+                            ),
                         )
                     } else {
                         l2(
                             format!("{live} connected · {known} known"),
                             format!("на связи {live} · известно {known}"),
+                            format!(
+                                "{live} {} · {known} {}",
+                                if live == 1 { "conectado" } else { "conectados" },
+                                if known == 1 { "conhecido" } else { "conhecidos" },
+                            ),
                         )
                     }),
             )
@@ -1547,6 +1564,7 @@ impl DetailsView {
                             .tooltip(ui::tip(l2(
                                 format!("Ban {addr}"),
                                 format!("Заблокировать {addr}"),
+                                format!("Banir {addr}"),
                             )))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let a = addr.clone();
@@ -1554,6 +1572,9 @@ impl DetailsView {
                                     format!("Banned {a}. Unban it in Settings → Privacy."),
                                     format!(
                                         "{a} заблокирован. Снять блокировку — в настройках, «Приватность»."
+                                    ),
+                                    format!(
+                                        "{a} banido. Para desbanir, acesse Configurações → Privacidade."
                                     ),
                                 );
                                 this.fire_then_toast(
@@ -1796,7 +1817,11 @@ impl DetailsView {
                 m,
                 false,
                 Rank::opened_by(m).map_or_else(|| div().into_any_element(), |r| grows(r, false)),
-                l2(format!("{left} more"), format!("ещё {left}")),
+                l2(
+                    format!("{left} more"),
+                    format!("ещё {left}"),
+                    format!("mais {left}"),
+                ),
             ));
         }
         next = next.when_some(stop, |d, l| {
@@ -1808,6 +1833,7 @@ impl DetailsView {
                     .child(l2(
                         format!("At {} seeding stops: the limit is in Options", ratio(l)),
                         format!("На\u{a0}{} раздача остановится: предел задан в\u{a0}«Опциях»", ratio(l)),
+                        format!("Em {} a semeadura para: o limite está em “Opções”", ratio(l)),
                     )),
             )
         });
@@ -1834,7 +1860,7 @@ impl DetailsView {
                 .filter(|&s| s >= 60)
                 // After ten days the hours say nothing.
                 .map(|s| duration(if s < 10 * 86_400 { s } else { s / 86_400 * 86_400 }))
-                .map(|s| l2(format!("in {s}"), format!("за {s}")));
+                .map(|s| l2(format!("in {s}"), format!("за {s}"), format!("em {s}")));
             let what = match Rank::opened_by(m.copies) {
                 Some(r) => grows(r, true),
                 None => div()
@@ -1857,6 +1883,12 @@ impl DetailsView {
                     format!(
                         "Раньше: {}, от {} до {}",
                         count(n, ["", ""], ["веха", "вехи", "вех"]),
+                        mile(from),
+                        mile(to)
+                    ),
+                    format!(
+                        "Antes: {n} {}, de {} a {}",
+                        if n == 1 { "marco" } else { "marcos" },
                         mile(from),
                         mile(to)
                     ),
@@ -2090,6 +2122,7 @@ impl DetailsView {
                 l2(
                     format!("{m}–{} min ago", m + 1),
                     format!("{m}–{} мин назад", m + 1),
+                    format!("há {m}–{} min", m + 1),
                 )
             }
         };
@@ -2108,6 +2141,7 @@ impl DetailsView {
                 l2(
                     format!("{}: quiet", label_of(i)),
                     format!("{}: тихо", label_of(i)),
+                    format!("{}: sem atividade", label_of(i)),
                 )
             } else {
                 format!("{}: {}", label_of(i), bytes(v))
@@ -2168,13 +2202,21 @@ impl DetailsView {
                 (0, Lang::Ru) if counted <= 1 => {
                     "Считаем с этой минуты, пока окно открыто".to_owned()
                 }
+                (0, Lang::PtBr) if counted <= 1 => {
+                    "Contando a partir deste minuto, enquanto a janela estiver aberta".to_owned()
+                }
                 (0, Lang::En) => "Nothing has come in yet".to_owned(),
                 (0, Lang::Ru) => "Пока ничего не пришло".to_owned(),
+                (0, Lang::PtBr) => "Nada foi recebido ainda".to_owned(),
                 (_, Lang::En) => format!(
                     "{} in {counted} min, since the window opened",
                     bytes(total)
                 ),
                 (_, Lang::Ru) => format!("{} за {counted} мин, с открытия окна", bytes(total)),
+                (_, Lang::PtBr) => format!(
+                    "{} em {counted} min, desde que a janela foi aberta",
+                    bytes(total)
+                ),
             }
         } else if let Some(d) = days {
             long_caption(d, span, t.added_unix, now, total, peak.map(&label_of))
@@ -2196,9 +2238,11 @@ impl DetailsView {
             let at = peak
                 .map(|i| label_of(i).split('–').next().unwrap_or("").to_owned())
                 .unwrap_or_default();
+            let prep = if at.starts_with("01:") { "à" } else { "às" };
             l2(
                 format!("{} in the last day, most at {at}", bytes(total)),
                 format!("За сутки {}, больше всего в {at}", bytes(total)),
+                format!("{} nas últimas 24 horas, pico {prep} {at}", bytes(total)),
             )
         } else {
             // The bar drawn darker is the busiest minute: the caption says which it is.
@@ -2206,10 +2250,12 @@ impl DetailsView {
                 Some(at) => l2(
                     format!("{} in the last 30 minutes, most {at}", bytes(total)),
                     format!("За 30 минут {}, больше всего — {at}", bytes(total)),
+                    format!("{} nos últimos 30 minutos, pico: {at}", bytes(total)),
                 ),
                 None => l2(
                     format!("{} in the last 30 minutes", bytes(total)),
                     format!("За 30 минут {}", bytes(total)),
+                    format!("{} nos últimos 30 minutos", bytes(total)),
                 ),
             }
         };
@@ -2281,6 +2327,7 @@ impl DetailsView {
                     l2(
                         format!("{} of {}", bytes(t.selected_bytes), bytes(t.total_bytes)),
                         format!("{} из {}", bytes(t.selected_bytes), bytes(t.total_bytes)),
+                        format!("{} de {}", bytes(t.selected_bytes), bytes(t.total_bytes)),
                     ),
                     p,
                 )
@@ -2349,6 +2396,11 @@ impl DetailsView {
                         .child(l2(
                             format!("{bad} not answering — look"),
                             format!("Не отвечают: {bad} — посмотреть"),
+                            if bad == 1 {
+                                format!("{bad} não responde — ver")
+                            } else {
+                                format!("{bad} não respondem — ver")
+                            },
                         ))
                         .on_click(
                             cx.listener(|this, _, _, cx| this.panel_to(DetailsTab::Trackers, cx)),
@@ -2585,7 +2637,11 @@ impl DetailsView {
         items.push(
             row(
                 L("Pieces", "Куски"),
-                l2(format!("{pieces} of {len}"), format!("{pieces} по {len}")),
+                l2(
+                    format!("{pieces} of {len}"),
+                    format!("{pieces} по {len}"),
+                    format!("{pieces} de {len}"),
+                ),
                 p,
             )
             .into_any_element(),
@@ -2648,6 +2704,7 @@ fn peer_tip(x: &crate::api::PeerDetail) -> String {
         lines.push(l2(
             format!("Relevance {}", pct1(f64::from(r))),
             format!("Нужность {}", pct1(f64::from(r))),
+            format!("Relevância {}", pct1(f64::from(r))),
         ));
     }
     if x.uploaded_bytes > 0 {
@@ -2655,11 +2712,16 @@ fn peer_tip(x: &crate::api::PeerDetail) -> String {
         lines.push(l2(
             format!("Our contribution {c}"),
             format!("Наш вклад {c}"),
+            format!("Nossa contribuição {c}"),
         ));
     }
     let files = files_text(x);
     if !files.is_empty() {
-        lines.push(l2(format!("Files: {files}"), format!("Файлы: {files}")));
+        lines.push(l2(
+            format!("Files: {files}"),
+            format!("Файлы: {files}"),
+            format!("Arquivos: {files}"),
+        ));
     }
     if !x.flags.is_empty() {
         lines.push(super::peer_extra::flags_legend(&x.flags));

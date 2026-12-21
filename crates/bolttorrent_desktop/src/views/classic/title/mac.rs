@@ -607,6 +607,7 @@ mod tests {
         let _lang = TEST_LOCK.lock();
         for (l, settings, close) in [
             (Lang::Ru, "Настройки…", "Закрыть окно"),
+            (Lang::PtBr, "Configurações…", "Fechar janela"),
             (Lang::En, "Settings…", "Close window"),
         ] {
             set_lang(l);

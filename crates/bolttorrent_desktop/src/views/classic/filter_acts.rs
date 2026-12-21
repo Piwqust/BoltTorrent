@@ -147,11 +147,12 @@ impl ClassicView {
         let all = self.filter_members(pass, cx);
         let refs: Vec<&Torrent> = all.iter().collect();
         let n = |act| affected(&refs, act).len();
-        let line = |en: &str, ru: &str, act: FilterAct| {
+        let line = |en: &str, ru: &str, pt_br: &str, act: FilterAct| {
             let count = n(act);
             let label = match lang() {
                 Lang::En => format!("{en} ({count})"),
                 Lang::Ru => format!("{ru} ({count})"),
+                Lang::PtBr => format!("{pt_br} ({count})"),
             };
             let icon = match act {
                 FilterAct::Start => "play",
@@ -169,15 +170,31 @@ impl ClassicView {
             }
         };
         vec![
-            line("Start torrents", "Запустить раздачи", FilterAct::Start),
+            line(
+                "Start torrents",
+                "Запустить раздачи",
+                "Iniciar torrents",
+                FilterAct::Start,
+            ),
             line(
                 "Force start torrents",
                 "Запустить вне очереди",
+                "Forçar início dos torrents",
                 FilterAct::ForceStart,
             ),
-            line("Stop torrents", "Остановить раздачи", FilterAct::Stop),
+            line(
+                "Stop torrents",
+                "Остановить раздачи",
+                "Parar torrents",
+                FilterAct::Stop,
+            ),
             Pop::Sep,
-            line("Remove torrents…", "Убрать раздачи…", FilterAct::Remove),
+            line(
+                "Remove torrents…",
+                "Убрать раздачи…",
+                "Remover torrents…",
+                FilterAct::Remove,
+            ),
         ]
     }
 }

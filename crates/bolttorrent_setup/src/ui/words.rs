@@ -7,13 +7,13 @@ use bolttorrent_setup::i18n::{L, Lang, lang};
 
 const NBSP: char = '\u{a0}';
 
-fn ru() -> bool {
-    lang() == Lang::Ru
-}
-
 fn decimal(n: f64, places: usize) -> String {
     let s = format!("{n:.places$}");
-    if ru() { s.replace('.', ",") } else { s }
+    if matches!(lang(), Lang::Ru | Lang::PtBr) {
+        s.replace('.', ",")
+    } else {
+        s
+    }
 }
 
 /// «113 МБ», «1,8 МБ», «212 ГБ», «640 КБ».
@@ -62,29 +62,31 @@ pub fn plural_ru<'a>(n: u64, one: &'a str, few: &'a str, many: &'a str) -> &'a s
 /// «37 раздач» / «37 seeds».
 pub fn seeds(n: usize) -> String {
     let n = n as u64;
-    if ru() {
-        format!("{n}{NBSP}{}", plural_ru(n, "раздача", "раздачи", "раздач"))
-    } else if n == 1 {
-        format!("1{NBSP}seed")
-    } else {
-        format!("{n}{NBSP}seeds")
+    match lang() {
+        Lang::Ru => format!("{n}{NBSP}{}", plural_ru(n, "раздача", "раздачи", "раздач")),
+        Lang::PtBr if n == 1 => format!("1{NBSP}torrent"),
+        Lang::PtBr => format!("{n}{NBSP}torrents"),
+        Lang::En if n == 1 => format!("1{NBSP}seed"),
+        Lang::En => format!("{n}{NBSP}seeds"),
     }
 }
 
-/// «Заменён 1 файл» / «1 file replaced».
+/// «Заменён 1 файл» / «1 file replaced» / «1 arquivo substituído».
 pub fn files_replaced(n: usize) -> String {
     let n = n as u64;
-    if ru() {
-        let verb = if plural_ru(n, "1", "2", "5") == "1" { "Заменён" } else { "Заменено" };
-        format!("{verb} {n}{NBSP}{}", plural_ru(n, "файл", "файла", "файлов"))
-    } else if n == 1 {
-        "1 file replaced".to_owned()
-    } else {
-        format!("{n} files replaced")
+    match lang() {
+        Lang::Ru => {
+            let verb = if plural_ru(n, "1", "2", "5") == "1" { "Заменён" } else { "Заменено" };
+            format!("{verb} {n}{NBSP}{}", plural_ru(n, "файл", "файла", "файлов"))
+        }
+        Lang::PtBr if n == 1 => "1 arquivo substituído".to_owned(),
+        Lang::PtBr => format!("{n} arquivos substituídos"),
+        Lang::En if n == 1 => "1 file replaced".to_owned(),
+        Lang::En => format!("{n} files replaced"),
     }
 }
 
-/// yyyymmdd → «15 декабря 2026» / «December 15, 2026».
+/// yyyymmdd → «15 декабря 2026» / «December 15, 2026» / «15 de dezembro de 2026».
 pub fn date(ymd: &str) -> Option<String> {
     if ymd.len() != 8 || !ymd.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -101,10 +103,14 @@ pub fn date(ymd: &str) -> Option<String> {
         "January", "February", "March", "April", "May", "June", "July", "August", "September",
         "October", "November", "December",
     ];
-    Some(if ru() {
-        format!("{d}{NBSP}{} {y}", RU[m - 1])
-    } else {
-        format!("{} {d}, {y}", EN[m - 1])
+    const PT_BR: [&str; 12] = [
+        "janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro",
+        "outubro", "novembro", "dezembro",
+    ];
+    Some(match lang() {
+        Lang::Ru => format!("{d}{NBSP}{} {y}", RU[m - 1]),
+        Lang::PtBr => format!("{d}{NBSP}de {} de {y}", PT_BR[m - 1]),
+        Lang::En => format!("{} {d}, {y}", EN[m - 1]),
     })
 }
 
@@ -174,6 +180,13 @@ mod tests {
         assert_eq!(date("20261215").as_deref(), Some("15\u{a0}декабря 2026"));
         assert_eq!(date("2026121"), None);
         assert_eq!(of_size(48 * 1048576, 113 * 1048576), "48 из 113\u{a0}МБ");
+        set_lang(Lang::PtBr);
+        assert_eq!(size(1_887_437), "1,8\u{a0}MB");
+        assert_eq!(seeds(1), "1\u{a0}torrent");
+        assert_eq!(seeds(3), "3\u{a0}torrents");
+        assert_eq!(files_replaced(1), "1 arquivo substituído");
+        assert_eq!(files_replaced(3), "3 arquivos substituídos");
+        assert_eq!(date("20261215").as_deref(), Some("15\u{a0}de dezembro de 2026"));
         set_lang(Lang::En);
         assert_eq!(size(1_887_437), "1.8\u{a0}MB");
         assert_eq!(seeds(1), "1\u{a0}seed");

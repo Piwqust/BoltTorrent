@@ -1338,6 +1338,7 @@ pub fn save_torrent_dialog<V: 'static>(
             let text = match lang() {
                 Lang::En => format!("Saved: {to}"),
                 Lang::Ru => format!("Сохранено: {to}"),
+                Lang::PtBr => format!("Salvo: {to}"),
             };
             model.update(cx, |m, cx| {
                 m.toast(text, ToastTone::Ok, None, None, cx);
@@ -1395,6 +1396,7 @@ pub fn move_storage_dialog<V: 'static>(
             let text = match lang() {
                 Lang::En => format!("Moved to {to}"),
                 Lang::Ru => format!("Перенесено в {to}"),
+                Lang::PtBr => format!("Movido para {to}"),
             };
             model.update(cx, |m, cx| {
                 m.toast(text, ToastTone::Ok, None, None, cx);
@@ -1490,6 +1492,8 @@ pub fn save_torrents_dialog<V: 'static>(
         let ok = match lang() {
             Lang::En => format!("Saved {n} .torrent files to {dir}"),
             Lang::Ru => format!("Сохранено .torrent-файлов: {n}, в {dir}"),
+            Lang::PtBr if n == 1 => format!("1 arquivo .torrent salvo em {dir}"),
+            Lang::PtBr => format!("{n} arquivos .torrent salvos em {dir}"),
         };
         model.update(cx, |m, cx| {
             crate::views::list::actions::report(
@@ -1549,6 +1553,10 @@ pub fn to_folder_dialog<V: 'static>(
                     Lang::En => format!("{n} seed from {dir} once they are checked"),
                     Lang::Ru if n == 1 => format!("Проверим файлы и раздадим из {dir}"),
                     Lang::Ru => format!("Проверим файлы и раздадим из {dir}: {n}"),
+                    Lang::PtBr if n == 1 => {
+                        format!("Começa a semear de {dir} assim que a verificação terminar")
+                    }
+                    Lang::PtBr => format!("{n} começam a semear de {dir} após a verificação"),
                 },
             )
         } else {
@@ -1557,6 +1565,8 @@ pub fn to_folder_dialog<V: 'static>(
                 match lang() {
                     Lang::En => format!("Moved {n} to {dir}"),
                     Lang::Ru => format!("Перенесено в {dir}: {n}"),
+                    Lang::PtBr if n == 1 => format!("1 movido para {dir}"),
+                    Lang::PtBr => format!("{n} movidos para {dir}"),
                 },
             )
         };

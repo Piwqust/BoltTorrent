@@ -7,6 +7,7 @@ mod appearance;
 mod brand;
 mod chrome;
 mod cli;
+mod engine_pt_br;
 mod engine_ru;
 mod film;
 mod format;
@@ -23,6 +24,7 @@ mod model_chart;
 mod model_update;
 mod motion;
 mod prefs;
+mod pt_br;
 #[path = "../../recover_list.rs"]
 mod recover_list;
 mod present;
@@ -241,8 +243,15 @@ fn run_live(mut args: cli::Args) -> anyhow::Result<i32> {
     );
     let handle = rt.handle();
     let probe = Arc::new(SystemProbe::new(cfg.interface.clone()));
-    let Some(engine) = recover_list::start(cfg, probe, handle.clone(), !args.offscreen,
-        args.lang.map(|l| l == i18n::Lang::Ru))? else { return Ok(0) };
+    let Some(engine) = recover_list::start(
+        cfg,
+        probe,
+        handle.clone(),
+        !args.offscreen,
+        args.lang.map(i18n::Lang::as_str),
+    )? else {
+        return Ok(0);
+    };
     let engine = Arc::new(engine);
     let offscreen = args.offscreen;
     let services = Services::new(engine, handle.clone(), &config_path, logging, offscreen);

@@ -361,6 +361,7 @@ pub fn toast_line(t: &Toast, narrow: bool, p: &Palette, action: Option<AnyElemen
             list = match lang() {
                 Lang::En => format!("{list} and {more} more"),
                 Lang::Ru => format!("{list} и ещё {more}"),
+                Lang::PtBr => format!("{list} e mais {more}"),
             };
         }
         div()
@@ -875,6 +876,7 @@ impl Render for AchievementsView {
                                 match lang() {
                                     Lang::En => format!("{got} of {}", in_group.len()),
                                     Lang::Ru => format!("{got} из {}", in_group.len()),
+                                    Lang::PtBr => format!("{got} de {}", in_group.len()),
                                 },
                             )),
                     )
@@ -971,11 +973,13 @@ fn detail(
             match lang() {
                 Lang::En => format!("Earned from history, {when}"),
                 Lang::Ru => format!("Получено по истории, {when}"),
+                Lang::PtBr => format!("Obtida pelo histórico, {when}"),
             }
         } else {
             match lang() {
                 Lang::En => format!("Earned {when}"),
                 Lang::Ru => format!("Получено {when}"),
+                Lang::PtBr => format!("Obtida em {when}"),
             }
         };
         // The words wrap under a bigger text instead of running out of the panel.
@@ -1067,6 +1071,7 @@ fn detail(
                     .child(match lang() {
                         Lang::En => format!("Step {got} of {}", family.len()),
                         Lang::Ru => format!("Ступень {got} из {}", family.len()),
+                        Lang::PtBr => format!("Etapa {got} de {}", family.len()),
                     }),
             )
             .child(row)

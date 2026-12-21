@@ -97,6 +97,7 @@ fn web_precheck(s: &WebUiSettings) -> Option<String> {
             return Some(tr(
                 format!("Folder not found: {dir}"),
                 format!("Папка не найдена: {dir}"),
+                format!("Pasta não encontrada: {dir}"),
             ));
         }
     }
@@ -166,6 +167,7 @@ fn number(t: &str, lo: u32, hi: u32) -> Result<u32, String> {
         _ => Err(tr(
             format!("A whole number from {lo} to {hi}"),
             format!("Нужно целое число от {lo} до {hi}"),
+            format!("Um número inteiro de {lo} a {hi}"),
         )),
     }
 }
@@ -710,13 +712,18 @@ impl SettingsView {
                 Some(tr(
                     format!("The new one is not in use: {e}"),
                     format!("Новый не\u{a0}используется: {e}"),
+                    format!("O novo não está em uso: {e}"),
                 )),
             )
         } else if let Some(e) = &st.error {
             let e = crate::present::engine_text(e);
             (
                 L("Not running.", "Не работает.").to_owned(),
-                Some(tr(format!("Not running: {e}"), format!("Не работает: {e}"))),
+                Some(tr(
+                    format!("Not running: {e}"),
+                    format!("Не работает: {e}"),
+                    format!("Não está em execução: {e}"),
+                )),
             )
         } else if st.listening.is_empty() {
             (L("Starting…", "Запускается…").to_owned(), None)
@@ -731,6 +738,7 @@ impl SettingsView {
                 tr(
                     format!("Listening on {list}. Address: {}", view.url),
                     format!("Слушает {list}. Адрес: {}", view.url),
+                    format!("Escutando em {list}. Endereço: {}", view.url),
                 ),
                 None,
             )
@@ -1384,11 +1392,13 @@ impl SettingsView {
                 .error(Some(tr(
                     format!("Last update failed: {e}"),
                     format!("Последнее обновление не удалось: {e}"),
+                    format!("Falha na última atualização: {e}"),
                 )))
         } else if let Some(ip) = &st.dyndns_ip {
             service.hint(tr(
                 format!("Points to {ip}."),
                 format!("Указывает на {ip}."),
+                format!("Aponta para {ip}."),
             ))
         } else {
             service.hint(L(

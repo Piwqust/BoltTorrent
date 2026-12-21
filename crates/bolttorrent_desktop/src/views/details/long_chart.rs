@@ -64,24 +64,32 @@ pub(super) fn long_caption(
             (Lang::En, _) => "in the last month".to_owned(),
             (Lang::Ru, ChartSpan::Week) => "за неделю".to_owned(),
             (Lang::Ru, _) => "за месяц".to_owned(),
+            (Lang::PtBr, ChartSpan::Week) => "na última semana".to_owned(),
+            (Lang::PtBr, _) => "no último mês".to_owned(),
         }
     } else {
         let date = local(since).date_naive();
         let day = format!("{}\u{a0}{}", date.day(), crate::format::month_short(date));
-        l2(format!("since {day}"), format!("с\u{a0}{day}"))
+        l2(
+            format!("since {day}"),
+            format!("с\u{a0}{day}"),
+            format!("desde {day}"),
+        )
     };
     let most = most.filter(|_| total > 0).map(|at| match lang() {
         Lang::En => format!(", most on {at}"),
         Lang::Ru => format!(", больше всего — {at}"),
+        Lang::PtBr => format!(", pico em {at}"),
     });
     let said = if total == 0 {
         match lang() {
             Lang::En => format!("nothing went out {over}"),
             Lang::Ru => format!("{over} ничего не ушло"),
+            Lang::PtBr => format!("nada foi enviado {over}"),
         }
     } else {
         match lang() {
-            Lang::En => format!("{} {over}", bytes(total)),
+            Lang::En | Lang::PtBr => format!("{} {over}", bytes(total)),
             Lang::Ru => format!("{over} {}", bytes(total)),
         }
     };

@@ -84,6 +84,8 @@ fn question(
         (Lang::En, false) => format!("Remove {list} from the list now?"),
         (Lang::Ru, true) => format!("Удалить {list} вместе с\u{a0}файлами сейчас?"),
         (Lang::Ru, false) => format!("Убрать {list} из списка сейчас?"),
+        (Lang::PtBr, true) => format!("Excluir {list} com os arquivos agora?"),
+        (Lang::PtBr, false) => format!("Remover {list} da lista agora?"),
     };
     let one = n == 1;
     let say = |en1, en: &'static str, ru1, ru| if one { L(en1, ru1) } else { L(en, ru) };

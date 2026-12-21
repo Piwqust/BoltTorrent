@@ -409,19 +409,20 @@ pub fn progress(frac: f32, text: String, fill: Hsla, width: f32, label_w: f32, p
     }
 }
 
-/// `s` in the reader's quotation marks: «…» in Russian, “…” in English.
+/// `s` in the reader's quotation marks: «…» in Russian, “…” in English and Portuguese.
 pub fn quoted(s: &str) -> String {
     match lang() {
         Lang::Ru => format!("«{s}»"),
-        Lang::En => format!("“{s}”"),
+        Lang::En | Lang::PtBr => format!("“{s}”"),
     }
 }
 
-/// A number with its thousands apart: "1 063" / "1,063".
+/// A number with its thousands apart: "1 063" / "1,063" / "1.063".
 pub fn grouped(n: u64) -> String {
     let s = n.to_string();
     let sep = match lang() {
         Lang::Ru => '\u{a0}',
+        Lang::PtBr => '.',
         Lang::En => ',',
     };
     let mut out = String::new();
@@ -441,7 +442,7 @@ pub fn two(v: f64) -> String {
     }
     let s = format!("{v:.2}");
     match lang() {
-        Lang::Ru => s.replace('.', ","),
+        Lang::Ru | Lang::PtBr => s.replace('.', ","),
         Lang::En => s,
     }
 }

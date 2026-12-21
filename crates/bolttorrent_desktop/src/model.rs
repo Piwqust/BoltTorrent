@@ -423,6 +423,10 @@ fn power_message(action: AfterDone, seconds: u64) -> String {
         (Lang::En, _) => format!("All downloaded. The computer goes to sleep in {d}."),
         (Lang::Ru, AfterDone::Shutdown) => format!("Всё скачано. Через {d} компьютер выключится."),
         (Lang::Ru, _) => format!("Всё скачано. Через {d} компьютер уснёт."),
+        (Lang::PtBr, AfterDone::Shutdown) => {
+            format!("Tudo baixado. O computador será desligado em {d}.")
+        }
+        (Lang::PtBr, _) => format!("Tudo baixado. O computador entrará em suspensão em {d}."),
     }
 }
 
@@ -998,7 +1002,10 @@ impl AppModel {
         // The engine's reason in the reader's words, after the colon.
         let why = crate::present::after_colon(&crate::present::engine_text(&raw));
         let why = why.trim_end_matches('.');
-        let hint = if lower.contains("adapter") || lower.contains("адаптер") {
+        let hint = if lower.contains("adapter")
+            || lower.contains("адаптер")
+            || lower.contains("adaptador")
+        {
             L(
                 " Wait for the adapter and try again.",
                 " Дождитесь адаптера и повторите.",
@@ -1036,6 +1043,7 @@ impl AppModel {
                     let text = match lang() {
                         Lang::En => format!("The engine did not answer: {why}"),
                         Lang::Ru => format!("Движок не ответил: {why}"),
+                        Lang::PtBr => format!("O motor não respondeu: {why}"),
                     };
                     m.toast(text, ToastTone::Error, Some(0), None, cx);
                 }
@@ -1381,8 +1389,15 @@ impl AppModel {
             let text = match (lang(), self.gate.is_some()) {
                 (Lang::En, true) => format!("Adding {n} one by one, after the current window"),
                 (Lang::Ru, true) => format!("Добавим по очереди: {n} — после текущего окна"),
+                (Lang::PtBr, true) if n == 1 => {
+                    "Adicionando mais 1 após a janela atual".to_owned()
+                }
+                (Lang::PtBr, true) => {
+                    format!("Adicionando {n} um por um, após a janela atual")
+                }
                 (Lang::En, false) => format!("Adding {n} one by one"),
                 (Lang::Ru, false) => format!("Добавим по очереди: {n}"),
+                (Lang::PtBr, false) => format!("Adicionando {n} um por um"),
             };
             self.toast(text, ToastTone::Info, None, None, cx);
         }
@@ -2377,8 +2392,15 @@ impl AppModel {
             (SpeedMode::Quiet, Lang::Ru) => {
                 format!("Тихий режим включён (отдача до {})", speed(quiet_bps))
             }
+            (SpeedMode::Quiet, Lang::PtBr) => {
+                format!(
+                    "Modo silencioso ativado (upload limitado a {})",
+                    speed(quiet_bps)
+                )
+            }
             (SpeedMode::Full, Lang::En) => "Full upload speed restored".to_owned(),
             (SpeedMode::Full, Lang::Ru) => "Полная скорость отдачи восстановлена".to_owned(),
+            (SpeedMode::Full, Lang::PtBr) => "Velocidade máxima de upload restaurada".to_owned(),
         };
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             if task.await.is_some() {
@@ -2443,8 +2465,10 @@ impl AppModel {
         let label = match (next, lang()) {
             (ThemePref::Dark, Lang::En) => "Theme: Dark",
             (ThemePref::Dark, Lang::Ru) => "Тема: тёмная",
+            (ThemePref::Dark, Lang::PtBr) => "Tema: escuro",
             (ThemePref::Light, Lang::En) => "Theme: Light",
             (ThemePref::Light, Lang::Ru) => "Тема: светлая",
+            (ThemePref::Light, Lang::PtBr) => "Tema: claro",
             (ThemePref::System, _) => L("Theme: Match Windows", "Тема: как в Windows"),
         };
         self.toast(label, ToastTone::Info, None, None, cx);
@@ -2710,11 +2734,17 @@ impl AppModel {
             (Lang::Ru, false) => {
                 format!("Адаптер {name} пропал: раздача через VPN стоит. Вернётся — продолжим.")
             }
+            (Lang::PtBr, false) => {
+                format!("O adaptador {name} não está disponível: a semeadura via VPN parou. Ela será retomada quando o adaptador voltar.")
+            }
             (Lang::En, true) => {
                 "The VPN's adapter is gone: seeding through it stopped. It resumes when the adapter is back.".to_owned()
             }
             (Lang::Ru, true) => {
                 "Адаптер VPN пропал: раздача через него стоит. Вернётся — продолжим.".to_owned()
+            }
+            (Lang::PtBr, true) => {
+                "O adaptador VPN não está disponível: a semeadura por ele parou. Ela será retomada quando o adaptador voltar.".to_owned()
             }
         };
         let pick = ToastAction {

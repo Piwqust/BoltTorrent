@@ -2032,6 +2032,13 @@ impl ListView {
         let count_text = match lang() {
             Lang::En => format!("{n} selected"),
             Lang::Ru => format!("Выбрано {n}"),
+            Lang::PtBr => {
+                if n == 1 {
+                    "1 selecionado".to_owned()
+                } else {
+                    format!("{n} selecionados")
+                }
+            }
         };
         let size_text = bytes(size);
         let (pause_l, resume_l, check_l, remove_l) = (
@@ -2350,10 +2357,13 @@ impl ListView {
         let text = match (q.is_empty(), scope.is_empty(), lang()) {
             (false, false, Lang::En) => format!("No matches for “{q}” in “{scope}”."),
             (false, false, Lang::Ru) => format!("В «{scope}» ничего не найдено по запросу «{q}»."),
+            (false, false, Lang::PtBr) => format!("Nenhum resultado para “{q}” em “{scope}”."),
             (false, true, Lang::En) => format!("No matches for “{q}”."),
             (false, true, Lang::Ru) => format!("По запросу «{q}» ничего не найдено."),
+            (false, true, Lang::PtBr) => format!("Nenhum resultado para “{q}”."),
             (true, false, Lang::En) => format!("Nothing is in “{scope}” right now."),
             (true, false, Lang::Ru) => format!("Сейчас в «{scope}» ничего нет."),
+            (true, false, Lang::PtBr) => format!("Não há nada em “{scope}” agora."),
             (true, true, _) => L("Nothing found.", "Ничего не нашлось.").to_owned(),
         };
         let hint = if q.is_empty() {

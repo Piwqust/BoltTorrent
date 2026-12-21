@@ -206,10 +206,11 @@ pub struct Health {
     pub unreached: bool,
 }
 
-fn l2(en: String, ru: String) -> String {
+fn l2(en: String, ru: String, pt_br: String) -> String {
     match lang() {
         Lang::En => en,
         Lang::Ru => ru,
+        Lang::PtBr => pt_br,
     }
 }
 
@@ -355,6 +356,7 @@ fn verdict(f: &Facts) -> Verdict {
             let lasts = match (gone, lang()) {
                 (Some(d), Lang::En) => format!(", for {d} now"),
                 (Some(d), Lang::Ru) => format!(", уже {d}"),
+                (Some(d), Lang::PtBr) => format!(", há {d}"),
                 (None, _) => String::new(),
             };
             let then = L(
@@ -412,6 +414,7 @@ fn verdict(f: &Facts) -> Verdict {
             l2(
                 format!("The adapter works, but {n} an error. «Errors» over the list shows them."),
                 format!("Адаптер работает, но у {n} ошибка. Их покажет фильтр «Ошибки»."),
+                format!("O adaptador está funcionando, mas {n} erro. O filtro “Erros” acima da lista mostra quais são."),
             )
         } else {
             L(
@@ -432,6 +435,7 @@ fn verdict(f: &Facts) -> Verdict {
         let lead = l2(
             format!("Only peers with an open port get anything: not one came in for {d}."),
             format!("Раздача идёт только тем, у кого открыт порт: за {d} ни одного входящего."),
+            format!("Apenas peers com porta aberta recebem algo: nenhum se conectou em {d}."),
         );
         if let Some(m) = f.moved {
             return say(
@@ -446,6 +450,10 @@ fn verdict(f: &Facts) -> Verdict {
                         "{lead} Скорее всего, VPN пробрасывает старый порт {}, а Эфир слушает {}.",
                         m.wanted, m.now
                     ),
+                    format!(
+                        "{lead} Provavelmente a VPN ainda redireciona a porta antiga {}, enquanto o Air escuta na {}.",
+                        m.wanted, m.now
+                    ),
                 ),
             );
         }
@@ -454,11 +462,13 @@ fn verdict(f: &Facts) -> Verdict {
             l2(
                 format!("The adapter's address is a private one: the VPN has to forward port{port} to this computer."),
                 format!("Адрес у адаптера частный: нужно, чтобы VPN пробрасывал порт{port} на этот компьютер."),
+                format!("O endereço do adaptador é privado: a VPN precisa redirecionar a porta{port} para este computador."),
             )
         } else {
             l2(
                 format!("Check that port{port} is open on the VPN's side."),
                 format!("Проверьте, открыт ли порт{port} на стороне VPN."),
+                format!("Verifique se a porta{port} está aberta no lado da VPN."),
             )
         };
         return say(
@@ -489,6 +499,7 @@ fn verdict(f: &Facts) -> Verdict {
             l2(
                 format!("Peers used to connect by themselves, but none has for more than {d}. If that goes on, check the port on the VPN's side."),
                 format!("Раньше пиры подключались сами, но уже больше {d} — никто. Если так и останется, проверьте порт на стороне VPN."),
+                format!("Antes os peers se conectavam sozinhos, mas nenhum se conectou há mais de {d}. Se continuar assim, verifique a porta no lado da VPN."),
             ),
         );
     }
@@ -500,6 +511,7 @@ fn verdict(f: &Facts) -> Verdict {
                 l2(
                     format!("Port {} was busy, so Air listens on {}. If the VPN forwards the old one, peers won't get in.", m.wanted, m.now),
                     format!("Порт {} был занят, и Эфир слушает {}. Если VPN пробрасывает старый, пиры не подключатся.", m.wanted, m.now),
+                    format!("A porta {} estava ocupada, então o Air escuta na {}. Se a VPN redirecionar a antiga, os peers não conseguirão se conectar.", m.wanted, m.now),
                 ),
             );
         }
@@ -509,6 +521,7 @@ fn verdict(f: &Facts) -> Verdict {
             l2(
                 format!("It has run for {}. Whether peers get in shows after 10 minutes.", duration(up_for)),
                 format!("Работает {}. Подключаются ли к нему пиры, будет видно через 10 минут.", duration(up_for)),
+                format!("Está em execução há {}. Será possível ver se os peers conseguem se conectar após 10 minutos.", duration(up_for)),
             ),
         );
     }
@@ -539,6 +552,13 @@ fn verdict(f: &Facts) -> Verdict {
                 count(f.seeding as u64, ["", ""], ["торрент", "торрента", "торрентов"]),
                 count(f.peers, ["", ""], ["пир", "пира", "пиров"]),
                 count(n, ["", ""], ["раз", "раза", "раз"]),
+            ),
+            format!(
+                "Semeando {}, {} {}; os peers se conectaram sozinhos {}.",
+                count(f.seeding as u64, ["torrent", "torrents"], ["", "", ""]),
+                count(f.peers, ["peer", "peers"], ["", "", ""]),
+                if f.peers == 1 { "conectado" } else { "conectados" },
+                count(n, ["time", "times"], ["", "", ""]),
             ),
         ),
     )
@@ -575,7 +595,11 @@ fn adapter(f: &Facts) -> Check {
         Link::Waiting { reason, .. } => {
             let gone = f.losses.last().filter(|l| l.gone);
             let value = match gone.map(|l| duration(f.i.now.saturating_sub(l.at))) {
-                Some(d) => l2(format!("gone for {d}"), format!("нет уже {d}")),
+                Some(d) => l2(
+                    format!("gone for {d}"),
+                    format!("нет уже {d}"),
+                    format!("ausente há {d}"),
+                ),
                 None if f.i.needs_adapter => L("not chosen", "не выбран").to_owned(),
                 None => L("not there", "нет").to_owned(),
             };
@@ -606,6 +630,7 @@ fn protection(f: &Facts) -> Check {
         l2(
             format!("{} in 24 h", count(n, ["time", "times"], ["", "", ""])),
             format!("{} за сутки", count(n, ["", ""], ["раз", "раза", "раз"])),
+            format!("{} em 24 h", count(n, ["time", "times"], ["", "", ""])),
         )
     };
     let text = if n == 0 {
@@ -618,8 +643,10 @@ fn protection(f: &Facts) -> Check {
         let end = match (n, lang()) {
             (1, Lang::En) => "Air stopped: nothing went out past the VPN",
             (1, Lang::Ru) => "Эфир вставал: мимо VPN раздача не шла",
+            (1, Lang::PtBr) => "O Air parou: nada saiu fora da VPN",
             (_, Lang::En) => "Air stopped each time: nothing went out past the VPN",
             (_, Lang::Ru) => "Эфир каждый раз вставал: мимо VPN раздача не шла",
+            (_, Lang::PtBr) => "O Air parou todas as vezes: nada saiu fora da VPN",
         };
         format!("{}. {end}", tell(&day))
     };
@@ -635,13 +662,21 @@ fn protection(f: &Facts) -> Check {
 /// «Адаптер пропадал в 03:02 на 6 мин и в 11:19 на 40 с, в 14:33 сменил адрес».
 fn tell(day: &[Loss]) -> String {
     let (moves, drops): (Vec<&Loss>, Vec<&Loss>) = day.iter().partition(|l| l.moved);
-    let at = |l: &Loss| l2(format!("at {}", clock(l.at, false)), format!("в{NB}{}", clock(l.at, false)));
+    let at = |l: &Loss| {
+        l2(
+            format!("at {}", clock(l.at, false)),
+            format!("в{NB}{}", clock(l.at, false)),
+            format!("às{NB}{}", clock(l.at, false)),
+        )
+    };
     let one = |l: &Loss| {
         let lasted = match (l.secs(), l.gone, lang()) {
             (Some(s), _, Lang::En) => format!(" for {}", duration(s)),
             (Some(s), _, Lang::Ru) => format!(" на {}", duration(s)),
+            (Some(s), _, Lang::PtBr) => format!(" por {}", duration(s)),
             (None, true, Lang::En) => " and is still gone".to_owned(),
             (None, true, Lang::Ru) => " и ещё не вернулся".to_owned(),
+            (None, true, Lang::PtBr) => " e ainda não voltou".to_owned(),
             (None, false, _) => String::new(),
         };
         format!("{}{lasted}", at(l))
@@ -668,6 +703,7 @@ fn tell(day: &[Loss]) -> String {
                     "{went} {}, всего на {whole}, последний раз {last}",
                     count(times, ["", ""], ["раз", "раза", "раз"])
                 ),
+                format!("{went} {times} vezes, {whole} no total, a última vez {last}"),
             );
         }
     }
@@ -675,8 +711,10 @@ fn tell(day: &[Loss]) -> String {
         let changed = match (moves.len() as u64, lang()) {
             (1, Lang::En) => format!("changed its address {}", at(last)),
             (1, Lang::Ru) => format!("{} сменил адрес", at(last)),
+            (1, Lang::PtBr) => format!("mudou de endereço {}", at(last)),
             (n, Lang::En) => format!("changed its address {n} times"),
             (n, Lang::Ru) => format!("{} менял адрес", count(n, ["", ""], ["раз", "раза", "раз"])),
+            (n, Lang::PtBr) => format!("mudou de endereço {n} vezes"),
         };
         out = if out.is_empty() {
             format!("{} {changed}", L("The adapter", "Адаптер"))
@@ -697,7 +735,11 @@ fn incoming(f: &Facts) -> Check {
     let (state, value, text) = if n > 0 {
         let hour = reach.hours[23].map(|h| h.incoming).filter(|h| *h > 0);
         let lately = hour.map_or_else(String::new, |h| {
-            l2(format!(". {h} in this hour"), format!(". В этом часу — {h}"))
+            l2(
+                format!(". {h} in this hour"),
+                format!(". В этом часу — {h}"),
+                format!(". {h} nesta hora"),
+            )
         });
         (
             State::Ok,
@@ -708,11 +750,19 @@ fn incoming(f: &Facts) -> Check {
             ),
         )
     } else {
-        let value = l2(format!("0 in {}", duration(up_for)), format!("0 за {}", duration(up_for)));
+        let value = l2(
+            format!("0 in {}", duration(up_for)),
+            format!("0 за {}", duration(up_for)),
+            format!("0 em {}", duration(up_for)),
+        );
         if f.unreached {
             let before = before(f, up_since).map_or_else(String::new, |h| {
                 let at = clock(up_since, false);
-                l2(format!(". Before {at} it was {h} an hour"), format!(". До {at} — {h} за час"))
+                l2(
+                    format!(". Before {at} it was {h} an hour"),
+                    format!(". До {at} — {h} за час"),
+                    format!(". Antes de {at}: {h} por hora"),
+                )
             });
             (
                 State::Bad,
@@ -775,11 +825,16 @@ fn port(f: &Facts) -> Check {
             } else {
                 State::Warn
             },
-            l2(format!("{now} instead of {}", m.wanted), format!("{now} вместо {}", m.wanted)),
+            l2(
+                format!("{now} instead of {}", m.wanted),
+                format!("{now} вместо {}", m.wanted),
+                format!("{now} em vez de {}", m.wanted),
+            ),
             Part {
                 text: l2(
                     format!("Port {0} was busy at the start, so Air took {now}. If the VPN forwards {0}, go back to it", m.wanted),
                     format!("При запуске порт {0} был занят, Эфир взял {now}. Если VPN пробрасывает {0}, верните его", m.wanted),
+                    format!("A porta {0} estava ocupada ao iniciar, então o Air usou {now}. Se a VPN redireciona {0}, volte para ela", m.wanted),
                 ),
                 acts: vec![Act::RestorePort(m.wanted)],
             },
@@ -827,6 +882,10 @@ fn trackers(f: &Facts) -> Check {
     let value = l2(
         format!("{ok} of {all} answer"),
         format!("{ok} из {all} {}", plural(ok as u64, ["", ""], ["отвечает", "отвечают", "отвечают"])),
+        format!(
+            "{ok} de {all} {}",
+            if ok == 1 { "responde" } else { "respondem" }
+        ),
     );
     let mut parts: Vec<Part> = bad
         .iter()
@@ -836,6 +895,7 @@ fn trackers(f: &Facts) -> Check {
             let whose = l2(
                 format!("on {}", count(n, ["torrent", "torrents"], ["", "", ""])),
                 format!("у {}", count(n, ["", ""], ["раздачи", "раздач", "раздач"])),
+                format!("em {}", count(n, ["torrent", "torrents"], ["", "", ""])),
             );
             // The engine keeps a private torrent's only tracker, and without any a public one
             // would be found through DHT alone: it stays there.
@@ -870,6 +930,7 @@ fn trackers(f: &Facts) -> Check {
         parts.extend(plain(l2(
             format!("And {rest} more; each torrent's are on its Trackers tab"),
             format!("И ещё {rest}; свои у каждой раздачи — на вкладке «Трекеры»"),
+            format!("E mais {rest}; os de cada torrent estão na aba “Trackers”"),
         )));
     }
     if parts.is_empty() {
@@ -910,6 +971,7 @@ fn outgoing(f: &Facts) -> Check {
         l2(
             format!("{name} {} of {} succeeded", c.successes, c.attempts),
             format!("{name} {} из {} удачно", c.successes, c.attempts),
+            format!("{name} {} de {} com sucesso", c.successes, c.attempts),
         )
     };
     let mut facts = Vec::new();
@@ -1058,17 +1120,22 @@ fn loss_text(l: &Loss, i: &Input) -> String {
         return match (l.secs(), lang()) {
             (Some(s), Lang::En) => format!("The adapter changed its address: Air restarted in {}", duration(s)),
             (Some(s), Lang::Ru) => format!("Адаптер сменил адрес: Эфир перезапущен за {}", duration(s)),
+            (Some(s), Lang::PtBr) => format!("O adaptador mudou de endereço: o Air reiniciou em {}", duration(s)),
             (None, Lang::En) => "The adapter changed its address".to_owned(),
             (None, Lang::Ru) => "Адаптер сменил адрес".to_owned(),
+            (None, Lang::PtBr) => "O adaptador mudou de endereço".to_owned(),
         };
     }
     match (l.secs(), l.gone, lang()) {
         (Some(s), _, Lang::En) => format!("{name} went for {}, back by itself", duration(s)),
         (Some(s), _, Lang::Ru) => format!("{name} пропал на {}, вернулся сам", duration(s)),
+        (Some(s), _, Lang::PtBr) => format!("{name} caiu por {} e voltou sozinho", duration(s)),
         (None, true, Lang::En) => format!("{name} went and is not back yet"),
         (None, true, Lang::Ru) => format!("{name} пропал и ещё не вернулся"),
+        (None, true, Lang::PtBr) => format!("{name} caiu e ainda não voltou"),
         (None, false, Lang::En) => format!("{name} went"),
         (None, false, Lang::Ru) => format!("{name} пропадал"),
+        (None, false, Lang::PtBr) => format!("{name} caiu"),
     }
 }
 
@@ -1118,11 +1185,20 @@ pub fn hour_tip(h: &Hour, row: Row) -> String {
         (Row::Adapter, Run::Up) => L("the adapter worked", "адаптер работал").to_owned(),
         (Row::Adapter, Run::Unknown) => unknown(),
         (_, Run::Down) => stood(),
-        (Row::Up, _) => l2(format!("{} sent", bytes(h.up)), format!("отдано {}", bytes(h.up))),
+        (Row::Up, _) => l2(
+            format!("{} sent", bytes(h.up)),
+            format!("отдано {}", bytes(h.up)),
+            format!("{} enviados", bytes(h.up)),
+        ),
         (Row::In, _) => match h.air {
             Some(a) => l2(
                 format!("{} came in", count(a.incoming, ["peer", "peers"], ["", "", ""])),
                 count(a.incoming, ["", ""], ["входящее", "входящих", "входящих"]),
+                format!(
+                    "{} {}",
+                    count(a.incoming, ["peer", "peers"], ["", "", ""]),
+                    if a.incoming == 1 { "se conectou" } else { "se conectaram" }
+                ),
             ),
             None => unknown(),
         },

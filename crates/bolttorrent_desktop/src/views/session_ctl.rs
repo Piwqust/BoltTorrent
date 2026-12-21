@@ -117,6 +117,18 @@ pub fn pause_in(m: &mut AppModel, paused: bool, cx: &mut Context<AppModel>) {
                     (Lang::En, false) => format!("Session resumed: {n} started again"),
                     (Lang::Ru, true) => format!("Сессия на паузе: остановлено {n}"),
                     (Lang::Ru, false) => format!("Сессия продолжена: снова запущено {n}"),
+                    (Lang::PtBr, true) => format!(
+                        "Sessão pausada: {n} {}",
+                        if n == 1 { "parado" } else { "parados" }
+                    ),
+                    (Lang::PtBr, false) => format!(
+                        "Sessão retomada: {n} {}",
+                        if n == 1 {
+                            "iniciado novamente"
+                        } else {
+                            "iniciados novamente"
+                        }
+                    ),
                 };
                 let _ = this.update(cx, |m, cx| {
                     m.toast(text, ToastTone::Ok, None, None, cx);
@@ -294,6 +306,9 @@ pub fn exit_question(n: usize, run: ToastRun) -> Confirm {
             Lang::Ru => format!(
                 "Сейчас работают раздачи: {n}. Загрузка и раздача остановятся до следующего запуска."
             ),
+            Lang::PtBr => format!(
+                "Torrents ativos agora: {n}. Downloads e semeadura serão interrompidos até o BoltTorrent iniciar novamente."
+            ),
         },
         ok: L("Quit", "Выйти").to_owned(),
         danger: true,
@@ -336,6 +351,9 @@ pub fn recheck_question(n: usize, go: ToastRun) -> Confirm {
             Lang::Ru => format!(
                 "Раздач к проверке: {n}. Каждый кусок будет прочитан и сверен; загрузка на это время встанет."
             ),
+            Lang::PtBr => format!(
+                "Torrents para verificar: {n}. Cada parte será lida e verificada; o download para enquanto é verificado."
+            ),
         },
         ok: L("Check", "Проверить").to_owned(),
         danger: false,
@@ -357,7 +375,7 @@ pub fn title_text(m: &AppModel) -> String {
     let on = m.app.as_ref().is_some_and(|a| a.behaviour.speed_in_title);
     match (&m.snap, on) {
         (Some(s), true) => match lang() {
-            Lang::En => format!(
+            Lang::En | Lang::PtBr => format!(
                 "[D: {}, U: {}] BoltTorrent",
                 format::speed(s.down_bps),
                 format::speed(s.up_bps)

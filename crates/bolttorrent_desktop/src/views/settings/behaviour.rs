@@ -52,7 +52,7 @@ pub(super) fn value(key: Key, s: &EngineSettings, app: &AppSettings) -> Option<u
 
 /// (min, max, what to say outside the range).
 pub(super) fn spec(key: Key) -> (u32, u32, String) {
-    let range = |min: u32, max: u32, empty: (&str, &str)| {
+    let range = |min: u32, max: u32, empty: (&str, &str, &str)| {
         (
             min,
             max,
@@ -69,17 +69,27 @@ pub(super) fn spec(key: Key) -> (u32, u32, String) {
                     fmt_num(max.into()),
                     empty.1
                 ),
+                format!(
+                    "Digite um número inteiro de {} a {}, ou deixe vazio {}.",
+                    fmt_num(min.into()),
+                    fmt_num(max.into()),
+                    empty.2
+                ),
             ),
         )
     };
-    let default = ("for the default", "по умолчанию");
+    let default = ("for the default", "по умолчанию", "para usar o padrão");
     match key {
         Key::ConnTimeout | Key::RwTimeout => range(1, 3600, default),
         Key::RefreshMs => range(500, 60_000, default),
         Key::ShutdownSecs => range(
             1,
             3600,
-            ("to wait as long as it takes", "ждать сколько нужно"),
+            (
+                "to wait as long as it takes",
+                "ждать сколько нужно",
+                "para aguardar o tempo necessário",
+            ),
         ),
         Key::LogBackupKib => range(1, 1024 * 1024, default),
         Key::LogKeep => range(1, 365, default),
@@ -252,7 +262,7 @@ impl SettingsView {
         ui::Row::new("set-lock-row", title)
             .hint(hint)
             .error(error)
-            .keywords("lock password блокировка пароль")
+            .keywords("lock password блокировка пароль bloqueio senha")
             .focus_on_label(focus)
             .control(control)
     }
@@ -474,6 +484,7 @@ impl SettingsView {
             .hint(match lang() {
                 Lang::En => "Counted from the backup's last change.",
                 Lang::Ru => "Считается от последнего изменения копии.",
+                Lang::PtBr => "Contado a partir da última alteração do backup.",
             })
             .error(error)
             .focus_on_label(focus)

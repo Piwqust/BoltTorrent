@@ -63,6 +63,7 @@ impl SettingsView {
                 tr(
                     format!("Address: http://127.0.0.1:{}/", app.api_port),
                     format!("Адрес: http://127.0.0.1:{}/", app.api_port),
+                    format!("Endereço: http://127.0.0.1:{}/", app.api_port),
                 )
             } else {
                 L(

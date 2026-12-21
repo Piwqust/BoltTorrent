@@ -313,8 +313,11 @@ impl EditView {
             let ok = match lang() {
                 Lang::En if total == 1 => "Saved".to_owned(),
                 Lang::Ru if total == 1 => "Сохранено".to_owned(),
+                Lang::PtBr if total == 1 => "Salvo".to_owned(),
                 Lang::En => format!("Saved for {done} torrents"),
                 Lang::Ru => format!("Сохранено для раздач: {done}"),
+                Lang::PtBr if done == 1 => "Salvo para 1 torrent".to_owned(),
+                Lang::PtBr => format!("Salvo para {done} torrents"),
             };
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
@@ -502,6 +505,7 @@ impl Render for EditView {
             match lang() {
                 Lang::En => format!("now: {v}"),
                 Lang::Ru => format!("сейчас: {v}"),
+                Lang::PtBr => format!("agora: {v}"),
             }
         };
 
@@ -513,6 +517,7 @@ impl Render for EditView {
             match lang() {
                 Lang::En => format!("Leave as is ({now})"),
                 Lang::Ru => format!("Не менять ({now})"),
+                Lang::PtBr => format!("Manter como está ({now})"),
             }
         } else {
             L("Leave as is", "Не менять").to_owned()
@@ -561,6 +566,7 @@ impl Render for EditView {
             match lang() {
                 Lang::En => format!("Now: {}.", all_tags.join(", ")),
                 Lang::Ru => format!("Сейчас: {}.", all_tags.join(", ")),
+                Lang::PtBr => format!("Agora: {}.", all_tags.join(", ")),
             }
         };
         let add_box = self.text_box(
@@ -741,6 +747,7 @@ impl Render for EditView {
                     match lang() {
                         Lang::En => format!("Apply to {n}"),
                         Lang::Ru => format!("Применить к {n}"),
+                        Lang::PtBr => format!("Aplicar a {n}"),
                     }
                 } else {
                     L("Apply", "Применить").to_owned()

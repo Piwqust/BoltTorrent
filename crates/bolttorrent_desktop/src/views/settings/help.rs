@@ -923,7 +923,11 @@ mod tests {
             Metadata, Tmm, Layout, Masks, Motw, I2p, Sam, Tunnels, I2pMixed, Smtp, Tls, Quiet,
             Recheck, EmbeddedTracker, GeoIp, Mica,
         ];
-        for lang in [crate::i18n::Lang::En, crate::i18n::Lang::Ru] {
+        for lang in [
+            crate::i18n::Lang::En,
+            crate::i18n::Lang::Ru,
+            crate::i18n::Lang::PtBr,
+        ] {
             crate::i18n::set_lang(lang);
             for t in all {
                 let x = help(t);

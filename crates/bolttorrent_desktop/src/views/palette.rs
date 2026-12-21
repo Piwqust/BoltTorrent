@@ -42,6 +42,16 @@ fn said(words: &[&str], texts: &[&str]) -> bool {
         .all(|w| texts.iter().any(|t| word_at(t, w).is_some()))
 }
 
+/// Whether each of `words` (lowercase) equals a whole word in `text`.
+fn said_whole(words: &[&str], text: &str) -> bool {
+    let lower = text.to_lowercase();
+    words.iter().all(|w| {
+        lower
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|part| part == *w)
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Group {
     Actions,
@@ -80,7 +90,7 @@ enum PaletteAction {
     CreateTorrent,
     ToggleQuiet,
     CycleTheme,
-    ToggleLang,
+    SetLang(Lang),
     ToggleHero,
     /// The speed tile's chart shows this much time.
     Chart(ChartSpan),
@@ -135,49 +145,49 @@ fn more_actions(after: AfterDone, air: bool) -> Vec<Command<PaletteAction>> {
         (
             "list-plus",
             L("Add several links…", "Добавить несколько ссылок…").to_owned(),
-            "links magnets many bulk paste ссылки магнеты несколько",
+            "links magnets many bulk paste ссылки магнеты несколько colar vários",
             Some("Ctrl+Shift+O"),
             PaletteAction::AddLinks,
         ),
         (
             "history",
             L("Open the event journal", "Открыть журнал событий").to_owned(),
-            "events journal history adapter tracker события журнал история",
+            "events journal history adapter tracker события журнал история eventos registro histórico adaptador",
             Some("Ctrl+Shift+E"),
             PaletteAction::Events,
         ),
         (
             "radio-tower",
             L("Seed through a VPN…", "Раздача через VPN…").to_owned(),
-            "vpn seed air adapter kill switch settings раздача эфир адаптер впн настройки",
+            "vpn seed air adapter kill switch settings раздача эфир адаптер впн настройки semear semeadura adaptador configurações",
             None,
             PaletteAction::AirSetting,
         ),
         (
             "package",
             L("Check for updates", "Проверить обновления").to_owned(),
-            "update upgrade new version release обновление обновить новая версия",
+            "update upgrade new version release обновление обновить новая версия atualização atualizar nova versão",
             None,
             PaletteAction::Updates,
         ),
         (
             "circle-stop",
             L("Pause the session", "Приостановить сессию").to_owned(),
-            "session pause stop everything сессия пауза остановить всё",
+            "session pause stop everything сессия пауза остановить всё sessão pausar parar tudo",
             None,
             PaletteAction::Session(true),
         ),
         (
             "circle-play",
             L("Resume the session", "Продолжить сессию").to_owned(),
-            "session resume start сессия продолжить",
+            "session resume start сессия продолжить sessão retomar iniciar",
             None,
             PaletteAction::Session(false),
         ),
         (
             "lock",
             L("Lock BoltTorrent", "Заблокировать BoltTorrent").to_owned(),
-            "lock password блокировка пароль закрыть",
+            "lock password блокировка пароль закрыть bloquear senha trancar",
             Some("Ctrl+Alt+L"),
             PaletteAction::Lock,
         ),
@@ -186,7 +196,7 @@ fn more_actions(after: AfterDone, air: bool) -> Vec<Command<PaletteAction>> {
         out.push((
             "heart-pulse",
             L("Health of Air (VPN seeding)", "Здоровье Эфира (раздачи через VPN)").to_owned(),
-            "health why not seeding adapter port incoming trackers vpn здоровье почему не раздаёт адаптер порт входящие трекеры",
+            "health why not seeding adapter port incoming trackers vpn здоровье почему не раздаёт адаптер порт входящие трекеры saúde semeando adaptador porta entrada",
             None,
             PaletteAction::Health,
         ));
@@ -218,7 +228,7 @@ fn more_actions(after: AfterDone, air: bool) -> Vec<Command<PaletteAction>> {
             out.push((
                 "power",
                 title.to_owned(),
-                "after done finish sleep shutdown power сон выключить после",
+                "after done finish sleep shutdown power сон выключить после suspender desligar concluir terminar",
                 None,
                 PaletteAction::AfterDone(v),
             ));
@@ -235,77 +245,77 @@ fn selection_commands(t: &Torrent, many: bool) -> Vec<Command<RowAct>> {
         (
             "square-pen",
             L("Category, tags, limits…", "Категория, метки, пределы…").to_owned(),
-            "category tags limits edit speed options категория метки пределы скорость параметры опции",
+            "category tags limits edit speed options категория метки пределы скорость параметры опции categoria etiquetas limites editar velocidade opções",
             Some("Alt+Enter"),
             RowAct::Edit,
         ),
         (
             "pencil",
             L("Rename the torrent…", "Переименовать раздачу…").to_owned(),
-            "rename name title переименовать название имя",
+            "rename name title переименовать название имя renomear nome título",
             Some("F2"),
             RowAct::Rename,
         ),
         (
             "file-check",
             L("Check files", "Проверить файлы").to_owned(),
-            "check recheck verify hash проверить",
+            "check recheck verify hash проверить verificar conferir arquivos",
             Some("Ctrl+Shift+R"),
             RowAct::Check,
         ),
         (
             "megaphone",
             L("Announce now", "Обновить трекеры").to_owned(),
-            "announce reannounce trackers peers трекеры анонс",
+            "announce reannounce trackers peers трекеры анонс anunciar atualizar",
             Some("Ctrl+Shift+U"),
             RowAct::Announce,
         ),
         (
             "folder-open",
             L("Open folder", "Открыть папку").to_owned(),
-            "open folder explorer reveal папка",
+            "open folder explorer reveal папка abrir pasta mostrar",
             Some("Ctrl+E"),
             RowAct::OpenFolder,
         ),
         (
             "copy",
             L("Copy name", "Скопировать название").to_owned(),
-            "copy name скопировать название",
+            "copy name скопировать название copiar nome",
             Some("Ctrl+C"),
             RowAct::CopyName,
         ),
         (
             "magnet",
             L("Copy magnet link", "Скопировать magnet-ссылку").to_owned(),
-            "copy magnet link скопировать ссылку",
+            "copy magnet link скопировать ссылку copiar",
             Some("Ctrl+Shift+C"),
             RowAct::CopyMagnet,
         ),
         (
             "hash",
             L("Copy info hash", "Скопировать хеш").to_owned(),
-            "copy info hash скопировать хеш",
+            "copy info hash скопировать хеш copiar informações",
             None,
             RowAct::CopyHash,
         ),
         (
             "message-square",
             L("Copy comment", "Скопировать комментарий").to_owned(),
-            "copy comment скопировать комментарий",
+            "copy comment скопировать комментарий copiar comentário",
             None,
             RowAct::CopyComment,
         ),
         (
             "signpost",
             L("Copy content path", "Скопировать путь к содержимому").to_owned(),
-            "copy content path folder скопировать путь папка",
+            "copy content path folder скопировать путь папка copiar caminho conteúdo pasta",
             None,
             RowAct::CopyPath,
         ),
         (
             "save",
             L("Save .torrent…", "Сохранить .torrent…").to_owned(),
-            "save export torrent file сохранить экспорт",
+            "save export torrent file сохранить экспорт salvar exportar arquivo",
             Some("Ctrl+S"),
             RowAct::SaveTorrent,
         ),
@@ -317,7 +327,7 @@ fn selection_commands(t: &Torrent, many: bool) -> Vec<Command<RowAct>> {
                 L("Set location…", "Указать новое место…")
             }
             .to_owned(),
-            "move location folder relocate перенести место папка",
+            "move location folder relocate перенести место папка mover local pasta realocar",
             // No key of its own (Ctrl+Alt+R resumes every torrent of the tab).
             None,
             if intake {
@@ -329,7 +339,7 @@ fn selection_commands(t: &Torrent, many: bool) -> Vec<Command<RowAct>> {
         (
             "user-plus",
             L("Add peers…", "Добавить пиров…").to_owned(),
-            "add peers ip connect пиры добавить",
+            "add peers ip connect пиры добавить adicionar conectar",
             None,
             RowAct::AddPeers,
         ),
@@ -339,7 +349,7 @@ fn selection_commands(t: &Torrent, many: bool) -> Vec<Command<RowAct>> {
         out.push((
             "settings-2",
             L("Torrent options", "Параметры раздачи").to_owned(),
-            "options settings torrent параметры раздачи",
+            "options settings torrent параметры раздачи opções configurações",
             None,
             RowAct::Options,
         ));
@@ -348,7 +358,7 @@ fn selection_commands(t: &Torrent, many: bool) -> Vec<Command<RowAct>> {
         out.push((
             "hash",
             L("Copy info hash v2", "Скопировать хеш v2").to_owned(),
-            "copy info hash v2 bep52 скопировать хеш",
+            "copy info hash v2 bep52 скопировать хеш copiar informações",
             None,
             RowAct::CopyHashV2,
         ));
@@ -357,7 +367,7 @@ fn selection_commands(t: &Torrent, many: bool) -> Vec<Command<RowAct>> {
         out.push((
             "fast-forward",
             force_label(t).to_owned(),
-            "force start queue вне очереди принудительно",
+            "force start queue вне очереди принудительно forçar iniciar fila",
             Some("Ctrl+Shift+F"),
             RowAct::Force,
         ));
@@ -366,7 +376,7 @@ fn selection_commands(t: &Torrent, many: bool) -> Vec<Command<RowAct>> {
         out.push((
             "sprout",
             super_seed_label(t).to_owned(),
-            "super seeding superseed суперсид",
+            "super seeding superseed суперсид super-semeadura",
             None,
             RowAct::SuperSeed,
         ));
@@ -375,7 +385,7 @@ fn selection_commands(t: &Torrent, many: bool) -> Vec<Command<RowAct>> {
         out.push((
             "clapperboard",
             L("Play in your player", "Смотреть в плеере").to_owned(),
-            "play watch player video смотреть плеер",
+            "play watch player video смотреть плеер reproduzir assistir vídeo",
             // No key of its own (Ctrl+Alt+P pauses every torrent of the tab).
             None,
             RowAct::Play,
@@ -385,14 +395,14 @@ fn selection_commands(t: &Torrent, many: bool) -> Vec<Command<RowAct>> {
         out.push((
             "arrow-up-to-line",
             L("Top of the queue", "Первой в очереди").to_owned(),
-            "queue top first очередь первой",
+            "queue top first очередь первой fila topo início primeiro",
             Some("Alt+Home"),
             RowAct::QueueTop,
         ));
         out.push((
             "arrow-down-to-line",
             L("Bottom of the queue", "Последней в очереди").to_owned(),
-            "queue bottom last очередь последней",
+            "queue bottom last очередь последней fila fim final último",
             Some("Alt+End"),
             RowAct::QueueBottom,
         ));
@@ -403,39 +413,39 @@ fn selection_commands(t: &Torrent, many: bool) -> Vec<Command<RowAct>> {
 fn section_keywords(s: SettingsSection) -> &'static str {
     match s {
         SettingsSection::General => {
-            "update version release обновление версия language folder data eta seconds tray startup launch awake lock password confirm remove exit recheck title session paused mark of the web motw smartscreen default apps magnet associations язык папка секунды трей автозапуск блокировка пароль подтверждение удаление выход заголовок"
+            "update version release обновление версия language folder data eta seconds tray startup launch awake lock password confirm remove exit recheck title session paused mark of the web motw smartscreen default apps magnet associations язык папка секунды трей автозапуск блокировка пароль подтверждение удаление выход заголовок idioma português pasta dados segundos bandeja inicialização bloquear senha confirmar remover sair título sessão"
         }
         SettingsSection::Appearance => {
-            "theme colors accent font size density dark light corners mica motion smooth scroll тема цвет шрифт размер оформление тёмная светлая углы анимация прокрутка"
+            "theme colors accent font size density dark light corners mica motion smooth scroll тема цвет шрифт размер оформление тёмная светлая углы анимация прокрутка aparência cores destaque fonte tamanho densidade escuro claro cantos movimento rolagem"
         }
         SettingsSection::Layout => {
-            "tabs panels columns dock tiles move status bar вкладки панели колонки плитки раскладка строка состояния"
+            "tabs panels columns dock tiles move status bar вкладки панели колонки плитки раскладка строка состояния abas painéis colunas blocos mover barra"
         }
         SettingsSection::Notifications => super::settings::ALERTS_KEYWORDS,
         SettingsSection::Downloads => {
-            "add dialog paused stopped stop condition queue top duplicate merge trackers content layout subfolder excluded names extension tmm category watch folders move incomplete unfinished .!qb preallocate disk space guard recycle bin delete qbittorrent import migrate импорт переход добавление папки категории автопапки перенос недокачанные место корзина"
+            "add dialog paused stopped stop condition queue top duplicate merge trackers content layout subfolder excluded names extension tmm category watch folders move incomplete unfinished .!qb preallocate disk space guard recycle bin delete qbittorrent import migrate импорт переход добавление папки категории автопапки перенос недокачанные место корзина adicionar pausado fila duplicado mesclar subpasta categoria monitoradas mover incompletos disco espaço lixeira excluir importar migrar"
         }
         SettingsSection::Speed => {
-            "limit upload download quiet bandwidth schedule hours days weekdays weekends utp lan overhead скорость лимит тихо расписание часы дни будни выходные"
+            "limit upload download quiet bandwidth schedule hours days weekdays weekends utp lan overhead скорость лимит тихо расписание часы дни будни выходные velocidade limite silencioso agendamento horas dias semana"
         }
         SettingsSection::Connections => {
-            "peers slots ratio queue slow inactive idle share action super seeding requests country geoip host dns очередь пиры порты предел слоты страна хост"
+            "peers slots ratio queue slow inactive idle share action super seeding requests country geoip host dns очередь пиры порты предел слоты страна хост conexões proporção fila lento inativo ocioso compartilhamento semeadura país"
         }
         SettingsSection::Network => {
-            "vpn adapter kill switch dht utp encryption port upnp nat-pmp lsd tracker announce tier embedded i2p sam b32 mixed tunnels pex адаптер сеть шифрование порт роутер трекер туннели"
+            "vpn adapter kill switch dht utp encryption port upnp nat-pmp lsd tracker announce tier embedded i2p sam b32 mixed tunnels pex адаптер сеть шифрование порт роутер трекер туннели rede adaptador criptografia porta roteador anúncio túneis"
         }
         SettingsSection::Privacy => {
-            "blocklist proxy socks anonymous ban cidr range прокси приватность блокировка диапазон анонимный"
+            "blocklist proxy socks anonymous ban cidr range прокси приватность блокировка диапазон анонимный privacidade bloqueio lista anônimo faixa"
         }
-        SettingsSection::Search => "torznab jackett prowlarr indexers plugins python tabs индексаторы поиск плагины",
+        SettingsSection::Search => "torznab jackett prowlarr indexers plugins python tabs индексаторы поиск плагины busca indexadores abas",
         SettingsSection::Rss => super::settings::RSS_KEYWORDS,
         SettingsSection::Access => {
-            "http api localhost loopback port webui web ui qbittorrent vuetorrent sonarr radarr remote https dyndns доступ порт веб-интерфейс"
+            "http api localhost loopback port webui web ui qbittorrent vuetorrent sonarr radarr remote https dyndns доступ порт веб-интерфейс acesso porta remoto interface"
         }
         SettingsSection::Advanced => {
-            "log level file backup rotate diagnostics debug trace timeout connect read write dht bootstrap refresh interval shutdown quit журнал файл копия таймаут узлы обновление выход"
+            "log level file backup rotate diagnostics debug trace timeout connect read write dht bootstrap refresh interval shutdown quit журнал файл копия таймаут узлы обновление выход avançado registro arquivo diagnóstico depuração tempo limite intervalo"
         }
-        SettingsSection::Keys => "hotkeys keyboard shortcuts клавиши команды",
+        SettingsSection::Keys => "hotkeys keyboard shortcuts клавиши команды atalhos teclado",
     }
 }
 
@@ -580,13 +590,7 @@ impl PaletteView {
             PaletteAction::CreateTorrent => m.open_create(true, cx),
             PaletteAction::ToggleQuiet => m.toggle_quiet(cx),
             PaletteAction::CycleTheme => m.cycle_theme(cx),
-            PaletteAction::ToggleLang => {
-                let next = match lang() {
-                    Lang::En => Lang::Ru,
-                    Lang::Ru => Lang::En,
-                };
-                m.set_lang(next, cx);
-            }
+            PaletteAction::SetLang(next) => m.set_lang(next, cx),
             PaletteAction::ToggleHero => m.toggle_hero_compact(cx),
             PaletteAction::Chart(s) => m.set_chart(ChartAt::Tile, Some(s), cx),
             PaletteAction::ToggleMini => cx.defer(super::mini::toggle),
@@ -662,6 +666,7 @@ impl PaletteView {
         let go = |t: TabId| match lang() {
             Lang::En => format!("Switch to {}", tabs.name(t)),
             Lang::Ru => format!("Перейти: {}", tabs.name(t)),
+            Lang::PtBr => format!("Ir para {}", tabs.name(t)),
         };
         let vpn = L("VPN seeding", "раздача через VPN");
         let go_all = go(TabId::All);
@@ -678,27 +683,51 @@ impl PaletteView {
         let go_stats = match lang() {
             Lang::En => format!("Open {}", tabs.name(TabId::Stats)),
             Lang::Ru => format!("Открыть: {}", tabs.name(TabId::Stats)),
+            Lang::PtBr => format!("Abrir {}", tabs.name(TabId::Stats)),
         };
         let (air_name, intake_name) = (tabs.name(TabId::Air), tabs.name(TabId::Intake));
         let merge = if tabs.merged {
             match lang() {
                 Lang::En => format!("Split into «{air_name}» and «{intake_name}»"),
                 Lang::Ru => format!("Разделить на «{air_name}» и «{intake_name}»"),
+                Lang::PtBr => format!("Separar em “{air_name}” e “{intake_name}”"),
             }
         } else {
             match lang() {
                 Lang::En => format!("Merge «{air_name}» and «{intake_name}» into one tab"),
                 Lang::Ru => format!("Объединить «{air_name}» и «{intake_name}» в одну вкладку"),
+                Lang::PtBr => format!("Mesclar “{air_name}” e “{intake_name}” em uma aba"),
             }
         };
-        let air_hay = format!("air seed upload эфир отдача {}", air_name.to_lowercase());
-        let intake_hay = format!("download загрузки {}", intake_name.to_lowercase());
+        let air_hay = format!("air seed upload эфир отдача semeadura {}", air_name.to_lowercase());
+        let intake_hay = format!("download загрузки baixar {}", intake_name.to_lowercase());
 
         // 1. Actions
         let (fixes_n, _) = super::fixes::tally(m);
         let fixes_label = match lang() {
             Lang::En => format!("What to fix: {}", super::fixes::count_text(fixes_n)),
             Lang::Ru => format!("Что починить: {}", super::fixes::count_text(fixes_n)),
+            Lang::PtBr => format!("O que corrigir: {}", super::fixes::count_text(fixes_n)),
+        };
+        let [(lang_a, lang_a_act), (lang_b, lang_b_act)] = match lang() {
+            Lang::En => [
+                ("Switch language to Русский", PaletteAction::SetLang(Lang::Ru)),
+                (
+                    "Switch language to Português (BR)",
+                    PaletteAction::SetLang(Lang::PtBr),
+                ),
+            ],
+            Lang::Ru => [
+                ("Переключить язык на English", PaletteAction::SetLang(Lang::En)),
+                (
+                    "Переключить язык на Português (BR)",
+                    PaletteAction::SetLang(Lang::PtBr),
+                ),
+            ],
+            Lang::PtBr => [
+                ("Mudar idioma para English", PaletteAction::SetLang(Lang::En)),
+                ("Mudar idioma para Русский", PaletteAction::SetLang(Lang::Ru)),
+            ],
         };
         let pause_all = match m.scope() {
             None => L("Pause all", "Поставить всё на паузу").to_owned(),
@@ -940,13 +969,17 @@ impl PaletteView {
             ),
             (
                 "languages",
-                match lang() {
-                    Lang::En => "Switch language to Русский",
-                    Lang::Ru => "Переключить язык на English",
-                },
-                "language english russian язык русский английский",
+                lang_a,
+                "language english russian portuguese idioma português brasil язык русский английский",
                 None,
-                PaletteAction::ToggleLang,
+                lang_a_act,
+            ),
+            (
+                "languages",
+                lang_b,
+                "language english russian portuguese idioma português brasil язык русский английский",
+                None,
+                lang_b_act,
             ),
             (
                 if compact {
@@ -1096,7 +1129,8 @@ impl PaletteView {
         for span in ChartSpan::ALL.into_iter().filter(|_| chart && !q.is_empty()) {
             let title = AppModel::chart_command(span);
             let kw = "speed chart graph time range period span history график скорость история \
-                      время период отрезок 30 минут 3 часа 12 часов 24 сутки день неделя месяц";
+                      время период отрезок 30 минут 3 часа 12 часов 24 сутки день неделя месяц \
+                      gráfico velocidade histórico tempo período intervalo minutos horas dia semana mês";
             if said(&words, &[&title, kw]) {
                 items.push(PaletteItem {
                     group: Group::Actions,
@@ -1243,17 +1277,36 @@ impl PaletteView {
             .filter(|s| !rows_of(*s) && said(&words, &[s.label(), section_keywords(*s)]));
         items.extend(about.map(page));
 
-        // A group with something called so goes before one that is only about it: «порт» is
-        // first of all the setting, not what the health of Air looks at.
+        // A group with an exact title-word match goes first, then a prefix match in a title, then
+        // one that is only about it: «port» / «порт» is first of all the setting, not «Português»
+        // or what the health of Air looks at.
         if !q.is_empty() {
-            let named = |g: Group| {
-                items
+            let rank = |g: Group| {
+                if items
+                    .iter()
+                    .any(|i| i.group == g && said_whole(&words, &i.title))
+                {
+                    0u8
+                } else if items
                     .iter()
                     .any(|i| i.group == g && said(&words, &[&i.title]))
+                {
+                    1
+                } else {
+                    2
+                }
             };
-            let groups = [Group::Actions, Group::Torrents, Group::Settings];
-            let after: Vec<Group> = groups.into_iter().filter(|g| !named(*g)).collect();
-            items.sort_by_key(|i| after.contains(&i.group));
+            let ranks = [
+                (Group::Actions, rank(Group::Actions)),
+                (Group::Torrents, rank(Group::Torrents)),
+                (Group::Settings, rank(Group::Settings)),
+            ];
+            items.sort_by_key(|i| {
+                ranks
+                    .iter()
+                    .find(|(g, _)| *g == i.group)
+                    .map_or(2, |(_, r)| *r)
+            });
         }
 
         items

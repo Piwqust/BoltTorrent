@@ -291,11 +291,12 @@ fn step_tab(shown: &[DetailsTab], cur: DetailsTab, right: bool) -> DetailsTab {
     shown[(i + if right { 1 } else { n - 1 }) % n]
 }
 
-/// Two texts with the same values; the one of the current language.
-fn l2(en: String, ru: String) -> String {
+/// Three texts with the same values; the one of the current language.
+fn l2(en: String, ru: String, pt_br: String) -> String {
     match lang() {
         Lang::En => en,
         Lang::Ru => ru,
+        Lang::PtBr => pt_br,
     }
 }
 

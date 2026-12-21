@@ -165,6 +165,7 @@ pub fn page(s: &State, ui: &mut Ui) -> Page {
                 .as_ref()
                 .map(|n| match bolttorrent_setup::i18n::lang() {
                     bolttorrent_setup::i18n::Lang::Ru => format!("сейчас открывает {n}"),
+                    bolttorrent_setup::i18n::Lang::PtBr => format!("{n} abre esses arquivos agora"),
                     bolttorrent_setup::i18n::Lang::En => format!("{n} has them now"),
                 })
                 .unwrap_or_default(),

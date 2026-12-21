@@ -42,6 +42,7 @@ impl AppModel {
             let text = match lang() {
                 Lang::En => format!("BoltTorrent is updated to {}", v.current),
                 Lang::Ru => format!("BoltTorrent обновлён до {}", v.current),
+                Lang::PtBr => format!("O BoltTorrent foi atualizado para {}", v.current),
             };
             let notes = v.news.is_some().then(|| ToastAction {
                 label: L("What's new", "Что нового").to_owned(),
@@ -81,6 +82,7 @@ impl AppModel {
                 match l {
                     Lang::En => format!("BoltTorrent {version} is downloaded"),
                     Lang::Ru => format!("Скачана новая версия: {version}"),
+                    Lang::PtBr => format!("O BoltTorrent {version} foi baixado"),
                 },
                 ToastAction {
                     label: L("Restart and update", "Обновить").to_owned(),
@@ -91,6 +93,7 @@ impl AppModel {
             ),
             (_, Lang::En) => (format!("BoltTorrent {version} is out"), open_updates()),
             (_, Lang::Ru) => (format!("Вышла новая версия: {version}"), open_updates()),
+            (_, Lang::PtBr) => (format!("O BoltTorrent {version} está disponível"), open_updates()),
         };
         self.toast(text, ToastTone::Info, Some(20), Some(action), cx);
     }

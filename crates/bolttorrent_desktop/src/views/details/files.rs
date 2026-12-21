@@ -485,6 +485,7 @@ impl DetailsView {
             l2(
                 format!("{} of {}", found.len(), rows.len()),
                 format!("{} из {}", found.len(), rows.len()),
+                format!("{} de {}", found.len(), rows.len()),
             )
         };
         bar = bar.child(
@@ -612,6 +613,11 @@ impl DetailsView {
                 .child(div().flex_1().text_color(p.text_2).child(l2(
                     format!("{n} selected, {s}"),
                     format!("Выбрано {n}, {s}"),
+                    if sel.len() == 1 {
+                        format!("{n} selecionado, {s}")
+                    } else {
+                        format!("{n} selecionados, {s}")
+                    },
                 )))
                 .child(
                     button(
@@ -1212,7 +1218,7 @@ impl DetailsView {
                 .detach();
             });
             let width = match lang() {
-                Lang::En => 70.,
+                Lang::En | Lang::PtBr => 70.,
                 Lang::Ru => 86.,
             };
             self.select_with_popup(
@@ -1254,7 +1260,11 @@ impl DetailsView {
         if media {
             let h = tc.hash.clone();
             let idx = f.index;
-            let tip = l2(format!("Play “{name}”"), format!("Смотреть «{name}»"));
+            let tip = l2(
+                format!("Play “{name}”"),
+                format!("Смотреть «{name}»"),
+                format!("Reproduzir “{name}”"),
+            );
             act = act.child(
                 icon_button(
                     SharedString::from(format!("ft-play-{idx}")),

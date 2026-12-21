@@ -221,6 +221,7 @@ pub fn about(secs: u64) -> String {
         match lang() {
             Lang::En => format!("about {n}"),
             Lang::Ru => format!("примерно {n}"),
+            Lang::PtBr => format!("cerca de {n}"),
         }
     };
     if h < 0.75 {
@@ -264,8 +265,10 @@ pub fn way(t: &Torrent, now: u64) -> (String, Option<String>) {
     let way = match (lang(), next) {
         (Lang::En, 1) => format!("{} more to the first full copy", bytes(left)),
         (Lang::Ru, 1) => format!("До первой полной копии ещё{NB}{}", bytes(left)),
+        (Lang::PtBr, 1) => format!("Faltam{NB}{} para a primeira cópia completa", bytes(left)),
         (Lang::En, _) => format!("{} more to {}", bytes(left), mile(next)),
         (Lang::Ru, _) => format!("До {} ещё{NB}{}", mile(next), bytes(left)),
+        (Lang::PtBr, _) => format!("Faltam{NB}{} para {}", bytes(left), mile(next)),
     };
     let no_telling = L("so no telling when", "срок не угадать");
     let way = match pace(t, next, left, now) {
@@ -277,16 +280,20 @@ pub fn way(t: &Torrent, now: u64) -> (String, Option<String>) {
         Pace::Limit(r) => match lang() {
             Lang::En => format!("{way}, but seeding stops before that, at {}", ratio(r)),
             Lang::Ru => format!("{way}, но раздача остановится раньше, на{NB}{}", ratio(r)),
+            Lang::PtBr => format!("{way}, mas a semeadura para antes disso, em{NB}{}", ratio(r)),
         },
         Pace::Quiet(s) => {
             let hours = s / HOUR;
             let quiet = match lang() {
                 Lang::En if hours >= 23 => "Nobody has downloaded for a day".to_owned(),
                 Lang::Ru if hours >= 23 => "За сутки никто не качал".to_owned(),
+                Lang::PtBr if hours >= 23 => "Ninguém baixa há um dia".to_owned(),
                 Lang::En if hours > 0 => format!("Nobody has downloaded for {hours}{NB}h"),
                 Lang::Ru if hours > 0 => format!("Уже {hours}{NB}ч никто не качает"),
+                Lang::PtBr if hours > 0 => format!("Ninguém baixa há {hours}{NB}h"),
                 Lang::En => "Nobody is downloading yet".to_owned(),
                 Lang::Ru => "Пока никто не качает".to_owned(),
+                Lang::PtBr => "Ninguém está baixando ainda".to_owned(),
             };
             return (way, Some(format!("{quiet}, {no_telling}")));
         }
@@ -310,6 +317,7 @@ pub fn title(t: &Torrent, now: u64) -> String {
     let so_far = match lang() {
         Lang::En => format!("Sent {sent}, {c_text} the size{rank}"),
         Lang::Ru => format!("Отдано {sent}, это {c_text} от размера{rank}"),
+        Lang::PtBr => format!("Enviados {sent}, {c_text} do tamanho{rank}"),
     };
     format!("{so_far}. {}", to_go(t, now))
 }
@@ -369,8 +377,16 @@ pub fn grown_text(list: &[Grown]) -> String {
         return match (lang(), n) {
             (Lang::En, 1) => format!("{name}\nNow a {rank}, the first copy"),
             (Lang::Ru, 1) => format!("{name}\nТеперь {rank}, первая копия"),
+            (Lang::PtBr, 1) => format!("{name}\nAgora é um {rank}, a primeira cópia"),
             (Lang::En, _) => format!("{name}\nNow a {rank}, {} copies", grouped(n.into())),
             (Lang::Ru, _) => format!("{name}\nТеперь {rank}, {} копий", grouped(n.into())),
+            (Lang::PtBr, _) => {
+                let art = match one.rank {
+                    Rank::Shoot | Rank::Grove => "um",
+                    Rank::Tree | Rank::Forest | Rank::Taiga => "uma",
+                };
+                format!("{name}\nAgora é {art} {rank}, {} cópias", grouped(n.into()))
+            }
         };
     }
     let mut named: Vec<String> = list
@@ -383,6 +399,7 @@ pub fn grown_text(list: &[Grown]) -> String {
         named.push(match lang() {
             Lang::En => format!("and {rest} more"),
             Lang::Ru => format!("и{NB}ещё {rest}"),
+            Lang::PtBr => format!("e{NB}mais {rest}"),
         });
     }
     let head = match lang() {
@@ -391,6 +408,11 @@ pub fn grown_text(list: &[Grown]) -> String {
             let n = list.len() as u64;
             let grew = plural(n, ["", ""], ["Подросла", "Подросли", "Подросли"]);
             format!("{grew} {}", count(n, ["", ""], ["раздача", "раздачи", "раздач"]))
+        }
+        Lang::PtBr => {
+            let n = list.len() as u64;
+            let grew = if n == 1 { "cresceu" } else { "cresceram" };
+            format!("{} {grew}", count(n, ["torrent", "torrents"], ["", "", ""]))
         }
     };
     format!("{head}\n{}", named.join("\n"))

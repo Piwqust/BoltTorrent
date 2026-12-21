@@ -90,7 +90,7 @@ pub const HELP: &str = "bolttorrent: BoltTorrent's window on GPUI + GPUI Kit
   --slow <x>                 the window's animations take x times longer
   --size <W>x<H>             window size in logical pixels (default 1200x820)
   --theme system|dark|light  the theme for this run
-  --lang en|ru               the language for this run
+  --lang en|ru|pt-BR         the language for this run
   --look tablo|classic       the window's look for this run
   --layout <file.json>|default   the panels, columns and tiles for this run (the layout
                              object of window.json); default: the arrangement out of the box
@@ -200,8 +200,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                 )
             }
             "--lang" => {
-                out.lang =
-                    Some(Lang::parse(&value("en or ru")?).ok_or_else(|| bad(&key, "en or ru"))?)
+                out.lang = Some(
+                    Lang::parse(&value("en, ru, or pt-BR")?)
+                        .ok_or_else(|| bad(&key, "en, ru, or pt-BR"))?,
+                )
             }
             "--look" => {
                 out.look = Some(
@@ -450,6 +452,7 @@ mod tests {
         assert_eq!(a.start.tab, Some(5));
         assert_eq!(a.start.brush, Some((12, 7)));
         assert_eq!(a.lang, Some(Lang::Ru));
+        assert_eq!(p(&["--lang", "pt-BR"]).unwrap().lang, Some(Lang::PtBr));
         assert_eq!(a.theme, Some(ThemePref::Light));
         assert_eq!(a.size, Some((1200., 820.)));
         assert_eq!(a.scenario, Scenario::Lost);

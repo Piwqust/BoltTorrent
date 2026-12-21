@@ -85,6 +85,8 @@ fn may_add(p: &Preview, merge: bool) -> anyhow::Result<()> {
                 (Lang::En, Kind::Intake) => "already in the list",
                 (Lang::Ru, Kind::Air) => "уже раздаётся через VPN",
                 (Lang::Ru, Kind::Intake) => "уже есть в списке",
+                (Lang::PtBr, Kind::Air) => "já está sendo semeado pela VPN",
+                (Lang::PtBr, Kind::Intake) => "já está na lista",
             }
         );
     }
@@ -131,6 +133,7 @@ pub async fn add_found(
         let text = match lang() {
             Lang::En => format!("Couldn't add “{name}”: {why}"),
             Lang::Ru => format!("Не удалось добавить «{name}»: {why}"),
+            Lang::PtBr => format!("Não foi possível adicionar “{name}”: {why}"),
         };
         // The add dialog with the link in it, which looks for the files again.
         let again = ToastAction {
@@ -286,6 +289,7 @@ impl LinksView {
                 match lang() {
                     Lang::En => format!("Not a link: {few}. Use magnet:? or http(s)://."),
                     Lang::Ru => format!("Не ссылка: {few}. Нужны magnet:? или http(s)://."),
+                    Lang::PtBr => format!("Não é um link: {few}. Use magnet:? ou http(s)://."),
                 }
             });
             cx.notify();
@@ -365,6 +369,8 @@ impl LinksView {
             let text = match lang() {
                 Lang::En => format!("Added: {added} of {total}"),
                 Lang::Ru => format!("Добавлено: {added} из {total}"),
+                Lang::PtBr if added == 1 => format!("Adicionado: 1 de {total}"),
+                Lang::PtBr => format!("Adicionados: {added} de {total}"),
             };
             let done_all = left.is_empty();
             // Closed meanwhile (and maybe opened again for other links): that one is not touched.
@@ -411,6 +417,8 @@ fn left_out(m: &mut AppModel, left: Vec<String>, cx: &mut Context<AppModel>) {
     let text = match lang() {
         Lang::En => format!("Not added: {links}"),
         Lang::Ru => format!("Не добавлено: {links}"),
+        Lang::PtBr if left.len() == 1 => format!("Não adicionado: {links}"),
+        Lang::PtBr => format!("Não adicionados: {links}"),
     };
     let left = left.join("\n");
     let open = ToastAction {
@@ -521,6 +529,12 @@ impl Render for LinksView {
                     match lang() {
                         Lang::En => format!("{links} ready. Each is checked, then added with all its files."),
                         Lang::Ru => format!("Готово: {links}. Каждая проверяется и добавляется со всеми файлами."),
+                        Lang::PtBr if n == 1 => format!(
+                            "{links} pronto. Ele é verificado e adicionado com todos os seus arquivos."
+                        ),
+                        Lang::PtBr => format!(
+                            "{links} prontos. Cada um é verificado e adicionado com todos os seus arquivos."
+                        ),
                     }
                 },
                 &p,
@@ -641,6 +655,7 @@ impl Render for LinksView {
             let line = match lang() {
                 Lang::En => format!("Adding {} of {all}: {now}", done + 1),
                 Lang::Ru => format!("Добавляем {} из {all}: {now}", done + 1),
+                Lang::PtBr => format!("Adicionando {} de {all}: {now}", done + 1),
             };
             body = body.child(div().mt(px(6.)).child(wait("ln-wait", line, &p)));
         } else if !self.failed.is_empty() {
@@ -654,6 +669,7 @@ impl Render for LinksView {
                 lines.push(match lang() {
                     Lang::En => format!("and {} more", self.failed.len() - 4),
                     Lang::Ru => format!("и ещё {}", self.failed.len() - 4),
+                    Lang::PtBr => format!("e mais {}", self.failed.len() - 4),
                 });
             }
             let head = L(
@@ -698,6 +714,7 @@ impl Render for LinksView {
                 match lang() {
                     Lang::En if n > 1 => format!("Add {n}"),
                     Lang::Ru if n > 1 => format!("Добавить {n}"),
+                    Lang::PtBr if n > 1 => format!("Adicionar {n}"),
                     _ => L("Add", "Добавить").to_owned(),
                 },
                 busy.is_some() || n == 0,

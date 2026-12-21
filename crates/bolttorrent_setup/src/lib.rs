@@ -12,6 +12,7 @@ pub mod error;
 pub mod i18n;
 pub mod payload;
 pub mod plan;
+mod pt_br;
 pub mod run;
 pub mod selfremove;
 pub mod state;

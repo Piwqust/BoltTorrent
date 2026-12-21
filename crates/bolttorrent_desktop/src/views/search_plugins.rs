@@ -60,17 +60,32 @@ fn update_texts(done: &[PluginUpdated], plugins: &[SearchPlugin]) -> (Option<Str
         (true, true) => Some(L("All plugins are up to date", "Все плагины свежие").to_owned()),
         (true, false) => None,
         _ => {
+            let one = list.len() == 1;
             let list = list.join(", ");
-            Some(l2(format!("Updated: {list}"), format!("Обновлено: {list}")))
+            Some(l2(
+                format!("Updated: {list}"),
+                format!("Обновлено: {list}"),
+                if one {
+                    format!("Atualizado: {list}")
+                } else {
+                    format!("Atualizados: {list}")
+                },
+            ))
         }
     };
     let names: Vec<String> = failed.iter().map(|u| name(u)).collect();
+    let one_fail = failed.len() == 1;
     let failed = failed.first().and_then(|u| u.error.as_deref()).map(|e| {
         let names = names.join(", ");
         let why = crate::present::engine_text(e);
         l2(
             format!("Not updated: {names}. {why}"),
             format!("Не обновлено: {names}. {why}"),
+            if one_fail {
+                format!("Não atualizado: {names}. {why}")
+            } else {
+                format!("Não atualizados: {names}. {why}")
+            },
         )
     });
     (updated, failed)
@@ -256,6 +271,7 @@ impl PluginsDialog {
                 l2(
                     format!("\u{201c}{name}\u{201d} removed"),
                     format!("«{name}» удалён"),
+                    format!("\u{201c}{name}\u{201d} removido"),
                 ),
                 ToastTone::Info,
                 Some(UNDO_FOR),
@@ -403,6 +419,7 @@ impl PluginsDialog {
                         l2(
                             format!("\u{201c}{name}\u{201d} {v} installed"),
                             format!("«{name}» {v} установлен"),
+                            format!("\u{201c}{name}\u{201d} {v} instalado"),
                         ),
                         ToastTone::Ok,
                         cx,
@@ -530,8 +547,9 @@ pub fn python_line(v: &PluginsView) -> (String, Option<String>, bool) {
     match py.state {
         PythonState::Ok => (
             l2(
-                format!("Python {}", py.version.clone().unwrap_or_default()),
-                format!("Python {}", py.version.clone().unwrap_or_default()),
+                format!("Python {}", py.version.as_deref().unwrap_or_default()),
+                format!("Python {}", py.version.as_deref().unwrap_or_default()),
+                format!("Python {}", py.version.as_deref().unwrap_or_default()),
             ),
             py.exe.clone(),
             true,
@@ -540,11 +558,15 @@ pub fn python_line(v: &PluginsView) -> (String, Option<String>, bool) {
             l2(
                 format!(
                     "Python {} is too old: plugins need {min} or later",
-                    py.version.clone().unwrap_or_default()
+                    py.version.as_deref().unwrap_or_default()
                 ),
                 format!(
                     "Python {} слишком старый: плагинам нужен {min} или новее",
-                    py.version.clone().unwrap_or_default()
+                    py.version.as_deref().unwrap_or_default()
+                ),
+                format!(
+                    "O Python {} é antigo demais: os plugins precisam do {min} ou superior",
+                    py.version.as_deref().unwrap_or_default()
                 ),
             ),
             py.exe.clone(),
@@ -554,6 +576,7 @@ pub fn python_line(v: &PluginsView) -> (String, Option<String>, bool) {
             l2(
                 "The chosen python.exe doesn't run".into(),
                 "Выбранный python.exe не запускается".into(),
+                "O python.exe escolhido não executa".into(),
             ),
             py.exe.clone(),
             false,
@@ -562,6 +585,7 @@ pub fn python_line(v: &PluginsView) -> (String, Option<String>, bool) {
             l2(
                 format!("Python isn't installed: plugins need Python {min} or later"),
                 format!("Python не установлен: плагинам нужен Python {min} или новее"),
+                format!("O Python não está instalado: os plugins precisam do Python {min} ou superior"),
             ),
             Some(
                 L(
@@ -870,9 +894,11 @@ impl PluginsDialog {
                         .text_size(theme::fs(12.))
                         .text_color(if x.error.is_some() { p.red } else { p.text_3 })
                         .child(match &x.error {
-                            Some(e) => {
-                                l2(format!("Doesn't load: {e}"), format!("Не загружается: {e}"))
-                            }
+                            Some(e) => l2(
+                                format!("Doesn't load: {e}"),
+                                format!("Не загружается: {e}"),
+                                format!("Não carrega: {e}"),
+                            ),
                             None => format!("{}.py", x.id),
                         }),
                 );
@@ -928,6 +954,7 @@ impl PluginsDialog {
                                 l2(
                                     format!("Uninstall {}", x.display_name()),
                                     format!("Удалить {}", x.display_name()),
+                                    format!("Desinstalar {}", x.display_name()),
                                 ),
                                 false,
                                 p,
@@ -1116,6 +1143,11 @@ impl Render for PluginsDialog {
                     d.child(l2(
                         format!("{on} of {n} on"),
                         format!("Включено {on} из {n}"),
+                        if on == 1 {
+                            format!("{on} de {n} ativo")
+                        } else {
+                            format!("{on} de {n} ativos")
+                        },
                     ))
                 })
                 .into_any_element(),

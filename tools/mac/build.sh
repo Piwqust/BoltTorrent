@@ -81,7 +81,7 @@ number=$(date -u +%Y%m%d.%H%M)
 sed -e "s/@VERSION@/$version/" -e "s/@BUILD@/$number/" -e "s/@COMMIT@/${commit:-unknown}/" \
     "$here/Info.plist" > "$app/Contents/Info.plist"
 printf 'APPL????' > "$app/Contents/PkgInfo"
-for l in en ru; do
+for l in en ru pt-BR; do
     mkdir -p "$app/Contents/Resources/$l.lproj"
     plutil -convert binary1 -o "$app/Contents/Resources/$l.lproj/InfoPlist.strings" "$here/$l.lproj/InfoPlist.strings"
 done

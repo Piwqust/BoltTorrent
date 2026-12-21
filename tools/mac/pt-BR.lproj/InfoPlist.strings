@@ -1,0 +1,8 @@
+"BitTorrent file" = "Arquivo BitTorrent";
+"NSLocalNetworkUsageDescription" = "O BoltTorrent encontra peers na sua rede local e solicita ao roteador que abra uma porta para downloads.";
+"NSAppleEventsUsageDescription" = "O BoltTorrent solicita ao sistema que desligue o computador quando tudo terminar de baixar, caso você escolha essa opção.";
+"NSDownloadsFolderUsageDescription" = "O BoltTorrent salva aqui o que baixa e faz semeadura a partir desta pasta.";
+"NSDocumentsFolderUsageDescription" = "O BoltTorrent lê e grava aqui os arquivos dos seus torrents.";
+"NSDesktopFolderUsageDescription" = "O BoltTorrent lê e grava aqui os arquivos dos seus torrents.";
+"NSRemovableVolumesUsageDescription" = "O BoltTorrent lê e grava os arquivos dos seus torrents neste disco.";
+"NSNetworkVolumesUsageDescription" = "O BoltTorrent lê e grava os arquivos dos seus torrents neste disco.";

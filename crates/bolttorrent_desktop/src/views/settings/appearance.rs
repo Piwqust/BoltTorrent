@@ -132,7 +132,7 @@ pub(super) fn aside_width(page_w: f32) -> Option<f32> {
 pub(super) const ASIDE_GAP: f32 = 36.;
 
 /// The names of every theme, for the search.
-const THEME_WORDS: &str = "themes presets night graphite midnight contrast paper sand chalk dark fjord oled frost parchment темы ночь графит полночь контраст бумага песок мел тёмная фьорд иней пергамент";
+const THEME_WORDS: &str = "themes presets night graphite midnight contrast paper sand chalk dark fjord oled frost parchment темы ночь графит полночь контраст бумага песок мел тёмная фьорд иней пергамент temas predefinições predefinicoes noite grafite meia-noite contraste papel areia giz escuro escura fiorde geada pergaminho";
 
 /// Whether the list moved for this wheel event (it has already taken it): it could still go
 /// that way before. A list without overflow, or at its end, leaves the event to the page.
@@ -336,6 +336,7 @@ impl SettingsView {
         let name = match lang() {
             Lang::En => format!("window look “{}”", look_name(l)),
             Lang::Ru => format!("вид окна «{}»", look_name(l)),
+            Lang::PtBr => format!("visual da janela “{}”", look_name(l)),
         };
         self.undoable(Some(name), cx, |this, cx| {
             this.model.update(cx, |m, cx| {
@@ -351,6 +352,7 @@ impl SettingsView {
         let name = match lang() {
             Lang::En => format!("theme “{}”", pr.name()),
             Lang::Ru => format!("тема «{}»", pr.name()),
+            Lang::PtBr => format!("tema “{}”", pr.name()),
         };
         let (look, dark, key) = (pr.look, pr.dark, pr.key);
         self.undoable(Some(name), cx, |this, cx| {
@@ -382,6 +384,7 @@ impl SettingsView {
         let name = match (lang(), rgb) {
             (Lang::En, Some(_)) => format!("accent “{name}”"),
             (Lang::Ru, Some(_)) => format!("акцент «{name}»"),
+            (Lang::PtBr, Some(_)) => format!("cor de destaque “{name}”"),
             (_, None) => L("the theme's own accent", "акцент из темы").to_owned(),
         };
         self.undoable(Some(name), cx, |this, cx| {
@@ -427,7 +430,7 @@ impl SettingsView {
                 .row(
                     ui::Row::new("set-look-row", title)
                         .hint(L("Tablo or Classic", "Табло или Классика"))
-                        .keywords("look tablo classic табло классика")
+                        .keywords("look tablo classic табло классика visual clássico classico")
                         .wide()
                         .control(tiles),
                 )
@@ -560,7 +563,7 @@ impl SettingsView {
             "set-look-mode-row",
             L("Light or dark", "Светлая или тёмная"),
         )
-        .keywords("theme dark light system тема тёмная светлая системная")
+        .keywords("theme dark light system тема тёмная светлая системная tema escuro claro sistema")
         .control(ui::choice("set-look-mode", &items, now, p, |t| {
             Box::new(cx.listener(move |this, _, _, cx| this.pick_mode(t, cx)))
         }))
@@ -796,7 +799,7 @@ impl SettingsView {
                             "The colour of buttons, selection and bars, or your own #RRGGBB.",
                             "Цвет кнопок, выделения и полос или свой #RRGGBB",
                         ))
-                        .keywords("accent colour color hex swatch цвет свой")
+                        .keywords("accent colour color hex swatch цвет свой destaque cor personalizada")
                         .wide()
                         .control(block),
                 )
@@ -1194,6 +1197,7 @@ impl SettingsView {
                         .child(match lang() {
                             Lang::En => format!("“{f}” is not installed; {} stands in.", theme::font_name(now)),
                             Lang::Ru => format!("Шрифта «{f}» нет в\u{a0}системе\u{a0}— вместо него {}", theme::font_name(now)),
+                            Lang::PtBr => format!("“{f}” não está instalada; usando {} no lugar.", theme::font_name(now)),
                         }),
                 )
             });
@@ -1201,7 +1205,7 @@ impl SettingsView {
             SharedString::from(format!("set-font-row-{}", slot.key())),
             slot_title(slot),
         )
-        .keywords("font family typeface шрифт гарнитура")
+        .keywords("font family typeface шрифт гарнитура fonte família familia tipografia")
         .below(below)
         .control(picker)
         .changed(
@@ -1232,6 +1236,7 @@ impl SettingsView {
                 match lang() {
                     Lang::En => format!("{} · default", theme::font_name(family)),
                     Lang::Ru => format!("{} · по умолчанию", theme::font_name(family)),
+                    Lang::PtBr => format!("{} · padrão", theme::font_name(family)),
                 }
             } else {
                 family.to_owned()
@@ -1304,6 +1309,7 @@ impl SettingsView {
         let found = match lang() {
             Lang::En => format!("{count} fonts"),
             Lang::Ru => format!("Шрифтов: {count}"),
+            Lang::PtBr => format!("{count} {}", if count == 1 { "fonte" } else { "fontes" }),
         };
         div()
             .px(px(ui::ROW_X))
@@ -1417,7 +1423,11 @@ impl SettingsView {
             .copied()
             .min_by_key(|n| (i64::from(*n) - i64::from(a.text_size)).abs())
             .unwrap_or(a.text_size);
-        let labels: Vec<String> = TEXT_SIZES.iter().map(|n| format!("{n}\u{a0}%")).collect();
+        let pct = match lang() {
+            Lang::PtBr => "%",
+            Lang::En | Lang::Ru => "\u{a0}%",
+        };
+        let labels: Vec<String> = TEXT_SIZES.iter().map(|n| format!("{n}{pct}")).collect();
         let sizes: Vec<(u32, &str)> = TEXT_SIZES
             .iter()
             .copied()
@@ -1425,7 +1435,7 @@ impl SettingsView {
             .collect();
         let text =
             ui::Row::new("set-text-row", L("Text size", "Размер текста"))
-                .keywords("scale zoom масштаб")
+                .keywords("scale zoom масштаб escala")
                 .control(ui::choice("set-text", &sizes, near, p, |n| {
                     Box::new(cx.listener(move |this, _, _, cx| {
                         this.edit_appearance(cx, |a| a.text_size = n)
@@ -1474,7 +1484,7 @@ impl SettingsView {
             )
         });
         let corners = ui::Row::new("set-corners-row", L("Corners", "Углы"))
-            .keywords("radius rounded скругление")
+            .keywords("radius rounded скругление raio arredondado cantos")
             .control(ui::choice(
                 "set-corners",
                 &corner_items,
@@ -1524,7 +1534,7 @@ impl SettingsView {
                 "«As Windows» follows «Show animations». «Less» keeps the fades and drops the movement.",
                 "«Как в\u{a0}Windows»\u{a0}— по настройке «Показывать анимацию». «Меньше»\u{a0}— без движения, только плавная смена",
             ))
-            .keywords("animation animations анимации движение")
+            .keywords("animation animations анимации движение animação animações animacao animacoes movimento")
             .control(ui::choice("set-motion", &motions, a.motion, p, |v| {
                 Box::new(cx.listener(move |this, _, _, cx| {
                     this.edit_appearance(cx, |a| a.motion = v)
@@ -1555,7 +1565,7 @@ impl SettingsView {
                 "Колесо мыши плавно доводит список до места, а не прыгает на щелчок",
             )
         })
-        .keywords("wheel scroll колесо")
+        .keywords("wheel scroll колесо roda rolagem")
         .on_click(cx.listener(|this, _, _, cx| {
             this.edit_appearance(cx, |a| a.smooth_scroll = !a.smooth_scroll)
         }))
@@ -1604,7 +1614,7 @@ impl SettingsView {
             // Windows' own backdrop: a Mac has no such row.
             .rows(
                 (!cfg!(target_os = "macos")).then(|| {
-                    mica.keywords("transparent backdrop прозрачность фон").help(Term::Mica)
+                    mica.keywords("transparent backdrop прозрачность фон transparente fundo").help(Term::Mica)
                 }),
             )
             .build(p)
@@ -1710,6 +1720,7 @@ impl SettingsView {
                     let text = match lang() {
                         Lang::En => format!("Appearance saved to {}", path.display()),
                         Lang::Ru => format!("Оформление сохранено в {}", path.display()),
+                        Lang::PtBr => format!("Aparência salva em {}", path.display()),
                     };
                     m.toast(text, ToastTone::Info, None, None, cx);
                 }

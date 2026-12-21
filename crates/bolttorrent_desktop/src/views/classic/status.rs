@@ -189,7 +189,6 @@ impl ClassicView {
         // Bigger text needs a wider window for the same parts.
         let w = w / super::ui::text_scale();
         let snap = m.snap.as_deref();
-        let ru = lang() == Lang::Ru;
         // A first start without an adapter says so, not that one is missing.
         let unset = m.needs_adapter();
         let air = m.air_on();
@@ -230,8 +229,10 @@ impl ClassicView {
                     match (lang(), adapter.is_empty()) {
                         (Lang::En, false) => format!("Looking for {adapter}…"),
                         (Lang::Ru, false) => format!("Ищем {adapter}…"),
+                        (Lang::PtBr, false) => format!("Procurando {adapter}…"),
                         (Lang::En, true) => "Looking for the adapter…".to_owned(),
                         (Lang::Ru, true) => "Ищем адаптер…".to_owned(),
+                        (Lang::PtBr, true) => "Procurando o adaptador…".to_owned(),
                     },
                     None,
                 ),
@@ -319,7 +320,8 @@ impl ClassicView {
             let what = match (lang(), picked > 1) {
                 (Lang::En, true) => "Selected:",
                 (Lang::Ru, true) => "Выбрано:",
-                (Lang::En, false) => "Torrents:",
+                (Lang::PtBr, true) => "Selecionados:",
+                (Lang::En | Lang::PtBr, false) => "Torrents:",
                 (Lang::Ru, false) => "Раздач:",
             };
             groups.push(vec![
@@ -443,14 +445,14 @@ impl ClassicView {
                     adapter, address, ..
                 } => {
                     let n = s.air_reach.incoming;
-                    let came = if ru {
-                        format!(
+                    let came = match lang() {
+                        Lang::En => format!(", {} incoming", grouped(n)),
+                        Lang::Ru => format!(
                             ", {} {}",
                             grouped(n),
                             plural(n, ["", ""], ["входящее", "входящих", "входящих"])
-                        )
-                    } else {
-                        format!(", {} incoming", grouped(n))
+                        ),
+                        Lang::PtBr => format!(", {} de entrada", grouped(n)),
                     };
                     div()
                         .flex()
@@ -546,10 +548,12 @@ impl ClassicView {
         if let Some((drive, free)) = self.free.as_ref().filter(|_| shows(StatusItem::Free)) {
             let label = if drive.is_empty() {
                 L("Free:", "Свободно:").to_owned()
-            } else if ru {
-                format!("Свободно на {drive}")
             } else {
-                format!("Free on {drive}")
+                match lang() {
+                    Lang::En => format!("Free on {drive}"),
+                    Lang::Ru => format!("Свободно на {drive}"),
+                    Lang::PtBr => format!("Livre em {drive}"),
+                }
             };
             bar = bar.child(
                 part("cl-sb-free")

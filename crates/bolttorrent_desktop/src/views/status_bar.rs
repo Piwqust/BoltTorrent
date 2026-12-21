@@ -216,6 +216,7 @@ fn conn(c: &ConnStat) -> String {
     match lang() {
         Lang::En => format!("{} of {}", c.successes, c.attempts),
         Lang::Ru => format!("{} из {}", c.successes, c.attempts),
+        Lang::PtBr => format!("{} de {}", c.successes, c.attempts),
     }
 }
 
@@ -230,17 +231,14 @@ impl Render for StatusBarView {
             snap.is_some_and(|s| matches!(s.link, Link::Up { .. }) || s.intake_link.is_up());
         // With a change that is still on its way: the limits answer their menu at once.
         let settings = m.engine_now();
-        let ru = lang() == Lang::Ru;
 
         // The texts of the parts first, then which of them fit (`keep`).
         let st = self.stats.as_ref();
         let peers = st.map(|st| format!("{} {}", L("peers", "пиры"), st.peers_live));
-        let connecting = st.filter(|st| st.peers_connecting > 0).map(|st| {
-            if ru {
-                format!(" · подключаются {}", st.peers_connecting)
-            } else {
-                format!(" · connecting {}", st.peers_connecting)
-            }
+        let connecting = st.filter(|st| st.peers_connecting > 0).map(|st| match lang() {
+            Lang::En => format!(" · connecting {}", st.peers_connecting),
+            Lang::Ru => format!(" · подключаются {}", st.peers_connecting),
+            Lang::PtBr => format!(" · conectando {}", st.peers_connecting),
         });
         let tcp = st.map(|st| {
             let mut tcp = format!("TCP {}", conn(&st.tcp));
@@ -249,8 +247,8 @@ impl Render for StatusBarView {
             }
             tcp
         });
-        let dht = st.map(|st| match (&st.dht, ru) {
-            (Some(d), _) => format!(
+        let dht = st.map(|st| match &st.dht {
+            Some(d) => format!(
                 "DHT {} {}",
                 d.nodes,
                 crate::i18n::plural(
@@ -259,7 +257,7 @@ impl Render for StatusBarView {
                     ["узел", "узла", "узлов"],
                 )
             ),
-            (None, _) => L("DHT off", "DHT выкл").to_owned(),
+            None => L("DHT off", "DHT выкл").to_owned(),
         });
         let session = st.map(|st| {
             format!(
@@ -283,10 +281,10 @@ impl Render for StatusBarView {
                 let show = |k: Option<u32>| k.map_or_else(|| L("none", "нет").to_owned(), kib);
                 let (mut up, down) = (show(up), show(down));
                 if s.speed_mode == SpeedMode::Quiet {
-                    up = if ru {
-                        format!("тихо, {up}")
-                    } else {
-                        format!("quiet, {up}")
+                    up = match lang() {
+                        Lang::En => format!("quiet, {up}"),
+                        Lang::Ru => format!("тихо, {up}"),
+                        Lang::PtBr => format!("silencioso, {up}"),
                     };
                 }
                 format!("{}: ↓ {down} · ↑ {up}", L("limits", "пределы"))
@@ -294,11 +292,13 @@ impl Render for StatusBarView {
 
         let free = self.free.as_ref().map(|(disk, n)| {
             let n = bytes(*n);
-            match (disk.is_empty(), ru) {
-                (true, true) => format!("свободно {n}"),
-                (true, false) => format!("{n} free"),
-                (false, true) => format!("свободно на {disk} {n}"),
-                (false, false) => format!("{n} free on {disk}"),
+            match (disk.is_empty(), lang()) {
+                (true, Lang::En) => format!("{n} free"),
+                (true, Lang::Ru) => format!("свободно {n}"),
+                (true, Lang::PtBr) => format!("{n} livres"),
+                (false, Lang::En) => format!("{n} free on {disk}"),
+                (false, Lang::Ru) => format!("свободно на {disk} {n}"),
+                (false, Lang::PtBr) => format!("{n} livres em {disk}"),
             }
         });
 
@@ -358,24 +358,31 @@ impl Render for StatusBarView {
 
         if let Some(st) = st {
             // The bar keeps qBittorrent's short words; its tooltips say them plainly.
-            let peers_tip = if ru {
-                format!(
-                    "Пиры — другие компьютеры с теми же раздачами.\nПодключены {}, подключаются {} (ещё не ответили), ждут очереди {}, отвалились {}, известны {}",
-                    st.peers_live,
-                    st.peers_connecting,
-                    st.peers_queued,
-                    st.peers_dead,
-                    st.peers_seen
-                )
-            } else {
-                format!(
+            let peers_tip = match lang() {
+                Lang::En => format!(
                     "Peers are other computers with the same torrents.\nConnected {}, connecting {} (no answer yet), waiting their turn {}, dropped {}, known {}",
                     st.peers_live,
                     st.peers_connecting,
                     st.peers_queued,
                     st.peers_dead,
                     st.peers_seen
-                )
+                ),
+                Lang::Ru => format!(
+                    "Пиры — другие компьютеры с теми же раздачами.\nПодключены {}, подключаются {} (ещё не ответили), ждут очереди {}, отвалились {}, известны {}",
+                    st.peers_live,
+                    st.peers_connecting,
+                    st.peers_queued,
+                    st.peers_dead,
+                    st.peers_seen
+                ),
+                Lang::PtBr => format!(
+                    "Peers são outros computadores com os mesmos torrents.\nConectados: {}, conectando: {} (ainda sem resposta), na fila: {}, desconectados: {}, conhecidos: {}",
+                    st.peers_live,
+                    st.peers_connecting,
+                    st.peers_queued,
+                    st.peers_dead,
+                    st.peers_seen
+                ),
             };
             // How they are reached and found: numbers to look at when something is wrong.
             let peers_tip = [Some(peers_tip), tcp, dht]

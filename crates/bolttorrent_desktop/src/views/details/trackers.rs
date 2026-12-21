@@ -34,7 +34,11 @@ pub fn tracker_sub(x: &Tracker) -> String {
         Some(s) if s < 60 => L("replied just now", "ответил только что").to_owned(),
         Some(s) => {
             let d = duration(s);
-            l2(format!("replied {d} ago"), format!("ответил {d} назад"))
+            l2(
+                format!("replied {d} ago"),
+                format!("ответил {d} назад"),
+                format!("respondeu há {d}"),
+            )
         }
         None if x.contacted => L("waiting for a reply", "ждём ответа").to_owned(),
         None => L("not contacted yet", "ещё не спрашивали").to_owned(),
@@ -102,6 +106,7 @@ impl DetailsView {
             l2(
                 format!("Tracker {host} removed"),
                 format!("Трекер {host} убран"),
+                format!("Tracker {host} removido"),
             ),
             L(
                 "Couldn't put the tracker back",
@@ -193,7 +198,11 @@ impl DetailsView {
                                 .child(match x.next_announce_secs {
                                     Some(s) => {
                                         let d = duration(s);
-                                        l2(format!("in {d}"), format!("через {d}"))
+                                        l2(
+                                            format!("in {d}"),
+                                            format!("через {d}"),
+                                            format!("em {d}"),
+                                        )
                                     }
                                     None => "—".to_owned(),
                                 }),
@@ -254,6 +263,7 @@ impl DetailsView {
                             plural(u64::from(s), ["", ""], ["раздаёт", "раздают", "раздают"]),
                             plural(u64::from(l), ["", ""], ["качает", "качают", "качают"]),
                         ),
+                        format!("{s} semeando · {l} baixando"),
                     )
                 }
                 None => String::new(),
@@ -263,7 +273,7 @@ impl DetailsView {
             let next = match x.next_announce_secs {
                 Some(s) => {
                     let d = duration(s);
-                    l2(format!("in {d}"), format!("через {d}"))
+                    l2(format!("in {d}"), format!("через {d}"), format!("em {d}"))
                 }
                 None => "—".to_owned(),
             };
@@ -357,7 +367,11 @@ impl DetailsView {
             SharedString::from(format!("dt-url-rm-{index}")),
             glyph::DELETE,
             false,
-            &l2(format!("Remove {url}"), format!("Убрать {url}")),
+            &l2(
+                format!("Remove {url}"),
+                format!("Убрать {url}"),
+                format!("Remover {url}"),
+            ),
             p,
         )
         .debug_selector(move || format!("dt-url-rm-{index}"))

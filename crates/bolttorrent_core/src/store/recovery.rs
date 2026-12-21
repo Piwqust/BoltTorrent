@@ -81,28 +81,49 @@ impl Recovery {
     }
 
     pub fn message(&self, ru: bool) -> String {
+        self.message_for(if ru { "ru" } else { "en" })
+    }
+
+    pub fn message_for(&self, lang: &str) -> String {
         let date = &self.date;
         let (air, intake) = (self.air, self.intake);
         let count = air + intake;
         let dir = self.root.display();
-        let comparison = match (ru, self.diff) {
-            (true, Some((a, b, c))) => format!(
-                "Только в копии — {a}. Только в основном списке — {b}. Другая папка или пауза — {c}."
-            ),
-            (false, Some((a, b, c))) => format!(
-                "Only in backup: {a}. Only in current list: {b}. Different folder or pause: {c}."
-            ),
-            (true, None) => "Сравнить задачи нельзя. Основной список недоступен.".into(),
-            (false, None) => "The current list is unavailable for comparison.".into(),
-        };
-        if ru {
-            format!(
-                "Не удалось загрузить список раздач.\n\nКопия от {date}\nТоррентов — {count}: {intake} в обычной сети, {air} через VPN.\n{comparison}\n\nПапка данных\n{dir}\n\nЕсли исходный файл сохранился, его копия останется в этой папке под именем «seeds.json.damaged-…». Вернутся настройки движка и старые задачи, включая автоматические действия.\n\nВосстановить список из копии и запустить BoltTorrent?"
-            )
-        } else {
-            format!(
-                "The torrent list could not be loaded.\n\nBackup from {date}\n{count} torrents: {intake} on the regular network, {air} through the VPN.\n{comparison}\n\nData folder\n{dir}\n\nAny existing file will be kept as seeds.json.damaged-… in this folder. Previous engine settings, tasks and automatic actions will return.\n\nRestore this backup and start BoltTorrent?"
-            )
+        match lang {
+            "ru" => {
+                let comparison = match self.diff {
+                    Some((a, b, c)) => format!(
+                        "Только в копии — {a}. Только в основном списке — {b}. Другая папка или пауза — {c}."
+                    ),
+                    None => "Сравнить задачи нельзя. Основной список недоступен.".into(),
+                };
+                format!(
+                    "Не удалось загрузить список раздач.\n\nКопия от {date}\nТоррентов — {count}: {intake} в обычной сети, {air} через VPN.\n{comparison}\n\nПапка данных\n{dir}\n\nЕсли исходный файл сохранился, его копия останется в этой папке под именем «seeds.json.damaged-…». Вернутся настройки движка и старые задачи, включая автоматические действия.\n\nВосстановить список из копии и запустить BoltTorrent?"
+                )
+            }
+            "pt-BR" | "pt-br" | "pt_BR" | "pt_br" | "pt" => {
+                let comparison = match self.diff {
+                    Some((a, b, c)) => format!(
+                        "Somente no backup: {a}. Somente na lista atual: {b}. Pasta ou pausa diferente: {c}."
+                    ),
+                    None => "A lista atual não está disponível para comparação.".into(),
+                };
+                let torrents = if count == 1 { "torrent" } else { "torrents" };
+                format!(
+                    "Não foi possível carregar a lista de torrents.\n\nBackup de {date}\n{count} {torrents}: {intake} na rede normal, {air} pela VPN.\n{comparison}\n\nPasta de dados\n{dir}\n\nQualquer arquivo existente será mantido como seeds.json.damaged-… nesta pasta. As configurações anteriores do motor, tarefas e ações automáticas serão restauradas.\n\nRestaurar este backup e iniciar o BoltTorrent?"
+                )
+            }
+            _ => {
+                let comparison = match self.diff {
+                    Some((a, b, c)) => format!(
+                        "Only in backup: {a}. Only in current list: {b}. Different folder or pause: {c}."
+                    ),
+                    None => "The current list is unavailable for comparison.".into(),
+                };
+                format!(
+                    "The torrent list could not be loaded.\n\nBackup from {date}\n{count} torrents: {intake} on the regular network, {air} through the VPN.\n{comparison}\n\nData folder\n{dir}\n\nAny existing file will be kept as seeds.json.damaged-… in this folder. Previous engine settings, tasks and automatic actions will return.\n\nRestore this backup and start BoltTorrent?"
+                )
+            }
         }
     }
 
@@ -146,6 +167,7 @@ mod tests {
         let offer = Recovery::inspect(root).unwrap().unwrap();
         assert_eq!(offer.diff, Some((0, 1, 0)));
         assert!(offer.message(true).contains("Только в основном списке — 1"));
+        assert!(offer.message_for("pt-BR").contains("Somente na lista atual: 1"));
         drop(offer);
         assert_eq!(fs::read(&main).unwrap(), bad);
         Recovery::inspect(root).unwrap().unwrap().restore().unwrap();

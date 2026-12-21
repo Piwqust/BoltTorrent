@@ -44,11 +44,12 @@ pub(crate) fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
-/// The text in the current language, when both are made at run time.
-pub(crate) fn l2(en: String, ru: String) -> String {
+/// The text in the current language, when all are made at run time.
+pub(crate) fn l2(en: String, ru: String, pt_br: String) -> String {
     match lang() {
         Lang::En => en,
         Lang::Ru => ru,
+        Lang::PtBr => pt_br,
     }
 }
 
@@ -96,8 +97,8 @@ pub(crate) fn no_source() -> &'static str {
     )
 }
 
-/// "7 Dec 2026, 12:50" / "7 дек. 2026 г., 12:50": the `title` of a date cell
-/// (`toLocaleString` with `dateStyle: medium, timeStyle: short`).
+/// "7 Dec 2026, 12:50" / "7 дек. 2026 г., 12:50" / "7 de dez. de 2026, 12:50": the `title` of a
+/// date cell (`toLocaleString` with `dateStyle: medium, timeStyle: short`).
 pub(crate) fn full_date(unix: u64) -> String {
     const EN: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec",
@@ -116,12 +117,17 @@ pub(crate) fn full_date(unix: u64) -> String {
         "нояб.",
         "дек.",
     ];
+    const PT_BR: [&str; 12] = [
+        "jan.", "fev.", "mar.", "abr.", "mai.", "jun.", "jul.", "ago.", "set.", "out.", "nov.",
+        "dez.",
+    ];
     let d = local(unix);
     let (day, m, y) = (d.day(), d.month0() as usize, d.year());
     let (h, min) = (d.hour(), d.minute());
     match lang() {
         Lang::En => format!("{day} {} {y}, {h:02}:{min:02}", EN[m]),
         Lang::Ru => format!("{day} {} {y} г., {h:02}:{min:02}", RU[m]),
+        Lang::PtBr => format!("{day} de {} de {y}, {h:02}:{min:02}", PT_BR[m]),
     }
 }
 
@@ -439,11 +445,13 @@ pub fn expr_error(p: &str, use_regex: bool) -> Option<String> {
         l2(
             format!("This regular expression has an error: {why}."),
             format!("В регулярном выражении ошибка: {why}."),
+            format!("Esta expressão regular tem um erro: {why}."),
         )
     } else {
         l2(
             format!("This /regex/ has an error: {why}. Fix it or use plain words."),
             format!("В этом /выражении/ ошибка: {why}. Исправьте его или напишите просто слова."),
+            format!("Esta /regex/ tem um erro: {why}. Corrija-a ou use palavras comuns."),
         )
     })
 }
@@ -496,6 +504,7 @@ pub fn clone_rule(r: &RssRule, taken: &[RssRule]) -> RssRule {
     let base = match lang() {
         Lang::En => format!("{} (copy)", r.name.trim()),
         Lang::Ru => format!("{} (копия)", r.name.trim()),
+        Lang::PtBr => format!("{} (cópia)", r.name.trim()),
     };
     let mut name = base.clone();
     let mut n = 2;
@@ -944,6 +953,7 @@ impl RssView {
                 l2(
                     format!("Folder \u{201c}{name}\u{201d} removed; its feeds moved up"),
                     format!("Папка «{name}» убрана, её ленты поднялись выше"),
+                    format!("Pasta \u{201c}{name}\u{201d} removida; seus feeds subiram um nível"),
                 ),
                 ToastTone::Info,
                 Some(UNDO_FOR),
@@ -1280,6 +1290,7 @@ impl RssView {
         let what = l2(
             format!("Couldn't change \u{201c}{name}\u{201d}"),
             format!("Не удалось изменить «{name}»"),
+            format!("Não foi possível alterar \u{201c}{name}\u{201d}"),
         );
         let call = self
             .model
@@ -1302,6 +1313,7 @@ impl RssView {
         let what = l2(
             format!("Couldn't remove \u{201c}{name}\u{201d}"),
             format!("Не удалось удалить «{name}»"),
+            format!("Não foi possível remover \u{201c}{name}\u{201d}"),
         );
         let call = self.model.read(cx).backend().rss_remove_feed(&id);
         self.run(what, call, cx, move |this, ok, cx| {
@@ -1315,6 +1327,7 @@ impl RssView {
                 l2(
                     format!("Feed \u{201c}{name}\u{201d} removed"),
                     format!("Лента «{name}» удалена"),
+                    format!("Feed \u{201c}{name}\u{201d} removido"),
                 ),
                 cx,
             );
@@ -1669,6 +1682,7 @@ impl RssView {
                             l2(
                                 format!("Rules saved for qBittorrent: {shown}"),
                                 format!("Правила сохранены для qBittorrent: {shown}"),
+                                format!("Regras salvas para o qBittorrent: {shown}"),
                             ),
                             cx,
                         );
@@ -1731,6 +1745,11 @@ impl RssView {
                     l2(
                         format!("{n} rules read; save them to keep them"),
                         format!("Прочитано правил: {n}; сохраните, чтобы они остались"),
+                        if n == 1 {
+                            "1 regra lida; salve para mantê-la".into()
+                        } else {
+                            format!("{n} regras lidas; salve para mantê-las")
+                        },
                     ),
                     cx,
                 );
@@ -1739,6 +1758,13 @@ impl RssView {
                         l2(
                             format!("Switched off, as their expressions don't work here: {off}"),
                             format!("Выключено, потому что выражения здесь не работают: {off}"),
+                            if off == 1 {
+                                format!("Desativada, pois suas expressões não funcionam aqui: {off}")
+                            } else {
+                                format!(
+                                    "Desativadas, pois suas expressões não funcionam aqui: {off}"
+                                )
+                            },
                         ),
                         cx,
                     );
@@ -2108,6 +2134,7 @@ impl RssView {
                         Some(f) => l2(
                             format!("New folder in \u{201c}{}\u{201d}", folder_name(f)),
                             format!("Новая папка в «{}»", folder_name(f)),
+                            format!("Nova pasta em \u{201c}{}\u{201d}", folder_name(f)),
                         ),
                         None => L("New folder", "Новая папка").to_owned(),
                     },
@@ -2399,6 +2426,7 @@ impl RssView {
                                 Some(f) => l2(
                                     format!("Add a feed to \u{201c}{}\u{201d}", folder_name(f)),
                                     format!("Добавить ленту в «{}»", folder_name(f)),
+                                    format!("Adicionar um feed em \u{201c}{}\u{201d}", folder_name(f)),
                                 ),
                                 None => L("Add a feed", "Добавить ленту").to_owned(),
                             }),
@@ -2530,6 +2558,7 @@ impl RssView {
             Some(t) => l2(
                 format!("refreshed {}", ago(t, now)),
                 format!("обновлена {}", ago(t, now)),
+                format!("atualizado {}", ago(t, now)),
             ),
             None => L("not refreshed yet", "ещё не обновлялась").to_owned(),
         };
@@ -2618,6 +2647,7 @@ impl RssView {
                     l2(
                         format!("Refresh \u{201c}{name}\u{201d}"),
                         format!("Обновить «{name}»"),
+                        format!("Atualizar \u{201c}{name}\u{201d}"),
                     ),
                     busy,
                     p,
@@ -2640,6 +2670,7 @@ impl RssView {
                         l2(
                             format!("Remove \u{201c}{name}\u{201d}"),
                             format!("Удалить «{name}»"),
+                            format!("Remover \u{201c}{name}\u{201d}"),
                         ),
                         false,
                         p,
@@ -3082,6 +3113,10 @@ impl RssView {
                         "Обновите сейчас или подождите: ленты проверяются раз в {}.",
                         duration(u64::from(mins) * 60)
                     ),
+                    format!(
+                        "Atualize agora ou aguarde: os feeds são verificados a cada {}.",
+                        duration(u64::from(mins) * 60)
+                    ),
                 ),
                 Some(
                     btn(
@@ -3128,10 +3163,11 @@ impl RssView {
             (false, true) => 170.,
             (false, false) => 150.,
         } * s;
-        // «вчера в 23:13» needs less than "yesterday at 23:13".
+        // «вчера в 23:13» / «ontem às 23:13» needs less than "yesterday at 23:13".
         let date_w = match lang() {
             Lang::En => 150.,
             Lang::Ru => 128.,
+            Lang::PtBr => 136.,
         } * s;
         let size_w = 84. * s;
         // Too little left for the titles (960 px, larger text): the date goes under the title
@@ -3266,6 +3302,7 @@ impl RssView {
             let dl_label = l2(
                 format!("Download {}", it.title),
                 format!("Скачать {}", it.title),
+                format!("Baixar {}", it.title),
             );
             // Taken already: the status says so, and taking it again is a quiet square button
             // (a button all the same, not words that look like text). An item whose link may
@@ -3302,6 +3339,7 @@ impl RssView {
                             l2(
                                 format!("Download {} again", it.title),
                                 format!("Скачать {} ещё раз", it.title),
+                                format!("Baixar {} novamente", it.title),
                             )
                         } else {
                             dl_label

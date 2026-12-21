@@ -161,11 +161,13 @@ impl TitleBarView {
                     match lang() {
                         Lang::En => format!("Split into «{air}» and «{intake}»"),
                         Lang::Ru => format!("Разделить на «{air}» и «{intake}»"),
+                        Lang::PtBr => format!("Separar em “{air}” e “{intake}”"),
                     }
                 } else {
                     match lang() {
                         Lang::En => format!("Merge «{air}» and «{intake}» into one tab"),
                         Lang::Ru => format!("Объединить «{air}» и «{intake}» в одну вкладку"),
+                        Lang::PtBr => format!("Mesclar “{air}” e “{intake}” em uma aba"),
                     }
                 };
                 menu = menu.item(
@@ -181,6 +183,7 @@ impl TitleBarView {
                 let label = match lang() {
                     Lang::En => format!("Show «{}»", tabs.name(TabId::Stats)),
                     Lang::Ru => format!("Показать «{}»", tabs.name(TabId::Stats)),
+                    Lang::PtBr => format!("Mostrar “{}”", tabs.name(TabId::Stats)),
                 };
                 menu = menu.item(
                     PopupMenuItem::new(label).on_click(edit(|tabs, _| tabs.stats_hidden = false)),
@@ -190,6 +193,7 @@ impl TitleBarView {
                 let label = match lang() {
                     Lang::En => format!("Back to «{}»", t.default_name()),
                     Lang::Ru => format!("Вернуть название «{}»", t.default_name()),
+                    Lang::PtBr => format!("Voltar para “{}”", t.default_name()),
                 };
                 menu = menu
                     .item(PopupMenuItem::new(label).on_click(edit(|tabs, t| tabs.set_name(t, ""))));
@@ -351,6 +355,7 @@ fn pill(p: &Palette, m: &AppModel) -> Pill {
     let port = |n: Option<u16>| match (n, lang()) {
         (Some(n), Lang::En) => format!(", port {n}"),
         (Some(n), Lang::Ru) => format!(", порт {n}"),
+        (Some(n), Lang::PtBr) => format!(", porta {n}"),
         (None, _) => String::new(),
     };
     if m.mode == Kind::Intake {
@@ -402,6 +407,13 @@ fn pill(p: &Palette, m: &AppModel) -> Pill {
                     match lang() {
                         Lang::En => format!(" Also on: {list}."),
                         Lang::Ru => format!(" Включены {list}."),
+                        Lang::PtBr => {
+                            if extras.len() == 1 {
+                                format!(" Também ativo: {list}.")
+                            } else {
+                                format!(" Também ativos: {list}.")
+                            }
+                        }
                     }
                 });
                 let label = short.to_owned();
@@ -414,11 +426,18 @@ fn pill(p: &Palette, m: &AppModel) -> Pill {
                         "Всё, кроме раздачи через VPN, идёт через обычный интернет{}. Без адаптера VPN это не останавливается.",
                         port(*n)
                     ),
+                    (Lang::PtBr, true, n) => format!(
+                        "Tudo, exceto a semeadura via VPN, usa sua conexão comum com a internet{}. Continua funcionando se o adaptador VPN cair.",
+                        port(*n)
+                    ),
                     (Lang::En, false, Some(n)) => format!(
                         "BoltTorrent takes connections on port {n}. Click for the network settings."
                     ),
                     (Lang::Ru, false, Some(n)) => format!(
                         "BoltTorrent принимает подключения на порту {n}. Щёлкните, чтобы открыть настройки сети."
+                    ),
+                    (Lang::PtBr, false, Some(n)) => format!(
+                        "O BoltTorrent recebe conexões na porta {n}. Clique para abrir as configurações de rede."
                     ),
                     (_, false, None) => L(
                         "Click for the network settings.",
@@ -437,8 +456,10 @@ fn pill(p: &Palette, m: &AppModel) -> Pill {
             &match (lang(), &name) {
                 (Lang::En, Some(n)) => format!("Checking {n}…"),
                 (Lang::Ru, Some(n)) => format!("Проверяем {n}…"),
+                (Lang::PtBr, Some(n)) => format!("Verificando {n}…"),
                 (Lang::En, None) => "Checking the adapter…".to_owned(),
                 (Lang::Ru, None) => "Проверяем адаптер…".to_owned(),
+                (Lang::PtBr, None) => "Verificando o adaptador…".to_owned(),
             },
             L("Checking…", "Проверка…"),
             L(
@@ -504,6 +525,12 @@ fn pill(p: &Palette, m: &AppModel) -> Pill {
                     format!("Только через {adapter}"),
                     format!(
                         "Эфир, раздача через VPN, идёт только через {adapter} ({where_}). Если адаптер пропадёт, Эфир сразу остановится, а остальное продолжит работать. Щёлкните, чтобы открыть «Здоровье Эфира»."
+                    ),
+                ),
+                Lang::PtBr => (
+                    format!("Apenas {adapter} · kill switch"),
+                    format!(
+                        "O Air, semeadura via VPN, passa apenas por {adapter} ({where_}). Se o adaptador desaparecer, o Air para na hora; o restante continua funcionando. Clique para ver a saúde do Air."
                     ),
                 ),
             };
@@ -832,15 +859,21 @@ impl Render for TitleBarView {
                     " · {count} {}",
                     crate::i18n::plural(count as u64, ["", ""], ["отдаёт", "отдают", "отдают"])
                 ),
+                (TabId::Air, Lang::PtBr) => format!(" · {count} semeando"),
                 (TabId::Intake, Lang::En) => format!(" · {count} downloading"),
                 (TabId::Intake, Lang::Ru) => format!(
                     " · {count} {}",
                     crate::i18n::plural(count as u64, ["", ""], ["качается", "качаются", "качаются"])
                 ),
+                (TabId::Intake, Lang::PtBr) => format!(" · {count} baixando"),
                 (TabId::All, Lang::En) => format!(" · {count} active"),
                 (TabId::All, Lang::Ru) => format!(
                     " · {count} {}",
                     crate::i18n::plural(count as u64, ["", ""], ["активна", "активны", "активны"])
+                ),
+                (TabId::All, Lang::PtBr) => format!(
+                    " · {count} {}",
+                    if count == 1 { "ativo" } else { "ativos" }
                 ),
                 (TabId::Stats, _) => String::new(),
             };
@@ -851,6 +884,10 @@ impl Render for TitleBarView {
                 ),
                 Lang::Ru => format!(
                     "{what}{counted} (Ctrl+{}) · двойной щелчок — переименовать, правый — ещё",
+                    slot + 1
+                ),
+                Lang::PtBr => format!(
+                    "{what}{counted} (Ctrl+{}) · clique duplo para renomear, clique direito para mais",
                     slot + 1
                 ),
             };
@@ -1175,10 +1212,13 @@ impl Render for TitleBarView {
         let speed_tip = match (&limits, quiet_on, lang()) {
             (None, _, Lang::En) => "No speed limits. Click to set one\nCtrl+Shift+Q: Quiet mode at once".to_owned(),
             (None, _, Lang::Ru) => "Скорость без пределов. Щёлкните, чтобы задать предел\nCtrl+Shift+Q — сразу тихий режим".to_owned(),
+            (None, _, Lang::PtBr) => "Sem limites de velocidade. Clique para definir\nCtrl+Shift+Q: Modo silencioso na hora".to_owned(),
             (Some(l), true, Lang::En) => format!("Quiet mode: {l}. Click to change the limits\nCtrl+Shift+Q: back to full speed"),
             (Some(l), true, Lang::Ru) => format!("Тихий режим: {l}. Щёлкните, чтобы сменить пределы\nCtrl+Shift+Q — вернуть полную скорость"),
+            (Some(l), true, Lang::PtBr) => format!("Modo silencioso: {l}. Clique para alterar os limites\nCtrl+Shift+Q: voltar à velocidade total"),
             (Some(l), false, Lang::En) => format!("Speed limits: {l}. Click to change them\nCtrl+Shift+Q: Quiet mode at once"),
             (Some(l), false, Lang::Ru) => format!("Пределы скорости: {l}. Щёлкните, чтобы сменить\nCtrl+Shift+Q — сразу тихий режим"),
+            (Some(l), false, Lang::PtBr) => format!("Limites de velocidade: {l}. Clique para alterá-los\nCtrl+Shift+Q: Modo silencioso na hora"),
         };
         let speed_face = div()
             .relative()

@@ -45,6 +45,7 @@ fn history_len(t: &str) -> Result<u32, String> {
         _ => Err(tr(
             "A whole number from 0 to 500".into(),
             "Нужно целое число от 0 до 500".into(),
+            "Um número inteiro de 0 a 500".into(),
         )),
     }
 }
@@ -251,7 +252,15 @@ impl SettingsView {
                 )
                 .to_owned()
             } else {
-                tr(format!("{on} of {n} on."), format!("Включено {on} из {n}."))
+                tr(
+                    format!("{on} of {n} on."),
+                    format!("Включено {on} из {n}."),
+                    if on == 1 {
+                        format!("1 de {n} ativado.")
+                    } else {
+                        format!("{on} de {n} ativados.")
+                    },
+                )
             })
             .keywords("nova qbittorrent")
             .control(
@@ -277,6 +286,7 @@ impl SettingsView {
                     None => tr(
                         format!("{py_line}, found by itself"),
                         format!("{py_line}, нашёлся сам"),
+                        format!("{py_line}, encontrado automaticamente"),
                     ),
                 }
             }

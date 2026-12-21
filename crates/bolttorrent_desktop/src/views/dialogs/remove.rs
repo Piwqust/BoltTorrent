@@ -109,14 +109,24 @@ fn removed_text(deleted: usize, removed: usize, bin: bool) -> Option<String> {
     let with = match (lang(), bin) {
         (Lang::En, false) => format!("Deleted with files: {deleted}"),
         (Lang::Ru, false) => format!("Удалено с файлами: {deleted}"),
+        (Lang::PtBr, false) if deleted == 1 => format!("Excluído com os arquivos: {deleted}"),
+        (Lang::PtBr, false) => format!("Excluídos com os arquivos: {deleted}"),
         (Lang::En, true) => here(format!("Removed, files in the Recycle Bin: {deleted}")),
         (Lang::Ru, true) => format!("Удалено, файлы в\u{a0}корзине: {deleted}"),
+        (Lang::PtBr, true) if deleted == 1 => {
+            here(format!("Removido, arquivos na Lixeira: {deleted}"))
+        }
+        (Lang::PtBr, true) => here(format!("Removidos, arquivos na Lixeira: {deleted}")),
     };
     let only = |first: bool| match (lang(), first) {
         (Lang::En, true) => format!("Removed from the list: {removed}"),
         (Lang::En, false) => format!("removed from the list: {removed}"),
         (Lang::Ru, true) => format!("Убрано из списка: {removed}"),
         (Lang::Ru, false) => format!("убрано из списка: {removed}"),
+        (Lang::PtBr, true) if removed == 1 => format!("Removido da lista: {removed}"),
+        (Lang::PtBr, true) => format!("Removidos da lista: {removed}"),
+        (Lang::PtBr, false) if removed == 1 => format!("removido da lista: {removed}"),
+        (Lang::PtBr, false) => format!("removidos da lista: {removed}"),
     };
     match (deleted, removed) {
         (0, 0) => None,
@@ -161,7 +171,7 @@ impl Render for RemoveView {
         let one = (list.len() == 1).then(|| &list[0]);
         let name = match one {
             Some(t) => match lang() {
-                Lang::En => format!("“{}”", t.name),
+                Lang::En | Lang::PtBr => format!("“{}”", t.name),
                 Lang::Ru => format!("«{}»", t.name),
             },
             None => count(
@@ -174,10 +184,13 @@ impl Render for RemoveView {
         let title = match (lang(), air, with_files) {
             (Lang::En, true, _) => format!("Stop seeding {name} through the VPN?"),
             (Lang::Ru, true, _) => format!("Убрать {name} из раздачи через VPN?"),
+            (Lang::PtBr, true, _) => format!("Parar de semear {name} pela VPN?"),
             (Lang::En, false, true) => format!("Delete {name} and the downloaded files?"),
             (Lang::Ru, false, true) => format!("Удалить {name} вместе с файлами?"),
+            (Lang::PtBr, false, true) => format!("Excluir {name} e os arquivos baixados?"),
             (Lang::En, false, false) => format!("Remove {name} from the list?"),
             (Lang::Ru, false, false) => format!("Убрать {name} из списка?"),
+            (Lang::PtBr, false, false) => format!("Remover {name} da lista?"),
         };
         let intake_bytes: u64 = list
             .iter()
@@ -195,8 +208,10 @@ impl Render for RemoveView {
             let text = match (lang(), &folder) {
                 (Lang::En, Some(_)) => "Seeding stops. The files in ",
                 (Lang::Ru, Some(_)) => "Раздача остановится. Файлы в ",
+                (Lang::PtBr, Some(_)) => "A semeadura para. Os arquivos em ",
                 (Lang::En, None) => "Seeding stops. The files",
                 (Lang::Ru, None) => "Раздачи остановятся. Файлы",
+                (Lang::PtBr, None) => "A semeadura para. Os arquivos",
             };
             let rest = L(
                 " stay where they are — BoltTorrent never deletes them. Its upload count is lost.",
@@ -240,12 +255,18 @@ impl Render for RemoveView {
                 (Lang::Ru, true) => {
                     format!("Её файлы ({size}) останутся на диске, если не отметить ниже.")
                 }
+                (Lang::PtBr, true) => {
+                    format!("Os arquivos dele ({size}) ficam no disco, a menos que você marque a caixa abaixo.")
+                }
                 (Lang::En, false) => format!(
                     "What's already downloaded ({size}) stays on disk unless you tick the box below."
                 ),
                 (Lang::Ru, false) => {
                     format!("Уже скачанное ({size}) останется на диске, если не отметить ниже.")
                 }
+                (Lang::PtBr, false) => format!(
+                    "O que já foi baixado ({size}) fica no disco, a menos que você marque a caixa abaixo."
+                ),
             };
             let mut text = format!("{what} {files}");
             if list.iter().any(|t| t.kind == Kind::Air) {
@@ -261,10 +282,16 @@ impl Render for RemoveView {
                 (Lang::Ru, false) => format!(
                     "Удалить и скачанные файлы ({size}) — без корзины, вернуть будет нельзя"
                 ),
+                (Lang::PtBr, false) => here(format!(
+                    "Excluir também os arquivos baixados ({size}) — eles não vão para a Lixeira e não podem ser restaurados"
+                )),
                 (Lang::En, true) => {
                     here(format!("Also move the downloaded files ({size}) to the Recycle Bin"))
                 }
                 (Lang::Ru, true) => format!("Убрать и скачанные файлы ({size}) в\u{a0}корзину"),
+                (Lang::PtBr, true) => here(format!(
+                    "Mover também os arquivos baixados ({size}) para a Lixeira"
+                )),
             };
             // Red is for what cannot be taken back.
             let for_good = with_files && !bin;

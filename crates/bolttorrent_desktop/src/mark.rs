@@ -124,6 +124,7 @@ impl Mark {
                 match lang() {
                     Lang::En => format!("Receiving nothing for {d}"),
                     Lang::Ru => format!("Стоит, ничего не приходит {d}"),
+                    Lang::PtBr => format!("Sem receber nada há {d}"),
                 }
             }
             Mark::Silent { secs } => {
@@ -131,6 +132,7 @@ impl Mark {
                 match (lang(), secs.map(duration)) {
                     (Lang::En, Some(d)) => format!("{name} for {d}"),
                     (Lang::Ru, Some(d)) => format!("{name} {d}"),
+                    (Lang::PtBr, Some(d)) => format!("{name} há {d}"),
                     (_, None) => name.to_owned(),
                 }
             }
@@ -139,27 +141,38 @@ impl Mark {
 
     /// The sentence that explains it.
     pub fn text(&self) -> String {
-        let ru = lang() == Lang::Ru;
+        let l = lang();
         match *self {
             Mark::WontFinish { have } => {
                 let share = percent(f64::from(have));
-                if ru {
-                    format!("Раздающих нет, а у подключённых пиров вместе только {share} кусков. Остальное появится, только если придёт раздающий.")
-                } else {
-                    format!("There are no seeds, and the connected peers together have only {share} of the pieces. The rest comes only if a seed does.")
+                match l {
+                    Lang::En => format!(
+                        "There are no seeds, and the connected peers together have only {share} of the pieces. The rest comes only if a seed does."
+                    ),
+                    Lang::Ru => format!(
+                        "Раздающих нет, а у подключённых пиров вместе только {share} кусков. Остальное появится, только если придёт раздающий."
+                    ),
+                    Lang::PtBr => format!(
+                        "Não há seeds, e os peers conectados juntos têm apenas {share} das partes. O restante só virá se aparecer um seed."
+                    ),
                 }
             }
             Mark::Stands { alone, seeders, .. } => {
-                let why = match (alone, ru) {
+                let why = match (alone, l) {
                     // How long there have been none is not known, only that there are none now.
-                    (true, true) => "Сейчас не подключён ни один пир",
-                    (true, false) => "No peer is connected now",
-                    (false, true) => "Пиры подключены, но не прислали ни байта",
-                    (false, false) => "Peers are connected but have not sent a byte",
+                    (true, Lang::En) => "No peer is connected now",
+                    (true, Lang::Ru) => "Сейчас не подключён ни один пир",
+                    (true, Lang::PtBr) => "Nenhum peer está conectado agora",
+                    (false, Lang::En) => "Peers are connected but have not sent a byte",
+                    (false, Lang::Ru) => "Пиры подключены, но не прислали ни байта",
+                    (false, Lang::PtBr) => {
+                        "Há peers conectados, mas eles não enviaram um único byte"
+                    }
                 };
-                let swarm = match (seeders, ru) {
-                    (Some(n), true) => format!("; раздающих в рое {n}"),
-                    (Some(n), false) => format!("; seeds in the swarm: {n}"),
+                let swarm = match (seeders, l) {
+                    (Some(n), Lang::En) => format!("; seeds in the swarm: {n}"),
+                    (Some(n), Lang::Ru) => format!("; раздающих в рое {n}"),
+                    (Some(n), Lang::PtBr) => format!("; seeds no enxame: {n}"),
                     (None, _) => String::new(),
                 };
                 let advice = L(
@@ -169,22 +182,38 @@ impl Mark {
                 format!("{why}{swarm}. {advice}")
             }
             Mark::Few { seeders, copies } => {
-                let swarm = seeders.map(|n| match (n, ru) {
-                    (0, true) => "В рое нет раздающих".to_owned(),
-                    (0, false) => "The swarm has no seeds".to_owned(),
-                    (n, true) => format!(
+                let swarm = seeders.map(|n| match (n, l) {
+                    (0, Lang::En) => "The swarm has no seeds".to_owned(),
+                    (0, Lang::Ru) => "В рое нет раздающих".to_owned(),
+                    (0, Lang::PtBr) => "O enxame não tem seeds".to_owned(),
+                    (n, Lang::En) => {
+                        format!(
+                            "The swarm has {}",
+                            count(u64::from(n), ["seed", "seeds"], ["", "", ""])
+                        )
+                    }
+                    (n, Lang::Ru) => format!(
                         "В рое {n}{NB}{}",
-                        plural(u64::from(n), ["", ""], ["раздающий", "раздающих", "раздающих"])
+                        plural(
+                            u64::from(n),
+                            ["", ""],
+                            ["раздающий", "раздающих", "раздающих"]
+                        )
                     ),
-                    (n, false) => {
-                        format!("The swarm has {}", count(u64::from(n), ["seed", "seeds"], ["", "", ""]))
+                    (n, Lang::PtBr) => {
+                        format!(
+                            "O enxame tem {}",
+                            count(u64::from(n), ["seed", "seeds"], ["", "", ""])
+                        )
                     }
                 });
-                let near = copies.map(|c| match (c < 1., ru) {
-                    (true, true) => "у подключённых пиров есть не все куски",
-                    (true, false) => "the connected peers lack some pieces",
-                    (false, true) => "у подключённых пиров каждый кусок есть примерно у одного",
-                    (false, false) => "about one of the connected peers has each piece",
+                let near = copies.map(|c| match (c < 1., l) {
+                    (true, Lang::En) => "the connected peers lack some pieces",
+                    (true, Lang::Ru) => "у подключённых пиров есть не все куски",
+                    (true, Lang::PtBr) => "os peers conectados não têm todas as partes",
+                    (false, Lang::En) => "about one of the connected peers has each piece",
+                    (false, Lang::Ru) => "у подключённых пиров каждый кусок есть примерно у одного",
+                    (false, Lang::PtBr) => "há cerca de um peer conectado para cada parte",
                 });
                 let facts = match (swarm, near) {
                     (Some(s), Some(n)) => format!("{s}, {n}"),

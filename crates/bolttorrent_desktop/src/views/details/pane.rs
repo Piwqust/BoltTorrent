@@ -100,12 +100,12 @@ fn fact_cols_for(w: f32) -> usize {
 fn two(v: f64) -> String {
     let s = format!("{v:.2}");
     match lang() {
-        Lang::Ru => s.replace('.', ","),
+        Lang::Ru | Lang::PtBr => s.replace('.', ","),
         Lang::En => s,
     }
 }
 
-/// One decimal and a percent sign: "9.4%" / "9,4 %".
+/// One decimal and a percent sign: "9.4%" / "9,4 %" / "9,4%".
 fn pct(f: f64) -> String {
     let p = f.clamp(0., 1.) * 100.;
     let s = if p >= 99.95 {
@@ -115,6 +115,7 @@ fn pct(f: f64) -> String {
     };
     match lang() {
         Lang::Ru => format!("{} %", s.replace('.', ",")),
+        Lang::PtBr => format!("{}%", s.replace('.', ",")),
         Lang::En => format!("{s}%"),
     }
 }
@@ -468,7 +469,13 @@ impl DetailsView {
         let avail_bar = cell_bar(have, green, track, reach * 0.9).into_any_element();
 
         // The facts, three columns of five (`.t-info`).
-        let of = |a: String, b: String| l2(format!("{a} of {b}"), format!("{a} из {b}"));
+        let of = |a: String, b: String| {
+            l2(
+                format!("{a} of {b}"),
+                format!("{a} из {b}"),
+                format!("{a} de {b}"),
+            )
+        };
         let left = match t.eta_secs.filter(|_| t.down_bps > 0) {
             Some(s) => crate::format::eta(s),
             None if t.finished || t.kind == Kind::Air => "—".to_owned(),
@@ -488,11 +495,13 @@ impl DetailsView {
         let conns = l2(
             format!("{} (of {limit})", t.peers_connected),
             format!("{} (из {limit})", t.peers_connected),
+            format!("{} (de {limit})", t.peers_connected),
         );
         let ratio = match t.ratio_limit {
             Some(r) => l2(
                 format!("{} → goal {}", two(copies(t)), two(r as f64)),
                 format!("{} → цель {}", two(copies(t)), two(r as f64)),
+                format!("{} → meta {}", two(copies(t)), two(r as f64)),
             ),
             // Without a limit the road goes on: the rank, and what is left to the next milestone.
             None if t.finished || t.kind == Kind::Air => {
@@ -501,7 +510,11 @@ impl DetailsView {
                 let left = at.next.map(|m| {
                     let left = bytes(crate::miles::left_to(m, t.selected_bytes, t.uploaded_bytes));
                     let m = crate::miles::mile(m);
-                    l2(format!(" · {left} to {m}"), format!(" · до {m} ещё {left}"))
+                    l2(
+                        format!(" · {left} to {m}"),
+                        format!(" · до {m} ещё {left}"),
+                        format!(" · mais {left} para {m}"),
+                    )
                 });
                 format!("{}{rank}{}", two(copies(t)), left.unwrap_or_default())
             }
@@ -550,7 +563,7 @@ impl DetailsView {
             .and_then(|x| x.next_announce_secs)
             .map(|s| {
                 let d = duration(s);
-                l2(format!("in {d}"), format!("через {d}"))
+                l2(format!("in {d}"), format!("через {d}"), format!("em {d}"))
             })
             .unwrap_or_else(|| "—".to_owned());
         let hash_short = if t.info_hash.len() > 12 {
@@ -663,6 +676,7 @@ impl DetailsView {
                         .tooltip(ui::tip(l2(
                             format!("{full} — click to copy"),
                             format!("{full} — нажмите, чтобы скопировать"),
+                            format!("{full} — clique para copiar"),
                         )))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(h.clone()));
@@ -679,6 +693,7 @@ impl DetailsView {
                         .tooltip(ui::tip(l2(
                             format!("{full} — click to open"),
                             format!("{full} — нажмите, чтобы открыть"),
+                            format!("{full} — clique para abrir"),
                         )))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let f = f.clone();
@@ -938,6 +953,16 @@ impl DetailsView {
             .child(l2(
                 format!("{live} connected, {} known", rows.len()),
                 format!("на связи {live}, известно {}", rows.len()),
+                format!(
+                    "{live} {}, {} {}",
+                    if live == 1 { "conectado" } else { "conectados" },
+                    rows.len(),
+                    if rows.len() == 1 {
+                        "conhecido"
+                    } else {
+                        "conhecidos"
+                    },
+                ),
             ))
             .child(div().flex_1())
             .child(
@@ -1325,6 +1350,7 @@ impl DetailsView {
                     .tooltip(ui::tip(l2(
                         format!("Ban {addr}"),
                         format!("Заблокировать {addr}"),
+                        format!("Banir {addr}"),
                     )))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let a = addr.clone();
@@ -1332,6 +1358,9 @@ impl DetailsView {
                             format!("Banned {a}. Unban it in Settings → Privacy."),
                             format!(
                                 "{a} заблокирован. Снять блокировку — в настройках, «Приватность»."
+                            ),
+                            format!(
+                                "{a} banido. Para desbanir, acesse Configurações → Privacidade."
                             ),
                         );
                         this.fire_then_toast(
@@ -1460,6 +1489,7 @@ impl DetailsView {
                     .child(div().text_color(p.text_3).whitespace_nowrap().child(l2(
                         format!("all torrents · scale to {}", speed(top as u64)),
                         format!("все торренты · шкала до {}", speed(top as u64)),
+                        format!("todos os torrents · escala até {}", speed(top as u64)),
                     )))
                     .child(self.speed_spans(span, p, cx)),
             )

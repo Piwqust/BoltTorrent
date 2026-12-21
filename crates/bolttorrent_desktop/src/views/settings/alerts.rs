@@ -533,6 +533,10 @@ impl SettingsView {
                             "Целое число от 0 до {}",
                             bolttorrent_services::MAX_MAX_ARTICLES
                         ),
+                        format!(
+                            "Um número inteiro de 0 a {}",
+                            bolttorrent_services::MAX_MAX_ARTICLES
+                        ),
                     ),
                     cx,
                 ),
@@ -1144,6 +1148,7 @@ impl SettingsView {
             tr(
                 format!("Without a port: {port}, the port of this security."),
                 format!("Без порта\u{a0}— {port}, порт этой защиты"),
+                format!("Sem porta: {port}, a porta deste tipo de segurança."),
             ),
             "smtp.example.org:587",
             Some(320.),
@@ -1277,13 +1282,21 @@ impl SettingsView {
         let testing = self.alerts.testing;
         let (hint, error, sent) = match &self.alerts.test_result {
             Some(Ok(to)) => (
-                tr(format!("Sent to {to}."), format!("Отправлено: {to}.")),
+                tr(
+                    format!("Sent to {to}."),
+                    format!("Отправлено: {to}."),
+                    format!("Enviado para {to}."),
+                ),
                 None,
                 true,
             ),
             Some(Err(e)) => (
                 String::new(),
-                Some(tr(format!("Not sent: {e}"), format!("Не отправлено: {e}"))),
+                Some(tr(
+                    format!("Not sent: {e}"),
+                    format!("Не отправлено: {e}"),
+                    format!("Não enviado: {e}"),
+                )),
                 false,
             ),
             None => (

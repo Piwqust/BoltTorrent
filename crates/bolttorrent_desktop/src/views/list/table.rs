@@ -263,6 +263,7 @@ fn words(t: &Torrent, queue: Option<u32>) -> Option<(String, Ink)> {
                 let text = match lang() {
                     Lang::En => format!("queued #{q}"),
                     Lang::Ru => format!("в{NB}очереди, {q}-я"),
+                    Lang::PtBr => format!("na{NB}fila #{q}"),
                 };
                 Some((text, Ink::Quiet))
             }
@@ -286,6 +287,13 @@ fn time_left(d: &str) -> String {
     match lang() {
         Lang::En => format!("{d} left"),
         Lang::Ru => format!("ещё {d}"),
+        Lang::PtBr => {
+            if !d.contains(' ') && d.starts_with("1\u{a0}") {
+                format!("falta {d}")
+            } else {
+                format!("faltam {d}")
+            }
+        }
     }
 }
 
@@ -1345,8 +1353,16 @@ impl ListView {
         let text = match (some.n > 0, n < all, lang()) {
             (true, _, Lang::En) => format!("{n} selected"),
             (true, _, Lang::Ru) => format!("Выбрано {n}"),
+            (true, _, Lang::PtBr) => {
+                if n == 1 {
+                    "1 selecionado".to_owned()
+                } else {
+                    format!("{n} selecionados")
+                }
+            }
             (_, true, Lang::En) => format!("{n} of {all}"),
             (_, true, Lang::Ru) => format!("{n} из {all}"),
+            (_, true, Lang::PtBr) => format!("{n} de {all}"),
             _ => L("Total", "Всего").to_owned(),
         };
         div()

@@ -258,7 +258,7 @@ fn ratio_label(r: Option<f32>) -> String {
         None => L("no limit", "без предела").to_owned(),
         Some(r) if (r * 10.0).fract().abs() < 0.001 => {
             let s = format!("{r:.1}×");
-            if lang() == Lang::Ru {
+            if matches!(lang(), Lang::Ru | Lang::PtBr) {
                 s.replace('.', ",")
             } else {
                 s
@@ -631,6 +631,7 @@ impl GateView {
             let text = match lang() {
                 Lang::En => format!("No files match “{m}”"),
                 Lang::Ru => format!("По маске «{m}» ни одного файла"),
+                Lang::PtBr => format!("Nenhum arquivo corresponde a “{m}”"),
             };
             self.toast(text, ToastTone::Info, cx);
         } else {
@@ -675,6 +676,12 @@ impl GateView {
             }
             (Lang::Ru, true) => format!("Ищем файлы: «{name}». Начнём, как найдутся"),
             (Lang::Ru, false) => format!("Ищем файлы: «{name}». Добавим, как найдутся"),
+            (Lang::PtBr, true) => format!(
+                "Procurando os arquivos de “{name}”. O download começa assim que forem encontrados"
+            ),
+            (Lang::PtBr, false) => format!(
+                "Procurando os arquivos de “{name}”. Ele será adicionado assim que forem encontrados"
+            ),
         };
         let mut opts = self.add_options();
         // Nobody ticked them: the excluded names of the settings hold.
@@ -758,6 +765,9 @@ impl GateView {
                 _ if merging => match lang() {
                     Lang::En => format!("“{}” is already here — its trackers were merged", p.name),
                     Lang::Ru => format!("«{}» уже есть — трекеры объединены", p.name),
+                    Lang::PtBr => {
+                        format!("“{}” já está na lista — os trackers foram mesclados", p.name)
+                    }
                 },
                 (Lang::En, true) => {
                     format!("“{}” — checking the files, then seeding through the VPN", p.name)
@@ -765,8 +775,15 @@ impl GateView {
                 (Lang::Ru, true) => {
                     format!("«{}» — проверяем файлы и раздаём через VPN", p.name)
                 }
+                (Lang::PtBr, true) => {
+                    format!(
+                        "“{}” — verificando os arquivos e depois semeando pela VPN",
+                        p.name
+                    )
+                }
                 (Lang::En, false) => format!("“{}” — added", p.name),
                 (Lang::Ru, false) => format!("«{}» — торрент добавлен", p.name),
+                (Lang::PtBr, false) => format!("“{}” — adicionado", p.name),
             };
             let same_gate = this
                 .update(cx, |this, _| this.gate_gen == gate_gen)
@@ -1577,6 +1594,7 @@ impl Render for GateView {
                 summary = match lang() {
                     Lang::En => format!("Will download {n}, {b}"),
                     Lang::Ru => format!("Скачаем {n}, {b}"),
+                    Lang::PtBr => format!("Vamos baixar {n}, {b}"),
                 };
             } else if let Some(c) = &check_res {
                 summary = if air_ready {
@@ -1585,12 +1603,15 @@ impl Render for GateView {
                     match lang() {
                         Lang::En => format!("Will seed {n}, {b} — read-only"),
                         Lang::Ru => format!("Раздадим {n}, {b} — только чтение"),
+                        Lang::PtBr => format!("Vamos semear {n}, {b} — somente leitura"),
                     }
                 } else {
                     let miss = c.files_total - c.files_found;
                     match lang() {
                         Lang::En => format!("Missing {miss} of {}", c.files_total),
                         Lang::Ru => format!("Не хватает {miss} из {}", c.files_total),
+                        Lang::PtBr if miss == 1 => format!("Falta 1 de {}", c.files_total),
+                        Lang::PtBr => format!("Faltam {miss} de {}", c.files_total),
                     }
                 };
             } else {
@@ -1621,6 +1642,7 @@ impl Render for GateView {
             _ if all < 2 => sub.into(),
             Lang::En => format!("{at_now} of {all} · {sub}").into(),
             Lang::Ru => format!("{at_now} из {all} · {sub}").into(),
+            Lang::PtBr => format!("{at_now} de {all} · {sub}").into(),
         };
         // With nothing chosen yet the title says it all.
         let (title, sub) = if self.source.is_some() {
@@ -1790,6 +1812,14 @@ impl Render for GateView {
                                 "Все {} на месте, размеры совпадают. Содержимое сверим после запуска.",
                                 c.files_total
                             ),
+                            Lang::PtBr if c.files_total == 1 => {
+                                "O arquivo está no lugar e o tamanho confere. O conteúdo será verificado após iniciar."
+                                    .to_owned()
+                            }
+                            Lang::PtBr => format!(
+                                "Todos os {} estão no lugar e os tamanhos conferem. O conteúdo será verificado após iniciar.",
+                                c.files_total
+                            ),
                         }
                         .into(),
                         Some(c) => match lang() {
@@ -1799,6 +1829,14 @@ impl Render for GateView {
                             ),
                             Lang::Ru => format!(
                                 "Найдено {} из {}. Отмеченные красным не найдены или другого размера.",
+                                c.files_found, c.files_total
+                            ),
+                            Lang::PtBr if c.files_found == 1 => format!(
+                                "Encontrado 1 de {}. Arquivos marcados em vermelho estão ausentes ou têm tamanho diferente.",
+                                c.files_total
+                            ),
+                            Lang::PtBr => format!(
+                                "Encontrados {} de {}. Arquivos marcados em vermelho estão ausentes ou têm tamanho diferente.",
                                 c.files_found, c.files_total
                             ),
                         }
@@ -2171,13 +2209,20 @@ impl GateView {
                     bytes(free),
                     bytes(need)
                 ),
+                Lang::PtBr => format!(
+                    "Espaço insuficiente: {} livres, {} necessários. Escolha outra pasta ou menos arquivos.",
+                    bytes(free),
+                    bytes(need)
+                ),
             }
             .into(),
             (None, Some(free)) => match (lang(), need.is_some()) {
                 (Lang::En, true) => format!("{} free — enough", bytes(free)),
                 (Lang::Ru, true) => format!("Свободно {} — хватит", bytes(free)),
+                (Lang::PtBr, true) => format!("{} livres — suficiente", bytes(free)),
                 (Lang::En, false) => format!("{} free", bytes(free)),
                 (Lang::Ru, false) => format!("Свободно {}", bytes(free)),
+                (Lang::PtBr, false) => format!("{} livres", bytes(free)),
             }
             .into(),
             (None, None) if self.adding.auto_tmm => L(
@@ -2247,8 +2292,10 @@ impl GateView {
         said.push(match (self.ratio, lang()) {
             (Some(r), Lang::En) => format!("seed to {r:.1}×"),
             (Some(r), Lang::Ru) => format!("раздавать до {}×", format!("{r:.1}").replace('.', ",")),
+            (Some(r), Lang::PtBr) => format!("semear até {}×", format!("{r:.1}").replace('.', ",")),
             (None, Lang::En) => "seed with no limit".to_owned(),
             (None, Lang::Ru) => "раздавать без предела".to_owned(),
+            (None, Lang::PtBr) => "semear sem limite".to_owned(),
         });
         dialogs::more_line("g-more", open, &said, p)
             .on_click(cx.listener(move |this, _, _, cx| {

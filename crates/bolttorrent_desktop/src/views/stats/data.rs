@@ -234,7 +234,7 @@ pub fn change(now: f64, before: f64) -> Option<f64> {
 pub fn change_words(share: f64, period: Period) -> (String, String) {
     let than = period.before();
     let percent = |p: f64| match lang() {
-        Lang::En => format!("{p}%"),
+        Lang::En | Lang::PtBr => format!("{p}%"),
         Lang::Ru => format!("{p}\u{a0}%"),
     };
     let p = (share.abs() * 100.).round();
@@ -242,6 +242,7 @@ pub fn change_words(share: f64, period: Period) -> (String, String) {
         return match lang() {
             Lang::En => ("as much".into(), format!(" as {than}")),
             Lang::Ru => ("столько\u{a0}же".into(), format!(", сколько {than}")),
+            Lang::PtBr => ("o mesmo".into(), format!(" que {than}")),
         };
     }
     if share >= 1. {
@@ -265,6 +266,10 @@ pub fn change_words(share: f64, period: Period) -> (String, String) {
                     format!(", чем {than}"),
                 )
             }
+            Lang::PtBr => {
+                let n = whole.map_or(n, |w| w.to_string());
+                (format!("{n}\u{a0}vezes mais"), format!(" que {than}"))
+            }
         };
     }
     let more = share > 0.;
@@ -281,6 +286,14 @@ pub fn change_words(share: f64, period: Period) -> (String, String) {
             ),
             format!(", чем {than}"),
         ),
+        Lang::PtBr => (
+            format!(
+                "{} {}",
+                percent(p),
+                if more { "a\u{a0}mais" } else { "a\u{a0}menos" }
+            ),
+            format!(" que {than}"),
+        ),
     }
 }
 
@@ -292,6 +305,7 @@ pub fn ratio_words(now: f64, was: f64, period: Period) -> String {
         return match lang() {
             Lang::En => format!("the same as {than}"),
             Lang::Ru => format!("такой\u{a0}же, как {than}"),
+            Lang::PtBr => format!("a mesma que {than}"),
         };
     }
     let by = format::ratio(d.abs());
@@ -300,6 +314,10 @@ pub fn ratio_words(now: f64, was: f64, period: Period) -> String {
         Lang::Ru => format!(
             "на\u{a0}{by} {}, чем {than}",
             if d > 0. { "выше" } else { "ниже" }
+        ),
+        Lang::PtBr => format!(
+            "{by} {} que {than}",
+            if d > 0. { "maior" } else { "menor" }
         ),
     }
 }
@@ -314,7 +332,7 @@ pub fn before_words(was: u64, period: Period) -> String {
         format::bytes(was)
     };
     match lang() {
-        Lang::En => format!("{what} {before}"),
+        Lang::En | Lang::PtBr => format!("{what} {before}"),
         Lang::Ru => format!("{before} {what}"),
     }
 }
@@ -1646,6 +1664,34 @@ mod tests {
         assert_eq!(
             plain(before_words(0, Period::Day)),
             "вчера к этому часу ничего"
+        );
+        set_lang(Lang::PtBr);
+        for (share, text) in [
+            (0.124, "12% a mais que nos 30 dias anteriores"),
+            (-0.08, "8% a menos que nos 30 dias anteriores"),
+            (0.001, "o mesmo que nos 30 dias anteriores"),
+            (1.43, "2,4 vezes mais que nos 30 dias anteriores"),
+            (2., "3 vezes mais que nos 30 dias anteriores"),
+            (4.02, "5 vezes mais que nos 30 dias anteriores"),
+            (20.2, "21 vezes mais que nos 30 dias anteriores"),
+        ] {
+            assert_eq!(said(share, Period::Month), text);
+        }
+        assert_eq!(
+            said(0.5, Period::Day),
+            "50% a mais que ontem até esta hora"
+        );
+        assert_eq!(
+            plain(ratio_words(3.2, 3.5, Period::Week)),
+            "0,3× menor que nos 7 dias anteriores"
+        );
+        assert_eq!(
+            plain(ratio_words(3.5, 3.5, Period::Week)),
+            "a mesma que nos 7 dias anteriores"
+        );
+        assert_eq!(
+            plain(before_words(0, Period::Day)),
+            "nada ontem até esta hora"
         );
         set_lang(Lang::En);
         assert_eq!(

@@ -1297,6 +1297,12 @@ impl Render for HeroView {
                             "The download session stopped: {reason}. BoltTorrent retries by itself."
                         )
                     }
+                    Lang::PtBr => {
+                        let reason = after_colon(&engine_text(reason));
+                        format!(
+                            "A sessão de downloads parou: {reason}. O BoltTorrent tentará novamente sozinho."
+                        )
+                    }
                 },
                 _ => L(
                     "Starting the download session…",
@@ -1404,6 +1410,12 @@ impl Render for HeroView {
                                 (Lang::Ru, false) => {
                                     format!("Пропадал на {lasted} {at}, вернулся сам")
                                 }
+                                (Lang::PtBr, true) => {
+                                    format!("Caiu por {lasted} às{NB}{at}, voltou sozinho")
+                                }
+                                (Lang::PtBr, false) => {
+                                    format!("Caiu por {lasted} em{NB}{at}, voltou sozinho")
+                                }
                             })
                         } else {
                             reach.up_since_unix.map(|t| {
@@ -1456,8 +1468,12 @@ impl Render for HeroView {
                                 (Lang::Ru, Some(a)) => {
                                     format!("Нет уже {a}. Вернётся{NB}— продолжим")
                                 }
+                                (Lang::PtBr, Some(a)) => {
+                                    format!("Ausente há {a}; retoma quando voltar")
+                                }
                                 (Lang::En, None) => "Resumes when it is back".to_owned(),
                                 (Lang::Ru, None) => format!("Вернётся{NB}— продолжим"),
+                                (Lang::PtBr, None) => "Retoma quando voltar".to_owned(),
                             }),
                             warn: false,
                             incoming: reach.incoming,
@@ -1778,6 +1794,7 @@ impl Render for HeroView {
                                     "{} {seeding}",
                                     plural(seeding as u64, ["", ""], ["раздаётся", "раздаются", "раздаются"])
                                 ),
+                                Lang::PtBr => format!("{seeding} semeando"),
                             },
                             false,
                         )),
@@ -1799,6 +1816,7 @@ impl Render for HeroView {
                                     "по {at_once} · {} {waiting}",
                                     plural(waiting as u64, ["", ""], ["ждёт", "ждут", "ждут"])
                                 ),
+                                Lang::PtBr => format!("{at_once} por vez · {waiting} aguardando"),
                             },
                             false,
                         )),
@@ -1883,6 +1901,7 @@ impl Render for HeroView {
                     let (to, left) = match lang() {
                         Lang::En => (format!("to {}", mile(m)), format!("{left} more")),
                         Lang::Ru => (format!("до {}", mile(m)), format!("ещё {left}")),
+                        Lang::PtBr => (format!("até {}", mile(m)), format!("mais {left}")),
                     };
                     Some(
                         div()
@@ -2240,6 +2259,7 @@ fn event_mark(
             d.child(div().text_color(p.text_2).child(match crate::i18n::lang() {
                 crate::i18n::Lang::En => format!("and {more} more"),
                 crate::i18n::Lang::Ru => format!("и\u{a0}ещё {more}"),
+                crate::i18n::Lang::PtBr => format!("e mais {more}"),
             }))
         })
         .child(div().text_color(p.text_2).child(if to_torrent {
@@ -2620,6 +2640,7 @@ fn bubble(
                 match crate::i18n::lang() {
                     crate::i18n::Lang::En => format!(", up to {n}"),
                     crate::i18n::Lang::Ru => format!(", до {n}"),
+                    crate::i18n::Lang::PtBr => format!(", até {n}"),
                 }
             } else {
                 String::new()
@@ -2653,8 +2674,9 @@ fn bubble(
         .to_owned(),
     };
     let third = (mine.len() > 1).then(|| {
+        let rest = (mine.len() - 1) as u64;
         let n = count(
-            (mine.len() - 1) as u64,
+            rest,
             ["more", "more"],
             ["раздача", "раздачи", "раздач"],
         );
@@ -2663,6 +2685,8 @@ fn bubble(
             (Lang::En, true) => format!("and {n} of the largest, highlighted in the list"),
             (Lang::Ru, false) => format!("и ещё {n} — подсвечены в списке"),
             (Lang::Ru, true) => format!("и ещё {n} из самых крупных — подсвечены в списке"),
+            (Lang::PtBr, false) => format!("e mais {rest}, em destaque na lista"),
+            (Lang::PtBr, true) => format!("e mais {rest} dos maiores, em destaque na lista"),
         }
     });
 

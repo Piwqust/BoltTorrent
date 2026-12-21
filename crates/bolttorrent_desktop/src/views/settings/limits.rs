@@ -50,7 +50,7 @@ pub(super) fn value(key: Key, s: &EngineSettings) -> Option<u32> {
 
 /// (min, max, what to say outside the range) of one of this module's boxes.
 pub(super) fn spec(key: Key) -> (u32, u32, String) {
-    let whole = |max: u32, empty: (&str, &str)| match lang() {
+    let whole = |max: u32, empty: (&str, &str, &str)| match lang() {
         Lang::En => format!(
             "Enter a whole number from 1 to {}, or leave it empty {}.",
             fmt_num(max as u64),
@@ -61,9 +61,14 @@ pub(super) fn spec(key: Key) -> (u32, u32, String) {
             fmt_num(max as u64),
             empty.1
         ),
+        Lang::PtBr => format!(
+            "Digite um número inteiro de 1 a {}, ou deixe vazio {}.",
+            fmt_num(max as u64),
+            empty.2
+        ),
     };
-    let none = ("for no limit", "без предела");
-    let default = ("for the default", "по умолчанию");
+    let none = ("for no limit", "без предела", "para sem limite");
+    let default = ("for the default", "по умолчанию", "para usar o padrão");
     match key {
         Key::Inactive => (
             1,
@@ -75,6 +80,10 @@ pub(super) fn spec(key: Key) -> (u32, u32, String) {
                 ),
                 Lang::Ru => format!(
                     "Целое число минут от 1 до {} (год), или пусто.",
+                    fmt_num(525_600)
+                ),
+                Lang::PtBr => format!(
+                    "Digite um número inteiro de minutos de 1 a {} (um ano), ou deixe vazio.",
                     fmt_num(525_600)
                 ),
             },
@@ -284,6 +293,9 @@ impl SettingsView {
             ),
             format!(
                 "Включается кнопкой с\u{a0}ракетой в\u{a0}заголовке окна (в\u{a0}Классике\u{a0}— с\u{a0}пером на панели кнопок) или Ctrl+Shift+Q. Пусто\u{a0}— {file_value} из config.toml"
+            ),
+            format!(
+                "Ative pelo botão de foguete na barra de título (Clássico: a pena na barra de ferramentas) ou Ctrl+Shift+Q. Vazio: {file_value} do config.toml."
             ),
         ));
         vec![

@@ -546,6 +546,7 @@ impl RssView {
                         l2(
                             format!("Clear downloaded episodes ({taken})"),
                             format!("Забыть скачанные эпизоды ({taken})"),
+                            format!("Limpar episódios baixados ({taken})"),
                         ),
                         taken == 0 && rule.last_match.is_none(),
                         p,
@@ -563,6 +564,7 @@ impl RssView {
             Some(t) => l2(
                 format!("Last match: {}", ago(t, unix_now())),
                 format!("Последнее совпадение: {}", ago(t, unix_now())),
+                format!("Última correspondência: {}", ago(t, unix_now())),
             ),
             None => L("Last match: unknown", "Последнее совпадение: неизвестно").to_owned(),
         };
@@ -948,15 +950,21 @@ impl RssView {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(l2(format!("{n} right now:"), format!("Сейчас {n}:"))),
+                            .child(l2(
+                                format!("{n} right now:"),
+                                format!("Сейчас {n}:"),
+                                format!("{n} no momento:"),
+                            )),
                     )
                     .child(ul);
                 if matched.len() > 6 {
                     let more = matched.len() - 6;
                     box_ = box_.child(
-                        div()
-                            .text_color(p.text_3)
-                            .child(l2(format!("and {more} more"), format!("и ещё {more}"))),
+                        div().text_color(p.text_3).child(l2(
+                            format!("and {more} more"),
+                            format!("и ещё {more}"),
+                            format!("e mais {more}"),
+                        )),
                     );
                 }
             }

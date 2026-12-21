@@ -210,6 +210,15 @@ impl DetailsView {
                     .child(l2(
                         format!("{live} connected, {known} known"),
                         format!("на связи {live}, всего известно {known}"),
+                        format!(
+                            "{live} {}, {known} {}",
+                            if live == 1 { "conectado" } else { "conectados" },
+                            if known == 1 {
+                                "conhecido"
+                            } else {
+                                "conhecidos"
+                            },
+                        ),
                     )),
             )
             .child(
@@ -533,7 +542,11 @@ impl DetailsView {
                         SharedString::from(format!("dt-ban-{i}")),
                         glyph::BAN_PEER,
                         false,
-                        &l2(format!("Ban {addr}"), format!("Заблокировать {addr}")),
+                        &l2(
+                            format!("Ban {addr}"),
+                            format!("Заблокировать {addr}"),
+                            format!("Banir {addr}"),
+                        ),
                         5.,
                         p,
                     )
@@ -543,6 +556,9 @@ impl DetailsView {
                             format!("Banned {a}. Unban it in Settings → Privacy."),
                             format!(
                                 "{a} заблокирован. Снять блокировку — в настройках, «Приватность»."
+                            ),
+                            format!(
+                                "{a} banido. Para desbanir, acesse Configurações → Privacidade."
                             ),
                         );
                         this.fire_then_toast(

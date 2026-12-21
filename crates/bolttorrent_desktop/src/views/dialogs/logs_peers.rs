@@ -43,6 +43,7 @@ pub fn banned(lines: &[LogLine], q: &str) -> Vec<Banned> {
 fn reason(what: &str) -> String {
     match (what, lang()) {
         ("incoming connection refused", Lang::Ru) => "входящее соединение отклонено".to_owned(),
+        ("incoming connection refused", Lang::PtBr) => "conexão de entrada recusada".to_owned(),
         ("incoming connection refused", Lang::En) => "incoming connection refused".to_owned(),
         ("not connecting to it", _) => {
             L("we don't connect to it", "соединение не устанавливается").to_owned()

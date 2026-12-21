@@ -100,6 +100,7 @@ fn number(t: &str, lo: i32, hi: i32) -> Result<i32, String> {
         _ => Err(tr(
             format!("A whole number from {lo} to {hi}"),
             format!("Нужно целое число от {lo} до {hi}"),
+            format!("Um número inteiro de {lo} a {hi}"),
         )),
     }
 }
@@ -449,11 +450,13 @@ impl SettingsView {
             status.hint(tr(
                 format!("Connected (SAM {ver}). Your address: {addr}. It stays the same: its key is kept in the data folder."),
                 format!("Подключено (SAM {ver}). Ваш адрес: {addr}. Он не меняется: ключ хранится в папке данных."),
+                format!("Conectado (SAM {ver}). Seu endereço: {addr}. Ele permanece o mesmo: a chave fica salva na pasta de dados."),
             ))
         } else if let Some(e) = &st.error {
             status.hint(keep).warn(Some(tr(
                 format!("Not connected: {e}. Check that the I2P router runs and SAM is on."),
                 format!("Нет связи: {e}. Проверьте, что маршрутизатор I2P запущен и SAM включён."),
+                format!("Não conectado: {e}. Verifique se o roteador I2P está em execução e o SAM está ativado."),
             )))
         } else {
             status.hint(format!(
@@ -477,7 +480,11 @@ impl SettingsView {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(addr.clone()));
-                    let said = tr(format!("Copied {addr}"), format!("Скопировано: {addr}"));
+                    let said = tr(
+                        format!("Copied {addr}"),
+                        format!("Скопировано: {addr}"),
+                        format!("Copiado: {addr}"),
+                    );
                     this.model.update(cx, |m, cx| {
                         m.toast(said, crate::model::ToastTone::Info, None, None, cx)
                     });

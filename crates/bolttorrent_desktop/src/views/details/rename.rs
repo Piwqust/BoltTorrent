@@ -200,11 +200,13 @@ impl DetailsView {
             l2(
                 format!("Rename the folder “{name}”"),
                 format!("Переименовать папку «{name}»"),
+                format!("Renomear a pasta “{name}”"),
             )
         } else {
             l2(
                 format!("Rename “{name}”"),
                 format!("Переименовать «{name}»"),
+                format!("Renomear “{name}”"),
             )
         };
         ui::icon_button(id, glyph::RENAME, true, &tip, p)

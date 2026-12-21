@@ -64,10 +64,14 @@ impl SettingsView {
             .on_click(
                 cx.listener(|this, _, window, cx| this.go(SettingsSection::Appearance, window, cx)),
             );
-        // Each language is named in itself, so it reads the same in both.
-        let langs = [(Lang::En, "English"), (Lang::Ru, "Русский")];
+        // Each language is named in itself, so it reads the same in all of them.
+        let langs = [
+            (Lang::En, "English"),
+            (Lang::Ru, "Русский"),
+            (Lang::PtBr, "Português (BR)"),
+        ];
         let language = ui::Row::new("set-lang-row", L("Language", "Язык"))
-            .keywords("language english russian язык английский русский")
+            .keywords("language english russian portuguese idioma português brasil язык английский русский")
             .control(ui::choice("set-lang", &langs, lang(), p, |l| {
                 Box::new(cx.listener(move |this, _, _, cx| this.pick_lang(l, cx)))
             }));

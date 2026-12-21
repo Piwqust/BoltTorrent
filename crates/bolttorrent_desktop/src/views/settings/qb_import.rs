@@ -46,23 +46,39 @@ fn outcome(r: &QbImported) -> String {
     let mut parts = vec![tr(
         format!("Brought over: {}", torrents(r.added)),
         format!("Перенесено: {}", torrents(r.added)),
+        format!("Importados: {}", torrents(r.added)),
     )];
     if r.without_files > 0 {
         parts.push(tr(
             format!("{} without their files on the disk, stopped", r.without_files),
             format!("без файлов на\u{a0}диске: {}, они остановлены", r.without_files),
+            if r.without_files == 1 {
+                "1 sem arquivos no disco, parado".to_owned()
+            } else {
+                format!("{} sem arquivos no disco, parados", r.without_files)
+            },
         ));
     }
     if r.already > 0 {
         parts.push(tr(
             format!("{} were here already", r.already),
             format!("уже были в\u{a0}списке: {}", r.already),
+            if r.already == 1 {
+                "1 já estava aqui".to_owned()
+            } else {
+                format!("{} já estavam aqui", r.already)
+            },
         ));
     }
     if !r.failed.is_empty() {
         parts.push(tr(
             format!("{} left out, the reasons are in the log", r.failed.len()),
             format!("не\u{a0}перенесено: {}, причины в\u{a0}журнале", r.failed.len()),
+            if r.failed.len() == 1 {
+                "1 ficou de fora; o motivo está no registro".to_owned()
+            } else {
+                format!("{} ficaram de fora; os motivos estão no registro", r.failed.len())
+            },
         ));
     }
     parts.join("; ")
@@ -171,6 +187,7 @@ impl SettingsView {
                 Some((i, all)) if all > 0 => tr(
                     format!("Bringing them over: {i} of {all}…"),
                     format!("Переношу: {i} из\u{a0}{all}…"),
+                    format!("Importando: {i} de {all}…"),
                 ),
                 _ => L("Reading the list…", "Читаю список…").to_owned(),
             };
@@ -187,6 +204,7 @@ impl SettingsView {
                 Some(r) => tr(
                     format!("{}. Not here yet: {}.", outcome(r), torrents(look.fresh)),
                     format!("{}. Ещё не\u{a0}здесь: {}", outcome(r), torrents(look.fresh)),
+                    format!("{}. Ainda não importados: {}.", outcome(r), torrents(look.fresh)),
                 ),
                 None => tr(
                     format!(
@@ -195,6 +213,10 @@ impl SettingsView {
                     ),
                     format!(
                         "Нашлось: {}. Они продолжатся здесь из\u{a0}тех\u{a0}же папок, со\u{a0}своими трекерами, категориями, лимитами и\u{a0}счётчиками. В\u{a0}qBittorrent ничего не\u{a0}изменится; не\u{a0}держите одни и\u{a0}те\u{a0}же раздачи запущенными в\u{a0}обеих программах",
+                        torrents(look.fresh)
+                    ),
+                    format!(
+                        "Encontrados {} que ainda não estão aqui. Eles continuarão nas mesmas pastas, com seus trackers, categorias, limites e contadores. Nada muda no qBittorrent; não execute os mesmos torrents nos dois programas.",
                         torrents(look.fresh)
                     ),
                 ),
@@ -217,6 +239,10 @@ impl SettingsView {
                         ),
                         format!(
                             "Нашлось: {}. qBittorrent работал только через {name}, а\u{a0}BoltTorrent ходит через обычную сеть. Сначала выберите этот адаптер в\u{a0}разделе «Сеть» или перенесите раздачи остановленными",
+                            torrents(look.fresh)
+                        ),
+                        format!(
+                            "Encontrados {}. O qBittorrent usava apenas {name}, enquanto o BoltTorrent usa sua rede normal. Escolha o adaptador em Rede primeiro ou importe-os parados.",
                             torrents(look.fresh)
                         ),
                     )

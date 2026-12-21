@@ -695,10 +695,12 @@ pub(super) fn progress_title(t: &Torrent) -> String {
         Some(_) => match lang() {
             Lang::En => format!("Shared {} of {}", ratio(copies(t)), ratio(limit)),
             Lang::Ru => format!("Роздано {} из {}", ratio(copies(t)), ratio(limit)),
+            Lang::PtBr => format!("Compartilhado {} de {}", ratio(copies(t)), ratio(limit)),
         },
         None => match lang() {
             Lang::En => format!("{} of the pieces are here", percent(share)),
             Lang::Ru => format!("Есть {} кусков", percent(share)),
+            Lang::PtBr => format!("{} das partes estão aqui", percent(share)),
         },
     }
 }

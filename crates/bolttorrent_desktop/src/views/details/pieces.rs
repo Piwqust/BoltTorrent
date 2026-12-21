@@ -70,6 +70,10 @@ pub fn piece_map(haves: Option<&Haves>, failed: bool, _k: Hsla, p: &Palette) -> 
                             "кусков"
                         }
                     ),
+                    Lang::PtBr => format!(
+                        "{n} de {all} {}",
+                        if all == 1 { "parte" } else { "partes" }
+                    ),
                 }),
         );
     }

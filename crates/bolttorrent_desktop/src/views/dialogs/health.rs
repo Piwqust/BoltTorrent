@@ -141,8 +141,10 @@ impl HealthView {
                     (1, true, _) => L("Remove it", "Убрать").to_owned(),
                     (n, true, Lang::En) => format!("Remove from all {n}"),
                     (n, true, Lang::Ru) => format!("Убрать у всех {n}"),
+                    (n, true, Lang::PtBr) => format!("Remover de todos os {n}"),
                     (n, false, Lang::En) => format!("Remove from {n}"),
                     (n, false, Lang::Ru) => format!("Убрать у {n}"),
+                    (n, false, Lang::PtBr) => format!("Remover de {n}"),
                 },
             ),
             Act::AskAgain(_) => (

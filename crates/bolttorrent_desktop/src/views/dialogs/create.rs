@@ -52,11 +52,11 @@ fn piece_labels() -> Vec<String> {
         .map(|p| match p {
             None => L("automatic", "сам подберу").to_owned(),
             Some(b) if *b < 1024 * 1024 => match lang() {
-                Lang::En => format!("{} KB", b / 1024),
+                Lang::En | Lang::PtBr => format!("{} KB", b / 1024),
                 Lang::Ru => format!("{} КБ", b / 1024),
             },
             Some(b) => match lang() {
-                Lang::En => format!("{} MB", b / (1024 * 1024)),
+                Lang::En | Lang::PtBr => format!("{} MB", b / (1024 * 1024)),
                 Lang::Ru => format!("{} МБ", b / (1024 * 1024)),
             },
         })
@@ -222,8 +222,10 @@ impl CreateView {
         let piece = match (PIECES[self.piece], lang()) {
             (None, Lang::En) => "automatic piece size".to_owned(),
             (None, Lang::Ru) => "размер куска подберём сами".to_owned(),
+            (None, Lang::PtBr) => "tamanho da parte automático".to_owned(),
             (Some(_), Lang::En) => format!("pieces of {}", piece_labels()[self.piece]),
             (Some(_), Lang::Ru) => format!("куски по {}", piece_labels()[self.piece]),
+            (Some(_), Lang::PtBr) => format!("partes de {}", piece_labels()[self.piece]),
         };
         let mut said = vec![
             match FORMATS[self.format] {
@@ -254,6 +256,7 @@ impl CreateView {
                 said.push(match lang() {
                     Lang::En => format!("source {source}"),
                     Lang::Ru => format!("источник {source}"),
+                    Lang::PtBr => format!("fonte {source}"),
                 });
             }
         }
@@ -395,6 +398,9 @@ impl CreateView {
             e.web_seeds = Some(match lang() {
                 Lang::En => format!("A web seed address starts with http:// or https://: {bad}"),
                 Lang::Ru => format!("Адрес веб-сида начинается с http:// или https://: {bad}"),
+                Lang::PtBr => {
+                    format!("Um endereço de web seed começa com http:// ou https://: {bad}")
+                }
             });
         }
         if self.path.is_empty() {
@@ -413,6 +419,9 @@ impl CreateView {
                 ),
                 Lang::Ru => format!(
                     "Адрес трекера начинается с http://, https:// или udp:// — не подходит: {bad}"
+                ),
+                Lang::PtBr => format!(
+                    "Um endereço de tracker começa com http://, https:// ou udp:// — este não: {bad}"
                 ),
             });
         }
@@ -533,6 +542,7 @@ impl CreateView {
                             (None, Some(Kind::Intake)) => match lang() {
                                 Lang::En => format!("“{}” created and seeding", done.name),
                                 Lang::Ru => format!("«{}» создан и раздаётся", done.name),
+                                Lang::PtBr => format!("“{}” criado e semeando", done.name),
                             },
                             (None, Some(Kind::Air)) => match (lang(), up) {
                                 (Lang::En, true) => {
@@ -541,12 +551,19 @@ impl CreateView {
                                 (Lang::Ru, true) => {
                                     format!("«{}» создан и раздаётся через VPN", done.name)
                                 }
+                                (Lang::PtBr, true) => {
+                                    format!("“{}” criado e semeando pela VPN", done.name)
+                                }
                                 (Lang::En, false) => format!(
                                     "“{}” created. Seeding starts once the VPN adapter is back.",
                                     done.name
                                 ),
                                 (Lang::Ru, false) => format!(
                                     "«{}» создан. Раздача начнётся, когда вернётся адаптер VPN.",
+                                    done.name
+                                ),
+                                (Lang::PtBr, false) => format!(
+                                    "“{}” criado. A semeadura começa quando o adaptador VPN voltar.",
                                     done.name
                                 ),
                             },
@@ -586,6 +603,9 @@ impl CreateView {
                             ),
                             Lang::Ru => format!(
                                 "Не получилось создать .torrent: {why}. Проверьте, что файлы доступны для чтения."
+                            ),
+                            Lang::PtBr => format!(
+                                "Não foi possível criar o .torrent: {why}. Verifique se os arquivos podem ser lidos."
                             ),
                         };
                         // Closed while it worked: nobody would see the note in the form.
@@ -682,6 +702,7 @@ fn made(name: &str) -> String {
     match lang() {
         Lang::En => format!("“{name}” created."),
         Lang::Ru => format!("«{name}» создан."),
+        Lang::PtBr => format!("“{name}” criado."),
     }
 }
 
@@ -695,6 +716,9 @@ fn not_seeded(done: &Created) -> String {
         ),
         Lang::Ru => format!(
             "В\u{a0}список он не\u{a0}добавился: {why}. Файл .torrent готов: добавьте его вручную."
+        ),
+        Lang::PtBr => format!(
+            "Ele não foi adicionado à lista: {why}. O arquivo .torrent está pronto: adicione-o manualmente."
         ),
     }
 }
@@ -1038,6 +1062,7 @@ impl Render for CreateView {
                         match lang() {
                             Lang::En => format!("Hashing: {share} of {total}"),
                             Lang::Ru => format!("Считаем хеши: {share} из {total}"),
+                            Lang::PtBr => format!("Calculando hashes: {share} de {total}"),
                         }
                     }
                     None => L("Getting ready…", "Готовимся…").to_owned(),
@@ -1061,6 +1086,7 @@ impl Render for CreateView {
                 match lang() {
                     Lang::En => format!("Done: {pieces} of {size}"),
                     Lang::Ru => format!("Готово: {pieces} по {size}"),
+                    Lang::PtBr => format!("Concluído: {pieces} de {size}"),
                 }
             };
             let file = done.file.clone();

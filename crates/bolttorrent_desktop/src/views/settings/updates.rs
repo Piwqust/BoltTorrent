@@ -34,7 +34,7 @@ impl SettingsView {
         let here = ui::Row::new(UPDATE_ROW, format!("BoltTorrent {}", v.current))
             .hint(state_words(&v, unix_now()))
             .error(v.fault.as_ref().map(fault_words))
-            .keywords("update version release github обновление версия выпуск проверить обновить")
+            .keywords("update version release github обновление версия выпуск проверить обновить atualização atualizacao versão versao lançamento lancamento verificar atualizar")
             .control(self.update_button(&v, p, cx));
 
         let modes = [
@@ -44,7 +44,7 @@ impl SettingsView {
         ];
         let what = ui::Row::new("set-update-mode", L("New versions", "Новые версии"))
             .hint(mode_words(mode, v.installed))
-            .keywords("automatic updates автообновление автоматически сами")
+            .keywords("automatic updates автообновление автоматически сами atualizações atualizacoes automáticas automaticas")
             .control(ui::choice("set-update-mode", &modes, mode, p, |m| {
                 Box::new(cx.listener(move |this, _, _, cx| {
                     this.edit_app(cx, |a| a.behaviour.updates = m)
@@ -83,10 +83,11 @@ impl SettingsView {
                 let title = match lang() {
                     Lang::En => format!("What's new in {version}"),
                     Lang::Ru => format!("Что нового в\u{a0}{version}"),
+                    Lang::PtBr => format!("Novidades na {version}"),
                 };
                 ui::Row::new(NOTES_ROW, title)
                     .hint(text)
-                    .keywords("changelog changes список изменений")
+                    .keywords("changelog changes список изменений novidades alterações alteracoes mudanças mudancas")
                     .control(
                         ui::button(
                             "set-update-page",
@@ -183,30 +184,40 @@ pub fn state_words(v: &UpdateView, now: u64) -> String {
     match (&v.phase, lang()) {
         (UpdatePhase::Idle, Lang::En) => "Not checked for a newer version yet.".into(),
         (UpdatePhase::Idle, Lang::Ru) => "Ещё не проверяли, есть ли версия новее".into(),
+        (UpdatePhase::Idle, Lang::PtBr) => "Ainda não verificado se há uma versão mais nova.".into(),
         (UpdatePhase::Checking, Lang::En) => "Checking…".into(),
         (UpdatePhase::Checking, Lang::Ru) => "Проверяем…".into(),
+        (UpdatePhase::Checking, Lang::PtBr) => "Verificando…".into(),
         (UpdatePhase::Fresh, l) => {
             let at = v.checked_unix.map(|t| ago(t, now)).unwrap_or_default();
             match l {
                 Lang::En => format!("This is the latest version · checked {at}"),
                 Lang::Ru => format!("Это последняя версия · проверено {at}"),
+                Lang::PtBr => format!("Esta é a versão mais recente · verificado {at}"),
             }
         }
         (UpdatePhase::Found, Lang::En) if v.installed => {
             format!("Version {version} is out, {size}.")
         }
         (UpdatePhase::Found, Lang::Ru) if v.installed => format!("Вышла версия {version}, {size}"),
+        (UpdatePhase::Found, Lang::PtBr) if v.installed => {
+            format!("A versão {version} está disponível, {size}.")
+        }
         (UpdatePhase::Found, Lang::En) => format!(
             "Version {version} is out. This is a portable copy: download the new one and replace the files."
         ),
         (UpdatePhase::Found, Lang::Ru) => format!(
             "Вышла версия {version}. Эта копия переносная: скачайте новую и замените файлы"
         ),
+        (UpdatePhase::Found, Lang::PtBr) => format!(
+            "A versão {version} está disponível. Esta é uma cópia portátil: baixe a nova versão e substitua os arquivos."
+        ),
         (UpdatePhase::Downloading { done, total }, l) => {
             let part = percent(*done as f64 / (*total).max(1) as f64);
             match l {
                 Lang::En => format!("Downloading version {version}: {part} of {size}"),
                 Lang::Ru => format!("Скачиваем версию {version}: {part} из {size}"),
+                Lang::PtBr => format!("Baixando a versão {version}: {part} de {size}"),
             }
         }
         (UpdatePhase::Ready, Lang::En) => format!(
@@ -215,11 +226,17 @@ pub fn state_words(v: &UpdateView, now: u64) -> String {
         (UpdatePhase::Ready, Lang::Ru) => format!(
             "Версия {version} скачана и проверена. Перезапуск займёт секунд десять, раздачи продолжатся сами"
         ),
+        (UpdatePhase::Ready, Lang::PtBr) => format!(
+            "A versão {version} foi baixada e verificada. A reinicialização leva cerca de dez segundos; os torrents continuam sozinhos."
+        ),
         (UpdatePhase::Installing, Lang::En) => {
             format!("Installing version {version}. BoltTorrent is about to restart.")
         }
         (UpdatePhase::Installing, Lang::Ru) => {
             format!("Ставим версию {version}, BoltTorrent сейчас перезапустится")
+        }
+        (UpdatePhase::Installing, Lang::PtBr) => {
+            format!("Instalando a versão {version}. O BoltTorrent será reiniciado em instantes.")
         }
     }
 }
@@ -271,6 +288,7 @@ pub fn fault_words(f: &UpdateFault) -> String {
         UpdateFault::Disk(e) => match lang() {
             Lang::En => format!("Couldn't save the update: {e}"),
             Lang::Ru => format!("Не удалось сохранить обновление: {e}"),
+            Lang::PtBr => format!("Não foi possível salvar a atualização: {e}"),
         },
         UpdateFault::Moving => L(
             "BoltTorrent is moving files to another folder. Update when that is done.",
@@ -300,6 +318,9 @@ pub fn fault_words(f: &UpdateFault) -> String {
                     format!("The update didn't install{code}. The version stayed the same.")
                 }
                 Lang::Ru => format!("Обновление не установилось{code}. Версия осталась прежней."),
+                Lang::PtBr => {
+                    format!("A atualização não foi instalada{code}. A versão continuou a mesma.")
+                }
             }
         }
     }
@@ -339,6 +360,14 @@ mod tests {
         assert_eq!(say(&v), "Это последняя версия · проверено 5 мин назад");
         set_lang(Lang::En);
         assert_eq!(say(&v), "This is the latest version · checked 5 min ago");
+        set_lang(Lang::PtBr);
+        assert_eq!(say(&v), "Esta é a versão mais recente · verificado há 5 min");
+        v.installed = true;
+        v.phase = UpdatePhase::Found;
+        assert_eq!(say(&v), "A versão 2.2.0 está disponível, 60,0\u{a0}MB.");
+        v.phase = UpdatePhase::Downloading { done: 15 << 20, total: 60 << 20 };
+        assert_eq!(say(&v), "Baixando a versão 2.2.0: 25% de 60,0\u{a0}MB");
+        set_lang(Lang::En);
     }
 
     #[test]

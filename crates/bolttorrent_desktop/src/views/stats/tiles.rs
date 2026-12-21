@@ -546,10 +546,13 @@ pub fn pace(pace: &Pace, flow: Flow, period: Period, span: Span, skin: &Skin) ->
     let over = match (period, lang()) {
         (Period::Day, Lang::En) => "today".to_owned(),
         (Period::Day, Lang::Ru) => "сегодня".to_owned(),
+        (Period::Day, Lang::PtBr) => "hoje".to_owned(),
         (Period::All, Lang::En) => "over all time".to_owned(),
         (Period::All, Lang::Ru) => "за всё время".to_owned(),
+        (Period::All, Lang::PtBr) => "em todo o período".to_owned(),
         (_, Lang::En) => format!("over {}", period.label()),
         (_, Lang::Ru) => format!("за {}", period.label()),
+        (_, Lang::PtBr) => format!("em {}", period.label()),
     };
     let caption = format!(
         "{} {over}",
