@@ -12,6 +12,8 @@ const T = {
     quiet: "Quiet mode", status: "Status", categories: "Categories", tags: "Tags", all: "All",
     downloading: "Downloading", seeding: "Seeding", completed: "Completed", running: "Running",
     stopped: "Stopped", active: "Active", inactive: "Inactive", stalled: "Stalled", errored: "Errors",
+    checking: "Checking", fileWaiting: "waiting", fileReading: "checking", fileUnreadable: "unreadable",
+    checkPaused: "Check paused",
     none: "None", name: "Name", size: "Size", progress: "Progress", state: "State", down: "Down",
     up: "Up", eta: "ETA", ratio: "Ratio", category: "Category", added: "Added", general: "General",
     trackers: "Trackers", peers: "Peers", files: "Files", savePath: "Save path", links: "Links (one a line)",
@@ -47,6 +49,8 @@ const T = {
     categories: "Категории", tags: "Метки", all: "Все", downloading: "Загружаются", seeding: "Раздаются",
     completed: "Готовые", running: "Запущены", stopped: "Остановлены", active: "Активные",
     inactive: "Неактивные", stalled: "Простаивают", errored: "С ошибками", none: "Без категории",
+    checking: "Проверяются", fileWaiting: "ждёт", fileReading: "проверяется", fileUnreadable: "не читается",
+    checkPaused: "Проверка на паузе",
     name: "Название", size: "Размер", progress: "Готово", state: "Состояние", down: "Приём",
     up: "Отдача", eta: "Осталось", ratio: "Рейтинг", category: "Категория", added: "Добавлен",
     general: "Общее", trackers: "Трекеры", peers: "Пиры", files: "Файлы", savePath: "Папка",
@@ -92,7 +96,7 @@ const STATES = {
     forcedDL: "Downloading (forced)", queuedDL: "Queued", stoppedDL: "Stopped", checkingDL: "Checking",
     uploading: "Seeding", stalledUP: "Seeding", forcedUP: "Seeding (forced)", queuedUP: "Queued",
     stoppedUP: "Completed", checkingUP: "Checking", error: "Error", missingFiles: "Files missing",
-    moving: "Moving",
+    moving: "Moving", checkingResumeData: "Waiting",
   },
   ru: {
     downloading: "Загружается", stalledDL: "Ждёт пиров", metaDL: "Получает список файлов",
@@ -100,8 +104,43 @@ const STATES = {
     checkingDL: "Проверка", uploading: "Раздаётся", stalledUP: "Раздаётся",
     forcedUP: "Раздаётся вне очереди", queuedUP: "В очереди", stoppedUP: "Готов",
     checkingUP: "Проверка", error: "Ошибка", missingFiles: "Нет файлов", moving: "Перенос",
+    checkingResumeData: "Ждёт",
   },
 };
+
+// What a checkingResumeData one waits for (bolttorrent_waits): to be loaded at a start, or its check.
+const WAITS = {
+  en: { load: "Waiting to load", check: "Waiting for check" },
+  ru: { load: "Ждёт загрузки", check: "Ждёт проверки" },
+};
+
+// A long start of the download session (bolt_startup): its steps, and where the torrents are.
+const STARTUP = {
+  en: {
+    opening: "Opening the network…", loading: "Loading torrents", checking: "Checking torrents",
+    left: "left", now: "now", load: "waiting to load", check: "waiting for check",
+    checkingN: "checking", ready: "ready", seeding: "seeding",
+  },
+  ru: {
+    opening: "Открываем сеть…", loading: "Загружаем торренты", checking: "Проверяем торренты",
+    left: "осталось", now: "сейчас", load: "ждут загрузки", check: "ждут проверки",
+    checkingN: "проверяются", ready: "готовы", seeding: "раздаются",
+  },
+};
+
+// A torrent's state in words. checkingResumeData is qBittorrent's word for both a torrent not
+// loaded yet at a start and one waiting for its check: bolttorrent_waits says which.
+function stateLabel(x) {
+  // A check paused midway starts over when resumed: what is here is not known till then.
+  if (x.bolttorrent_check_paused === true) return t("checkPaused");
+  const waits = (WAITS[lang] || WAITS.en)[x.bolttorrent_waits];
+  if (x.state === "checkingResumeData" && waits) return waits;
+  return (STATES[lang] || STATES.en)[x.state] || x.state;
+}
+
+// The files are checked (`progress` is how far the check read) or wait for a check (nothing is
+// known of them yet: no percent, no time left).
+const CHECKING = ["checkingUP", "checkingDL", "checkingResumeData"];
 
 // ---- helpers --------------------------------------------------------------------------------
 
@@ -321,7 +360,7 @@ function layout() {
 }
 
 const FILTERS = ["all", "downloading", "seeding", "completed", "running", "stopped", "active",
-  "inactive", "stalled", "errored"];
+  "inactive", "stalled", "checking", "errored"];
 
 function stateMatches(f, x) {
   const s = x.state;
@@ -338,6 +377,7 @@ function stateMatches(f, x) {
     case "active": return active;
     case "inactive": return !active;
     case "stalled": return s === "stalledUP" || s === "stalledDL";
+    case "checking": return CHECKING.includes(s);
     case "errored": return s === "error" || s === "missingFiles";
     default: return true;
   }
@@ -416,16 +456,24 @@ function renderList() {
     onclick: () => { if (S.sort === k) S.reverse = !S.reverse; else { S.sort = k; S.reverse = k !== "name"; } render(); },
   }, t(label) + (S.sort === k ? (S.reverse ? " ↓" : " ↑") : ""))));
   const rows = list.map((x) => {
-    const st = (STATES[lang] || STATES.en)[x.state] || x.state;
+    const st = stateLabel(x);
+    // Its check paused midway, or waiting for its check (not one waiting to be loaded, which
+    // keeps what it had): nothing is known of its files yet, 0 % would read as lost.
+    const cut = x.bolttorrent_check_paused === true;
+    const unknown = cut || (x.state === "checkingResumeData" && x.bolttorrent_waits !== "load");
     const p = Math.round((x.progress || 0) * 1000) / 10;
+    const checking = CHECKING.includes(x.state);
+    const share = unknown
+      ? "—"
+      : [el("span", { class: checking ? "bar check" : "bar", title: `${num(p, 1)} %` }, el("i", { style: `width:${p}%` })), ` ${num(p, 1)} %`];
     return el("tr", { class: S.selected.has(x.hash) ? "sel" : "", onclick: (e) => select(x.hash, e) },
       el("td", { class: "name" }, x.name, x.bolttorrent_kind === "air" ? el("span", { class: "badge" }, t("air")) : null),
       el("td", { class: "num" }, size(x.size)),
-      el("td", { class: "num" }, el("span", { class: "bar", title: `${num(p, 1)} %` }, el("i", { style: `width:${p}%` })), ` ${num(p, 1)} %`),
+      el("td", { class: "num" }, share),
       el("td", {}, el("span", { class: x.state === "error" || x.state === "missingFiles" ? "state err" : "state", title: x.error || "" }, st)),
       el("td", { class: "num" }, speed(x.dlspeed)),
       el("td", { class: "num" }, speed(x.upspeed)),
-      el("td", { class: "num" }, x.progress >= 1 ? "" : eta(x.eta)),
+      el("td", { class: "num" }, x.progress >= 1 || checking || cut ? "" : eta(x.eta)),
       el("td", { class: "num" }, num(x.ratio || 0, 2)),
       el("td", {}, x.category || ""),
       el("td", { class: "num muted" }, date(x.added_on)));
@@ -445,13 +493,34 @@ function renderStatus() {
     V.status.replaceChildren(el("span", { class: "state err", role: "alert" }, S.trouble));
     return;
   }
-  V.status.replaceChildren(
+  // a long start's part only while there is one: the DOM would write a null as "null"
+  V.status.replaceChildren(...[
     el("span", {}, `↓ ${speed(s.dl_info_speed) || "0"} (${size(s.dl_info_data)})`),
     el("span", {}, `↑ ${speed(s.up_info_speed) || "0"} (${size(s.up_info_data)})`),
     el("span", {}, t(s.connection_status || "disconnected")),
+    startupPart(s.bolt_startup),
     el("span", {}, `${t("dhtNodes")}: ${s.dht_nodes || 0}`),
     el("span", {}, `${t("free")}: ${size(s.free_space_on_disk)}`),
-    el("span", {}, `${visible().length} ${t("shown")}`));
+    el("span", {}, `${visible().length} ${t("shown")}`)].filter(Boolean));
+}
+
+// The start in the status bar: its step and how far it got, with a bar; the time left, the
+// torrent it is at and where the torrents are in its tooltip. Null when there is none.
+function startupPart(b) {
+  if (!b || typeof b !== "object") return null;
+  const w = STARTUP[lang] || STARTUP.en;
+  if (b.step === "opening") return el("span", { class: "startup" }, w.opening);
+  const pct = Math.floor((b.progress || 0) * 100);
+  const tip = [];
+  if (b.eta != null) tip.push(`${eta(b.eta)} ${w.left}`);
+  if (b.current) tip.push(`${w.now}: ${b.current}`);
+  const counts = [["waiting_to_load", "load"], ["waiting_for_check", "check"], ["checking", "checkingN"],
+    ["ready", "ready"], ["seeding", "seeding"]]
+    .filter(([k]) => b[k] > 0).map(([k, word]) => `${w[word]} ${b[k]}`);
+  if (counts.length) tip.push(counts.join(" · "));
+  return el("span", { class: "startup", title: tip.join("\n") },
+    `${w[b.step === "checking" ? "checking" : "loading"]} ${b.done} / ${b.total} · ${pct}%`,
+    el("progress", { max: "1", value: String(b.progress || 0) }));
 }
 
 function render() {
@@ -531,6 +600,14 @@ async function peers(hash, pane) {
       el("td", { class: "num" }, speed(r.dl_speed)), el("td", { class: "num" }, speed(r.up_speed)))))));
 }
 
+// How much of a file is here; while the files are checked (BoltTorrent's `bolttorrent_check`),
+// where the check is with it: not come to it yet, reading it now, or what it found.
+function fileShare(f) {
+  const word = { waiting: "fileWaiting", checking: "fileReading", unreadable: "fileUnreadable" }[f.bolttorrent_check];
+  if (word) return el("span", { class: f.bolttorrent_check === "unreadable" ? "state err" : "state" }, t(word));
+  return `${num(f.progress * 100, 1)} %`;
+}
+
 async function files(hash, pane) {
   const list = await get(`torrents/files?hash=${hash}`);
   const prio = (f) => {
@@ -545,7 +622,7 @@ async function files(hash, pane) {
     el("thead", {}, el("tr", {}, [t("name"), t("size"), t("progress"), t("priority"), ""].map((h) => el("th", {}, h)))),
     el("tbody", {}, list.map((f) => el("tr", {},
       el("td", { class: "name" }, f.name), el("td", { class: "num" }, size(f.size)),
-      el("td", { class: "num" }, `${num(f.progress * 100, 1)} %`),
+      el("td", { class: "num" }, fileShare(f)),
       el("td", {}, prio(f)),
       el("td", {}, el("button", { onclick: () => renameFileDialog(hash, f.name) }, t("rename"))))))));
 }

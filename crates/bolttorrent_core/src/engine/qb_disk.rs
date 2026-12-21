@@ -4,6 +4,7 @@
 //! folders inside a torrent. The file side lives in `crate::disk`.
 
 use std::{
+    collections::BTreeSet,
     future::Future,
     path::{Path, PathBuf},
     sync::Arc,
@@ -12,7 +13,7 @@ use std::{
 use anyhow::{Context, ensure};
 use librqbit::{Session, TorrentStatsState, file_info::PieceOrder};
 
-use super::{Engine, Shared, path_key, read_seed_metainfo, torrent_handle};
+use super::{Engine, Shared, path_key, paths, read_seed_metainfo, torrent_handle};
 use crate::{
     disk::{self, DiskLayout},
     preflight::Metainfo,
@@ -67,12 +68,15 @@ impl Engine {
 
     /// Intake's disk options (qBittorrent: Options → Downloads): preallocate wanted files,
     /// keep new downloads in `incomplete_folder` until finished, name unfinished files
-    /// `<name>.!qB`. The folder applies to downloads added from now on; the ending at once.
+    /// `<name>.!qB`, and with `move_completed_files` move each finished file of such a download
+    /// to its own folder at once. The folder applies to downloads added from now on; the rest
+    /// at once. Files moved already stay where they are when that is turned off.
     pub fn set_disk_options(
         &self,
         preallocate: bool,
         incomplete_folder: Option<PathBuf>,
         incomplete_ext: bool,
+        move_completed_files: bool,
     ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static + use<> {
         let incomplete_folder = incomplete_folder.filter(|p| !p.as_os_str().is_empty());
         let checked = match &incomplete_folder {
@@ -87,6 +91,7 @@ impl Engine {
                 s.preallocate = preallocate;
                 s.incomplete_folder = folder;
                 s.incomplete_ext = incomplete_ext;
+                s.move_completed_files = move_completed_files;
                 Ok(())
             })
         });
@@ -104,16 +109,11 @@ impl Engine {
 /// check is skipped (qBittorrent: a torrent added as finished uses its save path), nor when
 /// the chosen folder already holds some of its files (adding existing data): those are
 /// checked and seeded where they are, and no move on completion would meet them there.
-pub(super) fn starts_incomplete(
-    skip_check: bool,
-    layout: crate::adding::ContentLayout,
-    meta: &Metainfo,
-    folder: &Path,
-) -> bool {
+/// `content`: where its files would be in the chosen folder, its own folder included.
+pub(super) fn starts_incomplete(skip_check: bool, meta: &Metainfo, content: &Path) -> bool {
     if skip_check {
         return false;
     }
-    let content = crate::adding::content_folder(layout, meta, folder);
     !meta.paths().any(|(rel, _)| {
         disk::both_names(&content.join(rel))
             .iter()
@@ -132,13 +132,144 @@ impl Shared {
         Some(std::mem::replace(folder, incomplete))
     }
 
+    /// Files newly chosen in a download that is in its own folder download in the folder for
+    /// incomplete downloads, when one is set, and come into the download's folder when they
+    /// are finished (`Seed::split`). Only those not on the disk in either folder: a file that is
+    /// there stays where it is, and the finished ones never move back. Written to the list
+    /// before the session can make the files. Returns the files put there. Call with `op_lock`
+    /// held.
+    pub(super) fn keep_new_files_apart(
+        &self,
+        seed: &Seed,
+        files: &[usize],
+    ) -> anyhow::Result<Option<BTreeSet<usize>>> {
+        let Some(incomplete) = self.store.lock().settings.incomplete_folder.clone() else {
+            return Ok(None);
+        };
+        // Still in the folder for incomplete downloads: new files are made there anyway.
+        if seed.final_folder.is_some() {
+            return Ok(None);
+        }
+        // Everything was chosen: nothing is new.
+        let Some(before) = &seed.only_files else {
+            return Ok(None);
+        };
+        let meta = self.metainfo(&seed.info_hash)?;
+        let mut folder = seed.content_in(meta.multi_file, &incomplete);
+        if path_key(&folder)? == path_key(&seed.folder)? {
+            return Ok(None);
+        }
+        match &seed.split {
+            // More of them: in the same folder, by the name the list has for it.
+            Some(split) if path_key(&split.folder)? == path_key(&folder)? => {
+                folder = split.folder.clone();
+            }
+            // Kept apart in another folder (the setting changed): the new ones stay home.
+            Some(_) => return Ok(None),
+            None => {}
+        }
+        let mut new = BTreeSet::new();
+        for file in meta.files.iter().filter(|f| files.contains(&f.index)) {
+            if before.contains(&file.index) || seed.file_folder(file.index) != seed.folder {
+                continue;
+            }
+            let rel: PathBuf = file.path.iter().collect();
+            let mut names = disk::both_names(&seed.folder.join(&rel))
+                .into_iter()
+                .chain(disk::both_names(&folder.join(&rel)));
+            if !names.any(|p| std::fs::symlink_metadata(p).is_ok()) {
+                new.insert(file.index);
+            }
+        }
+        if new.is_empty() {
+            return Ok(None);
+        }
+        // Never where Air or another download has its files, nor through a link.
+        if let Err(e) = self.check_download_paths(&folder, &paths::only_files(&meta, &new)) {
+            tracing::info!(
+                "\"{}\": the new files download in its folder, not in {}: {e:#}",
+                seed.shown_name(),
+                folder.display()
+            );
+            return Ok(None);
+        }
+        self.edit_seed(&seed.info_hash, |s| s.put_files(&new, &folder))?;
+        // Out of the lock first: `forget_new_files_apart` takes it again.
+        let layout = self.layouts.lock().get(&seed.info_hash).cloned();
+        if let Some(layout) = layout {
+            let list: Vec<usize> = new.iter().copied().collect();
+            if let Err(e) = layout.place_new(&list, &folder) {
+                // One appeared meanwhile: everything stays as it was.
+                self.forget_new_files_apart(&seed.info_hash, &new);
+                return Err(e);
+            }
+        }
+        tracing::info!(
+            "\"{}\": {} new file(s) download in {}",
+            seed.shown_name(),
+            new.len(),
+            folder.display()
+        );
+        Ok(Some(new))
+    }
+
+    /// Takes back `keep_new_files_apart` when the files are not chosen after all. The list and
+    /// the layout always agree, whatever fails: a file the session made or opened meanwhile stays
+    /// where it is, and is kept there on the list; only the others come home. The layout says
+    /// which, and the list in memory follows it at once; it is saved now, or by the next save that
+    /// works (`supervise` saves every half minute) when seeds.json cannot be written now.
+    pub(super) fn forget_new_files_apart(&self, hash: &str, new: &BTreeSet<usize>) {
+        let Ok(seed) = self.seed(hash) else { return };
+        let Some(split) = seed.split.clone() else { return };
+        let Ok(meta) = self.metainfo(hash) else { return };
+        let home = seed.folder.clone();
+        let mut back: BTreeSet<usize> = meta
+            .files
+            .iter()
+            .filter(|f| new.contains(&f.index) && split.files.contains(&f.index))
+            .filter(|f| {
+                let rel: PathBuf = f.path.iter().collect();
+                !disk::both_names(&split.folder.join(rel))
+                    .into_iter()
+                    .any(|p| std::fs::symlink_metadata(p).is_ok())
+            })
+            .map(|f| f.index)
+            .collect();
+        let layout = self.layouts.lock().get(hash).cloned();
+        if let Some(layout) = layout {
+            // One by one: one the layout has opened, or that is on the disk now, stays apart.
+            // One it never took apart (it refused them all) is at home already.
+            back.retain(|&index| match layout.place_new(&[index], &home) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::info!("{e:#}: it stays in {}", split.folder.display());
+                    false
+                }
+            });
+        }
+        if back.is_empty() {
+            return;
+        }
+        let mut store = self.store.lock();
+        let Some(seed) = store.find_mut(hash) else { return };
+        if let Err(e) = seed.put_files(&back, &home) {
+            // Never: they come into the download's own folder.
+            tracing::warn!("{e:#}");
+            return;
+        }
+        if let Err(e) = store.save() {
+            // Not taken back in memory: the layout has them at home.
+            tracing::warn!("{e:#}. The list is saved again later");
+        }
+    }
+
     /// The layout a download's storage opens its files with, kept for renames and `.!qB`.
     pub(super) fn disk_layout(&self, seed: &Seed, meta: &Metainfo) -> Arc<DiskLayout> {
         let (preallocate, ext) = {
             let store = self.store.lock();
             (store.settings.preallocate, store.settings.incomplete_ext)
         };
-        let layout = DiskLayout::new(&seed.folder, meta, preallocate, ext);
+        let layout = DiskLayout::of_seed(seed, meta, preallocate, ext);
         self.layouts
             .lock()
             .insert(seed.info_hash.clone(), layout.clone());
@@ -217,6 +348,7 @@ impl Shared {
             "Files seeded in Air are never renamed. Air seeds your originals as they are"
         );
         self.ensure_not_moving(hash)?;
+        self.ensure_no_leftover(hash)?;
         let meta = match self.metainfo(hash) {
             Ok(meta) => meta,
             Err(_) => Arc::new(read_seed_metainfo(&seed)?.1),
@@ -239,12 +371,14 @@ impl Shared {
         }
 
         // The new names must not be Air's files, nor any file already there.
-        self.check_download_paths(&seed.folder, &meta)?;
-        self.check_download_paths(&seed.folder, &renamed)?;
-        for (_, old, new) in &changes {
-            for (from, to) in disk::both_names(&seed.folder.join(old))
+        self.check_seed_paths(&seed, &meta)?;
+        self.check_seed_paths(&seed, &renamed)?;
+        for (index, old, new) in &changes {
+            // In the folder the file is in now (`Seed::split`).
+            let folder = seed.file_folder(*index);
+            for (from, to) in disk::both_names(&folder.join(old))
                 .into_iter()
-                .zip(disk::both_names(&seed.folder.join(new)))
+                .zip(disk::both_names(&folder.join(new)))
             {
                 let to_key = path_key(&to)?;
                 ensure!(
@@ -256,12 +390,12 @@ impl Shared {
         }
 
         let layout = self.layouts.lock().get(hash).cloned();
-        let folder = seed.folder.clone();
         let rename_one = |index: usize, from: &Path, to: &Path| -> anyhow::Result<()> {
             match &layout {
                 Some(layout) => layout.rename(index, to).map(|_| ()),
                 None => {
                     // Not open in the session: whichever name it has on disk.
+                    let folder = seed.file_folder(index);
                     for (from, to) in disk::both_names(&folder.join(from))
                         .into_iter()
                         .zip(disk::both_names(&folder.join(to)))
@@ -274,15 +408,20 @@ impl Shared {
                 }
             }
         };
-        let news: Vec<PathBuf> = changes.iter().map(|c| c.2.clone()).collect();
-        let olds: Vec<PathBuf> = changes.iter().map(|c| c.1.clone()).collect();
+        // The folders a rename left empty, each in the folder of its file.
+        let clean = |which: fn(&(usize, PathBuf, PathBuf)) -> &PathBuf| {
+            for change in &changes {
+                let rel = which(change);
+                disk::remove_empty_parents(seed.file_folder(change.0), std::slice::from_ref(rel));
+            }
+        };
         let undo = |done: &[&(usize, PathBuf, PathBuf)]| {
             for (index, old, new) in done.iter().rev() {
                 if let Err(back) = rename_one(*index, new, old) {
                     tracing::warn!("Could not rename {} back: {back:#}", new.display());
                 }
             }
-            disk::remove_empty_parents(&folder, &news);
+            clean(|c| &c.2);
         };
         let mut done: Vec<&(usize, PathBuf, PathBuf)> = Vec::new();
         for change in &changes {
@@ -293,12 +432,12 @@ impl Shared {
             }
             done.push(change);
         }
-        disk::remove_empty_parents(&folder, &olds);
+        clean(|c| &c.1);
 
         // Kept in seeds.json against the .torrent's own names.
         let original = std::fs::read(&seed.torrent_file)
             .ok()
-            .and_then(|bytes| Metainfo::parse(&bytes).ok());
+            .and_then(|bytes| Metainfo::parse_with(&bytes, seed.name_rules()).ok());
         let saved = self.edit_seed(hash, |s| {
             for (index, path) in &moved {
                 let own = original.as_ref().and_then(|m| {

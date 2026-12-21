@@ -567,13 +567,21 @@ fn torrent(f: &Facts, t: &Torrent) -> Option<Fix> {
             Act::Reveal(t.folder.clone()),
         )
     };
+    // The files were moved by hand: the torrent is pointed at where they are now (read and
+    // checked there, nothing moved), or they are put back and checked again.
     if error.contains("iles are not in ") {
         return Some(fix(
             "triangle-alert",
             L("the files are missing", "файлов нет на месте").to_owned(),
             files_text(error, t.kind),
             vec![
-                check(Tone::Main),
+                act(
+                    details::mend_label(t),
+                    "folder-search",
+                    Tone::Main,
+                    Act::Mend(hash()),
+                ),
+                check(Tone::Plain),
                 reveal(L("Open folder", "Открыть папку")),
             ],
         ));
@@ -586,11 +594,7 @@ fn torrent(f: &Facts, t: &Torrent) -> Option<Fix> {
             vec![
                 act(
                     details::mend_label(t),
-                    if t.kind == Kind::Air {
-                        "folder"
-                    } else {
-                        "folder-input"
-                    },
+                    "folder-search",
                     Tone::Main,
                     Act::Mend(hash()),
                 ),
@@ -704,8 +708,8 @@ fn files_text(error: &str, net: Kind) -> String {
             "Укажите папку с полными исходными файлами",
         ),
         Kind::Intake => L(
-            "Put the files back and check again",
-            "Верните файлы на место и проверьте снова",
+            "Show where the files are now, or put them back and check again",
+            "Укажите, где файлы теперь, или верните их и проверьте снова",
         ),
     };
     l2(
@@ -1682,12 +1686,14 @@ mod tests {
 
     fn event(ago: u64, kind: EventKind, text: &str, hash: Option<&str>) -> EngineEvent {
         EngineEvent {
+            id: 0,
             at_unix: NOW - ago,
             kind,
             info_hash: hash.map(str::to_owned),
             name: None,
             text: text.into(),
             scope: None,
+            hidden: false,
         }
     }
 
@@ -1910,7 +1916,7 @@ mod tests {
         let gone = "The files do not match the torrent: verified 2147483648 of 2576980377 bytes (83.3%). This torrent is set to seed only. Choose the folder";
         let x = one(broken("a", Kind::Air, gone));
         assert_eq!(acts(&x), [&Act::Mend("a".into()), &Act::Check("a".into())]);
-        assert_eq!(x.acts[0].label, "Указать папку…");
+        assert_eq!(x.acts[0].label, "Указать папку с файлами…");
         assert_eq!(x.acts[0].tone, Tone::Main);
         assert_eq!(
             x.text,
@@ -1951,6 +1957,18 @@ mod tests {
                 "{code}"
             );
         }
+        let moved = "2 of 3 files are not in D:\\dl. Put them back and check again. A check without them downloads them once more";
+        let x = one(broken("e", Kind::Intake, moved));
+        assert_eq!(
+            acts(&x),
+            [
+                &Act::Mend("e".into()),
+                &Act::Check("e".into()),
+                &Act::Reveal("D:\\Downloads\\x".into())
+            ],
+            "files moved by hand: the folder they are in now comes first"
+        );
+        assert_eq!(x.acts[0].label, "Указать папку с файлами…");
         let x = one(broken("d", Kind::Intake, "something else"));
         assert_eq!(acts(&x), [&Act::Check("d".into())]);
         set_lang(Lang::En);

@@ -155,8 +155,19 @@ impl Backend for LiveBackend {
         self.call(async move |s| Ok(s.window_shares(span, from_unix, to_unix)))
     }
 
-    fn engine_events(&self) -> Call<Vec<EngineEvent>> {
-        self.call(async move |s| Ok(s.events().into_iter().map(Into::into).collect()))
+    fn engine_events(&self) -> Call<Journal> {
+        self.call(async move |s| {
+            let (rev, rows) = s.journal();
+            let rows = rows
+                .into_iter()
+                .map(|(id, e)| EngineEvent { id, ..e.into() })
+                .collect();
+            Ok((rev, rows))
+        })
+    }
+
+    fn hide_events(&self, ids: Vec<u64>, hidden: bool) -> Call<u64> {
+        self.call(async move |s| s.hide_events(&ids, hidden))
     }
 
     fn daily(&self) -> Call<DailyHistory> {
@@ -245,6 +256,10 @@ impl Backend for LiveBackend {
 
     fn recheck_many(&self, hashes: Vec<String>) -> Call<Batch> {
         self.call(async move |s| s.recheck_many(hashes).await)
+    }
+
+    fn check_first(&self, hashes: Vec<String>) -> Call<()> {
+        self.call(async move |s| s.check_first(hashes).await)
     }
 
     fn remove_many(&self, hashes: Vec<String>, delete_files: bool) -> Call<Batch> {
@@ -460,9 +475,19 @@ impl Backend for LiveBackend {
         self.call(async move |s| s.move_storage(&hash, folder.into()).await)
     }
 
-    fn relocate(&self, hash: &str, folder: String) -> Call<()> {
+    fn look_at_folder(&self, hash: &str, folder: String) -> Call<FolderLook> {
         let hash = hash.to_owned();
-        self.call(async move |s| s.relocate(&hash, folder.into()).await)
+        self.call(async move |s| s.look_at_folder(&hash, folder.into()).await)
+    }
+
+    fn use_folder(&self, hash: &str, folder: String) -> Call<FoundFiles> {
+        let hash = hash.to_owned();
+        self.call(async move |s| s.use_folder(&hash, folder.into()).await)
+    }
+
+    fn download_rest(&self, hash: &str) -> Call<()> {
+        let hash = hash.to_owned();
+        self.call(async move |s| s.download_rest(&hash).await)
     }
 
     fn set_forced(&self, hash: &str, forced: bool) -> Call<()> {
@@ -702,9 +727,10 @@ impl Backend for LiveBackend {
         preallocate: bool,
         incomplete_folder: Option<String>,
         incomplete_ext: bool,
+        move_completed_files: bool,
     ) -> Call<()> {
         self.call(async move |s| {
-            s.set_disk_options(preallocate, incomplete_folder, incomplete_ext)
+            s.set_disk_options(preallocate, incomplete_folder, incomplete_ext, move_completed_files)
                 .await
         })
     }
@@ -993,6 +1019,7 @@ fn convert_snapshot(
                 .as_ref()
                 .map(|p| p.display().to_string()),
             incomplete_ext: settings.incomplete_ext,
+            move_completed_files: settings.move_completed_files,
             share: settings.share.clone(),
             rules: settings.rules.clone(),
             alt: settings.alt,
@@ -1007,6 +1034,7 @@ fn convert_snapshot(
             disk: p.disk,
         }),
         events_rev: s.events_rev,
+        startup: s.startup.clone(),
     }
 }
 
@@ -1015,7 +1043,10 @@ fn torrent(t: &core::TorrentRow, content: &str) -> Torrent {
     let (state, check_fraction) = match t.state {
         SeedState::WaitingAdapter => (StateName::WaitingAdapter, None),
         SeedState::WaitingNetwork => (StateName::WaitingNetwork, None),
+        SeedState::LoadWaiting => (StateName::Loading, None),
         SeedState::Checking { fraction } => (StateName::Checking, Some(fraction)),
+        // Under "Checking", with no fraction yet: `Torrent::check_waits`.
+        SeedState::CheckWaiting => (StateName::Checking, None),
         SeedState::Moving { fraction } => (StateName::Moving, Some(fraction)),
         SeedState::Seeding => (StateName::Seeding, None),
         SeedState::Downloading => (StateName::Downloading, None),
@@ -1056,7 +1087,10 @@ fn torrent(t: &core::TorrentRow, content: &str) -> Torrent {
         super_seeding: t.super_seeding,
         web_seeds: t.web_seeds,
         auto_tmm: t.auto_tmm,
+        folder_by_hand: t.folder_by_hand,
+        found_part: t.found_part.clone(),
         info_hash_v2: t.info_hash_v2.clone(),
+        check: t.check.clone(),
         copy_marks: t
             .copy_marks
             .iter()
@@ -1070,6 +1104,7 @@ fn torrent(t: &core::TorrentRow, content: &str) -> Torrent {
         sequential: t.sequential,
         first_last_pieces: t.first_last_pieces,
         final_folder: t.final_folder.as_ref().map(|p| p.display().to_string()),
+        note: t.note.clone(),
         share: t.share,
         inactive_limit_mins: t.inactive_limit_mins,
         idle_secs: t.idle_secs,
@@ -1083,6 +1118,7 @@ fn torrent(t: &core::TorrentRow, content: &str) -> Torrent {
         up_bps: t.up_speed_bps,
         down_bps: t.down_speed_bps,
         folder: t.folder.display().to_string(),
+        root: t.root.clone(),
         peers: t
             .peers
             .iter()
@@ -1260,15 +1296,18 @@ impl From<Source> for core::Source {
     }
 }
 
+/// Without its row's revision (`id` 0): the journal's reading puts it in.
 impl From<core::Event> for EngineEvent {
     fn from(v: core::Event) -> Self {
         Self {
+            id: 0,
             at_unix: v.at_unix,
             info_hash: v.info_hash,
             name: v.name,
             text: v.text,
             kind: v.kind.into(),
             scope: v.scope.map(Into::into),
+            hidden: v.hidden,
         }
     }
 }
@@ -1282,6 +1321,8 @@ impl From<core::FileRow> for FileRow {
             included: v.included,
             index: v.index as u32,
             priority: v.priority.into(),
+            folder: v.folder.map(|p| p.display().to_string()),
+            check: v.check,
         }
     }
 }
@@ -1304,6 +1345,7 @@ impl From<core::Preview> for Preview {
                     length: f.length,
                 })
                 .collect(),
+            multi_file: v.multi_file,
             already: v.already.map(Into::into),
             air: v.air.map(|a| AirCheck {
                 folder: a.folder.display().to_string(),

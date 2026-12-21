@@ -33,6 +33,7 @@ pub(super) fn owns(key: Key) -> bool {
             | Key::ShutdownSecs
             | Key::LogBackupKib
             | Key::LogKeep
+            | Key::MaxChecking
     )
 }
 
@@ -46,6 +47,7 @@ pub(super) fn value(key: Key, s: &EngineSettings, app: &AppSettings) -> Option<u
         Key::ShutdownSecs => app.behaviour.shutdown_timeout_secs,
         Key::LogBackupKib => Some(app.behaviour.log_file.backup_kib),
         Key::LogKeep => Some(app.behaviour.log_file.keep),
+        Key::MaxChecking => Some(s.behaviour.max_checking),
         _ => None,
     }
 }
@@ -83,6 +85,7 @@ pub(super) fn spec(key: Key) -> (u32, u32, String) {
         ),
         Key::LogBackupKib => range(1, 1024 * 1024, default),
         Key::LogKeep => range(1, 365, default),
+        Key::MaxChecking => range(1, bolttorrent_core::behaviour::MAX_CHECKING, default),
         _ => (0, 0, String::new()),
     }
 }
@@ -110,6 +113,9 @@ impl SettingsView {
                 a.behaviour.log_file.backup_kib = v.unwrap_or(65);
             }),
             Key::LogKeep => self.edit_app(cx, |a| a.behaviour.log_file.keep = v.unwrap_or(1)),
+            Key::MaxChecking => self.edit_engine_behaviour(cx, |b| {
+                b.max_checking = v.unwrap_or(EngineBehaviour::default().max_checking)
+            }),
             _ => {}
         }
     }

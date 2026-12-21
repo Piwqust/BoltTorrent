@@ -2,6 +2,7 @@
 //! processes on the regular network, killed when dropped, with a time limit.
 
 use std::{
+    ffi::OsString,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
@@ -28,6 +29,8 @@ const MAX_PRINTED: u64 = 32 * 1024 * 1024;
 const KEPT: usize = 1024 * 1024;
 /// Plugins asked about themselves one by one, at once.
 const ASKED_AT_ONCE: usize = 4;
+/// "1" when plugins may go through the environment's proxies (`helpers.proxies`).
+const ENV_PROXIES: &str = "BOLTTORRENT_ENV_PROXIES";
 
 /// The runner's files, written next to each other in the data folder.
 const FILES: [(&str, &str); 3] = [
@@ -58,10 +61,37 @@ pub struct Runner {
     pub tmp: PathBuf,
     /// How long plugins may take to say what they are.
     pub info_limit: Duration,
+    /// "Use the system proxy": plugins may go through the environment's proxies (HTTP_PROXY,
+    /// HTTPS_PROXY). Off: they don't get them at all.
+    pub system_proxy: bool,
+}
+
+/// The environment of a plugin: `parent`'s, without a single proxy variable (Python takes every
+/// `*_proxy` one) unless the plugins may use them.
+fn child_env(
+    parent: impl IntoIterator<Item = (OsString, OsString)>,
+    system_proxy: bool,
+) -> Vec<(OsString, OsString)> {
+    parent
+        .into_iter()
+        .filter(|(name, _)| {
+            let name = name.to_string_lossy().to_ascii_lowercase();
+            name != ENV_PROXIES.to_ascii_lowercase() && (system_proxy || !name.ends_with("_proxy"))
+        })
+        .collect()
 }
 
 impl Runner {
     fn command(&self, args: &[&str]) -> tokio::process::Command {
+        self.command_in(args, std::env::vars_os())
+    }
+
+    /// The command, with `parent` in place of the environment it would inherit.
+    fn command_in(
+        &self,
+        args: &[&str],
+        parent: impl IntoIterator<Item = (OsString, OsString)>,
+    ) -> tokio::process::Command {
         let mut cmd = tokio::process::Command::new(&self.python);
         // -I: no user site, no PYTHON* variables, no current folder on sys.path (the runner
         // puts its own folder and the plugins' there). -X utf8: text is UTF-8 everywhere.
@@ -69,7 +99,10 @@ impl Runner {
             .arg(&self.script)
             .args(args)
             .current_dir(&self.engines)
+            .env_clear()
+            .envs(child_env(parent, self.system_proxy))
             .env("BOLTTORRENT_PLUGIN_TMP", &self.tmp)
+            .env(ENV_PROXIES, if self.system_proxy { "1" } else { "0" })
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -420,5 +453,94 @@ mod tests {
         install_runner(dir.path()).unwrap();
         let back = std::fs::read_to_string(dir.path().join("helpers.py")).unwrap();
         assert!(back.contains("def retrieve_url"));
+    }
+
+    fn vars(list: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
+        list.iter().map(|(n, v)| (n.into(), v.into())).collect()
+    }
+
+    #[test]
+    fn plugins_get_no_proxy_of_the_environment_unless_allowed() {
+        let parent = vars(&[
+            ("PATH", "C:\\Python"),
+            ("HTTP_PROXY", "http://127.0.0.1:10808"),
+            ("https_proxy", "http://127.0.0.1:10808"),
+            ("ALL_PROXY", "socks5://127.0.0.1:1080"),
+            ("NO_PROXY", "localhost"),
+            ("WSS_PROXY", "http://127.0.0.1:10808"),
+            ("BOLTTORRENT_ENV_PROXIES", "1"),
+        ]);
+        let names = |on| {
+            child_env(parent.clone(), on)
+                .into_iter()
+                .map(|(n, _)| n.into_string().unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(false), ["PATH"]);
+        assert_eq!(
+            names(true),
+            ["PATH", "HTTP_PROXY", "https_proxy", "ALL_PROXY", "NO_PROXY", "WSS_PROXY"]
+        );
+    }
+
+    /// The real thing under the Python of this computer: what a plugin sees of the proxies
+    /// in its environment, in `helpers` and in urllib's own opener.
+    #[tokio::test]
+    async fn a_plugin_sees_the_proxies_it_may_use() {
+        let super::super::python::Detected::Ok(found) = super::super::python::detect("") else {
+            eprintln!("No usable Python on this computer: the plugin's proxies are not checked");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let engines = dir.path().join("engines");
+        std::fs::create_dir_all(&engines).unwrap();
+        std::fs::write(
+            engines.join("envcheck.py"),
+            r#"import json, os, urllib.request
+import helpers
+
+class envcheck:
+    url = 'https://e'
+    supported_categories = {'all': ''}
+    name = json.dumps({
+        'env': sorted(k.upper() for k in os.environ if k.lower().endswith('_proxy')),
+        'helpers': helpers.proxies(),
+        # None: urllib's own opener, which reads the system's settings too, was left in place
+        'urllib': urllib.request._opener and [h.proxies for h in urllib.request._opener.handlers
+                                              if isinstance(h, urllib.request.ProxyHandler)],
+    })
+"#,
+        )
+        .unwrap();
+        let mut runner = Runner {
+            python: found.exe,
+            script: install_runner(&dir.path().join("runner")).unwrap(),
+            engines: engines.clone(),
+            tmp: dir.path().join("downloads"),
+            info_limit: Duration::from_secs(30),
+            system_proxy: false,
+        };
+        let parent: Vec<_> = std::env::vars_os()
+            .filter(|(n, _)| !n.to_string_lossy().to_ascii_lowercase().ends_with("_proxy"))
+            .chain(vars(&[
+                ("HTTP_PROXY", "http://127.0.0.1:9"),
+                ("HTTPS_PROXY", "http://127.0.0.1:9"),
+            ]))
+            .collect();
+        let seen = async |runner: &Runner| {
+            let args = ["info", engines.to_str().unwrap(), "envcheck"];
+            let out = runner.command_in(&args, parent.clone()).output().await.unwrap();
+            let line: serde_json::Value = serde_json::from_slice(&out.stdout)
+                .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+            serde_json::from_str::<serde_json::Value>(line["name"].as_str().unwrap()).unwrap()
+        };
+        let off = seen(&runner).await;
+        // An empty ProxyHandler doesn't stay in an opener: none is there at all.
+        assert_eq!(off, serde_json::json!({ "env": [], "helpers": {}, "urllib": [] }));
+        runner.system_proxy = true;
+        let on = seen(&runner).await;
+        let both = serde_json::json!({ "http": "http://127.0.0.1:9", "https": "http://127.0.0.1:9" });
+        assert_eq!(on["env"], serde_json::json!(["HTTPS_PROXY", "HTTP_PROXY"]));
+        assert_eq!((&on["helpers"], &on["urllib"][0]), (&both, &both));
     }
 }

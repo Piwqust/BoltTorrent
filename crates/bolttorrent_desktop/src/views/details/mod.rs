@@ -6,14 +6,18 @@
 //! and refreshes it on the React window's timers while the tab stays open. It takes the focus
 //! when it opens and gives it back when it closes; Esc closes it (an open select first).
 
+mod comment;
 mod copy_path;
+mod file_sort;
 mod files;
-mod journal;
+pub(crate) mod journal;
 mod long_chart;
 mod options;
 mod overview;
 mod pane;
 mod panel;
+#[cfg(test)]
+pub(crate) use panel::status_words;
 mod peer_extra;
 mod peers;
 mod pieces;
@@ -51,19 +55,25 @@ use crate::{
     theme::{self, Palette, glyph, size},
     views::{
         list::viewport::Lines,
-        tablo::{anim, state_icon},
+        tablo::{anim, torrent_icon},
     },
 };
 
 use peers::PeerSort;
 use ui::{Variant, button};
 
-/// What mends a torrent whose files went missing or changed: Air seeds from the folder the
-/// files are in now (`relocate`, checked again from there); a download's files are moved
-/// (the engine takes a new place for a download only with its files).
+/// The way out of an error is the folder of the files: they went missing or changed (Air's
+/// errors all are), so the torrent is pointed at where they are now. Another error of a
+/// download (a full disk) moves its files.
+fn files_astray(t: &Torrent) -> bool {
+    t.kind == Kind::Air || t.error.as_deref().is_some_and(crate::present::files_missing)
+}
+
+/// What mends a torrent in error: "Use existing folder…" when its files are not where the list
+/// has them (checked there by reading, nothing moved), else a download's files are moved.
 pub fn mend_label(t: &Torrent) -> &'static str {
-    if t.kind == Kind::Air {
-        L("Choose folder…", "Указать папку…")
+    if files_astray(t) {
+        crate::views::dialogs::use_folder::label()
     } else {
         L("Move files…", "Перенести файлы…")
     }
@@ -72,8 +82,8 @@ pub fn mend_label(t: &Torrent) -> &'static str {
 /// Asks for the folder and does what `mend_label` says.
 pub fn mend<V: 'static>(model: &Entity<AppModel>, t: &Torrent, cx: &mut Context<V>) {
     let (model, h) = (model.clone(), t.info_hash.clone());
-    if t.kind == Kind::Air {
-        crate::views::dialogs::to_folder_dialog(model, vec![h], true, cx);
+    if files_astray(t) {
+        crate::views::dialogs::use_folder::use_folder_dialog(model, vec![h], cx);
     } else {
         crate::views::dialogs::move_storage_dialog(model, h, |_: &mut V, _, _| {}, cx);
     }
@@ -96,6 +106,8 @@ enum Popup {
     Priority(u32),
     /// What happens at the share limits (Options).
     ShareAction,
+    /// What the file list is ordered by (Tablo's Files tab).
+    FileOrder,
 }
 
 /// The text boxes of Options and the tracker editor; made on the first draw, which has the
@@ -145,6 +157,8 @@ pub struct DetailsView {
     /// The torrent the user is about to give its first HTTP source: it has the tab meanwhile.
     first_source: Option<String>,
     info: Option<TorrentInfo>,
+    /// The .torrent's comment, ready to draw, and its menu (`comment.rs`).
+    comment: comment::Comment,
     hash_copied: bool,
     magnet_copied: bool,
     path_copied: bool,
@@ -162,6 +176,8 @@ pub struct DetailsView {
     file_hover: Option<String>,
     /// The line of the file list Tab brought the focus to: it shows its controls too.
     file_key: Option<String>,
+    /// The pointer is over the file list: a new order by progress waits until it leaves.
+    files_pointed: bool,
 
     /// The files by folders (`files.rs`); None until the tab is drawn.
     file_tree: Option<files::FileTree>,
@@ -207,6 +223,11 @@ pub struct DetailsView {
     /// for it. None where they have their full width (the drawer, Classic's pane, the details'
     /// own window).
     room: Option<f32>,
+    /// The panel's status line under the name was too long for one line for this torrent in this
+    /// room: what follows the state's word has a line of its own (`panel_top`). Kept while the
+    /// same torrent shows in the same room, so a line whose figures change does not jump between
+    /// one line and two.
+    status_split: Option<(String, u32)>,
     /// The torrent's upload in each of the last 30 minutes (the panel's chart).
     minutes: Option<Vec<u64>>,
     /// The copy milestones of the tenfolds before this one are unfolded.
@@ -384,6 +405,7 @@ impl DetailsView {
             haves_failed: false,
             first_source: None,
             info: None,
+            comment: Default::default(),
             hash_copied: false,
             magnet_copied: false,
             path_copied: false,
@@ -394,6 +416,7 @@ impl DetailsView {
             clear_files_q: false,
             file_hover: None,
             file_key: None,
+            files_pointed: false,
             peers: None,
             file_tree: None,
             file_lines: Lines::default(),
@@ -415,6 +438,7 @@ impl DetailsView {
             docked: false,
             panel: false,
             room: None,
+            status_split: None,
             minutes: None,
             miles_open: false,
             days: None,
@@ -564,6 +588,85 @@ impl DetailsView {
             .into_any_element()
     }
 
+    /// A download pointed at a folder that holds a part of its files (issue #14): what its check
+    /// found there, and the ways on: another folder, and (`rest`: where no wide button says it)
+    /// downloading the rest into that one.
+    fn found_plate(
+        &self,
+        t: &Torrent,
+        rest: bool,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        use crate::views::dialogs::use_folder;
+        let found = t.found_part.as_ref()?;
+        let (h1, h2) = (t.info_hash.clone(), t.info_hash.clone());
+        let words = format!(
+            "{}. {}",
+            use_folder::found_words(found),
+            L(
+                "The rest is not downloaded until you say so.",
+                "Недостающее не качается, пока вы не скажете.",
+            )
+        );
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .when(rest, |d| d.child(
+                button(
+                    SharedString::from(format!("found-rest-{h1}")),
+                    Variant::Primary,
+                    true,
+                    Some(glyph::DOWNLOAD),
+                    use_folder::rest_label(),
+                    false,
+                    p,
+                )
+                .debug_selector(|| "found-rest".into())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let h = h1.clone();
+                    this.model.update(cx, |m, cx| use_folder::download_rest(m, h, cx));
+                })),
+            ))
+            .child(
+                button(
+                    SharedString::from(format!("found-other-{h2}")),
+                    Variant::Ghost,
+                    true,
+                    Some(glyph::FOLDER_OPEN),
+                    use_folder::label(),
+                    false,
+                    p,
+                )
+                .debug_selector(|| "found-other".into())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let model = this.model.clone();
+                    use_folder::use_folder_dialog(model, vec![h2.clone()], cx);
+                })),
+            );
+        Some(
+            div()
+                .id("found-part")
+                .py(px(9.))
+                .px(px(12.))
+                .rounded(theme::r(10.))
+                .bg(p.k.opacity(0.1))
+                .flex()
+                .flex_col()
+                .gap(px(9.))
+                .child(
+                    div()
+                        .text_size(theme::fs(12.5))
+                        .line_height(theme::fs(17.))
+                        .text_color(p.text)
+                        .child(words),
+                )
+                .child(buttons)
+                .into_any_element(),
+        )
+    }
+
     // ---- loading ---------------------------------------------------------------------------
 
     /// Another torrent (or none): everything loaded for the last one goes.
@@ -573,6 +676,7 @@ impl DetailsView {
         self.haves = None;
         self.haves_failed = false;
         self.info = None;
+        self.comment = Default::default();
         self.hash_copied = false;
         self.magnet_copied = false;
         self.path_copied = false;
@@ -584,6 +688,7 @@ impl DetailsView {
         self.clear_files_q = true;
         self.file_hover = None;
         self.file_key = None;
+        self.files_pointed = false;
         self.peers = None;
         self.peers_all = false;
         self.tracker_rows = None;
@@ -773,13 +878,29 @@ impl DetailsView {
     }
 
     fn got_files(&mut self, rows: Vec<FileRow>, cx: &mut Context<Self>) {
+        let mut ticks = false;
         if !(self.dirty && self.sel.is_some()) {
-            self.sel = Some(
-                rows.iter()
-                    .filter(|f| f.included)
-                    .map(|f| f.index)
-                    .collect(),
-            );
+            let sel: BTreeSet<u32> = rows
+                .iter()
+                .filter(|f| f.included)
+                .map(|f| f.index)
+                .collect();
+            if self.sel.as_ref() != Some(&sel) {
+                self.sel = Some(sel);
+                ticks = true;
+            }
+        }
+        // A poll that brings the files as they are shown changes nothing: the folders' sums
+        // stay (adding them up is a walk through the whole tree), nothing is drawn anew.
+        if self.files.as_ref() == Some(&rows) {
+            if ticks {
+                self.files_changed(true);
+            }
+            // An order that waited (the pointer over the list, its five seconds) may be due.
+            if ticks || self.file_tree.as_ref().is_some_and(|t| t.waits()) {
+                cx.notify();
+            }
+            return;
         }
         let same = self.files.as_ref().is_some_and(|old| {
             old.len() == rows.len()
@@ -839,6 +960,7 @@ impl DetailsView {
             cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 if let Ok(info) = call.await {
                     let _ = this.update(cx, |this, cx| {
+                        this.comment = comment::Comment::of(info.comment.as_deref());
                         this.info = Some(info);
                         cx.notify();
                     });
@@ -1260,7 +1382,7 @@ impl DetailsView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(state_icon(t.state, 16., if red { p.red } else { p.text })),
+                    .child(torrent_icon(t, 16., if red { p.red } else { p.text })),
             )
             .child(
                 div()
@@ -1594,7 +1716,7 @@ impl Render for DetailsView {
         };
 
         let body = match self.tab {
-            DetailsTab::Overview => self.render_overview(&t, &p, cx),
+            DetailsTab::Overview => self.render_overview(&t, &p, window, cx),
             DetailsTab::Files => self.render_files(&t, window, &p, cx),
             DetailsTab::Peers => self.render_peers(&t, window, &p, cx),
             DetailsTab::Trackers => self.render_trackers(&t, window, &p, cx),
@@ -1623,12 +1745,15 @@ impl Render for DetailsView {
             .shadow(vec![shadow])
             .text_size(theme::fs(14.))
             .on_action(cx.listener(|this, _: &crate::app::CloseTop, window, cx| {
-                // Esc closes an open select or the peer menu first, then leaves a text box
-                // (what was typed stays); after that the window closes the drawer.
+                // Esc closes an open select or a menu first, then leaves a text box (what was
+                // typed stays); after that the window closes the drawer.
                 if this.popup.is_some() {
                     this.close_select();
                     cx.notify();
-                } else if !this.close_peer_menu(cx) && !this.esc_in_field(window, cx) {
+                } else if !this.close_peer_menu(cx)
+                    && !this.close_comment_menu(cx)
+                    && !this.esc_in_field(window, cx)
+                {
                     cx.propagate();
                 }
             }))

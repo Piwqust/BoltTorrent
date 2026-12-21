@@ -111,6 +111,7 @@ fn two_quick_changes_keep_each_other_in_every_saver(cx: &mut TestAppContext) {
         v.save_rules(cx, |r| r.upload_slots_per_torrent = Some(9));
         v.save_disk(cx, |d| d.preallocate = true);
         v.save_disk(cx, |d| d.ext = true);
+        v.save_disk(cx, |d| d.one_by_one = true);
         v.save_adding(cx, |a| a.start_paused = true);
         v.save_adding(cx, |a| a.add_to_top = true);
         v.edit_engine_behaviour(cx, |b| b.peer_connect_timeout_secs = Some(7));
@@ -132,7 +133,7 @@ fn two_quick_changes_keep_each_other_in_every_saver(cx: &mut TestAppContext) {
         assert_eq!((s.alt.up_kib, s.alt.down_kib), (Some(70), Some(80)), "{who}");
         assert_eq!((s.share.inactive_mins, s.share.max_active_torrents), (Some(30), Some(9)), "{who}");
         assert_eq!((s.rules.limit_lan, s.rules.upload_slots_per_torrent), (!before.rules.limit_lan, Some(9)), "{who}");
-        assert!(s.preallocate && s.incomplete_ext, "{who}");
+        assert!(s.preallocate && s.incomplete_ext && s.move_completed_files, "{who}");
         assert!(s.adding.start_paused && s.adding.add_to_top, "{who}");
         assert_eq!(s.behaviour.peer_connect_timeout_secs, Some(7), "{who}");
         assert_eq!(s.behaviour.peer_read_write_timeout_secs, Some(77), "{who}");
@@ -444,4 +445,22 @@ fn the_same_choice_after_the_downloads_is_saved_again(cx: &mut TestAppContext) {
     c.cx.update(|cx| model.update(cx, |m, cx| m.on_event(BackendEvent::AfterDoneOver, cx)));
     c.cx.run_until_parked();
     assert_eq!(choose(&mut c).after_done, AfterDone::Sleep);
+}
+
+/// "Use the system proxy" is off at first; its switch reaches the engine, and «Отменить» puts it
+/// back.
+#[gpui_kit::test]
+fn the_system_proxy_switch_is_saved_and_undone(cx: &mut TestAppContext) {
+    let mut c = card(cx);
+    let saved = |c: &mut Card| {
+        c.cx.run_until_parked();
+        futures::executor::block_on(c.demo.net_extras()).unwrap().settings.system_proxy
+    };
+    c.edit(|v, cx| v.load_net_extras(cx));
+    assert!(!saved(&mut c));
+    c.edit(|v, cx| v.save_net(cx, |s| s.system_proxy = !s.system_proxy));
+    c.until("the engine has it", |c| saved(c));
+    assert!(c.toast());
+    c.undo();
+    c.until("it is off again", |c| !saved(c));
 }

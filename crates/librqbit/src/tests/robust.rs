@@ -22,7 +22,8 @@ use tokio::{
 };
 
 use crate::{
-    AddTorrent, AddTorrentOptions, ConnectionOptions, CreateTorrentOptions, EncryptionMode,
+    AddTorrent, AddTorrentOptions, CheckPhase, ConnectionOptions, CreateTorrentOptions,
+    EncryptionMode,
     ListenerMode, ListenerOptions, PeerConnectionOptions, Session, SessionOptions,
     read_buf::ReadBuf,
     type_aliases::BoxAsyncReadVectored,
@@ -212,6 +213,9 @@ struct Faults {
     failed: AtomicU32,
     hold_reads: AtomicBool,
     held: AtomicU32,
+    /// Reads so far, and the one (counted from 1) from which reads wait (0: none).
+    reads: AtomicU32,
+    hold_at: AtomicU32,
 }
 
 #[derive(Clone)]
@@ -251,6 +255,10 @@ impl TorrentStorage for Faulty {
     }
 
     fn pread_exact(&self, file_id: usize, offset: u64, buf: &mut [u8]) -> anyhow::Result<()> {
+        let read = self.faults.reads.fetch_add(1, Ordering::SeqCst) + 1;
+        if read == self.faults.hold_at.load(Ordering::SeqCst) {
+            self.faults.hold_reads.store(true, Ordering::SeqCst);
+        }
         if self.faults.hold_reads.load(Ordering::SeqCst) {
             self.faults.held.fetch_add(1, Ordering::SeqCst);
             while self.faults.hold_reads.load(Ordering::SeqCst) {
@@ -327,6 +335,154 @@ async fn a_pause_during_a_hash_check_loses_no_piece() {
     );
     s.stop().await;
     seed.stop().await;
+}
+
+/// Issue #9: a check of the files paused and started again counts from nothing. It read every
+/// piece again but counted on from where the paused one stopped, and stood at 100 % long before
+/// its end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_check_started_again_after_a_pause_counts_from_the_start() {
+    const PIECES: usize = 8;
+    let piece = PIECE as u64;
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("d");
+    std::fs::create_dir_all(&data).unwrap();
+    let file = data.join("data.bin");
+    create_new_file_with_random_content(&file, PIECES * PIECE);
+    let torrent = crate::create_torrent(
+        &file,
+        CreateTorrentOptions {
+            piece_length: Some(PIECE as u32),
+            ..Default::default()
+        },
+        &crate::spawn_utils::BlockingSpawner::new(1),
+    )
+    .await
+    .unwrap()
+    .as_bytes()
+    .unwrap();
+    let faults = Arc::new(Faults::default());
+    // The fifth read (piece 4) waits.
+    faults.hold_at.store(5, Ordering::SeqCst);
+    let s = session(&dir.path().join("s")).await;
+    let handle = s
+        .add_torrent(
+            AddTorrent::from_bytes(torrent),
+            Some(AddTorrentOptions {
+                output_folder: Some(data.to_str().unwrap().to_owned()),
+                overwrite: true,
+                storage_factory: Some(FaultyFactory(faults.clone()).boxed()),
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap()
+        .into_handle()
+        .unwrap();
+    let held = || faults.held.load(Ordering::SeqCst) > 0;
+    wait_for("the check to read piece 4", Duration::from_secs(20), held).await;
+    let check = || handle.stats().check.expect("the torrent is being checked");
+    // Read before the assertions: a read left waiting would hold the test's end forever.
+    let first = check();
+    s.pause(&handle).await.unwrap();
+    faults.hold_reads.store(false, Ordering::SeqCst);
+    assert_eq!((first.phase, first.position), (CheckPhase::Full, 4 * piece));
+    assert_eq!(first.file.map(|f| (f.index, f.checked)), Some((0, 4 * piece)));
+    wait_for("the check to stop", Duration::from_secs(20), || {
+        check().phase == CheckPhase::Waiting
+    })
+    .await;
+    assert_eq!(handle.stats().progress_bytes, 5 * piece);
+    // The check task lets go of the torrent just after it says it stopped.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // Started again, its second read waits.
+    faults.held.store(0, Ordering::SeqCst);
+    let reads = faults.reads.load(Ordering::SeqCst);
+    faults.hold_at.store(reads + 2, Ordering::SeqCst);
+    s.unpause(&handle).await.unwrap();
+    wait_for("the check to read again", Duration::from_secs(20), held).await;
+    let again = handle.stats().progress_bytes;
+    let files = handle.check_files().unwrap();
+    faults.hold_reads.store(false, Ordering::SeqCst);
+    assert_eq!(again, piece, "the count went on from the paused check");
+    assert_eq!((files.checked, files.good), (vec![piece], vec![piece]));
+
+    tokio::time::timeout(Duration::from_secs(20), handle.wait_until_initialized())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(handle.stats().finished, "every piece is found whole");
+    assert!(handle.check_files().is_none(), "the check is over");
+    s.stop().await;
+}
+
+/// Issue #17: a torrent added paused with its check deferred has no check under way;
+/// `check_paused` starts it, and the torrent stays paused with its pieces known. A torrent that
+/// is not paused is not touched by it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_deferred_check_runs_while_the_torrent_stays_paused() {
+    const PIECES: usize = 4;
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("d");
+    std::fs::create_dir_all(&data).unwrap();
+    let file = data.join("data.bin");
+    create_new_file_with_random_content(&file, PIECES * PIECE);
+    let torrent = crate::create_torrent(
+        &file,
+        CreateTorrentOptions {
+            piece_length: Some(PIECE as u32),
+            ..Default::default()
+        },
+        &crate::spawn_utils::BlockingSpawner::new(1),
+    )
+    .await
+    .unwrap()
+    .as_bytes()
+    .unwrap();
+    let faults = Arc::new(Faults::default());
+    // The first read waits: the check is seen under way.
+    faults.hold_at.store(1, Ordering::SeqCst);
+    let s = session(&dir.path().join("s")).await;
+    let handle = s
+        .add_torrent(
+            AddTorrent::from_bytes(torrent),
+            Some(AddTorrentOptions {
+                output_folder: Some(data.to_str().unwrap().to_owned()),
+                overwrite: true,
+                paused: true,
+                defer_initial_check: true,
+                storage_factory: Some(FaultyFactory(faults.clone()).boxed()),
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap()
+        .into_handle()
+        .unwrap();
+    use crate::TorrentStatsState as S;
+    assert!(!handle.is_checking(), "deferred: no check yet");
+    assert!(matches!(handle.stats().state, S::Initializing { paused: true }));
+
+    s.check_paused(&handle).unwrap();
+    assert!(handle.is_checking() && handle.is_paused());
+    let held = || faults.held.load(Ordering::SeqCst) > 0;
+    wait_for("the check to read", Duration::from_secs(20), held).await;
+    // Asked again while it runs: nothing changes.
+    s.check_paused(&handle).unwrap();
+    faults.hold_reads.store(false, Ordering::SeqCst);
+    wait_for("the check to end", Duration::from_secs(20), || {
+        matches!(handle.stats().state, S::Paused)
+    })
+    .await;
+    assert!(!handle.is_checking() && handle.is_paused());
+    assert!(handle.stats().finished, "every piece is found whole");
+
+    // One that is not paused is left as it is.
+    s.unpause(&handle).await.unwrap();
+    s.check_paused(&handle).unwrap();
+    assert!(!handle.is_paused());
+    s.stop().await;
 }
 
 /// A file another program holds for a moment when a piece is to be checked: the piece is

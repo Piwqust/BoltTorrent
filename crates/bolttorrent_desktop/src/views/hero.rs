@@ -1298,11 +1298,11 @@ impl Render for HeroView {
                         )
                     }
                 },
-                _ => L(
-                    "Starting the download session…",
-                    "Запускаем сессию загрузок…",
-                )
-                .to_owned(),
+                _ => match snap.and_then(|s| s.startup.as_ref()) {
+                    Some(st) => crate::present::startup_text(st),
+                    None => L("Starting the download session…", "Запускаем сессию загрузок…")
+                        .to_owned(),
+                },
             });
 
         let smalls = match mode {
@@ -2669,7 +2669,7 @@ fn bubble(
     // As wide as its longest line: a narrow tile does not squeeze it, the window alone does.
     let size = theme::fs(12.);
     // The tile's figures are tabular: a «1» takes the room of any other.
-    let mut wide = |t: &str, w| text_width(window, &t.replace('1', "0"), size, w);
+    let wide = |t: &str, w| text_width(window, &t.replace('1', "0"), size, w);
     let w = (wide(&line, FontWeight::BOLD) + 8.)
         .max(wide(&second, FontWeight::NORMAL))
         .max(third.as_ref().map_or(0., |t| wide(t, FontWeight::NORMAL)));
@@ -2735,12 +2735,14 @@ mod tests {
 
     fn ev(at: u64, kind: EventKind) -> EngineEvent {
         EngineEvent {
+            id: 0,
             at_unix: at,
             kind,
             info_hash: None,
             name: None,
             text: String::new(),
             scope: None,
+            hidden: false,
         }
     }
 

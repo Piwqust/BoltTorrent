@@ -50,8 +50,10 @@ actions!(
         /// F2: the torrent's name, in its box on the Options tab (a file or folder of a
         /// download with the focus renames itself instead: `details::rename`)
         RenameTorrent,
-        /// Move files (Intake) or set the location (Air)
+        /// Move files (Intake; Air: as `UseFolder`)
         SetLocation,
+        /// "Use existing folder…": go on from a folder that holds the files already (issue #14)
+        UseFolder,
         /// The torrent as a playlist in the owner's player
         PlayTorrent,
         SuperSeed,
@@ -186,9 +188,10 @@ pub fn wire<E: InteractiveElement, V: 'static>(
                 .and_then(|h| m.read(cx).kind_of(h))
                 .unwrap_or(m.read(cx).mode)
                 == Kind::Air;
-            let act = if air { RowAct::Relocate } else { RowAct::MoveFiles };
+            let act = if air { RowAct::UseFolder } else { RowAct::MoveFiles };
             run(m, act, None, cx)
         },
+        UseFolder => |m: &Entity<AppModel>, cx: &mut Context<V>| run(m, RowAct::UseFolder, None, cx),
         PlayTorrent => |m: &Entity<AppModel>, cx: &mut Context<V>| run(m, RowAct::Play, None, cx),
         SuperSeed => |m: &Entity<AppModel>, cx: &mut Context<V>| run(m, RowAct::SuperSeed, None, cx),
         AddPeersTo => |m: &Entity<AppModel>, cx: &mut Context<V>| run(m, RowAct::AddPeers, None, cx),
@@ -691,6 +694,13 @@ pub(crate) fn run<V: 'static>(
         RowAct::Options => model.update(cx, |m, cx| m.open_options(h, cx)),
         RowAct::Rename => model.update(cx, |m, cx| m.rename_torrent(h, cx)),
         RowAct::OpenFolder => reveal(model, &t, cx),
+        RowAct::CheckFirst => {
+            let list = hashes(&|x| x.check_waits());
+            if !list.is_empty() {
+                let what = L("Couldn't move the check up", "Не удалось поднять проверку");
+                call(model, what, |b| b.check_first(list), cx).detach();
+            }
+        }
         RowAct::Check => {
             let list = hashes(&|_| true);
             let what = L("Couldn't start the check", "Не удалось начать проверку");
@@ -886,12 +896,17 @@ pub(crate) fn run<V: 'static>(
             if list.len() == 1 {
                 crate::views::dialogs::move_storage_dialog(model.clone(), h, |_, _, _| {}, cx);
             } else {
-                crate::views::dialogs::to_folder_dialog(model.clone(), list, false, cx);
+                crate::views::dialogs::to_folder_dialog(model.clone(), list, cx);
             }
         }
-        RowAct::Relocate => {
-            let list = hashes(&|x| x.kind == Kind::Air);
-            crate::views::dialogs::to_folder_dialog(model.clone(), list, true, cx);
+        RowAct::UseFolder => {
+            let list = hashes(&|_| true);
+            crate::views::dialogs::use_folder::use_folder_dialog(model.clone(), list, cx);
+        }
+        RowAct::DownloadRest => {
+            for h in hashes(&|x| x.found_part.is_some()) {
+                model.update(cx, |m, cx| crate::views::dialogs::use_folder::download_rest(m, h, cx));
+            }
         }
         RowAct::QueueUp => {
             let pos = t.queue_pos.unwrap_or(0);

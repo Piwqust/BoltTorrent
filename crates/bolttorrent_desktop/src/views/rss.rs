@@ -69,16 +69,41 @@ pub(crate) fn source_of(link: &str) -> Option<Source> {
     }
 }
 
-/// Whether an address from a feed or a search engine is a web page. Windows opens an address
-/// with whatever program its scheme names, so nothing else is ever handed to it.
+/// The longest web address that is opened, in bytes: no page anybody links to needs more, and
+/// a longer one is a way to hide what follows its start.
+const WEB_MAX: usize = 2048;
+
+/// Letters that show nothing or turn the text round (bidi marks and isolates, zero width ones,
+/// the BOM). `char::is_control` lets them through, and with them the address that is read is
+/// not the one that is opened.
+pub(crate) fn is_hidden(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{61c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{feff}'
+    )
+}
+
+/// Whether an address from a feed, a search engine or a torrent's comment is a web page.
+/// Windows opens an address with whatever program its scheme names, so nothing else is ever
+/// handed to it.
 pub(crate) fn is_web(url: &str) -> bool {
     let rest = ["https://", "http://"]
         .into_iter()
         .find(|s| has_scheme(url, s))
         .map(|s| &url[s.len()..]);
-    rest.is_some_and(|r| {
-        !r.is_empty() && !r.contains(|c: char| c.is_whitespace() || c.is_control() || c == '"')
-    })
+    url.len() <= WEB_MAX
+        && rest.is_some_and(|r| {
+            !r.is_empty()
+                && !r.contains(|c: char| {
+                    c.is_whitespace() || c.is_control() || is_hidden(c) || c == '"'
+                })
+        })
 }
 
 /// Opens a page in the browser, if it is one.
@@ -3739,6 +3764,26 @@ mod tests {
         ] {
             assert!(!is_web(bad), "{bad}");
         }
+    }
+
+    /// Letters that show nothing or turn the text round would let an address read as another
+    /// one: "https://good.org\u{202e}gro.live" shows as good.org…; such an address is no page.
+    #[test]
+    fn hidden_letters_and_endless_addresses_are_not_pages() {
+        for c in [
+            '\u{200b}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202e}', '\u{2066}',
+            '\u{2069}', '\u{feff}', '\u{ad}', '\u{61c}', '\u{2060}',
+        ] {
+            let url = format!("https://good.org/{c}x");
+            assert!(!is_web(&url), "{:x}", c as u32);
+            assert_eq!(source_of(&url), None);
+        }
+        let long = format!("https://x.org/{}", "a".repeat(WEB_MAX));
+        assert!(!is_web(&long));
+        let fits = format!("https://x.org/{}", "a".repeat(WEB_MAX - "https://x.org/".len()));
+        assert!(is_web(&fits));
+        // Letters of other languages stay: they are part of many addresses.
+        assert!(is_web("https://ru.wikipedia.org/wiki/Торрент"));
     }
 
     /// A feed removed, or added back, while its rule has unsaved edits: the rule follows the

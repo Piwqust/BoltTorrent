@@ -233,7 +233,7 @@ async fn preallocation_reserves_wanted_files_only() {
     let cfg = test_config(tmp.path());
     let engine = start(&cfg).await;
     engine
-        .set_disk_options(true, None, false)
+        .set_disk_options(true, None, false, false)
         .await
         .unwrap();
     assert!(engine.snapshot().settings.preallocate);
@@ -278,7 +278,7 @@ async fn preallocation_reserves_wanted_files_only() {
     );
 
     engine
-        .set_disk_options(false, None, false)
+        .set_disk_options(false, None, false, false)
         .await
         .unwrap();
     let hash2 = engine
@@ -321,7 +321,7 @@ async fn incomplete_folder_and_qb_ending_across_restarts() {
     let engine = start(&cfg).await;
     let incomplete = tmp.path().join("incomplete");
     engine
-        .set_disk_options(false, Some(incomplete.clone()), true)
+        .set_disk_options(false, Some(incomplete.clone()), true, false)
         .await
         .unwrap();
     let done = tmp.path().join("done");
@@ -387,7 +387,7 @@ async fn incomplete_folder_and_qb_ending_across_restarts() {
     let air = make_single(tmp.path(), 6, &tracker).await;
     engine.add(&air.torrent_file, tmp.path()).await.unwrap();
     engine
-        .set_disk_options(false, Some(tmp.path().to_owned()), true)
+        .set_disk_options(false, Some(tmp.path().to_owned()), true, false)
         .await
         .unwrap();
     let err = engine

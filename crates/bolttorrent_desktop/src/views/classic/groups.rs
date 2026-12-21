@@ -45,13 +45,13 @@ pub enum Line {
 }
 
 /// The folder a torrent was put in. One of several files has a folder of its own there, named
-/// after it: by that one every torrent would be alone.
+/// after it (or as the engine says, `Torrent::root`): by that one every torrent would be alone.
 pub fn place(t: &Torrent) -> &str {
     let path = t.folder.trim_end_matches(['\\', '/']);
     let Some(i) = path.rfind(['\\', '/']) else {
         return &t.folder;
     };
-    if path[i + 1..] != t.original_name {
+    if path[i + 1..] != *t.root.as_deref().unwrap_or(&t.original_name) {
         return &t.folder;
     }
     // A drive and the root keep their slash.
@@ -76,6 +76,7 @@ pub fn group_of(by: GroupBy, t: &Torrent, now: u64) -> (u8, String) {
                 S::Checking | S::Moving => (2, L("Checking and moving", "Проверка и перенос")),
                 S::Queued => (3, L("Queued", "В очереди")),
                 S::WaitingAdapter | S::WaitingNetwork => (4, L("Waiting", "Ждут сеть")),
+                S::Loading => (4, L("Waiting to load", "Ждут загрузки")),
                 S::Paused => (5, L("Paused", "На паузе")),
                 S::Done => (6, L("Completed", "Завершены")),
                 S::Error => (7, L("Errors", "Ошибки")),
@@ -318,6 +319,11 @@ mod tests {
             t.folder = folder.to_owned();
             assert_eq!(place(&t), at, "{folder}");
         }
+        // Its own folder of another name than the torrent's.
+        t.folder = "D:\\Downloads\\Mine".to_owned();
+        assert_eq!(place(&t), "D:\\Downloads\\Mine");
+        t.root = Some("Mine".to_owned());
+        assert_eq!(place(&t), "D:\\Downloads");
     }
 
     #[test]

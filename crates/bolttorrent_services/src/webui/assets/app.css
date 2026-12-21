@@ -8,6 +8,7 @@
   --accent-soft: #e3f1ec;
   --danger: #b4372f;
   --bar: #2f8f74;
+  --check: #b7791f;
   --sel: #e9f2ff;
   --radius: 8px;
   color-scheme: light dark;
@@ -23,6 +24,7 @@
     --accent-soft: #1f3a32;
     --danger: #ef7d73;
     --bar: #45b08f;
+    --check: #e0a33c;
     --sel: #23334a;
   }
 }
@@ -112,6 +114,8 @@ tr.sel td { background: var(--sel); }
 tbody tr { cursor: default; }
 .bar { width: 110px; height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; display: inline-block; vertical-align: middle; }
 .bar > i { display: block; height: 100%; background: var(--bar); }
+/* how far the check of the files has read, not how much is here */
+.bar.check > i { background: var(--check); }
 .state { font-size: 12px; color: var(--text-2); }
 .state.err { color: var(--danger); }
 .badge { font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-left: 6px; color: var(--text-2); }
@@ -127,6 +131,8 @@ tbody tr { cursor: default; }
 .kv dt { color: var(--text-2); }
 .kv dd { margin: 0; overflow-wrap: anywhere; }
 .status { padding: 4px 12px; font-size: 12px; color: var(--text-2); background: var(--panel); border-top: 1px solid var(--line); display: flex; gap: 18px; }
+.status .startup { display: inline-flex; align-items: center; gap: 8px; color: var(--text); }
+.status .startup progress { width: 80px; height: 6px; }
 
 /* dialogs */
 .veil { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); display: flex; align-items: center; justify-content: center; z-index: 10; }

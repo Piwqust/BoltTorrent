@@ -16,7 +16,7 @@ its Web UI included. Publish torrents of your own? It can seed those only throug
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%C2%B7%2011-0078D4?logo=windows&logoColor=white)
 ![macOS 13 or later](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)
 ![Rust](https://img.shields.io/badge/Rust-engine%20%2B%20window-B7410E?logo=rust&logoColor=white)
-![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-3DA639)
+![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-3DA639)
 [![CI](https://github.com/Piwqust/BoltTorrent/actions/workflows/ci.yml/badge.svg)](https://github.com/Piwqust/BoltTorrent/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/Piwqust/BoltTorrent?label=release&labelColor=0A0A0B&color=E4F21A)](https://github.com/Piwqust/BoltTorrent/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Piwqust/BoltTorrent/total?label=downloads&labelColor=0A0A0B&color=E4F21A)](https://github.com/Piwqust/BoltTorrent/releases)
@@ -158,7 +158,8 @@ rearranged.
 - I2P through a SAM v3 bridge (i2pd or Java I2P): I2P trackers and peers, mixed mode, I2P peer
   exchange, tunnel settings, a persistent `.b32.i2p` address
 - An IP blocklist (a URL or a file, P2P/eMule format), banning a peer, an IP, a CIDR block or a range,
-  a SOCKS5 proxy (with it set, no torrent traffic of the regular network goes around it)
+  a SOCKS5 proxy (with it set, no torrent traffic of the regular network goes around it); the system
+  proxy of HTTP_PROXY and HTTPS_PROXY only when you turn it on, never for seeding through the VPN
 - Peer table with qBittorrent's flags and legend, client, TCP or uTP, encryption, progress, relevance,
   the files a peer has, our contribution and, when switched on, the peer's country (DB-IP Lite) and
   host name; add peers by hand
@@ -677,4 +678,7 @@ Third-party licences are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.
 
 ## License
 
-Apache-2.0, like rqbit. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+GPL-3.0-or-later. You may use, change and share BoltTorrent; a changed version you share stays under the
+same licence, with its source code. Versions up to 2.4.1 were released under Apache-2.0, and the engine crates
+that come from rqbit stay under it ([LICENSE-APACHE](LICENSE-APACHE)). The name and the logo are not part of
+the licence: a changed version needs its own. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

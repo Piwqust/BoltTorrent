@@ -1,7 +1,9 @@
 //! How a torrent reads in the list: its colour and its one-line story (ui/src/app/present.ts).
 
 use crate::{
-    api::{ContentHint, EngineEvent, EventKind, Kind, StateName, Torrent},
+    api::{
+        CheckPhase, ContentHint, EngineEvent, EventKind, Kind, StateName, Startup, StartupStep, Torrent,
+    },
     format::{bytes, count, duration, percent, ratio},
     i18n::{L, Lang, lang},
     theme::glyph,
@@ -31,6 +33,7 @@ pub fn state_word(t: &Torrent) -> &'static str {
     match t.state {
         StateName::Seeding if t.kind == Kind::Intake => L("seeding", "раздаётся"),
         StateName::Seeding => L("sharing", "отдаёт"),
+        StateName::Checking if t.check_waits() => L("waiting for check", "ждёт проверки"),
         StateName::Checking => L("checking", "проверка"),
         StateName::Moving => L("moving files", "перенос файлов"),
         StateName::Downloading => L("downloading", "качается"),
@@ -40,6 +43,7 @@ pub fn state_word(t: &Torrent) -> &'static str {
         StateName::Error => L("error", "ошибка"),
         StateName::WaitingAdapter => L("waiting for adapter", "ждёт адаптер"),
         StateName::WaitingNetwork => L("waiting for network", "ждёт сеть"),
+        StateName::Loading => L("waiting to load", "ждёт загрузки"),
     }
 }
 
@@ -102,6 +106,81 @@ fn l2(en: String, ru: String) -> String {
     }
 }
 
+/// Issue #9: the check of its files was paused midway (the engine keeps where it stood). It reads
+/// every file again once started: what is whole on disk is not known till then.
+pub fn check_paused(t: &Torrent) -> bool {
+    t.state == StateName::Paused && t.check.is_some()
+}
+
+/// What is on disk waits for a check: its turn has not come, or the check was paused midway. No
+/// share of it is shown then, neither the last one nor 0 %: a dash, and the words of
+/// [`check_aside`].
+pub fn share_unknown(t: &Torrent) -> bool {
+    t.check_waits() || check_paused(t)
+}
+
+/// A time left would mean nothing now: a dash for it, not the ∞ of a download that stands for
+/// want of speed (queued, paused, nobody to download from). Nothing is left (finished, or seeded
+/// through the VPN as it is), its files are checked or moved, it is in error, what it has waits
+/// for a check, or it waits for its session or its turn to be loaded.
+pub fn no_time_left(t: &Torrent) -> bool {
+    t.finished
+        || t.kind == Kind::Air
+        || t.state.on_files()
+        || share_unknown(t)
+        || matches!(
+            t.state,
+            StateName::Error
+                | StateName::Loading
+                | StateName::WaitingNetwork
+                | StateName::WaitingAdapter
+        )
+}
+
+/// A check that reads nothing now, as the details say it: the word, then what follows. The same
+/// words in Tablo's status line and under Classic's bars.
+pub fn check_aside(t: &Torrent) -> Option<(&'static str, &'static str)> {
+    // Short: a narrow column cuts what follows the word.
+    if t.check_waits() {
+        Some((
+            L("Waiting for check", "Ждёт проверки"),
+            L("in the line of checks", "в очереди проверок"),
+        ))
+    } else if check_paused(t) {
+        Some((
+            L("Check paused", "Проверка на паузе"),
+            L("starts over when resumed", "начнётся заново"),
+        ))
+    } else {
+        None
+    }
+}
+
+/// Issue #9: what the check of the files reads now, as the details say it: the word, then the
+/// file and how far into it («Checking» · «Episode 3.mkv, 1.2 GB of 4.0 GB»). A quick check of
+/// the saved progress reads a few pieces of each file: it counts them. None while nothing is read.
+pub fn check_now(t: &Torrent) -> Option<(&'static str, String)> {
+    let c = t.check.as_ref().filter(|_| t.state == StateName::Checking)?;
+    let f = c.file.as_ref()?;
+    let name = f.path.last().cloned().unwrap_or_default();
+    Some(match c.phase {
+        CheckPhase::Quick { done, total } => (
+            L("Quick check", "Быстрая проверка"),
+            l2(
+                format!("{name}, piece {done} of {total}"),
+                format!("{name}, кусок {done} из {total}"),
+            ),
+        ),
+        CheckPhase::Full | CheckPhase::Waiting => {
+            let (a, b) = (bytes(f.checked), bytes(f.length));
+            (
+                L("Checking", "Проверяется"),
+                l2(format!("{name}, {a} of {b}"), format!("{name}, {a} из {b}")),
+            )
+        }
+    })
+}
+
 /// The second line of a list row. `queue_no` is the place in line among queued torrents.
 pub fn line(t: &Torrent, queue_no: Option<u32>) -> String {
     match t.state {
@@ -114,12 +193,35 @@ pub fn line(t: &Torrent, queue_no: Option<u32>) -> String {
                 |e| after_colon(&engine_text(e)),
             );
         }
+        StateName::Checking if t.check_waits() => {
+            // The words of `check_aside`: the row, the details and Classic's pane say the same.
+            return L(
+                "waiting for check · in the line of checks",
+                "ждёт проверки · в очереди проверок",
+            )
+            .to_owned();
+        }
         StateName::Checking => {
             let p = percent(t.check_fraction.unwrap_or(0.0) as f64);
+            // A quick check reads a few pieces against the progress saved last time.
+            if t.check.as_ref().is_some_and(|c| matches!(c.phase, CheckPhase::Quick { .. })) {
+                return l2(
+                    format!("quick check · {p}"),
+                    format!("быстрая проверка · {p}"),
+                );
+            }
             return l2(
                 format!("checking files · {p}"),
                 format!("проверка файлов · {p}"),
             );
+        }
+        // What it had is not known until the check runs again: no «0 B of 4 GB».
+        StateName::Paused if check_paused(t) => {
+            return L(
+                "check paused · starts over when resumed",
+                "проверка на паузе · начнётся заново",
+            )
+            .to_owned();
         }
         StateName::Moving => {
             let p = percent(t.check_fraction.unwrap_or(0.0) as f64);
@@ -206,16 +308,28 @@ pub fn line(t: &Torrent, queue_no: Option<u32>) -> String {
             format!("done · shared {c}, seeding stopped"),
             format!("готово · роздано {c}, раздача остановлена"),
         )),
-        // The chip says what is going on; the line keeps the numbers.
-        StateName::WaitingAdapter | StateName::WaitingNetwork => parts.push(if t.finished {
-            l2(
-                format!("downloaded · shared {c}"),
-                format!("скачано · роздано {c}"),
-            )
-        } else {
-            of(t.progress_bytes, t.selected_bytes)
-        }),
+        // The chip says what is going on; the line keeps the numbers: nothing is lost while it
+        // waits to be loaded.
+        StateName::WaitingAdapter | StateName::WaitingNetwork | StateName::Loading => {
+            // Nothing else in the row says it waits to be loaded: its word first, as a check
+            // waiting its turn has («ждёт проверки · …»).
+            if t.state == StateName::Loading {
+                parts.push(state_word(t).to_owned());
+            }
+            parts.push(if t.finished {
+                l2(
+                    format!("downloaded · shared {c}"),
+                    format!("скачано · роздано {c}"),
+                )
+            } else {
+                of(t.progress_bytes, t.selected_bytes)
+            })
+        }
         StateName::Error | StateName::Checking | StateName::Moving => {}
+    }
+    if t.note.is_some() {
+        // The details say which file and why.
+        parts.push(L("a moved file's original stays", "оригинал перенесённого файла остался").to_owned());
     }
     parts.join(" · ")
 }
@@ -300,6 +414,74 @@ pub fn human_error(text: &str) -> String {
         ));
     }
     say(&engine_text(rest))
+}
+
+/// The download session's start with its list (issue #12): the title bar, the status bar, the
+/// big card and the tray say its step and how far it got, so a long start does not look like a
+/// hang. «Loading torrents 1250 / 3163 · 40%».
+pub fn startup_text(s: &Startup) -> String {
+    let (done, total) = (s.done.min(s.total), s.total);
+    let part = percent(startup_part(s).into());
+    match (s.step, lang()) {
+        (StartupStep::Opening, Lang::En) => "Opening the network…".to_owned(),
+        (StartupStep::Opening, Lang::Ru) => "Открываем сеть…".to_owned(),
+        (StartupStep::Loading, Lang::En) => format!("Loading torrents {done} / {total} · {part}"),
+        (StartupStep::Loading, Lang::Ru) => format!("Загружаем торренты: {done} из {total} · {part}"),
+        (StartupStep::Checking, Lang::En) => format!("Checking torrents {done} / {total} · {part}"),
+        (StartupStep::Checking, Lang::Ru) => format!("Проверяем торренты: {done} из {total} · {part}"),
+    }
+}
+
+/// Its short form, for a narrow title bar: «1250 / 3163».
+pub fn startup_short(s: &Startup) -> String {
+    match s.step {
+        StartupStep::Opening => L("Opening…", "Открываем…").to_owned(),
+        _ => format!("{} / {}", s.done.min(s.total), s.total),
+    }
+}
+
+/// How far its step got, 0..=1, for a bar: none while the session opens.
+pub fn startup_part(s: &Startup) -> f32 {
+    match s.step {
+        StartupStep::Opening => 0.0,
+        _ => s.done.min(s.total) as f32 / s.total.max(1) as f32,
+    }
+}
+
+/// The rest of it, for a tooltip: the time left, the download it is at, and where the downloads
+/// are. «About 2 min left · now: Ubuntu 24.04» and «Waiting to load 1913 · waiting for check
+/// 12 · checking 2 · ready 1100 · seeding 136».
+pub fn startup_details(s: &Startup) -> String {
+    let mut now = Vec::new();
+    if let Some(secs) = s.eta_secs {
+        now.push(match lang() {
+            Lang::En => format!("About {} left", duration(secs.max(1))),
+            Lang::Ru => format!("Осталось около {}", duration(secs.max(1))),
+        });
+    }
+    if let Some(name) = &s.current {
+        now.push(format!("{} {name}", L("now:", "сейчас:")));
+    }
+    let where_ = [
+        (s.load_waiting, L("waiting to load", "ждут загрузки")),
+        (s.check_waiting, L("waiting for check", "ждут проверки")),
+        (s.checking, L("checking", "проверяются")),
+        (s.ready, L("ready", "готовы")),
+        (s.seeding, L("seeding", "раздаются")),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, what)| format!("{what} {n}"))
+    .collect::<Vec<_>>()
+    .join(" · ");
+    let mut lines: Vec<String> = Vec::new();
+    if !now.is_empty() {
+        lines.push(upper_first(&now.join(" · ")));
+    }
+    if !where_.is_empty() {
+        lines.push(upper_first(&where_));
+    }
+    lines.join("\n")
 }
 
 /// What the engine said (an error, a notice), in the reader's words. The engine writes
@@ -437,8 +619,53 @@ fn upper_first(s: &str) -> String {
 /// One link of the engine's chain of reasons, in Russian; None for one not known here.
 fn ru_part(s: &str) -> Option<String> {
     let s = s.trim().trim_end_matches('.');
+    // What a move of single files left (bolttorrent_core's engine/moves/files.rs): the reason
+    // first, then the way out.
+    const LEFT: &[(&str, &str)] = &[
+        (
+            ". Close the program that holds it, or delete it yourself; Check again tries at once",
+            ". Закройте программу, которая его держит, или удалите его сами; «Проверить снова» \
+             попробует сразу",
+        ),
+        // Of a download taken off the list: nothing to check again.
+        (
+            ". Close the program that holds it, or delete it yourself",
+            ". Закройте программу, которая его держит, или удалите его сами",
+        ),
+        (". Delete it if you do not need it", ". Удалите его, если он не нужен"),
+        (
+            ". Its other files move once that is done; Check again tries at once",
+            ". Остальные файлы перенесутся после этого; «Проверить снова» попробует сразу",
+        ),
+    ];
+    for (en, ru) in LEFT {
+        if let Some(why) = s.strip_suffix(en) {
+            let why = ru_part(why).unwrap_or_else(|| why.to_owned());
+            return Some(format!("{why}{ru}"));
+        }
+    }
     const FIXED: &[(&str, &str)] = &[
         ("Engine stopped", "Движок остановлен"),
+        // What a move of single files left (bolttorrent_core's engine/moves).
+        ("A move of its files cannot be ended", "Перенос файлов не удаётся закончить"),
+        (
+            "The original of a moved file is still open in another program. Try again in a few \
+             minutes",
+            "Оригинал перенесённого файла ещё открыт в другой программе. Попробуйте через \
+             несколько минут",
+        ),
+        (
+            "its copy was renamed or moved since, so it is not deleted",
+            "его копию с тех пор переименовали или перенесли, поэтому он не удалён",
+        ),
+        (
+            "the file has another name in the torrent now, so it is not deleted",
+            "у файла теперь другое имя в торренте, поэтому он не удалён",
+        ),
+        (
+            "the download has its file there again, so it is not deleted",
+            "загрузка снова держит там свой файл, поэтому он не удалён",
+        ),
         // The import from qBittorrent (bolttorrent_services::qb_import).
         (
             "qBittorrent is open. Close it first",
@@ -515,6 +742,10 @@ fn ru_part(s: &str) -> Option<String> {
         (
             "The torrent is not open in the session yet. Try again in a moment",
             "Раздача ещё не открыта в сессии. Попробуйте чуть позже",
+        ),
+        (
+            "The download waits for its turn to load. Try again in a moment",
+            "Загрузка ждёт своей очереди при запуске. Попробуйте чуть позже",
         ),
         ("Torrent is not running", "Раздача не запущена"),
         ("Torrent is still being checked", "Раздача ещё проверяется"),
@@ -642,6 +873,10 @@ fn ru_part(s: &str) -> Option<String> {
             "Не нашлось свободного порта TCP и UDP",
         ),
         ("Could not open ", "Не удалось открыть "),
+        (
+            "The original of a moved file stays at ",
+            "Не удалён оригинал перенесённого файла ",
+        ),
     ];
     for (en, ru) in LEAD {
         if let Some(rest) = s.strip_prefix(en) {
@@ -1056,6 +1291,112 @@ mod tests {
         assert_eq!(ordinal(22), "22nd");
     }
 
+    /// Issue #9: the details name the file the check reads and how far into it it is.
+    #[test]
+    fn the_check_names_the_file_it_reads() {
+        use crate::api::{CheckRow, CheckingFile};
+        let _g = TEST_LOCK.lock();
+        let mut t = crate::views::list::sort::tests::torrent("a", Kind::Air, StateName::Checking);
+        assert_eq!(check_now(&t), None, "the engine said nothing");
+        let file = CheckingFile {
+            index: 3,
+            path: vec!["Live".to_owned(), "03 — Encore.flac".to_owned()],
+            checked: 512 * 1024 * 1024,
+            length: 2048 * 1024 * 1024,
+        };
+        t.check = Some(CheckRow {
+            phase: CheckPhase::Full,
+            file: Some(file.clone()),
+        });
+        set_lang(Lang::En);
+        assert_eq!(
+            check_now(&t),
+            Some((
+                "Checking",
+                "03 — Encore.flac, 512\u{a0}MB of 2.0\u{a0}GB".to_owned()
+            ))
+        );
+        set_lang(Lang::Ru);
+        t.check = Some(CheckRow {
+            phase: CheckPhase::Quick { done: 12, total: 70 },
+            file: Some(file),
+        });
+        assert_eq!(
+            check_now(&t),
+            Some((
+                "Быстрая проверка",
+                "03 — Encore.flac, кусок 12 из 70".to_owned()
+            ))
+        );
+        set_lang(Lang::En);
+        // Paused, the torrent is not being checked: the details say so instead.
+        t.state = StateName::Paused;
+        assert_eq!(check_now(&t), None);
+    }
+
+    /// A download not loaded yet at a start says so in its row, as one waiting for its check does,
+    /// and keeps what it had: its share is known, unlike that of a check that has not run.
+    #[test]
+    fn a_download_waiting_to_load_says_so_and_keeps_its_numbers() {
+        let _g = TEST_LOCK.lock();
+        set_lang(Lang::En);
+        let mut t = crate::views::list::sort::tests::torrent("a", Kind::Intake, StateName::Loading);
+        (t.selected_bytes, t.progress_bytes) = (922 << 20, 378 << 20);
+        assert_eq!(line(&t, None), "waiting to load · 378\u{a0}MB of 922\u{a0}MB");
+        set_lang(Lang::Ru);
+        assert_eq!(line(&t, None), "ждёт загрузки · 378\u{a0}МБ из 922\u{a0}МБ");
+        set_lang(Lang::En);
+    }
+
+    /// A check that waits for its turn, or was paused midway, shows no share of the files: not
+    /// the one the torrent had, nor 0 %. The words say why.
+    #[test]
+    fn a_check_that_reads_nothing_promises_no_share() {
+        use crate::api::CheckRow;
+        let _g = TEST_LOCK.lock();
+        set_lang(Lang::En);
+        let mut t = crate::views::list::sort::tests::torrent("a", Kind::Intake, StateName::Checking);
+        (t.selected_bytes, t.progress_bytes) = (100, 0);
+        let waiting = CheckRow {
+            phase: CheckPhase::Waiting,
+            file: None,
+        };
+        // In the line of checks: no fraction yet.
+        t.check = Some(waiting.clone());
+        assert!(t.check_waits() && share_unknown(&t) && !check_paused(&t));
+        assert_eq!(check_now(&t), None);
+        assert_eq!(check_aside(&t), Some(("Waiting for check", "in the line of checks")));
+        assert_eq!(line(&t, None), "waiting for check · in the line of checks");
+        // Air's torrents wait in the same line and say the same (issue #17).
+        let mut air = t.clone();
+        air.kind = Kind::Air;
+        assert!(air.check_waits() && share_unknown(&air));
+        assert_eq!(line(&air, None), "waiting for check · in the line of checks");
+        // Its check runs: the fraction is how far it read.
+        t.check_fraction = Some(0.3);
+        assert!(!share_unknown(&t) && check_aside(&t).is_none());
+        assert_eq!(line(&t, None), "checking files · 30%");
+        t.check = Some(CheckRow {
+            phase: CheckPhase::Quick { done: 3, total: 9 },
+            file: None,
+        });
+        assert_eq!(line(&t, None), "quick check · 30%");
+        t.check = Some(waiting);
+        // Paused midway: the engine keeps the check's row.
+        (t.state, t.check_fraction) = (StateName::Paused, None);
+        assert!(check_paused(&t) && share_unknown(&t));
+        assert_eq!(line(&t, None), "check paused · starts over when resumed");
+        set_lang(Lang::Ru);
+        assert_eq!(check_aside(&t), Some(("Проверка на паузе", "начнётся заново")));
+        assert_eq!(line(&t, None), "проверка на паузе · начнётся заново");
+        set_lang(Lang::En);
+        // Paused before the check read anything (every paused one after a start): no row, the
+        // line it always had.
+        t.check = None;
+        assert!(!share_unknown(&t));
+        assert_eq!(line(&t, None), "0\u{a0}B of 100\u{a0}B");
+    }
+
     #[test]
     fn the_line_names_the_limit_that_holds() {
         let _g = TEST_LOCK.lock();
@@ -1070,6 +1411,54 @@ mod tests {
         assert!(line(&t, None).contains("for 2\u{a0}h at most"), "{}", line(&t, None));
     }
 
+    /// An original of a moved file that stays is said on the row, and in full in Russian too.
+    #[test]
+    fn an_original_left_behind_is_on_the_row_and_reads_in_russian() {
+        let _g = TEST_LOCK.lock();
+        set_lang(Lang::En);
+        let mut t =
+            crate::views::list::sort::tests::torrent("a", Kind::Intake, StateName::Downloading);
+        assert!(!line(&t, None).contains("original"));
+        let busy = if cfg!(target_os = "macos") { 16 } else { 32 };
+        t.note = Some(format!(
+            "The original of a moved file stays at D:\\inc\\a.mkv: The process cannot access the \
+             file because it is being used by another process. (os error {busy}). Close the \
+             program that holds it, or delete it yourself; Check again tries at once"
+        ));
+        assert!(line(&t, None).ends_with(" · a moved file's original stays"), "{}", line(&t, None));
+        set_lang(Lang::Ru);
+        assert_eq!(
+            engine_text(t.note.as_deref().unwrap()),
+            "Не удалён оригинал перенесённого файла D:\\inc\\a.mkv: файл занят другой программой. \
+             Закройте программу, которая его держит, или удалите его сами; «Проверить снова» \
+             попробует сразу"
+        );
+        // Of a download taken off the list, in the events.
+        let gone = t.note.as_deref().unwrap().replace("; Check again tries at once", "");
+        assert_eq!(
+            engine_text(&gone),
+            "Не удалён оригинал перенесённого файла D:\\inc\\a.mkv: файл занят другой программой. \
+             Закройте программу, которая его держит, или удалите его сами"
+        );
+        assert_eq!(
+            engine_text(
+                "The original of a moved file stays at D:\\inc\\a.mkv: its copy was renamed or moved \
+                 since, so it is not deleted. Delete it if you do not need it"
+            ),
+            "Не удалён оригинал перенесённого файла D:\\inc\\a.mkv: его копию с тех пор \
+             переименовали или перенесли, поэтому он не удалён. Удалите его, если он не нужен"
+        );
+        assert_eq!(
+            engine_text(
+                "The original of a moved file is still open in another program. Try again in a \
+                 few minutes"
+            ),
+            "Оригинал перенесённого файла ещё открыт в другой программе. Попробуйте через \
+             несколько минут"
+        );
+        set_lang(Lang::En);
+    }
+
     /// A path that holds a network word is a path, not a tracker's trouble.
     #[test]
     fn a_torrents_error_is_not_read_as_a_trackers() {
@@ -1077,12 +1466,14 @@ mod tests {
         set_lang(Lang::En);
         let text = r#"error writing to "D:\Kessler\tls.mkv": Access is denied. (os error 5)"#;
         let e = EngineEvent {
+            id: 0,
             at_unix: 0,
             kind: EventKind::TorrentError,
             info_hash: None,
             name: None,
             text: text.to_owned(),
             scope: None,
+            hidden: false,
         };
         assert_eq!(event_text(&e), text);
     }
@@ -1108,12 +1499,14 @@ mod tests {
         let _g = TEST_LOCK.lock();
         set_lang(Lang::Ru);
         let ev = |kind, text: &str| EngineEvent {
+            id: 0,
             at_unix: 0,
             kind,
             info_hash: None,
             name: None,
             text: text.to_owned(),
             scope: Some(Kind::Air),
+            hidden: false,
         };
         assert_eq!(
             event_text(&ev(

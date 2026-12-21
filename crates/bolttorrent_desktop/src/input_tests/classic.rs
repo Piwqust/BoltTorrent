@@ -179,3 +179,73 @@ fn a_double_click_does_what_was_chosen_for_it(cx: &mut TestAppContext) {
     let h = hash.clone();
     w.wait(move |m| m.torrent(&h).unwrap().state == StateName::Paused);
 }
+
+/// A download waiting to be loaded or for its check, and one whose check was paused, say so in
+/// full in the Status column as it comes: in Russian, the longer words of the two.
+#[gpui_kit::test]
+fn the_waiting_words_read_whole_in_the_status_column(cx: &mut TestAppContext) {
+    use crate::{api::Torrent, i18n::Lang};
+    let _lang = crate::i18n::TEST_LOCK.lock();
+    crate::i18n::set_lang(Lang::Ru);
+    let loads = |t: &Torrent| t.state == StateName::Loading;
+    let waits = |t: &Torrent| t.check_waits();
+    for (scenario, like, word) in [
+        (Scenario::Loading, loads as fn(&Torrent) -> bool, "Ждёт загрузки"),
+        (Scenario::Checks, waits, "Ждёт проверки"),
+        (Scenario::Checks, crate::present::check_paused, "Пауза проверки"),
+    ] {
+        let mut w = open_with(cx, Look::Classic, scenario, Prefs::default(), StartOptions::default());
+        w.cx.simulate_resize(gpui_kit::size(px(1480.), px(1000.)));
+        w.frames(2);
+        let hash = w.read(|m| {
+            let t = m.list_torrents().into_iter().find(|t| like(t));
+            t.map(|t| t.info_hash.clone())
+        });
+        let sel: &'static str = format!("cl-state-{}", hash.expect(word)).leak();
+        w.tick_until(&format!("«{word}» is drawn"), |w| w.drawn(sel));
+        let drawn = w.cx.debug_bounds(sel).unwrap().size.width;
+        let whole = w.cx.update(|window, _| {
+            let size = crate::theme::fs(12.5);
+            crate::views::tablo::text_width(window, word, size, gpui_kit::FontWeight::NORMAL)
+        });
+        // As wide as the whole word: neither cut nor another word.
+        assert!((drawn - px(whole)).abs() <= px(1.), "«{word}» is cut: {drawn:?} of {whole}");
+    }
+    crate::i18n::set_lang(Lang::En);
+}
+
+/// Issue #12: a long start's words and bar in the status bar make the other parts step aside,
+/// not the free space at its right edge, in both languages and from the narrowest window up;
+/// the words themselves stay.
+#[gpui_kit::test]
+fn a_start_keeps_the_free_space_in_the_status_bar(cx: &mut TestAppContext) {
+    use crate::i18n::Lang;
+    let _lang = crate::i18n::TEST_LOCK.lock();
+    for lang in [Lang::Ru, Lang::En] {
+        crate::i18n::set_lang(lang);
+        let start = StartOptions::default();
+        let mut w = open_with(cx, Look::Classic, Scenario::Loading, Prefs::default(), start);
+        w.tick_until("the start is under way", |w| {
+            w.read(|m| m.snap.as_ref().is_some_and(|s| s.startup.is_some()))
+        });
+        for width in [960., 1060., 1200., 1480.] {
+            let at = format!("{lang:?}, {width} wide");
+            w.cx.simulate_resize(gpui_kit::size(px(width), px(1000.)));
+            w.frames(2);
+            w.tick_until("the free space is drawn", |w| w.drawn("cl-sb-free"));
+            let bar = w.cx.debug_bounds("cl-sb").unwrap();
+            let free = w.cx.debug_bounds("cl-sb-free").unwrap();
+            let conn = w.cx.debug_bounds("cl-sb-conn").unwrap();
+            assert!(free.right() <= bar.right() - px(11.), "{at}: {free:?} in {bar:?}");
+            assert!(conn.right() < free.left(), "{at}: {conn:?} before {free:?}");
+            let st = w.read(|m| m.snap.as_ref().and_then(|s| s.startup.clone())).unwrap();
+            let words = crate::present::startup_text(&st);
+            let words = w.cx.update(|window, _| {
+                let size = crate::theme::fs(11.5);
+                crate::views::tablo::text_width(window, &words, size, gpui_kit::FontWeight::NORMAL)
+            });
+            assert!(conn.size.width > px(words), "{at}: the words are whole in {conn:?}");
+        }
+    }
+    crate::i18n::set_lang(Lang::En);
+}

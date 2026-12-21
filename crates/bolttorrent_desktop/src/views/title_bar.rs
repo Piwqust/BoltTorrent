@@ -14,17 +14,17 @@ use gpui_kit::{
     Entity, Focusable as _, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, ParentElement as _, Pixels, Point, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowControlArea,
-    anchored, canvas, deferred, div, prelude::FluentBuilder as _, px,
+    anchored, canvas, deferred, div, prelude::FluentBuilder as _, px, relative,
 };
 
 use crate::{
-    api::{IntakeLink, Kind, Link, SpeedMode, ThemePref},
+    api::{IntakeLink, Kind, Link, SpeedMode, StartupStep, ThemePref},
     app::CloseTop,
     brand, chrome,
     i18n::{L, Lang, lang},
     model::{AppModel, SettingsSection},
     motion,
-    present::engine_text,
+    present::{engine_text, startup_details, startup_part, startup_short, startup_text},
     tabs::TabId,
     theme::{self, Palette, glyph, size},
     views::{
@@ -316,6 +316,8 @@ struct Pill {
     label: String,
     short: String,
     tip: String,
+    /// How far a start got, 0..=1: a bar along the pill's foot.
+    progress: Option<f32>,
 }
 
 /// What the state of the network says: its words and its tooltip.
@@ -337,6 +339,7 @@ fn pill(p: &Palette, m: &AppModel) -> Pill {
             label,
             short: short.to_owned(),
             tip,
+            progress: None,
         };
     let wait = |label: &str, short: &str, tip: String| Pill {
         color: p.text_2,
@@ -347,6 +350,7 @@ fn pill(p: &Palette, m: &AppModel) -> Pill {
         label: label.to_owned(),
         short: short.to_owned(),
         tip,
+        progress: None,
     };
     let port = |n: Option<u16>| match (n, lang()) {
         (Some(n), Lang::En) => format!(", port {n}"),
@@ -354,6 +358,14 @@ fn pill(p: &Palette, m: &AppModel) -> Pill {
         (None, _) => String::new(),
     };
     if m.mode == Kind::Intake {
+        // A start with a long list takes minutes: its step and how far it got, in the pill
+        // itself, also once the session is up and the list still goes in (issue #12).
+        if let Some(s) = snap.and_then(|s| s.startup.as_ref()) {
+            return Pill {
+                progress: (s.step != StartupStep::Opening).then(|| startup_part(s)),
+                ..wait(&startup_text(s), &startup_short(s), startup_details(s))
+            };
+        }
         return match snap.map(|s| &s.intake_link) {
             None | Some(IntakeLink::Starting { .. }) => {
                 let reason = match snap.map(|s| &s.intake_link) {
@@ -1066,6 +1078,20 @@ impl Render for TitleBarView {
             }))
             // At the last the label is cut with "…" rather than by the button beside it.
             .children(net_label.map(|l| div().min_w_0().truncate().child(l)))
+            // A start: how far its step got, along the foot of the pill (issue #12).
+            .when_some(pill.progress, |d, part| {
+                d.relative().child(
+                    div()
+                        .absolute()
+                        .left(px(8.))
+                        .right(px(8.))
+                        .bottom(px(3.))
+                        .h(px(2.))
+                        .rounded_full()
+                        .bg(p.line)
+                        .child(div().h_full().rounded_full().w(relative(part)).bg(p.k)),
+                )
+            })
             .when(!net_tip.is_empty(), |this| this.tooltip(tip(net_tip)))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.model.update(cx, |m, cx| m.open_net_state(cx));

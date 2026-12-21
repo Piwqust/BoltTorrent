@@ -12,12 +12,15 @@
 
 use std::sync::Weak;
 
-use librqbit::TrackerOptions;
+use librqbit::{EnvProxy, HttpRoute, TrackerOptions};
 use librqbit_upnp::natpmp::{NatPmpForwarder, NatPmpState, Protocol};
 
 use super::*;
 use crate::{
-    netx::{NetExtras, NetExtrasStatus, NetExtrasView, merge_trackers, parse_tracker_list},
+    netx::{
+        HttpUser, NetExtras, NetExtrasStatus, NetExtrasView, http_route, merge_trackers,
+        parse_tracker_list,
+    },
     tracker_server::{self, RefuseLocal, TrackerState},
 };
 
@@ -63,6 +66,13 @@ impl Engine {
             settings: sh.store.lock().settings.net.clone(),
             status,
         }
+    }
+
+    /// The way of BoltTorrent's own web requests (feeds, indexers, search plugins, updates,
+    /// DynDNS): straight out, or through the environment's proxies with "Use the system proxy".
+    /// Read at each request, so a change needs no restart.
+    pub fn app_http_route(&self) -> HttpRoute {
+        self.shared.app_http_route()
     }
 
     /// Saves the extras. What Intake's session is built with restarts it (downloads go on
@@ -118,6 +128,7 @@ fn session_changes(a: &NetExtras, b: &NetExtras) -> bool {
         || a.max_http_announces != b.max_http_announces
         || a.stop_tracker_timeout_secs != b.stop_tracker_timeout_secs
         || a.validate_https_trackers != b.validate_https_trackers
+        || a.system_proxy != b.system_proxy
 }
 
 /// 20 random letters and digits: no client prefix a tracker or peer could read.
@@ -169,6 +180,11 @@ impl Shared {
         Ok(())
     }
 
+    pub(super) fn app_http_route(&self) -> HttpRoute {
+        let on = self.store.lock().settings.net.system_proxy;
+        http_route(HttpUser::App, on, None, &EnvProxy::from_process())
+    }
+
     /// What Intake's session takes from the extras.
     pub(super) fn intake_extras(&self, opts: &mut SessionOptions, settings: &EngineSettings) {
         let net = &settings.net;
@@ -192,6 +208,16 @@ impl Shared {
         };
         opts.max_concurrent_http_announces = Some(net.max_http_announces.max(1) as usize);
         opts.accept_invalid_tracker_certs = !net.validate_https_trackers;
+        // HTTP trackers, .torrent links and web seeds through the environment's proxies only
+        // with "Use the system proxy", and never past the settings' proxy or adapter.
+        let user = HttpUser::Intake {
+            adapter: opts.bind_device_name.is_some(),
+        };
+        let own = settings.intake_proxy.as_deref();
+        opts.env_proxy = match http_route(user, net.system_proxy, own, &EnvProxy::from_process()) {
+            HttpRoute::Env(env) => Some(env),
+            HttpRoute::Direct | HttpRoute::Own(_) => None,
+        };
         // Reported to trackers and the DHT only (libtorrent's `announce_port`); UPnP, NAT-PMP
         // and local discovery keep the port Intake really listens on.
         if net.announce_port != 0

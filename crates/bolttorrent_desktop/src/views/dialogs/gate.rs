@@ -12,7 +12,7 @@ use std::{
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
-    AnyElement, AppContext as _, AsyncApp, Context, Div, Entity, Focusable as _, FontWeight,
+    AnyElement, App, AppContext as _, AsyncApp, Context, Div, Entity, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
     WeakEntity, Window, div, prelude::FluentBuilder as _, px,
@@ -37,6 +37,8 @@ use crate::{
 
 /// qBittorrent's add options of the dialog (layout, stop condition, automatic management…).
 pub(super) mod opts;
+/// «Имя папки»: the name of the download's own folder.
+mod root;
 
 /// A magnet or an http(s) link to a .torrent, as typed or pasted (`linkSource` of Gate.tsx).
 pub fn link_source(s: &str) -> Option<Source> {
@@ -113,8 +115,14 @@ enum Status {
 struct Inputs {
     link: Entity<InputState>,
     mask: Entity<InputState>,
+    /// «Имя папки» (`root.rs`).
+    root: Entity<InputState>,
     _subs: Vec<Subscription>,
 }
+
+/// An add waiting for the files of its link (`GateView::early`): what to add, the toast that
+/// says the search goes on, and the folder to remember once the torrent is in.
+type Early = (AddRequest, u64, Option<String>);
 
 pub struct GateView {
     model: Entity<AppModel>,
@@ -130,9 +138,9 @@ pub struct GateView {
     listed: Rc<Listed>,
     loading: bool,
     /// What to add once the files the dialog looks for now are found: «Скачать» was pressed
-    /// before that (`start_early`), and the toast that said so. The search takes it along, so a
-    /// new one has its own.
-    early: Rc<RefCell<Option<(AddRequest, u64)>>>,
+    /// before that (`start_early`), the toast that said so, and the folder to remember if it was
+    /// chosen by hand. The search takes it along, so a new one has its own.
+    early: Rc<RefCell<Option<Early>>>,
     error: Option<String>,
     /// The link box's complaint.
     src_error: Option<String>,
@@ -167,6 +175,8 @@ pub struct GateView {
     /// «Ещё параметры» opened or closed by hand; `None` follows the window (open only when it
     /// is tall, `OPTS_OPEN_H`).
     opts_open: Option<bool>,
+    /// The name «Имя папки» was last given (`root.rs`); None: fill it afresh.
+    root_said: Option<String>,
 }
 
 /// From this window height the options under «Ещё параметры» start open.
@@ -306,6 +316,7 @@ impl GateView {
             files_scroll: ScrollHandle::new(),
             file_lines: Lines::default(),
             opts_open: None,
+            root_said: None,
         }
     }
 
@@ -325,6 +336,7 @@ impl GateView {
                 "маска: *.mkv, серия 0?, или /регулярное/",
             ))
         });
+        let root = cx.new(|cx| InputState::new(window, cx));
         let subs = vec![
             cx.subscribe(&link, |this, _, ev: &InputEvent, cx| match ev {
                 InputEvent::Change => {
@@ -340,36 +352,27 @@ impl GateView {
                 InputEvent::PressEnter { .. } => this.apply_mask(cx),
                 _ => {}
             }),
+            cx.subscribe(&root, |_, _, ev: &InputEvent, cx| {
+                if let InputEvent::Change = ev {
+                    cx.notify();
+                }
+            }),
         ];
         self.inputs = Some(Inputs {
             link,
             mask,
+            root,
             _subs: subs,
         });
     }
 
     /// A new gate: everything from what it was opened with.
     fn reset(&mut self, g: Gate, window: &mut Window, cx: &mut Context<Self>) {
-        let (dir, ratio) = {
-            let m = self.model.read(cx);
-            (
-                m.app
-                    .as_ref()
-                    .map(|a| a.download_dir.clone())
-                    .unwrap_or_default(),
-                m.snap
-                    .as_deref()
-                    .map(|s| s.settings.default_ratio_limit)
-                    .unwrap_or(Some(2.0)),
-            )
-        };
-        let adding = self
-            .model
-            .read(cx)
-            .snap
-            .as_deref()
-            .map(|s| s.settings.adding.clone())
-            .unwrap_or_default();
+        let m = self.model.read(cx);
+        let settings = m.snap.as_deref().map(|s| &s.settings);
+        let ratio = settings.map(|s| s.default_ratio_limit).unwrap_or(Some(2.0));
+        let adding = settings.map(|s| s.adding.clone()).unwrap_or_default();
+        let dir = m.add_folder(adding.auto_tmm);
         self.kind = g.kind;
         self.source = g.source;
         self.preview = None;
@@ -390,9 +393,11 @@ impl GateView {
         self.toggled.clear();
         self.menus = Menus::default();
         self.opts_open = None;
+        self.root_said = None;
         if let Some(i) = &self.inputs {
             i.link.update(cx, |s, cx| s.set_value("", window, cx));
             i.mask.update(cx, |s, cx| s.set_value("", window, cx));
+            i.root.update(cx, |s, cx| s.set_value("", window, cx));
         }
         self.load(cx);
         self.load_free(cx);
@@ -420,8 +425,14 @@ impl GateView {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let r = call.await;
             let order = early.borrow_mut().take();
-            if let Some(order) = order {
-                return super::links::add_found(&model, order, r, cx).await;
+            if let Some((req, said, keep)) = order {
+                // The folder chosen by hand is kept once the torrent is in.
+                if super::links::add_found(&model, (req, said), r, cx).await
+                    && let Some(folder) = keep
+                {
+                    model.update(cx, |m, cx| m.remember_add_folder(&folder, cx));
+                }
+                return;
             }
             let _ = this.update(cx, |this, cx| {
                 if this.req != req {
@@ -431,6 +442,10 @@ impl GateView {
                     Ok(p) => {
                         let same = this.last_hash.as_deref() == Some(p.info_hash.as_str());
                         this.last_hash = Some(p.info_hash.clone());
+                        if !same {
+                            // Another torrent: «Имя папки» takes its name.
+                            this.root_said = None;
+                        }
                         // The excluded names of Settings → Downloads leave files unticked.
                         this.excluded = match this.model.read(cx).snap.as_deref() {
                             Some(s) => opts::excluded(&p, &s.settings.adding),
@@ -676,7 +691,7 @@ impl GateView {
             (Lang::Ru, true) => format!("Ищем файлы: «{name}». Начнём, как найдутся"),
             (Lang::Ru, false) => format!("Ищем файлы: «{name}». Добавим, как найдутся"),
         };
-        let mut opts = self.add_options();
+        let mut opts = self.add_options(cx);
         // Nobody ticked them: the excluded names of the settings hold.
         opts.files_chosen = false;
         let req = AddRequest {
@@ -692,12 +707,16 @@ impl GateView {
             m.open_gate(None, cx);
             m.toast(text, ToastTone::Info, Some(6), None, cx)
         });
-        *self.early.borrow_mut() = Some((req, said));
+        let keep = self.by_hand.then(|| req.folder.clone());
+        *self.early.borrow_mut() = Some((req, said, keep));
     }
 
-    fn add_options(&self) -> crate::api::AddOptions {
-        self.adding
-            .options((!self.category.is_empty()).then(|| self.category.clone()))
+    fn add_options(&self, cx: &App) -> crate::api::AddOptions {
+        let mut opts = self
+            .adding
+            .options((!self.category.is_empty()).then(|| self.category.clone()));
+        opts.folder_name = self.folder_name(cx);
+        opts
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
@@ -729,11 +748,13 @@ impl GateView {
             opts: if air {
                 Default::default()
             } else {
-                self.add_options()
+                self.add_options(cx)
             },
         };
         // Already here, with "merge trackers" on: the add only merges the trackers.
         let merging = p.already.is_some();
+        // A folder chosen by hand is kept for the next time once the torrent is in.
+        let keep = (!air && !merging && self.by_hand).then(|| req.folder.clone());
         self.busy = true;
         cx.notify();
         let model = self.model.clone();
@@ -772,6 +793,9 @@ impl GateView {
                 .update(cx, |this, _| this.gate_gen == gate_gen)
                 .unwrap_or(false);
             model.update(cx, |m, cx| {
+                if let Some(folder) = &keep {
+                    m.remember_add_folder(folder, cx);
+                }
                 if same_gate {
                     m.open_gate(None, cx);
                     m.set_mode(kind, cx);
@@ -1460,6 +1484,7 @@ impl Render for GateView {
         let gate = self.model.read(cx).gate.clone();
         let opened = self.focus.sync(gate.is_some(), window, cx);
         self.ensure_inputs(window, cx);
+        self.sync_root(window, cx);
         let mut fresh = opened;
         if gate != self.seen {
             self.seen = gate.clone();
@@ -1558,7 +1583,7 @@ impl Render for GateView {
             } else if air {
                 air_ready
             } else {
-                !self.sel.is_empty() && !self.folder.is_empty()
+                !self.sel.is_empty() && !self.folder.is_empty() && self.root_problem(cx).is_none()
             };
 
         let n_files = |n: usize| count(n as u64, ["file", "files"], ["файл", "файла", "файлов"]);
@@ -1839,6 +1864,7 @@ impl Render for GateView {
                     ));
                 } else {
                     b = b.child(self.render_folder(Some(size), &p, cx));
+                    b = b.children(self.render_root(window, &p, cx));
                     if let Some(i) = &self.inputs {
                         let mask = i.mask.clone();
                         let focused = mask.focus_handle(cx).contains_focused(window, cx);
@@ -2318,15 +2344,8 @@ impl GateView {
                         this.category = c.name.clone();
                     }
                     if !this.by_hand {
-                        // The category's folder, the download folder without one.
-                        let dir = this
-                            .model
-                            .read(cx)
-                            .app
-                            .as_ref()
-                            .map(|a| a.download_dir.clone())
-                            .unwrap_or_default();
                         let auto = this.adding.auto_tmm;
+                        let dir = this.model.read(cx).add_folder(auto);
                         this.folder = opts::folder_of(auto, &cats, &this.category, &dir);
                         this.load_free(cx);
                     }

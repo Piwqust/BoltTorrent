@@ -41,11 +41,24 @@ pub struct QbLook {
 pub struct QbImported {
     pub added: usize,
     /// Of them, stopped because their files are not where qBittorrent left them.
-    pub without_files: usize,
+    pub lost: Vec<QbLost>,
     /// In BoltTorrent's list before.
     pub already: usize,
     /// Name and reason of the ones left out.
     pub failed: Vec<(String, String)>,
+}
+
+/// A torrent brought over stopped because its files are not where qBittorrent had them: the
+/// window offers to point it at the folder they are in ("Use existing folder…").
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QbLost {
+    pub info_hash: String,
+    pub name: String,
+    /// Where qBittorrent had its files.
+    pub folder: PathBuf,
+    /// The one folder beside that one holding all its files with their sizes (renamed by
+    /// hand, maybe). Only offered: it is read and checked before it is taken.
+    pub beside: Option<PathBuf>,
 }
 
 /// Where qBittorrent keeps its things.
@@ -194,17 +207,26 @@ async fn import(state: &Arc<AppState>, places: Places, stopped: bool) -> Result<
     for (i, hash) in todo.iter().enumerate() {
         *running().lock() = Some((i, todo.len()));
         let (from, name) = (backup.clone(), hash.clone());
-        let found =
-            tokio::task::spawn_blocking(move || qb_import::read(&from, &name, limits)).await?;
+        // On the disk: whether its files are there, and if not, a folder beside that holds them.
+        let found = tokio::task::spawn_blocking(move || {
+            qb_import::read(&from, &name, limits).map(|found| {
+                let lost = found.files_lost().then(|| found.beside());
+                (found, lost)
+            })
+        })
+        .await?;
         let (name, result) = match found {
-            Ok(found) => (found.name.clone(), add(state, &places, found, stopped).await),
+            Ok((found, lost)) => {
+                let name = found.name.clone();
+                (name, add(state, &places, found, lost, stopped).await)
+            }
             Err(e) => (hash.clone(), Err(e)),
         };
         match result {
             Ok(Added::New) => out.added += 1,
-            Ok(Added::WithoutFiles) => {
+            Ok(Added::WithoutFiles(lost)) => {
                 out.added += 1;
-                out.without_files += 1;
+                out.lost.push(lost);
             }
             Ok(Added::Already) => out.already += 1,
             Err(e) => {
@@ -224,32 +246,47 @@ async fn import(state: &Arc<AppState>, places: Places, stopped: bool) -> Result<
 
 enum Added {
     New,
-    WithoutFiles,
+    WithoutFiles(QbLost),
     Already,
 }
 
+/// `lost`: its files are not where qBittorrent had them, with the folder beside that holds
+/// them when there is one.
 async fn add(
     state: &Arc<AppState>,
     places: &Places,
     found: Found,
+    lost: Option<Option<PathBuf>>,
     stopped: bool,
 ) -> Result<Added> {
     // qBittorrent files a hybrid torrent under its other hash, so its name alone does not say.
     if listed(state).contains(&found.info_hash) {
         return Ok(Added::Already);
     }
-    let lost = found.files_lost();
+    let lost = lost.map(|beside| QbLost {
+        info_hash: found.info_hash.clone(),
+        name: found.name.clone(),
+        folder: found.content().to_owned(),
+        beside,
+    });
     let mut request = found.request;
     if let Some(name) = &found.category {
         let name = category(state, name, places.category_folder(name)).await?;
         request.opts.category = Some(name);
     }
-    request.start_paused |= stopped || lost;
-    if lost {
+    request.start_paused |= stopped || lost.is_some();
+    if let Some(lost) = &lost {
+        // What qBittorrent had is not there: nothing of it is taken as checked.
+        request.opts.skip_check = false;
+        let beside = match &lost.beside {
+            Some(dir) => format!("; {} holds files of the same names and sizes", dir.display()),
+            None => String::new(),
+        };
         tracing::warn!(
-            "Import from qBittorrent: the files of \"{}\" are not in {}, so it is added stopped",
+            "Import from qBittorrent: the files of \"{}\" are not in {}, so it is added \
+             stopped{beside}",
             found.name,
-            request.folder.display()
+            lost.folder.display(),
         );
     }
     // The engine reads a .torrent from a file and keeps its own copy of it.
@@ -264,11 +301,7 @@ async fn add(
         .with_context(|| format!("Could not save {}", file.0.display()))?;
     request.source = Source::File(file.0.clone());
     state.engine.add_request(request).await?;
-    Ok(if lost {
-        Added::WithoutFiles
-    } else {
-        Added::New
-    })
+    Ok(lost.map_or(Added::New, Added::WithoutFiles))
 }
 
 /// A file removed when it is not needed any more.
@@ -347,6 +380,9 @@ mod tests {
     use super::*;
     use bolttorrent_core::{Config, Engine, Kind, LimitChoice, PauseReason, SystemProbe};
 
+    /// One import runs at a time in the whole program, so do the tests of it.
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     fn text(s: &str) -> String {
         format!("{}:{s}", s.len())
     }
@@ -377,6 +413,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_list_of_qbittorrent_comes_over_once_and_stays_there() {
+        let _one = ONE_AT_A_TIME.lock().await;
         let tmp = tempfile::tempdir().unwrap();
         let at = |name: &str| tmp.path().join(name);
         let places = Places {
@@ -419,7 +456,10 @@ mod tests {
         assert_eq!((look().total, look().fresh, look().database), (3, 3, false));
 
         let done = import(&services.state, places.clone(), false).await.unwrap();
-        assert_eq!((done.added, done.without_files, done.already), (2, 1, 0));
+        assert_eq!((done.added, done.lost.len(), done.already), (2, 1, 0));
+        let without = &done.lost[0];
+        assert_eq!((&without.info_hash, &without.folder), (&lost, &films));
+        assert_eq!(without.beside, None, "no folder beside holds gone.mkv");
         assert_eq!(done.failed.len(), 1, "{:?}", done.failed);
         let snap = services.snapshot();
         let row = |hash: &str| {
@@ -453,6 +493,97 @@ mod tests {
             !leftovers.into_iter().any(|e| e.file_name().to_string_lossy().starts_with("import-")),
             "the temporary .torrent files are gone"
         );
+        services.shutdown().await;
+    }
+
+    /// A finished one-file torrent of qBittorrent's whose one piece is `content` (SHA-1 of
+    /// "12345"), as `put`. Returns its hash.
+    fn put_checked(places: &Places, name: &str, save_path: &Path) -> String {
+        const SHA1_12345: [u8; 20] = [
+            0x8c, 0xb2, 0x23, 0x7d, 0x06, 0x79, 0xca, 0x88, 0xdb, 0x64, 0x64, 0xea, 0xc6, 0x0d,
+            0xa9, 0x63, 0x45, 0x51, 0x39, 0x64,
+        ];
+        let mut info = format!(
+            "d6:lengthi5e4:name{}12:piece lengthi16384e6:pieces20:",
+            text(name)
+        )
+        .into_bytes();
+        info.extend(SHA1_12345);
+        info.push(b'e');
+        let mut torrent = b"d4:info".to_vec();
+        torrent.extend(&info);
+        torrent.push(b'e');
+        let hash = bolttorrent_core::qb_import::info_hash(&torrent).unwrap();
+        let resume = format!(
+            "d10:added_timei1700000000e12:auto_managedi1e14:completed_timei1700000100e6:pausedi0e\
+             6:pieces1:\u{1}9:save_path{}e",
+            text(&save_path.display().to_string().replace('\\', "/")),
+        );
+        let backup = places.backup();
+        std::fs::create_dir_all(&backup).unwrap();
+        std::fs::write(backup.join(format!("{hash}.torrent")), torrent).unwrap();
+        std::fs::write(backup.join(format!("{hash}.fastresume")), resume).unwrap();
+        hash
+    }
+
+    /// Issue #14: a torrent whose folder was renamed by hand comes over stopped and nothing of
+    /// it is taken as checked; the one folder beside that holds its file is only offered, and
+    /// taken, it is read and checked first: a file of the same name and size with other bytes
+    /// in it is refused.
+    #[tokio::test]
+    async fn the_folder_beside_is_offered_and_checked_before_it_is_taken() {
+        let _one = ONE_AT_A_TIME.lock().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let at = |name: &str| tmp.path().join(name);
+        let places = Places {
+            data: at("local"),
+            config: at("roaming"),
+        };
+        std::fs::create_dir_all(&places.config).unwrap();
+        let files = [("Renamed", "film.mkv", b"12345"), ("Other", "show.mkv", b"abcde")];
+        for (dir, file, bytes) in files {
+            std::fs::create_dir_all(at(dir)).unwrap();
+            std::fs::write(at(dir).join(file), bytes).unwrap();
+        }
+        let film = put_checked(&places, "film.mkv", &at("Films"));
+        let show = put_checked(&places, "show.mkv", &at("Shows"));
+
+        let config = Config {
+            data_dir: Some(at("data")),
+            ..Config::default()
+        };
+        let rt = tokio::runtime::Handle::current();
+        let probe = Arc::new(SystemProbe::new(config.interface.clone()));
+        let engine = Arc::new(Engine::start_offline(config, probe, rt.clone()).unwrap());
+        let logging = crate::Logging::install("info");
+        let services = Services::new(engine, rt, &at("config.toml"), logging, true);
+
+        let done = import(&services.state, places.clone(), false).await.unwrap();
+        assert_eq!((done.added, done.lost.len()), (2, 2), "{done:?}");
+        let lost = |hash: &str| done.lost.iter().find(|l| l.info_hash == hash).unwrap().clone();
+        assert_eq!(lost(&film).folder, at("Films"));
+        assert_eq!(lost(&film).beside, Some(at("Renamed")));
+        assert_eq!(lost(&show).beside, Some(at("Other")));
+        let row = |hash: &str| {
+            let snap = services.snapshot();
+            snap.torrents.iter().find(|t| t.info_hash == hash).unwrap().clone()
+        };
+        assert_eq!(row(&film).pause_reason, Some(PauseReason::Manual));
+        assert_eq!(row(&film).folder, at("Films"), "the folder beside is not taken by itself");
+
+        let picture = |path: &Path| {
+            let meta = std::fs::metadata(path).unwrap();
+            (std::fs::read(path).unwrap(), meta.len(), meta.modified().unwrap())
+        };
+        let (film_file, show_file) = (at("Renamed").join("film.mkv"), at("Other").join("show.mkv"));
+        let before = (picture(&film_file), picture(&show_file));
+        let found = services.use_folder(&film, at("Renamed")).await.unwrap();
+        assert!(found.is_complete() && found.verified == 1, "{found:?}");
+        assert_eq!(row(&film).folder, at("Renamed"));
+        let err = services.use_folder(&show, at("Other")).await.unwrap_err();
+        assert!(format!("{err:#}").contains("Not a piece of its files in"), "{err:#}");
+        assert_eq!(row(&show).folder, at("Shows"), "refused: it stays where it was");
+        assert_eq!((picture(&film_file), picture(&show_file)), before, "read, never written");
         services.shutdown().await;
     }
 

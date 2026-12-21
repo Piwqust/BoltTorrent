@@ -60,7 +60,7 @@ use librqbit_core::{
     magnet::Magnet,
     peer_id::generate_azereus_style,
     spawn_utils::spawn_with_cancel,
-    torrent_metainfo::{TorrentMetaV1Owned, ValidatedTorrentMetaV1Info},
+    torrent_metainfo::{NameRules, TorrentMetaV1Owned, ValidatedTorrentMetaV1Info},
 };
 use librqbit_lsd::{LocalServiceDiscovery, LocalServiceDiscoveryOptions};
 use librqbit_utp::BindDevice;
@@ -76,12 +76,12 @@ pub const SUPPORTED_SCHEMES: [&str; 3] = ["http:", "https:", "magnet:"];
 
 pub type TorrentId = usize;
 
-struct ParsedTorrentFile {
-    meta: TorrentMetaV1Owned,
-    torrent_bytes: Bytes,
+pub(crate) struct ParsedTorrentFile {
+    pub(crate) meta: TorrentMetaV1Owned,
+    pub(crate) torrent_bytes: Bytes,
 }
 
-fn torrent_from_bytes(bytes: Bytes) -> anyhow::Result<ParsedTorrentFile> {
+pub(crate) fn torrent_from_bytes(bytes: Bytes) -> anyhow::Result<ParsedTorrentFile> {
     trace!(
         "all fields in torrent: {:#?}",
         bencode::dyn_from_bytes::<ByteBuf>(&bytes)
@@ -293,6 +293,17 @@ pub struct AddTorrentOptions {
     /// Delay disk verification until unpause when adding in the paused state.
     #[serde(default)]
     pub defer_initial_check: bool,
+    /// The caller vouches that the saved bitfield was confirmed by a check in this process and
+    /// the files have not been touched since (the session was only restarted for a setting):
+    /// the bitfield is taken without reading samples, and without waiting for a check slot.
+    /// Used once; a bitfield of the wrong length is still checked.
+    #[serde(default)]
+    pub trust_fastresume: bool,
+    /// How the names of a .torrent file are read: the rules a torrent was first added with, so
+    /// that its files are found under the names they were given. Ignored for a magnet link,
+    /// whose files are new.
+    #[serde(default)]
+    pub name_rules: NameRules,
     /// A regex to only download files matching it.
     pub only_files_regex: Option<String>,
     /// An explicit list of file IDs to download.
@@ -580,6 +591,10 @@ pub struct SessionOptions {
     /// BoltTorrent: I2P peers and trackers through a SAM bridge. None = off (`.i2p` trackers
     /// are then not asked at all).
     pub i2p: Option<crate::i2p::I2pOptions>,
+    /// BoltTorrent: the environment's proxies (HTTP_PROXY, HTTPS_PROXY, ...) for the session's
+    /// HTTP client. None, the default: it never goes through them. Not taken with a
+    /// `connect.proxy_url`, which is the way then, nor by a session bound to a device.
+    pub env_proxy: Option<crate::EnvProxy>,
 }
 
 impl Default for SessionOptions {
@@ -619,6 +634,7 @@ impl Default for SessionOptions {
             accept_invalid_tracker_certs: false,
             peer_rules: Default::default(),
             i2p: None,
+            env_proxy: None,
         }
     }
 }
@@ -861,14 +877,20 @@ impl Session {
                 .client_name_and_version
                 .unwrap_or_else(|| crate::client_name_and_version().to_owned());
 
+            // BoltTorrent: the client's way is always given (`http_proxy`); reqwest never reads
+            // the environment's proxies by itself. A session bound to a device keeps to it.
+            let route = match (proxy_url, opts.env_proxy.take()) {
+                (Some(url), _) => crate::HttpRoute::Own(url.clone()),
+                (None, Some(env)) if opts.bind_device_name.is_none() => crate::HttpRoute::Env(env),
+                _ => crate::HttpRoute::Direct,
+            };
             let make_client = |insecure_tls: bool| -> anyhow::Result<reqwest::Client> {
-                let builder = if let Some(proxy_url) = proxy_url {
-                    let proxy = reqwest::Proxy::all(proxy_url)
-                        .context("error creating socks5 proxy for HTTP")?;
-                    http_client_builder().proxy(proxy)
+                let builder = route.apply(http_client_builder())?;
+                let builder = if proxy_url.is_some() {
+                    builder
                 } else {
                     #[allow(unused_mut)]
-                    let mut b = http_client_builder();
+                    let mut b = builder;
                     #[cfg(not(any(windows, target_os = "macos")))]
                     if let Some(bd) = opts.bind_device_name.as_ref() {
                         b = b.interface(bd);
@@ -1654,7 +1676,7 @@ impl Session {
                             .filter_map(|u| std::str::from_utf8(u.as_ref()).ok()),
                     );
 
-                    let mut info = torrent.meta.info.data.validate()?;
+                    let mut info = torrent.meta.info.data.validate_with(opts.name_rules)?;
                     info.attach_piece_layers(torrent.meta.piece_layers.as_ref())?;
                     InternalAddResult {
                         info_hash: torrent.meta.info_hash,
@@ -1974,6 +1996,9 @@ impl Session {
                     .block_in_place(|| minfo.storage_factory.create_and_init(&minfo, &metadata))?,
                 false,
             ));
+            if opts.trust_fastresume {
+                initializing.trust_fastresume();
+            }
             let handle = Arc::new(ManagedTorrent {
                 locked: RwLock::new(ManagedTorrentLocked {
                     paused: opts.paused,
@@ -2300,6 +2325,17 @@ impl Session {
         Ok(())
     }
 
+    /// BoltTorrent (issue #17): starts the check that `defer_initial_check` put off of a paused
+    /// torrent, which stays paused when the check is over (as one added paused without deferring
+    /// it). Nothing is done to one that is not paused or whose check has begun or is over.
+    pub fn check_paused(&self, handle: &ManagedTorrentHandle) -> anyhow::Result<()> {
+        let waits = handle.with_state(|s| matches!(s, ManagedTorrentState::Initializing(_)));
+        if !handle.is_paused() || !waits || handle.is_checking() {
+            return Ok(());
+        }
+        handle.start(None, true)
+    }
+
     pub async fn update_only_files(
         self: &Arc<Self>,
         handle: &ManagedTorrentHandle,
@@ -2497,6 +2533,18 @@ impl Session {
 
     pub async fn clear_fastresume(&self, hash: Id20) -> anyhow::Result<()> {
         self.bitv_factory.clear(TorrentIdOrHash::Hash(hash)).await
+    }
+
+    /// BoltTorrent (issue #14): saves `have` (as `CheckedPieces::have` gives it) as a torrent's
+    /// piece data before it is added: the pieces a check that only read its files found whole.
+    pub async fn store_fastresume(&self, hash: Id20, have: Box<[u8]>) -> anyhow::Result<()> {
+        self.bitv_factory
+            .store_initial_check(
+                TorrentIdOrHash::Hash(hash),
+                crate::type_aliases::BF::from_boxed_slice(have),
+            )
+            .await?;
+        Ok(())
     }
 
     /// Saves "every piece verified" as a torrent's piece data before it is added (BoltTorrent's
@@ -3076,6 +3124,73 @@ mod tests {
         assert!(lookups.load(Ordering::Relaxed) > 0);
         tracker_task.await.unwrap();
         peer_task.await.unwrap();
+        session.stop().await;
+    }
+
+    /// The session reads a .torrent's names by the rules it is given: a torrent added before
+    /// `name.utf-8` was read finds its files under the names it gave them then (issue #15).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn names_are_read_by_the_rules_given() {
+        let name = "Dollhouse - ТВ3.mkv";
+        // The same in CP1251: two bytes of Cyrillic, which the guess takes for Thai.
+        let plain = b"Dollhouse - \xd2\xc23.mkv".to_vec();
+        let info = [
+            b"d6:lengthi3e4:name".as_slice(),
+            format!("{}:", plain.len()).as_bytes(),
+            &plain,
+            b"10:name.utf-8",
+            format!("{}:", name.len()).as_bytes(),
+            name.as_bytes(),
+            b"12:piece lengthi16384e6:pieces20:",
+            &[0u8; 20],
+            b"e",
+        ]
+        .concat();
+        let bytes = [b"d4:info".as_slice(), &info, b"e"].concat();
+        let guess = librqbit_core::torrent_metainfo::torrent_from_bytes(&bytes)
+            .unwrap()
+            .info
+            .data
+            .detect_encoding()
+            .decode(&plain)
+            .0
+            .into_owned();
+        assert_ne!(guess, name);
+        let tmp = tempfile::TempDir::new().unwrap();
+        let session = Session::new_with_opts(
+            tmp.path().to_owned(),
+            SessionOptions {
+                dht: None,
+                disable_local_service_discovery: true,
+                listen: None,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        for (rules, expected) in [
+            (librqbit_core::torrent_metainfo::NameRules::Utf8, name.to_owned()),
+            (librqbit_core::torrent_metainfo::NameRules::Legacy, guess),
+        ] {
+            let opts = AddTorrentOptions {
+                list_only: true,
+                name_rules: rules,
+                ..Default::default()
+            };
+            let added = session
+                .add_torrent(AddTorrent::from_bytes(bytes.clone()), Some(opts))
+                .await
+                .unwrap();
+            let AddTorrentResponse::ListOnly(listed) = added else {
+                panic!("expected the list of files");
+            };
+            let files: Vec<String> = listed
+                .info
+                .iter_file_details()
+                .map(|f| f.filename.to_string())
+                .collect();
+            assert_eq!(files, [expected], "{rules:?}");
+        }
         session.stop().await;
     }
 

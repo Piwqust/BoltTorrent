@@ -801,6 +801,8 @@ async fn without_the_adapter_air_does_not_listen_or_announce() {
         matches!(engine.snapshot().link, Link::Waiting { .. })
     })
     .await;
+    // Air is looked at first: Intake may still be starting.
+    wait_until("Intake is up", 15, || engine.snapshot().intake_link.is_up()).await;
     assert_ne!(intake_port(&engine), port);
 
     // Adding while waiting is allowed and remembered.

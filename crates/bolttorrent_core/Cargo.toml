@@ -2,7 +2,7 @@
 name = "bolttorrent-core"
 version = "0.1.0"
 edition = "2024"
-license = "Apache-2.0"
+license = "GPL-3.0-or-later"
 publish = false
 description = "Torrent engine on top of librqbit: adapter binding, kill switch, persistence"
 
@@ -19,8 +19,8 @@ toml = "0.9"
 tracing.workspace = true
 parking_lot.workspace = true
 url.workspace = true
-# Only for a local indexer's .torrent links while Intake uses a proxy (the session's client
-# would send them through the proxy).
+# Only for a local indexer's .torrent links (the session's client would send them through a
+# proxy: the one Intake is set to use, or HTTP_PROXY).
 reqwest = { workspace = true, features = ["default-tls"] }
 futures.workspace = true
 rand.workspace = true

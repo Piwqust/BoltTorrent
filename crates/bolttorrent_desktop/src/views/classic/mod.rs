@@ -299,7 +299,8 @@ impl Status {
             Status::Completed => complete(t),
             Status::Paused => matches!(t.state, S::Paused | S::Done),
             Status::Queued => matches!(t.state, S::Queued | S::WaitingAdapter | S::WaitingNetwork),
-            Status::Checking => matches!(t.state, S::Checking | S::Moving),
+            // Not loaded yet at a start: qBittorrent shows that under "Checking" too.
+            Status::Checking => matches!(t.state, S::Checking | S::Moving | S::Loading),
             Status::Errors => t.state == S::Error,
         }
     }

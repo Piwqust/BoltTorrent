@@ -31,21 +31,22 @@ use crate::{
     },
 };
 
-/// What the window's journal holds: all of it, or without Air's part while Air is off.
-fn journal(m: &AppModel) -> Vec<EngineEvent> {
+/// What the window's journal shows: all of it but the rows the user cleared
+/// (`EngineEvent::hidden`), and without Air's part while Air is off.
+fn journal(m: &AppModel) -> Vec<&EngineEvent> {
     let air = m.air_on();
     m.events
         .iter()
-        .filter(|e| air || (e.scope != Some(Kind::Air) && !e.kind.is_adapter()))
-        .cloned()
+        .filter(|e| !e.hidden && (air || (e.scope != Some(Kind::Air) && !e.kind.is_adapter())))
         .collect()
 }
 
 /// The events that match the search (name or text), newest first as the engine keeps them.
-pub fn filter_events<'a>(events: &'a [EngineEvent], q: &str) -> Vec<&'a EngineEvent> {
+pub fn filter_events<'a>(events: &[&'a EngineEvent], q: &str) -> Vec<&'a EngineEvent> {
     let needle = q.trim().to_lowercase();
     events
         .iter()
+        .copied()
         .filter(|e| {
             needle.is_empty()
                 || e.text.to_lowercase().contains(&needle)
@@ -333,9 +334,12 @@ impl LogsView {
                 Some(Kind::Intake) => L("Downloads", "Загрузки"),
                 None => "",
             };
+            // Its bin shows under the pointer over the row.
+            let row = SharedString::from(format!("ev-row-{i}"));
             rows = rows.child(
                 div()
                     .id(("ev", i))
+                    .group(row.clone())
                     .flex()
                     .items_start()
                     .gap(px(10.))
@@ -401,7 +405,17 @@ impl LogsView {
                                     })
                                     .child(event_text(e)),
                             ),
-                    ),
+                    )
+                    .child({
+                        let id = e.id;
+                        super::clear_row(
+                            format!("events-clear-{i}"),
+                            row,
+                            self.model.clone(),
+                            move |m, cx| m.hide_events(vec![id], cx),
+                            p,
+                        )
+                    }),
             );
         }
         list_frame(rows, &self.events_scroll, window, p)
@@ -925,7 +939,7 @@ impl Render for LogsView {
             Lang::Ru => format!("{n} из {total}"),
         }
         .into();
-        let footer = vec![
+        let mut footer = vec![
             div()
                 .flex_1()
                 .text_size(theme::fs(13.))
@@ -955,6 +969,40 @@ impl Render for LogsView {
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
             .into_any_element(),
         ];
+
+        if events && !events_shown.is_empty() {
+            let (label, question) = if self.q.trim().is_empty() {
+                (
+                    L("Clear all", "Очистить всё"),
+                    L("Clear the event journal?", "Очистить журнал событий?"),
+                )
+            } else {
+                (
+                    L("Clear matches", "Убрать найденные"),
+                    L(
+                        "Clear all matching events?",
+                        "Убрать все найденные события?",
+                    ),
+                )
+            };
+            // The rows shown now: one that comes while the question is open stays.
+            let ids: Vec<u64> = events_shown.iter().map(|e| e.id).collect();
+            let clear = super::clear_all(
+                "events-clear-all",
+                label,
+                question,
+                L(
+                    "The entries leave the journals but are not deleted: the charts, Health and Awards go on counting them.",
+                    "Записи уйдут из журналов, но не удалятся: графики, «Здоровье» и «Награды» по-прежнему их учитывают.",
+                ),
+                self.model.clone(),
+                Rc::new(move |m: &mut AppModel, cx: &mut Context<AppModel>| {
+                    m.hide_events(ids.clone(), cx)
+                }),
+                &p,
+            );
+            footer.insert(1, clear.into_any_element());
+        }
 
         let list = if peers {
             self.render_peers(&banned, total == 0, window, &p)
@@ -1088,6 +1136,29 @@ mod tests {
             target: target.into(),
             text: text.into(),
         }
+    }
+
+    /// Two rows alike keep their own ids through the search, so clearing one clears that one.
+    #[test]
+    fn search_keeps_the_original_ids_even_for_duplicates() {
+        let e = EngineEvent {
+            id: 7,
+            at_unix: 10,
+            kind: crate::api::EventKind::TrackerError,
+            info_hash: None,
+            name: Some("Debian".into()),
+            text: "timeout".into(),
+            scope: None,
+            hidden: false,
+        };
+        let twin = EngineEvent { id: 2, ..e.clone() };
+        let other = EngineEvent {
+            id: 8,
+            name: None,
+            ..e.clone()
+        };
+        let found = filter_events(&[&other, &e, &twin], " DEBIAN ");
+        assert_eq!(found.iter().map(|e| e.id).collect::<Vec<_>>(), [7, 2]);
     }
 
     #[test]

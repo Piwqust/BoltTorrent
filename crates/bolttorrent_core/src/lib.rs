@@ -27,26 +27,28 @@ pub mod web_seeds;
 
 pub use adapter::{AdapterInfo, AdapterProbe, AdapterRow, SystemProbe};
 pub use adding::{
-    AddOptions, AddingSettings, Carried, ContentLayout, RemoveMode, StopCondition, TmmChange,
-    TorrentFileAfter, WatchFolder,
+    AddOptions, AddingSettings, Carried, ContentLayout, FolderNameProblem, RemoveMode,
+    StopCondition, TmmChange, TorrentFileAfter, WatchFolder, folder_name_problem,
 };
 pub use config::{Config, DnsServer, EXAMPLE_DIR};
 /// BEP 52: the format of a torrent being created (v1, v2, hybrid).
 pub use librqbit::TorrentFormat;
 pub use engine::{
     AddRequest, Batch, CreateRequest, Created, Engine, EngineOptions, FileStream, Preview,
-    PreviewFile, Source, TorrentMeta, validate_proxy,
+    PreviewFile, RestartHold, Source, TorrentMeta, validate_proxy,
 };
 pub use i2p::{I2pSettings, I2pState, I2pView};
 pub use miles::copy_milestones;
-pub use netx::{BanRule, NetExtras, NetExtrasStatus, NetExtrasView};
+pub use librqbit::{EnvProxy, HttpRoute};
+pub use netx::{BanRule, HttpUser, NetExtras, NetExtrasStatus, NetExtrasView, http_route};
 pub use preflight::{Analysis, analyze};
 pub use share::{LimitChoice, SeedLimits, ShareAction, ShareSettings, ShareTry};
 pub use speed_rules::{AltSpeed, PeerRules};
 pub use status::{
-    AirReach, ConnStat, DhtStats, Event, EventKind, FileRow, History, IntakeLink, Link, PeerDetail,
-    PeerRow, RemovedTracker, Sample, SeedState, SessionStats, Snapshot, TorrentInfo, TorrentRow,
-    TrackerListRow, TrackerRow, WindowShare, host_of,
+    AirReach, CheckPhase, CheckRow, CheckingFile, ConnStat, DhtStats, Event, EventKind, FileCheck,
+    FileRow, FolderLook, FoundFiles, History, IntakeLink, Link, PeerDetail, PeerRow,
+    RemovedTracker, Sample, SeedState, SessionStats, Snapshot, Startup, StartupStep, TorrentInfo,
+    TorrentRow, TrackerListRow, TrackerRow, WindowShare, host_of,
 };
 pub use store::{
     AirHour, Category, DailyArchive, DayHours, DayPeak, DayTotals, EncryptionMode, EngineSettings,

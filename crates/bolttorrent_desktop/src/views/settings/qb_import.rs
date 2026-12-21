@@ -2,7 +2,8 @@
 //! over to Intake with their folders, trackers, categories, counters and limits
 //! (`bolttorrent_services::qb_import`). Shown only where there is such a list. Started or
 //! stopped is asked by the two buttons, because Intake's network may be another one than
-//! qBittorrent's was.
+//! qBittorrent's was. Torrents that came over without their files are listed under the row,
+//! each with the way to the folder they are in now (issue #14).
 
 use std::time::Duration;
 
@@ -13,11 +14,15 @@ use gpui_kit::{
 
 use super::{SettingsView, tr, ui};
 use crate::{
-    api::{QbImported, QbLook},
+    api::{QbImported, QbLook, QbLost},
     i18n::{L, count},
     model::{QB_ROW, SettingsSection, ToastTone},
-    theme::Palette,
+    theme::{self, Palette},
+    views::dialogs::use_folder,
 };
+
+/// Torrents without their files listed under the row, at most.
+const LOST_SHOWN: usize = 8;
 
 /// How often the row looks again whether qBittorrent was closed, and how far the import is.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
@@ -47,10 +52,11 @@ fn outcome(r: &QbImported) -> String {
         format!("Brought over: {}", torrents(r.added)),
         format!("Перенесено: {}", torrents(r.added)),
     )];
-    if r.without_files > 0 {
+    let lost = r.lost.len();
+    if lost > 0 {
         parts.push(tr(
-            format!("{} without their files on the disk, stopped", r.without_files),
-            format!("без файлов на\u{a0}диске: {}, они остановлены", r.without_files),
+            format!("{lost} without their files on the disk, stopped"),
+            format!("без файлов на\u{a0}диске: {lost}, они остановлены"),
         ));
     }
     if r.already > 0 {
@@ -252,6 +258,10 @@ impl SettingsView {
                     .child(go_stopped),
             );
         }
+        let lost = done.map(|d| self.still_lost(&d.lost, cx)).unwrap_or_default();
+        if !busy && !lost.is_empty() {
+            row = row.below(self.qb_lost(&lost, p, cx));
+        }
         Some(
             ui::Group::new(L("Moving from qBittorrent", "Переход с\u{a0}qBittorrent"))
                 .icon("log-in")
@@ -263,5 +273,92 @@ impl SettingsView {
                 .build(p)
                 .into_any_element(),
         )
+    }
+
+    /// The torrents of the last import that still have their files where qBittorrent had them
+    /// not: one pointed at another folder since is done with.
+    fn still_lost(&self, lost: &[QbLost], cx: &Context<Self>) -> Vec<QbLost> {
+        let m = self.model.read(cx);
+        lost.iter()
+            .filter(|l| {
+                m.torrent(&l.info_hash)
+                    .is_some_and(|t| t.folder == l.folder.display().to_string())
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Each torrent that came over without its files: where they were, and the ways to the
+    /// folder they are in now. The one folder beside that holds them all is only offered: the
+    /// question after it says what is there, and its files are read and checked first.
+    fn qb_lost(&self, lost: &[QbLost], p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = div().mt(px(8.)).flex().flex_col().gap(px(10.));
+        for (i, l) in lost.iter().take(LOST_SHOWN).enumerate() {
+            let folder = l.folder.display().to_string();
+            let mut where_ = tr(format!("Not in {folder}"), format!("Нет в\u{a0}{folder}"));
+            let mut buttons = div().flex().flex_wrap().gap(px(8.));
+            if let Some(beside) = &l.beside {
+                let name = match beside.file_name() {
+                    Some(name) => name.to_string_lossy().into_owned(),
+                    None => beside.display().to_string(),
+                };
+                where_.push_str(&tr(
+                    format!(". Files of the same names and sizes are in {}", beside.display()),
+                    format!(". Файлы с\u{a0}теми\u{a0}же именами и\u{a0}размерами есть в\u{a0}{}", beside.display()),
+                ));
+                let (h, dir) = (l.info_hash.clone(), beside.display().to_string());
+                buttons = buttons.child(
+                    ui::button(
+                        format!("set-qb-beside-{i}"),
+                        Some("folder-search"),
+                        tr(format!("Use “{name}”…"), format!("Взять «{name}»…")),
+                        p,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        use_folder::ask_about(this.model.clone(), h.clone(), dir.clone(), cx);
+                    })),
+                );
+            }
+            let h = l.info_hash.clone();
+            buttons = buttons.child(
+                ui::button(format!("set-qb-use-{i}"), Some("folder-open"), use_folder::label(), p)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        use_folder::use_folder_dialog(this.model.clone(), vec![h.clone()], cx);
+                    })),
+            );
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(theme::fs(12.5))
+                            .text_color(p.text)
+                            .child(l.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(theme::fs(12.))
+                            .line_height(theme::fs(16.))
+                            .text_color(p.text_3)
+                            .child(where_),
+                    )
+                    .child(buttons),
+            );
+        }
+        if lost.len() > LOST_SHOWN {
+            let more = lost.len() - LOST_SHOWN;
+            list = list.child(
+                div()
+                    .text_size(theme::fs(12.))
+                    .text_color(p.text_3)
+                    .child(tr(
+                        format!("And {more} more: their menus have “Use existing folder…”."),
+                        format!("И\u{a0}ещё {more}: в\u{a0}их меню есть «Указать папку с\u{a0}файлами…»"),
+                    )),
+            );
+        }
+        list.into_any_element()
     }
 }

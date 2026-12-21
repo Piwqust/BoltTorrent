@@ -52,6 +52,7 @@ impl Lab {
             self.dir.path(),
             &self.dir.path().join("config.toml"),
             broadcast::channel(64).0,
+            Default::default(),
         )
     }
 

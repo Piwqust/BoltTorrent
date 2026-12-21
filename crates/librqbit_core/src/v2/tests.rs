@@ -291,3 +291,62 @@ fn v1_above_the_v2_piece_cap_still_loads() {
     let v = t.info.data.clone().validate().unwrap();
     assert_eq!(u64::from(v.lengths().total_pieces()), pieces);
 }
+
+/// In a v2 torrent the file tree names the files (UTF-8 by BEP 52): a `path.utf-8` of the v1
+/// list is not read, and the v1 list must still be the tree's. Only a folder takes `name.utf-8`.
+#[test]
+fn v2_names_come_from_the_file_tree() {
+    use buffers::ByteBuf;
+    let names = |v: &ValidatedTorrentMetaV1Info<ByteBuf<'_>>| {
+        v.iter_file_details()
+            .filter(|f| !f.attrs().padding)
+            .map(|f| f.filename.to_string())
+            .collect::<Vec<_>>()
+    };
+    let t = torrent_from_bytes(fixture!("v2_hybrid")).unwrap();
+    let tree_names = names(&t.info.data.clone().validate().unwrap());
+
+    // Hybrid: a `path.utf-8` that says otherwise changes nothing.
+    let mut info = t.info.data.clone();
+    let file = info
+        .files
+        .as_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|f| f.attr.is_none())
+        .unwrap();
+    file.path_utf8 = Some(vec![ByteBuf(b"other")]);
+    assert_eq!(names(&info.clone().validate().unwrap()), tree_names);
+    // A v1 path that is not the tree's is refused, whatever its `path.utf-8` says.
+    let file = info
+        .files
+        .as_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|f| f.attr.is_none())
+        .unwrap();
+    let tree_path = std::mem::replace(&mut file.path, vec![ByteBuf(b"other")]);
+    file.path_utf8 = Some(tree_path);
+    assert!(matches!(
+        info.validate(),
+        Err(crate::Error::V2HybridFileListMismatch(_))
+    ));
+
+    // Pure v2, one file: the file's name is the tree's, `name.utf-8` or not.
+    let t = torrent_from_bytes(fixture!("v2_only")).unwrap();
+    let mut info = t.info.data.clone();
+    let name = info.clone().validate().unwrap().name().unwrap().into_owned();
+    info.name_utf8 = Some(ByteBuf("другое".as_bytes()));
+    let v = info.validate().unwrap();
+    assert_eq!(v.name().unwrap(), name);
+    assert_eq!(names(&v), [name]);
+
+    // Pure v2, a folder: its name may come from `name.utf-8`; the files keep the tree's.
+    let t = torrent_from_bytes(fixture!("v2_multiple_files")).unwrap();
+    let mut info = t.info.data.clone();
+    let files = names(&info.clone().validate().unwrap());
+    info.name_utf8 = Some(ByteBuf("Папка".as_bytes()));
+    let v = info.validate().unwrap();
+    assert_eq!(v.name().unwrap(), "Папка");
+    assert_eq!(names(&v), files);
+}

@@ -1,3 +1,4 @@
+pub(crate) mod check_progress;
 pub mod initializing;
 pub mod live;
 pub mod paused;
@@ -52,7 +53,9 @@ use crate::type_aliases::PeerStream;
 use initializing::TorrentStateInitializing;
 
 use self::paused::TorrentStatePaused;
-pub use self::stats::{TorrentStats, TorrentStatsState};
+pub use self::stats::{
+    CheckFiles, CheckPhase, CheckStats, CheckedFile, TorrentStats, TorrentStatsState,
+};
 pub use self::streaming::FileStream;
 
 // State machine transitions.
@@ -654,12 +657,21 @@ impl ManagedTorrent {
                         "initialize_and_start",
                         token.clone(),
                         async move {
+                            // A torrent whose bitfield is vouched for reads nothing: it does not
+                            // wait behind the checks that read whole disks (`check` takes a slot
+                            // itself if the bitfield turns out unusable).
                             let concurrent_init_semaphore =
                                 session.concurrent_initialize_semaphore.clone();
-                            let _permit = concurrent_init_semaphore
-                                .acquire()
-                                .await
-                                .context("bug: concurrent init semaphore was closed")?;
+                            let _permit = if init.trusts_fastresume() {
+                                None
+                            } else {
+                                Some(
+                                    concurrent_init_semaphore
+                                        .acquire()
+                                        .await
+                                        .context("bug: concurrent init semaphore was closed")?,
+                                )
+                            };
 
                             let check_result = init.check().await;
                             let mut g = t.locked.write();
@@ -796,6 +808,13 @@ impl ManagedTorrent {
         self.locked.read().paused
     }
 
+    /// BoltTorrent (issue #17): the check of its files was started and has not ended: it reads
+    /// them, or waits for one of the session's check slots. One added paused with its check
+    /// deferred has none until it is started, and a check paused midway has ended.
+    pub fn is_checking(&self) -> bool {
+        matches!(&self.locked.read().state, ManagedTorrentState::Initializing(init) if init.check_started())
+    }
+
     /// Uploaded, fetched and downloaded-and-checked bytes since this handle was added.
     /// These counters survive transitions between live and paused.
     pub fn traffic_totals(&self) -> (u64, u64, u64) {
@@ -814,6 +833,15 @@ impl ManagedTorrent {
         match &self.locked.read().state {
             ManagedTorrentState::Live(l) => l.get_hns(),
             ManagedTorrentState::Paused(p) => Some(*p.hns()),
+            _ => None,
+        }
+    }
+
+    /// BoltTorrent (issue #9): while the files are checked (or wait for it), what the check found
+    /// of each of them so far. None once the torrent is past its check.
+    pub fn check_files(&self) -> Option<stats::CheckFiles> {
+        match &self.locked.read().state {
+            ManagedTorrentState::Initializing(i) => Some(i.check_files()),
             _ => None,
         }
     }
@@ -886,6 +914,7 @@ impl ManagedTorrent {
             uploaded_bytes: 0,
             finished: false,
             live: None,
+            check: None,
         };
 
         {
@@ -893,7 +922,8 @@ impl ManagedTorrent {
             match &g.state {
                 ManagedTorrentState::Initializing(i) => {
                     resp.state = S::Initializing { paused: g.paused };
-                    resp.progress_bytes = i.checked_bytes.load(Ordering::Relaxed);
+                    resp.progress_bytes = i.get_checked_bytes();
+                    resp.check = Some(i.check_stats());
                 }
                 ManagedTorrentState::Paused(p) => {
                     resp.state = S::Paused;

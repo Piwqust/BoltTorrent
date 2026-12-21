@@ -310,21 +310,11 @@ fn selection_commands(t: &Torrent, many: bool) -> Vec<Command<RowAct>> {
             RowAct::SaveTorrent,
         ),
         (
-            "folder-input",
-            if intake {
-                L("Move files…", "Перенести файлы…")
-            } else {
-                L("Set location…", "Указать новое место…")
-            }
-            .to_owned(),
-            "move location folder relocate перенести место папка",
-            // No key of its own (Ctrl+Alt+R resumes every torrent of the tab).
+            "folder-search",
+            crate::views::dialogs::use_folder::label().to_owned(),
+            "use existing folder files found location relocate point указать папку с файлами место найти",
             None,
-            if intake {
-                RowAct::MoveFiles
-            } else {
-                RowAct::Relocate
-            },
+            RowAct::UseFolder,
         ),
         (
             "user-plus",
@@ -334,6 +324,35 @@ fn selection_commands(t: &Torrent, many: bool) -> Vec<Command<RowAct>> {
             RowAct::AddPeers,
         ),
     ];
+    if intake {
+        out.push((
+            "folder-input",
+            L("Move files…", "Перенести файлы…").to_owned(),
+            "move location folder relocate перенести место папка",
+            // No key of its own (Ctrl+Alt+R resumes every torrent of the tab).
+            None,
+            RowAct::MoveFiles,
+        ));
+    }
+    if intake && t.found_part.is_some() {
+        out.push((
+            "download",
+            crate::views::dialogs::use_folder::rest_label().to_owned(),
+            "download rest missing found part докачать недостающее часть",
+            None,
+            RowAct::DownloadRest,
+        ));
+    }
+    // Only while it waits for its check, as in the row menu (issue #10).
+    if t.check_waits() {
+        out.push((
+            "scan-search",
+            L("Check first", "Проверить первым").to_owned(),
+            "check first queue waiting priority проверить первым очередь ждёт",
+            None,
+            RowAct::CheckFirst,
+        ));
+    }
     // For one the first command opens them.
     if many {
         out.push((
@@ -413,7 +432,7 @@ fn section_keywords(s: SettingsSection) -> &'static str {
         }
         SettingsSection::Notifications => super::settings::ALERTS_KEYWORDS,
         SettingsSection::Downloads => {
-            "add dialog paused stopped stop condition queue top duplicate merge trackers content layout subfolder excluded names extension tmm category watch folders move incomplete unfinished .!qb preallocate disk space guard recycle bin delete qbittorrent import migrate импорт переход добавление папки категории автопапки перенос недокачанные место корзина"
+            "add dialog paused stopped stop condition queue top duplicate merge trackers content layout subfolder excluded names extension tmm category watch folders move incomplete unfinished .!qb one by one preallocate disk space guard recycle bin delete qbittorrent import migrate импорт переход добавление папки категории автопапки перенос недокачанные по одному место корзина"
         }
         SettingsSection::Speed => {
             "limit upload download quiet bandwidth schedule hours days weekdays weekends utp lan overhead скорость лимит тихо расписание часы дни будни выходные"
@@ -425,7 +444,7 @@ fn section_keywords(s: SettingsSection) -> &'static str {
             "vpn adapter kill switch dht utp encryption port upnp nat-pmp lsd tracker announce tier embedded i2p sam b32 mixed tunnels pex адаптер сеть шифрование порт роутер трекер туннели"
         }
         SettingsSection::Privacy => {
-            "blocklist proxy socks anonymous ban cidr range прокси приватность блокировка диапазон анонимный"
+            "blocklist proxy socks system http_proxy https_proxy anonymous ban cidr range прокси системный приватность блокировка диапазон анонимный"
         }
         SettingsSection::Search => "torznab jackett prowlarr indexers plugins python tabs индексаторы поиск плагины",
         SettingsSection::Rss => super::settings::RSS_KEYWORDS,

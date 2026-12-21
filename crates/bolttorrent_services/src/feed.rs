@@ -5,6 +5,7 @@
 use std::{io::Read as _, time::Duration};
 
 use anyhow::{Context, anyhow, bail};
+use bolttorrent_core::HttpRoute;
 use quick_xml::{
     Reader, XmlVersion,
     events::{BytesStart, Event},
@@ -495,14 +496,21 @@ fn on_text(
     }
 }
 
-/// A plain client on the regular network for feeds, indexers and nothing of Air's.
-pub fn client() -> reqwest::Client {
-    reqwest::Client::builder()
+/// A plain client on the regular network for feeds, indexers and nothing of Air's, going `way`
+/// (`route`): straight out, or through the environment's proxies with "Use the system proxy".
+pub fn client(way: &HttpRoute) -> reqwest::Client {
+    let builder = reqwest::Client::builder()
         .user_agent(concat!("BoltTorrent/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(45))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+        .timeout(Duration::from_secs(45));
+    way.apply(builder)
+        .and_then(|b| Ok(b.build()?))
+        .unwrap_or_else(|_| straight())
+}
+
+/// The plainest client, never through a proxy.
+pub fn straight() -> reqwest::Client {
+    reqwest::Client::builder().no_proxy().build().unwrap_or_default()
 }
 
 /// An error of the HTTP client in plain words, without the address: feed and indexer addresses

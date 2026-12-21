@@ -233,6 +233,11 @@ impl Part {
 }
 
 impl Lines {
+    /// Where the list began in the scroll area's content when it was last drawn (0 before).
+    pub fn top(&self) -> f32 {
+        self.0.borrow().top
+    }
+
     /// Which of the `n` rows to draw at the scroll area's offset. `guess` is their height until
     /// one was drawn, `key` the row's `line_key`, `keep` a row that is drawn wherever it is (a
     /// box with the keyboard's focus).

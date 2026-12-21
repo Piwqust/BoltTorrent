@@ -1,5 +1,5 @@
 # BoltTorrent's result printer for search plugins written for qBittorrent's search engine.
-# Copyright BoltTorrent authors. Licensed under the Apache License, Version 2.0.
+# Copyright BoltTorrent authors. Licensed under the GNU General Public License, version 3 or later.
 #
 # One result per line on stdout:
 #   link|name|size|seeds|leech|engine_url|desc_link|pub_date

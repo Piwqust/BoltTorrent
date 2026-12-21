@@ -182,6 +182,10 @@ pub struct AddOptions {
     pub files_chosen: bool,
     /// What the torrent brings along from another client (`qb_import`). Intake only.
     pub carried: Option<Box<Carried>>,
+    /// The name of the folder of its own, in place of the torrent's (the add dialog's "Folder
+    /// name"). Only where the layout gives it a folder; None or blank: the torrent's name.
+    /// Checked with `folder_name_problem`. Intake only.
+    pub folder_name: Option<String>,
 }
 
 /// A torrent's past in another client: its dates and counters, its renamed files and its own
@@ -246,28 +250,116 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
 
 // ---- content layout ------------------------------------------------------------------------
 
-/// The folder a torrent's files are rooted in when it is put into `base` with `layout`.
-pub(crate) fn content_folder(layout: ContentLayout, meta: &Metainfo, base: &Path) -> PathBuf {
+/// What the last part of a download's folder (`Seed::folder`) is: a folder of the download's
+/// own, or the folder its files lie straight in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Root {
+    /// None: its files lie straight in the folder that was chosen, which stays when they go.
+    None,
+    /// Its own folder, made for it under the name it has there (the torrent's name, or the
+    /// one given when it was added): a move takes it along by that name, and it goes with the
+    /// files once empty.
+    Own,
+    /// A folder that held its files before (Air's): it keeps its name and is never removed.
+    Found,
+}
+
+/// The root of a download put into a folder with `layout`, as it was before roots were kept:
+/// its own folder when the files are put in one.
+pub(crate) fn root_of(layout: Option<ContentLayout>, multi_file: bool) -> Root {
+    match layout.unwrap_or_default() {
+        ContentLayout::Original if multi_file => Root::Own,
+        ContentLayout::Original | ContentLayout::NoSubfolder => Root::None,
+        ContentLayout::Subfolder => Root::Own,
+    }
+}
+
+/// The name of the folder of its own a torrent gets in the chosen folder with `layout`:
+/// `asked` (the add dialog's "Folder name") when given, else the torrent's name. None when its
+/// files go straight into the chosen folder.
+pub(crate) fn root_folder_name(
+    layout: ContentLayout,
+    meta: &Metainfo,
+    asked: Option<&str>,
+) -> Option<String> {
     let name = if meta.name.is_empty() {
         meta.info_hash.as_str()
     } else {
         meta.name.as_str()
     };
+    let own = own_folder_name(layout, meta.multi_file, name)?;
+    let asked = asked.map(str::trim).filter(|a| !a.is_empty());
+    Some(asked.map_or(own, str::to_owned))
+}
+
+/// The name of the folder of its own a torrent called `name` gets with `layout` when none is
+/// asked for: its name, or for a single file in a subfolder the name without the extension.
+/// None when its files go straight into the chosen folder.
+pub fn own_folder_name(layout: ContentLayout, multi_file: bool, name: &str) -> Option<String> {
     match layout {
-        ContentLayout::Original if meta.multi_file => base.join(name),
-        ContentLayout::Original | ContentLayout::NoSubfolder => base.to_owned(),
-        ContentLayout::Subfolder if meta.multi_file => base.join(name),
-        ContentLayout::Subfolder => base.join(stem(name)),
+        ContentLayout::Original | ContentLayout::Subfolder if multi_file => Some(name.to_owned()),
+        ContentLayout::Original | ContentLayout::NoSubfolder => None,
+        ContentLayout::Subfolder => Some(stem(name).to_owned()),
     }
 }
 
-/// Whether the folder a torrent's files are rooted in is its own (made for it, removed with
-/// it once empty) or the chosen folder itself, which is never removed.
-pub(crate) fn own_folder(layout: Option<ContentLayout>, meta: &Metainfo) -> bool {
-    match layout.unwrap_or_default() {
-        ContentLayout::Original => meta.multi_file,
-        ContentLayout::Subfolder => true,
-        ContentLayout::NoSubfolder => false,
+/// Why a name cannot be a download's own folder (`AddOptions::folder_name`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderNameProblem {
+    /// "." or "..".
+    Dots,
+    /// One of `\ / : * ? " < > |`, or a control character.
+    Character,
+    /// A dot or a space at the end.
+    Ending,
+    /// `.!qB` at the end: the mark of unfinished files.
+    Unfinished,
+    /// A name Windows keeps for a device: CON, PRN, AUX, NUL, COM1…, LPT1…, with any extension.
+    Device,
+    /// Longer than a name can be (255 UTF-16 units).
+    TooLong,
+}
+
+impl FolderNameProblem {
+    /// In English, for the Web API and the journal (the window says it in its own words).
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Dots => "A folder cannot be called \".\" or \"..\"",
+            Self::Character => "A folder name cannot contain any of \\/:*?\"<>|",
+            Self::Ending => "A folder name cannot end with a dot or a space",
+            Self::Unfinished => "A folder name cannot end with .!qB, which marks unfinished files",
+            Self::Device => "Windows keeps this name for a device",
+            Self::TooLong => "The folder name is too long",
+        }
+    }
+}
+
+/// What is wrong with `name` as a download's own folder; None when it can be one, or is blank
+/// (the torrent's name then). The same rules on every system: a folder named on a Mac must be
+/// fine on a Windows drive too. Spaces around the name do not count, they are taken away.
+pub fn folder_name_problem(name: &str) -> Option<FolderNameProblem> {
+    use FolderNameProblem as P;
+    let name = name.trim();
+    let unfinished = name
+        .to_ascii_lowercase()
+        .ends_with(&crate::disk::INCOMPLETE_EXT.to_ascii_lowercase());
+    if name.is_empty() {
+        None
+    } else if name == "." || name == ".." {
+        Some(P::Dots)
+    } else if name.chars().any(|c| c.is_control() || "\\/:*?\"<>|".contains(c)) {
+        Some(P::Character)
+    } else if name.ends_with(['.', ' ']) {
+        Some(P::Ending)
+    } else if unfinished {
+        Some(P::Unfinished)
+    } else if crate::preflight::is_device(name) {
+        Some(P::Device)
+    } else if name.encode_utf16().count() > 255 {
+        Some(P::TooLong)
+    } else {
+        None
     }
 }
 
@@ -628,6 +720,15 @@ pub(crate) fn delete(paths: &[PathBuf]) -> Vec<Kept> {
 /// Refuses the Recycle Bin for a folder on a drive without one, where Windows would delete the
 /// files for good without asking.
 pub(crate) fn ensure_recycle_bin(folder: &Path) -> anyhow::Result<()> {
+    #[cfg(test)]
+    if let Some(bin) = test_bin(folder) {
+        anyhow::ensure!(
+            bin.is_some(),
+            "{} is on a drive without a Recycle Bin (a test said so)",
+            folder.display()
+        );
+        return Ok(());
+    }
     #[cfg(windows)]
     anyhow::ensure!(
         has_recycle_bin(folder),
@@ -639,12 +740,55 @@ pub(crate) fn ensure_recycle_bin(folder: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Puts files into the Recycle Bin and returns the ones that stay. Where Windows cannot recycle
-/// a file (larger than the bin, or the bin set to delete at once), it asks before deleting it for
-/// good when somebody is there to answer (`ask`); else the file stays. Waits for Windows, and
-/// for the answer.
-#[cfg(windows)]
+/// Why a file stays that the Recycle Bin cannot take, now or later (`recycle`).
+pub(crate) const UNFIT: &str = "it does not fit into the Recycle Bin";
+
+/// Recycle Bins of folders in tests: what `recycle` takes from such a folder goes into the bin
+/// folder, at its path inside the folder; None: a drive without one (`ensure_recycle_bin`).
+#[cfg(test)]
+pub(crate) static TEST_BINS: parking_lot::Mutex<Vec<(PathBuf, Option<PathBuf>)>> =
+    parking_lot::Mutex::new(Vec::new());
+
+/// Where the Recycle Bin of a test puts `path` (`TEST_BINS`): None when no test set one for it,
+/// Some(None) on a drive without one.
+#[cfg(test)]
+fn test_bin(path: &Path) -> Option<Option<PathBuf>> {
+    let bins = TEST_BINS.lock();
+    let (root, bin) = bins
+        .iter()
+        .filter(|(root, _)| path.starts_with(root))
+        .max_by_key(|(root, _)| root.as_os_str().len())?;
+    let inside = path.strip_prefix(root).ok()?;
+    Some(bin.as_ref().map(|bin| bin.join(inside)))
+}
+
+/// Puts files into the Recycle Bin (the Trash on a Mac) and returns the ones that stay
+/// (`recycle_by_system`).
 pub(crate) fn recycle(paths: &[PathBuf], ask: bool) -> Vec<Kept> {
+    #[cfg(test)]
+    if paths.first().is_some_and(|p| test_bin(p).is_some()) {
+        use anyhow::Context as _;
+        let into = |path: &PathBuf| -> anyhow::Result<()> {
+            let to = test_bin(path).flatten().context("no Recycle Bin")?;
+            std::fs::create_dir_all(to.parent().context("no folder")?)?;
+            Ok(std::fs::rename(path, to)?)
+        };
+        let kept = paths.iter().filter(|p| std::fs::symlink_metadata(p).is_ok());
+        return kept
+            .filter_map(|path| into(path).err().map(|e| Kept {
+                path: path.clone(),
+                why: format!("{e:#}"),
+            }))
+            .collect();
+    }
+    recycle_by_system(paths, ask)
+}
+
+/// `recycle` by Windows. Where Windows cannot recycle a file (larger than the bin, or the bin
+/// set to delete at once), it asks before deleting it for good when somebody is there to answer
+/// (`ask`); else the file stays. Waits for Windows, and for the answer.
+#[cfg(windows)]
+fn recycle_by_system(paths: &[PathBuf], ask: bool) -> Vec<Kept> {
     if paths.is_empty() {
         return Vec::new();
     }
@@ -806,7 +950,7 @@ fn recycle_quietly(paths: &[PathBuf]) -> anyhow::Result<Vec<Kept>> {
         if capacity.is_none_or(|most| size >= most) {
             kept.push(Kept {
                 path: path.clone(),
-                why: "it does not fit into the Recycle Bin".to_owned(),
+                why: UNFIT.to_owned(),
             });
             continue;
         }
@@ -830,7 +974,7 @@ fn recycle_quietly(paths: &[PathBuf]) -> anyhow::Result<Vec<Kept>> {
                 path: path.clone(),
                 why: match recycled {
                     Err(e) if e.code() != windows::Win32::Foundation::E_ABORT => e.message(),
-                    _ => "it does not fit into the Recycle Bin".to_owned(),
+                    _ => UNFIT.to_owned(),
                 },
             });
         }
@@ -959,10 +1103,10 @@ mod keep_unrecyclable {
     }
 }
 
-/// Puts files into the Trash and returns the ones that stay: on a drive without one (a network
-/// share) macOS refuses, and nothing is deleted for good.
+/// `recycle` into the Trash: on a drive without one (a network share) macOS refuses, and
+/// nothing is deleted for good.
 #[cfg(target_os = "macos")]
-pub(crate) fn recycle(paths: &[PathBuf], _ask: bool) -> Vec<Kept> {
+fn recycle_by_system(paths: &[PathBuf], _ask: bool) -> Vec<Kept> {
     use objc2_foundation::{NSFileManager, NSString, NSURL};
     paths
         .iter()
@@ -985,7 +1129,7 @@ pub(crate) fn recycle(paths: &[PathBuf], _ask: bool) -> Vec<Kept> {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub(crate) fn recycle(paths: &[PathBuf], _ask: bool) -> Vec<Kept> {
+fn recycle_by_system(paths: &[PathBuf], _ask: bool) -> Vec<Kept> {
     let why = "The Recycle Bin is not available on this system";
     let kept = |p: &PathBuf| Kept {
         path: p.clone(),
@@ -1095,25 +1239,59 @@ mod tests {
 
     #[test]
     fn layouts_place_single_and_multi_file_torrents() {
-        let base = Path::new("D:\\dl");
         let multi = meta(true, "Show");
         let single = meta(false, "Film.2024.mkv");
         use ContentLayout::*;
-        assert_eq!(content_folder(Original, &multi, base), base.join("Show"));
-        assert_eq!(content_folder(Original, &single, base), base);
-        assert_eq!(content_folder(Subfolder, &multi, base), base.join("Show"));
-        assert_eq!(
-            content_folder(Subfolder, &single, base),
-            base.join("Film.2024")
-        );
-        assert_eq!(content_folder(NoSubfolder, &multi, base), base);
-        assert_eq!(content_folder(NoSubfolder, &single, base), base);
-        assert!(own_folder(None, &multi) && !own_folder(None, &single));
-        assert!(own_folder(Some(Subfolder), &single));
-        assert!(!own_folder(Some(NoSubfolder), &multi));
+        let own = |layout, meta: &Metainfo| root_folder_name(layout, meta, None);
+        assert_eq!(own(Original, &multi).as_deref(), Some("Show"));
+        assert_eq!(own(Original, &single), None);
+        assert_eq!(own(Subfolder, &multi).as_deref(), Some("Show"));
+        assert_eq!(own(Subfolder, &single).as_deref(), Some("Film.2024"));
+        assert_eq!(own(NoSubfolder, &multi), None);
+        assert_eq!(own(NoSubfolder, &single), None);
+        assert_eq!(root_of(None, true), Root::Own);
+        assert_eq!(root_of(None, false), Root::None);
+        assert_eq!(root_of(Some(Subfolder), false), Root::Own);
+        assert_eq!(root_of(Some(NoSubfolder), true), Root::None);
+        // A name asked for takes the place of the torrent's, only where it gets a folder.
+        let named = |layout, meta: &Metainfo| root_folder_name(layout, meta, Some(" Mine "));
+        assert_eq!(named(Original, &multi).as_deref(), Some("Mine"));
+        assert_eq!(named(Subfolder, &single).as_deref(), Some("Mine"));
+        assert_eq!(named(Original, &single), None);
+        assert_eq!(named(NoSubfolder, &multi), None);
+        assert_eq!(root_folder_name(Original, &multi, Some("  ")).as_deref(), Some("Show"));
         assert_eq!(stem(".hidden"), ".hidden");
         assert_eq!(stem("noext"), "noext");
         assert_eq!(stem("a. .mkv"), "a");
+    }
+
+    /// A download's folder name is checked by the rules of Windows on every system.
+    #[test]
+    fn folder_names_follow_the_rules_of_windows_everywhere() {
+        use FolderNameProblem as P;
+        for fine in ["", "  ", "Сериал - ТВ3", " Mine ", "a.b", "CONSOLE", "COM10", ".hidden"] {
+            assert_eq!(folder_name_problem(fine), None, "{fine}");
+        }
+        for (bad, problem) in [
+            (".", P::Dots),
+            ("..", P::Dots),
+            ("a/b", P::Character),
+            ("a\\b", P::Character),
+            ("a:b", P::Character),
+            ("What?", P::Character),
+            ("a\tb", P::Character),
+            ("Name.", P::Ending),
+            ("Show.!qB", P::Unfinished),
+            ("show.!QB", P::Unfinished),
+            ("CON", P::Device),
+            ("nul.txt", P::Device),
+            ("Com1", P::Device),
+            ("LPT9.x", P::Device),
+        ] {
+            assert_eq!(folder_name_problem(bad), Some(problem), "{bad}");
+        }
+        assert_eq!(folder_name_problem(&"я".repeat(256)), Some(P::TooLong));
+        assert_eq!(folder_name_problem(&"я".repeat(255)), None);
     }
 
     #[test]

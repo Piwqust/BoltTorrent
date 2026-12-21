@@ -225,7 +225,8 @@ pub struct Updates {
     dir: PathBuf,
     config: PathBuf,
     place: Place,
-    http: reqwest::Client,
+    /// The way of BoltTorrent's own requests (`route`); a local test server's, straight.
+    http: crate::route::Client,
     events: broadcast::Sender<ServiceEvent>,
     view: Mutex<UpdateView>,
     /// The newer version, with the signed file as it came.
@@ -244,11 +245,12 @@ impl Updates {
         data_dir: &Path,
         config: &Path,
         events: broadcast::Sender<ServiceEvent>,
+        route: crate::route::Route,
     ) -> Self {
         let place = std::env::current_exe()
             .map(|exe| place::of(&exe))
             .unwrap_or(Place::Loose);
-        Self::with(Source::github(), place, data_dir, config, events)
+        Self::with(Source::github(), place, data_dir, config, events, route)
     }
 
     fn with(
@@ -257,19 +259,26 @@ impl Updates {
         data_dir: &Path,
         config: &Path,
         events: broadcast::Sender<ServiceEvent>,
+        route: crate::route::Route,
     ) -> Self {
         let dir = data_dir.join("updates");
         let memo: Memo = std::fs::read(dir.join("state.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        let http = reqwest::Client::builder()
-            .user_agent(format!("BoltTorrent/{}", src.current))
-            .connect_timeout(Duration::from_secs(15))
-            // No limit on the whole: an installer takes as long as the line needs.
-            .read_timeout(Duration::from_secs(45))
-            .https_only(!src.local);
-        let http = if src.local { http.no_proxy() } else { http };
+        let (agent, local) = (format!("BoltTorrent/{}", src.current), src.local);
+        let route = if local { Default::default() } else { route };
+        let http = crate::route::Client::new(route, move |way| {
+            let builder = reqwest::Client::builder()
+                .user_agent(&agent)
+                .connect_timeout(Duration::from_secs(15))
+                // No limit on the whole: an installer takes as long as the line needs.
+                .read_timeout(Duration::from_secs(45))
+                .https_only(!local);
+            way.apply(builder)
+                .and_then(|b| Ok(b.build()?))
+                .unwrap_or_else(|_| crate::feed::straight())
+        });
         let view = UpdateView {
             current: src.current.clone(),
             installed: matches!(place, Place::Installed { .. }),
@@ -282,7 +291,7 @@ impl Updates {
             ..UpdateView::default()
         };
         Updates {
-            http: http.build().unwrap_or_default(),
+            http,
             dir,
             config: config.to_owned(),
             place,
@@ -533,7 +542,7 @@ impl Updates {
     }
 
     async fn get(&self, url: &str) -> Result<reqwest::Response, UpdateFault> {
-        let resp = self.http.get(url).send().await.map_err(offline)?;
+        let resp = self.http.get().get(url).send().await.map_err(offline)?;
         match resp.status() {
             s if s.is_success() => Ok(resp),
             reqwest::StatusCode::NOT_FOUND => Err(UpdateFault::NoRelease),
@@ -943,7 +952,8 @@ pub async fn install_at_start(data_dir: &Path, config: &Path) -> bool {
     if crate::state::saved_update_mode(data_dir) != UpdateMode::Auto {
         return false;
     }
-    let u = Updates::load(data_dir, config, broadcast::channel(8).0);
+    // Installs what is there already: no request.
+    let u = Updates::load(data_dir, config, broadcast::channel(8).0, Default::default());
     if !u.installed() || u.memo.lock().pending.is_some() {
         return false;
     }

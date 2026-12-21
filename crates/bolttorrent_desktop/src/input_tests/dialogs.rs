@@ -47,6 +47,50 @@ fn a_queue_of_torrents_counts_skips_twins_and_is_cancelled_at_once(cx: &mut Test
     assert_eq!(w.read(|m| m.gate_at), 1);
 }
 
+/// An explicit destination in Add Torrent carries over to Add Links. Cancelling a new
+/// choice leaves the previous one alone, and the configured download folder never changes.
+#[gpui_kit::test]
+fn the_add_dialogs_share_the_last_manual_destination(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Tablo);
+    let picked = std::env::temp_dir();
+    let folder = picked.display().to_string();
+    let default = w.read(|m| m.add_folder(true));
+    w.update_model(|m, cx| {
+        m.receive_as(
+            Kind::Intake,
+            vec![Source::File("manual.torrent".into())],
+            cx,
+        );
+    });
+    w.tick_until("the file preview", |w| w.drawn("g-folder"));
+    w.click_at("g-folder");
+    w.cx.simulate_path_prompt_response(|_| Some(vec![picked.clone()]));
+    w.click_at("g-start");
+    w.wait(|m| m.gate.is_none());
+    assert_eq!(w.read(|m| m.add_folder(false)), folder);
+    assert_eq!(w.read(|m| m.add_folder(true)), default);
+
+    w.update_model(|m, cx| m.open_links(Some(magnet(8).key().to_owned()), cx));
+    w.click_at("ln-folder");
+    w.cx.simulate_path_prompt_response(|_| Some(vec![picked.join("cancelled")]));
+    w.click_at("ln-cancel");
+    assert_eq!(
+        w.read(|m| m.prefs.last_download.as_ref().unwrap().folder.clone()),
+        folder
+    );
+
+    w.update_model(|m, cx| m.open_links(Some(magnet(9).key().to_owned()), cx));
+    w.click_at("ln-go");
+    w.wait(|m| {
+        m.links.is_none()
+            && m.snap.as_ref().is_some_and(|s| {
+                s.torrents
+                    .iter()
+                    .any(|t| t.name.starts_with("Wikipedia") && t.folder.starts_with(&folder))
+            })
+    });
+}
+
 /// "Add links" closed while it adds and opened again for other links: the old run neither
 /// closes the new dialog nor writes over its box, and what it did not add can be had back.
 #[gpui_kit::test]
@@ -203,3 +247,67 @@ fn reset_all_is_finished_and_undone_after_settings_closed(cx: &mut TestAppContex
     w.update_model(|m, cx| (undo.run)(m, cx));
     w.tick_until("everything is as it was", |w| state(w) == changed);
 }
+
+/// A .torrent of a series in `dir`: «Сериал - ТВ3», two files of three bytes in its folder.
+fn series_torrent(dir: &std::path::Path) -> String {
+    let text = |s: &str| [format!("{}:", s.len()).as_bytes(), s.as_bytes()].concat();
+    let mut bytes = b"d4:infod5:filesl".to_vec();
+    for file in ["01.mkv", "02.mkv"] {
+        bytes.extend(b"d6:lengthi3e4:pathl");
+        bytes.extend(text(file));
+        bytes.extend(b"ee");
+    }
+    bytes.extend(b"e4:name");
+    bytes.extend(text(SERIES));
+    bytes.extend(b"12:piece lengthi16384e6:pieces20:");
+    bytes.extend([5u8; 20]);
+    bytes.extend(b"ee");
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join("series.torrent");
+    std::fs::write(&path, bytes).unwrap();
+    path.display().to_string()
+}
+
+const SERIES: &str = "Сериал - ТВ3";
+
+/// «Имя папки» (issue #14), in both looks: filled with the torrent's name, a name Windows
+/// refuses said under it with «Скачать» held back, and the name typed is the download's folder.
+#[gpui_kit::test]
+fn the_folder_name_of_a_download_is_asked_and_checked(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("bolt-root-{}", std::process::id()));
+    let file = series_torrent(&dir);
+    for look in [Look::Tablo, Look::Classic] {
+        let mut w = open(cx, look);
+        let source = Source::File(file.clone());
+        w.update_model(|m, cx| m.receive_as(Kind::Intake, vec![source], cx));
+        w.tick_until("the file preview", |w| w.drawn("g-root"));
+        let name = w.find(&[SERIES]);
+        assert_eq!(name.value(&mut w.cx), SERIES, "{look:?}");
+        assert!(!w.drawn("g-root-err"), "{look:?}");
+        // A name Windows keeps for a device: said, and nothing is added.
+        w.click(&name);
+        w.keys("ctrl-a");
+        w.type_text("CON");
+        assert!(w.drawn("g-root-err"), "{look:?}");
+        w.click_at("g-start");
+        assert!(w.read(|m| m.gate.is_some()), "{look:?}: «Download» waits for a good name");
+        // Another name: the download's folder is called so.
+        w.click(&name);
+        w.keys("ctrl-a");
+        w.type_text("Мой сериал");
+        assert!(!w.drawn("g-root-err"), "{look:?}");
+        w.click_at("g-start");
+        w.wait(|m| m.gate.is_none());
+        w.wait(|m| {
+            m.snap.as_ref().is_some_and(|s| {
+                s.torrents.iter().any(|t| {
+                    t.original_name == SERIES
+                        && t.root.as_deref() == Some("Мой сериал")
+                        && t.folder.ends_with("\\Мой сериал")
+                })
+            })
+        });
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+

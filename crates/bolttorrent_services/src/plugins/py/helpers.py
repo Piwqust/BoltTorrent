@@ -1,9 +1,10 @@
 # BoltTorrent's helpers for search plugins written for qBittorrent's search engine.
-# Copyright BoltTorrent authors. Licensed under the Apache License, Version 2.0.
+# Copyright BoltTorrent authors. Licensed under the GNU General Public License, version 3 or later.
 #
 # Written for BoltTorrent: it gives plugins the functions they import from `helpers`
 # (retrieve_url, download_file, htmlentitydecode, headers) without qBittorrent's own files.
-# Plugins reach the web over the regular network, like the rest of Intake.
+# Plugins reach the web over the regular network, like the rest of Intake: straight out, or
+# through the environment's proxies when "Use the system proxy" is on (`proxies`).
 
 import html
 import os
@@ -27,6 +28,14 @@ def getBrowserUserAgent():
 def enable_socks_proxy(enable=True):
     """Kept for plugins that call it: BoltTorrent's plugins always use the regular network."""
     return None
+
+
+def proxies():
+    """The proxies plugins go through: none, or with "Use the system proxy" those of the
+    environment (HTTP_PROXY, HTTPS_PROXY) and never the system's other settings."""
+    if os.environ.get('BOLTTORRENT_ENV_PROXIES') == '1':
+        return urllib.request.getproxies_environment()
+    return {}
 
 
 def htmlentitydecode(s):
@@ -56,7 +65,7 @@ class _WebOnlyRedirects(urllib.request.HTTPRedirectHandler):
 def _opener(ssl_context):
     # Built from scratch, so no file:// or ftp:// handler is in it at all.
     handlers = [
-        urllib.request.ProxyHandler(),
+        urllib.request.ProxyHandler(proxies()),
         urllib.request.UnknownHandler(),
         urllib.request.HTTPHandler(),
         urllib.request.HTTPSHandler(context=ssl_context),

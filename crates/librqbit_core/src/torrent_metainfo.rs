@@ -77,8 +77,24 @@ pub struct TorrentMetaV1<BufType> {
     pub info: WithRawBytes<TorrentMetaV1Info<BufType>, BufType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comment: Option<BufType>,
+    /// `comment.utf-8`: the comment in UTF-8 beside one in another encoding (uTorrent, Tixati).
+    #[serde(
+        rename = "comment.utf-8",
+        default = "none",
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_lenient_bytes"
+    )]
+    pub comment_utf8: Option<BufType>,
     #[serde(rename = "created by", skip_serializing_if = "Option::is_none")]
     pub created_by: Option<BufType>,
+    /// `created by.utf-8`, as `comment_utf8`.
+    #[serde(
+        rename = "created by.utf-8",
+        default = "none",
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_lenient_bytes"
+    )]
+    pub created_by_utf8: Option<BufType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encoding: Option<BufType>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -122,71 +138,113 @@ pub struct TorrentMetaV1<BufType> {
     pub info_hash_v2: Option<Id32>,
 }
 
+/// One byte string of a field read leniently: a byte string becomes `Some`, any other value is
+/// skipped.
+struct One<B>(Option<B>);
+struct OneVisitor<B>(std::marker::PhantomData<B>);
+
+impl<'de, B: serde::Deserialize<'de>> serde::Deserialize<'de> for One<B> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(OneVisitor(std::marker::PhantomData))
+    }
+}
+
+macro_rules! skip_other_values {
+    ($de:lifetime, $value:ty) => {
+        fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<$value, E> {
+            Ok(Default::default())
+        }
+        fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<$value, E> {
+            Ok(Default::default())
+        }
+        fn visit_map<A: serde::de::MapAccess<$de>>(self, mut map: A) -> Result<$value, A::Error> {
+            while map
+                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                .is_some()
+            {}
+            Ok(Default::default())
+        }
+    };
+}
+
+impl<B> Default for One<B> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<'de, B: serde::Deserialize<'de>> serde::de::Visitor<'de> for OneVisitor<B> {
+    type Value = One<B>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a byte string")
+    }
+    fn visit_borrowed_bytes<E: serde::de::Error>(self, v: &'de [u8]) -> Result<One<B>, E> {
+        let d: serde::de::value::BorrowedBytesDeserializer<'de, E> =
+            serde::de::value::BorrowedBytesDeserializer::new(v);
+        Ok(One(B::deserialize(d).ok()))
+    }
+    fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> Result<One<B>, E> {
+        use serde::de::IntoDeserializer;
+        let d: serde::de::value::BytesDeserializer<'_, E> = v.into_deserializer();
+        Ok(One(B::deserialize(d).ok()))
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<One<B>, A::Error> {
+        while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+        Ok(One(None))
+    }
+    skip_other_values!('de, One<B>);
+}
+
+/// A byte string a torrent need not have (`name.utf-8`, `comment.utf-8`): a value of another
+/// type is ignored, as if it were not there, rather than failing the whole file.
+fn deserialize_lenient_bytes<'de, D, B>(d: D) -> Result<Option<B>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    B: serde::Deserialize<'de>,
+{
+    <One<B> as serde::Deserialize>::deserialize(d).map(|one| one.0)
+}
+
+/// A path a torrent need not have (`path.utf-8`): a list of byte strings, or None, not an
+/// error, when it or one of its parts has another type.
+fn deserialize_lenient_path<'de, D, B>(d: D) -> Result<Option<Vec<B>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    B: serde::Deserialize<'de>,
+{
+    struct PathVisitor<B>(std::marker::PhantomData<B>);
+    impl<'de, B: serde::Deserialize<'de>> serde::de::Visitor<'de> for PathVisitor<B> {
+        type Value = Option<Vec<B>>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a list of byte strings")
+        }
+        fn visit_borrowed_bytes<E: serde::de::Error>(self, _: &'de [u8]) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_bytes<E: serde::de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut out = Some(Vec::new());
+            while let Some(One(part)) = seq.next_element::<One<B>>()? {
+                match (part, &mut out) {
+                    (Some(part), Some(parts)) => parts.push(part),
+                    _ => out = None,
+                }
+            }
+            Ok(out)
+        }
+        skip_other_values!('de, Option<Vec<B>>);
+    }
+    d.deserialize_any(PathVisitor(std::marker::PhantomData))
+}
+
 fn deserialize_url_list<'de, D, B>(d: D) -> Result<Vec<B>, D::Error>
 where
     D: serde::Deserializer<'de>,
     B: serde::Deserialize<'de>,
 {
-    use serde::de::{IntoDeserializer, value};
-
-    /// One `url-list` value: a byte string becomes `Some`, any other value is skipped.
-    struct One<B>(Option<B>);
-    struct OneVisitor<B>(std::marker::PhantomData<B>);
     struct ListVisitor<B>(std::marker::PhantomData<B>);
-
-    impl<'de, B: serde::Deserialize<'de>> serde::Deserialize<'de> for One<B> {
-        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-            d.deserialize_any(OneVisitor(std::marker::PhantomData))
-        }
-    }
-
-    macro_rules! skip_other_values {
-        ($de:lifetime, $value:ty) => {
-            fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<$value, E> {
-                Ok(Default::default())
-            }
-            fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<$value, E> {
-                Ok(Default::default())
-            }
-            fn visit_map<A: serde::de::MapAccess<$de>>(
-                self,
-                mut map: A,
-            ) -> Result<$value, A::Error> {
-                while map
-                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
-                    .is_some()
-                {}
-                Ok(Default::default())
-            }
-        };
-    }
-
-    impl<B> Default for One<B> {
-        fn default() -> Self {
-            Self(None)
-        }
-    }
-
-    impl<'de, B: serde::Deserialize<'de>> serde::de::Visitor<'de> for OneVisitor<B> {
-        type Value = One<B>;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("a web seed URL")
-        }
-        fn visit_borrowed_bytes<E: serde::de::Error>(self, v: &'de [u8]) -> Result<One<B>, E> {
-            let d: value::BorrowedBytesDeserializer<'de, E> =
-                value::BorrowedBytesDeserializer::new(v);
-            Ok(One(B::deserialize(d).ok()))
-        }
-        fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> Result<One<B>, E> {
-            let d: value::BytesDeserializer<'_, E> = v.into_deserializer();
-            Ok(One(B::deserialize(d).ok()))
-        }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<One<B>, A::Error> {
-            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
-            Ok(One(None))
-        }
-        skip_other_values!('de, One<B>);
-    }
 
     impl<'de, B: serde::Deserialize<'de>> serde::de::Visitor<'de> for ListVisitor<B> {
         type Value = Vec<B>;
@@ -234,6 +292,15 @@ impl<BufType> TorrentMetaV1<BufType> {
 pub struct TorrentMetaV1Info<BufType> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<BufType>,
+    /// `name.utf-8`: the name in UTF-8 beside a `name` in another encoding, which uTorrent,
+    /// Tixati and libtorrent write and read. Not in BEP 3, which wants `name` itself in UTF-8.
+    #[serde(
+        rename = "name.utf-8",
+        default = "none",
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_lenient_bytes"
+    )]
+    pub name_utf8: Option<BufType>,
     /// v1 piece hashes. A pure v2 torrent has none (the field is then empty).
     #[serde(default, skip_serializing_if = "buf_is_empty")]
     pub pieces: BufType,
@@ -303,9 +370,53 @@ impl<BufType: AsRef<[u8]>> TorrentMetaV1Info<BufType> {
     }
 }
 
+/// How the names of a torrent are read. A program that keeps files on disk keeps, for each
+/// torrent, the rules it was added with: a torrent read by other rules may name its files
+/// otherwise, and its files already there would not be found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NameRules {
+    /// `name` and `path` only, all decoded with one encoding guessed from them (librqbit 8).
+    Legacy,
+    /// `name.utf-8` and each file's `path.utf-8` where the torrent has them and they can be
+    /// used (UTF-8 naming one file or folder each, nothing that leads out of the folder); the
+    /// rest as `Legacy`, with the same guess. A v2 torrent's file names are those of its file
+    /// tree, UTF-8 by BEP 52: there only the folder's `name.utf-8` counts.
+    #[default]
+    Utf8,
+}
+
+/// Which names of a validated torrent come from their `*.utf-8` field.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Utf8Names {
+    name: bool,
+    /// By file; empty when no path does.
+    paths: Vec<bool>,
+}
+
+/// No name from a `*.utf-8` field: the bytes of `name` and `path`.
+pub(crate) static PLAIN_NAMES: Utf8Names = Utf8Names {
+    name: false,
+    paths: Vec::new(),
+};
+
+impl Utf8Names {
+    fn path(&self, file: usize) -> bool {
+        self.paths.get(file).copied().unwrap_or(false)
+    }
+}
+
+/// Whether a name or a part of a path from a `*.utf-8` field can be used: UTF-8 that names one
+/// file or folder and nothing more. Else the plain field is read.
+fn usable_utf8(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes)
+        .is_ok_and(|s| !s.is_empty() && s != "." && s != ".." && !s.contains(['/', '\\', '\0']))
+}
+
 #[derive(Clone, Copy)]
 pub struct FileIteratorName<'a, BufType> {
-    encoding: &'static Encoding,
+    /// None: UTF-8 from a `*.utf-8` field, checked already, taken as it is.
+    encoding: Option<&'static Encoding>,
     data: FileIteratorNameData<'a, BufType>,
 }
 
@@ -358,11 +469,15 @@ where
     }
 
     /// Iterate path components as strings. Will decode using the detected encoding, replacing
-    /// unknown characters with a placeholder.
+    /// unknown characters with a placeholder. A path from `path.utf-8` is UTF-8 already: it is
+    /// never decoded by the guess.
     pub fn iter_components(&self) -> impl Iterator<Item = Cow<'a, str>> + use<'a, BufType> {
         let encoding = self.encoding;
         self.iter_components_bytes()
-            .map(move |part| encoding.decode(part).0)
+            .map(move |part| match encoding {
+                Some(encoding) => encoding.decode(part).0,
+                None => String::from_utf8_lossy(part),
+            })
     }
 
     /// Iterate path components as bytes.
@@ -437,6 +552,9 @@ impl<BufType> FileDetailsExt<'_, BufType> {
 #[derive(Clone, Debug)]
 pub struct ValidatedTorrentMetaV1Info<BufType> {
     encoding: &'static Encoding,
+    /// The rules the names were read by, and the names they take from `*.utf-8` fields.
+    rules: NameRules,
+    utf8: Utf8Names,
     lengths: Lengths,
     info: TorrentMetaV1Info<BufType>,
     /// BEP 52: the v2 hashes of a v2 or hybrid torrent.
@@ -445,11 +563,23 @@ pub struct ValidatedTorrentMetaV1Info<BufType> {
 
 impl<BufType: AsRef<[u8]>> ValidatedTorrentMetaV1Info<BufType> {
     pub fn name(&self) -> Option<Cow<'_, str>> {
-        self.info
-            .name
-            .as_ref()
-            .map(|n| self.encoding.decode(n.as_ref()).0)
-            .filter(|n| !n.is_empty())
+        let name = if self.utf8.name {
+            self.info
+                .name_utf8
+                .as_ref()
+                .map(|n| String::from_utf8_lossy(n.as_ref()))
+        } else {
+            self.info
+                .name
+                .as_ref()
+                .map(|n| self.encoding.decode(n.as_ref()).0)
+        };
+        name.filter(|n| !n.is_empty())
+    }
+
+    /// The rules the names were read by.
+    pub fn name_rules(&self) -> NameRules {
+        self.rules
     }
 
     pub fn info(&self) -> &TorrentMetaV1Info<BufType> {
@@ -547,7 +677,9 @@ impl<BufType: AsRef<[u8]>> ValidatedTorrentMetaV1Info<BufType> {
     /// Guaranteed to produce at least one file.
     pub fn iter_file_details(&self) -> impl Iterator<Item = FileDetails<'_, BufType>> {
         // .unwrap is ok here() as we checked errors at creation time.
-        self.info.iter_file_details_raw(self.encoding).unwrap()
+        self.info
+            .iter_file_details_raw(self.encoding, &self.utf8)
+            .unwrap()
     }
 
     pub fn iter_file_lengths(&self) -> impl Iterator<Item = u64> + '_ {
@@ -637,7 +769,7 @@ impl<BufType: AsRef<[u8]> + Clone + From<StaticBytes>> TorrentMetaV1Info<BufType
             let mismatch = |what: &str| Error::V2HybridFileListMismatch(what.to_owned());
             let mut tree_files = flat.iter();
             let mut offset = 0u64;
-            for fd in self.iter_file_details_raw(encoding_rs::UTF_8)? {
+            for fd in self.iter_file_details_raw(encoding_rs::UTF_8, &PLAIN_NAMES)? {
                 let len = fd.len;
                 let start = offset;
                 offset += len;
@@ -668,6 +800,8 @@ impl<BufType: AsRef<[u8]> + Clone + From<StaticBytes>> TorrentMetaV1Info<BufType
             let (name, attrs) = (name.clone(), attrs.clone());
             if self.name.as_ref().map(|n| n.as_ref()) != Some(name.as_ref()) {
                 self.name = Some(name);
+                // It named the other name.
+                self.name_utf8 = None;
             }
             self.length = Some(attrs.length);
             self.attr = attrs.attr;
@@ -681,6 +815,7 @@ impl<BufType: AsRef<[u8]> + Clone + From<StaticBytes>> TorrentMetaV1Info<BufType
             files.push(TorrentMetaV1File {
                 length: f.attrs.length,
                 path: f.path.iter().map(|b| (*b).clone()).collect(),
+                path_utf8: None,
                 attr: f.attrs.attr.clone(),
                 sha1: None,
                 symlink_path: f.attrs.symlink_path.clone(),
@@ -690,6 +825,7 @@ impl<BufType: AsRef<[u8]> + Clone + From<StaticBytes>> TorrentMetaV1Info<BufType
                 files.push(TorrentMetaV1File {
                     length: pl as u64 - tail,
                     path: vec![StaticBytes(b".pad").into()],
+                    path_utf8: None,
                     attr: Some(StaticBytes(b"p").into()),
                     sha1: None,
                     symlink_path: None,
@@ -708,7 +844,10 @@ impl<BufType: AsRef<[u8]> + Clone + From<StaticBytes>> TorrentMetaV1Info<BufType
         let mut tree_files = flat.iter();
         let mut files = Vec::new();
         let mut offset = 0u64;
-        for (file_index, fd) in self.iter_file_details_raw(encoding_rs::UTF_8)?.enumerate() {
+        for (file_index, fd) in self
+            .iter_file_details_raw(encoding_rs::UTF_8, &PLAIN_NAMES)?
+            .enumerate()
+        {
             let start = offset;
             offset += fd.len;
             if fd.attrs().padding {
@@ -749,7 +888,16 @@ impl<BufType: AsRef<[u8]> + Clone + From<StaticBytes>> TorrentMetaV1Info<BufType
         })
     }
 
-    pub fn validate(mut self) -> crate::Result<ValidatedTorrentMetaV1Info<BufType>> {
+    /// Checks the torrent and reads its names by the current rules (`NameRules::Utf8`).
+    pub fn validate(self) -> crate::Result<ValidatedTorrentMetaV1Info<BufType>> {
+        self.validate_with(NameRules::default())
+    }
+
+    /// Checks the torrent and reads its names by `rules`.
+    pub fn validate_with(
+        mut self,
+        rules: NameRules,
+    ) -> crate::Result<ValidatedTorrentMetaV1Info<BufType>> {
         let is_v2 = self.prepare_v2()?;
         if !is_v2 && !self.has_v1_pieces() {
             return Err(Error::BadTorrentMissingPieces);
@@ -761,7 +909,7 @@ impl<BufType: AsRef<[u8]> + Clone + From<StaticBytes>> TorrentMetaV1Info<BufType
         // cap must load.
         if is_v2 && self.piece_length > 0 {
             let total: u64 = self
-                .iter_file_details_raw(encoding_rs::UTF_8)?
+                .iter_file_details_raw(encoding_rs::UTF_8, &PLAIN_NAMES)?
                 .fold(0u64, |acc, d| acc.saturating_add(d.len));
             if total.div_ceil(self.piece_length as u64) > MAX_PIECES as u64 {
                 return Err(Error::BadTorrentTooManyPieces);
@@ -781,9 +929,17 @@ impl<BufType: AsRef<[u8]> + Clone + From<StaticBytes>> TorrentMetaV1Info<BufType
         } else {
             None
         };
+        // The guess is made from the plain fields whatever the rules: a torrent read by the old
+        // ones gets the very names it got before.
         let encoding = self.detect_encoding();
-        let validated = ValidatedTorrentMetaV1Info {
+        let utf8 = match rules {
+            NameRules::Legacy => Utf8Names::default(),
+            NameRules::Utf8 => self.utf8_names(is_v2),
+        };
+        let mut validated = ValidatedTorrentMetaV1Info {
             encoding,
+            rules,
+            utf8,
             lengths,
             info: self,
             v2,
@@ -795,7 +951,10 @@ impl<BufType: AsRef<[u8]> + Clone + From<StaticBytes>> TorrentMetaV1Info<BufType
         // - there's no path traversal
         // - all non-padding filenames are unique
         let mut seen_files = 0;
-        for file in validated.info.iter_file_details_raw(encoding)? {
+        for file in validated
+            .info
+            .iter_file_details_raw(encoding, &validated.utf8)?
+        {
             seen_files += 1;
             let mut seen_a_bit = false;
             for bit in file.filename.iter_components_bytes() {
@@ -825,9 +984,76 @@ impl<BufType: AsRef<[u8]> + Clone + From<StaticBytes>> TorrentMetaV1Info<BufType
         // v1+v2 torrents with repeated pad lengths validate; duplicate
         // non-padding filenames still error (they would genuinely share one
         // on-disk file).
+        match validated.check_unique_paths() {
+            // Two files that only the `path.utf-8` of one of them made one: the plain paths are
+            // read, as before, rather than refusing a torrent that was taken till now.
+            Err(Error::BadTorrentDuplicateFilenames) if !validated.utf8.paths.is_empty() => {
+                validated.utf8.paths.clear();
+                validated.check_unique_paths()?;
+            }
+            checked => checked?,
+        }
+
+        Ok(validated)
+    }
+
+    /// The names `NameRules::Utf8` takes from `*.utf-8` fields: each one that is there and can
+    /// be used, by itself. In a v2 torrent the file names are its file tree's: only the folder
+    /// name of a multi-file one.
+    fn utf8_names(&self, is_v2: bool) -> Utf8Names {
+        let multi_file = self.files.is_some();
+        let name = (multi_file || !is_v2)
+            && self
+                .name_utf8
+                .as_ref()
+                .is_some_and(|n| usable_utf8(n.as_ref()));
+        let paths: Vec<bool> = match &self.files {
+            Some(files) if !is_v2 => files
+                .iter()
+                .map(|f| {
+                    f.path_utf8.as_ref().is_some_and(|p| {
+                        !p.is_empty() && p.iter().all(|part| usable_utf8(part.as_ref()))
+                    })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        Utf8Names {
+            name,
+            paths: if paths.contains(&true) {
+                paths
+            } else {
+                Vec::new()
+            },
+        }
+    }
+}
+
+impl<BufType: AsRef<[u8]>> ValidatedTorrentMetaV1Info<BufType> {
+    /// Every path as decoded leads nowhere out of the folder, and no two files that are not
+    /// padding have the same one.
+    fn check_unique_paths(&self) -> crate::Result<()> {
+        // Padding files (BEP 47 "p" attr; the BEP 52 v1-compat layer names
+        // them ".pad/<length>") are never materialized on disk - every
+        // storage backend skips them (filesystem storage doesn't create
+        // them, file_ops reads/writes ignore them) - and their conventional
+        // name is just the pad length, so two equal-length pads legitimately
+        // share a path. Exempt padding from the uniqueness check so hybrid
+        // v1+v2 torrents with repeated pad lengths validate; duplicate
+        // non-padding filenames still error (they would genuinely share one
+        // on-disk file).
         let mut unique_filenames = HashSet::<PathBuf>::new();
         let mut unique_checkable = 0usize;
-        for fd in validated.iter_file_details() {
+        for fd in self.iter_file_details() {
+            // The bytes were checked; the decoded parts are what becomes a path.
+            for part in fd.filename.iter_components() {
+                if part == ".." {
+                    return Err(Error::BadTorrentPathTraversal);
+                }
+                if part.contains(['/', '\\']) {
+                    return Err(Error::BadTorrentSeparatorInName);
+                }
+            }
             if fd.attrs().padding {
                 continue;
             }
@@ -841,8 +1067,7 @@ impl<BufType: AsRef<[u8]> + Clone + From<StaticBytes>> TorrentMetaV1Info<BufType
         if unique_filenames.len() != unique_checkable {
             return Err(Error::BadTorrentDuplicateFilenames);
         }
-
-        Ok(validated)
+        Ok(())
     }
 }
 
@@ -876,16 +1101,25 @@ impl<BufType: AsRef<[u8]>> TorrentMetaV1Info<BufType> {
         encdetect.guess(None, chardetng::Utf8Detection::Allow)
     }
 
-    pub(crate) fn iter_file_details_raw(
-        &self,
+    /// The files, their names read with `encoding`, but those `utf8` takes from their `*.utf-8`
+    /// field.
+    pub(crate) fn iter_file_details_raw<'a>(
+        &'a self,
         encoding: &'static Encoding,
-    ) -> crate::Result<impl Iterator<Item = FileDetails<'_, BufType>>> {
+        utf8: &'a Utf8Names,
+    ) -> crate::Result<impl Iterator<Item = FileDetails<'a, BufType>>> {
         match (self.length, self.files.as_ref()) {
             // Single-file
             (Some(length), None) => Ok(Either::Left(once(FileDetails {
-                filename: FileIteratorName {
-                    encoding,
-                    data: FileIteratorNameData::Single(self.name.as_ref()),
+                filename: match self.name_utf8.as_ref().filter(|_| utf8.name) {
+                    Some(name) => FileIteratorName {
+                        encoding: None,
+                        data: FileIteratorNameData::Single(Some(name)),
+                    },
+                    None => FileIteratorName {
+                        encoding: Some(encoding),
+                        data: FileIteratorNameData::Single(self.name.as_ref()),
+                    },
                 },
                 len: length,
                 attr: self.attr.as_ref(),
@@ -898,10 +1132,16 @@ impl<BufType: AsRef<[u8]>> TorrentMetaV1Info<BufType> {
                 if files.is_empty() {
                     return Err(Error::BadTorrentMultiFileEmpty);
                 }
-                Ok(Either::Right(files.iter().map(move |f| FileDetails {
-                    filename: FileIteratorName {
-                        encoding,
-                        data: FileIteratorNameData::Tree(&f.path),
+                Ok(Either::Right(files.iter().enumerate().map(move |(i, f)| FileDetails {
+                    filename: match f.path_utf8.as_deref().filter(|_| utf8.path(i)) {
+                        Some(path) => FileIteratorName {
+                            encoding: None,
+                            data: FileIteratorNameData::Tree(path),
+                        },
+                        None => FileIteratorName {
+                            encoding: Some(encoding),
+                            data: FileIteratorNameData::Tree(&f.path),
+                        },
                     },
                     len: f.length,
                     attr: f.attr.as_ref(),
@@ -922,6 +1162,14 @@ const fn none<T>() -> Option<T> {
 pub struct TorrentMetaV1File<BufType> {
     pub length: u64,
     pub path: Vec<BufType>,
+    /// `path.utf-8`: the path in UTF-8 beside a `path` in another encoding (see `name_utf8`).
+    #[serde(
+        rename = "path.utf-8",
+        default = "none",
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_lenient_path"
+    )]
+    pub path_utf8: Option<Vec<BufType>>,
 
     #[serde(default = "none", skip_serializing_if = "Option::is_none")]
     pub attr: Option<BufType>,
@@ -945,6 +1193,7 @@ where
         TorrentMetaV1File {
             length: self.length,
             path: self.path.clone_to_owned(within_buffer),
+            path_utf8: self.path_utf8.clone_to_owned(within_buffer),
             attr: self.attr.clone_to_owned(within_buffer),
             sha1: self.sha1.clone_to_owned(within_buffer),
             symlink_path: self.symlink_path.clone_to_owned(within_buffer),
@@ -961,6 +1210,7 @@ where
     fn clone_to_owned(&self, within_buffer: Option<&Bytes>) -> Self::Target {
         TorrentMetaV1Info {
             name: self.name.clone_to_owned(within_buffer),
+            name_utf8: self.name_utf8.clone_to_owned(within_buffer),
             pieces: self.pieces.clone_to_owned(within_buffer),
             piece_length: self.piece_length,
             length: self.length,
@@ -989,7 +1239,9 @@ where
             announce_list: self.announce_list.clone_to_owned(within_buffer),
             info: self.info.clone_to_owned(within_buffer),
             comment: self.comment.clone_to_owned(within_buffer),
+            comment_utf8: self.comment_utf8.clone_to_owned(within_buffer),
             created_by: self.created_by.clone_to_owned(within_buffer),
+            created_by_utf8: self.created_by_utf8.clone_to_owned(within_buffer),
             encoding: self.encoding.clone_to_owned(within_buffer),
             publisher: self.publisher.clone_to_owned(within_buffer),
             publisher_url: self.publisher_url.clone_to_owned(within_buffer),
@@ -1223,6 +1475,238 @@ mod tests {
             sum.info.data.validate(),
             Err(Error::BadTorrentTooLarge)
         ));
+    }
+
+    // ---- names from `*.utf-8` fields (issue #15) ---------------------------------------------
+
+    /// The name of issue #15: `name` in CP1251, as Tixati 3.44 wrote it.
+    const DOLLHOUSE: &str = "Dollhouse.S01.2009.720p.BluRay.DTS.x264-DON - ТВ3";
+
+    fn cp1251(text: &str) -> Vec<u8> {
+        encoding_rs::WINDOWS_1251.encode(text).0.into_owned()
+    }
+
+    fn blist(parts: &[&[u8]]) -> Vec<u8> {
+        let mut o = vec![b'l'];
+        for part in parts {
+            o.extend_from_slice(&bstr(part));
+        }
+        o.push(b'e');
+        o
+    }
+
+    /// A file's `path` and, if given, its `path.utf-8` (a list, or any bencoded value as it is).
+    type NamedFile<'a> = (&'a [&'a [u8]], Option<Vec<u8>>);
+
+    /// A multi-file info dict of these files.
+    fn info_named(name: &[u8], name_utf8: Option<&[u8]>, files: &[NamedFile]) -> Vec<u8> {
+        let mut flist = vec![b'l'];
+        for (path, utf8) in files {
+            let mut entries: Vec<(&[u8], Vec<u8>)> =
+                vec![(b"length".as_slice(), bint(3)), (b"path".as_slice(), blist(path))];
+            if let Some(utf8) = utf8 {
+                entries.push((b"path.utf-8".as_slice(), utf8.clone()));
+            }
+            flist.extend_from_slice(&bdict(&entries));
+        }
+        flist.push(b'e');
+        let mut entries: Vec<(&[u8], Vec<u8>)> =
+            vec![(b"files".as_slice(), flist), (b"name".as_slice(), bstr(name))];
+        if let Some(utf8) = name_utf8 {
+            entries.push((b"name.utf-8".as_slice(), bstr(utf8)));
+        }
+        entries.push((b"piece length".as_slice(), bint(16384)));
+        entries.push((b"pieces".as_slice(), bstr(&[0u8; 20])));
+        bdict(&entries)
+    }
+
+    fn read(info: &[u8], rules: NameRules) -> crate::Result<(String, Vec<String>)> {
+        let v = from_bytes::<TorrentMetaV1Info<ByteBuf>>(info)
+            .unwrap()
+            .validate_with(rules)?;
+        let files = v.iter_file_details().map(|f| f.filename.to_vec().join("/")).collect();
+        Ok((v.name().unwrap_or_default().into_owned(), files))
+    }
+
+    fn issue15() -> Vec<u8> {
+        info_named(
+            &cp1251(DOLLHOUSE),
+            Some(DOLLHOUSE.as_bytes()),
+            &[
+                (&[b"a.mkv"], Some(blist(&[b"a.mkv"]))),
+                (&[b"b.mkv"], Some(blist(&[b"b.mkv"]))),
+            ],
+        )
+    }
+
+    /// The torrent of issue #15 is named by its `name.utf-8`; read by the old rules it keeps the
+    /// name the old guess gave it (Thai: two bytes of Cyrillic were all it had to go by).
+    #[test]
+    fn test_name_utf8_of_issue_15() {
+        let info = issue15();
+        let (name, files) = read(&info, NameRules::Utf8).unwrap();
+        assert_eq!(name, DOLLHOUSE);
+        assert_eq!(files, ["a.mkv", "b.mkv"]);
+        // The default rules are these.
+        let v = from_bytes::<TorrentMetaV1Info<ByteBuf>>(&info).unwrap().validate().unwrap();
+        assert_eq!(v.name().unwrap(), DOLLHOUSE);
+        assert_eq!(v.name_rules(), NameRules::Utf8);
+
+        let plain = from_bytes::<TorrentMetaV1Info<ByteBuf>>(&info).unwrap();
+        let guessed = plain.detect_encoding().decode(&cp1251(DOLLHOUSE)).0.into_owned();
+        assert!(guessed.ends_with(" - าย3"), "{guessed}");
+        let (legacy, _) = read(&info, NameRules::Legacy).unwrap();
+        assert_eq!(legacy, guessed);
+    }
+
+    /// A `name.utf-8` that is not UTF-8, is empty or would name more than a folder: the plain
+    /// name, with the guess.
+    #[test]
+    fn test_unusable_name_utf8_gives_the_plain_name() {
+        let cp = cp1251(DOLLHOUSE);
+        let plain = from_bytes::<TorrentMetaV1Info<ByteBuf>>(&info_named(&cp, None, &[(&[b"a"], None)]))
+            .unwrap()
+            .validate_with(NameRules::Legacy)
+            .unwrap()
+            .name()
+            .unwrap()
+            .into_owned();
+        for bad in [&cp[..], b"", b"..", b".", b"a/b", b"a\\b", b"\xff\xfe"] {
+            let info = info_named(&cp, Some(bad), &[(&[b"a"], None)]);
+            assert_eq!(read(&info, NameRules::Utf8).unwrap().0, plain, "{bad:?}");
+        }
+    }
+
+    /// Each file by itself: its `path.utf-8` when it can be used, else its `path` with the guess.
+    /// A UTF-8 path is never decoded again by the guess, whatever the guess is.
+    #[test]
+    fn test_path_utf8_file_by_file() {
+        let film = "Фильм о войне и мире, часть первая.mkv";
+        let notes = "Заметки к фильму.txt";
+        let (film_cp, notes_cp, cover_cp) = (cp1251(film), cp1251(notes), cp1251("Обложка.jpg"));
+        let info = info_named(
+            &cp1251("Фильм"),
+            None,
+            &[
+                // A guess of windows-1251 from the rest would spoil UTF-8 read with it.
+                (&[&film_cp], Some(blist(&[film.as_bytes()]))),
+                (&[&notes_cp], None),
+                (&[&cover_cp], Some(blist(&[b"\xff"]))),
+                (&[b"x.nfo"], Some(blist(&[b"..", b"x.nfo"]))),
+                (&[b"y.nfo"], Some(blist(&[]))),
+                (&[b"z.nfo"], Some(blist(&[b"sub/z.nfo"]))),
+                (&[b"w.nfo"], Some(bint(5))),
+            ],
+        );
+        let (_, files) = read(&info, NameRules::Utf8).unwrap();
+        assert_eq!(
+            files,
+            [film, notes, "Обложка.jpg", "x.nfo", "y.nfo", "z.nfo", "w.nfo"]
+        );
+        let (_, legacy) = read(&info, NameRules::Legacy).unwrap();
+        assert_eq!(legacy, files, "the plain paths say the same here");
+    }
+
+    /// A path that leads out of the folder is refused unless the other field names the file
+    /// safely: the one read is always safe.
+    #[test]
+    fn test_path_utf8_never_opens_a_way_out() {
+        for utf8 in [None, Some(blist(&[b".."])), Some(blist(&[b"a", b".."]))] {
+            let bad = info_named(b"t", None, &[(&[b".."], utf8.clone())]);
+            assert!(
+                matches!(read(&bad, NameRules::Utf8), Err(Error::BadTorrentPathTraversal)),
+                "{utf8:?}"
+            );
+        }
+        let sep = info_named(b"t", None, &[(&[b"a/b"], Some(blist(&[b"c\\d"])))]);
+        assert!(matches!(
+            read(&sep, NameRules::Utf8),
+            Err(Error::BadTorrentSeparatorInName)
+        ));
+        let out = info_named(b"t", None, &[(&[b"ok"], Some(blist(&[b".."])))]);
+        assert_eq!(read(&out, NameRules::Utf8).unwrap().1, ["ok"]);
+        // The plain one led out, the UTF-8 one is fine: it is the one read. The old rules refuse.
+        let saved = info_named(b"t", None, &[(&[b".."], Some(blist(&[b"ok"])))]);
+        assert_eq!(read(&saved, NameRules::Utf8).unwrap().1, ["ok"]);
+        assert!(read(&saved, NameRules::Legacy).is_err());
+    }
+
+    /// Two files that only their `path.utf-8` would make one: the plain paths, as before. Two
+    /// that are one by their plain paths are refused as before.
+    #[test]
+    fn test_path_utf8_that_meet_take_the_plain_paths() {
+        let info = info_named(
+            b"t",
+            None,
+            &[(&[b"a"], Some(blist(&[b"same"]))), (&[b"b"], Some(blist(&[b"same"])))],
+        );
+        assert_eq!(read(&info, NameRules::Utf8).unwrap().1, ["a", "b"]);
+        let mixed = info_named(b"t", None, &[(&[b"a"], Some(blist(&[b"b"]))), (&[b"b"], None)]);
+        assert_eq!(read(&mixed, NameRules::Utf8).unwrap().1, ["a", "b"]);
+        let dup = info_named(b"t", None, &[(&[b"a"], Some(blist(&[b"x"]))), (&[b"a"], Some(blist(&[b"y"])))]);
+        assert_eq!(read(&dup, NameRules::Utf8).unwrap().1, ["x", "y"]);
+        let plain_dup = info_named(b"t", None, &[(&[b"a"], None), (&[b"a"], None)]);
+        assert!(matches!(
+            read(&plain_dup, NameRules::Utf8),
+            Err(Error::BadTorrentDuplicateFilenames)
+        ));
+    }
+
+    /// A single file is named by `name.utf-8` too.
+    #[test]
+    fn test_single_file_name_utf8() {
+        let name = "Песня.mp3";
+        let info = bdict(&[
+            (b"length".as_slice(), bint(3)),
+            (b"name".as_slice(), bstr(&cp1251(name))),
+            (b"name.utf-8".as_slice(), bstr(name.as_bytes())),
+            (b"piece length".as_slice(), bint(16384)),
+            (b"pieces".as_slice(), bstr(&[0u8; 20])),
+        ]);
+        let (got, files) = read(&info, NameRules::Utf8).unwrap();
+        assert_eq!((got.as_str(), files), (name, vec![name.to_owned()]));
+        let (legacy, files) = read(&info, NameRules::Legacy).unwrap();
+        assert_eq!(files, [legacy]);
+    }
+
+    /// The new fields are read leniently: of another type they are not there, and the torrent
+    /// loads as it did. They are written back, so the info dict keeps its hash.
+    #[test]
+    fn test_utf8_fields_are_lenient_and_kept() {
+        // Of another type: as if they were not there.
+        let mut info = info_named(b"t", None, &[(&[b"a"], Some(bstr(b"a")))]);
+        info.pop();
+        info.extend_from_slice(&bstr(b"name.utf-8"));
+        info.extend_from_slice(&blist(&[b"x"]));
+        info.push(b'e');
+        let top = bdict(&[
+            (b"comment".as_slice(), bstr(b"c")),
+            (b"comment.utf-8".as_slice(), bint(1)),
+            (b"created by.utf-8".as_slice(), blist(&[b"x"])),
+            (b"info".as_slice(), info),
+        ]);
+        let t = from_bytes::<TorrentMetaV1Borrowed>(&top).unwrap();
+        assert!(t.comment_utf8.is_none() && t.created_by_utf8.is_none());
+        assert!(t.info.data.name_utf8.is_none());
+        assert!(t.info.data.files.as_ref().unwrap()[0].path_utf8.is_none());
+        t.info.data.validate().unwrap();
+        let top = bdict(&[
+            (b"comment.utf-8".as_slice(), bstr("ком".as_bytes())),
+            (b"info".as_slice(), issue15()),
+        ]);
+        let t = from_bytes::<TorrentMetaV1Borrowed>(&top).unwrap();
+        assert_eq!(t.comment_utf8.as_ref().map(|c| c.as_ref()), Some("ком".as_bytes()));
+        assert_eq!(t.clone_to_owned(None).comment_utf8.unwrap().as_ref(), "ком".as_bytes());
+
+        // Kept, and written back as they were: the info dict keeps its hash.
+        let info = issue15();
+        let parsed = from_bytes::<TorrentMetaV1Info<ByteBuf>>(&info).unwrap();
+        let owned = parsed.clone_to_owned(None);
+        assert_eq!(owned.name_utf8.as_ref().unwrap().as_ref(), DOLLHOUSE.as_bytes());
+        assert_eq!(owned.files.as_ref().unwrap()[1].path_utf8.as_ref().unwrap()[0].as_ref(), b"b.mkv");
+        let mut out = Vec::new();
+        bencode::bencode_serialize_to_writer(&parsed, &mut out).unwrap();
+        assert_eq!(out, info, "written back byte for byte");
     }
 
     fn bstr(b: &[u8]) -> Vec<u8> {

@@ -101,26 +101,28 @@ fn merges(m: &AppModel) -> bool {
 /// «Скачать» of the add dialog was pressed before the files of its link were found, and the
 /// dialog is gone. Now the search is over (`found`): the torrent is added with all its files,
 /// or a note says what went wrong and opens the link again. `said`: the toast that the search
-/// goes on.
+/// goes on. True when a new torrent came in (not only trackers merged into one that was here).
 pub async fn add_found(
     model: &Entity<AppModel>,
     (req, said): (AddRequest, u64),
     found: anyhow::Result<Preview>,
     cx: &mut AsyncApp,
-) {
+) -> bool {
     let link = req.source.clone();
     let (b, merge) = model.read_with(cx, |m, _| (m.backend(), merges(m)));
-    let result: anyhow::Result<String> = async {
+    let result: anyhow::Result<(String, bool)> = async {
         let p = found?;
         may_add(&p, merge)?;
         b.add(req).await?;
-        Ok(super::quick::added_text(&p.name, p.already.is_some()))
+        let already = p.already.is_some();
+        Ok((super::quick::added_text(&p.name, already), !already))
     }
     .await;
+    let added = matches!(result, Ok((_, true)));
     model.update(cx, |m, cx| {
         m.dismiss(said, cx);
         let e = match result {
-            Ok(text) => {
+            Ok((text, _)) => {
                 m.toast(text, ToastTone::Ok, None, None, cx);
                 return;
             }
@@ -150,6 +152,7 @@ pub async fn add_found(
         };
         m.toast(text, ToastTone::Error, None, Some(again), cx);
     });
+    added
 }
 
 pub struct LinksView {
@@ -308,6 +311,8 @@ impl LinksView {
         // A folder chosen here holds; else the default of Settings, as the folder shown says.
         let auto_tmm = self.by_hand.then_some(false);
         let merge = merges(m);
+        // A folder chosen by hand is kept for the next time once a link went in there.
+        let keep = self.by_hand;
         let total = links.len();
         let opening = self.opening;
         self.busy = Some((0, total, String::new()));
@@ -387,6 +392,9 @@ impl LinksView {
                     m.open_links(None, cx);
                 }
                 if added > 0 {
+                    if keep {
+                        m.remember_add_folder(&folder, cx);
+                    }
                     if here && m.mode != Kind::Intake {
                         m.set_mode(Kind::Intake, cx);
                     }
@@ -428,7 +436,6 @@ impl Render for LinksView {
         let m = self.model.read(cx);
         let wanted = m.links.clone();
         let open = wanted.is_some();
-        let download_dir = m.app.as_ref().map(|a| a.download_dir.clone());
         let categories = m
             .snap
             .as_deref()
@@ -444,10 +451,11 @@ impl Render for LinksView {
         self.focus.sync(open, window, cx);
         let text = self.ensure_text(window, cx);
         if open && !self.was_open {
-            // A new opening: the text it was opened with, the download folder, no leftovers.
+            // A new opening: the text it was opened with, the folder last chosen by hand in the
+            // add dialogs (else the download folder, `AppModel::add_folder`), no leftovers.
             let start = wanted.clone().unwrap_or_default();
             text.update(cx, |s, cx| s.set_value(start, window, cx));
-            self.folder = download_dir.clone().unwrap_or_default();
+            self.folder = self.model.read(cx).add_folder(auto);
             self.by_hand = false;
             self.busy = None;
             self.refill = None;
@@ -600,7 +608,6 @@ impl Render for LinksView {
                 .position(|c| c.name == self.category)
                 .map_or(0, |i| i + 1);
             let cats = categories.clone();
-            let dir = download_dir.clone().unwrap_or_default();
             let sel = select(
                 "ln-cat",
                 &choices,
@@ -616,8 +623,10 @@ impl Render for LinksView {
                     } else if let Some(c) = cats.get(i - 1) {
                         this.category = c.name.clone();
                     }
-                    // Its own folder, or the download folder again, as in the add dialog.
+                    // Its own folder, or the folder the dialog opened with again, as in the add
+                    // dialog.
                     if !this.by_hand {
+                        let dir = this.model.read(cx).add_folder(auto);
                         this.folder = opts::folder_of(auto, &cats, &this.category, &dir);
                     }
                     cx.notify();

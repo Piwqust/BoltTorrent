@@ -53,10 +53,16 @@ pub enum SeedState {
     WaitingAdapter,
     /// The Intake session is starting or could not start.
     WaitingNetwork,
+    /// Intake: the session is up and takes its list in steps; this one is not in it yet
+    /// (issues #11, #12). Nothing of it is lost: it only waits for its turn.
+    LoadWaiting,
     /// Checking the files against the torrent (recheck). `fraction` is 0.0..=1.0.
     Checking {
         fraction: f32,
     },
+    /// Its files wait for their check: only a few are checked at once, downloads and Air
+    /// together (`Behaviour::max_checking`), the ones the user asked for first, then Air's.
+    CheckWaiting,
     /// The files are on their way to another folder: neither seeding nor downloading
     /// meanwhile. `fraction` is 0.0..=1.0.
     Moving {
@@ -222,6 +228,10 @@ pub struct TorrentRow {
     pub peers: Vec<PeerRow>,
     /// The folder the files are read from.
     pub folder: PathBuf,
+    /// The name of its root folder, the last part of `folder` (`Seed::root_name`): the
+    /// download's own folder or the one its files were found in. None when its files lie
+    /// straight in `folder`.
+    pub root: Option<String>,
     pub error: Option<String>,
     pub trackers: Vec<TrackerRow>,
     pub kind: Kind,
@@ -254,6 +264,11 @@ pub struct TorrentRow {
     pub first_last_pieces: bool,
     /// Intake: downloading in the folder for incomplete downloads; moves here when finished.
     pub final_folder: Option<PathBuf>,
+    /// Intake: the folder some of its files are in for a while, not `folder` (`Seed::split`).
+    pub apart_folder: Option<PathBuf>,
+    /// Something the user has to see to that does not stop the download: an original of a
+    /// moved file that could not be deleted, where it is and why. In the events as well.
+    pub note: Option<String>,
     /// The torrent's own choice for each share limit (global, none or its own value).
     /// `ratio_limit` and `seed_time_limit_mins` are the limits in effect.
     pub share: crate::share::SeedLimits,
@@ -276,6 +291,15 @@ pub struct TorrentRow {
     pub auto_tmm: bool,
     /// BEP 52: the v2 info hash (64 hex digits) of a v2 or hybrid torrent.
     pub info_hash_v2: Option<String>,
+    /// While its files are checked (or wait for it): how far the check is and the file it reads
+    /// (issue #9). Paused midway it keeps the row (`CheckPhase::Waiting`, no file); paused before
+    /// the check read anything it has none.
+    pub check: Option<CheckRow>,
+    /// Intake: its folder was pointed at by hand (`Seed::folder_by_hand`): it stays there.
+    pub folder_by_hand: bool,
+    /// Intake: only a part of its files was found in the folder pointed at by hand; it waits
+    /// for "Download the rest here" (`Seed::found_part`).
+    pub found_part: Option<FoundFiles>,
 }
 
 #[derive(Debug, Clone)]
@@ -294,6 +318,41 @@ pub struct Snapshot {
     pub notice: Option<String>,
     /// IP ranges of the loaded blocklist (`settings.blocklist`); 0 when none is loaded.
     pub blocklist_count: usize,
+    /// The download session's start with its list: its step and how far it got. None once the
+    /// list is in and the checks the start found are over.
+    pub startup: Option<Startup>,
+}
+
+/// A start of the download session with its list (issue #12). On thousands of torrents on hard
+/// disks it takes minutes, and without it the window only says "starting".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Startup {
+    pub step: StartupStep,
+    /// Of the step: downloads in the session (loading) or checked (checking), of how many.
+    pub done: usize,
+    pub total: usize,
+    /// Seconds the step has left at its pace so far, once that can be told.
+    pub eta_secs: Option<u64>,
+    /// The download it is at now.
+    pub current: Option<String>,
+    /// Where the downloads are: not in the session yet, waiting for their check, being
+    /// checked, ready (in and checked), seeding.
+    pub load_waiting: usize,
+    pub check_waiting: usize,
+    pub checking: usize,
+    pub ready: usize,
+    pub seeding: usize,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StartupStep {
+    /// The session opens its port and its network.
+    #[default]
+    Opening,
+    /// The list goes into the session.
+    Loading,
+    /// The list is in; the downloads it found unchecked are checked.
+    Checking,
 }
 
 impl Snapshot {
@@ -315,6 +374,7 @@ impl Snapshot {
             updated: SystemTime::now(),
             notice: None,
             blocklist_count: 0,
+            startup: None,
         }
     }
 }
@@ -389,6 +449,10 @@ pub struct Event {
     pub info_hash: Option<String>,
     pub name: Option<String>,
     pub text: String,
+    /// Cleared by the user from the journal's lists (`Telemetry::hide_events`). It stays in the
+    /// journal: the charts, Health, «Что починить», the awards and the programs read it as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -414,10 +478,151 @@ pub struct FileRow {
     pub index: usize,
     pub path: Vec<String>,
     pub length: u64,
+    /// While the files are checked (`check` is Some): what the check found whole so far.
     pub have_bytes: u64,
     pub included: bool,
     /// Skip when not included.
     pub priority: FilePriority,
+    /// The folder `path` starts from when it is not the torrent's: a file kept apart for a while
+    /// (`Seed::split`).
+    pub folder: Option<PathBuf>,
+    /// Where the check of the files is with this one; None when no check is on (issue #9).
+    pub check: Option<FileCheck>,
+}
+
+/// A file in a check of the torrent's files (issue #9). The check reads the files in their
+/// order, one after another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileCheck {
+    /// The check has not come to it yet (or waits for its turn and will read it again).
+    Waiting,
+    /// Being read now: `checked` bytes of it so far. A quick check reads a few of its pieces
+    /// only: None.
+    Reading { checked: Option<u64> },
+    /// The check went past it: `have_bytes` is what is whole of it. `unreadable`: it could not
+    /// be read, and what is missing comes again from the peers.
+    Checked { unreadable: bool },
+}
+
+/// What the check of a torrent's files is doing (issue #9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckPhase {
+    /// Nothing is read: the check waits for its turn, or it was paused.
+    Waiting,
+    /// The progress saved last time is taken after a few pieces of each file are read and found
+    /// whole: `done` of `total` pieces so far.
+    Quick { done: u32, total: u32 },
+    /// Every piece is read, in order.
+    Full,
+}
+
+/// A first look at a folder a torrent is to be pointed at ("Use existing folder…", issue #14):
+/// which of its files are there by their path and size, before anything is read
+/// (`Engine::look_at_folder`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderLook {
+    /// Where its files would be read from: the folder chosen, or the torrent's folder in it.
+    pub folder: PathBuf,
+    /// Its files that count: chosen and not empty.
+    pub total: u32,
+    /// There with the size the torrent gives (under either name: `.!qB` too).
+    pub sized: u32,
+    /// There with another size.
+    pub other_size: u32,
+}
+
+impl FolderLook {
+    pub fn missing(&self) -> u32 {
+        self.total.saturating_sub(self.sized + self.other_size)
+    }
+}
+
+/// What a check that only read the files of a folder pointed at by hand found
+/// (`Engine::use_folder`, issue #14). Counts of the files that count: chosen and not empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundFiles {
+    /// The folder the files were read from.
+    pub folder: PathBuf,
+    pub total: u32,
+    /// There on the disk (under either name).
+    pub found: u32,
+    /// Found, and every piece of it whole: checked against the torrent's hashes.
+    pub verified: u32,
+    /// Found, and some of its pieces whole: it is not all there, or broken in places. A piece
+    /// shared with a file that is missing cannot be checked, so a whole file next to a missing
+    /// one is counted here too.
+    pub partly: u32,
+    /// Found, but every piece of it is shared with a file that is missing or cannot be read: not
+    /// one could be checked.
+    pub unchecked: u32,
+    /// Found, but not a piece of it is what the torrent says (its size may differ too).
+    pub mismatched: u32,
+    /// Found, but it could not be read.
+    pub unreadable: u32,
+    /// Bytes in pieces found whole, of `selected_bytes`.
+    pub verified_bytes: u64,
+    pub selected_bytes: u64,
+}
+
+impl FoundFiles {
+    pub fn missing(&self) -> u32 {
+        self.total.saturating_sub(self.found)
+    }
+
+    /// Every chosen piece was found whole.
+    pub fn is_complete(&self) -> bool {
+        self.verified_bytes >= self.selected_bytes
+    }
+
+    /// In plain words, for the journal and the Web API: "Found 9 of 13 files: 8 checked by
+    /// their hashes, 1 only in part; 4 missing".
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if self.verified > 0 {
+            parts.push(format!("{} checked by their hashes", self.verified));
+        }
+        if self.partly > 0 {
+            parts.push(format!("{} only in part", self.partly));
+        }
+        if self.unchecked > 0 {
+            parts.push(format!("{} could not be checked", self.unchecked));
+        }
+        if self.mismatched > 0 {
+            let verb = if self.mismatched == 1 { "does" } else { "do" };
+            parts.push(format!("{} {verb} not match", self.mismatched));
+        }
+        if self.unreadable > 0 {
+            parts.push(format!("{} cannot be read", self.unreadable));
+        }
+        let mut text = format!("Found {} of {} files", self.found, self.total);
+        if !parts.is_empty() {
+            text.push_str(": ");
+            text.push_str(&parts.join(", "));
+        }
+        if self.missing() > 0 {
+            text.push_str(&format!("; {} missing", self.missing()));
+        }
+        text
+    }
+}
+
+/// The check of a torrent's files, while it is on (issue #9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckRow {
+    pub phase: CheckPhase,
+    /// The file it reads now; None while nothing is read.
+    pub file: Option<CheckingFile>,
+}
+
+/// The file a check reads now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckingFile {
+    pub index: usize,
+    /// Its path in the torrent.
+    pub path: Vec<String>,
+    /// What of it the check went past (a quick check: where in it the piece it reads lies).
+    pub checked: u64,
+    pub length: u64,
 }
 
 /// One tracker of a torrent, for the tracker list (`Engine::trackers`).

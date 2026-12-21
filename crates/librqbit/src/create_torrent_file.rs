@@ -317,6 +317,7 @@ fn pad_file(len: u64) -> TorrentMetaV1File<ByteBufOwned> {
             ByteBufOwned::from(&b".pad"[..]),
             ByteBufOwned::from(len.to_string().into_bytes()),
         ],
+        path_utf8: None,
         attr: Some(ByteBufOwned::from(&b"p"[..])),
         sha1: None,
         symlink_path: None,
@@ -496,6 +497,7 @@ async fn create_torrent_raw<'a>(
                     .iter()
                     .map(|c| ByteBufOwned::from(c.clone()))
                     .collect(),
+                path_utf8: None,
                 attr: None,
                 sha1: None,
                 symlink_path: None,
@@ -539,6 +541,7 @@ async fn create_torrent_raw<'a>(
     Ok(CreateTorrentRawResult {
         info: TorrentMetaV1Info {
             name: Some(name),
+            name_utf8: None,
             pieces: pieces.into(),
             piece_length,
             length: (single_file_mode && v1).then_some(single_length),
@@ -655,7 +658,9 @@ pub async fn create_torrent<'a>(
                 raw_bytes: ByteBufOwned(bytes),
             },
             comment,
+            comment_utf8: None,
             created_by: None,
+            created_by_utf8: None,
             encoding: Some(b"utf-8"[..].into()),
             publisher: None,
             publisher_url: None,

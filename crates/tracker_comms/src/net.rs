@@ -118,7 +118,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_tracker_that_never_ends_its_answer_is_given_up() {
-        let net = SystemTrackerNet::new(reqwest::Client::new());
+        // Straight to the local server, not through a proxy of the environment.
+        let net = SystemTrackerNet::new(reqwest::Client::builder().no_proxy().build().unwrap());
         let wait = Duration::from_secs(20);
         let silent = server(b"", false).await;
         let r = tokio::time::timeout(wait, net.http_get(silent)).await;

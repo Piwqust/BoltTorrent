@@ -1,0 +1,88 @@
+<!doctype html>
+<!-- BoltTorrent 2.5.0: a big list awake in seconds. The cover's list wakes up row after row, from the top, and the bolt
+     runs ahead of the row it is lighting; the rows under it still wait to load. Drawn by tools/release-art/render.py, one
+     <section> a picture. -->
+<meta charset="utf-8">
+<title>BoltTorrent 2.5.0</title>
+<link rel="stylesheet" href="../kit.css">
+<style>
+  #cover svg { position: absolute; inset: 0; }
+  #cover .logo { position: absolute; left: 56px; top: 44px; width: 214px; }
+  #cover .number { position: absolute; left: 47px; top: 78px; font: 700 190px/1 Display; letter-spacing: -0.05em; }
+  #cover .words { position: absolute; left: 56px; top: 292px; font: 700 46px/1 Display; letter-spacing: -0.02em; }
+</style>
+
+<section class="card wide lemon" id="cover" data-full>
+  <svg viewBox="0 0 1200 400" width="1200" height="400"></svg>
+  <img class="logo" src="../../../docs/media/logo-light.svg" alt="">
+  <div class="number">2.5</div>
+  <div class="words">Awake in seconds</div>
+</section>
+
+<!-- the list above, the start's words from the foot of the window below -->
+<section class="card ink" id="startup" data-fps="12">
+  <figure class="win" data-film="waking" data-of="972" data-box="2,90,598,304" style="left:32px;top:28px;width:536px;border-radius:12px"></figure>
+  <figure class="win" data-film="waking" data-of="972" data-box="4,622,308,26" style="left:32px;top:318px;width:536px;border-radius:10px"></figure>
+</section>
+
+<section class="card lemon" id="checks">
+  <figure class="win" data-film="checks" data-of="1200" data-box="14,300,600,400" style="left:32px;top:32px;width:572px;border-radius:14px 0 0 0"></figure>
+</section>
+
+<section class="card lemon" id="folder">
+  <figure class="win" data-shot="gate" data-of="1200" data-box="292,112,616,388" style="left:14px;top:20px;width:572px;border-radius:14px"></figure>
+</section>
+
+<section class="card paper" id="usefolder">
+  <figure class="win" data-shot="usefolder" data-of="1200" data-box="379,256,442,317" style="left:40px;top:14px;width:520px;border-radius:16px"></figure>
+</section>
+
+<section class="card ink" id="onebyone">
+  <figure class="win" data-film="onebyone" data-of="972" data-box="272,262,664,378" style="left:14px;top:37px;width:572px;border-radius:14px"></figure>
+</section>
+
+<section class="card lemon" id="sort">
+  <figure class="win" data-film="sort" data-of="1200" data-box="800,378,386,290" style="left:50px;top:12px;width:500px;border-radius:14px"></figure>
+</section>
+
+<section class="card paper" id="comment">
+  <figure class="win" data-film="comment" data-of="972" data-box="8,524,520,268" style="left:20px;top:56px;width:560px;border-radius:12px"></figure>
+</section>
+
+<section class="card lemon" id="journal">
+  <figure class="win" data-film="journal" data-of="1200" data-box="800,262,386,258" style="left:32px;top:21px;width:536px;border-radius:14px"></figure>
+</section>
+
+<script>
+  // The cover: a list whose rows light up one after another; the bolt strikes the front of the one it is lighting.
+  {
+    const ink = "#0a0a0b", lemon = "#e4f21a", soft = "#b4c010", out = [];
+    const rnd = (i) => { const v = Math.sin(i * 12.9898 + 7.3) * 43758.5453; return v - Math.floor(v); };
+    const x0 = 560, w = 600, h = 30, pitch = 42, y0 = 34, rows = 8, lit = 4, front = 0.58;
+    for (let i = 0; i < rows; i++) {
+      const y = y0 + i * pitch, name = 150 + rnd(i) * 190, bar = 0.35 + rnd(i + 9) * 0.6;
+      if (i < lit || i === lit) {
+        const width = i < lit ? w : w * front;
+        out.push(`<rect x="${x0}" y="${y}" width="${w}" height="${h}" rx="9" fill="none" stroke="${soft}" stroke-width="3"/>`);
+        out.push(`<rect x="${x0}" y="${y}" width="${width}" height="${h}" rx="9" fill="${ink}"/>`);
+        out.push(`<circle cx="${x0 + 19}" cy="${y + h / 2}" r="6" fill="${lemon}"/>`);
+        out.push(`<rect x="${x0 + 38}" y="${y + 11}" width="${Math.min(name, width - 60)}" height="8" rx="4" fill="${lemon}"/>`);
+        if (i < lit) {
+          out.push(`<rect x="${x0 + w - 150}" y="${y + 11}" width="120" height="8" rx="4" fill="#3a3a40"/>`);
+          out.push(`<rect x="${x0 + w - 150}" y="${y + 11}" width="${120 * bar}" height="8" rx="4" fill="${lemon}"/>`);
+        }
+      } else {
+        out.push(`<rect x="${x0}" y="${y}" width="${w}" height="${h}" rx="9" fill="none" stroke="${soft}" stroke-width="3" stroke-dasharray="10 8"/>`);
+        out.push(`<circle cx="${x0 + 19}" cy="${y + h / 2}" r="6" fill="none" stroke="${soft}" stroke-width="3"/>`);
+        out.push(`<rect x="${x0 + 38}" y="${y + 11}" width="${name}" height="8" rx="4" fill="${soft}"/>`);
+      }
+    }
+    // the bolt of the logo, standing at the front of the row being lit, with a halo of the ground round it
+    const bolt = "M153.681 96.431A8.989 8.989 0 0 1 160.037 93.798L351.963 93.798A8.989 8.989 0 0 1 358.319 96.431L381.777 119.889A8.989 8.989 0 0 1 384.41 126.245L384.41 153.272A6.42 6.42 0 0 1 377.989 159.693L134.011 159.693A6.42 6.42 0 0 1 127.59 153.272L127.59 126.245A8.989 8.989 0 0 1 130.223 119.889ZM205.773 189.131A5.745 5.745 0 0 1 211.276 185.037L322.621 185.037A5.745 5.745 0 0 1 328.124 192.432L305.823 266.769A3.447 3.447 0 0 0 309.124 271.206L339.928 271.206A5.745 5.745 0 0 1 343.718 281.268L201.281 406.314A5.17 5.17 0 0 1 192.918 400.943L217.329 319.573A3.447 3.447 0 0 0 214.027 315.136L175.693 315.136A5.745 5.745 0 0 1 170.19 307.741Z";
+    // its tip (197, 406 of the drawing) strikes the front of that row
+    const k = 0.56, bx = x0 + w * front - 197 * k, by = y0 + lit * pitch + h / 2 - 406 * k;
+    out.push(`<g transform="translate(${bx} ${by}) scale(${k})"><path d="${bolt}" fill="${lemon}" stroke="${lemon}" stroke-width="${22 / k}" stroke-linejoin="round"/><path d="${bolt}" fill="${ink}"/></g>`);
+    document.querySelector("#cover svg").innerHTML = out.join("");
+  }
+</script>
+<script src="../kit.js"></script>

@@ -302,7 +302,8 @@ impl SideView {
         let rows: Vec<JournalRow> = m
             .events
             .iter()
-            .filter(|e| event_for(e, mode, |h| m.kind_of(h)))
+            // Not the rows the user cleared (`EngineEvent::hidden`).
+            .filter(|e| !e.hidden && event_for(e, mode, |h| m.kind_of(h)))
             .take(JOURNAL_MAX)
             .map(|e| JournalRow {
                 at_unix: e.at_unix,

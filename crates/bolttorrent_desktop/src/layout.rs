@@ -288,7 +288,9 @@ impl Column {
             Column::Name => 0.,
             Column::Size => 66.,
             Column::Progress => 128.,
-            Column::Status => 104.,
+            // «Ждёт проверки», «Ждёт загрузки», "Waiting for check" read whole beside their
+            // icon; no wider, or a 1200 px window loses Seeds.
+            Column::Status => 128.,
             Column::Seeds => 62.,
             Column::Peers => 56.,
             Column::Down => 74.,
@@ -1285,6 +1287,96 @@ impl TabloLayout {
     }
 }
 
+// ---- a torrent's files --------------------------------------------------------------------------
+
+/// What the file list of a torrent's details is ordered by (issue #8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileKey {
+    #[default]
+    Name,
+    Size,
+    Progress,
+    Priority,
+    Left,
+}
+
+impl FileKey {
+    /// In the order of Classic's header.
+    pub const ALL: [FileKey; 5] = [
+        FileKey::Name,
+        FileKey::Progress,
+        FileKey::Priority,
+        FileKey::Size,
+        FileKey::Left,
+    ];
+
+    /// Numbers start from the most, as the torrent list's do; names from A.
+    pub fn first_desc(self) -> bool {
+        self != FileKey::Name
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FileKey::Name => L("Name", "Имя"),
+            FileKey::Size => L("Size", "Размер"),
+            FileKey::Progress => L("Done", "Готово"),
+            FileKey::Priority => L("Priority", "Приоритет"),
+            FileKey::Left => L("Left", "Осталось"),
+        }
+    }
+
+    /// Whether the files of a torrent that is seeded as it is (Air: every file whole, none
+    /// with a priority) differ by it.
+    pub fn for_air(self) -> bool {
+        matches!(self, FileKey::Name | FileKey::Size | FileKey::Progress)
+    }
+}
+
+/// The order of the file lists, one for every torrent: by what, and whether turned round. The
+/// default, the names from A, is the order they always had.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[serde(from = "Value")]
+pub struct FileOrder {
+    pub by: FileKey,
+    pub turned: bool,
+}
+
+impl From<Value> for FileOrder {
+    fn from(v: Value) -> Self {
+        let m = object(v);
+        let mut o = Self::default();
+        pick(&m, "by", &mut o.by);
+        pick(&m, "turned", &mut o.turned);
+        o
+    }
+}
+
+impl FileOrder {
+    /// The most (or the names from Z) first.
+    pub fn descending(self) -> bool {
+        self.by.first_desc() != self.turned
+    }
+
+    /// `by` chosen: another key starts its own way round, the same one turns round.
+    pub fn pick(self, by: FileKey) -> Self {
+        Self {
+            by,
+            turned: self.by == by && !self.turned,
+        }
+    }
+
+    /// The order a torrent's files are put in: one seeded as it is goes by name where the key
+    /// means nothing for it.
+    pub fn of(self, air: bool) -> Self {
+        if air && !self.by.for_air() {
+            Self::default()
+        } else {
+            self
+        }
+    }
+}
+
 // ---- windows taken out of the main one ----------------------------------------------------------
 
 /// A panel that opens in its own window: whether it was open and where.
@@ -1362,6 +1454,8 @@ pub struct Layout {
     pub windows: Windows,
     /// The title bar's tabs: order, names, merged, Statistics hidden (`tabs.rs`).
     pub tabs: crate::tabs::Tabs,
+    /// The order of a torrent's file list, in both looks.
+    pub files: FileOrder,
 }
 
 impl From<Value> for Layout {
@@ -1372,6 +1466,7 @@ impl From<Value> for Layout {
         pick(&m, "tablo", &mut l.tablo);
         pick(&m, "windows", &mut l.windows);
         pick(&m, "tabs", &mut l.tabs);
+        pick(&m, "files", &mut l.files);
         l
     }
 }
@@ -1446,10 +1541,39 @@ mod tests {
             bounds: Some([100., 80., 900., 640.]),
             display: Some("a-b".into()),
         };
+        l.files = FileOrder {
+            by: FileKey::Left,
+            turned: true,
+        };
         let text = serde_json::to_string(&l).unwrap();
         assert_eq!(read(&text), l);
         assert!(text.contains(r#""pane":"right""#), "{text}");
         assert!(text.contains(r#""pane_tab":"peers""#), "{text}");
+        assert!(text.contains(r#""files":{"by":"left","turned":true}"#), "{text}");
+    }
+
+    /// Issue #8: the files' order is kept like the lists' ones; a file from before it, or with
+    /// a key it does not know, has the names from A, the order the files always had.
+    #[test]
+    fn the_files_order_is_read_leniently() {
+        assert_eq!(read(r#"{"tablo": {}}"#).files, FileOrder::default());
+        assert_eq!(FileOrder::default().by, FileKey::Name);
+        assert!(!FileOrder::default().descending());
+        let l = read(r#"{"files": {"by": "colour", "turned": true}}"#);
+        assert_eq!(l.files, FileOrder { by: FileKey::Name, turned: true });
+        assert_eq!(read(r#"{"files": "size"}"#).files, FileOrder::default());
+        let l = read(r#"{"files": {"by": "priority", "turned": "yes"}}"#);
+        assert_eq!(l.files, FileOrder { by: FileKey::Priority, turned: false });
+        // A number starts from the most; picked again it turns round, another key starts anew.
+        let size = FileOrder::default().pick(FileKey::Size);
+        assert!(size.descending() && !size.turned);
+        assert!(!size.pick(FileKey::Size).descending());
+        assert!(!size.pick(FileKey::Size).pick(FileKey::Left).turned);
+        // Air's files have no priority and nothing left: they go by name.
+        let prio = FileOrder { by: FileKey::Priority, turned: true };
+        assert_eq!(prio.of(true), FileOrder::default());
+        assert_eq!(prio.of(false), prio);
+        assert_eq!(size.of(true), size);
     }
 
     #[test]
@@ -1564,11 +1688,12 @@ mod tests {
     #[test]
     fn the_auto_hiding_works_on_the_users_choice() {
         let mut c = ClassicLayout::default();
-        // Hidden by hand: the space goes to the name, so Ratio comes back at 960.
+        // Hidden by hand: the space goes to the name, so Ratio comes back at 1000.
+        assert!(!c.fit(1000. - 215.).iter().any(|x| x.0 == Column::Ratio));
         c.toggle_column(Column::Seeds);
         c.toggle_column(Column::Peers);
         c.toggle_column(Column::Eta);
-        let cols = c.fit(960. - 215.);
+        let cols = c.fit(1000. - 215.);
         assert!(cols.iter().any(|x| x.0 == Column::Ratio));
         assert!(!cols.iter().any(|x| x.0 == Column::Seeds));
         // Very wide columns of the user's: past the minor ones, the rightmost go.

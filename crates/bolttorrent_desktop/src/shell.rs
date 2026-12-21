@@ -120,8 +120,12 @@ mod progress {
             return TaskbarState::Checking;
         }
         if unfinished().next().is_some() && unfinished().all(|t| t.state == StateName::Paused) {
-            let (done, total) = bytes(unfinished());
-            return TaskbarState::Paused(done, total);
+            // A check paused midway knows nothing of what is here yet (issue #9): no share of it.
+            let known = || unfinished().filter(|t| !crate::present::share_unknown(t));
+            let (done, total) = bytes(known());
+            if known().next().is_some() {
+                return TaskbarState::Paused(done, total);
+            }
         }
         TaskbarState::None
     }
@@ -704,6 +708,18 @@ mod tests {
         t.selected_bytes = 100;
         t.progress_bytes = 30;
         assert_eq!(taskbar_state(&snap), TaskbarState::Paused(30, 100));
+        // Issue #9: its check was paused midway; what is here is not known, no share is shown.
+        snap.torrents[0].check = Some(crate::api::CheckRow {
+            phase: crate::api::CheckPhase::Waiting,
+            file: None,
+        });
+        assert_eq!(taskbar_state(&snap), TaskbarState::None);
+        let mut other = snap.torrents[0].clone();
+        other.check = None;
+        snap.torrents.push(other);
+        assert_eq!(taskbar_state(&snap), TaskbarState::Paused(30, 100));
+        snap.torrents.truncate(1);
+        snap.torrents[0].check = None;
         snap.torrents[0].state = StateName::Checking;
         assert_eq!(taskbar_state(&snap), TaskbarState::Checking);
         snap.torrents[0].state = StateName::Queued;

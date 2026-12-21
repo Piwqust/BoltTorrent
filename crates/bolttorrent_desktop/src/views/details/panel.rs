@@ -40,7 +40,6 @@ use crate::{
 use super::{
     DetailsView, l2,
     long_chart::{bar_start, long_bars, long_caption, long_label},
-    pieces::piece_map,
     trackers::tracker_sub,
     ui,
     ui::text_width,
@@ -54,6 +53,10 @@ const UNIT: f32 = 14.;
 const LABEL_W: f32 = 96.;
 /// The chart's height.
 const CHART_H: f32 = 84.;
+
+/// The status line under the name: its dot, and the gap after the dot and after the word.
+const STATUS_DOT: f32 = 8.;
+const STATUS_GAP: f32 = 7.;
 
 fn content_word(c: ContentHint) -> &'static str {
     match c {
@@ -72,6 +75,14 @@ fn peers_n(n: u32) -> String {
     count(u64::from(n), ["peer", "peers"], ["пир", "пира", "пиров"])
 }
 
+/// The panel's status line of `t` (no place in the line of the queued): its word, and what goes
+/// after it.
+#[cfg(test)]
+pub(crate) fn status_words(t: &Torrent, p: &Palette) -> (String, String) {
+    let (_, _, word, rest) = status(t, None, p);
+    (word, rest)
+}
+
 /// The state in a line: the dot's colour (and whether it glows), the word, and what goes after.
 /// `place` is the place in line among the queued torrents, as the list counts it.
 fn status(t: &Torrent, place: Option<u32>, p: &Palette) -> (Hsla, bool, String, String) {
@@ -83,6 +94,10 @@ fn status(t: &Torrent, place: Option<u32>, p: &Palette) -> (Hsla, bool, String, 
             L("Error", "Ошибка")
         };
         return (p.red, false, word.into(), crate::present::engine_text(e));
+    }
+    // Issue #9: a check that reads nothing now, waiting its turn or paused midway.
+    if let Some((word, rest)) = crate::present::check_aside(t) {
+        return (p.text_3, false, word.into(), rest.into());
     }
     match t.state {
         // Its share is the big figure right under the line.
@@ -102,12 +117,16 @@ fn status(t: &Torrent, place: Option<u32>, p: &Palette) -> (Hsla, bool, String, 
             L("Done", "Готово").into(),
             L("seeded to its limit", "роздано до предела").into(),
         ),
-        StateName::Checking => (
-            p.text_2,
-            false,
-            L("Checking the files", "Проверка файлов").into(),
-            percent(f64::from(t.check_fraction.unwrap_or(0.))),
-        ),
+        // Issue #9: the file it reads now and how far into it (the big figure is the percent).
+        StateName::Checking => match crate::present::check_now(t) {
+            Some((word, what)) => (p.text_2, false, word.into(), what),
+            None => (
+                p.text_2,
+                false,
+                L("Checking the files", "Проверка файлов").into(),
+                percent(f64::from(t.check_fraction.unwrap_or(0.))),
+            ),
+        },
         StateName::Moving => (
             p.text_2,
             false,
@@ -125,6 +144,13 @@ fn status(t: &Torrent, place: Option<u32>, p: &Palette) -> (Hsla, bool, String, 
             false,
             L("Waiting for the network", "Ждёт сеть").into(),
             String::new(),
+        ),
+        // A big list loads in steps at a start: nothing of it is lost meanwhile.
+        StateName::Loading => (
+            p.text_2,
+            false,
+            L("Waiting to load", "Ждёт загрузки").into(),
+            L("the list loads in steps", "список загружается по частям").into(),
         ),
         StateName::Queued => (
             p.text_3,
@@ -343,7 +369,7 @@ fn main_button(
 ) -> Stateful<Div> {
     let loud = act.loud();
     let (bg, fg, hover, disc) = match act {
-        MainAct::OpenFolder | MainAct::Mend => (
+        MainAct::OpenFolder | MainAct::Mend | MainAct::Rest => (
             p.k,
             p.k_ink,
             theme::mix(p.k, gpui_kit::white(), 0.88),
@@ -420,6 +446,9 @@ pub enum MainAct {
     OpenFolder,
     /// A torrent in error: the way out its error names (`DetailsView::mend`).
     Mend,
+    /// A download pointed at a folder that holds a part of its files: "Download the rest here"
+    /// (it does not resume without being told so, issue #14).
+    Rest,
 }
 
 impl MainAct {
@@ -427,6 +456,8 @@ impl MainAct {
         let paused = matches!(t.state, StateName::Paused | StateName::Done);
         if t.state == StateName::Error {
             MainAct::Mend
+        } else if t.found_part.is_some() {
+            MainAct::Rest
         } else if paused && t.kind == Kind::Intake && t.finished {
             MainAct::OpenFolder
         } else if paused {
@@ -439,7 +470,7 @@ impl MainAct {
     /// All of it in the accent only when there is something to do; Pause and Resume are never
     /// the loudest thing on screen.
     pub fn loud(self) -> bool {
-        matches!(self, MainAct::OpenFolder | MainAct::Mend)
+        matches!(self, MainAct::OpenFolder | MainAct::Mend | MainAct::Rest)
     }
 
     pub fn glyph(self) -> char {
@@ -447,6 +478,7 @@ impl MainAct {
             MainAct::Pause => glyph::PAUSE,
             MainAct::Resume => glyph::PLAY,
             MainAct::OpenFolder | MainAct::Mend => glyph::FOLDER_OPEN,
+            MainAct::Rest => glyph::DOWNLOAD,
         }
     }
 }
@@ -556,7 +588,7 @@ impl DetailsView {
         }
 
         let body = match self.tab {
-            DetailsTab::Overview => self.panel_overview(&t, &p, cx),
+            DetailsTab::Overview => self.panel_overview(&t, &p, window, cx),
             DetailsTab::Journal => self.render_journal(&t, &p, cx),
             DetailsTab::Files => self.render_files(&t, window, &p, cx),
             DetailsTab::Peers => self.panel_peers(&t, window, &p, cx),
@@ -645,12 +677,15 @@ impl DetailsView {
             .border_color(p.line)
             .text_size(theme::fs(13.))
             .on_action(cx.listener(|this, _: &crate::app::CloseTop, window, cx| {
-                // Esc closes an open select or the peer menu first, then leaves a text box
-                // (what was typed stays); after that the window lets the selection go.
+                // Esc closes an open select or a menu first, then leaves a text box (what was
+                // typed stays); after that the window lets the selection go.
                 if this.popup.is_some() {
                     this.close_select();
                     cx.notify();
-                } else if !this.close_peer_menu(cx) && !this.esc_in_field(window, cx) {
+                } else if !this.close_peer_menu(cx)
+                    && !this.close_comment_menu(cx)
+                    && !this.esc_in_field(window, cx)
+                {
                     cx.propagate();
                 }
             }))
@@ -683,7 +718,7 @@ impl DetailsView {
     }
 
     fn panel_top(
-        &self,
+        &mut self,
         t: &Torrent,
         p: &Palette,
         window: &mut Window,
@@ -711,12 +746,33 @@ impl DetailsView {
         };
         let (dot, glow, word, rest) = status(t, place, p);
         let red = t.error.is_some();
+        // What follows the state's word goes to a line of its own where the whole status would be
+        // cut on one ("· в очереди пров…"); once it did for this torrent in this room, it stays.
+        let split = self.room.is_some_and(|room| {
+            let key = (t.info_hash.clone(), room.to_bits());
+            if self.status_split.as_ref() == Some(&key) {
+                return true;
+            }
+            let size = theme::fs(12.5);
+            let one_line = STATUS_DOT + 2. * STATUS_GAP
+                + text_width(window, &word, size, FontWeight::SEMIBOLD)
+                + text_width(window, &format!("· {rest}"), size, FontWeight::NORMAL);
+            let split = !rest.is_empty() && one_line > room;
+            if split {
+                self.status_split = Some(key);
+            }
+            split
+        });
 
         // The big figure: the copies given away, or the share while it downloads, or while its
-        // files are checked or moved.
-        let checking = t.state.on_files();
+        // files are checked or moved. A dash for a share that waits for a check: the one it had
+        // would read as found, 0 % as lost.
+        let unknown = crate::present::share_unknown(t);
+        let checking = t.state.on_files() && !unknown;
         let share_view = checking || (!air && !t.finished);
-        let (digits, unit) = if share_view {
+        let (digits, unit) = if share_view && unknown {
+            ("—".to_owned(), String::new())
+        } else if share_view {
             let f = if checking {
                 f64::from(t.check_fraction.unwrap_or(0.))
             } else {
@@ -758,7 +814,7 @@ impl DetailsView {
             ["пир", "пира", "пиров"],
         );
         let facts: Vec<(String, &str)> = vec![
-            if share_view && !checking {
+            if share_view && !checking && !unknown {
                 (bytes(t.progress_bytes), L("downloaded", "скачано"))
             } else {
                 (bytes(t.uploaded_bytes), L("sent", "отдано"))
@@ -791,8 +847,10 @@ impl DetailsView {
             .take(keep)
             .map(|(v, label)| side(v, label))
             .collect();
+        // The dash is dim: there is no figure to read, and in white it looked like an empty bar.
+        let ink = if share_view && unknown { p.text_3 } else { p.text };
         let fig = with_unit(
-            figure("panel-fig", &digits, BIG, p.text, window, cx),
+            figure("panel-fig", &digits, BIG, ink, window, cx),
             BIG,
             unit,
             UNIT,
@@ -858,17 +916,13 @@ impl DetailsView {
                     .child(t.name.clone())
                     .tooltip(ui::tip(t.name.clone())),
             )
-            .child(
-                div()
-                    .id("panel-status")
+            .child({
+                let first = div()
                     .flex()
                     .items_center()
-                    .gap(px(7.))
+                    .gap(px(STATUS_GAP))
                     .min_w_0()
-                    .text_size(theme::fs(12.5))
-                    .line_height(theme::fs(16.))
-                    .text_color(p.text_2)
-                    .child(crate::motion::status_dot(8., dot, glow))
+                    .child(crate::motion::status_dot(STATUS_DOT, dot, glow))
                     .child(
                         div()
                             .flex_shrink_0()
@@ -876,18 +930,44 @@ impl DetailsView {
                             .text_color(if red { p.red } else { p.text })
                             .whitespace_nowrap()
                             .child(word),
-                    )
-                    .when(!rest.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .font_features(theme::tnum())
-                                .child(format!("· {rest}")),
-                        )
+                    );
+                let rest_el = (!rest.is_empty()).then(|| {
+                    div()
+                        .debug_selector(|| "panel-status-rest".to_owned())
+                        .min_w_0()
+                        .truncate()
+                        .font_features(theme::tnum())
+                        .child(rest.clone())
+                });
+                div()
+                    .id("panel-status")
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .min_w_0()
+                    .text_size(theme::fs(12.5))
+                    .line_height(theme::fs(16.))
+                    .text_color(p.text_2)
+                    .map(|d| {
+                        if split {
+                            // Under the word, past the dot.
+                            d.child(first).children(
+                                rest_el.map(|r| r.pl(px(STATUS_DOT + STATUS_GAP))),
+                            )
+                        } else {
+                            d.child(first.when_some(rest_el, |f, r| {
+                                f.child(
+                                    div()
+                                        .flex()
+                                        .min_w_0()
+                                        .child(div().flex_shrink_0().child("·\u{a0}"))
+                                        .child(r),
+                                )
+                            }))
+                        }
                     })
-                    .tooltip(ui::tip(rest.clone())),
-            )
+                    .tooltip(ui::tip(rest.clone()))
+            })
             .child(
                 div()
                     .mt(px(4.))
@@ -1151,6 +1231,7 @@ impl DetailsView {
             MainAct::Resume => L("Resume", "Продолжить"),
             MainAct::OpenFolder => L("Open folder", "Открыть папку"),
             MainAct::Mend => Self::mend_label(t),
+            MainAct::Rest => crate::views::dialogs::use_folder::rest_label(),
         };
         // Its sign, gap and padding beside the words; 46 px a round button.
         let face = if matches!(act, MainAct::Pause | MainAct::Resume) {
@@ -1192,6 +1273,16 @@ impl DetailsView {
                             move |b| b.reveal(&f),
                             cx,
                         );
+                    }))
+            }
+            MainAct::Rest => {
+                let hr = h.clone();
+                wide.debug_selector(|| "panel-rest".into())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let h = hr.clone();
+                        this.model.update(cx, |m, cx| {
+                            crate::views::dialogs::use_folder::download_rest(m, h, cx)
+                        });
                     }))
             }
             MainAct::Pause | MainAct::Resume => {
@@ -1594,7 +1685,13 @@ impl DetailsView {
         )
     }
 
-    fn panel_overview(&mut self, t: &Torrent, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn panel_overview(
+        &mut self,
+        t: &Torrent,
+        p: &Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let air = t.kind == Kind::Air;
         let downloading = !air && !t.finished;
         let mut body = div().px(px(16.)).pt(px(14.)).pb(px(18.)).flex().flex_col();
@@ -1621,6 +1718,10 @@ impl DetailsView {
                     .child(mend),
             );
         }
+        // The wide button below downloads the rest: the plate offers another folder.
+        if let Some(plate) = self.found_plate(t, false, p, cx) {
+            body = body.child(div().mb(px(14.)).child(plate));
+        }
         let mut first = true;
         let mut top = || {
             let v = if first { 0. } else { 22. };
@@ -1637,7 +1738,7 @@ impl DetailsView {
                     top(),
                     p,
                 )
-                    .child(piece_map(self.haves.as_ref(), self.haves_failed, p.k, p))
+                    .child(self.piece_map_of(t, p))
                     .children(self.availability_block(t, p)),
             );
         }
@@ -1647,12 +1748,13 @@ impl DetailsView {
         if Self::at_work(t) || self.moved_lately(t, cx) {
             body = body.child(self.panel_chart(t, p, top(), cx));
         }
-        body = body.child(self.panel_facts(t, p, top(), cx));
+        body = body.child(self.panel_facts(t, p, top(), window, cx));
         body = body.child(self.panel_where(t, p, top(), cx));
         if self.info.is_some() {
-            body = body.child(self.panel_about(t, p, top()));
+            body = body.child(self.panel_about(t, p, top(), cx));
         }
-        body.into_any_element()
+        body.children(self.comment_menu_layer(window, p, cx))
+            .into_any_element()
     }
 
     /// «Вехи», the road of copies: the step being walked with its neighbours, the way to the
@@ -2254,6 +2356,7 @@ impl DetailsView {
         t: &Torrent,
         p: &Palette,
         top: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let now = unix_now();
@@ -2384,7 +2487,7 @@ impl DetailsView {
         }
         let mut s = sec(L("Torrent", "Раздача"), None, top, p).child(rows(items, p));
         if t.kind == Kind::Intake {
-            s = s.child(self.render_ratio(t, p, cx));
+            s = s.child(self.render_ratio(t, p, window, cx));
         }
         s.into_any_element()
     }
@@ -2553,7 +2656,7 @@ impl DetailsView {
     }
 
     /// The facts of the .torrent file.
-    fn panel_about(&self, t: &Torrent, p: &Palette, top: f32) -> AnyElement {
+    fn panel_about(&self, t: &Torrent, p: &Palette, top: f32, cx: &mut Context<Self>) -> AnyElement {
         let Some(info) = &self.info else {
             return div().into_any_element();
         };
@@ -2622,8 +2725,23 @@ impl DetailsView {
         for (k, v) in super::v2::v2_facts(&t.info_hash, info) {
             items.push(row(k, v, p).into_any_element());
         }
-        if let Some(c) = info.comment.as_ref().filter(|c| !c.trim().is_empty()) {
-            items.push(row(L("Comment", "Комментарий"), c.clone(), p).into_any_element());
+        // The comment under its label, the column's whole width: beside a 96 px label a link of
+        // a tracker's forum would break into a letter or two a line.
+        if let Some(c) = self.comment_text("pn-comment", p, cx) {
+            items.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(p.line)
+                    .text_size(theme::fs(12.5))
+                    .line_height(theme::fs(17.))
+                    .child(div().text_color(p.text_2).child(L("Comment", "Комментарий")))
+                    .child(div().text_color(p.text).child(c))
+                    .into_any_element(),
+            );
         }
         sec(L("The .torrent file", "Файл .torrent"), None, top, p)
             .child(rows(items, p))
@@ -2744,11 +2862,16 @@ mod tests {
         assert_eq!(at(Kind::Air, StateName::Paused, true), MainAct::Resume);
         assert_eq!(at(Kind::Air, StateName::Error, true), MainAct::Mend);
         assert_eq!(at(Kind::Intake, StateName::Error, false), MainAct::Mend);
+        // A part of its files found in a folder: it goes on only by downloading the rest there.
+        let mut part = torrent("p", Kind::Intake, StateName::Paused);
+        part.found_part = Some(Default::default());
+        assert_eq!(MainAct::of(&part), MainAct::Rest);
         for (act, loud) in [
             (MainAct::Pause, false),
             (MainAct::Resume, false),
             (MainAct::OpenFolder, true),
             (MainAct::Mend, true),
+            (MainAct::Rest, true),
         ] {
             assert_eq!(act.loud(), loud, "{act:?}");
         }

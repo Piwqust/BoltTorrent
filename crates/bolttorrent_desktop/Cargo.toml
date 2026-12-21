@@ -1,8 +1,8 @@
 [package]
 name = "bolttorrent-desktop"
-version = "2.4.1"
+version = "2.5.0"
 edition = "2024"
-license = "Apache-2.0"
+license = "GPL-3.0-or-later"
 publish = false
 description = "BoltTorrent's window on GPUI + GPUI Kit"
 

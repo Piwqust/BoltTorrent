@@ -121,7 +121,7 @@ async fn once(
     last_ip: &mut Option<String>,
 ) -> Result<(), Failure> {
     let body = state
-        .http
+        .http()
         .get(CHECK_URL)
         .timeout(Duration::from_secs(30))
         .send()
@@ -140,7 +140,7 @@ async fn once(
         .dyndns_password_plain()
         .map_err(|e| format!("{e:#}"))?;
     let answer = state
-        .http
+        .http()
         .get(update_url(settings, &ip))
         .basic_auth(&settings.dyndns_username, Some(&password))
         .header(

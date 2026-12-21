@@ -13,8 +13,8 @@ use serde_json::{Map, Value, json};
 
 use bolttorrent_core::{
     web_seeds::HttpSource,
-    AddOptions, AddRequest, Category, ContentLayout, Kind, LimitChoice, SeedLimits, Source,
-    StopCondition, TorrentMeta, TorrentRow,
+    AddOptions, AddRequest, Category, ContentLayout, FileCheck, FileRow, FoundFiles, Kind,
+    LimitChoice, SeedLimits, Source, StopCondition, TorrentMeta, TorrentRow,
 };
 
 use super::{
@@ -125,6 +125,19 @@ pub async fn call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
         "recheck" => {
             let (hashes, all) = ctx.hashes()?;
             Ctx::answer(all, engine.recheck_many(hashes).await?)
+        }
+        // BoltTorrent's own (issues #10, #17): qBittorrent has no line of checks to skip. Air's
+        // torrents wait in the same line as the downloads. Unknown hashes are left out rather
+        // than refused.
+        "checkFirst" => {
+            let (hashes, _) = ctx.hashes()?;
+            let snap = engine.snapshot();
+            let known: Vec<String> = hashes
+                .into_iter()
+                .filter(|h| snap.torrents.iter().any(|t| &t.info_hash == h))
+                .collect();
+            engine.check_first(known).await?;
+            Ok(Reply::ok())
         }
         "reannounce" => {
             ctx.each(|h| {
@@ -243,6 +256,30 @@ pub async fn call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
             std::fs::create_dir_all(&folder)
                 .map_err(|e| conflict(format!("Cannot create save path: {e}")))?;
             set_location(ctx, folder).await
+        }
+        // BoltTorrent's own (issue #14): "Use existing folder…". The torrent goes on from `path`,
+        // the folder of its files or the one that holds it, once they are checked there by
+        // reading only; nothing is moved (`setLocation` moves). Answers what was found, after the
+        // check; refused (409), it stays where it was.
+        "setContentPath" => {
+            let t = ctx.torrent()?;
+            let path = ctx
+                .p
+                .text("path")
+                .ok_or_else(|| bad("Missing required parameter: 'path'"))?;
+            let folder = PathBuf::from(path);
+            if !folder.is_absolute() {
+                return Err(bad(FULL_PATH));
+            }
+            let found = engine.use_folder(&t.info_hash, folder).await?;
+            Ok(Reply::json(&found_json(&found)))
+        }
+        // BoltTorrent's own: a download that found only a part of its files where it was pointed
+        // at downloads the rest there.
+        "downloadRest" => {
+            let t = ctx.torrent()?;
+            engine.download_rest(&t.info_hash).await?;
+            Ok(Reply::ok())
         }
         "setDownloadPath" => Err(conflict(
             "BoltTorrent keeps unfinished downloads in one folder for all of them (Settings → Downloads)",
@@ -479,6 +516,25 @@ fn same_folder(a: &str, b: &str) -> bool {
 
 /// Moves the torrents' files to `folder`. The answer comes at once, as in qBittorrent: copying
 /// to another disk can take hours. What goes wrong then is written into the journal.
+/// What `setContentPath` found: counts of the files that count (chosen, not empty).
+fn found_json(found: &FoundFiles) -> Value {
+    json!({
+        "content_path": found.folder.display().to_string(),
+        "complete": found.is_complete(),
+        "files": found.total,
+        "found": found.found,
+        "verified": found.verified,
+        "partly": found.partly,
+        "unchecked": found.unchecked,
+        "mismatched": found.mismatched,
+        "unreadable": found.unreadable,
+        "missing": found.missing(),
+        "verified_bytes": found.verified_bytes,
+        "selected_bytes": found.selected_bytes,
+        "summary": found.summary(),
+    })
+}
+
 async fn set_location(ctx: &Ctx<'_>, folder: PathBuf) -> ApiResult {
     let engine = ctx.state.engine.clone();
     let (hashes, all) = ctx.hashes()?;
@@ -749,7 +805,7 @@ fn trackers(ctx: &Ctx) -> ApiResult {
 fn files(ctx: &Ctx) -> ApiResult {
     let t = ctx.torrent()?;
     let info = qb::static_info(ctx.state, &t.info_hash);
-    let root = qb::root_name(&t, &info);
+    let root = qb::root_name(&t);
     let wanted: Option<Vec<usize>> = ctx
         .p
         .text("indexes")
@@ -775,23 +831,44 @@ fn files(ctx: &Ctx) -> ApiResult {
         if let Some(r) = &root {
             name = format!("{r}/{name}");
         }
-        let progress = if f.length == 0 {
-            1.0
-        } else {
-            f.have_bytes as f64 / f.length as f64
-        };
-        out.push(json!({
+        let mut file = json!({
             "index": f.index,
             "name": name,
             "size": f.length,
-            "progress": progress,
+            "progress": file_progress(f),
             "priority": qb::file_priority(f.priority, f.included),
             "is_seed": f.have_bytes >= f.length,
             "piece_range": [first, last],
             "availability": file_availability(&counts, first, last),
-        }));
+        });
+        // BoltTorrent's own, while the files are checked: where the check is with this one.
+        if let Some(c) = f.check {
+            file["bolttorrent_check"] = json!(check_word(c));
+        }
+        out.push(file);
     }
     Ok(Reply::json(&out))
+}
+
+/// A file's `progress`: how much of it is here. While the files are checked (issue #9), what the
+/// check has found whole of it so far, as qBittorrent's: nothing before the check comes to it, and
+/// a file it went past is not whole for having been read (`bolttorrent_check` says where it is).
+fn file_progress(f: &FileRow) -> f64 {
+    if f.length == 0 {
+        1.0
+    } else {
+        (f.have_bytes as f64 / f.length as f64).min(1.0)
+    }
+}
+
+/// `bolttorrent_check` of a file in `torrents/files`.
+fn check_word(c: FileCheck) -> &'static str {
+    match c {
+        FileCheck::Waiting => "waiting",
+        FileCheck::Reading { .. } => "checking",
+        FileCheck::Checked { unreadable: true } => "unreadable",
+        FileCheck::Checked { unreadable: false } => "checked",
+    }
 }
 
 /// qBittorrent's file availability: the share of the file's pieces some connected peer has;
@@ -1259,8 +1336,7 @@ async fn rename_path(ctx: &Ctx<'_>) -> ApiResult {
         .ok_or_else(|| bad("Missing required parameter: 'newPath'"))?
         .trim()
         .replace('\\', "/");
-    let info = qb::static_info(ctx.state, &t.info_hash);
-    let root = qb::root_name(&t, &info);
+    let root = qb::root_name(&t);
     let inside = |p: &str| -> Result<Vec<String>, ApiError> {
         let mut parts: Vec<String> = p
             .split('/')
@@ -1415,5 +1491,37 @@ mod tests {
              filename*=UTF-8''%D0%A4%D0%B8%D0%BB%D1%8C%D0%BC_%20_1__.torrent"
         );
         assert!(hyper::header::HeaderValue::from_str(&h).is_ok());
+    }
+
+    /// Issue #9: while the files are checked, a file's progress is what the check found whole of
+    /// it so far, never more; `bolttorrent_check` says where the check is with it.
+    #[test]
+    fn a_file_in_a_check_shows_what_the_check_found() {
+        let file = |have, check| FileRow {
+            index: 0,
+            path: vec!["a.mkv".to_owned()],
+            length: 200,
+            have_bytes: have,
+            included: true,
+            priority: bolttorrent_core::FilePriority::Normal,
+            folder: None,
+            check,
+        };
+        assert_eq!(file_progress(&file(200, None)), 1.0);
+        assert_eq!(file_progress(&file(50, None)), 0.25);
+        // Not come to yet: nothing found (the engine says 0 then, whatever was there before).
+        assert_eq!(file_progress(&file(0, Some(FileCheck::Waiting))), 0.0);
+        assert_eq!(check_word(FileCheck::Waiting), "waiting");
+        // Read now: 150 of 200 read, 100 of them whole.
+        let reading = FileCheck::Reading { checked: Some(150) };
+        assert_eq!(file_progress(&file(100, Some(reading))), 0.5);
+        assert_eq!(check_word(reading), "checking");
+        // Gone past: 93 % whole is not all of it, an unreadable one has nothing.
+        let read = FileCheck::Checked { unreadable: false };
+        assert_eq!(file_progress(&file(186, Some(read))), 0.93);
+        assert_eq!(check_word(read), "checked");
+        let bad = FileCheck::Checked { unreadable: true };
+        assert_eq!(file_progress(&file(0, Some(bad))), 0.0);
+        assert_eq!(check_word(bad), "unreadable");
     }
 }

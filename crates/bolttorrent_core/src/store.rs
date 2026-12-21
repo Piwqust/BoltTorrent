@@ -1,7 +1,10 @@
 //! The list of torrents being seeded, kept in `seeds.json`. It is the source of truth: the
 //! sessions are rebuilt from it when they start.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
 pub mod recovery;
 mod reserve;
 mod writer;
@@ -125,6 +128,10 @@ pub struct EngineSettings {
     pub incomplete_folder: Option<PathBuf>,
     /// Intake: a file still downloading is named `<name>.!qB` (`disk::INCOMPLETE_EXT`).
     pub incomplete_ext: bool,
+    /// Intake: each finished file goes from the folder for incomplete downloads to the
+    /// download's own folder at once, the rest downloads on (`engine/moves/files.rs`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub move_completed_files: bool,
     /// Share limit action, inactive seeding time, "match all", the overall queue cap and the
     /// slow-torrent exemption (`share`).
     pub share: crate::share::ShareSettings,
@@ -176,6 +183,7 @@ impl Default for EngineSettings {
             preallocate: false,
             incomplete_folder: None,
             incomplete_ext: false,
+            move_completed_files: false,
             share: Default::default(),
             rules: Default::default(),
             alt: Default::default(),
@@ -212,6 +220,10 @@ fn is_zero(n: &u32) -> bool {
 fn is_zero_secs(n: &u64) -> bool {
     *n == 0
 }
+
+/// The rules a torrent added now has its names read by (`Seed::names`): `name.utf-8` and
+/// `path.utf-8` where it has them.
+pub const NAMES_NOW: u32 = 1;
 
 impl DayTotals {
     /// Adds a second of traffic: `air` is Air's part of it, `hour` the local hour it came in
@@ -601,6 +613,41 @@ pub struct Seed {
     /// last byte.
     #[serde(default, skip_serializing_if = "is_zero_secs")]
     pub stalled_secs: u64,
+    /// Intake: files that are in another folder than `folder` for a while, the folder for
+    /// incomplete downloads or the download's own one (`Seed::file_folder`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<Split>,
+    /// The rules its .torrent's names are read by (`Seed::name_rules`), as when it was added:
+    /// 0 in a record from before `name.utf-8` was read, whose files keep the names they got
+    /// then; `NAMES_NOW` in a new one. Nothing on the disk is renamed when the rules change.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub names: u32,
+    /// What the last part of `folder` is: a folder of its own, the folder it was found in, or
+    /// none (its files lie straight in `folder`). None in a record from before it was kept:
+    /// `Seed::root` says it by the layout then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<crate::adding::Root>,
+    /// Intake: its folder was pointed at by hand ("Use existing folder…", issue #14). It stays
+    /// there: no move to the folder for completed downloads, no category folder. A move asked
+    /// for ("Move files…") still takes it elsewhere.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folder_by_hand: bool,
+    /// Intake: the folder pointed at by hand holds only a part of its files, found so. It stays
+    /// paused until the user lets the rest download there (`Engine::download_rest`); a plain
+    /// start is refused meanwhile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found_part: Option<crate::status::FoundFiles>,
+}
+
+/// Files of a download kept apart from its folder: the new files of a finished download in the
+/// folder for incomplete downloads, or the finished files of one still downloading there,
+/// already in the download's own folder.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Split {
+    /// Taken like `Seed::folder`: a multi-file torrent's own folder is part of it.
+    pub folder: PathBuf,
+    /// By torrent file index.
+    pub files: BTreeSet<usize>,
 }
 
 /// `PauseReason::Session` goes to the file as `manual` (with `Seed::session_paused`).
@@ -616,6 +663,59 @@ fn pause_reason_compat<S: serde::Serializer>(
 }
 
 impl Seed {
+    /// How its .torrent's names are read (`names`): every time the torrent is read again, at a
+    /// start, by Air, for a rename, the Web API.
+    pub fn name_rules(&self) -> librqbit::NameRules {
+        match self.names {
+            0 => librqbit::NameRules::Legacy,
+            _ => librqbit::NameRules::Utf8,
+        }
+    }
+
+    /// What the last part of `folder` is (`adding::Root`). A record from before it was kept
+    /// says it by its layout, as then: its own folder when its files were put in one, the
+    /// folder Air found a multi-file torrent in.
+    pub fn root(&self, multi_file: bool) -> crate::adding::Root {
+        use crate::adding::Root;
+        match (self.root, self.kind) {
+            (Some(root), _) => root,
+            (None, Kind::Air) if multi_file => Root::Found,
+            (None, Kind::Air) => Root::None,
+            (None, Kind::Intake) => crate::adding::root_of(self.layout, multi_file),
+        }
+    }
+
+    /// The name of its root folder, the last part of `folder`; None when its files lie
+    /// straight in `folder`.
+    pub fn root_name(&self, multi_file: bool) -> Option<&std::ffi::OsStr> {
+        match self.root(multi_file) {
+            crate::adding::Root::None => None,
+            _ => self.folder.file_name(),
+        }
+    }
+
+    /// Where its files are when it is put into `base`: its root folder goes along by its name.
+    pub fn content_in(&self, multi_file: bool, base: &Path) -> PathBuf {
+        match self.root_name(multi_file) {
+            Some(name) => base.join(name),
+            None => base.to_owned(),
+        }
+    }
+
+    /// Where it goes once finished, if anywhere: `global`, the folder for completed downloads,
+    /// or the folder it was added for while it downloads in the one for incomplete downloads.
+    /// A folder pointed at by hand stays where it is.
+    pub fn done_folder<'a>(&'a self, global: Option<&'a PathBuf>) -> Option<&'a PathBuf> {
+        let global = global.filter(|_| !self.folder_by_hand);
+        global.or(self.final_folder.as_ref())
+    }
+
+    /// Its folder was made for it (`Root::Own`): it goes with its files once empty. A folder
+    /// chosen or found stays.
+    pub fn owns_folder(&self, multi_file: bool) -> bool {
+        self.root(multi_file) == crate::adding::Root::Own
+    }
+
     pub(crate) fn set_pause_reason(&mut self, reason: Option<PauseReason>) {
         self.pause_reason = reason;
         self.paused = reason.is_some();
@@ -625,6 +725,56 @@ impl Seed {
     /// The name shown in the list and the journal.
     pub fn shown_name(&self) -> &str {
         self.display_name.as_deref().unwrap_or(&self.name)
+    }
+
+    /// The folder file `index` is in now: `folder`, or the other one for a file in `split`.
+    pub fn file_folder(&self, index: usize) -> &Path {
+        match &self.split {
+            Some(split) if split.files.contains(&index) => &split.folder,
+            _ => &self.folder,
+        }
+    }
+
+    /// Notes that `files` are in `folder` now. Refused when that would leave the download's
+    /// files in three folders: the list could not say where each one is.
+    pub(crate) fn put_files(&mut self, files: &BTreeSet<usize>, folder: &Path) -> anyhow::Result<()> {
+        if folder == self.folder {
+            if let Some(split) = &mut self.split {
+                split.files.retain(|i| !files.contains(i));
+                if split.files.is_empty() {
+                    self.split = None;
+                }
+            }
+            return Ok(());
+        }
+        let kept = match self.split.take() {
+            None => Split {
+                folder: folder.to_owned(),
+                files: files.clone(),
+            },
+            Some(mut split) if split.folder == folder => {
+                split.files.extend(files);
+                split
+            }
+            // All the files kept apart go to the new place.
+            Some(split) if split.files.is_subset(files) => Split {
+                folder: folder.to_owned(),
+                files: files.clone(),
+            },
+            Some(split) => {
+                let text = format!(
+                    "The files of \"{}\" would be in three folders: {}, {} and {}",
+                    self.shown_name(),
+                    self.folder.display(),
+                    split.folder.display(),
+                    folder.display()
+                );
+                self.split = Some(split);
+                anyhow::bail!(text);
+            }
+        };
+        self.split = Some(kept);
+        Ok(())
     }
 }
 
@@ -710,6 +860,11 @@ impl Store {
 
     /// Writes through a temporary file so a crash cannot leave half a file.
     fn write_direct(&self) -> anyhow::Result<()> {
+        #[cfg(test)]
+        if let Some((_, left)) = FAILING_SAVES.lock().iter_mut().find(|(p, _)| *p == self.path) {
+            anyhow::ensure!(*left > 0, "Could not save {}: a test said so", self.path.display());
+            *left -= 1;
+        }
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -749,6 +904,25 @@ impl Store {
             }
         }
     }
+}
+
+/// Lists whose saves fail from some save on, by their path: how many saves still go well. A save
+/// that fails after one that worked is what moving a seeds.json out of the way cannot make.
+#[cfg(test)]
+static FAILING_SAVES: parking_lot::Mutex<Vec<(PathBuf, usize)>> = parking_lot::Mutex::new(Vec::new());
+
+/// Tests: the saves of the list at `list` fail once `good` more have gone well, until
+/// `saves_work_again`.
+#[cfg(test)]
+pub(crate) fn saves_fail_after(list: &Path, good: usize) {
+    let mut failing = FAILING_SAVES.lock();
+    failing.retain(|(p, _)| p != list);
+    failing.push((list.to_owned(), good));
+}
+
+#[cfg(test)]
+pub(crate) fn saves_work_again(list: &Path) {
+    FAILING_SAVES.lock().retain(|(p, _)| p != list);
 }
 
 /// Flush a complete JSON document before replacing the destination in the same folder.
@@ -797,11 +971,17 @@ fn write_generation<T: serde::de::DeserializeOwned>(path: &std::path::Path, byte
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
     use std::io::Write as _;
     let dir = path.parent().context("missing JSON file name")?;
-    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    // Not `NamedTempFile::new_in`: it marks its files temporary, and the list would keep the mark.
+    let mut file = tempfile::Builder::new().make_in(dir, |p| std::fs::File::create_new(p))?;
     file.write_all(bytes)?;
     // After a power cut a renamed file whose data was never flushed can read back as zeros.
     file.as_file().sync_all()?;
-    file.persist(path).map_err(|e| e.error)?;
+    // Not `persist`: its MoveFileEx says "Access is denied" while anything has the old file open,
+    // even a reader that lets it be replaced (another thread, the installer counting the torrents,
+    // the virus scan of the version written a moment before). `rename` then replaces it the way
+    // Unix does, where the drive allows.
+    std::fs::rename(file.path(), path)?;
+    file.disable_cleanup(true);
     Ok(())
 }
 
@@ -874,6 +1054,39 @@ mod tests {
         assert!(Store::load(path.clone()).is_err());
         assert!(!path.exists());
         assert_eq!(Store::load(backup).unwrap().seeds[0].name, "original");
+    }
+
+    /// Something reading the list at that moment (another thread, the installer, the virus scan
+    /// of the version just written) does not make a save fail with "Access is denied", and the
+    /// saved list is an ordinary file, not one marked temporary.
+    #[test]
+    fn a_save_replaces_a_list_that_is_open_for_reading() {
+        use std::io::Read as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("seeds.json");
+        let mut store = Store::load(path.clone()).unwrap();
+        store.save().unwrap();
+        // Opened as Rust and most programs open a file to read it: they let it be deleted.
+        let mut reader = std::fs::File::open(&path).unwrap();
+        store.seeds.push(Seed {
+            name: "new".into(),
+            ..Seed::default()
+        });
+        store.save().unwrap();
+        let mut old = String::new();
+        reader.read_to_string(&mut old).unwrap();
+        assert!(!old.contains("\"new\""), "the reader keeps the version it opened: {old}");
+        drop(reader);
+        assert_eq!(Store::load(path.clone()).unwrap().seeds[0].name, "new");
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt as _;
+            const TEMPORARY: u32 = 0x100;
+            for file in [&path, &path.with_extension("json.bak")] {
+                let attributes = std::fs::metadata(file).unwrap().file_attributes();
+                assert_eq!(attributes & TEMPORARY, 0, "{}", file.display());
+            }
+        }
     }
 
     #[test]
@@ -1215,5 +1428,33 @@ mod tests {
         let back = Store::load(path).unwrap();
         assert_eq!(back.seeds[0].pause_reason, Some(PauseReason::Session));
         assert!(back.seeds[0].session_paused && back.seeds[0].paused);
+    }
+
+    /// Where each file of a download is: its folder, or the one of the files kept apart. A
+    /// change that would leave them in three folders is refused and changes nothing.
+    #[test]
+    fn files_kept_apart_say_where_they_are() {
+        let (home, inc, other) = (Path::new("/h"), Path::new("/i"), Path::new("/o"));
+        let mut seed = Seed {
+            folder: home.to_owned(),
+            ..Default::default()
+        };
+        let text = serde_json::to_string(&seed).unwrap();
+        assert!(!text.contains("split"), "nothing written while nothing is apart");
+        seed.put_files(&[1, 2].into(), inc).unwrap();
+        assert_eq!((seed.file_folder(0), seed.file_folder(2)), (home, inc));
+        seed.put_files(&[3].into(), inc).unwrap();
+        let text = serde_json::to_string(&seed).unwrap();
+        let back: Seed = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.split, seed.split);
+        let before = seed.split.clone();
+        assert!(seed.put_files(&[1].into(), other).is_err());
+        assert_eq!(seed.split, before);
+        seed.put_files(&[1, 2, 3, 4].into(), other).unwrap();
+        assert_eq!(seed.file_folder(4), other);
+        seed.put_files(&[1, 2].into(), home).unwrap();
+        assert_eq!((seed.file_folder(1), seed.file_folder(3)), (home, other));
+        seed.put_files(&[3, 4].into(), home).unwrap();
+        assert_eq!(seed.split, None);
     }
 }

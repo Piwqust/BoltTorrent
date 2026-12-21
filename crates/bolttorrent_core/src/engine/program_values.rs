@@ -20,16 +20,16 @@ impl Engine {
     pub fn program_values(&self, hash: &str) -> anyhow::Result<ProgramValues> {
         let seed = self.shared.seed(hash)?;
         let meta = self.shared.metainfo(hash)?;
-        let root =
-            crate::adding::content_folder(seed.layout.unwrap_or_default(), &meta, &seed.folder);
-        let own = crate::adding::own_folder(seed.layout, &meta);
+        // Its folder is where the files are rooted, its own folder (or the one found) included.
+        let root = seed.folder.clone();
+        let rooted = seed.root_name(meta.multi_file).is_some();
         let content_path = match (meta.multi_file, meta.files.first()) {
             (false, Some(f)) => f.path.iter().fold(root.clone(), |p, part| p.join(part)),
             _ => root.clone(),
         };
         Ok(ProgramValues {
             content_path,
-            root_path: own.then_some(root),
+            root_path: rooted.then_some(root),
             files: meta.files.len(),
             tracker: effective_trackers(&seed, &meta)
                 .into_iter()

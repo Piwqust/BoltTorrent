@@ -63,6 +63,28 @@ pub struct ReadOnlyStorage {
     files: Vec<Arc<Entry>>,
 }
 
+impl ReadOnlyStorage {
+    /// BoltTorrent (issue #14): the files of a torrent where the caller says each one is, by
+    /// file index (None: it is not there, or a padding file). Each one there is opened for
+    /// reading now; one that cannot be opened reads as missing.
+    pub fn at(paths: Vec<Option<PathBuf>>) -> Self {
+        let files = paths
+            .into_iter()
+            .map(|path| {
+                let file = path.as_ref().and_then(|p| File::open(p).ok());
+                Arc::new(Entry {
+                    path: path.unwrap_or_default(),
+                    file,
+                })
+            })
+            .collect();
+        Self {
+            output_folder: PathBuf::new(),
+            files,
+        }
+    }
+}
+
 #[cfg(windows)]
 fn read_exact_at(f: &File, mut buf: &mut [u8], mut offset: u64) -> io::Result<()> {
     use std::os::windows::fs::FileExt;

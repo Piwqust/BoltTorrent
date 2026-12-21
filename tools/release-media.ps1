@@ -23,6 +23,7 @@ if (-not $Exe) { $Exe = Join-Path $root "dist\bolttorrent.exe" }
 $art = Join-Path $PSScriptRoot "release-art\$Version"
 if (-not (Test-Path "$art\cards.html")) { throw "no tools\release-art\$Version\cards.html: this version has no pictures yet (docs\RELEASING.md)" }
 if (-not $Work) { $Work = Join-Path $env:TEMP "bolttorrent-release-$Version" }
+$Exe, $Work = $Exe, $Work | ForEach-Object { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($_) }
 $media = Import-PowerShellDataFile "$art\media.psd1"
 $utf8 = New-Object Text.UTF8Encoding $false
 
@@ -33,6 +34,8 @@ New-Item -ItemType Directory -Force (Join-Path $clean "bolttorrent") | Out-Null
     '{"appearance":{"tablo_dark":"night","tablo_light":"paper","classic_dark":"classic-dark","classic_light":"classic-light"}}')
 $appData = $env:APPDATA
 $env:APPDATA = $clean
+# paths in media.psd1 (a layout, a .torrent) are from the repository's folder
+Push-Location $root
 try {
     if (-not $Reuse) {
         if (-not (Test-Path $Exe)) { throw "$Exe not found: build it with cargo build --release -p bolttorrent-desktop" }
@@ -65,4 +68,4 @@ try {
     [IO.File]::WriteAllText("$Work\films.json", ($films | ConvertTo-Json -Depth 4), $utf8)
     & py -3.12 -I -X utf8 "$PSScriptRoot\release-art\render.py" $Version --work $Work --out "$root\docs\media\releases\$Version" "--only=$($Only -join ",")"
     if ($LASTEXITCODE) { throw "render.py failed" }
-} finally { $env:APPDATA = $appData }
+} finally { $env:APPDATA = $appData; Pop-Location }

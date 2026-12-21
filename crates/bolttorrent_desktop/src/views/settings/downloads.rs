@@ -25,7 +25,7 @@ use crate::{
 
 /// What the settings search finds this section by (pages without rows; kept for the older
 /// section match).
-pub(super) const DOWNLOADS_KEYWORDS: &str = "add dialog paused stopped stop condition queue top duplicate merge trackers content layout subfolder excluded names extension automatic torrent management tmm category relocate recheck completion copy torrent recycle bin trash delete remove folder folders watch categories move incomplete unfinished .!qb preallocate disk space добавление окно пауза остановить очередь первой повторное трекеры объединить раскладка подпапка исключённые имена расширение автоуправление категория перенос проверка завершение копия корзина удаление папка автопапки категории недокачанные незавершённые место диск";
+pub(super) const DOWNLOADS_KEYWORDS: &str = "add dialog paused stopped stop condition queue top duplicate merge trackers content layout subfolder excluded names extension automatic torrent management tmm category relocate recheck completion copy torrent recycle bin trash delete remove folder folders watch categories move incomplete unfinished .!qb one by one preallocate disk space добавление окно пауза остановить очередь первой повторное трекеры объединить раскладка подпапка исключённые имена расширение автоуправление категория перенос проверка завершение копия корзина удаление папка автопапки категории недокачанные незавершённые по одному место диск";
 
 /// The box of excluded names, made the first time the section is drawn.
 #[derive(Default)]

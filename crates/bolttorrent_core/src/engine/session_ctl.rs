@@ -171,8 +171,12 @@ impl Shared {
                 continue;
             }
             let files: Vec<std::path::PathBuf> = meta
-                .paths()
-                .flat_map(|(rel, _)| crate::disk::both_names(&seed.folder.join(rel)))
+                .files
+                .iter()
+                .flat_map(|f| {
+                    let rel: std::path::PathBuf = f.path.iter().collect();
+                    crate::disk::both_names(&seed.file_folder(f.index).join(rel))
+                })
                 .collect();
             tokio::task::spawn_blocking(move || {
                 let mut marked = 0;

@@ -1564,6 +1564,7 @@ mod tests {
             info_hash: Some("dddddddddddddddddddd".into()),
             name: None,
             text: String::new(),
+            hidden: false,
         });
         inp.feeds = 1;
         inp.rules = 1;

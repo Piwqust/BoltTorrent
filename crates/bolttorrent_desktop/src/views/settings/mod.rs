@@ -137,6 +137,8 @@ pub(super) enum Key {
     ShutdownSecs,
     LogBackupKib,
     LogKeep,
+    /// Downloads whose files are checked at once.
+    MaxChecking,
     /// The first DHT nodes (text).
     DhtNodes,
     /// The lock's new password (Enter saves its hash).

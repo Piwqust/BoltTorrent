@@ -14,9 +14,11 @@ use crate::adding::{self, AddingSettings, ContentLayout, Filed, RemoveMode, Stop
 #[derive(Default)]
 pub(super) struct Pending {
     /// Downloads to check again ("Recheck torrents on completion").
-    rechecks: Mutex<Vec<String>>,
+    pub(super) rechecks: Mutex<Vec<String>>,
     /// The torrent's own name and its saved .torrent file, to copy to `copy_finished_to`.
     copies: Mutex<Vec<(String, PathBuf)>>,
+    /// Finished files of downloads still downloading, moved to their folder one by one.
+    pub(super) files: super::moves::files::FileMoves,
 }
 
 /// What `plan_add` decided for one add.
@@ -29,6 +31,8 @@ pub(super) struct Plan {
     pub stop_when_checked: bool,
     pub add_to_top: bool,
     pub skip_check: bool,
+    /// The name its own folder gets in place of the torrent's (`AddOptions::folder_name`).
+    pub folder_name: Option<String>,
 }
 
 /// The files of a removed download, deleted once the engine's lock is free.
@@ -38,6 +42,10 @@ pub(super) struct Deletion {
     pub mode: RemoveMode,
     /// Somebody is there to answer a question of Windows.
     pub attended: bool,
+    /// The originals moves of its files left that are its data
+    /// (`journal::originals_without_copies`): they go as its files go, once they can
+    /// (`Shared::hand_over_left`).
+    pub originals: Vec<PathBuf>,
 }
 
 impl Deletion {
@@ -46,8 +54,13 @@ impl Deletion {
     /// straight into (no folder of their own) stays. Returns the files that stay, and how many
     /// there were. Waits for the disk, and for the user when Windows asks him.
     fn run(self) -> (Vec<adding::Kept>, usize) {
-        let own = adding::own_folder(self.seed.layout, &self.meta);
-        let (files, dirs) = adding::removal_paths(&self.seed.folder, &self.meta, own);
+        let own = self.seed.owns_folder(self.meta.multi_file);
+        let (mut files, mut dirs) = (Vec::new(), Vec::new());
+        for (folder, meta) in places(&self.seed, &self.meta) {
+            let (f, d) = adding::removal_paths(&folder, &meta, own);
+            files.extend(f);
+            dirs.extend(d);
+        }
         let kept = match self.mode {
             RemoveMode::Delete => adding::delete(&files),
             RemoveMode::RecycleBin => adding::recycle(&files, self.attended),
@@ -58,6 +71,29 @@ impl Deletion {
         }
         (kept, files.len())
     }
+}
+
+/// The entry of `Shared::deleting` for the files a removed download kept apart.
+fn apart_key(hash: &str) -> String {
+    format!("{hash}/apart")
+}
+
+/// Where a download's files are: its folder with the files there, and the folder of the files
+/// it keeps apart for a while (`Seed::split`) with those. Only a file's own place is touched:
+/// a file of that name in the other folder is somebody else's.
+fn places(seed: &Seed, meta: &Arc<Metainfo>) -> Vec<(PathBuf, Arc<Metainfo>)> {
+    let Some(split) = &seed.split else {
+        return vec![(seed.folder.clone(), meta.clone())];
+    };
+    let mut home = (**meta).clone();
+    home.files.retain(|f| !split.files.contains(&f.index));
+    vec![
+        (seed.folder.clone(), Arc::new(home)),
+        (
+            split.folder.clone(),
+            Arc::new(paths::only_files(meta, &split.files)),
+        ),
+    ]
 }
 
 impl Engine {
@@ -205,6 +241,15 @@ impl Shared {
             req.folder = folder;
         }
         let layout = o.layout.unwrap_or(a.content_layout);
+        let folder_name = o.folder_name.as_deref().map(str::trim).filter(|n| !n.is_empty());
+        // One from another client is the folder its files are in already, checked as theirs.
+        if let Some(name) = folder_name
+            && o.carried.is_none()
+            && let Some(problem) = adding::folder_name_problem(name)
+        {
+            bail!("{}: \"{name}\"", problem.words());
+        }
+        let folder_name = folder_name.map(str::to_owned);
         if req.only_files.is_none() && !o.files_chosen {
             let excluded = adding::excluded_indices(
                 meta.files.iter().map(|f| (f.index, f.path.as_slice())),
@@ -243,6 +288,7 @@ impl Shared {
             stop_when_checked: stop == StopCondition::FilesChecked && !req.start_paused,
             add_to_top: o.add_to_top.unwrap_or(a.add_to_top),
             skip_check: o.skip_check,
+            folder_name,
         })
     }
 
@@ -406,14 +452,37 @@ impl Shared {
             });
         }
         let rechecks = std::mem::take(&mut *self.placing.rechecks.lock());
-        for hash in &rechecks {
-            if let Err(e) = self.recheck_locked(hash).await {
+        let mut later = Vec::new();
+        let mut checked = false;
+        for hash in rechecks {
+            if self.moving.lock().contains_key(&hash) && !self.held_moves.lock().contains_key(&hash)
+            {
+                // Its files are moving (to the folder for completed downloads, or one by one):
+                // checked once they are in their place, on a later tick.
+                later.push(hash);
+                continue;
+            }
+            checked = true;
+            if let Err(e) = self.recheck_locked(&hash).await {
                 tracing::warn!("Could not check the completed download again: {e:#}");
             } else {
                 tracing::info!("Checking the completed download {hash} again");
             }
         }
-        !rechecks.is_empty()
+        self.placing.rechecks.lock().extend(later);
+        checked
+    }
+
+    /// The names of the files of a download just taken off the list stay taken until
+    /// `delete_content` is done with them: in its folder and, for the files it kept apart, in
+    /// theirs.
+    pub(super) fn reserve_deletion(&self, seed: &Seed, meta: &Arc<Metainfo>) {
+        let mut deleting = self.deleting.lock();
+        deleting.insert(seed.info_hash.clone(), (seed.folder.clone(), meta.clone()));
+        if let Some(split) = &seed.split {
+            let apart = Arc::new(paths::only_files(meta, &split.files));
+            deleting.insert(apart_key(&seed.info_hash), (split.folder.clone(), apart));
+        }
     }
 
     /// The files of a download just taken off the list ("remove with files"). Call without
@@ -424,7 +493,11 @@ impl Shared {
         };
         let seed = deletion.seed.clone();
         let kept = tokio::task::spawn_blocking(move || deletion.run()).await;
-        self.deleting.lock().remove(&seed.info_hash);
+        {
+            let mut deleting = self.deleting.lock();
+            deleting.remove(&seed.info_hash);
+            deleting.remove(&apart_key(&seed.info_hash));
+        }
         let (kept, total) = kept.context("The files could not be deleted")?;
         let Some(first) = kept.first() else {
             return Ok(());
@@ -537,6 +610,11 @@ impl Shared {
 
     async fn set_save_path(self: &Arc<Self>, path: Option<PathBuf>) -> anyhow::Result<()> {
         let path = path.filter(|p| !p.as_os_str().is_empty() && p.is_absolute());
+        // Asked again on every start with the same folder: answered without waiting for the
+        // lock, which a starting session holds for minutes (the Web UI waited for it).
+        if self.store.lock().settings.adding.save_path == path {
+            return Ok(());
+        }
         let before = self.auto_folders();
         let had = {
             let _guard = self.op_lock.lock().await;
@@ -563,9 +641,15 @@ impl Shared {
     async fn set_auto_tmm(self: &Arc<Self>, hash: &str, on: bool) -> anyhow::Result<()> {
         {
             let _guard = self.op_lock.lock().await;
+            let seed = self.seed(hash)?;
             ensure!(
-                self.seed(hash)?.kind == Kind::Intake,
+                seed.kind == Kind::Intake,
                 "Automatic management is for downloads. Air seeds your files where they are"
+            );
+            ensure!(
+                !on || !seed.folder_by_hand,
+                "Its folder was pointed at by hand, and automatic management would move it. To \
+                 put it in its category's folder, move its files there with \"Move files\""
             );
             self.edit_seed(hash, |s| {
                 s.auto_tmm = on;
@@ -655,6 +739,10 @@ impl Shared {
         let Some(base) = auto_folder(&settings, seed.category.as_deref()) else {
             return Ok(());
         };
+        if seed.folder_by_hand {
+            // Pointed at by hand: it stays where it is (`set_auto_tmm` refuses to turn it on).
+            return Ok(());
+        }
         if seed.finished_unix.is_none() && seed.final_folder.is_some() {
             // Still in the folder for incomplete downloads: it moves when it is finished.
             let _guard = self.op_lock.lock().await;
@@ -671,7 +759,7 @@ impl Shared {
             Ok(meta) => meta,
             Err(_) => Arc::new(read_seed_metainfo(&seed)?.1),
         };
-        let target = adding::content_folder(seed.layout.unwrap_or_default(), &meta, &base);
+        let target = seed.content_in(meta.multi_file, &base);
         if path_key(&target)? == path_key(&seed.folder)? {
             return Ok(());
         }

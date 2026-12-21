@@ -118,7 +118,7 @@ macro_rules! for_the_main_window {
             OpenSearch, OpenSearchPlugins, FindTorrent, StartSelected, PauseSelected, ForceStart,
             RemoveSelected, ResumeAll, PauseAll, ToggleSession, QueueUpSelected,
             QueueDownSelected, QueueTop, QueueBottom, SelectAll, InvertSelection, Recheck,
-            Reannounce, EditTorrents, SetLocation, SuperSeed, AddPeersTo, OpenFolder,
+            Reannounce, EditTorrents, SetLocation, UseFolder, SuperSeed, AddPeersTo, OpenFolder,
             PlayTorrent, CopyName, CopyHash, CopyHashV2, CopyMagnet, CopyComment,
             CopyContentPath, ShowBothNets, ShowIntake, ShowAir, TogglePane, ToggleSide,
             AirSettings,

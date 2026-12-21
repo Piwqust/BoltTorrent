@@ -118,7 +118,8 @@ pub const HELP: &str = "bolttorrent: BoltTorrent's window on GPUI + GPUI Kit
   --q <text>                 the search window's query
   --indexers none            the search window starts without indexers
   --rss rules|test           the RSS window opens on its rules (test: and tests the first)
-  --src none                 the add dialog starts without a file
+  --src none|<file.torrent>  the add dialog starts without a file, or on this one
+  --folder-name <text>       the add dialog's folder name, typed in (for pictures)
   --bulk <n>                 pick n rows
   --toast countdown|error|info|achievement|all   show these toasts at start (for pictures)
   --stats-period 1d|7d|30d|12m|all   the period Statistics opens on
@@ -130,6 +131,7 @@ pub const HELP: &str = "bolttorrent: BoltTorrent's window on GPUI + GPUI Kit
              unwell          nobody gets into Air, downloads in trouble («Здоровье Эфира»)
              plain           no VPN and no Air: what most people see
              few             four seeds whose long names differ only at the end
+             found           a download pointed at a folder with a part of its files
   --reach none               nobody has reached Air yet
   --help                     show this help
 ";
@@ -225,7 +227,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                 out.scenario = Scenario::parse(&value("a scenario")?).ok_or_else(|| {
                     bad(
                         &key,
-                        "normal, lost, empty, starting, firstday, young, noadapter, troubles, unwell, plain, few or miles",
+                        "normal, lost, empty, starting, firstday, young, noadapter, troubles, unwell, plain, few, miles, loading, checks, found or waking",
                     )
                 })?
             }
@@ -244,7 +246,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                 )
             }
             "--open" => {
-                const OPEN: [&str; 28] = [
+                const OPEN: [&str; 29] = [
+                    // The question of "Use existing folder…" (issue #14), as for the torrent
+                    // picked and a folder under D:\Video.
+                    "usefolder",
                     // Settings → General → «Обновления».
                     "updates",
                     // The list «Что починить» (round 14).
@@ -320,12 +325,14 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
             }
             "--q" => out.start.q = Some(value("a query")?),
             "--src" => {
-                let v = value("none")?;
-                if v != "none" {
-                    return Err(bad(&key, "none"));
+                let v = value("none or a .torrent file")?;
+                if v == "none" {
+                    out.start.src_none = true;
+                } else {
+                    out.start.src = Some(v);
                 }
-                out.start.src_none = true;
             }
+            "--folder-name" => out.start.folder_name = Some(value("a folder name")?),
             "--bulk" => {
                 out.start.bulk = value("a number")?
                     .parse()

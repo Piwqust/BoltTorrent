@@ -14,14 +14,14 @@ use crate::{
     api::{Kind, StateName, Torrent},
     format::{bytes, percent, ratio, speed},
     i18n::{L, Lang, lang},
-    present::{Tone, copies, line, tone},
+    present::{Tone, copies, line, share_unknown, tone},
     theme::{self, Palette, glyph},
     views::{
         health_mark::{SIDE, sign},
         tablo::{
             anim,
             meters::{self, BarStyle},
-            state_icon,
+            torrent_icon,
         },
     },
 };
@@ -160,6 +160,10 @@ impl ListView {
     /// without a map, `fill` (the share as it glides to the latest, see [`fill_of`]) lit from
     /// the left.
     fn strip_cells(&self, t: &Torrent, n: usize, fill: f32) -> Vec<f32> {
+        // Its files wait for a check: what is there is not known yet.
+        if share_unknown(t) {
+            return vec![0.; n];
+        }
         if t.state.on_files() {
             return meters::cells_from_left(fill, n);
         }
@@ -235,7 +239,7 @@ impl ListView {
 
         let icon_c = if tn == Tone::Red {
             p.red
-        } else if sp > 0 || t.state.on_files() {
+        } else if sp > 0 || (t.state.on_files() && !t.check_waits()) {
             p.text
         } else {
             p.text_3
@@ -245,7 +249,7 @@ impl ListView {
             .flex()
             .justify_center()
             .flex_shrink_0()
-            .child(state_icon(t.state, 16., icon_c));
+            .child(torrent_icon(t, 16., icon_c));
 
         // The pills beside the name, and the room they leave it: a name cut short shows in
         // full on hover.
@@ -383,7 +387,8 @@ impl ListView {
                     .py(px(10.))
                     .flex_shrink_0()
                     .when(
-                        matches!(t.state, StateName::Paused | StateName::Queued),
+                        matches!(t.state, StateName::Paused | StateName::Queued)
+                            || t.check_waits(),
                         |d| d.opacity(0.55),
                     )
                     .child(strip)
@@ -392,14 +397,7 @@ impl ListView {
             }
         });
 
-        let (share, seed) = share_of(t);
-        let shares_now =
-            !t.state.on_files() && (t.kind == Kind::Air || t.finished || seed.is_some());
-        let pct = if shares_now {
-            ratio(copies(t))
-        } else {
-            percent(share)
-        };
+        let pct = row_figure(t);
         let pct_el = div()
             .w(px(48.))
             .flex_shrink_0()
@@ -674,6 +672,21 @@ fn fill_of(t: &Torrent) -> f32 {
     }
 }
 
+/// The number of a row: the copies given away of what is whole, else how much is here (or how far
+/// its check is). A dash while its files wait for a check: the percent would be the one it had
+/// before, or 0 %.
+fn row_figure(t: &Torrent) -> String {
+    let (share, seed) = share_of(t);
+    let shares_now = !t.state.on_files() && (t.kind == Kind::Air || t.finished || seed.is_some());
+    if shares_now {
+        ratio(copies(t))
+    } else if share_unknown(t) {
+        "—".to_owned()
+    } else {
+        percent(share)
+    }
+}
+
 /// Its strip is the road of copies: everything in Air, and a download that is here in full and
 /// gives itself away. One that its limit has stopped keeps the full bar of what is done.
 fn gives(t: &Torrent) -> bool {
@@ -686,7 +699,8 @@ fn gives(t: &Torrent) -> bool {
 }
 
 pub(super) fn progress_title(t: &Torrent) -> String {
-    if t.state == StateName::Moving {
+    // A check is no share of the pieces here: its line says how far it is, or why it waits.
+    if t.state.on_files() || share_unknown(t) {
         return crate::present::line(t, None);
     }
     let (share, seed) = share_of(t);

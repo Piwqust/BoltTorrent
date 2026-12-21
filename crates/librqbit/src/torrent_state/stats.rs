@@ -68,6 +68,56 @@ impl std::fmt::Display for TorrentStatsState {
     }
 }
 
+/// BoltTorrent (issue #9): what the check of the files is doing.
+#[derive(Clone, Copy, Serialize, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckPhase {
+    /// Nothing is read: the check waits for its turn, or it was paused (or ended) where
+    /// `CheckStats::position` says.
+    #[default]
+    Waiting,
+    /// The saved progress is taken after a few of its pieces in each file are read and found
+    /// whole (`CheckStats::sample_done` of `sample_total`).
+    Sample,
+    /// Every piece is read, in order.
+    Full,
+}
+
+/// BoltTorrent (issue #9): how far the check of the files has come, while the torrent is
+/// initializing. The check reads the pieces in their order, so its place tells the file it reads.
+#[derive(Clone, Copy, Serialize, Debug, Default, PartialEq, Eq)]
+pub struct CheckStats {
+    pub phase: CheckPhase,
+    /// Bytes of the torrent the check went past, in order (a sample: the start of the piece it
+    /// reads now).
+    pub position: u64,
+    pub sample_done: u32,
+    pub sample_total: u32,
+    /// The file being read now; None while nothing is read.
+    pub file: Option<CheckedFile>,
+}
+
+/// The file a check reads now: its index among the torrent's files (padding files counted),
+/// what of it the check went past, and its length.
+#[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
+pub struct CheckedFile {
+    pub index: usize,
+    pub checked: u64,
+    pub length: u64,
+}
+
+/// BoltTorrent (issue #9): what the check found of each file so far, in the torrent's order.
+#[derive(Clone, Serialize, Debug, Default, PartialEq, Eq)]
+pub struct CheckFiles {
+    pub stats: CheckStats,
+    /// Bytes of each file the check went past.
+    pub checked: Vec<u64>,
+    /// Bytes of each file in pieces found whole (a sample: the saved progress it checks).
+    pub good: Vec<u64>,
+    /// The file could not be read: its pieces are downloaded again.
+    pub unreadable: Vec<bool>,
+}
+
 #[derive(Serialize, Debug)]
 pub struct TorrentStats {
     // Flattens into `{ "state": "initializing", "paused": <bool> }` etc., so
@@ -82,6 +132,9 @@ pub struct TorrentStats {
     pub total_bytes: u64,
     pub finished: bool,
     pub live: Option<LiveStats>,
+    /// BoltTorrent: while initializing, how far the check of the files is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<CheckStats>,
 }
 
 impl std::fmt::Display for TorrentStats {
@@ -155,6 +208,7 @@ mod tests {
             total_bytes: 100,
             finished: false,
             live: None,
+            check: None,
         }
     }
 

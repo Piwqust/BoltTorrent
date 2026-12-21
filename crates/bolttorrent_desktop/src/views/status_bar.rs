@@ -303,7 +303,7 @@ impl Render for StatusBarView {
         });
 
         let keep = {
-            let mut tw = |s: Option<&str>| {
+            let tw = |s: Option<&str>| {
                 s.map_or(0., |s| {
                     text_width(window, &steady(s), theme::fs(11.5), FontWeight::NORMAL)
                 })

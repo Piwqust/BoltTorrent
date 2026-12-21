@@ -268,8 +268,9 @@ pub struct AppState {
     pub playing: std::sync::atomic::AtomicUsize,
     /// The local API listener, while it is on.
     pub api_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    /// Feeds and Torznab go over the regular network with this client, never Air's.
-    pub http: reqwest::Client,
+    /// Feeds, Torznab, plugin downloads and DynDNS go over the regular network with this
+    /// client, never Air's (`http`).
+    http_client: crate::route::Client,
     pub rss: crate::rss::Rss,
     pub indexers: crate::search::Indexers,
     pub schedule: crate::schedule::Scheduler,
@@ -370,8 +371,14 @@ impl AppState {
         }
         let quiet_upload_bps = u64::from(cfg.quiet_upload_kib) * 1024;
         let events = broadcast::channel(64).0;
+        let route = crate::route::Route::of(&engine);
         Self {
-            updates: crate::update::Updates::load(&data_dir, config_path, events.clone()),
+            updates: crate::update::Updates::load(
+                &data_dir,
+                config_path,
+                events.clone(),
+                route.clone(),
+            ),
             engine,
             rt,
             settings: Mutex::new(settings),
@@ -390,7 +397,7 @@ impl AppState {
             streams: Mutex::new(None),
             playing: std::sync::atomic::AtomicUsize::new(0),
             api_task: Mutex::new(None),
-            http: crate::feed::client(),
+            http_client: crate::route::Client::new(route.clone(), crate::feed::client),
             rss: crate::rss::Rss::load(&data_dir),
             indexers: crate::search::Indexers::load(&data_dir),
             schedule: crate::schedule::Scheduler::load(&data_dir),
@@ -399,8 +406,14 @@ impl AppState {
             damaged,
             webui: crate::webui::WebUi::load(&data_dir),
             alerts: crate::alerts::AlertStore::load(&data_dir),
-            plugins: crate::plugins::Plugins::load(&data_dir),
+            plugins: crate::plugins::Plugins::load(&data_dir).with_route(route),
         }
+    }
+
+    /// The client for feeds, Torznab, plugin downloads and DynDNS: the regular network, the way
+    /// of BoltTorrent's own requests (`route`), never Air's.
+    pub fn http(&self) -> reqwest::Client {
+        self.http_client.get()
     }
 
     /// Lays the page's settings over the current ones and keeps them, all under one lock, so two
@@ -562,6 +575,9 @@ fn busy(t: &TorrentRow) -> bool {
                 SeedState::Downloading
                     | SeedState::Queued
                     | SeedState::Checking { .. }
+                    | SeedState::CheckWaiting
+                    // Not loaded yet: whether it is done is not known.
+                    | SeedState::LoadWaiting
                     | SeedState::Moving { .. }
             ))
 }

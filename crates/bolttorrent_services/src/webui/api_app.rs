@@ -302,6 +302,7 @@ pub fn preferences(state: &AppState) -> Map<String, Value> {
         },
         "preallocate_all": s.preallocate,
         "incomplete_files_ext": s.incomplete_ext,
+        "move_completed_files_early": s.move_completed_files,
         "use_unwanted_folder": false,
         "auto_tmm_enabled": ad.auto_tmm,
         "torrent_changed_tmm_enabled": ad.on_category_change == TmmChange::Relocate,
@@ -381,6 +382,8 @@ pub fn preferences(state: &AppState) -> Map<String, Value> {
         "proxy_torrents_only": true,
         "proxy_rss": false,
         "proxy_misc": false,
+        // BoltTorrent's own: "Use the system proxy (HTTP_PROXY, HTTPS_PROXY)".
+        "bolttorrent_use_system_proxy": net.system_proxy,
         "ip_filter_enabled": s.blocklist.is_some(),
         "ip_filter_path": s.blocklist.clone().unwrap_or_default(),
         "ip_filter_trackers": false,
@@ -408,7 +411,7 @@ pub fn preferences(state: &AppState) -> Map<String, Value> {
         "lsd": s.intake_lsd,
         "encryption": encryption_number(s.intake_encryption),
         "anonymous_mode": net.anonymous,
-        "max_active_checking_torrents": 1,
+        "max_active_checking_torrents": s.behaviour.max_checking,
         "queueing_enabled": true,
         "max_active_downloads": if s.max_active_downloads >= ANY_DOWNLOADS {
             -1
@@ -667,7 +670,16 @@ fn lines(text: &str, cur: &[String]) -> Vec<String> {
 
 /// `app/setPreferences`: each group of keys with something new in it goes to the setting it
 /// belongs to through the same call the window uses. Unknown keys are accepted and ignored.
+/// A session that several of them restart (port, DHT, encryption, proxy…) restarts once, at
+/// the end: each restart attaches the whole list again.
 async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
+    let hold = ctx.state.engine.hold_restarts();
+    let result = set_preferences_now(ctx).await;
+    hold.finish().await;
+    result
+}
+
+async fn set_preferences_now(ctx: &mut Ctx<'_>) -> ApiResult {
     let raw = ctx.need("json")?;
     let obj: Map<String, Value> = match serde_json::from_str(raw) {
         Ok(Value::Object(m)) => m,
@@ -1017,6 +1029,7 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
         "temp_path_enabled",
         "temp_path",
         "incomplete_files_ext",
+        "move_completed_files_early",
     ]) {
         let folder = opt_path(
             j.bool("temp_path_enabled"),
@@ -1028,6 +1041,8 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
                 j.bool("preallocate_all").unwrap_or(s.preallocate),
                 folder,
                 j.bool("incomplete_files_ext").unwrap_or(s.incomplete_ext),
+                j.bool("move_completed_files_early")
+                    .unwrap_or(s.move_completed_files),
             )
             .await
             .map_err(err)?;
@@ -1112,6 +1127,15 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
     }
 
     // ---- queue and share limits
+    if let Some(n) = j.i64("max_active_checking_torrents")
+        && j.changed("max_active_checking_torrents")
+    {
+        // -1 (qBittorrent's "no limit") and anything above are the most BoltTorrent runs.
+        let most = bolttorrent_core::behaviour::MAX_CHECKING;
+        let mut b = s.behaviour.clone();
+        b.max_checking = u32::try_from(n).map_or(most, |n| n.clamp(1, most));
+        engine.set_behaviour(b).await.map_err(err)?;
+    }
     if let Some(n) = j.i64("max_active_downloads")
         && j.changed("max_active_downloads")
     {
@@ -1337,6 +1361,7 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
         "stop_tracker_timeout",
         "reannounce_when_address_changed",
         "validate_https_tracker_certificate",
+        "bolttorrent_use_system_proxy",
     ];
     if j.any(&net_keys) {
         let mut n = s.net.clone();
@@ -1380,6 +1405,7 @@ async fn set_preferences(ctx: &mut Ctx<'_>) -> ApiResult {
             "validate_https_tracker_certificate",
             n.validate_https_trackers,
         );
+        n.system_proxy = b("bolttorrent_use_system_proxy", n.system_proxy);
         engine.set_net_extras(n).await.map_err(err)?;
     }
     if let Some(list) = j.str("banned_IPs")

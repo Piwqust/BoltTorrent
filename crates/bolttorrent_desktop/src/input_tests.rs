@@ -1904,12 +1904,14 @@ fn an_adapter_counts_as_chosen_once_it_was_set_up(cx: &mut TestAppContext) {
     w.settle();
     w.update_model(|m, _| {
         let mut e = m.events.first().cloned().unwrap_or(crate::api::EngineEvent {
+            id: 1,
             at_unix: 1,
             kind: crate::api::EventKind::AdapterLost,
             info_hash: None,
             name: None,
             text: String::new(),
             scope: None,
+            hidden: false,
         });
         e.kind = crate::api::EventKind::AdapterLost;
         m.take_journal(vec![e]);
@@ -1936,6 +1938,30 @@ fn an_adapter_counts_as_chosen_once_it_was_set_up(cx: &mut TestAppContext) {
     );
     assert!(w.read(|m| !m.needs_adapter()));
     assert!(w.cx.debug_bounds("air-need-pick").is_none());
+}
+
+/// While the download session takes a long list, the title bar says its step and how far it got
+/// instead of a bare «Starting», and its tooltip where the downloads are (issue #12).
+#[gpui_kit::test]
+fn a_long_start_says_how_many_torrents_are_loaded(cx: &mut TestAppContext) {
+    let mut w = open_with(
+        cx,
+        Look::Tablo,
+        Scenario::Loading,
+        Prefs::default(),
+        StartOptions::default(),
+    );
+    w.update_model(|m, cx| m.set_mode(Kind::Intake, cx));
+    w.settle();
+    let startup = w.read(|m| m.snap.as_ref().and_then(|s| s.startup.clone())).unwrap();
+    assert_eq!(
+        (startup.step, startup.done, startup.total),
+        (crate::api::StartupStep::Loading, 1250, 3163)
+    );
+    let [label, tip] = w.read(crate::views::title_bar::pill_words);
+    assert!(label.contains("1250 / 3163 · 39%"), "{label}");
+    assert!(tip.contains("About 19\u{a0}min left") && tip.contains("Waiting to load 1913"), "{tip}");
+    assert!(tip.contains("seeding 136"), "{tip}");
 }
 
 /// The empty Intake says where downloads go and how much room is left; «Изменить» asks for a

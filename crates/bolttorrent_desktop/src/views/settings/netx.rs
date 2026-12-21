@@ -1,6 +1,6 @@
 //! Intake's network extras from qBittorrent 5.3 in Settings: trackers added to new downloads,
 //! the embedded tracker, announcing to trackers and the router's NAT-PMP status (Network), and
-//! anonymous mode and bans by range (Privacy). The values come from `Backend::net_extras`
+//! anonymous mode, the system proxy and bans by range (Privacy). The values come from `Backend::net_extras`
 //! when the section opens and go back with `set_net_extras`; each save says `saved`, so the
 //! toast offers «Отменить».
 
@@ -982,6 +982,65 @@ impl SettingsView {
         )
         .keywords("anonymous peer id client анонимность")
         .help(Term::Anonymous)
+    }
+
+    /// Privacy, under the SOCKS5 proxy: the proxy the environment gives every program
+    /// (HTTP_PROXY, HTTPS_PROXY), which BoltTorrent leaves alone unless this is on.
+    pub(super) fn system_proxy_row(
+        &mut self,
+        air: bool,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ui::Row {
+        let Some(view) = self.net.view.clone() else {
+            if self.net.failed {
+                return self.retry_row(
+                    "set-net-sysproxy-retry",
+                    L(
+                        "Couldn't read the system proxy setting",
+                        "Не удалось прочитать настройку системного прокси",
+                    ),
+                    p,
+                    cx,
+                    |this, cx| this.load_net_extras(cx),
+                );
+            }
+            return Self::loading_row("set-net-sysproxy-loading");
+        };
+        // The first sentence is what the row shows (the «?» card says the rest), so it is the
+        // one that says Air is left out.
+        let first = if air {
+            L(
+                "Trackers, .torrent links, RSS, search and updates go through the proxy that the HTTP_PROXY and HTTPS_PROXY variables set for all programs; seeding through the VPN never does.",
+                "Трекеры, ссылки на .torrent, RSS, поиск и обновления идут через прокси, который переменные HTTP_PROXY и HTTPS_PROXY задают всем программам; раздача через VPN\u{a0}— никогда.",
+            )
+        } else {
+            L(
+                "Trackers, .torrent links, RSS, search and updates go through the proxy that the HTTP_PROXY and HTTPS_PROXY variables set for all programs.",
+                "Трекеры, ссылки на .torrent, RSS, поиск и обновления идут через прокси, который переменные HTTP_PROXY и HTTPS_PROXY задают всем программам.",
+            )
+        };
+        let rest = L(
+            "Off: straight out, like the peers. With a SOCKS5 proxy above, trackers and links go through that one.",
+            "Выключено\u{a0}— напрямую, как и пиры. Если выше задан прокси SOCKS5, трекеры и ссылки идут через него.",
+        );
+        let hint = format!("{first} {rest}");
+        self.net_switch(
+            "set-net-sysproxy",
+            |s| &mut s.system_proxy,
+            &view.settings,
+            L(
+                "Use the system proxy (HTTP_PROXY, HTTPS_PROXY)",
+                "Использовать системный прокси (HTTP_PROXY, HTTPS_PROXY)",
+            ),
+            &hint,
+            p,
+            window,
+            cx,
+        )
+        .keywords("proxy system environment http_proxy https_proxy прокси системный переменные")
+        .help(Term::SystemProxy)
     }
 
     /// Privacy, under the banned peers: a box to ban an address, a CIDR block or a range.

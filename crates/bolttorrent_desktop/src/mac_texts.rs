@@ -280,6 +280,9 @@ mod tests {
             "Материал Windows 11: фон окна слегка окрашивается цветом картинки рабочего стола за ним.",
             "Off: Alt shows it for a while, as in other Windows programs.",
             "Выкл.: Alt ненадолго показывает её, как в\\u{a0}других программах Windows",
+            // a rule of Windows, said on a Mac as well: names are checked by it everywhere
+            "Windows keeps this name for a device",
+            "Это имя Windows оставляет для устройства",
             // windows, not Windows
             "Windows and search",
             "Windows",

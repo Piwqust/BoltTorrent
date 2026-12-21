@@ -205,6 +205,36 @@ fn pieces_share(t: &Torrent) -> f64 {
     }
 }
 
+/// Issue #9, under General's bars: the file the check reads now and how far into it, or why the
+/// check reads nothing (it waits its turn, or was paused midway), as Tablo's status line says it.
+fn check_line(t: &Torrent, p: &Palette) -> Option<gpui_kit::Stateful<Div>> {
+    let (icon, ink, line) = match crate::present::check_now(t) {
+        Some((word, what)) => ("scan-search", p.amber, format!("{word}: {what}")),
+        None => {
+            let (word, what) = crate::present::check_aside(t)?;
+            let icon = if t.check_waits() {
+                crate::views::tablo::CHECK_WAITS_SVG
+            } else {
+                "circle-pause"
+            };
+            (icon, p.text_3, format!("{word} · {what}"))
+        }
+    };
+    Some(
+        div()
+            .id("pane-check-file")
+            .debug_selector(|| "pane-check-file".to_owned())
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .min_w_0()
+            .text_color(p.text_2)
+            .child(theme::svg_icon(icon, 16., ink).flex_shrink_0())
+            .child(div().min_w_0().truncate().child(line.clone()))
+            .tooltip(ui::tip(line)),
+    )
+}
+
 impl DetailsView {
     /// The torrent's file count, once the Files tab has loaded it.
     pub fn pane_files_count(&self, hash: &str) -> Option<usize> {
@@ -332,6 +362,10 @@ impl DetailsView {
         let footer = (tab == PaneTab::Files)
             .then(|| self.render_files_apply(&t, &p, cx))
             .flatten();
+        // The files' header stays at the top while their lines scroll under it.
+        let pinned = (tab == PaneTab::Files)
+            .then(|| self.files_pinned_head(&t, &p, cx))
+            .flatten();
         // Tabs are switched often: the new one is simply there (the owner's rule: no motion
         // on tab switches).
         let body = div().child(body).into_any_element();
@@ -359,6 +393,7 @@ impl DetailsView {
                             .pb(px(16.))
                             .child(body),
                     )
+                    .children(pinned)
                     .children(crate::views::dialogs::scroll_thumb(&self.scroll, p.line_2)),
             )
             .children(footer)
@@ -387,6 +422,10 @@ impl DetailsView {
 
     /// The cells of the pieces bar.
     fn piece_cells(&self, t: &Torrent) -> Vec<f32> {
+        // Its files wait for a check: what is there is not known yet.
+        if crate::present::share_unknown(t) {
+            return vec![0.; CELLS];
+        }
         match (&self.haves, t.kind) {
             (Some(h), _) => meters::cells_of(h, CELLS),
             (None, Kind::Air) if t.state != StateName::Error => vec![1.; CELLS],
@@ -471,7 +510,9 @@ impl DetailsView {
         let of = |a: String, b: String| l2(format!("{a} of {b}"), format!("{a} из {b}"));
         let left = match t.eta_secs.filter(|_| t.down_bps > 0) {
             Some(s) => crate::format::eta(s),
-            None if t.finished || t.kind == Kind::Air => "—".to_owned(),
+            // Nothing is downloaded while the files are checked or wait for it, nor while it
+            // waits for its turn to be loaded.
+            None if crate::present::no_time_left(t) => "—".to_owned(),
             None => "∞".to_owned(),
         };
         let limit = t
@@ -516,7 +557,12 @@ impl DetailsView {
         };
         let pieces = match &self.info {
             Some(i) => {
-                let have = self.haves.as_ref().map(super::pieces::present);
+                // How many are here is not known while the files wait for a check.
+                let have = self
+                    .haves
+                    .as_ref()
+                    .filter(|_| !crate::present::share_unknown(t))
+                    .map(super::pieces::present);
                 let mut s = format!(
                     "{} × {}",
                     crate::views::classic::grouped(i.pieces as u64),
@@ -580,7 +626,11 @@ impl DetailsView {
             (L("Seeding time", "Время раздачи"), seeding),
             (
                 L("Downloaded", "Скачано"),
-                of(bytes(t.progress_bytes), bytes(t.selected_bytes)),
+                if crate::present::share_unknown(t) {
+                    "—".to_owned()
+                } else {
+                    of(bytes(t.progress_bytes), bytes(t.selected_bytes))
+                },
             ),
             (L("Uploaded", "Отдано"), bytes(t.uploaded_bytes)),
             (L("Ratio", "Рейтинг"), ratio),
@@ -737,6 +787,9 @@ impl DetailsView {
                     .child(div().flex_shrink_0().child(mend)),
             );
         }
+        if let Some(plate) = self.found_plate(t, true, p, cx) {
+            body = body.child(plate);
+        }
         if self.hash_copied {
             body = body.child(
                 div()
@@ -745,21 +798,29 @@ impl DetailsView {
                     .child(L("The hash is copied.", "Хеш скопирован.")),
             );
         }
+        // A share that waits for a check is not known: a dash, not the one it had or 0 %.
+        let done = if crate::present::share_unknown(t) {
+            "—".to_owned()
+        } else {
+            pct(share)
+        };
         body.child(
             div()
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(bar_row(L("Done", "Готово"), None, pieces_bar, pct(share)))
+                .child(bar_row(L("Done", "Готово"), None, pieces_bar, done))
                 .child(bar_row(
                     L("Availability", "Доступность"),
                     Some(Explain::new("pane-avail", &[Term::Availability], p)),
                     avail_bar,
                     two(avail),
-                )),
+                ))
+                .children(check_line(t, p)),
         )
         .child(grid)
         .child(self.render_about(t, p, window, cx))
+        .children(self.comment_menu_layer(window, p, cx))
         .into_any_element()
     }
 
@@ -794,7 +855,7 @@ impl DetailsView {
                 }
                 .to_owned(),
             ));
-            comment = i.comment.clone().filter(|c| !c.trim().is_empty());
+            comment = self.comment_text("pane-comment", p, cx);
             about.extend(super::v2::v2_facts(&t.info_hash, i));
         }
         if t.web_seeds > 0 {
@@ -849,8 +910,19 @@ impl DetailsView {
             grid = grid.child(c);
         }
         let mut out = div().flex().flex_col().gap(px(8.)).child(grid);
+        // The comment, the pane's whole width under the facts: a fact's line would cut it.
         if let Some(c) = comment {
-            out = out.child(fact(99, L("Comment", "Комментарий"), c));
+            out = out.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .pb(px(4.))
+                    .border_b_1()
+                    .border_color(p.line)
+                    .child(div().text_color(p.text_3).child(L("Comment", "Комментарий")))
+                    .child(div().text_color(p.text).child(c)),
+            );
         }
 
         let h = t.info_hash.clone();
@@ -900,7 +972,7 @@ impl DetailsView {
             .gap(px(12.))
             .child(buttons);
         if t.kind == Kind::Intake {
-            bar = bar.child(div().child(self.render_ratio(t, p, cx)).mt(px(-14.)));
+            bar = bar.child(div().child(self.render_ratio(t, p, window, cx)).mt(px(-14.)));
         }
         out.child(bar).into_any_element()
     }

@@ -2,7 +2,10 @@
 //! of solid runs where pieces are here over the track of the missing ones, and the count under
 //! it.
 
-use gpui_kit::{AnyElement, Hsla, IntoElement, ParentElement as _, Styled as _, div, px};
+use gpui_kit::{
+    AnyElement, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div,
+    px,
+};
 
 use crate::{
     api::Haves,
@@ -36,6 +39,7 @@ pub fn piece_map(haves: Option<&Haves>, failed: bool, _k: Hsla, p: &Palette) -> 
             p,
         )
         .mt_0()
+        .debug_selector(|| "pieces-after-check".to_owned())
         .into_any_element();
     }
     let n = CELLS * LINES;

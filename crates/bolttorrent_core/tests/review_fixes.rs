@@ -72,7 +72,7 @@ async fn a_failed_move_to_the_final_folder_is_not_retried_every_tick() {
     let engine = start(&cfg).await;
     let incomplete = tmp.path().join("incomplete");
     engine
-        .set_disk_options(false, Some(incomplete.clone()), false)
+        .set_disk_options(false, Some(incomplete.clone()), false, false)
         .await
         .unwrap();
     // A file where its folder would be made: the move cannot succeed.
@@ -170,7 +170,7 @@ async fn existing_data_is_not_sent_to_the_incomplete_folder() {
     let engine = start(&test_config(tmp.path())).await;
     let incomplete = tmp.path().join("incomplete");
     engine
-        .set_disk_options(false, Some(incomplete.clone()), true)
+        .set_disk_options(false, Some(incomplete.clone()), true, false)
         .await
         .unwrap();
     let name = tor.source_file.file_name().unwrap();

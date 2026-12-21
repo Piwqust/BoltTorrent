@@ -15,7 +15,9 @@ For maintainers. A release is a tag; GitHub Actions builds it, signs it and leav
 4. Send the version with its tag. `release.ps1` says which of the two ways is yours:
 
    - a checkout with `tools\publish.ps1` (the maintainer's working repository, whose own history stays
-     private): `tools\publish.ps1`, look at the commit it made, then `tools\publish.ps1 -Push`.
+     private): `tools\publish.ps1`, look at the commit it made, then `tools\publish.ps1 -Push`. The commit
+     carries `Fixes #N` for every issue done in this version and `Co-authored-by:` for everyone outside whose
+     commits it holds (`tools/github_tasks.py trailers`), so GitHub closes those issues and credits those people;
      **Never tag or push the working branch itself**: a tag takes its whole history along, and that
      cannot be taken back;
    - any other checkout, such as a fork:
@@ -31,6 +33,15 @@ For maintainers. A release is a tag; GitHub Actions builds it, signs it and leav
    press **Re-run failed jobs**: what is built already stays.
 6. Open the draft, try `bolttorrent-setup.exe` from it (and the `.dmg` on a Mac), press **Publish release**. Keep **Set as the latest
    release** on: installed copies look only at the latest one.
+7. `py -3.12 -I -X utf8 tools/github_tasks.py released 2.2.0 --notes notes.json`: every issue done in the version
+   gets the status Done and its own note from `notes.json` (`{"12": "…"}`, where `{url}` becomes the release link), every
+   pull request it carries is closed with its own thank-you, the milestone "Next release" becomes "2.2.0", and a new
+   "Next release" takes what is still in work.
+
+Between releases, issues and pull requests move with the same script: `take N` when work on them starts (In progress),
+`ready N` when the change is in the code (In review). `list` shows where everything stands. Each note is written for
+that one issue or pull request: the script refuses a very short note, one that repeats an earlier note, and one
+that fails the unslop lint (its path in `UNSLOP_LINT`; `--no-lint` for a note written without it).
 
 Published files never change. If something is wrong with a version, release the next one: an app
 never goes back to a lower version by itself.

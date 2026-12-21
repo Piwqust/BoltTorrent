@@ -14,10 +14,7 @@ use crate::{
     i18n::{L, Lang, lang},
     model::AppModel,
     theme::{self, Palette},
-    views::{
-        list::{actions as row_actions, menu::RowAct, sort::starts},
-        tablo::state_solid,
-    },
+    views::list::{actions as row_actions, menu::RowAct, sort::starts},
 };
 
 use super::ui::{self, Btn, look_of, tok, two};
@@ -107,7 +104,7 @@ pub fn render<V: 'static>(
                 .bg(lk.color.opacity(if p.dark { 0.14 } else { 0.1 }))
                 .text_size(theme::fs(12.))
                 .text_color(p.text)
-                .child(theme::svg_icon_as(lk.icon, 12., lk.color, state_solid(t.state)))
+                .child(theme::svg_icon_as(lk.icon, 12., lk.color, ui::solid(t)))
                 .child(word)
                 .child(div().text_color(p.text_2).child(n.to_string())),
         );

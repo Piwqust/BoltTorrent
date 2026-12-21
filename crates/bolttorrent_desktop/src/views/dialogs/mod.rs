@@ -19,6 +19,7 @@ pub mod logs_peers;
 pub mod quick;
 pub mod remove;
 pub mod session_stats;
+pub mod use_folder;
 
 use crate::theme::KeyStop as _;
 use std::{collections::HashSet, path::PathBuf, rc::Rc};
@@ -285,6 +286,74 @@ pub fn scroll_thumb(handle: &gpui_kit::ScrollHandle, color: Hsla) -> Option<Div>
             .rounded_full()
             .bg(color)
     })
+}
+
+/// The bin at the end of a row of a journal (`id`, also its debug selector): `run` clears the
+/// row, which only leaves the list (`AppModel::hide_events`, `AppModel::clear_journal_entry`),
+/// with «Отменить» in the toast. It shows under the pointer over its row (the group `row`) or
+/// with the keys on it: a bin on every line crowded the words and invited a stray click.
+pub fn clear_row(
+    id: String,
+    row: SharedString,
+    model: Entity<AppModel>,
+    run: impl Fn(&mut AppModel, &mut Context<AppModel>) + 'static,
+    p: &Palette,
+) -> Stateful<Div> {
+    icon_button(
+        id.clone(),
+        glyph_el(glyph::DELETE, 16.),
+        20.,
+        24.,
+        5.,
+        p.text_3,
+        p.red,
+        p,
+    )
+    .debug_selector(move || id)
+    // No taller than a line of text: the rows of Events keep their height.
+    .my(px(-4.))
+    .opacity(0.)
+    .group_hover(row, |s| s.opacity(1.))
+    .focus(|s| s.opacity(1.))
+    .tooltip(tip(L("Clear entry", "Убрать запись")))
+    .on_click(move |ev: &gpui_kit::ClickEvent, _, cx| {
+        // The second click of a double one lands on the row that moved up into this place.
+        if ev.click_count() < 2 {
+            model.update(cx, |m, cx| run(m, cx));
+        }
+    })
+}
+
+/// «Очистить всё» of a journal: asks `question` first, with what clearing does and does not do
+/// (`text`), then `run` clears the rows that were shown when the button was drawn (new ones
+/// that come while the question is open stay).
+pub fn clear_all(
+    id: &'static str,
+    label: &'static str,
+    question: &'static str,
+    text: &'static str,
+    model: Entity<AppModel>,
+    run: crate::model::ToastRun,
+    p: &Palette,
+) -> Stateful<Div> {
+    use crate::views::session_ctl::{Confirm, ask};
+
+    btn(id, Btn::Caution, Size::Sm, Some(glyph::DELETE), label, false, p).on_click(
+        move |_, _, cx| {
+            let run = run.clone();
+            model.update(cx, |m, cx| {
+                let question = Confirm {
+                    title: question.into(),
+                    text: text.into(),
+                    ok: L("Clear", "Очистить").into(),
+                    danger: true,
+                    other: None,
+                    run,
+                };
+                ask(m, question, cx);
+            });
+        },
+    )
 }
 
 /// An icon button `visual` px to the eye on a `hit` px target: the target grows into the free
@@ -1508,19 +1577,17 @@ pub fn save_torrents_dialog<V: 'static>(
     .detach();
 }
 
-/// Asks for a folder, then, one torrent after another, moves the downloads' files there
-/// (`air == false`) or has Air seed from it the files the owner already put there.
+/// Asks for a folder, then moves the downloads' files there, one after another. (Pointing a
+/// torrent at a folder that holds its files already is `use_folder`.)
 pub fn to_folder_dialog<V: 'static>(
     model: Entity<AppModel>,
     hashes: Vec<String>,
-    air: bool,
     cx: &mut Context<V>,
 ) {
     if hashes.is_empty() {
         return;
     }
-    let button = air.then(|| L("Seed from this folder", "Раздавать из этой папки"));
-    let rx = cx.prompt_for_paths(folder_prompt(button));
+    let rx = cx.prompt_for_paths(folder_prompt(None));
     let b = model.read(cx).backend();
     cx.spawn(async move |_: WeakEntity<V>, cx: &mut AsyncApp| {
         let Some(dir) = picked_folder(rx, &model, cx).await else {
@@ -1528,37 +1595,15 @@ pub fn to_folder_dialog<V: 'static>(
         };
         let mut errors = Vec::new();
         for h in &hashes {
-            let call = if air {
-                b.relocate(h, dir.clone())
-            } else {
-                b.move_storage(h, dir.clone())
-            };
-            if let Err(e) = call.await {
+            if let Err(e) = b.move_storage(h, dir.clone()).await {
                 errors.push(e);
             }
         }
         let n = hashes.len() - errors.len();
-        let (what, ok) = if air {
-            (
-                L(
-                    "Couldn't seed from the new folder",
-                    "Не удалось раздавать из новой папки",
-                ),
-                match lang() {
-                    Lang::En if n == 1 => format!("It seeds from {dir} once the check is done"),
-                    Lang::En => format!("{n} seed from {dir} once they are checked"),
-                    Lang::Ru if n == 1 => format!("Проверим файлы и раздадим из {dir}"),
-                    Lang::Ru => format!("Проверим файлы и раздадим из {dir}: {n}"),
-                },
-            )
-        } else {
-            (
-                L("Couldn't move the files", "Не удалось перенести файлы"),
-                match lang() {
-                    Lang::En => format!("Moved {n} to {dir}"),
-                    Lang::Ru => format!("Перенесено в {dir}: {n}"),
-                },
-            )
+        let what = L("Couldn't move the files", "Не удалось перенести файлы");
+        let ok = match lang() {
+            Lang::En => format!("Moved {n} to {dir}"),
+            Lang::Ru => format!("Перенесено в {dir}: {n}"),
         };
         model.update(cx, |m, cx| {
             crate::views::list::actions::report(m, what, hashes.len(), &errors, Some(ok), cx)

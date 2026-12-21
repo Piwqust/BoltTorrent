@@ -1648,7 +1648,7 @@ async fn refresh_all(
 ) -> Vec<anyhow::Result<usize>> {
     refresh_each(&state.rss, ids, |id| {
         let st = state.clone();
-        async move { st.rss.refresh_feed(&st.http, &id, whole).await }
+        async move { st.rss.refresh_feed(&st.http(), &id, whole).await }
     })
     .await
 }

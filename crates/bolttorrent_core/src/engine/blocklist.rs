@@ -85,9 +85,10 @@ impl Shared {
             let Some(source) = self.blocklist_source() else {
                 continue;
             };
+            let route = self.app_http_route();
             let loaded = tokio::select! {
                 _ = self.shutdown.cancelled() => return,
-                loaded = fetch_blocklist(&source) => loaded,
+                loaded = fetch_blocklist(&source, &route) => loaded,
             };
             match loaded {
                 Ok(list) => {
@@ -109,10 +110,13 @@ impl Shared {
 }
 
 /// Loads a blocklist (an http(s) URL is fetched over the regular network with a client of its
-/// own, never Air's).
-pub(super) async fn fetch_blocklist(source: &str) -> anyhow::Result<IpRanges> {
+/// own, the way of BoltTorrent's own requests, never Air's).
+pub(super) async fn fetch_blocklist(
+    source: &str,
+    route: &librqbit::HttpRoute,
+) -> anyhow::Result<IpRanges> {
     let load = async {
-        let list = IpRanges::load(source).await?;
+        let list = IpRanges::load(source, route).await?;
         // A page with an error in place of the list, for one.
         ensure!(!list.is_empty(), "there are no IP ranges in it");
         Ok(list)

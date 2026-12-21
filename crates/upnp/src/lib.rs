@@ -87,6 +87,15 @@ pub trait UpnpHttp: Send + Sync {
     ) -> BoxFuture<'static, anyhow::Result<(u16, String)>>;
 }
 
+/// BoltTorrent: the router is on the local network, reached straight: never through a proxy of
+/// the environment (HTTP_PROXY), which reqwest would otherwise follow by itself.
+fn lan_client() -> anyhow::Result<Client> {
+    Client::builder()
+        .no_proxy()
+        .build()
+        .context("error building the UPnP HTTP client")
+}
+
 async fn send_request(
     request: reqwest::RequestBuilder,
     http: Option<&dyn UpnpHttp>,
@@ -131,7 +140,7 @@ async fn forward_port(
         lease_duration.as_secs()
     );
 
-    let request = Client::new()
+    let request = lan_client()?
         .post(control_url)
         .header("Content-Type", "text/xml")
         .header(
@@ -318,7 +327,7 @@ async fn discover_services_with(
     location: Url,
     http: Option<&dyn UpnpHttp>,
 ) -> anyhow::Result<RootDesc> {
-    let (_, response) = send_request(Client::new().get(location.clone()), http).await?;
+    let (_, response) = send_request(lan_client()?.get(location.clone()), http).await?;
     trace!("received from {location}: {response}");
     let root_desc: RootDesc = quick_xml::de::from_str(&response)
         .context("failed to parse response body as xml")

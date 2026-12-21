@@ -56,6 +56,8 @@ mod dht_utils;
 mod error;
 pub mod file_info;
 mod file_ops;
+/// BoltTorrent: the way of each HTTP client, never reqwest's own look at the environment.
+mod http_proxy;
 mod ip_ranges;
 pub mod limits;
 mod listen;
@@ -67,6 +69,8 @@ mod peer_sources;
 pub mod peer_rules;
 mod piece_tracker;
 mod read_buf;
+/// BoltTorrent (issue #14): a full check that only reads the files.
+pub mod read_only_check;
 mod session;
 mod session_persistence;
 pub mod session_stats;
@@ -90,6 +94,7 @@ pub use create_torrent_file::{
     TorrentFormat, create_torrent,
 };
 pub use dht;
+pub use http_proxy::{EnvProxy, HttpRoute};
 pub use ip_ranges::IpRanges;
 pub use tracker_comms::TrackerOptions;
 pub use librqbit_core::Id20;
@@ -97,6 +102,7 @@ pub use librqbit_dualstack_sockets as dualstack;
 pub use librqbit_core::spawn_utils::spawn as librqbit_spawn;
 pub use listen::{ListenerMode, ListenerOptions};
 pub use mse::EncryptionMode;
+pub use read_only_check::{CheckedPieces, ReadOnlyCheck};
 pub use peer_connection::PeerConnectionOptions;
 pub use peer_rules::PeerRulesConfig;
 pub use session::{
@@ -108,8 +114,9 @@ pub use torrent_state::live::peer::stats::snapshot::{
     PeerStats, PeerStatsFilter, PeerStatsFilterState, PeerStatsSnapshot,
 };
 pub use torrent_state::{
-    FileStream, ManagedTorrent, ManagedTorrentShared, ManagedTorrentState, TorrentMetadata,
-    TorrentStateLive, TorrentStats, TorrentStatsState, TrackerStatus,
+    CheckFiles, CheckPhase, CheckStats, CheckedFile, FileStream, ManagedTorrent,
+    ManagedTorrentShared, ManagedTorrentState, TorrentMetadata, TorrentStateLive, TorrentStats,
+    TorrentStatsState, TrackerStatus,
 };
 pub use type_aliases::FileInfos;
 pub use torrent_state::live::peer::{

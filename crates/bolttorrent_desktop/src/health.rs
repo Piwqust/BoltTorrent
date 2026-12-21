@@ -1165,12 +1165,14 @@ mod tests {
 
     fn ev(at: u64, kind: EventKind, text: &str) -> EngineEvent {
         EngineEvent {
+            id: 0,
             at_unix: at,
             kind,
             info_hash: None,
             name: None,
             text: text.into(),
             scope: Some(Kind::Air),
+            hidden: false,
         }
     }
 

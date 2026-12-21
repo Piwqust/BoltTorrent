@@ -25,6 +25,7 @@ impl Services {
         preallocate: bool,
         incomplete_folder: Option<String>,
         incomplete_ext: bool,
+        move_completed_files: bool,
     ) -> Result<()> {
         let folder = incomplete_folder
             .map(|f| f.trim().to_owned())
@@ -32,7 +33,7 @@ impl Services {
             .map(PathBuf::from);
         self.state
             .engine
-            .set_disk_options(preallocate, folder, incomplete_ext)
+            .set_disk_options(preallocate, folder, incomplete_ext, move_completed_files)
             .await
     }
 }

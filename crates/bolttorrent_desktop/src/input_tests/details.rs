@@ -4,12 +4,13 @@
 use futures::executor::block_on;
 use gpui_kit::{Modifiers, TestAppContext, point, px};
 
-use super::{Win, open, open_on};
+use super::{Win, open, open_on, open_with};
 use crate::{
     api::{
         Kind, LimitChoice, SeedLimits, ShareAction, Torrent,
-        demo::{DemoBackend, DemoOptions},
+        demo::{DemoBackend, DemoOptions, Scenario},
     },
+    i18n::Lang,
     model::{AppModel, DetailsTab, PaneTab, StartOptions},
     prefs::{Look, Prefs},
 };
@@ -352,4 +353,582 @@ fn an_award_waits_for_the_window(cx: &mut TestAppContext) {
         m.set_shown(true, cx);
     });
     assert_eq!(w.read(|m| m.toasts.iter().filter(|t| t.awards == [one.award]).count()), 1);
+}
+
+/// The demo's private torrents carry a comment: the page of their release on the tracker.
+const LINK: &str = "https://bt.example.org/forum/viewtopic.php?t=6512340";
+const COMMENT: &str = "https://bt.example.org/forum/viewtopic.php?t=6512340\n\
+                       The description, screenshots and talk are there.";
+
+fn private(t: &Torrent) -> bool {
+    t.trackers.iter().any(|x| x.host.ends_with("example.org"))
+}
+
+/// Issue #7, once the comment is in sight: a click on its link opens the page, the right
+/// button's menu opens it too and copies the link or the whole comment, Esc closes it.
+fn the_comment_works(w: &mut Win) {
+    use gpui_kit::MouseButton;
+    w.tick_until("the comment is drawn", |w| w.drawn("comment-text"));
+    // In the middle of the window, or as near as the page goes: it is near its end.
+    let vp = w.cx.update(|window, _| window.viewport_size());
+    let mut last = None;
+    for _ in 0..60 {
+        let b = w.cx.debug_bounds("comment-text").unwrap();
+        let low = b.bottom() + px(10.) > vp.height - px(110.);
+        if !low && b.top() >= px(120.) || last == Some(b.top()) {
+            break;
+        }
+        last = Some(b.top());
+        w.cx.simulate_event(gpui_kit::ScrollEvent {
+            position: point(b.center().x, vp.height / 2.),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(if low { -80. } else { 60. }))),
+            modifiers: Modifiers::none(),
+            touch_phase: gpui_kit::TouchPhase::Moved,
+            source: gpui_kit::ScrollSource::Pointer,
+        });
+        w.settle();
+    }
+    let b = w.cx.debug_bounds("comment-text").unwrap();
+    // On the link: the comment's first line starts with it.
+    let on = b.origin + point(px(14.), px(6.));
+    // The test platform keeps the last address opened: a mark of none.
+    let none = |w: &mut Win| w.cx.update(|_, cx| cx.open_url("none:"));
+    none(w);
+    w.cx.simulate_click(on, Modifiers::none());
+    w.settle();
+    assert_eq!(w.cx.opened_url().as_deref(), Some(LINK), "a click opens it");
+    // A press that moves away selects; it opens nothing.
+    none(w);
+    w.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
+    w.cx.simulate_mouse_move(on + point(px(60.), px(0.)), Some(MouseButton::Left), Modifiers::none());
+    w.cx.simulate_mouse_up(on + point(px(60.), px(0.)), MouseButton::Left, Modifiers::none());
+    w.settle();
+    assert_eq!(w.cx.opened_url().as_deref(), Some("none:"), "a drag is no click");
+
+    let menu = |w: &mut Win| {
+        w.cx.simulate_mouse_down(on, MouseButton::Right, Modifiers::none());
+        w.cx.simulate_mouse_up(on, MouseButton::Right, Modifiers::none());
+        w.settle();
+    };
+    menu(w);
+    for item in ["comment-menu-open", "comment-menu-link", "comment-menu-copy"] {
+        assert!(w.drawn(item), "{item} is in the menu");
+    }
+    w.click_at("comment-menu-link");
+    assert_eq!(w.clipboard().as_deref(), Some(LINK));
+    assert!(!w.drawn("comment-menu-copy"), "the menu went");
+    w.clip("something else");
+    menu(w);
+    w.click_at("comment-menu-copy");
+    assert_eq!(w.clipboard().as_deref(), Some(COMMENT), "the whole comment");
+    menu(w);
+    none(w);
+    w.click_at("comment-menu-open");
+    assert_eq!(w.cx.opened_url().as_deref(), Some(LINK));
+    menu(w);
+    w.keys("escape");
+    assert!(!w.drawn("comment-menu-copy"), "Esc closes the menu");
+    // On the words under the link the menu only copies, and a click opens nothing.
+    let off = point(b.left() + px(14.), b.bottom() - px(6.));
+    none(w);
+    w.cx.simulate_click(off, Modifiers::none());
+    w.settle();
+    assert_eq!(w.cx.opened_url().as_deref(), Some("none:"));
+    w.cx.simulate_mouse_down(off, MouseButton::Right, Modifiers::none());
+    w.settle();
+    assert!(w.drawn("comment-menu-copy") && !w.drawn("comment-menu-open"));
+    w.keys("escape");
+}
+
+#[gpui_kit::test]
+fn the_comment_of_a_torrent_in_classics_pane(cx: &mut TestAppContext) {
+    let mut prefs = Prefs::default();
+    // The right dock is as high as the window: the comment is in sight without scrolling.
+    prefs.layout.classic.pane = crate::layout::PaneDock::Right;
+    let demo = std::sync::Arc::new(DemoBackend::without_clock(DemoOptions::default()));
+    let mut w = open_on(cx, Look::Classic, demo, prefs, StartOptions::default());
+    pane(&mut w, PaneTab::General, private);
+    the_comment_works(&mut w);
+}
+
+#[gpui_kit::test]
+fn the_comment_of_a_torrent_in_tablos_panel(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Tablo);
+    column(&mut w, DetailsTab::Overview, private);
+    the_comment_works(&mut w);
+}
+
+fn lessons(t: &Torrent) -> bool {
+    t.name.starts_with("Kdenlive")
+}
+
+/// Issue #8: a name in Classic's header orders the files by it, a second click turns the order
+/// round, another name starts from its own end; the order is kept in the layout.
+#[gpui_kit::test]
+fn classics_header_orders_the_files(cx: &mut TestAppContext) {
+    use crate::layout::{FileKey, FileOrder};
+    let mut w = open(cx, Look::Classic);
+    pane(&mut w, PaneTab::Files, lessons);
+    w.tick_until("the header is drawn", |w| w.drawn("ft-th-Size"));
+    assert!(w.drawn("ft-th-Priority") && w.drawn("ft-th-Left"), "a download's columns");
+    let kept = |w: &mut Win| w.read(|m| m.prefs.layout.files);
+    let order = |by, turned| FileOrder { by, turned };
+    assert_eq!(kept(&mut w), FileOrder::default());
+    w.click_at("ft-th-Size");
+    assert_eq!(kept(&mut w), order(FileKey::Size, false), "the biggest first");
+    w.click_at("ft-th-Size");
+    assert_eq!(kept(&mut w), order(FileKey::Size, true));
+    w.click_at("ft-th-Left");
+    assert_eq!(kept(&mut w), order(FileKey::Left, false));
+    w.click_at("ft-th-Name");
+    assert_eq!(kept(&mut w), FileOrder::default(), "the names from A");
+    // Scrolled down the list, the header stays at the top of the pane, and still orders.
+    let before = w.cx.debug_bounds("ft-th-Name").unwrap();
+    for _ in 0..4 {
+        w.cx.simulate_event(gpui_kit::ScrollEvent {
+            position: point(before.center().x, before.bottom() + px(40.)),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-80.))),
+            modifiers: Modifiers::none(),
+            touch_phase: gpui_kit::TouchPhase::Moved,
+            source: gpui_kit::ScrollSource::Pointer,
+        });
+        w.settle();
+    }
+    w.frames(2);
+    // The header over the lines went up out of the pane: the one drawn last is the pinned one,
+    // at the pane's top, under its tabs.
+    // It rose by what stood above it (the hint and the filter, about 90 px), not by all the
+    // pane scrolled (some 170 px): scrolled with the lines it would stand above the pane, under
+    // the torrents' table.
+    let pinned = w.cx.debug_bounds("ft-th-Name").unwrap();
+    assert!(pinned.top() < before.top(), "the lines scrolled: {before:?} → {pinned:?}");
+    assert!(before.top() - pinned.top() < px(120.), "{before:?} → {pinned:?}");
+    w.click_at("ft-th-Size");
+    assert_eq!(kept(&mut w), order(FileKey::Size, false), "the pinned header orders");
+    // A seed's files have no priority and nothing left: no such columns.
+    pane(&mut w, PaneTab::Files, |t| t.kind == Kind::Air && t.name.starts_with("Blender"));
+    w.tick_until("the seed's header is drawn", |w| w.drawn("ft-th-Size"));
+    assert!(!w.drawn("ft-th-Priority") && !w.drawn("ft-th-Left"));
+}
+
+fn checking(t: &Torrent) -> bool {
+    t.state == crate::api::StateName::Checking
+}
+
+/// Issue #9: the check of the files starts again at the first file (in sight at the top of the
+/// list); the files the engine says are being read, and the ones drawn with the «checking» mark.
+fn checked_from_the_start(w: &mut Win) -> String {
+    let hash = w.read(|m| {
+        let s = m.snap.as_ref().unwrap();
+        s.torrents.iter().find(|t| checking(t)).unwrap().info_hash.clone()
+    });
+    block_on(w.read(|m| m.backend()).recheck(&hash)).unwrap();
+    w.settle();
+    hash
+}
+
+fn check_marks(w: &mut Win, hash: &str) -> (Vec<u32>, Vec<u32>) {
+    use crate::api::FileCheck;
+    let rows = block_on(w.read(|m| m.backend()).files(hash)).unwrap();
+    let reading: Vec<u32> = rows
+        .iter()
+        .filter(|r| matches!(r.check, Some(FileCheck::Reading { .. })))
+        .map(|r| r.index)
+        .collect();
+    let drawn: Vec<u32> = rows
+        .iter()
+        .map(|r| r.index)
+        .filter(|i| {
+            let sel: &'static str = Box::leak(format!("ft-checking-{i}").into_boxed_str());
+            w.cx.debug_bounds(sel).is_some()
+        })
+        .collect();
+    (reading, drawn)
+}
+
+/// Issue #9 in Tablo: while a torrent's files are checked, the file being read carries the
+/// «checking» mark, and no other file does.
+#[gpui_kit::test]
+fn tablo_marks_the_file_being_checked(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Tablo);
+    let hash = checked_from_the_start(&mut w);
+    column(&mut w, DetailsTab::Files, checking);
+    w.tick_until("the file being checked is marked", |w| {
+        let (reading, drawn) = check_marks(w, &hash);
+        reading == [0] && drawn == reading
+    });
+}
+
+/// Issue #9 in Classic: the same mark in the Files tab, and General names the file being read
+/// under the bars.
+#[gpui_kit::test]
+fn classic_marks_the_file_being_checked(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Classic);
+    let hash = checked_from_the_start(&mut w);
+    pane(&mut w, PaneTab::Files, checking);
+    w.tick_until("the file being checked is marked", |w| {
+        let (reading, drawn) = check_marks(w, &hash);
+        reading == [0] && drawn == reading
+    });
+    pane(&mut w, PaneTab::General, checking);
+    w.tick_until("General names the file", |w| w.drawn("pane-check-file"));
+}
+
+fn full_check(t: &Torrent) -> bool {
+    checking(t) && t.check.as_ref().is_some_and(|c| c.phase == crate::api::CheckPhase::Full)
+}
+
+fn waits_for_check(t: &Torrent) -> bool {
+    t.check_waits()
+}
+
+fn check_paused(t: &Torrent) -> bool {
+    crate::present::check_paused(t)
+}
+
+/// `--scenario checks` (a check waiting, one full, one quick, one paused midway) in `look` and
+/// `lang` (the demo names the downloads and their files in it), the window `width` wide.
+fn checks(cx: &mut TestAppContext, look: Look, lang: Lang, width: f32) -> Win {
+    crate::i18n::set_lang(lang);
+    let mut w = open_with(cx, look, Scenario::Checks, Prefs::default(), StartOptions::default());
+    w.cx.simulate_resize(gpui_kit::size(px(width), px(1000.)));
+    w.frames(2);
+    w
+}
+
+fn bounds(w: &mut Win, selector: String) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+    let selector: &'static str = Box::leak(selector.into_boxed_str());
+    w.settle();
+    w.cx.debug_bounds(selector)
+}
+
+/// Issue #9 in Tablo, in both languages, narrow and wide: the line of the file being read ends
+/// with its «checking» mark and percent in the room of the size and the bar, so nothing covers
+/// its name, and in a narrow column the name is cut no shorter than its neighbours'.
+#[gpui_kit::test]
+fn tablo_keeps_the_name_of_the_file_being_read(cx: &mut TestAppContext) {
+    use crate::api::FileCheck;
+    let _lang = crate::i18n::TEST_LOCK.lock();
+    for (lang, width) in [(Lang::Ru, 960.), (Lang::En, 960.), (Lang::Ru, 1480.)] {
+        let at = format!("{lang:?}, {width} wide");
+        let mut w = checks(cx, Look::Tablo, lang, width);
+        let t = column(&mut w, DetailsTab::Files, full_check);
+        let rows = block_on(w.read(|m| m.backend()).files(&t.info_hash)).unwrap();
+        let read = rows
+            .iter()
+            .find(|r| matches!(r.check, Some(FileCheck::Reading { .. })))
+            .expect("the check reads a file");
+        let i = read.index;
+        w.tick_until("the file being read is drawn", |w| {
+            bounds(w, format!("ft-reading-{i}")).is_some()
+        });
+        let line = bounds(&mut w, format!("ft-line-{i}")).unwrap();
+        let name = bounds(&mut w, format!("ft-name-{i}")).unwrap();
+        let cell = bounds(&mut w, format!("ft-reading-{i}")).unwrap();
+        let mark = bounds(&mut w, format!("ft-checking-{i}")).unwrap();
+        // Beside the mark, or in a narrow panel on a line of its own above it.
+        assert!(
+            name.right() <= cell.left() || name.bottom() <= cell.top(),
+            "{at}: the name ends before the mark: {name:?} {cell:?}"
+        );
+        assert!(
+            cell.left() <= mark.left() && mark.right() <= line.right(),
+            "{at}: the mark is at the end of the line: {mark:?} in {line:?}"
+        );
+        assert!(name.size.width > px(0.), "{at}: the name is drawn");
+        if width > 1000. {
+            continue;
+        }
+        // A neighbour as deep in the tree, waiting for the check, with a long name too.
+        let next = rows
+            .iter()
+            .filter(|r| r.index != i && r.path.len() == read.path.len())
+            .filter(|r| r.check == Some(FileCheck::Waiting) && r.priority == read.priority)
+            .filter(|r| r.path.last().is_some_and(|n| !n.ends_with(".txt")))
+            .find_map(|r| bounds(&mut w, format!("ft-name-{}", r.index)))
+            .expect("a neighbour is drawn");
+        assert!(
+            name.size.width + px(0.5) >= next.size.width,
+            "{at}: the name of the file being read is cut no shorter: {name:?} {next:?}"
+        );
+    }
+    crate::i18n::set_lang(Lang::En);
+}
+
+/// Tablo's narrow panel, in both languages: a file's name has its line's whole width and its
+/// size and how far it is a line under it, so «01. Симфония № 1 ре минор…» reads where beside
+/// them it was cut to «01. С…». The file the check reads keeps its mark and percent and its
+/// size, nothing reaches past the end of a line.
+#[gpui_kit::test]
+fn a_narrow_panel_gives_a_files_name_a_line_of_its_own(cx: &mut TestAppContext) {
+    use crate::api::FileCheck;
+    let _lang = crate::i18n::TEST_LOCK.lock();
+    for lang in [Lang::Ru, Lang::En] {
+        let at = format!("{lang:?}");
+        let mut w = checks(cx, Look::Tablo, lang, 960.);
+        let t = column(&mut w, DetailsTab::Files, full_check);
+        let rows = block_on(w.read(|m| m.backend()).files(&t.info_hash)).unwrap();
+        let read = rows
+            .iter()
+            .find(|r| matches!(r.check, Some(FileCheck::Reading { .. })))
+            .expect("the check reads a file")
+            .index;
+        w.tick_until("the file being read is drawn", |w| {
+            bounds(w, format!("ft-reading-{read}")).is_some()
+        });
+        let mut seen = 0;
+        for r in &rows {
+            let i = r.index;
+            let Some(line) = bounds(&mut w, format!("ft-line-{i}")) else {
+                continue;
+            };
+            let name = bounds(&mut w, format!("ft-name-{i}")).unwrap();
+            let words = r.path.last().unwrap();
+            let whole = text_w(&mut w, words, 13., gpui_kit::FontWeight::NORMAL);
+            // What the line leaves the name: from where it starts to the line's end padding.
+            let room = line.right() - px(16.) - name.left();
+            assert!(
+                name.size.width + px(1.) >= whole.min(room),
+                "{at}: «{words}» has {:?} of {whole:?}, the line leaves it {room:?}",
+                name.size.width
+            );
+            let end = if i == read {
+                bounds(&mut w, format!("ft-reading-{i}"))
+            } else {
+                bounds(&mut w, format!("ft-p-{i}"))
+            }
+            .unwrap_or_else(|| panic!("{at}: file {i} says how far it is"));
+            let size = bounds(&mut w, format!("ft-size-{i}"))
+                .unwrap_or_else(|| panic!("{at}: file {i} shows its size"));
+            for (what, b) in [("its size", size), ("how far it is", end)] {
+                assert!(name.bottom() <= b.top(), "{at}: {what} is under «{words}»: {name:?} {b:?}");
+                assert!(b.right() <= line.right(), "{at}: {what} of «{words}» is in its line: {b:?} {line:?}");
+            }
+            assert!(size.right() <= end.left(), "{at}: «{words}»: {size:?} {end:?}");
+            seen += 1;
+        }
+        assert!(seen >= 5, "{at}: {seen} lines drawn");
+        let mark = bounds(&mut w, format!("ft-checking-{read}")).expect("the mark");
+        assert!(mark.size.width > px(0.), "{at}");
+        // Under the pointer the end of a line turns into the priority and Play, under the name
+        // and inside the line, which keeps its height.
+        let i = rows
+            .iter()
+            .map(|r| r.index)
+            .find(|&i| i != read && bounds(&mut w, format!("ft-line-{i}")).is_some())
+            .unwrap();
+        let line = bounds(&mut w, format!("ft-line-{i}")).unwrap();
+        w.cx.simulate_mouse_move(line.center(), None, gpui_kit::Modifiers::none());
+        w.tick_until("the line's controls come", |w| bounds(w, format!("ft-act-{i}")).is_some());
+        let act = bounds(&mut w, format!("ft-act-{i}")).unwrap();
+        let name = bounds(&mut w, format!("ft-name-{i}")).unwrap();
+        let now = bounds(&mut w, format!("ft-line-{i}")).unwrap();
+        assert!(name.bottom() <= act.top() + px(4.), "{at}: {name:?} {act:?}");
+        assert!(act.right() <= now.right(), "{at}: {act:?} {now:?}");
+        assert_eq!(now.size.height, line.size.height, "{at}: the line keeps its height");
+        assert!(bounds(&mut w, format!("ft-size-{i}")).is_some(), "{at}: the size stays");
+        w.cx.simulate_mouse_move(gpui_kit::point(px(5.), px(5.)), None, gpui_kit::Modifiers::none());
+    }
+    crate::i18n::set_lang(Lang::En);
+}
+
+/// Issues #9 and #10: a download waiting for its check, or paused midway in it, has nothing to
+/// show of what is whole: no file is marked as read, the piece map waits for the check, and
+/// Classic's columns of progress, what is left and time left have a dash.
+#[gpui_kit::test]
+fn a_check_waiting_or_paused_promises_no_share(cx: &mut TestAppContext) {
+    use crate::{api::FileCheck, layout::Column, views::classic::table::cell_text_of};
+    let _lang = crate::i18n::TEST_LOCK.lock();
+    let mut w = checks(cx, Look::Tablo, Lang::En, 1480.);
+    for like in [waits_for_check as fn(&Torrent) -> bool, check_paused] {
+        let t = column(&mut w, DetailsTab::Files, like);
+        let rows = block_on(w.read(|m| m.backend()).files(&t.info_hash)).unwrap();
+        assert!(rows.iter().all(|r| !matches!(r.check, Some(FileCheck::Reading { .. }))));
+        if t.check_waits() {
+            assert!(rows.iter().all(|r| r.check == Some(FileCheck::Waiting)), "{}", t.name);
+        } else {
+            // What the check found before the pause stays.
+            assert!(rows.iter().any(|r| matches!(r.check, Some(FileCheck::Checked { .. }))));
+        }
+        w.tick_until("the files are drawn", |w| {
+            rows.iter().any(|r| bounds(w, format!("ft-line-{}", r.index)).is_some())
+        });
+        for r in &rows {
+            assert!(bounds(&mut w, format!("ft-checking-{}", r.index)).is_none(), "{}", t.name);
+            assert!(bounds(&mut w, format!("ft-reading-{}", r.index)).is_none(), "{}", t.name);
+        }
+        column(&mut w, DetailsTab::Overview, like);
+        w.tick_until("the piece map waits for the check", |w| w.drawn("pieces-after-check"));
+        let numbers = std::collections::HashMap::new();
+        for c in [Column::Progress, Column::Left, Column::Eta] {
+            assert_eq!(cell_text_of(&numbers, c, &t, "").0, "—", "{c:?} of {}", t.name);
+        }
+    }
+}
+
+/// Issue #9 in Classic: General says under the bars why a check reads nothing (it waits its
+/// turn, or was paused) or which file it reads; a check paused midway marks no file, and
+/// resumed it starts over at the first.
+#[gpui_kit::test]
+fn classic_says_where_each_check_stands(cx: &mut TestAppContext) {
+    let _lang = crate::i18n::TEST_LOCK.lock();
+    let mut w = checks(cx, Look::Classic, Lang::En, 1480.);
+    for like in [waits_for_check as fn(&Torrent) -> bool, check_paused, full_check] {
+        let t = pane(&mut w, PaneTab::General, like);
+        w.tick_until(&format!("General says where the check of {} is", t.name), |w| {
+            w.drawn("pane-check-file")
+        });
+    }
+    let t = pane(&mut w, PaneTab::Files, full_check);
+    let hash = t.info_hash.clone();
+    w.tick_until("the file being checked is marked", |w| {
+        let (reading, drawn) = check_marks(w, &hash);
+        reading.len() == 1 && drawn == reading
+    });
+    let backend = w.read(|m| m.backend());
+    block_on(backend.set_paused(vec![hash.clone()], true)).unwrap();
+    w.tick_until("the window has the check paused", |w| {
+        w.read(|m| m.torrent(&hash).is_some_and(check_paused))
+    });
+    w.tick_until("no file is marked", |w| {
+        let (reading, drawn) = check_marks(w, &hash);
+        reading.is_empty() && drawn.is_empty()
+    });
+    pane(&mut w, PaneTab::General, check_paused);
+    w.tick_until("General says the check is paused", |w| w.drawn("pane-check-file"));
+    block_on(backend.set_paused(vec![hash.clone()], false)).unwrap();
+    pane(&mut w, PaneTab::Files, |t| t.info_hash == hash);
+    w.tick_until("the check starts over at the first file", |w| {
+        let (reading, drawn) = check_marks(w, &hash);
+        reading == [0] && drawn == reading
+    });
+    crate::i18n::set_lang(Lang::En);
+}
+
+/// Issue #8 in Tablo: the files' lines follow the order chosen, and ↑↓ turns it round.
+#[gpui_kit::test]
+fn tablos_files_follow_their_order_and_turn_round(cx: &mut TestAppContext) {
+    use crate::layout::{FileKey, FileOrder};
+    let mut w = open(cx, Look::Tablo);
+    let t = column(&mut w, DetailsTab::Files, lessons);
+    w.tick_until("the files are drawn", |w| w.drawn("ft-order-way"));
+    let rows = block_on(w.read(|m| m.backend()).files(&t.info_hash)).unwrap();
+    // The sizes of the files drawn, from the top down.
+    let sizes = |w: &mut Win| {
+        let mut seen: Vec<(f32, u64)> = rows
+            .iter()
+            .filter_map(|r| {
+                let sel: &'static str = Box::leak(format!("ft-line-{}", r.index).into_boxed_str());
+                w.cx.debug_bounds(sel).map(|b| (b.top().as_f32(), r.length))
+            })
+            .collect();
+        seen.sort_by(|a, b| a.0.total_cmp(&b.0));
+        seen.into_iter().map(|s| s.1).collect::<Vec<u64>>()
+    };
+    let start = sizes(&mut w);
+    assert!(start.len() >= 4, "{start:?}");
+    w.update_model(|m, cx| {
+        m.set_file_order(FileOrder { by: FileKey::Size, turned: false }, cx)
+    });
+    w.frames(2);
+    let big_first = sizes(&mut w);
+    assert!(big_first.is_sorted_by(|a, b| a >= b), "{big_first:?}");
+    assert_ne!(big_first, start, "the lines moved");
+    w.click_at("ft-order-way");
+    assert_eq!(
+        w.read(|m| m.prefs.layout.files),
+        FileOrder { by: FileKey::Size, turned: true }
+    );
+    w.frames(2);
+    let small_first = sizes(&mut w);
+    assert!(small_first.is_sorted(), "{small_first:?}");
+}
+
+/// How wide `text` is drawn at `size` in the window's text font.
+fn text_w(w: &mut Win, text: &str, size: f32, weight: gpui_kit::FontWeight) -> gpui_kit::Pixels {
+    w.cx.update(|window, _| {
+        px(crate::views::tablo::text_width(window, text, crate::theme::fs(size), weight))
+    })
+}
+
+/// Tablo's panel in both languages, in a narrow, a middle and a wide window: the words of a
+/// download's share limit stand on one line, beside its buttons or above them, never a word to
+/// a line nor a word broken in two.
+#[gpui_kit::test]
+fn the_share_limits_words_keep_whole(cx: &mut TestAppContext) {
+    use crate::i18n::L;
+    let _lang = crate::i18n::TEST_LOCK.lock();
+    for (lang, width) in [
+        (Lang::Ru, 960.),
+        (Lang::En, 960.),
+        (Lang::Ru, 1100.),
+        (Lang::En, 1100.),
+        (Lang::Ru, 1480.),
+        (Lang::En, 1480.),
+    ] {
+        let at = format!("{lang:?}, {width} wide");
+        crate::i18n::set_lang(lang);
+        let mut w = open(cx, Look::Tablo);
+        w.cx.simulate_resize(gpui_kit::size(px(width), px(1000.)));
+        column(&mut w, DetailsTab::Overview, |t| t.kind == Kind::Intake && !t.finished);
+        w.tick_until("the share limit is drawn", |w| w.drawn("dt-ratio-label"));
+        let words = w.cx.debug_bounds("dt-ratio-label").unwrap();
+        let seg = w.cx.debug_bounds("dt-ratio-seg").unwrap();
+        let label = L("After download, seed up to", "Раздавать после загрузки до");
+        let need = text_w(&mut w, label, 13., gpui_kit::FontWeight::NORMAL);
+        assert!(
+            words.size.width + px(0.5) >= need,
+            "{at}: the words have {:?} of the {need:?} they take on one line",
+            words.size.width
+        );
+        assert!(
+            words.bottom() <= seg.top() || words.right() <= seg.left(),
+            "{at}: the words and the buttons overlap: {words:?} {seg:?}"
+        );
+    }
+    crate::i18n::set_lang(Lang::En);
+}
+
+/// Tablo's panel in a 960 px window, both languages: what follows the state's word under the name
+/// is not cut for a download waiting for its check, one whose check was paused, one waiting to be
+/// loaded and one downloading. Where one line is too short for the whole status it takes a line of
+/// its own under the word.
+#[gpui_kit::test]
+fn the_panels_status_line_is_not_cut(cx: &mut TestAppContext) {
+    use crate::api::StateName;
+    type Like = fn(&Torrent) -> bool;
+    let _lang = crate::i18n::TEST_LOCK.lock();
+    let loading = |t: &Torrent| t.state == StateName::Loading;
+    let downloading = |t: &Torrent| t.state == StateName::Downloading && t.down_bps > 0;
+    for lang in [Lang::Ru, Lang::En] {
+        let at = format!("{lang:?}");
+        let mut w = checks(cx, Look::Tablo, lang, 960.);
+        let mut cases: Vec<(&mut Win, Like)> = Vec::new();
+        cases.push((&mut w, waits_for_check));
+        let mut w2 = checks(cx, Look::Tablo, lang, 960.);
+        cases.push((&mut w2, check_paused));
+        crate::i18n::set_lang(lang);
+        let mut w3 = open_with(cx, Look::Tablo, Scenario::Loading, Prefs::default(), StartOptions::default());
+        w3.cx.simulate_resize(gpui_kit::size(px(960.), px(1000.)));
+        w3.frames(2);
+        cases.push((&mut w3, loading));
+        let mut w4 = open_with(cx, Look::Tablo, Scenario::Loading, Prefs::default(), StartOptions::default());
+        w4.cx.simulate_resize(gpui_kit::size(px(960.), px(1000.)));
+        w4.frames(2);
+        cases.push((&mut w4, downloading));
+        for (w, like) in cases {
+            let t = column(w, DetailsTab::Overview, like);
+            w.tick_until("the status line is drawn", |w| w.drawn("panel-status-rest"));
+            let p = w.cx.update(|_, cx| crate::theme::colors(cx));
+            let (word, rest) = crate::views::details::status_words(&t, &p);
+            let drawn = w.cx.debug_bounds("panel-status-rest").unwrap();
+            let need = text_w(w, &rest, 12.5, gpui_kit::FontWeight::NORMAL);
+            assert!(
+                drawn.size.width + px(0.5) >= need,
+                "{at}, {word}: «{rest}» has {:?} of {need:?}",
+                drawn.size.width
+            );
+        }
+    }
+    crate::i18n::set_lang(Lang::En);
 }

@@ -41,6 +41,7 @@ pub enum Term {
     Reach,
     Anonymous,
     Proxy,
+    SystemProxy,
     Blocklist,
     Cidr,
     Prealloc,
@@ -499,6 +500,18 @@ pub fn help(t: Term) -> Help {
             )),
             None,
         ),
+        SystemProxy => h(
+            L("System proxy", "Системный прокси"),
+            L(
+                "A proxy that the HTTP_PROXY and HTTPS_PROXY variables give every program of this computer, often set by a VPN client or developer tools. Like qBittorrent, BoltTorrent leaves it alone unless this is on.",
+                "Прокси, который переменные HTTP_PROXY и HTTPS_PROXY задают всем программам этого компьютера; их часто ставят VPN-клиент или инструменты разработчика. Как и qBittorrent, BoltTorrent его не трогает, пока это не включено.",
+            ),
+            None,
+            Some(L(
+                "The peers never go through it: turned on, a download's trackers and its peers go different ways.",
+                "Пиры через него не ходят никогда: с этим включённым трекеры загрузки и её пиры идут разными путями.",
+            )),
+        ),
         Blocklist => h(
             L("IP blocklist", "Чёрный список IP"),
             L(
@@ -917,8 +930,8 @@ mod tests {
         let all = [
             Peer, Seed, Piece, Availability, Slot, Requests, Slow, Ratio, Miles, SeedTime, SuperSeed, Tracker, Tiers, Announce,
             AnnounceAddr, Dht, Pex, DhtNodes, Lsd, Utp, LanPeers, Overhead, Port, Upnp,
-            Encryption, Adapter, Networks, Reach, Anonymous, Proxy, Blocklist, Cidr, Prealloc,
-            QbExt, Watch, Torznab, Jackett, ApiKey, Plugins, RssRules, Repack, EpisodeFilter,
+            Encryption, Adapter, Networks, Reach, Anonymous, Proxy, SystemProxy, Blocklist, Cidr,
+            Prealloc, QbExt, Watch, Torznab, Jackett, ApiKey, Plugins, RssRules, Repack, EpisodeFilter,
             WebUi, HttpApi, Https, DynDns, Csrf, Clickjacking, HostHeader, ReverseProxy, Magnet,
             Metadata, Tmm, Layout, Masks, Motw, I2p, Sam, Tunnels, I2pMixed, Smtp, Tls, Quiet,
             Recheck, EmbeddedTracker, GeoIp, Mica,

@@ -211,18 +211,11 @@ impl GateView {
         )))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.adding.auto_tmm = !this.adding.auto_tmm;
-            if this.adding.auto_tmm {
-                this.by_hand = false;
-                let dir = this
-                    .model
-                    .read(cx)
-                    .app
-                    .as_ref()
-                    .map(|a| a.download_dir.clone())
-                    .unwrap_or_default();
-                this.folder = auto_folder(&cats, &this.category, &dir);
-                this.load_free(cx);
-            }
+            this.by_hand = false;
+            let auto = this.adding.auto_tmm;
+            let dir = this.model.read(cx).add_folder(auto);
+            this.folder = folder_of(auto, &cats, &this.category, &dir);
+            this.load_free(cx);
             cx.notify();
         }));
         let top = check(
@@ -316,6 +309,7 @@ mod tests {
                 file(1, "S/readme.txt"),
                 file(2, "S/LICENSE"),
             ],
+            multi_file: true,
             already: None,
             air: None,
             select_only: None,

@@ -32,7 +32,7 @@ use crate::{
     format::{NB, bytes, duration, percent, ratio, speed_parts, when},
     i18n::{L, Lang, lang},
     layout::{self, Column, GroupBy, ListTable},
-    present::{after_colon, copies, engine_text, state_word},
+    present::{after_colon, check_paused, copies, engine_text, share_unknown, state_word},
     theme::{self, KeyStop as _, Palette, glyph},
     views::{
         classic::{
@@ -43,7 +43,7 @@ use crate::{
         },
         drag,
         health_mark::sign,
-        tablo::{anim, figure::split_sign, meters, state_icon},
+        tablo::{anim, figure::split_sign, meters, torrent_icon},
     },
 };
 
@@ -270,6 +270,7 @@ fn words(t: &Torrent, queue: Option<u32>) -> Option<(String, Ink)> {
         },
         StateName::Seeding if t.forced => quiet(L("forced", "вне очереди")),
         StateName::Seeding => None,
+        StateName::Paused if check_paused(t) => quiet(L("check paused", "проверка на паузе")),
         _ => quiet(state_word(t)),
     }
 }
@@ -403,7 +404,7 @@ fn amount(c: Column, t: &Torrent) -> Option<u64> {
         Column::Size => t.total_bytes,
         Column::Uploaded => t.uploaded_bytes,
         Column::Downloaded => t.downloaded_bytes,
-        Column::Left if whole(t) => 0,
+        Column::Left if whole(t) || share_unknown(t) => 0,
         Column::Left => t.selected_bytes.saturating_sub(t.progress_bytes),
         Column::Down => t.down_bps,
         Column::Up => t.up_bps,
@@ -848,6 +849,10 @@ impl ListView {
         let (bar, text, nothing) = if whole(t) {
             let c = copies(t);
             (meters::copies_strip(c, room, p), ratio(c), c <= 0.)
+        } else if share_unknown(t) {
+            // Its files wait for a check: an empty track and a dash, not the share it had.
+            let bar = meters::meter(0., BAR_H, p.text, p.piece_miss);
+            (div().w(px(room)).child(bar.w_full()), "—".to_owned(), true)
         } else {
             let share = share_of(t).0;
             let bar = meters::meter(share as f32, BAR_H, p.text, p.piece_miss);
@@ -1130,12 +1135,12 @@ impl ListView {
         }
         let ink = if t.state == StateName::Error {
             p.red
-        } else if t.up_bps > 0 || t.down_bps > 0 || t.state.on_files() {
+        } else if t.up_bps > 0 || t.down_bps > 0 || (t.state.on_files() && !t.check_waits()) {
             p.text
         } else {
             p.text_3
         };
-        state_icon(t.state, ICON, ink).into_any_element()
+        torrent_icon(t, ICON, ink).into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]

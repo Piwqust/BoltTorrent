@@ -214,9 +214,64 @@ const SAYS: &[(&str, &str)] = &[
         "Choose the folder that holds the files",
         "Выберите папку, где лежат файлы",
     ),
+    // "Use existing folder…" (issue #14).
     (
-        "A download's files are moved with \"Move files\", which carries them over",
-        "Файлы загрузки переносит команда «Перенести файлы»",
+        "None of the files of \"{}\" are in {}. Nothing was changed",
+        "Ни одного файла «{}» нет в {}. Ничего не изменилось",
+    ),
+    (
+        "In {}, found {} of {} files with their sizes. Air seeds only complete originals, so nothing was changed",
+        "В {} нашлось файлов нужного размера: {} из {}. Эфир раздаёт только полные исходные файлы, поэтому ничего не изменилось",
+    ),
+    (
+        "Not a piece of its files in {} is what the torrent says. Nothing was changed",
+        "Ни один кусок её файлов в {} не совпадает с торрентом. Ничего не изменилось",
+    ),
+    (
+        "Some of its files in {} are not what the torrent says. Air seeds only complete originals, so nothing was changed",
+        "Часть её файлов в {} не совпадает с торрентом. Эфир раздаёт только полные исходные файлы, поэтому ничего не изменилось",
+    ),
+    (
+        "Its files are read from {} already. \"Check files\" checks them again",
+        "Её файлы и так читаются из {}. «Проверить файлы» проверит их заново",
+    ),
+    (
+        "Its files in {} are being checked. Wait until the check ends, or pause it",
+        "Её файлы в {} проверяются. Дождитесь конца проверки или поставьте раздачу на паузу",
+    ),
+    (
+        "The torrent changed meanwhile. Try again",
+        "Раздача тем временем изменилась. Попробуйте снова",
+    ),
+    (
+        "The torrent changed while its files were checked. Nothing was changed",
+        "Раздача изменилась, пока проверялись файлы. Ничего не изменилось",
+    ),
+    ("The check was stopped", "Проверка остановлена"),
+    ("Could not check the files", "Не удалось проверить файлы"),
+    (
+        "Could not stop the torrent to check the folder. Try again",
+        "Не удалось остановить раздачу, чтобы проверить папку. Попробуйте снова",
+    ),
+    (
+        "Could not clear the saved piece data of its folder",
+        "Не удалось сбросить сохранённые данные о кусках её прежней папки",
+    ),
+    (
+        "{} is not a valid folder path",
+        "{} — это не путь к папке",
+    ),
+    (
+        "Only a part of its files was found in the folder it was pointed at. To let BoltTorrent download the rest there, choose \"Download the rest here\"",
+        "В указанной папке нашлась только часть её файлов. Чтобы BoltTorrent докачал остальное туда же, выберите «Докачать недостающее сюда»",
+    ),
+    (
+        "Its folder was pointed at by hand, and automatic management would move it. To put it in its category's folder, move its files there with \"Move files\"",
+        "Её папка указана вручную, а автоуправление перенесло бы её. Чтобы положить раздачу в папку категории, перенесите файлы туда командой «Перенести файлы»",
+    ),
+    (
+        "Air only seeds and downloads nothing",
+        "Эфир только раздаёт и ничего не качает",
     ),
     (
         "Could not rename {} to {}",

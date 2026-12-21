@@ -126,6 +126,16 @@ fn settings_without_it_have_the_switch_alone(cx: &mut TestAppContext) {
     assert!(w.drawn("lay-tabs-row") && !w.drawn("lay-tabs-split"));
 }
 
+/// The checks at once count Air's torrents too (issue #17): once it is on, the setting says so.
+#[gpui_kit::test]
+fn the_checks_at_once_count_air_once_it_is_on(cx: &mut TestAppContext) {
+    let mut w = plain(cx, Look::Tablo, Prefs::default());
+    let says = |w: &mut Win| settings_rows(w, "vpn").iter().any(|r| r == "set-num-MaxChecking");
+    assert!(!says(&mut w));
+    w.update_model(|m, cx| m.set_air(true, cx));
+    assert!(says(&mut w));
+}
+
 /// Turned on in Settings, its rows come under the switch; «Отменить» turns it off again.
 #[gpui_kit::test]
 fn the_switch_brings_its_rows(cx: &mut TestAppContext) {

@@ -75,7 +75,7 @@ impl Lengths {
         torrent: &crate::torrent_metainfo::TorrentMetaV1Info<ByteBuf>,
     ) -> crate::Result<Lengths> {
         let total_length = torrent
-            .iter_file_details_raw(encoding_rs::UTF_8)?
+            .iter_file_details_raw(encoding_rs::UTF_8, &crate::torrent_metainfo::PLAIN_NAMES)?
             .try_fold(0u64, |acc, d| acc.checked_add(d.len))
             .ok_or(Error::BadTorrentTooLarge)?;
         Lengths::new(total_length, torrent.piece_length)

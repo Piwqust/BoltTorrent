@@ -21,12 +21,30 @@ struct T {
     dir: tempfile::TempDir,
 }
 
+/// A port nothing listens on, for the Web UI to take a moment later. Not one the system picks:
+/// those come from the range it gives outgoing connections (49152 and up on Windows and macOS),
+/// and a connection of another test, or of another test program, could get it in between
+/// ("Port 62951 is not available"). Each test program takes 200 ports of 20000-39999 for
+/// itself, held by a listener on the first of them while it runs, and gives each test its own.
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    use std::{net::TcpListener, sync::OnceLock};
+    static BLOCK: OnceLock<(TcpListener, std::sync::Mutex<u16>)> = OnceLock::new();
+    let (held, next) = BLOCK.get_or_init(|| {
+        let first = std::process::id() as usize;
+        (0..100)
+            .map(|i| 20_000 + ((first + i) % 100) as u16 * 200)
+            .find_map(|base| Some((TcpListener::bind(("127.0.0.1", base)).ok()?, base.into())))
+            .expect("every block of ports is taken")
+    });
+    let end = held.local_addr().unwrap().port() + 200;
+    let mut next = next.lock().unwrap();
+    loop {
+        *next += 1;
+        assert!(*next < end, "this test program has used its 200 ports");
+        if TcpListener::bind(("127.0.0.1", *next)).is_ok() {
+            return *next;
+        }
+    }
 }
 
 async fn start(edit: impl FnOnce(&mut WebUiSettings)) -> T {
@@ -779,12 +797,23 @@ async fn add_list_filter_sync_and_change_torrents() {
         ("torrents/start", "all".to_owned(), 2),
         ("torrents/stop", hash_b.clone(), 1),
     ] {
-        assert_eq!(t.post(call, &[("hashes", &hashes)]).await.0, 200);
+        let (status, body) = t.post(call, &[("hashes", &hashes)]).await;
+        assert_eq!(status, 200, "{call} {hashes}: {body}");
         let now = t.json("torrents/info?filter=running").await;
         assert_eq!(now.as_array().unwrap().len(), running, "{call} {hashes}");
     }
     let by_hash = t.json(&format!("torrents/info?hashes={hash_b}")).await;
     assert_eq!(by_hash.as_array().unwrap().len(), 1);
+    // "Check first" is BoltTorrent's own and takes a POST only; nothing waits for a check
+    // here, so it only answers.
+    assert_eq!(
+        t.post("torrents/checkFirst", &[("hashes", &format!("{hash_a}|{hash_b}"))])
+            .await
+            .0,
+        200
+    );
+    assert_eq!(t.post("torrents/checkFirst", &[("hashes", "all")]).await.0, 200);
+    assert_eq!(t.get(&format!("torrents/checkFirst?hashes={hash_a}")).await.0, 405);
 
     // setters, each through the engine
     assert_eq!(
@@ -895,6 +924,17 @@ async fn add_list_filter_sync_and_change_torrents() {
     assert_eq!(s.max_active_downloads, 7);
     assert_eq!(s.download_limit_kib, Some(2000));
     assert_eq!(t.get("transfer/downloadLimit").await.1, "2048000");
+
+    // The checks at once: the real number, set through the same key; qBittorrent's -1 ("no
+    // limit") is the most BoltTorrent runs.
+    assert_eq!(prefs["max_active_checking_torrents"], 3);
+    for (sent, kept) in [(2, 2), (-1, 4), (0, 1)] {
+        let json = format!(r#"{{"max_active_checking_torrents": {sent}}}"#);
+        assert_eq!(t.post("app/setPreferences", &[("json", &json)]).await.0, 200);
+        let s = t.state.engine.snapshot().settings.clone();
+        assert_eq!(s.behaviour.max_checking, kept, "{sent}");
+        assert_eq!(t.json("app/preferences").await["max_active_checking_torrents"], kept);
+    }
 
     // removed torrents show up as removed in the next delta
     let before = t.json("sync/maindata?rid=0").await["rid"].as_u64().unwrap();
@@ -1380,12 +1420,19 @@ async fn creator_makes_hybrid_and_v2_and_the_session_pauses() {
         )
         .await;
     assert_eq!(status, 200, "{body}");
+    let id = serde_json::from_str::<Value>(&body).unwrap()["taskID"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut st = Value::Null;
     for _ in 0..200 {
-        if std::fs::metadata(&fresh).is_ok_and(|m| m.len() > 0) {
+        st = t.json(&format!("torrentcreator/status?taskID={id}")).await;
+        if st[0]["status"] == "Finished" || st[0]["status"] == "Failed" {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    assert_eq!(st[0]["status"], "Finished", "{st}");
     assert!(super::bencode::parse(&std::fs::read(&fresh).unwrap()).is_some());
     // the whole session, as qBittorrent 5.3
     let (status, _) = t.post("transfer/pauseSession", &[]).await;
@@ -1708,6 +1755,64 @@ async fn set_location_answers_at_once_and_moves_them_all() {
     .await;
 }
 
+/// "Use existing folder…" over the Web API (issue #14): `setContentPath` checks the files where
+/// they are, by reading only, and answers what it found; a folder without them is refused and
+/// nothing changes. A part found waits for `downloadRest`.
+#[tokio::test(flavor = "multi_thread")]
+async fn set_content_path_checks_the_files_where_they_are() {
+    let mut t = start(|_| {}).await;
+    t.login().await;
+    let save = t.dir.path().join("downloads").display().to_string();
+    let data: Vec<u8> = (0..40_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let (torrent, hash) = make_torrent("film.bin", &data, "http://tracker.example/announce");
+    let (status, body) = t
+        .add_files(&[("a.torrent", torrent)], &[("savepath", &save), ("stopped", "true")])
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let folder = |t: &T| {
+        let snap = t.state.engine.snapshot();
+        let row = snap.torrents.iter().find(|x| x.info_hash == hash).unwrap();
+        (row.folder.clone(), row.found_part.is_some())
+    };
+    let first = folder(&t).0;
+
+    let empty = t.dir.path().join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let place = |path: &str| [("hash", hash.clone()), ("path", path.to_owned())];
+    let web = &t;
+    let ask = |pairs: [(&'static str, String); 2]| async move {
+        let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        web.post("torrents/setContentPath", &pairs).await
+    };
+    let (status, body) = ask(place(&empty.display().to_string())).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("None of the files"), "{body}");
+    assert_eq!(ask(place("relative")).await.0, 400);
+    let url = format!("torrents/setContentPath?hash={hash}&path=x");
+    assert_eq!(t.get(&url).await.0, 405);
+    assert_eq!(folder(&t), (first, false));
+
+    // The owner's copy, its second piece broken: a part found.
+    let mine = t.dir.path().join("my films");
+    std::fs::create_dir_all(&mine).unwrap();
+    let mut broken = data.clone();
+    broken[20_000] ^= 1;
+    std::fs::write(mine.join("film.bin"), &broken).unwrap();
+    let (status, body) = ask(place(&mine.display().to_string())).await;
+    assert_eq!(status, 200, "{body}");
+    let found: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(found["complete"], false);
+    assert_eq!((found["files"].as_u64(), found["partly"].as_u64()), (Some(1), Some(1)));
+    assert_eq!(found["content_path"], mine.display().to_string());
+    assert_eq!(std::fs::read(mine.join("film.bin")).unwrap(), broken, "only read");
+    assert_eq!(folder(&t), (mine.clone(), true));
+    let (status, body) = t.post("torrents/start", &[("hashes", &hash)]).await;
+    assert_eq!(status, 409);
+    assert!(body.contains("Download the rest here"), "{body}");
+    assert_eq!(t.post("torrents/downloadRest", &[("hash", &hash)]).await.0, 200);
+    assert_eq!(folder(&t), (mine, false));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_port_or_certificate_that_does_not_work_is_refused() {
     let mut t = start(|_| {}).await;
@@ -1910,6 +2015,7 @@ async fn preferences_sent_back_as_they_came_change_nothing() {
     assert_eq!(prefs["proxy_hostname_lookup"], true);
     assert_eq!(prefs["file_log_enabled"], false);
     assert_eq!(prefs["resolve_peer_host_names"], true);
+    assert_eq!(prefs["bolttorrent_use_system_proxy"], false);
     // Quiet mode holds the upload though nobody set a limit for it
     assert_ne!(prefs["alt_up_limit"], 0);
     let send = async |v: &Value| t.post("app/setPreferences", &[("json", &v.to_string())]).await;
@@ -1956,6 +2062,7 @@ async fn preferences_that_were_only_for_show_act() {
         "file_log_age_type": 0,
         "i2p_mixed_mode": true,
         "i2p_port": 7657,
+        "move_completed_files_early": true,
         "proxy_type": "SOCKS5",
         "proxy_ip": "127.0.0.1",
         "proxy_port": 1080,
@@ -1963,6 +2070,7 @@ async fn preferences_that_were_only_for_show_act() {
         "proxy_username": "me",
         "proxy_password": "a b@c",
         "proxy_hostname_lookup": false,
+        "bolttorrent_use_system_proxy": true,
         "max_active_downloads": -1,
         "scan_dirs": {},
     });
@@ -1974,7 +2082,9 @@ async fn preferences_that_were_only_for_show_act() {
     }
     let s = t.state.engine.snapshot().settings.clone();
     assert_eq!(s.intake_proxy.as_deref(), Some("socks5://me:a%20b%40c@127.0.0.1:1080"));
+    assert!(s.net.system_proxy);
     assert!(s.max_active_downloads > 1000);
+    assert!(s.move_completed_files);
     assert!(std::path::Path::new(&logs).join("bolttorrent.log").exists());
     // none at once would stop every download: refused, with nothing else changed either
     let (status, body) = t

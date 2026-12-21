@@ -6,12 +6,12 @@
 //! written here; every other key is kept as it is. The engine's own files next to it
 //! (config.toml, seeds.json) are never touched.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use serde_json::{Map, Value};
 
 use crate::{
-    api::{ChartSpan, Kind, ThemePref},
+    api::{ChartSpan, EventKind, Kind, ThemePref},
     appearance::Appearance,
     i18n::Lang,
     layout::Layout,
@@ -35,6 +35,8 @@ pub struct Prefs {
     pub air_worked: bool,
     /// The tab and the torrent open when the window was last used.
     pub last: LastOpen,
+    /// Last manual destination shared by the two download dialogs.
+    pub last_download: Option<LastDownload>,
     /// The window was locked when BoltTorrent closed: it opens locked.
     pub locked: bool,
     /// Seeding through a VPN adapter (Air), a feature for those who publish torrents: shown
@@ -42,9 +44,57 @@ pub struct Prefs {
     pub air: Option<bool>,
     /// The troubles the user hid in «Что починить» (`views::fixes::Fix::mute`).
     pub hidden_fixes: Vec<String>,
+    /// What the user cleared from the torrents' «Журнал», by info hash.
+    pub journal_cleared: BTreeMap<String, JournalCleared>,
     pub stats: StatsPrefs,
     /// How much time the speed charts show.
     pub charts: ChartPrefs,
+}
+
+/// What the user cleared from one torrent's «Журнал» (`views::details::journal`): every entry
+/// up to `upto` («Очистить всё») and single entries after it. It holds for this life of the
+/// torrent (`added`) and in its tab only: the window's Events, the charts, Health and the
+/// statistics keep everything. What no longer hides anything goes at each change
+/// (`AppModel::keep_journal_cleared`), so it stays a few lines per torrent.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct JournalCleared {
+    pub added: u64,
+    #[serde(default)]
+    pub upto: Option<u64>,
+    #[serde(default)]
+    pub rows: Vec<JournalKey>,
+}
+
+/// An entry of a torrent's journal over restarts: its kind, its second, and how many older
+/// entries of that kind share the second (two alike in one second stay two).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct JournalKey(pub EventKind, pub u64, pub u32);
+
+impl JournalCleared {
+    pub fn hides(&self, key: &JournalKey) -> bool {
+        self.upto.is_some_and(|upto| key.1 <= upto) || self.rows.contains(key)
+    }
+
+    /// Without the single entries that `upto` covers or the journal has no more (`there`).
+    pub fn settle(&mut self, there: impl Fn(&JournalKey) -> bool) {
+        let upto = self.upto;
+        self.rows
+            .retain(|k| upto.is_none_or(|upto| k.1 > upto) && there(k));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.upto.is_none() && self.rows.is_empty()
+    }
+}
+
+/// Keeps in window.json what was cleared from the torrents' journals (`Prefs::journal_cleared`).
+pub fn save_journal_cleared(
+    path: &std::path::Path,
+    cleared: &BTreeMap<String, JournalCleared>,
+) -> anyhow::Result<()> {
+    bolttorrent_services::update_window_json(path, |m| {
+        m.insert("journal_cleared".into(), serde_json::json!(cleared));
+    })
 }
 
 /// What Statistics tells of: everything, only what was sent, or only what was received.
@@ -122,6 +172,21 @@ impl ChartPrefs {
                 "speed_tab_span".into(),
                 serde_json::json!(self.pane.map(ChartSpan::key)),
             );
+        })
+    }
+}
+
+/// A new default in Settings takes precedence over an older manual choice.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LastDownload {
+    pub folder: String,
+    pub default_dir: String,
+}
+
+impl LastDownload {
+    pub fn save_to(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        bolttorrent_services::update_window_json(path, |m| {
+            m.insert("last_download".into(), serde_json::json!(self));
         })
     }
 }
@@ -313,6 +378,7 @@ impl Prefs {
                 .get("air_worked")
                 .and_then(Value::as_bool)
                 .unwrap_or_default(),
+            last_download: object_key(&m, "last_download"),
             last: LastOpen {
                 // A file from before the one list kept the tab of the two: the one list opens
                 // on the tiles of everything.
@@ -326,6 +392,7 @@ impl Prefs {
             locked: m.get("locked").and_then(Value::as_bool).unwrap_or_default(),
             air: m.get("vpn_seeding").and_then(Value::as_bool),
             hidden_fixes: object_key(&m, "hidden_troubles"),
+            journal_cleared: object_key(&m, "journal_cleared"),
             stats: StatsPrefs {
                 flow: key("stats_flow").and_then(Flow::parse).unwrap_or_default(),
                 period: key("stats_period").map(str::to_owned),
@@ -339,13 +406,34 @@ impl Prefs {
         }
     }
 
+    /// Only manual additions can use a remembered folder. A removable drive may be gone:
+    /// `there` says whether the folder was found (`AppModel::check_add_folder` looks off the
+    /// window's thread).
+    pub fn add_folder(
+        &self,
+        default_dir: &str,
+        auto: bool,
+        there: impl Fn(&str) -> bool,
+    ) -> String {
+        if !auto
+            && let Some(last) = &self.last_download
+            && last.default_dir == default_dir
+            && there(&last.folder)
+        {
+            return last.folder.clone();
+        }
+        default_dir.to_owned()
+    }
+
     /// Without what the window noted about the user's own torrents: the demo has others.
     pub fn forget_use(&mut self) {
         self.air_worked = false;
         self.last = LastOpen::default();
+        self.last_download = None;
         self.locked = false;
         self.air = None;
         self.hidden_fixes.clear();
+        self.journal_cleared.clear();
         self.stats = StatsPrefs::default();
         self.charts = ChartPrefs::default();
     }
@@ -443,6 +531,34 @@ mod tests {
         assert_eq!(v["lang"], "ru");
     }
 
+    /// What was cleared from a torrent's journal comes back from window.json, hides what it
+    /// says, keeps only single entries past «Очистить всё» that are still there, and is not the
+    /// demo's.
+    #[test]
+    fn a_cleared_journal_is_kept_small_and_reset_for_the_demo() {
+        let up = JournalKey(EventKind::Upload, 50, 0);
+        let lost = JournalKey(EventKind::AdapterLost, 40, 1);
+        let cleared = JournalCleared {
+            added: 10,
+            upto: Some(30),
+            rows: vec![JournalKey(EventKind::Copies, 20, 0), up, lost],
+        };
+        let saved = serde_json::json!({ "journal_cleared": { "aa": &cleared } });
+        let mut prefs = Prefs::from_json(&saved.to_string());
+        let mut back = prefs.journal_cleared["aa"].clone();
+        assert_eq!(back, cleared);
+        assert!(back.hides(&JournalKey(EventKind::Added, 10, 0)));
+        assert!(back.hides(&lost));
+        assert!(!back.hides(&JournalKey(EventKind::AdapterLost, 40, 0)));
+        assert!(!back.hides(&JournalKey(EventKind::Upload, 60, 0)));
+        // The milestone is under «Очистить всё», the drop of the adapter has left the journal.
+        back.settle(|k| *k != lost);
+        assert_eq!(back.rows, [up]);
+        assert!(!back.is_empty());
+        prefs.forget_use();
+        assert!(prefs.journal_cleared.is_empty());
+    }
+
     #[test]
     fn the_look_is_unset_until_picked() {
         assert_eq!(Prefs::from_json(r#"{"theme":"dark"}"#).look, None);
@@ -477,6 +593,46 @@ mod tests {
             None
         );
         assert_eq!(Prefs::from_json(r#"{"main_window":[1,2]}"#).main, None);
+    }
+
+    #[test]
+    fn the_last_download_survives_restart_without_changing_the_default() {
+        let dir = std::env::temp_dir().join(format!("sb-last-download-{}", std::process::id()));
+        let picked = dir.join("Selected folder");
+        std::fs::create_dir_all(&picked).unwrap();
+        let file = dir.join("window.json");
+        std::fs::write(&file, r#"{"download_dir":"default","other":42}"#).unwrap();
+        let last = LastDownload {
+            folder: picked.display().to_string(),
+            default_dir: "default".into(),
+        };
+        last.save_to(&file).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let saved: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(saved["download_dir"], "default");
+        assert_eq!(saved["other"], 42);
+        let mut prefs = Prefs::from_json(&text);
+        let there = |f: &str| std::path::Path::new(f).is_dir();
+        assert_eq!(prefs.add_folder("default", false, there), last.folder);
+        assert_eq!(prefs.add_folder("default", true, there), "default");
+        assert_eq!(prefs.add_folder("new default", false, there), "new default");
+        std::fs::remove_dir(&picked).unwrap();
+        assert_eq!(prefs.add_folder("default", false, there), "default");
+        prefs.forget_use();
+        assert!(prefs.last_download.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn missing_or_invalid_folder_preferences_use_the_default() {
+        for text in [
+            "{}",
+            r#"{"last_download":3}"#,
+            r#"{"last_download":{"folder":""}}"#,
+        ] {
+            let prefs = Prefs::from_json(text);
+            assert_eq!(prefs.add_folder("default", false, |_| true), "default");
+        }
     }
 
     #[test]

@@ -22,6 +22,9 @@ pub use types::*;
 /// What every engine call returns.
 pub type Call<T> = BoxFuture<'static, anyhow::Result<T>>;
 
+/// The journal's revision and its rows, newest first (cleared ones too: `EngineEvent::hidden`).
+pub type Journal = (u64, Vec<EngineEvent>);
+
 /// Everything the engine tells the window without being asked, in one stream
 /// (`Backend::events`). api.ts had a callback per kind of news.
 #[derive(Clone, Debug)]
@@ -67,7 +70,10 @@ pub trait Backend: Send + Sync + 'static {
     /// What each torrent moved between two moments of the history of `span` (the hero's brush).
     fn window(&self, span: ChartSpan, from_unix: u64, to_unix: u64) -> Call<Vec<WindowShare>>;
     /// `events()` of api.ts: the journal of engine events, newest first.
-    fn engine_events(&self) -> Call<Vec<EngineEvent>>;
+    fn engine_events(&self) -> Call<Journal>;
+    /// Clears rows (`EngineEvent::id`) from the journal's lists, or brings them back (`hidden`
+    /// false); nothing is removed. Answers the journal's new revision.
+    fn hide_events(&self, ids: Vec<u64>, hidden: bool) -> Call<u64>;
     fn daily(&self) -> Call<DailyHistory>;
     fn files(&self, hash: &str) -> Call<Vec<FileRow>>;
     fn haves(&self, hash: &str) -> Call<Haves>;
@@ -88,6 +94,8 @@ pub trait Backend: Send + Sync + 'static {
     fn pause_all(&self, kind: Option<Kind>, paused: bool) -> Call<Batch>;
     fn recheck(&self, hash: &str) -> Call<()>;
     fn recheck_many(&self, hashes: Vec<String>) -> Call<Batch>;
+    /// "Check first": downloads waiting for their check get the next free ones.
+    fn check_first(&self, hashes: Vec<String>) -> Call<()>;
     fn remove_many(&self, hashes: Vec<String>, delete_files: bool) -> Call<Batch>;
     fn set_files(&self, hash: &str, files: Vec<u32>) -> Call<()>;
     fn move_in_queue(&self, hash: &str, pos: u32) -> Call<()>;
@@ -155,9 +163,16 @@ pub trait Backend: Send + Sync + 'static {
     fn reannounce(&self, hash: &str) -> Call<()>;
     /// Intake only: moves the files and carries on from the new folder.
     fn move_storage(&self, hash: &str, folder: String) -> Call<()>;
-    /// Air only: seeds from a folder the owner has already put the files in (nothing is moved;
-    /// the files are checked, then verified again).
-    fn relocate(&self, hash: &str, folder: String) -> Call<()>;
+    /// "Use existing folder…": which of its files are in `folder` by their paths and sizes.
+    /// Reads no file's content.
+    fn look_at_folder(&self, hash: &str, folder: String) -> Call<FolderLook>;
+    /// "Use existing folder…": the torrent goes on from `folder`, where its files already are,
+    /// once every piece of them there is checked by reading only. Nothing is moved; refused, it
+    /// stays where it was.
+    fn use_folder(&self, hash: &str, folder: String) -> Call<FoundFiles>;
+    /// "Download the rest here": a download that found only a part of its files in the folder
+    /// it was pointed at downloads the rest there.
+    fn download_rest(&self, hash: &str) -> Call<()>;
     fn set_forced(&self, hash: &str, forced: bool) -> Call<()>;
     fn set_torrent_meta(
         &self,
@@ -242,12 +257,14 @@ pub trait Backend: Send + Sync + 'static {
     fn set_first_last_pieces(&self, hash: &str, on: bool) -> Call<()>;
     /// Renames a file, or a folder (every file under it): `from` is its path as `files` gives it.
     fn rename_path(&self, hash: &str, from: Vec<String>, new_name: String) -> Call<()>;
-    /// Preallocation, the folder for incomplete downloads (None = off) and the `.!qB` ending.
+    /// Preallocation, the folder for incomplete downloads (None = off), the `.!qB` ending and
+    /// moving each finished file out of that folder at once.
     fn set_disk_options(
         &self,
         preallocate: bool,
         incomplete_folder: Option<String>,
         incomplete_ext: bool,
+        move_completed_files: bool,
     ) -> Call<()>;
     // ---- share limits, queue extras, rate-limit rules ----------------------------------------
     /// The share limit action, inactive seeding time, match all, the overall queue cap and the

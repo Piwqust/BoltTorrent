@@ -50,7 +50,7 @@ BEGIN
       VALUE "FileDescription", "BoltTorrent Setup"
       VALUE "FileVersion", "{version}"
       VALUE "InternalName", "bolttorrent-setup"
-      VALUE "LegalCopyright", "Apache-2.0"
+      VALUE "LegalCopyright", "GPL-3.0-or-later"
       VALUE "OriginalFilename", "bolttorrent-setup.exe"
       VALUE "ProductName", "BoltTorrent"
       VALUE "ProductVersion", "{version}"

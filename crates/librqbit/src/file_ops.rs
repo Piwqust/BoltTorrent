@@ -1,6 +1,6 @@
 use std::{
     marker::PhantomData,
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use anyhow::{Context, bail};
@@ -17,6 +17,7 @@ use tracing::{debug, trace, warn};
 use crate::{
     file_info::FileInfo,
     storage::TorrentStorage,
+    torrent_state::check_progress::CheckProgress,
     type_aliases::{BF, FileInfos, PeerHandle},
 };
 
@@ -71,9 +72,11 @@ impl<'a> FileOps<'a> {
     }
 
     // Returns the bitvector with pieces we have.
-    pub fn initial_check(
+    // BoltTorrent: `progress` counts a piece once it is read (not before), and says what was found
+    // of each file (issue #9).
+    pub(crate) fn initial_check(
         &self,
-        progress: &AtomicU64,
+        progress: &CheckProgress,
         pause_requested: &AtomicBool,
     ) -> anyhow::Result<BF> {
         if !self.torrent.has_v1_hashes() {
@@ -122,7 +125,6 @@ impl<'a> FileOps<'a> {
             let mut computed_hash = Sha1::new();
             let mut piece_remaining = piece_info.len as usize;
             let mut some_files_broken = false;
-            progress.fetch_add(piece_info.len as u64, Ordering::Relaxed);
 
             while piece_remaining > 0 {
                 let mut to_read_in_file: usize =
@@ -162,9 +164,11 @@ impl<'a> FileOps<'a> {
                         current_file.index, current_file.fi.relative_filename, pos, &err
                     );
                     current_file.is_broken = true;
+                    progress.mark_unreadable(current_file.index);
                     some_files_broken = true;
                 }
             }
+            progress.advance(u64::from(piece_info.len));
 
             if some_files_broken {
                 trace!(
@@ -181,6 +185,11 @@ impl<'a> FileOps<'a> {
                 .context("bug: either torrent info broken or we have a bug - piece index invalid")?
             {
                 have_pieces.set(piece_info.piece_index.get() as usize, true);
+                progress.piece_good(
+                    self.torrent.lengths(),
+                    self.file_infos,
+                    piece_info.piece_index,
+                );
             }
         }
 
@@ -293,20 +302,31 @@ impl<'a> FileOps<'a> {
     /// The pieces of a torrent without v1 hashes, checked by their v2 hashes.
     fn initial_check_v2(
         &self,
-        progress: &AtomicU64,
+        progress: &CheckProgress,
         pause_requested: &AtomicBool,
     ) -> anyhow::Result<BF> {
+        let lengths = self.torrent.lengths();
         let mut have_pieces =
-            BF::from_boxed_slice(vec![0u8; self.torrent.lengths().piece_bitfield_bytes()].into());
-        for piece_info in self.torrent.lengths().iter_piece_infos() {
+            BF::from_boxed_slice(vec![0u8; lengths.piece_bitfield_bytes()].into());
+        for piece_info in lengths.iter_piece_infos() {
             if pause_requested.load(Ordering::Relaxed) {
                 bail!("initial check paused");
             }
-            progress.fetch_add(piece_info.len as u64, Ordering::Relaxed);
-            match self.check_piece_v2(piece_info.piece_index) {
-                Ok(Some(true)) => have_pieces.set(piece_info.piece_index.get() as usize, true),
+            let index = piece_info.piece_index;
+            let checked = self.check_piece_v2(index);
+            progress.advance(u64::from(piece_info.len));
+            match checked {
+                Ok(Some(true)) => {
+                    have_pieces.set(index.get() as usize, true);
+                    progress.piece_good(lengths, self.file_infos, index);
+                }
                 Ok(_) => {}
-                Err(e) => trace!("piece {} not readable: {e:#}", piece_info.piece_index),
+                Err(e) => {
+                    trace!("piece {index} not readable: {e:#}");
+                    let start = lengths.piece_offset(index);
+                    let end = start + u64::from(piece_info.len);
+                    progress.unreadable_range(self.file_infos, start, end);
+                }
             }
         }
         Ok(have_pieces)
@@ -535,7 +555,11 @@ mod tests {
         fn pread_exact(&self, file_id: usize, offset: u64, buf: &mut [u8]) -> anyhow::Result<()> {
             let files = self.files.read();
             let o = usize::try_from(offset)?;
-            buf.copy_from_slice(&files[file_id][o..o + buf.len()]);
+            // A file shorter than the read cannot be read, like one that is missing.
+            let bytes = files[file_id]
+                .get(o..o + buf.len())
+                .ok_or_else(|| anyhow::anyhow!("no such file"))?;
+            buf.copy_from_slice(bytes);
             self.read.fetch_add(buf.len() as u64, Ordering::Relaxed);
             Ok(())
         }
@@ -627,5 +651,71 @@ mod tests {
         let piece = |i| info.lengths().validate_piece_index(i).unwrap();
         assert!(!ops.check_piece(piece(1)).unwrap());
         assert!(ops.check_piece(piece(0)).unwrap());
+    }
+
+    /// Issue #9: the full check says, file by file, what it read and what it found whole, and
+    /// which file could not be read; a piece counts once it is read.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_full_check_tells_what_it_found_of_each_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("t");
+        std::fs::create_dir_all(&root).unwrap();
+        let data = |len: u32, k: u32| -> Vec<u8> {
+            (0..len).map(|i| (i * k).to_le_bytes()[0]).collect()
+        };
+        let (a, b, c) = (data(40_000, 7), data(20_000, 13), data(10_000, 3));
+        std::fs::write(root.join("a.bin"), &a).unwrap();
+        std::fs::write(root.join("b.bin"), &b).unwrap();
+        std::fs::write(root.join("c.bin"), &c).unwrap();
+        let created = crate::create_torrent(
+            &root,
+            crate::CreateTorrentOptions {
+                piece_length: Some(16384),
+                ..Default::default()
+            },
+            &crate::spawn_utils::BlockingSpawner::new(1),
+        )
+        .await
+        .unwrap();
+        let info = created.as_info().info.data.clone().validate().unwrap();
+        let file_infos: Vec<FileInfo> = info
+            .iter_file_details_ext()
+            .map(|fd| FileInfo {
+                relative_filename: fd.details.filename.to_pathbuf(),
+                offset_in_torrent: fd.offset,
+                piece_range: fd.pieces,
+                len: fd.details.len,
+                attrs: fd.details.attrs(),
+            })
+            .collect();
+        let names: Vec<String> = file_infos
+            .iter()
+            .map(|f| f.relative_filename.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["a.bin", "b.bin", "c.bin"]);
+        // A byte of the second piece of a.bin changed; c.bin cannot be read.
+        let mut a_bad = a.clone();
+        a_bad[20_000] ^= 1;
+        let files = MemFiles {
+            files: RwLock::new(vec![a_bad, b, Vec::new()]),
+            read: AtomicU64::new(0),
+        };
+        let progress = crate::torrent_state::check_progress::CheckProgress::new(3);
+        progress.set_phase(crate::CheckPhase::Full);
+        let have = FileOps::new(&info, &files, &file_infos)
+            .initial_check(&progress, &std::sync::atomic::AtomicBool::new(false))
+            .unwrap();
+        // Pieces: 0 (a), 1 (a, changed), 2 (a and b), 3 (b and c), 4 (c).
+        assert_eq!(
+            have[..5].iter().by_vals().collect::<Vec<_>>(),
+            [true, false, true, false, false]
+        );
+        let got = progress.files(&file_infos);
+        assert_eq!(got.checked, vec![40_000, 20_000, 10_000]);
+        // a.bin: piece 0 and its 7232 bytes in piece 2; b.bin: its 9152 bytes in piece 2.
+        assert_eq!(got.good, vec![16384 + 7232, 9152, 0]);
+        assert_eq!(got.unreadable, vec![false, false, true]);
+        assert_eq!((progress.bytes(), got.stats.position), (70_000, 70_000));
+        assert_eq!(got.stats.file, None, "past the end: no file is read");
     }
 }

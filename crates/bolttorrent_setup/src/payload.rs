@@ -371,7 +371,7 @@ pub mod tests {
         std::fs::write(&a, format!("app {version}").repeat(1000)).unwrap();
         std::fs::write(&b, format!("classic {version}").repeat(700)).unwrap();
         let lic = dir.join("LICENSE.src");
-        std::fs::write(&lic, "Apache License 2.0").unwrap();
+        std::fs::write(&lic, "GNU General Public License 3.0").unwrap();
         let out = dir.join(format!("setup-{version}.exe"));
         pack(
             &bare,

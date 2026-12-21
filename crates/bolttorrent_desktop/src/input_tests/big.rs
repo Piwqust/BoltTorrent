@@ -160,7 +160,8 @@ fn files_of_a_big_torrent_are_drawn_where_they_are_seen(cx: &mut TestAppContext)
     // A hundred files in each folder, whose own lines stand between them.
     let rows = drawn(&mut w, "ft-line-", N);
     assert!(rows[0].0 == 0 && rows.len() < 60, "{} rows", rows.len());
-    wheel(&mut w, at, -20_000.);
+    // Six hundred lines down (a line of one or, in a narrow panel, of two).
+    wheel(&mut w, at, -600. * first.size.height.as_f32());
     let rows = drawn(&mut w, "ft-line-", N);
     assert!(rows[0].0 > 500 && rows.len() < 60, "{:?}", rows[0]);
     assert!(rows.iter().any(|r| r.1 < 600.) && rows.iter().any(|r| r.2 > 600.));
@@ -177,7 +178,8 @@ fn files_of_the_add_dialog_are_drawn_where_they_are_seen(cx: &mut TestAppContext
     let mut w = open_on(cx, Look::Tablo, b, Prefs::default(), StartOptions::default());
     add_dialog(&mut w, source);
     let first = w.cx.debug_bounds("g-file-0").expect("the first file");
-    let at = (first.center().x.as_f32(), first.center().y.as_f32() + 60.);
+    // Over the first file: in this low window the list starts just above the buttons.
+    let at = (first.center().x.as_f32(), first.center().y.as_f32());
     let rows = drawn(&mut w, "g-file-", N);
     assert!(rows[0].0 == 0 && rows.len() < 60, "{} rows", rows.len());
     // One turn of the wheel moves the list alone, not the dialog with it.

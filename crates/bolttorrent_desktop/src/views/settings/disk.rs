@@ -1,6 +1,6 @@
 //! Downloads → «Пока качается» (↓ Intake; qBittorrent: Options → Downloads): the folder for
-//! incomplete downloads, the `.!qB` ending of unfinished files and preallocation. Air never
-//! downloads, so none of these touch its files.
+//! incomplete downloads with moving finished files out of it one by one, the `.!qB` ending of
+//! unfinished files and preallocation. Air never downloads, so none of these touch its files.
 
 use std::rc::Rc;
 
@@ -9,12 +9,14 @@ use gpui_kit::{Context, Window};
 use super::{SettingsView, defaults, help::Term, ui};
 use crate::{api::EngineSettings, i18n::L, theme::Palette};
 
-/// What the three options are now, to save one changed with the others kept.
+/// What the options are now, to save one changed with the others kept.
 #[derive(Clone, PartialEq)]
 pub(super) struct Disk {
     pub(super) preallocate: bool,
     folder: Option<String>,
     pub(super) ext: bool,
+    /// Each finished file leaves the folder for unfinished downloads at once.
+    pub(super) one_by_one: bool,
 }
 
 impl Disk {
@@ -23,6 +25,7 @@ impl Disk {
             preallocate: s.preallocate,
             folder: s.incomplete_folder.clone(),
             ext: s.incomplete_ext,
+            one_by_one: s.move_completed_files,
         }
     }
 }
@@ -52,8 +55,9 @@ impl SettingsView {
                 s.preallocate = shown.preallocate;
                 s.incomplete_folder = shown.folder.clone();
                 s.incomplete_ext = shown.ext;
+                s.move_completed_files = shown.one_by_one;
             },
-            move |b| b.set_disk_options(n.preallocate, n.folder, n.ext),
+            move |b| b.set_disk_options(n.preallocate, n.folder, n.ext, n.one_by_one),
             move |this, cx| {
                 this.save_disk(cx, move |d| {
                     if new.preallocate != old.preallocate {
@@ -64,6 +68,9 @@ impl SettingsView {
                     }
                     if new.ext != old.ext {
                         d.ext = old.ext;
+                    }
+                    if new.one_by_one != old.one_by_one {
+                        d.one_by_one = old.one_by_one;
                     }
                 })
             },
@@ -94,6 +101,31 @@ impl SettingsView {
             Rc::new(|this, f, cx| this.save_disk(cx, move |d| d.folder = f)),
             p,
             cx,
+        );
+        let one_default = d.move_completed_files;
+        let one_by_one = ui::switch_row(
+            "set-move-completed-files",
+            s.move_completed_files,
+            L(
+                "Move finished files to their folder one by one",
+                "Переносить готовые файлы в\u{a0}папку загрузки по\u{a0}одному",
+            ),
+            p,
+            window,
+            cx,
+        )
+        .hint(L(
+            "Each file moves from the folder for unfinished downloads as soon as it's complete and checked; the rest keeps downloading there.",
+            "Каждый файл переезжает из папки для недокачанного, как только он скачан и проверен, а остальное докачивается там",
+        ))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.save_disk(cx, |d| d.one_by_one = !d.one_by_one)
+        }))
+        .changed(
+            s.move_completed_files != one_default,
+            cx.listener(move |this, _, _, cx| {
+                this.save_disk(cx, move |d| d.one_by_one = one_default)
+            }),
         );
         let ext_default = d.incomplete_ext;
         let ext = ui::switch_row(
@@ -137,6 +169,6 @@ impl SettingsView {
                 this.save_disk(cx, move |d| d.preallocate = pre_default)
             }),
         );
-        vec![folder, ext, prealloc]
+        vec![folder, one_by_one, ext, prealloc]
     }
 }

@@ -11,7 +11,8 @@ use std::{cell::Cell, rc::Rc};
 use chrono::{Datelike as _, NaiveDate};
 use gpui_kit::{
     AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Styled as _, canvas, div, point, prelude::FluentBuilder as _, px,
+    ParentElement as _, SharedString, Styled as _, canvas, div, point, prelude::FluentBuilder as _,
+    px,
 };
 
 use crate::{
@@ -19,8 +20,11 @@ use crate::{
     format::{clock, day, local},
     i18n::L,
     miles::Rank,
+    model::AppModel,
+    prefs::{JournalCleared, JournalKey},
     present::{copies_given, event_text},
     theme::{self, Palette},
+    views::dialogs::{clear_all, clear_row},
 };
 
 use super::{DetailsView, ui, unix_now};
@@ -45,6 +49,16 @@ pub struct Entry {
     pub mark: Mark,
     /// The kind of event it tells about.
     pub kind: EventKind,
+    /// Who it is over restarts, to clear it from this tab (`prefs::JournalCleared`).
+    pub key: JournalKey,
+    /// Cleared in the window's Events (`EngineEvent::hidden`): not shown here either.
+    hidden: bool,
+}
+
+/// Whether the tab shows `e` of `t`'s journal: not cleared here (`cleared`, for this life of the
+/// torrent) nor in the window's Events.
+pub(crate) fn shows(e: &Entry, t: &Torrent, cleared: Option<&JournalCleared>) -> bool {
+    !e.hidden && !cleared.is_some_and(|c| c.added == t.added_unix && c.hides(&e.key))
 }
 
 /// The event picked over the chart (`AppModel::journal_focus`, taken once): whose journal shows
@@ -75,32 +89,45 @@ fn entry_of(list: &[Entry], e: &EngineEvent) -> Option<usize> {
 }
 
 /// The entries of `t`'s journal, newest first: its milestones and adding from the torrent, and
-/// the engine's events about it (and, in Air, the adapter's) since it was added.
+/// the engine's events about it (and, in Air, the adapter's) since it was added. All of them,
+/// the cleared ones too (`shows` picks what the tab draws): the keys count every entry.
 pub fn entries(t: &Torrent, events: &[EngineEvent]) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::new();
+    // Its key comes once the list is in order, below.
+    let entry = |at, icon, text, mark, kind, hidden| Entry {
+        at,
+        icon,
+        text,
+        mark,
+        kind,
+        key: JournalKey(kind, at, 0),
+        hidden,
+    };
     for m in &t.copy_marks {
         if let Some(at) = m.at_unix {
-            out.push(Entry {
+            out.push(entry(
                 at,
                 // The mark of the rank it opened; a flag for one on the way.
-                icon: Rank::opened_by(m.copies).map_or("flag", Rank::icon),
-                text: copies_given(m.copies),
-                mark: Mark::Mile,
-                kind: EventKind::Copies,
-            });
+                Rank::opened_by(m.copies).map_or("flag", Rank::icon),
+                copies_given(m.copies),
+                Mark::Mile,
+                EventKind::Copies,
+                false,
+            ));
         }
     }
-    out.push(Entry {
-        at: t.added_unix,
-        icon: "circle-plus",
-        text: match t.kind {
+    out.push(entry(
+        t.added_unix,
+        "circle-plus",
+        match t.kind {
             Kind::Air => L("Added to Air (VPN seeding)", "Добавлена в Эфир (раздачу через VPN)"),
             Kind::Intake => L("Added", "Добавлена"),
         }
         .to_owned(),
-        mark: Mark::Plain,
-        kind: EventKind::Added,
-    });
+        Mark::Plain,
+        EventKind::Added,
+        false,
+    ));
     let mut done_seen = false;
     for e in events {
         // Only this life of the torrent: one removed and added again starts a new journal.
@@ -125,6 +152,7 @@ pub fn entries(t: &Torrent, events: &[EngineEvent]) -> Vec<Entry> {
             EventKind::TrackerError => ("server-off", Mark::Warn),
             EventKind::CheckDone => ("badge-check", Mark::Plain),
             EventKind::DownloadDone => {
+                // Cleared in Events too: «Скачана» of the torrent below does not stand in.
                 done_seen = true;
                 ("package-check", Mark::Plain)
             }
@@ -141,24 +169,31 @@ pub fn entries(t: &Torrent, events: &[EngineEvent]) -> Vec<Entry> {
             EventKind::AdapterBack => L("The adapter is back", "Адаптер вернулся").to_owned(),
             _ => event_text(e),
         };
-        out.push(Entry {
-            at: e.at_unix,
-            icon,
-            text,
-            mark,
-            kind: e.kind,
-        });
+        out.push(entry(e.at_unix, icon, text, mark, e.kind, e.hidden));
     }
     if !done_seen && let Some(at) = t.finished_unix.filter(|_| t.kind == Kind::Intake) {
-        out.push(Entry {
+        out.push(entry(
             at,
-            icon: "package-check",
-            text: L("Downloaded", "Скачана").to_owned(),
-            mark: Mark::Plain,
-            kind: EventKind::DownloadDone,
-        });
+            "package-check",
+            L("Downloaded", "Скачана").to_owned(),
+            Mark::Plain,
+            EventKind::DownloadDone,
+            false,
+        ));
     }
     out.sort_by_key(|e| std::cmp::Reverse(e.at));
+    // Two alike in one second (the adapter drops and comes back) are told apart by how many
+    // older ones share it: a new one never takes a cleared one's key. The stable sort keeps
+    // the journal's order, newest first, within a second.
+    for i in (0..out.len()).rev() {
+        let (at, kind) = (out[i].at, out[i].kind);
+        let older = out[i + 1..]
+            .iter()
+            .take_while(|x| x.at == at)
+            .filter(|x| x.kind == kind)
+            .count();
+        out[i].key = JournalKey(kind, at, older as u32);
+    }
     out
 }
 
@@ -206,7 +241,14 @@ impl DetailsView {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let list = entries(t, &self.model.read(cx).events);
+        let model = self.model.read(cx);
+        let all = entries(t, &model.events);
+        let cleared = model.prefs.journal_cleared.get(&t.info_hash);
+        let list: Vec<Entry> = all
+            .iter()
+            .filter(|e| shows(e, t, cleared))
+            .cloned()
+            .collect();
         // An event picked over the chart for this torrent: taken once, then lit and scrolled to.
         let picked = self
             .model
@@ -227,14 +269,36 @@ impl DetailsView {
         {
             self.journal.at = None;
         }
+        // The event's own entry, while it shows: not another of its kind near it.
         let lit = self
             .journal
             .at
             .as_ref()
-            .and_then(|(_, e)| entry_of(&list, e));
+            .and_then(|(_, e)| entry_of(&all, e))
+            .and_then(|i| list.iter().position(|x| x.key == all[i].key));
         let me = cx.entity().downgrade();
         let today = local(unix_now()).date_naive();
         let mut body = div().flex().flex_col().px(px(16.)).pt(px(12.)).pb(px(16.));
+        if let Some(upto) = list.iter().map(|e| e.at).max() {
+            let (hash, n) = (t.info_hash.clone(), list.len());
+            body = body.child(div().flex().justify_end().child(clear_all(
+                "journal-clear-all",
+                L("Clear all", "Очистить всё"),
+                L(
+                    "Clear this torrent’s journal?",
+                    "Очистить журнал этой раздачи?",
+                ),
+                L(
+                    "The entries leave this tab only: the event journal, the charts and the statistics keep them.",
+                    "Записи уйдут только с этой вкладки: в журнале событий, на графиках и в статистике они останутся.",
+                ),
+                self.model.clone(),
+                Rc::new(move |m: &mut AppModel, cx: &mut Context<AppModel>| {
+                    m.clear_journal_upto(&hash, upto, n, cx)
+                }),
+                p,
+            )));
+        }
         let mut i = 0;
         while i < list.len() {
             let d = local(list[i].at).date_naive();
@@ -254,8 +318,11 @@ impl DetailsView {
             for (k, e) in list[i..j].iter().enumerate() {
                 let last = i + k + 1 == j;
                 let here = lit == Some(i + k);
+                // Its bin shows under the pointer over the entry.
+                let row = SharedString::from(format!("journal-row-{}", i + k));
                 body = body.child(
                     div()
+                        .group(row.clone())
                         .relative()
                         .flex()
                         .items_start()
@@ -294,6 +361,18 @@ impl DetailsView {
                                 .text_color(p.text)
                                 .child(e.text.clone()),
                         )
+                        .child({
+                            let (hash, key) = (t.info_hash.clone(), e.key);
+                            clear_row(
+                                format!("journal-clear-{}", i + k),
+                                row,
+                                self.model.clone(),
+                                move |m, cx| m.clear_journal_entry(&hash, key, cx),
+                                p,
+                            )
+                            // Level with the entry's words, which stand 4 px down.
+                            .mt(px(1.))
+                        })
                         // The thread from this icon down to the next one of the day.
                         .when(!last, |d| {
                             d.child(
@@ -310,7 +389,7 @@ impl DetailsView {
             }
             i = j;
         }
-        let quiet = list.len() <= 1;
+        let quiet = list.is_empty() || (list.len() == 1 && list[0].kind == EventKind::Added);
         if quiet {
             // Under the one line of its adding "nothing has happened yet" would contradict it.
             body = body.child(ui::note(
@@ -375,12 +454,14 @@ mod tests {
 
     fn ev(at: u64, kind: EventKind, hash: Option<&str>, text: &str) -> EngineEvent {
         EngineEvent {
+            id: 0,
             at_unix: at,
             kind,
             info_hash: hash.map(str::to_owned),
             name: None,
             text: text.to_owned(),
             scope: None,
+            hidden: false,
         }
     }
 
@@ -436,6 +517,53 @@ mod tests {
                 (1_000, "circle-plus"),
             ]
         );
+    }
+
+    /// The adapter dropping twice in one second is two entries: clearing one leaves the other,
+    /// and a third drop in that second does not take its place. A download cleared in Events is
+    /// gone here too, and «Скачана» of the torrent does not come in its stead.
+    #[test]
+    fn entries_are_cleared_one_by_one() {
+        let _g = crate::i18n::TEST_LOCK.lock();
+        let mut t = crate::views::list::sort::tests::torrent("aa", Kind::Air, StateName::Seeding);
+        t.added_unix = 10;
+        t.copy_marks.clear();
+        let lost = ev(20, EventKind::AdapterLost, None, "lost");
+        let rows = entries(&t, &[lost.clone(), lost.clone()]);
+        assert_ne!(rows[0].key, rows[1].key);
+        let cleared = JournalCleared {
+            added: 10,
+            upto: None,
+            rows: vec![rows[1].key],
+        };
+        let shown = |events: &[EngineEvent]| -> Vec<JournalKey> {
+            entries(&t, events)
+                .into_iter()
+                .filter(|e| shows(e, &t, Some(&cleared)))
+                .map(|e| e.key)
+                .collect()
+        };
+        let three = [lost.clone(), lost.clone(), lost];
+        assert_eq!(
+            shown(&three),
+            [
+                JournalKey(EventKind::AdapterLost, 20, 2),
+                JournalKey(EventKind::AdapterLost, 20, 1),
+                JournalKey(EventKind::Added, 10, 0),
+            ]
+        );
+        // Cleared for another life of the torrent: nothing of this one goes.
+        let mut again = t.clone();
+        again.added_unix = 15;
+        assert!(entries(&again, &three).iter().all(|e| shows(e, &again, Some(&cleared))));
+
+        let mut d = crate::views::list::sort::tests::torrent("dd", Kind::Intake, StateName::Seeding);
+        d.added_unix = 10;
+        d.finished_unix = Some(30);
+        let mut done = ev(31, EventKind::DownloadDone, Some("dd"), "");
+        done.hidden = true;
+        let list = entries(&d, &[done]);
+        assert!(!list.iter().any(|e| e.kind == EventKind::DownloadDone && shows(e, &d, None)));
     }
 
     /// A mark over the chart finds the entry of its own kind, not the nearest of any kind; one

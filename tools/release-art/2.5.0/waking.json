@@ -1,0 +1,12 @@
+{
+  "classic": {
+    "side": false,
+    "pane": "hidden",
+    "menu_bar": false,
+    "labels": false,
+    "columns": ["num", "name", "status", "progress", "down", "up", "size", "seeds", "peers", "category", "eta", "ratio"],
+    "hidden": ["category", "eta", "ratio"],
+    "widths": { "status": 150, "progress": 120 },
+    "status_hidden": ["picked", "dht", "vpn", "totals"]
+  }
+}

@@ -26,6 +26,10 @@ pub struct Behaviour {
     /// DHT entry points (`host:port`), for both sessions; empty: the built-in ones. Air
     /// resolves them through the adapter's DNS, as before.
     pub dht_bootstrap: Vec<String>,
+    /// Torrents whose files are checked at once, downloads and Air together (qBittorrent's
+    /// "Max active checking torrents"), 1 to `MAX_CHECKING`. The others wait their turn, the
+    /// user's own first, then Air's (issue #17).
+    pub max_checking: u32,
 }
 
 impl Default for Behaviour {
@@ -36,12 +40,18 @@ impl Default for Behaviour {
             peer_connect_timeout_secs: None,
             peer_read_write_timeout_secs: None,
             dht_bootstrap: Vec::new(),
+            // The library's own number before it became a setting.
+            max_checking: 3,
         }
     }
 }
 
 /// The longest timeout accepted, an hour.
 pub const MAX_TIMEOUT_SECS: u64 = 3600;
+
+/// Most checks at once. Each holds one of the eight threads that also read pieces for peers and
+/// write the ones that come: more would stop seeding while they run.
+pub const MAX_CHECKING: u32 = 4;
 
 impl Behaviour {
     /// Checked and tidied: timeouts 1 s to an hour (0 means "none"), entry points `host:port`
@@ -76,6 +86,10 @@ impl Behaviour {
             }
         }
         self.dht_bootstrap = nodes;
+        anyhow::ensure!(
+            (1..=MAX_CHECKING).contains(&self.max_checking),
+            "Torrents checked at once must be from 1 to {MAX_CHECKING}"
+        );
         Ok(self)
     }
 
@@ -279,6 +293,28 @@ mod tests {
             ..Default::default()
         };
         assert!(too_long.validated().is_err());
+    }
+
+    /// Checks at once: three, as the library had it, when an older seeds.json does not say;
+    /// 1 to `MAX_CHECKING` taken, anything else refused.
+    #[test]
+    fn the_checks_at_once_keep_the_old_number_and_their_range() {
+        let old: Behaviour = serde_json::from_str(r#"{"start_paused":true}"#).unwrap();
+        assert_eq!(old.max_checking, 3);
+        for n in 1..=MAX_CHECKING {
+            let b = Behaviour {
+                max_checking: n,
+                ..Default::default()
+            };
+            assert_eq!(b.validated().unwrap().max_checking, n);
+        }
+        for n in [0, MAX_CHECKING + 1] {
+            let b = Behaviour {
+                max_checking: n,
+                ..Default::default()
+            };
+            assert!(b.validated().is_err(), "{n}");
+        }
     }
 
     #[test]

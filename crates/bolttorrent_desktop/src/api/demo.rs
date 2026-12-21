@@ -4,7 +4,7 @@
 //! the Statistics page has its own year of daily traffic.
 //!
 //! Scenario (`--scenario`): normal | lost | empty | starting | firstday | young | noadapter | troubles |
-//! unwell | plain | few | miles.
+//! unwell | plain | few | miles | loading | checks | found | waking.
 //! `--reach none`: nobody reached Air.
 
 use std::{
@@ -18,7 +18,7 @@ use chrono::{Datelike as _, TimeZone as _};
 use futures_timer::Delay;
 use parking_lot::Mutex;
 
-use super::{Backend, BackendEvent, Batch, Call, TorrentMeta, ready, types::*};
+use super::{Backend, BackendEvent, Batch, Call, Journal, TorrentMeta, ready, types::*};
 
 mod qb;
 use qb::{demo_peer_extra, demo_piece_availability};
@@ -38,6 +38,8 @@ mod miles;
 mod trend;
 #[path = "demo_search.rs"]
 mod search_plugins;
+#[path = "demo_checks.rs"]
+mod checks;
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 const MB: f64 = 1024.0 * 1024.0;
@@ -87,6 +89,18 @@ pub enum Scenario {
     Few,
     /// Torrents all along the road of copies, 0× to 34 000× (`demo_miles.rs`).
     Miles,
+    /// The torrents of Normal while the download session takes a long list (issue #12): it is
+    /// up, the first downloads seed, the rest wait for their turn to load.
+    Loading,
+    /// Downloads waiting for their check, checked in full and quickly, and paused midway in it,
+    /// with long names (issues #9 and #10, `demo_checks.rs`).
+    Checks,
+    /// The torrents of Normal, one download of many files pointed by hand at a folder that holds
+    /// a part of them: paused, with "Download the rest here" (issue #14).
+    Found,
+    /// The downloads of Plain while a long list starts (2.5.0's story): one comes into the session
+    /// each second, those that can seed first, while the start counts the list in, then its checks.
+    Waking,
 }
 
 impl Scenario {
@@ -104,6 +118,10 @@ impl Scenario {
             "plain" => Some(Scenario::Plain),
             "few" => Some(Scenario::Few),
             "miles" => Some(Scenario::Miles),
+            "loading" => Some(Scenario::Loading),
+            "checks" => Some(Scenario::Checks),
+            "found" => Some(Scenario::Found),
+            "waking" => Some(Scenario::Waking),
             _ => None,
         }
     }
@@ -192,6 +210,10 @@ struct MockTorrent {
     down_base: f64,
     pieces: u32,
     hist: Hist,
+    /// Issue #9: its check of the files is a quick one (a few pieces against the saved progress).
+    quick: bool,
+    /// Its check was paused when it had read this share of the files.
+    cut: Option<f64>,
 }
 
 impl Clone for MockTorrent {
@@ -215,6 +237,8 @@ impl Clone for MockTorrent {
                 down: self.hist.down.clone(),
                 peers: self.hist.peers.clone(),
             },
+            quick: self.quick,
+            cut: self.cut,
         }
     }
 }
@@ -690,6 +714,7 @@ fn make_torrent(r: &mut Rng, hash_n: &mut u32, s: &Seed, now: u64) -> MockTorren
         } else {
             s.folder.clone()
         },
+        root: intake.then(|| s.name.to_owned()),
         error: s.error.map(str::to_owned),
         trackers,
         added_unix: now.saturating_sub(s.ago_days * 86400 + 3600),
@@ -731,6 +756,7 @@ fn make_torrent(r: &mut Rng, hash_n: &mut u32, s: &Seed, now: u64) -> MockTorren
         sequential: s.name.starts_with("Kdenlive"),
         first_last_pieces: s.name.starts_with("Kdenlive"),
         final_folder: None,
+        note: None,
         share: limits::demo_share(intake, s.ratio),
         inactive_limit_mins: None,
         idle_secs: 0,
@@ -739,7 +765,10 @@ fn make_torrent(r: &mut Rng, hash_n: &mut u32, s: &Seed, now: u64) -> MockTorren
         lone_pieces: None,
         share_action: ShareAction::Stop,
         auto_tmm: false,
+        folder_by_hand: false,
+        found_part: None,
         info_hash_v2,
+        check: None,
     };
     let mut t = t;
     // The milestones passed, spread over the days since it was added (the oldest before the
@@ -797,7 +826,7 @@ fn make_torrent(r: &mut Rng, hash_n: &mut u32, s: &Seed, now: u64) -> MockTorren
             })
             .collect();
     }
-    MockTorrent {
+    let mut m = MockTorrent {
         t,
         files,
         only: None,
@@ -805,7 +834,96 @@ fn make_torrent(r: &mut Rng, hash_n: &mut u32, s: &Seed, now: u64) -> MockTorren
         down_base: s.down.unwrap_or(0.0),
         pieces: (total_f / (4.0 * MB)).round().clamp(64.0, 4000.0) as u32,
         hist: Hist::default(),
+        quick: false,
+        cut: None,
+    };
+    m.sync_check();
+    m
+}
+
+impl MockTorrent {
+    /// Issue #9: while it is checked, the file the check reads now.
+    fn sync_check(&mut self) {
+        self.t.check = self.file_checks().map(|c| c.0);
     }
+
+    /// Issue #9, as the engine has it: where the check of its files is, and each file's place in
+    /// it with what it found whole (None: no check is on). One waiting in the line of checks reads
+    /// every file again; a quick one does not say how much of a file it read; one paused midway
+    /// keeps what it found before it stopped.
+    fn file_checks(&self) -> Option<(CheckRow, Vec<(FileCheck, u64)>)> {
+        let idle = CheckRow {
+            phase: CheckPhase::Waiting,
+            file: None,
+        };
+        match (self.t.state, self.t.check_fraction, self.cut) {
+            (StateName::Checking, None, _) => {
+                Some((idle, vec![(FileCheck::Waiting, 0); self.files.len()]))
+            }
+            (StateName::Checking, Some(f), _) => {
+                let (file, mut rows) = check_files(&self.files, f64::from(f));
+                let phase = if self.quick {
+                    for r in &mut rows {
+                        if let FileCheck::Reading { checked } = &mut r.0 {
+                            *checked = None;
+                        }
+                    }
+                    let total = self.pieces.min(96);
+                    CheckPhase::Quick {
+                        done: (f64::from(total) * f64::from(f)).floor() as u32,
+                        total,
+                    }
+                } else {
+                    CheckPhase::Full
+                };
+                Some((CheckRow { phase, file }, rows))
+            }
+            (StateName::Paused, _, Some(cut)) => {
+                let (_, mut rows) = check_files(&self.files, cut);
+                for r in &mut rows {
+                    if matches!(r.0, FileCheck::Reading { .. }) {
+                        *r = (FileCheck::Waiting, 0);
+                    }
+                }
+                Some((idle, rows))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Issue #9: a check that read `share` of the files, in their order: the file it reads now, and
+/// each file's place in it with what it found whole. The demo finds the second file a little
+/// short, so a part shows.
+fn check_files(files: &[MockFile], share: f64) -> (Option<CheckingFile>, Vec<(FileCheck, u64)>) {
+    let total: u64 = files.iter().map(|f| f.length).sum();
+    let at = (total as f64 * share.clamp(0., 1.)) as u64;
+    let mut start = 0;
+    let mut reading = None;
+    let rows = files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let from = start;
+            start += f.length;
+            if start <= at {
+                let have = if i == 1 { f.length / 100 * 93 } else { f.length };
+                (FileCheck::Checked { unreadable: false }, have)
+            } else if reading.is_none() {
+                let checked = at - from;
+                reading = Some(CheckingFile {
+                    index: i,
+                    path: f.path.clone(),
+                    checked,
+                    length: f.length,
+                });
+                (FileCheck::Reading { checked: Some(checked) }, checked)
+            } else {
+                (FileCheck::Waiting, 0)
+            }
+        })
+        .collect();
+    (reading, rows)
 }
 
 /// A slow random walk with a couple of waves: looks like a real day of seeding.
@@ -1088,6 +1206,7 @@ impl State {
                 preallocate: true,
                 incomplete_folder: Some("D:\\Downloads\\Incomplete".into()),
                 incomplete_ext: true,
+                move_completed_files: false,
                 share: ShareSettings::default(),
                 rules: PeerRules::default(),
                 alt: AltSpeed::default(),
@@ -1272,11 +1391,14 @@ impl State {
             let list = match scenario {
                 Scenario::Few => few(),
                 Scenario::Miles => miles::seeds(),
+                Scenario::Checks => checks::seeds(),
                 _ => seeds(),
             };
             for s in list {
                 let t = make_torrent(&mut st.r, &mut st.hash_n, &s, now);
-                if scenario != Scenario::Plain || t.t.kind == Kind::Intake {
+                if !matches!(scenario, Scenario::Plain | Scenario::Waking)
+                    || t.t.kind == Kind::Intake
+                {
                     st.torrents.push(t);
                 }
             }
@@ -1295,8 +1417,19 @@ impl State {
                     adapter: DEMO_ADAPTER.into(),
                 };
             }
+            Scenario::Loading => {
+                // The later half of the downloads is not in the session yet.
+                let intake: Vec<usize> = (0..st.torrents.len())
+                    .filter(|&i| st.torrents[i].t.kind == Kind::Intake)
+                    .collect();
+                for &i in &intake[intake.len() / 2..] {
+                    let t = &mut st.torrents[i];
+                    t.t.state = StateName::Loading;
+                    (t.t.up_bps, t.t.down_bps, t.up_base, t.down_base) = (0, 0, 0.0, 0.0);
+                }
+            }
             // Never there: no loss to tell of.
-            Scenario::NoAdapter | Scenario::Plain => {
+            Scenario::NoAdapter | Scenario::Plain | Scenario::Waking => {
                 st.link = Link::Waiting {
                     reason: NO_ADAPTER.into(),
                     adapter: DEMO_ADAPTER.into(),
@@ -1304,9 +1437,29 @@ impl State {
             }
             _ => {}
         }
+        // None of the downloads is in the session yet; `tick` brings them in.
+        if scenario == Scenario::Waking {
+            for t in &mut st.torrents {
+                t.t.state = StateName::Loading;
+                (t.t.up_bps, t.t.down_bps) = (0, 0);
+            }
+        }
 
         if scenario == Scenario::Troubles {
             troubles::set(&mut st);
+        }
+        if scenario == Scenario::Checks {
+            checks::set(&mut st);
+        }
+        if scenario == Scenario::Found {
+            let many = |t: &MockTorrent| {
+                t.t.kind == Kind::Intake && t.files.iter().filter(|f| f.length > 0).count() > 2
+            };
+            if let Some(t) = st.torrents.iter_mut().find(|t| many(t)) {
+                let look = found_look(t, &format!("D:\\Video\\{}", t.t.name));
+                found_in(t, &look);
+                (t.t.up_bps, t.t.down_bps, t.up_base, t.down_base) = (0, 0, 0.0, 0.0);
+            }
         }
 
         // 30 minutes of history, with the adapter gone for 40 seconds 14 minutes ago. The
@@ -1409,13 +1562,16 @@ impl State {
                     Some((h, n, _)) => (Some(h), Some(n)),
                     None => (None, None),
                 };
+                st.events_rev += 1;
                 st.log.push(EngineEvent {
+                    id: st.events_rev,
                     at_unix: now - ago,
                     kind,
                     info_hash,
                     name,
                     text: text.to_owned(),
                     scope: Some(scope),
+                    hidden: false,
                 });
             };
             let t = find(&st, "Debian");
@@ -1532,7 +1688,7 @@ impl State {
             if scenario == Scenario::Lost {
                 ev(&mut st, 95, EventKind::AdapterLost, NO_ADAPTER, None);
             }
-            if scenario == Scenario::Plain {
+            if matches!(scenario, Scenario::Plain | Scenario::Waking) {
                 st.log.retain(|e| e.scope != Some(Kind::Air));
             }
             if scenario == Scenario::Miles {
@@ -1705,6 +1861,21 @@ impl State {
     fn tick(&mut self) {
         self.now += 1;
         let now = self.now;
+        // `--scenario waking`: one more download comes in, those that can seed first.
+        if self.opts.scenario == Scenario::Waking
+            && let Some(t) = self
+                .torrents
+                .iter_mut()
+                .filter(|t| t.t.state == StateName::Loading)
+                .min_by_key(|t| !t.t.finished)
+        {
+            t.t.state = match (t.t.finished, t.t.pause_reason) {
+                (true, Some(PauseReason::Ratio)) => StateName::Done,
+                (true, _) => StateName::Seeding,
+                (false, Some(PauseReason::Manual)) => StateName::Paused,
+                (false, _) => StateName::Queued,
+            };
+        }
         let mut up_all = 0.0;
         let mut air_up = 0.0;
         let mut down_all = 0.0;
@@ -1773,7 +1944,8 @@ impl State {
                     scope: t.kind,
                 })
             };
-            if t.t.state == StateName::Checking && on {
+            // One waiting in the line of checks (no fraction) waits for "Check first".
+            if t.t.state == StateName::Checking && t.t.check_fraction.is_some() && on {
                 let f = (t.t.check_fraction.unwrap_or(0.0) as f64 + 0.004).min(1.0);
                 t.t.check_fraction = Some(f as f32);
                 t.t.progress_bytes = (t.t.total_bytes as f64 * f).floor() as u64;
@@ -1783,6 +1955,7 @@ impl State {
                     t.up_base = 0.4 * MB;
                     note(&t.t, EventKind::CheckDone, "File check complete");
                 }
+                t.sync_check();
             }
             t.t.uploaded_bytes += t.t.up_bps;
             if t.t.down_bps > 0 {
@@ -1900,18 +2073,20 @@ impl State {
             Some((h, n)) => (Some(h), Some(n)),
             None => (None, None),
         };
+        self.events_rev += 1;
         self.log.insert(
             0,
             EngineEvent {
+                id: self.events_rev,
                 at_unix: self.now,
                 kind,
                 info_hash,
                 name,
                 text: text.to_owned(),
                 scope: Some(scope.unwrap_or(Kind::Air)),
+                hidden: false,
             },
         );
-        self.events_rev += 1;
     }
 
     fn event(&mut self, kind: EventKind, text: &str, hash: &str) {
@@ -1964,7 +2139,61 @@ impl State {
                 disk: last(&self.hist.disk),
             }),
             events_rev: self.events_rev,
+            startup: (self.opts.scenario == Scenario::Loading && self.intake_link.is_up()).then(
+                || Startup {
+                    step: StartupStep::Loading,
+                    done: 1250,
+                    total: 3163,
+                    eta_secs: Some(1140),
+                    current: self
+                        .torrents
+                        .iter()
+                        .find(|t| t.t.state == StateName::Loading)
+                        .map(|t| t.t.name.clone()),
+                    load_waiting: 1913,
+                    check_waiting: 12,
+                    checking: 2,
+                    ready: 1100,
+                    seeding: 136,
+                },
+            )
+            .or_else(|| self.waking()),
         }
+    }
+
+    /// What the start of `--scenario waking` says: the list counted in, 240 downloads a second
+    /// from 1250 of 3163, then the checks of the 40 it found unchecked, three a second from 12.
+    fn waking(&self) -> Option<Startup> {
+        if self.opts.scenario != Scenario::Waking {
+            return None;
+        }
+        let secs = (self.now - self.started) as usize;
+        let loaded = (1250 + secs * 240).min(3163);
+        let checked = 12 + secs.saturating_sub(8) * 3;
+        if checked >= 40 {
+            return None;
+        }
+        let (step, done, total, left) = if loaded < 3163 {
+            (StartupStep::Loading, loaded, 3163, (3163 - loaded) / 240)
+        } else {
+            (StartupStep::Checking, checked, 40, (40 - checked) / 3)
+        };
+        Some(Startup {
+            step,
+            done,
+            total,
+            eta_secs: Some(left as u64 + 1),
+            current: self
+                .torrents
+                .iter()
+                .find(|t| t.t.state == StateName::Loading)
+                .map(|t| t.t.name.clone()),
+            load_waiting: 3163 - loaded,
+            check_waiting: 40 - checked,
+            checking: 2,
+            ready: loaded - 40,
+            seeding: loaded / 9,
+        })
     }
 
     fn emit(&self) {
@@ -2049,13 +2278,18 @@ impl State {
         } else {
             0.0
         };
+        // Issue #9: while it is checked, each file says where the check is with it.
+        let checks = t.file_checks().map(|c| c.1);
         Ok(t.files
             .iter()
             .enumerate()
-            .map(|(index, f)| {
-                let index = index as u32;
+            .map(|(i, f)| {
+                let index = i as u32;
                 let included = t.only.as_ref().is_none_or(|o| o.contains(&index));
-                let have = if !included {
+                let check = checks.as_ref().map(|c| c[i]);
+                let have = if let Some((_, have)) = check {
+                    have
+                } else if !included {
                     0
                 } else if t.t.finished || t.t.kind == Kind::Air {
                     f.length
@@ -2074,6 +2308,8 @@ impl State {
                     } else {
                         Priority::Skip
                     },
+                    folder: None,
+                    check: check.map(|(state, _)| state),
                 }
             })
             .collect())
@@ -2102,8 +2338,17 @@ impl State {
     fn preview(&mut self, source: &Source, air_folder: Option<String>) -> Preview {
         let link = !matches!(source, Source::File(_));
         let key = source.key().to_owned();
+        // A real .torrent on the disk shows its own name and files (pictures of a given one).
+        let real = match source {
+            Source::File(path) if !self.previews.contains_key(&key) => std::fs::read(path)
+                .ok()
+                .and_then(|b| bolttorrent_core::preflight::listing(&b).ok()),
+            _ => None,
+        };
         if !self.previews.contains_key(&key) {
-            let base = if link {
+            let base = if let Some((name, ..)) = &real {
+                name.clone()
+            } else if link {
                 "Wikipedia — article dump, December 2026".to_owned()
             } else {
                 let leaf = key.rsplit(['\\', '/']).next().unwrap_or("torrent");
@@ -2128,7 +2373,18 @@ impl State {
             } * GB;
             let name: &'static str = Box::leak(base.into_boxed_str());
             let seed = Seed::new(name, Kind::Intake, size, content, 0.0);
-            let t = make_torrent(&mut self.r, &mut self.hash_n, &seed, self.now);
+            let mut t = make_torrent(&mut self.r, &mut self.hash_n, &seed, self.now);
+            if let Some((_, _, files)) = real {
+                let total = files.iter().map(|f| f.length).sum();
+                t.files = files
+                    .into_iter()
+                    .map(|f| MockFile {
+                        path: f.path,
+                        length: f.length,
+                    })
+                    .collect();
+                (t.t.total_bytes, t.t.selected_bytes) = (total, total);
+            }
             self.previews.insert(key.clone(), t);
         }
         let t = &self.previews[&key];
@@ -2162,6 +2418,8 @@ impl State {
             total_bytes: t.t.total_bytes,
             private: false,
             tracker_hosts: t.t.trackers.iter().map(|x| x.host.clone()).collect(),
+            // One file alone has no folder of its own; the demo makes no others like that.
+            multi_file: files.len() != 1 || files[0].path.len() > 1,
             files,
             already: None,
             air,
@@ -2214,9 +2472,18 @@ impl State {
                     .unwrap_or_else(|| req.folder.clone()),
                 _ => req.folder.clone(),
             };
-            t.t.folder = match req.opts.layout.unwrap_or(a.content_layout) {
-                ContentLayout::NoSubfolder => base,
-                _ => format!("{base}\\{}", t.t.name),
+            // Its own folder by the name asked for in the dialog, or its own.
+            let own = req
+                .opts
+                .folder_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .unwrap_or(&t.t.name)
+                .to_owned();
+            (t.t.folder, t.t.root) = match req.opts.layout.unwrap_or(a.content_layout) {
+                ContentLayout::NoSubfolder => (base, None),
+                _ => (format!("{base}\\{own}"), Some(own)),
             };
             t.t.state = if req.start_paused {
                 StateName::Paused
@@ -2326,12 +2593,29 @@ impl State {
 
     fn set_paused(&mut self, h: &str, paused: bool) -> anyhow::Result<()> {
         let t = self.find(h)?;
+        if !paused && t.t.found_part.is_some() {
+            bail!(
+                "Only a part of its files was found in the folder it was pointed at. To let \
+                 BoltTorrent download the rest there, choose \"Download the rest here\""
+            );
+        }
         if !paused {
             t.t.error = None;
         }
         if paused {
+            // Issue #9: a check paused midway keeps where it stood; one that waited for its turn
+            // had read nothing.
+            if t.t.state == StateName::Checking {
+                t.cut = t.t.check_fraction.map(f64::from);
+                t.t.check_fraction = None;
+            }
             t.t.state = StateName::Paused;
             t.t.pause_reason = Some(PauseReason::Manual);
+        } else if t.cut.take().is_some() {
+            // Started again, the check reads every file from the first.
+            t.t.state = StateName::Checking;
+            t.t.check_fraction = Some(0.0);
+            t.t.pause_reason = None;
         } else if t.t.kind == Kind::Intake && !t.t.finished {
             t.t.state = StateName::Queued;
             t.t.pause_reason = Some(PauseReason::Queue);
@@ -2345,6 +2629,7 @@ impl State {
                 t.up_base = 0.2 * MB;
             }
         }
+        t.sync_check();
         self.emit();
         Ok(())
     }
@@ -2354,6 +2639,8 @@ impl State {
         t.t.state = StateName::Checking;
         t.t.check_fraction = Some(0.0);
         t.t.error = None;
+        t.cut = None;
+        t.sync_check();
         self.emit();
         Ok(())
     }
@@ -3510,8 +3797,23 @@ impl Backend for DemoBackend {
         self.now(|s| Ok(s.upload_days(hash)))
     }
 
-    fn engine_events(&self) -> Call<Vec<EngineEvent>> {
-        self.now(|s| Ok(s.log.clone()))
+    fn engine_events(&self) -> Call<Journal> {
+        self.now(|s| Ok((s.events_rev, s.log.clone())))
+    }
+
+    fn hide_events(&self, ids: Vec<u64>, hidden: bool) -> Call<u64> {
+        self.now(|s| {
+            let ids: HashSet<_> = ids.into_iter().collect();
+            let mut changed = false;
+            for e in s.log.iter_mut().filter(|e| ids.contains(&e.id)) {
+                changed |= e.hidden != hidden;
+                e.hidden = hidden;
+            }
+            if changed {
+                s.events_rev += 1;
+            }
+            Ok(s.events_rev)
+        })
     }
 
     fn daily(&self) -> Call<DailyHistory> {
@@ -3590,6 +3892,21 @@ impl Backend for DemoBackend {
 
     fn recheck_many(&self, hashes: Vec<String>) -> Call<Batch> {
         self.now(|s| Ok(s.each(hashes, |s, h| s.recheck(h))))
+    }
+
+    fn check_first(&self, hashes: Vec<String>) -> Call<()> {
+        // The demo has no line of checks: one waiting starts its check at once.
+        self.now(|s| {
+            for h in &hashes {
+                let t = s.find(h)?;
+                if t.t.check_waits() {
+                    t.t.check_fraction = Some(0.0);
+                    t.sync_check();
+                }
+            }
+            s.emit();
+            Ok(())
+        })
     }
 
     fn remove_many(&self, hashes: Vec<String>, delete_files: bool) -> Call<Batch> {
@@ -3863,7 +4180,9 @@ impl Backend for DemoBackend {
         let hash = hash.to_owned();
         self.later(900, move |s| {
             let t = s.find(&hash)?;
-            t.t.folder = format!("{folder}\\{}", t.t.original_name);
+            // Its own folder goes along by its name.
+            let own = t.t.root.clone().unwrap_or_else(|| t.t.original_name.clone());
+            t.t.folder = format!("{folder}\\{own}");
             (t.t.state, t.t.check_fraction) = (before, None);
             // It stood on a full disk: from the new place it goes on.
             if t.t.state == StateName::Error {
@@ -3881,30 +4200,72 @@ impl Backend for DemoBackend {
         })
     }
 
-    fn relocate(&self, hash: &str, folder: String) -> Call<()> {
+    fn look_at_folder(&self, hash: &str, folder: String) -> Call<FolderLook> {
         self.now(|s| {
-            let t = s.find(hash)?;
-            if t.t.kind != Kind::Air {
-                bail!("A download's files are moved with \"Move files\", which carries them over");
-            }
             let folder = folder.trim_end_matches(['\\', '/']).to_owned();
             if folder.is_empty() {
                 bail!("Choose the folder that holds the files");
             }
-            if folder.eq_ignore_ascii_case(t.t.folder.trim_end_matches(['\\', '/'])) {
-                bail!("Air already seeds it from {folder}");
-            }
-            // As after an add: the pieces are verified again from the new place.
-            t.t.folder = folder.clone();
-            t.t.state = StateName::Checking;
-            t.t.check_fraction = Some(0.0);
-            t.t.progress_bytes = 0;
+            Ok(found_look(s.find(hash)?, &folder))
+        })
+    }
+
+    fn use_folder(&self, hash: &str, folder: String) -> Call<FoundFiles> {
+        let look = self
+            .now(|s| {
+                let t = s.find(hash)?;
+                let folder = folder.trim_end_matches(['\\', '/']).to_owned();
+                if folder.is_empty() {
+                    bail!("Choose the folder that holds the files");
+                }
+                if folder.eq_ignore_ascii_case(t.t.folder.trim_end_matches(['\\', '/'])) {
+                    bail!("Its files are read from {folder} already. \"Check files\" checks them again");
+                }
+                let look = found_look(t, &folder);
+                if look.sized == 0 {
+                    bail!("None of the files of \"{}\" are in {folder}. Nothing was changed", t.t.name);
+                }
+                // Every piece there is read; the list names the folder only after.
+                t.t.state = StateName::Checking;
+                t.t.check_fraction = Some(0.0);
+                t.t.error = None;
+                t.cut = None;
+                // Out of its session while it is read: no peers, no speed.
+                (t.t.up_bps, t.t.down_bps, t.up_base, t.down_base) = (0, 0, 0.0, 0.0);
+                t.sync_check();
+                s.emit();
+                Ok(look)
+            })
+            .now_or_never_result();
+        let look = match look {
+            Ok(look) => look,
+            Err(e) => return ready(Err(e)),
+        };
+        let hash = hash.to_owned();
+        self.later(2400, move |s| {
+            let t = s.find(&hash)?;
+            let found = found_in(t, &look);
             let name = t.t.name.clone();
+            let folder = look.folder.display().to_string();
             s.add_log(
                 LogLevel::Info,
                 "bolttorrent_core::engine",
-                format!("{name}: seeding from {folder}"),
+                format!("{name}: goes on from {folder}"),
             );
+            s.emit();
+            Ok(found)
+        })
+    }
+
+    fn download_rest(&self, hash: &str) -> Call<()> {
+        self.now(|s| {
+            let t = s.find(hash)?;
+            if t.t.kind != Kind::Intake {
+                bail!("Air only seeds and downloads nothing");
+            }
+            t.t.found_part = None;
+            t.t.state = StateName::Downloading;
+            t.t.pause_reason = None;
             s.emit();
             Ok(())
         })
@@ -3962,8 +4323,12 @@ impl Backend for DemoBackend {
             let t = s.find(hash)?;
             let private = t.t.trackers.iter().any(|x| x.host.ends_with("example.org"));
             Ok(TorrentInfo {
-                comment: private
-                    .then(|| "https://bt.example.org/forum/viewtopic.php?t=6512340".to_owned()),
+                // A private tracker's comment: the page of the release in its forum.
+                comment: private.then(|| {
+                    "https://bt.example.org/forum/viewtopic.php?t=6512340\n\
+                     The description, screenshots and talk are there."
+                        .to_owned()
+                }),
                 created_by: Some(
                     if private {
                         "uTorrent/3.6"
@@ -4186,9 +4551,22 @@ impl Backend for DemoBackend {
         self.later(900, |s| {
             s.qb_at = None;
             s.qb_imported = true;
+            // Two downloads of the list stand for the ones that came without their files: one
+            // has a folder beside that holds them all (renamed by hand), one has none.
+            let lost = ["Kdenlive", "Freesound"]
+                .iter()
+                .filter_map(|name| s.torrents.iter().find(|t| t.t.name.starts_with(name)))
+                .enumerate()
+                .map(|(i, t)| QbLost {
+                    info_hash: t.t.info_hash.clone(),
+                    name: t.t.name.clone(),
+                    folder: t.t.folder.clone().into(),
+                    beside: (i == 0).then(|| format!("{}{DEMO_RENAMED}", t.t.folder).into()),
+                })
+                .collect();
             Ok(QbImported {
                 added: DEMO_QB - 1,
-                without_files: 2,
+                lost,
                 already: 0,
                 failed: vec![("Old show".into(), "No file of it is chosen in qBittorrent".into())],
             })
@@ -4474,7 +4852,8 @@ impl Backend for DemoBackend {
                         .and_then(|c| cats.iter().find(|x| &x.name == c))
                         .and_then(|c| c.folder.clone())
             {
-                t.t.folder = format!("{folder}\\{}", t.t.original_name);
+                let own = t.t.root.clone().unwrap_or_else(|| t.t.original_name.clone());
+                t.t.folder = format!("{folder}\\{own}");
             }
             s.emit();
             Ok(())
@@ -4701,6 +5080,7 @@ impl Backend for DemoBackend {
         preallocate: bool,
         incomplete_folder: Option<String>,
         incomplete_ext: bool,
+        move_completed_files: bool,
     ) -> Call<()> {
         self.now(|s| {
             s.settings.preallocate = preallocate;
@@ -4708,6 +5088,7 @@ impl Backend for DemoBackend {
                 .map(|f| f.trim().to_owned())
                 .filter(|f| !f.is_empty());
             s.settings.incomplete_ext = incomplete_ext;
+            s.settings.move_completed_files = move_completed_files;
             s.emit();
             Ok(())
         })
@@ -4765,6 +5146,62 @@ impl Backend for DemoBackend {
 /// The result of a `Call` that is already decided (`ready`), without an executor.
 trait NowOrNever<T> {
     fn now_or_never_result(self) -> anyhow::Result<T>;
+}
+
+/// What the demo finds of a torrent's files in a folder pointed at by hand: Air all of them, a
+/// download of several files about two in three (a part found, as the window shows it).
+/// What the pretend check found in the folder `look` saw, and the torrent pointed there: a part
+/// waits on pause for "Download the rest here", all of it seeds.
+fn found_in(t: &mut MockTorrent, look: &FolderLook) -> FoundFiles {
+    let intake = t.t.kind == Kind::Intake;
+    let selected = t.t.selected_bytes.max(1);
+    let part = look.sized < look.total;
+    let found = FoundFiles {
+        folder: look.folder.clone(),
+        total: look.total,
+        found: look.sized,
+        verified: if part { look.sized.saturating_sub(1) } else { look.sized },
+        partly: u32::from(part && look.sized > 1),
+        verified_bytes: selected * u64::from(look.sized) / u64::from(look.total.max(1)),
+        selected_bytes: selected,
+        ..FoundFiles::default()
+    };
+    t.t.folder = look.folder.display().to_string();
+    t.t.folder_by_hand = intake;
+    t.t.check_fraction = None;
+    if part {
+        t.t.found_part = Some(found.clone());
+        t.t.state = StateName::Paused;
+        t.t.pause_reason = Some(PauseReason::Manual);
+        t.t.progress_bytes = found.verified_bytes;
+        t.t.finished = false;
+    } else {
+        t.t.found_part = None;
+        t.t.state = StateName::Seeding;
+        t.t.pause_reason = None;
+        t.t.progress_bytes = t.t.selected_bytes;
+        t.t.finished = true;
+    }
+    t.sync_check();
+    found
+}
+
+/// The end of the name of a folder renamed by hand that holds all the files of a download the
+/// pretend import brought over without them.
+const DEMO_RENAMED: &str = " (renamed)";
+
+/// What a first look sees in `folder`: a download misses a third of its files there (none in a
+/// folder renamed by hand).
+fn found_look(t: &MockTorrent, folder: &str) -> FolderLook {
+    let total = t.files.iter().filter(|f| f.length > 0).count().max(1) as u32;
+    let part = t.t.kind == Kind::Intake && !folder.ends_with(DEMO_RENAMED);
+    let missing = if part { total / 3 } else { 0 };
+    FolderLook {
+        folder: std::path::PathBuf::from(folder),
+        total,
+        sized: total - missing,
+        other_size: 0,
+    }
 }
 
 impl<T> NowOrNever<T> for Call<T> {
@@ -5017,6 +5454,33 @@ mod tests {
                 .iter()
                 .any(|t| t.kind == Kind::Intake && t.state == StateName::Downloading)
         );
+    }
+
+    #[test]
+    fn a_waking_list_comes_in_one_a_second_seeds_first_then_checks() {
+        let d = demo(Scenario::Waking);
+        let s = snap(&d);
+        assert_eq!(s.torrents.len(), 8);
+        assert!(s.torrents.iter().all(|t| t.state == StateName::Loading));
+        let start = s.startup.expect("the start says what it does");
+        assert_eq!((start.step, start.done, start.total), (StartupStep::Loading, 1250, 3163));
+        d.tick();
+        let s = snap(&d);
+        let woke: Vec<_> = s.torrents.iter().filter(|t| t.state != StateName::Loading).collect();
+        assert_eq!(woke.len(), 1);
+        assert!(woke[0].finished, "one that can seed comes first");
+        for _ in 0..8 {
+            d.tick();
+        }
+        let s = snap(&d);
+        assert!(s.torrents.iter().all(|t| t.state != StateName::Loading));
+        assert!(s.torrents.iter().any(|t| t.state == StateName::Downloading));
+        let start = s.startup.expect("its checks go on");
+        assert_eq!((start.step, start.total), (StartupStep::Checking, 40));
+        for _ in 0..10 {
+            d.tick();
+        }
+        assert!(snap(&d).startup.is_none(), "the start is over");
     }
 
     /// The values mock.ts makes up (read with node from ui/src/app/api/mock.ts): the port draws

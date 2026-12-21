@@ -27,6 +27,9 @@ use crate::{
 /// A resume file bigger than this is not one.
 const MAX_FILE: u64 = 64 * 1024 * 1024;
 
+/// Folders looked into beside the one a torrent's files were in, at most.
+const MAX_BESIDE: usize = 2_000;
+
 /// qBittorrent's global share limits (`qBittorrent.ini`): a torrent that follows them keeps
 /// following the same numbers here, not BoltTorrent's.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -71,6 +74,8 @@ pub struct Found {
     pub request: AddRequest,
     /// The files qBittorrent has in full, where they must be now. Empty for an unfinished one.
     files: Vec<(PathBuf, u64)>,
+    /// The folder they are in: the torrent's own folder, else the save path.
+    content: PathBuf,
 }
 
 impl Found {
@@ -81,6 +86,48 @@ impl Found {
             .iter()
             .any(|(path, len)| std::fs::metadata(path).map_or(true, |m| m.len() != *len))
     }
+
+    /// Where its files should be: the torrent's own folder, else the save path.
+    pub fn content(&self) -> &Path {
+        &self.content
+    }
+
+    /// For one whose files are lost: the one folder beside theirs that holds every one of them
+    /// under the same name with the same size (a folder renamed by hand). It is only offered:
+    /// a name and a size say nothing of what is inside, so it is read and checked before it is
+    /// taken. None when there is no such folder or more than one.
+    pub fn beside(&self) -> Option<PathBuf> {
+        beside(&self.content, &self.files)
+    }
+}
+
+/// `Found::beside`: the folders next to `content` (links are not followed), each looked at for
+/// the files at their places inside `content`.
+fn beside(content: &Path, files: &[(PathBuf, u64)]) -> Option<PathBuf> {
+    let inside: Vec<(&Path, u64)> = files
+        .iter()
+        .map(|(path, len)| Some((path.strip_prefix(content).ok()?, *len)))
+        .collect::<Option<_>>()?;
+    if inside.is_empty() {
+        return None;
+    }
+    let holds = |dir: &Path| {
+        inside.iter().all(|(rel, len)| {
+            std::fs::symlink_metadata(dir.join(rel)).is_ok_and(|m| m.is_file() && m.len() == *len)
+        })
+    };
+    let mut found = None;
+    for entry in std::fs::read_dir(content.parent()?).ok()?.flatten().take(MAX_BESIDE) {
+        let dir = entry.path();
+        if dir == content || !entry.file_type().is_ok_and(|t| t.is_dir()) || !holds(&dir) {
+            continue;
+        }
+        if found.is_some() {
+            return None;
+        }
+        found = Some(dir);
+    }
+    found
 }
 
 /// The hash of a .torrent.
@@ -148,8 +195,12 @@ fn take(resume: &[u8], torrent: &[u8], global: GlobalLimits) -> anyhow::Result<F
         .iter()
         .map(|n| n.as_text().filter(|t| !t.is_empty()).map(|t| now_named(&t)))
         .collect();
-    let (folder, layout, renames) = place(&meta, &mapped, &base)?;
-    let content = crate::adding::content_folder(layout, &meta, &folder);
+    let (layout, root, renames) = place(&meta, &mapped)?;
+    // Its own folder by the torrent's name too, when qBittorrent kept that name.
+    let content = match crate::adding::root_folder_name(layout, &meta, root.as_deref()) {
+        Some(root) => base.join(root),
+        None => base.clone(),
+    };
 
     let priorities: Vec<i64> = r.list("file_priority").iter().filter_map(Node::int).collect();
     let priority = |index: usize| priorities.get(index).copied().unwrap_or(4);
@@ -247,13 +298,14 @@ fn take(resume: &[u8], torrent: &[u8], global: GlobalLimits) -> anyhow::Result<F
     Ok(Found {
         info_hash: meta.info_hash.clone(),
         files,
+        content,
         name: own_name.unwrap_or_else(|| meta.name.clone()),
         torrent,
         category: category.clone(),
         request: AddRequest {
             source: Source::File(PathBuf::new()),
             kind: Kind::Intake,
-            folder,
+            folder: base,
             only_files: (!all).then_some(wanted),
             start_paused: stopped,
             ratio_limit: None,
@@ -266,6 +318,7 @@ fn take(resume: &[u8], torrent: &[u8], global: GlobalLimits) -> anyhow::Result<F
                 skip_check: complete,
                 files_chosen: true,
                 carried: Some(Box::new(carried)),
+                folder_name: root,
             },
         },
     })
@@ -294,11 +347,12 @@ fn now_named(path: &str) -> Vec<String> {
         .collect()
 }
 
-type Placed = (PathBuf, ContentLayout, BTreeMap<usize, Vec<String>>);
+type Placed = (ContentLayout, Option<String>, BTreeMap<usize, Vec<String>>);
 
-/// Where the files are, said BoltTorrent's way: the folder, the layout in it, and the files
-/// whose path there is not the torrent's own.
-fn place(meta: &Metainfo, mapped: &[Option<Vec<String>>], base: &Path) -> anyhow::Result<Placed> {
+/// Where the files are in the save path, said BoltTorrent's way: the layout, the name of the
+/// torrent's own folder when it has one under another name (qBittorrent renamed it), and the
+/// files whose path there is not the torrent's own.
+fn place(meta: &Metainfo, mapped: &[Option<Vec<String>>]) -> anyhow::Result<Placed> {
     let root = meta.multi_file.then_some(meta.name.as_str());
     let now: Vec<(usize, &[String], Vec<String>)> = meta
         .files
@@ -333,16 +387,14 @@ fn place(meta: &Metainfo, mapped: &[Option<Vec<String>>], base: &Path) -> anyhow
         .map(|(_, _, p)| p[0].clone())
         .filter(|top| now.iter().all(|(_, _, p)| p.len() > 1 && p[0] == *top));
     Ok(match (root, shared) {
-        (Some(root), Some(top)) if top == root => (
-            base.to_owned(),
-            ContentLayout::Original,
-            differing(1),
-        ),
+        (Some(root), Some(top)) if top == root => (ContentLayout::Original, None, differing(1)),
         (None, None) if now.iter().all(|(_, _, p)| p.len() == 1) => {
-            (base.to_owned(), ContentLayout::Original, differing(0))
+            (ContentLayout::Original, None, differing(0))
         }
-        (_, Some(top)) => (base.join(top), ContentLayout::NoSubfolder, differing(1)),
-        (_, None) => (base.to_owned(), ContentLayout::NoSubfolder, differing(0)),
+        // Its own folder under another name: it keeps that name, and goes with it once empty.
+        (Some(_), Some(top)) => (ContentLayout::Original, Some(top), differing(1)),
+        (None, Some(top)) => (ContentLayout::Subfolder, Some(top), differing(1)),
+        (_, None) => (ContentLayout::NoSubfolder, None, differing(0)),
     })
 }
 
@@ -652,6 +704,12 @@ mod tests {
         assert_eq!(f.category.as_deref(), Some("Films"));
         let r = &f.request;
         assert_eq!(r.folder, Path::new("D:\\Torrents"));
+        assert_eq!(f.content(), Path::new("D:\\Torrents\\Show"));
+        assert_eq!(
+            f.files[0],
+            (PathBuf::from("D:\\Torrents\\Show\\a.mkv"), 30_000),
+            "its files are looked for in its own folder"
+        );
         assert_eq!(r.opts.layout, Some(ContentLayout::Original));
         assert!(r.opts.skip_check && !r.start_paused && r.only_files.is_none());
         let c = carried(&f);
@@ -707,8 +765,10 @@ mod tests {
         assert!(carried(&f).renames.is_empty());
         // The folder renamed, and one file in it.
         let f = found(&[mapped(&["Serial/S01E01.mkv", "Serial/subs/a.srt", "Serial/readme.txt"])]);
-        assert_eq!(f.request.folder, Path::new("D:\\Torrents\\Serial"));
-        assert_eq!(f.request.opts.layout, Some(ContentLayout::NoSubfolder));
+        assert_eq!(f.request.folder, Path::new("D:\\Torrents"));
+        assert_eq!(f.request.opts.layout, Some(ContentLayout::Original));
+        assert_eq!(f.request.opts.folder_name.as_deref(), Some("Serial"));
+        assert_eq!(f.files[0].0, Path::new("D:\\Torrents\\Serial\\S01E01.mkv"));
         assert_eq!(
             carried(&f).renames,
             BTreeMap::from([(0, vec!["S01E01.mkv".to_owned()])])
@@ -768,5 +828,33 @@ mod tests {
         assert_eq!(list(dir.path()).unwrap(), [hash('c'), hash('b'), hash('a')]);
         let why = read(dir.path(), &hash('a'), GlobalLimits::default()).unwrap_err();
         assert!(format!("{why:#}").contains("magnet"), "{why:#}");
+    }
+
+    /// A torrent's folder renamed by hand (issue #14): the one folder beside it that holds all
+    /// its files with their sizes is offered; none when a size differs, a file is not there or
+    /// two folders would do.
+    #[test]
+    fn the_one_folder_beside_with_all_its_files_is_offered() {
+        let tmp = tempfile::tempdir().unwrap();
+        let content = tmp.path().join("Show");
+        let files = vec![(content.join("a.mkv"), 3), (content.join("subs").join("a.srt"), 2)];
+        let put = |dir: &str, a: &[u8], srt: Option<&[u8]>| {
+            let d = tmp.path().join(dir);
+            std::fs::create_dir_all(d.join("subs")).unwrap();
+            std::fs::write(d.join("a.mkv"), a).unwrap();
+            if let Some(srt) = srt {
+                std::fs::write(d.join("subs").join("a.srt"), srt).unwrap();
+            }
+        };
+        assert_eq!(beside(&content, &files), None, "nothing there");
+        put("Show (other size)", b"abcd", Some(b"xy"));
+        put("Show (a file short)", b"abc", None);
+        std::fs::write(tmp.path().join("a.mkv"), b"abc").unwrap();
+        assert_eq!(beside(&content, &files), None);
+        put("Show - renamed", b"abc", Some(b"xy"));
+        assert_eq!(beside(&content, &files), Some(tmp.path().join("Show - renamed")));
+        put("Show copy", b"abc", Some(b"xy"));
+        assert_eq!(beside(&content, &files), None, "two would do: no guess");
+        assert_eq!(beside(&content, &[]), None, "nothing to look for");
     }
 }

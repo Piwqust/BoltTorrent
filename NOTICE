@@ -1,7 +1,19 @@
 BoltTorrent
 Copyright 2026 Piwqust
 
-This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+BoltTorrent is free software: you can redistribute it and/or modify it under the terms of the
+GNU General Public License as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version (see LICENSE). It is distributed WITHOUT ANY
+WARRANTY; see the GNU General Public License for details.
+
+Versions up to and including 2.4.1 were released under the Apache License, Version 2.0, and those
+releases stay under it. The engine crates that come from rqbit (listed below), crates/i2p_sam and
+vendor/librqbit-utp remain under the Apache License, Version 2.0 (text in LICENSE-APACHE); the
+programs built with them as a whole are under the GNU General Public License.
+
+The name "BoltTorrent" and the bolt logo are not licensed under the GNU General Public License
+(section 7(e)): a modified version must carry another name and logo, so that people can tell it
+from the original (section 7(c)).
 
 BoltTorrent is built on rqbit (https://github.com/ikatson/rqbit), version 9.1.0,
 Copyright 2021 Igor Katson, licensed under the Apache License, Version 2.0.
@@ -37,7 +49,8 @@ the adapter with a kill switch; Intake, downloads on the regular network), crate
 (desktop services: settings, local server, Web UI and qBittorrent-compatible WebAPI, RSS, search,
 watch folders, notifications), crates/bolttorrent_winint (Windows integration, shared with the
 installer), crates/bolttorrent_desktop (the window, bolttorrent.exe and BoltTorrent.app), crates/bolttorrent_setup (the
-installer, bolttorrent-setup.exe) and crates/bolttorrent (the first window, bolttorrent-classic.exe).
+installer, bolttorrent-setup.exe) and crates/bolttorrent (the first window, bolttorrent-classic.exe),
+all under the GNU General Public License, version 3 or later.
 
 The windows use GPUI Kit (https://github.com/longbridge/gpui-kit, Copyright Longbridge,
 Apache-2.0), built on GPUI from Zed Industries (https://github.com/zed-industries/zed,

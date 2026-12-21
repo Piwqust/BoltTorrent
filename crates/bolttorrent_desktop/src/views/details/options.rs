@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{Kind, LimitChoice, Torrent},
+    api::{Kind, LimitChoice, StateName, Torrent},
     i18n::L,
     theme::{Palette, glyph},
 };
@@ -627,28 +627,8 @@ impl DetailsView {
             }
             body = body
                 .child(ui::h4(L("Where the files are", "Где лежат файлы"), 18., p))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .py(px(6.))
-                        .pl(px(12.))
-                        .pr(px(4.))
-                        .rounded(crate::theme::r(7.))
-                        .bg(p.raise_2)
-                        .text_size(crate::theme::fs(12.))
-                        .child(
-                            div()
-                                .id("to-folder")
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(t.folder.clone())
-                                .tooltip(ui::tip(t.folder.clone())),
-                        )
-                        .child(mv),
-                );
+                .child(folder_box(&t.folder, p).child(mv))
+                .child(self.use_folder_line(t, p, cx));
             // A one-file download has no Files tab in Tablo's panel: its file is renamed here.
             if let Some([file]) = self.files.as_deref() {
                 let path = file.path.clone();
@@ -695,9 +675,10 @@ impl DetailsView {
                         )),
                 );
             }
-            // qBittorrent's Automatic Torrent Management, one download at a time.
+            // qBittorrent's Automatic Torrent Management, one download at a time. A folder
+            // chosen by hand is never moved by a category, so it has none (the engine refuses).
             let (h, on) = (t.info_hash.clone(), t.auto_tmm);
-            body = body.child(div().mt(px(8.)).child(
+            body = body.when(!t.folder_by_hand, |body| body.child(div().mt(px(8.)).child(
                 check_row(
                     "to-tmm",
                     on,
@@ -719,9 +700,63 @@ impl DetailsView {
                         cx,
                     );
                 })),
-            ));
+            )));
+        } else {
+            // Air seeds where its files are: it is pointed at another folder, never moved.
+            body = body
+                .child(ui::h4(L("Where the files are", "Где лежат файлы"), 18., p))
+                .child(folder_box(&t.folder, p).pr(px(12.)))
+                .child(self.use_folder_line(t, p, cx));
         }
         body.into_any_element()
+    }
+
+    /// "Use existing folder…" under the folder's line (issue #14), and what it does, or what a
+    /// folder chosen so means for a download.
+    fn use_folder_line(&self, t: &Torrent, p: &Palette, cx: &mut Context<Self>) -> Div {
+        use crate::views::dialogs::use_folder;
+        let busy = self.moving || t.state == StateName::Checking;
+        let mut b = button(
+            "to-use-folder",
+            Variant::Ghost,
+            true,
+            Some(glyph::FOLDER_OPEN),
+            use_folder::label(),
+            busy,
+            p,
+        )
+        .debug_selector(|| "to-use-folder".into());
+        if !busy {
+            let h = t.info_hash.clone();
+            b = b.on_click(cx.listener(move |this, _, _, cx| {
+                use_folder::use_folder_dialog(this.model.clone(), vec![h.clone()], cx);
+            }));
+        }
+        let note = if t.folder_by_hand {
+            L(
+                "This folder was chosen by hand: neither the folder for completed downloads nor a category moves its files.",
+                "Эту папку указали вручную: ни папка для завершённых, ни категория её файлы не переносят.",
+            )
+        } else {
+            L(
+                "Points it at a folder that already holds its files: they are read and checked there, nothing is moved.",
+                "Указать папку, где файлы уже лежат: BoltTorrent прочитает и сверит их там, ничего не переносится.",
+            )
+        };
+        div()
+            .mt(px(8.))
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(6.))
+            .child(b)
+            .child(
+                div()
+                    .text_size(crate::theme::fs(12.))
+                    .line_height(crate::theme::fs(16.))
+                    .text_color(p.text_3)
+                    .child(note),
+            )
     }
 
     /// "How it downloads" (Intake): qBittorrent's sequential order and first and last pieces
@@ -781,6 +816,29 @@ impl DetailsView {
             cx,
         );
     }
+}
+
+/// The folder's line: its path, cut short with the whole in a tooltip.
+fn folder_box(folder: &str, p: &Palette) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .py(px(6.))
+        .pl(px(12.))
+        .pr(px(4.))
+        .rounded(crate::theme::r(7.))
+        .bg(p.raise_2)
+        .text_size(crate::theme::fs(12.))
+        .child(
+            div()
+                .id("to-folder")
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(folder.to_owned())
+                .tooltip(ui::tip(folder.to_owned())),
+        )
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     AnyView, App, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TextRun, Window, canvas,
-    div, prelude::FluentBuilder as _, px, relative,
+    div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -252,16 +252,27 @@ pub fn look_of(t: &Torrent, p: &Palette) -> Look {
             dim: true,
             ..l(p.green, "circle-check", L("Completed", "Завершён"))
         },
+        // Issue #9: its check stands where it was paused, and starts over when resumed. The
+        // short Russian word fits the Status column as «Пауза» does.
+        StateName::Paused if crate::present::check_paused(t) => {
+            l(p.gray, "circle-pause", L("Check paused", "Пауза проверки"))
+        }
         StateName::Paused if t.finished => Look {
             dim: true,
             ..l(p.gray, "circle-pause", L("Paused", "Пауза"))
         },
         StateName::Paused => l(p.gray, "circle-pause", L("Paused", "Пауза")),
         StateName::Queued => l(p.gray, "clock", L("Queued", "В очереди")),
+        StateName::Checking if t.check_waits() => l(
+            p.gray,
+            crate::views::tablo::CHECK_WAITS_SVG,
+            L("Waiting for check", "Ждёт проверки"),
+        ),
         StateName::Checking => l(p.amber, "scan-search", L("Checking", "Проверка")),
         StateName::Moving => l(p.amber, "folder-input", L("Moving", "Перенос")),
         StateName::WaitingAdapter => l(p.gray, "unplug", L("No adapter", "Ждёт адаптер")),
         StateName::WaitingNetwork => l(p.gray, "wifi-off", L("No network", "Ждёт сеть")),
+        StateName::Loading => l(p.gray, "hourglass", L("Waiting to load", "Ждёт загрузки")),
         StateName::Error => {
             let missing = t
                 .error
@@ -278,6 +289,12 @@ pub fn look_of(t: &Torrent, p: &Palette) -> Look {
             )
         }
     }
+}
+
+/// Whether a torrent's icon is the solid one ([`crate::views::tablo::state_solid`]): one waiting
+/// its turn for a check stands, as a queued one does.
+pub fn solid(t: &Torrent) -> bool {
+    crate::views::tablo::state_solid(t.state) && !t.check_waits()
 }
 
 /// The near-black ink of a light fill.
@@ -312,64 +329,52 @@ pub fn ink_on(c: Hsla) -> Hsla {
     }
 }
 
-/// The least contrast a figure keeps on everything under it when it has one colour (WCAG's
-/// for bold text and controls).
-const ONE_INK_MIN: f32 = 3.;
-
-/// How a bar's figure is coloured.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Figure {
-    /// One colour for the whole figure.
-    One(Hsla),
-    /// The fill's edge runs under the figure and no one colour reads on both sides (a bright
-    /// fill on a dark track): the text colour with a rim of its opposite, the concept's
-    /// `text-shadow` halo, so the figure reads on the fill too and no digit is cut in two.
-    Halo,
-}
-
-/// The colour of a bar's figure, centred in `width` and `label_w` wide, with the fill ending at
-/// `edge`: see [`progress`].
-fn figure_ink(edge: f32, width: f32, label_w: f32, fill: Hsla, track: Hsla, text: Hsla) -> Figure {
-    // A pixel of air on each side: antialiased edges count as covered.
-    let (from, to) = ((width - label_w) / 2. - 1., (width + label_w) / 2. + 1.);
-    if edge <= from {
-        return Figure::One(text);
-    }
-    if edge >= to {
-        return Figure::One(ink_on(fill));
-    }
-    let worst = |c: Hsla| contrast(c, fill).min(contrast(c, track));
-    [text, gpui_kit::white(), Hsla::from(gpui_kit::rgb(DARK_INK))]
-        .into_iter()
-        .max_by(|a, b| worst(*a).total_cmp(&worst(*b)))
-        .filter(|c| worst(*c) >= ONE_INK_MIN)
-        .map_or(Figure::Halo, Figure::One)
+/// The figure of a bar in two parts, cut where the fill ends: from the bar's start to `edge` it
+/// lies on the fill and takes the fill's ink, from there on it lies on the bare track and takes
+/// the text colour. Each part is the colour that reads best on what is under it, wherever the
+/// edge runs through the figure, whatever the fill's colour.
+fn figure_parts(edge: f32, width: f32, fill: Hsla, text: Hsla) -> [(f32, f32, Hsla); 2] {
+    let edge = edge.clamp(0., width);
+    [(0., edge, ink_on(fill)), (edge, width, text)]
 }
 
 /// `.t-prog`: a 16 px bar with its figure in the middle. `fill` is the colour as it shows
-/// (opaque); `label_w` is the figure's width. The figure is one colour, never a digit cut in
-/// two by the fill's edge: the fill's ink where the fill covers it, the text colour on the
-/// bare track, and while the edge runs under it a colour that reads on both, or the text
-/// colour with a halo where no colour does.
-pub fn progress(frac: f32, text: String, fill: Hsla, width: f32, label_w: f32, p: &Palette) -> Div {
+/// (opaque). The figure is drawn twice, each copy cut to its part of the bar
+/// ([`figure_parts`]): dark or white on the fill, the text colour on the bare track, so the
+/// figure reads at every share, also where the fill's edge runs under its digits.
+pub fn progress(frac: f32, text: String, fill: Hsla, width: f32, p: &Palette) -> Div {
     let t = tok(p);
     let frac = frac.clamp(0., 1.);
-    let label = |c: Hsla| {
+    let [on_fill, on_track] = figure_parts(width * frac, width, fill, p.text);
+    // The whole figure, centred in the whole bar, `shift` px left of its part's start; its
+    // part cuts it.
+    let label = |c: Hsla, shift: f32| {
         div()
             .absolute()
             .top_0()
-            .left_0()
+            .left(px(-shift))
             .w(px(width))
             .h_full()
             .flex()
             .items_center()
             .justify_center()
+            .whitespace_nowrap()
             .text_size(theme::fs(10.5))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(c)
             .child(text.clone())
     };
-    let base = div()
+    let part = |(from, to, ink): (f32, f32, Hsla)| {
+        div()
+            .absolute()
+            .top_0()
+            .left(px(from))
+            .w(px(to - from))
+            .h_full()
+            .overflow_hidden()
+            .child(label(ink, from))
+    };
+    div()
         .relative()
         .w(px(width))
         .h(px(16.))
@@ -382,31 +387,12 @@ pub fn progress(frac: f32, text: String, fill: Hsla, width: f32, label_w: f32, p
                 .top_0()
                 .left_0()
                 .h_full()
-                .w(relative(frac))
+                .w(px(on_fill.1))
                 .rounded(theme::r(5.))
                 .bg(fill),
-        );
-    match figure_ink(width * frac, width, label_w, fill, t.track, p.text) {
-        Figure::One(ink) => base.child(label(ink)),
-        Figure::Halo => {
-            // The rim: the figure a pixel off in each of eight directions, under it.
-            let rim = ink_on(p.text).opacity(0.85);
-            let mut base = base;
-            for (dx, dy) in [
-                (-1., -1.),
-                (0., -1.),
-                (1., -1.),
-                (-1., 0.),
-                (1., 0.),
-                (-1., 1.),
-                (0., 1.),
-                (1., 1.),
-            ] {
-                base = base.child(label(rim).left(px(dx)).top(px(dy)));
-            }
-            base.child(label(p.text))
-        }
-    }
+        )
+        .child(part(on_track))
+        .child(part(on_fill))
 }
 
 /// `s` in the reader's quotation marks: «…» in Russian, “…” in English.
@@ -486,10 +472,37 @@ mod tests {
         assert_eq!(ink_on(Hsla::from(gpui_kit::rgb(0x8b8b94))), dark);
     }
 
-    /// The figure is one colour and reads on what is under it, in every preset: on the fill,
-    /// on the bare track, and while the fill's edge runs under it.
+    /// «Ждёт проверки» in the Status column is told from «В очереди», «Ждёт загрузки» and
+    /// «Проверка» by its icon alone, and the icon is in the set.
+    #[test]
+    fn waiting_for_a_check_has_an_icon_of_its_own() {
+        use crate::{api::Kind, views::list::sort::tests::torrent};
+        let preset = theme::PRESETS
+            .iter()
+            .find(|p| p.look == crate::prefs::Look::Classic)
+            .unwrap();
+        let p = Palette::of(&preset.tokens, preset.dark, Kind::Intake, false, preset.look, None);
+        let icon = |state, fraction| {
+            let mut t = torrent("Nature", Kind::Intake, state);
+            t.check_fraction = fraction;
+            look_of(&t, &p).icon
+        };
+        let waits = icon(StateName::Checking, None);
+        assert_ne!(waits, icon(StateName::Queued, None));
+        assert_ne!(waits, icon(StateName::Loading, None));
+        assert_ne!(waits, icon(StateName::Checking, Some(0.37)));
+        let path = format!("icons/{waits}.svg");
+        assert!(crate::icons::find(&path).is_some(), "the icon set has no {path}");
+    }
+
+    /// Every part of the figure reads on what is under it, in every preset of both themes, at
+    /// every share: the part on the fill against the fill (each state's colour, and paler for a
+    /// finished, stopped torrent), the part on the track against the track, also while the
+    /// fill's edge runs through the digits.
     #[test]
     fn progress_figure_reads_at_every_fill() {
+        let (width, label_w) = (128., 34.);
+        let (from, to) = ((width - label_w) / 2., (width + label_w) / 2.);
         for preset in theme::PRESETS
             .iter()
             .filter(|p| p.look == crate::prefs::Look::Classic)
@@ -506,31 +519,20 @@ mod tests {
             let fills = [p.blue, p.green, p.gray, p.amber, p.red];
             let dimmed = fills.map(|c| mix(c, track, 0.55));
             for fill in fills.into_iter().chain(dimmed) {
-                let on = |edge: f32| figure_ink(edge, 128., 34., fill, track, p.text);
-                let one = |f: Figure| match f {
-                    Figure::One(c) => c,
-                    Figure::Halo => panic!("{} {fill:?}: a halo off the edge", preset.key),
-                };
-                assert!(
-                    contrast(one(on(128.)), fill) >= 4.,
-                    "{} {fill:?}",
-                    preset.key
-                );
-                assert!(contrast(one(on(0.)), track) >= 4., "{} track", preset.key);
-                // Under the edge: one colour that reads on both, or the text in its rim.
-                match on(64.) {
-                    Figure::One(c) => {
-                        assert!(contrast(c, fill).min(contrast(c, track)) >= ONE_INK_MIN)
-                    }
-                    Figure::Halo => {
-                        let rim = ink_on(p.text);
-                        assert!(contrast(p.text, rim) >= 4.5, "{}", preset.key);
-                        assert!(
-                            contrast(rim, fill) >= ONE_INK_MIN,
-                            "{} {fill:?}",
-                            preset.key
-                        );
-                    }
+                for edge in [0., from - 1., from + 3., width / 2., to - 3., to + 1., width] {
+                    let [on_fill, on_track] = figure_parts(edge, width, fill, p.text);
+                    // The two parts meet at the edge and cover the bar.
+                    assert_eq!((on_fill.0, on_fill.1, on_track.0, on_track.1), (0., edge, edge, width));
+                    assert!(
+                        contrast(on_fill.2, fill) >= 4.,
+                        "{} {fill:?} at {edge}: on the fill",
+                        preset.key
+                    );
+                    assert!(
+                        contrast(on_track.2, track) >= 4.5,
+                        "{} at {edge}: on the track",
+                        preset.key
+                    );
                 }
             }
         }

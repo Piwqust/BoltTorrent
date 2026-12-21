@@ -127,9 +127,14 @@ pub fn state_name(t: &TorrentRow) -> &'static str {
                 "checkingDL"
             }
         }
+        // Waits its turn for a check, or to be loaded at a start: qBittorrent's word for a
+        // torrent not looked at yet, under the "Checking" filter. `bolttorrent_waits` tells which.
+        SeedState::CheckWaiting | SeedState::LoadWaiting => "checkingResumeData",
         SeedState::Moving { .. } => "moving",
         SeedState::Paused | SeedState::Done => {
-            if done || t.pause_reason == Some(PauseReason::Ratio) {
+            // Paused midway in its check (issue #9), it is not known to be whole.
+            let whole = done && !paused_in_check(t);
+            if whole || t.pause_reason == Some(PauseReason::Ratio) {
                 "stoppedUP"
             } else {
                 "stoppedDL"
@@ -271,6 +276,17 @@ pub fn seen_complete(t: &TorrentRow, last_activity: u64, now: u64) -> u64 {
 }
 
 pub fn progress(t: &TorrentRow) -> f64 {
+    match t.state {
+        // As qBittorrent: how far the check is while the files are checked; nothing read yet
+        // while it waits for its turn. The engine's own figure then is a guess from before the
+        // check (all of a finished one, none of the rest).
+        SeedState::Checking { fraction } => return f64::from(fraction).clamp(0.0, 1.0),
+        SeedState::CheckWaiting => return 0.0,
+        // Paused midway in its check: the check reads every file again when it is resumed, and
+        // till then nothing is known, as for one waiting for its turn (the window has a dash).
+        _ if paused_in_check(t) => return 0.0,
+        _ => {}
+    }
     if t.kind == Kind::Air || (t.finished && t.selected_bytes == t.progress_bytes) {
         return 1.0;
     }
@@ -280,16 +296,29 @@ pub fn progress(t: &TorrentRow) -> f64 {
     (t.progress_bytes as f64 / t.selected_bytes as f64).clamp(0.0, 1.0)
 }
 
-/// The folder of a multi-file torrent's own name its files are in, when there is one: its
-/// name is the first part of every file name the WebAPI shows.
-pub fn root_name(t: &TorrentRow, info: &StaticInfo) -> Option<String> {
-    if info.single_file.is_some() || t.original_name.is_empty() {
-        return None;
+/// qBittorrent's `completed`: the bytes of the chosen files that are here; while the files are
+/// checked, as much as the check has read of them ([`progress`]).
+fn done_bytes(t: &TorrentRow) -> u64 {
+    match t.state {
+        SeedState::Checking { .. } | SeedState::CheckWaiting => {
+            (t.selected_bytes as f64 * progress(t)) as u64
+        }
+        _ if paused_in_check(t) => 0,
+        _ => t.progress_bytes,
     }
-    t.folder
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .filter(|n| n.eq_ignore_ascii_case(&t.original_name))
+}
+
+/// A torrent paused midway in the check of its files: the engine keeps its check's row (issue
+/// #9), and its own figure of what is here is the guess from before the check.
+fn paused_in_check(t: &TorrentRow) -> bool {
+    t.state == SeedState::Paused && t.check.is_some()
+}
+
+/// The folder of the torrent's own its files are in, when there is one (qBittorrent's root
+/// folder): its name is the first part of every file name the WebAPI shows. The list keeps it,
+/// whatever its name.
+pub fn root_name(t: &TorrentRow) -> Option<String> {
+    t.root.clone()
 }
 
 /// (save path, content path, download path) as qBittorrent names them.
@@ -303,25 +332,33 @@ pub fn infohash_v1(t: &TorrentRow) -> String {
 }
 
 pub fn paths(t: &TorrentRow, info: &StaticInfo) -> (String, String, String) {
-    let folder = &t.folder;
-    let (base, content) = match &info.single_file {
-        Some(file) => (folder.clone(), folder.join(file)),
-        None if root_name(t, info).is_some() => (
-            folder
-                .parent()
-                .map_or_else(|| folder.clone(), Path::to_path_buf),
-            folder.clone(),
-        ),
-        None => (folder.clone(), folder.clone()),
+    // The chosen folder of a content folder: a torrent's own folder is inside it.
+    let base_of = |folder: &std::path::PathBuf| match &t.root {
+        Some(_) => folder
+            .parent()
+            .map_or_else(|| folder.clone(), Path::to_path_buf),
+        None => folder.clone(),
     };
-    match &t.final_folder {
+    let folder = &t.folder;
+    let base = base_of(folder);
+    let content = match &info.single_file {
+        Some(file) => folder.join(file),
+        None => folder.clone(),
+    };
+    match (&t.final_folder, &t.apart_folder) {
         // still in the folder for incomplete downloads: it moves to `final_folder` when done
-        Some(target) => (
+        (Some(target), _) => (
             target.display().to_string(),
             content.display().to_string(),
             base.display().to_string(),
         ),
-        None => (
+        // newly chosen files download in the folder for incomplete downloads
+        (None, Some(apart)) => (
+            base.display().to_string(),
+            content.display().to_string(),
+            base_of(apart).display().to_string(),
+        ),
+        (None, None) => (
             base.display().to_string(),
             content.display().to_string(),
             String::new(),
@@ -364,7 +401,7 @@ pub fn torrent_json(
         .unwrap_or_default();
     let has_tracker_error =
         !t.trackers.is_empty() && t.trackers.iter().all(|tr| tr.error.is_some());
-    let amount_left = t.selected_bytes.saturating_sub(t.progress_bytes);
+    let amount_left = t.selected_bytes.saturating_sub(done_bytes(t));
     let time_active = if t.finished || t.kind == Kind::Air {
         t.seeding_secs
     } else {
@@ -386,7 +423,7 @@ pub fn torrent_json(
     put("availability", json!(t.availability.map_or(-1.0, f64::from)));
     put("category", json!(t.category.clone().unwrap_or_default()));
     put("comment", json!(info.comment));
-    put("completed", json!(t.progress_bytes));
+    put("completed", json!(done_bytes(t)));
     put(
         "completion_on",
         json!(t.finished_unix.map_or(-1, |u| u as i64)),
@@ -440,10 +477,9 @@ pub fn torrent_json(
     put("reannounce", json!(next_announce));
     put(
         "root_path",
-        json!(if info.single_file.is_some() {
-            String::new()
-        } else {
-            content_path.clone()
+        json!(match &t.root {
+            Some(_) => t.folder.display().to_string(),
+            None => String::new(),
         }),
     );
     put("save_path", json!(save_path));
@@ -480,6 +516,17 @@ pub fn torrent_json(
     put(
         "bolttorrent_kind",
         json!(if t.kind == Kind::Air { "air" } else { "intake" }),
+    );
+    // Its check was paused midway (issue #9): what is here is known only once it runs again.
+    put("bolttorrent_check_paused", json!(paused_in_check(t)));
+    // What a `checkingResumeData` one waits for: to be loaded at a start, or for its check.
+    put(
+        "bolttorrent_waits",
+        match t.state {
+            SeedState::LoadWaiting => json!("load"),
+            SeedState::CheckWaiting => json!("check"),
+            _ => Value::Null,
+        },
     );
     m
 }
@@ -637,6 +684,37 @@ mod tests {
         assert_eq!(state_name(&e), "error");
     }
 
+    /// Waiting to be loaded at a start and waiting for a check are both qBittorrent's
+    /// `checkingResumeData`; `bolttorrent_waits` tells them apart (issue #12).
+    #[test]
+    fn what_a_waiting_torrent_waits_for_is_told() {
+        let info = StaticInfo::default();
+        let waits = |state| {
+            let t = row(state);
+            let m = torrent_json(&t, &info, 0, 0, 0);
+            (m["state"].clone(), m["bolttorrent_waits"].clone())
+        };
+        assert_eq!(
+            waits(SeedState::LoadWaiting),
+            (json!("checkingResumeData"), json!("load"))
+        );
+        assert_eq!(
+            waits(SeedState::CheckWaiting),
+            (json!("checkingResumeData"), json!("check"))
+        );
+        assert_eq!(waits(SeedState::Downloading).1, Value::Null);
+        // Air's torrents wait in the same line of checks and read the same (issue #17).
+        let mut air = row(SeedState::CheckWaiting);
+        air.kind = Kind::Air;
+        let m = torrent_json(&air, &info, 0, 0, 0);
+        assert_eq!(
+            (&m["state"], &m["bolttorrent_waits"], &m["progress"]),
+            (&json!("checkingResumeData"), &json!("check"), &json!(0.0))
+        );
+        let loading = torrent_json(&row(SeedState::LoadWaiting), &info, 0, 0, 0);
+        assert!(filter_matches("checking", &loading));
+    }
+
     #[test]
     fn filters() {
         let o = |state: &str, up: u64| {
@@ -688,6 +766,47 @@ mod tests {
         assert_eq!(ratio(&t), 1.0);
     }
 
+    /// Issues #9 and #10: while the files are checked, `progress`, `completed` and `amount_left`
+    /// say how far the check has read, as qBittorrent's do, not the engine's guess from before it
+    /// (all of a finished download, none of the rest); one waiting for its check has read nothing.
+    #[test]
+    fn a_check_says_how_far_it_read_not_the_guess_before_it() {
+        let info = StaticInfo::default();
+        let field = |t: &TorrentRow, k: &str| torrent_json(t, &info, 0, 0, 0)[k].clone();
+        let mut t = row(SeedState::Checking { fraction: 0.25 });
+        t.finished = true;
+        t.selected_bytes = 10_000;
+        t.progress_bytes = 10_000;
+        assert_eq!(state_name(&t), "checkingUP");
+        assert_eq!(field(&t, "progress"), json!(0.25));
+        assert_eq!(field(&t, "completed"), json!(2_500));
+        assert_eq!(field(&t, "amount_left"), json!(7_500));
+        t.state = SeedState::CheckWaiting;
+        assert_eq!(state_name(&t), "checkingResumeData");
+        assert_eq!(field(&t, "progress"), json!(0.0));
+        assert_eq!(field(&t, "amount_left"), json!(10_000));
+        // Paused midway: nothing is known till its check reads every file again.
+        t.state = SeedState::Paused;
+        t.check = Some(bolttorrent_core::CheckRow {
+            phase: bolttorrent_core::CheckPhase::Waiting,
+            file: None,
+        });
+        assert_eq!(state_name(&t), "stoppedDL");
+        assert_eq!(field(&t, "progress"), json!(0.0));
+        assert_eq!(field(&t, "completed"), json!(0));
+        assert_eq!(field(&t, "amount_left"), json!(10_000));
+        assert_eq!(field(&t, "bolttorrent_check_paused"), json!(true));
+        // Paused before its check read anything: no check row, what was known before.
+        t.check = None;
+        assert_eq!(state_name(&t), "stoppedUP");
+        assert_eq!(field(&t, "progress"), json!(1.0));
+        assert_eq!(field(&t, "bolttorrent_check_paused"), json!(false));
+        // Checked: what it found.
+        t.state = SeedState::Seeding;
+        assert_eq!(field(&t, "progress"), json!(1.0));
+        assert_eq!(field(&t, "completed"), json!(10_000));
+    }
+
     #[test]
     fn the_last_activity_outlives_a_restart() {
         const NOW: u64 = 1_800_000_000;
@@ -727,5 +846,47 @@ mod tests {
         assert_eq!(at(&t, 5000), at(&t, 9000));
         t.state = SeedState::Seeding;
         assert_eq!(at(&t, 9000)["seen_complete"], 9000);
+    }
+
+    /// Files chosen later download in the folder for incomplete downloads: that is the download
+    /// path meanwhile, and the save path stays the torrent's.
+    #[test]
+    fn files_kept_apart_name_the_download_path() {
+        let mut t = row(SeedState::Downloading);
+        t.original_name = "Shows".into();
+        t.folder = std::path::Path::new("films").join("Shows");
+        t.root = Some("Shows".into());
+        let info = StaticInfo::default();
+        let shown = |t: &TorrentRow| paths(t, &info);
+        let films = std::path::Path::new("films").display().to_string();
+        assert_eq!(shown(&t).2, "");
+        t.apart_folder = Some(std::path::Path::new("incomplete").join("Shows"));
+        let (save, content, download) = shown(&t);
+        assert_eq!(save, films);
+        assert_eq!(content, t.folder.display().to_string());
+        assert_eq!(download, "incomplete");
+    }
+
+    /// The root folder is the one the list keeps, whatever its name: a folder named otherwise
+    /// than the torrent is still its own, and a chosen folder named like it is not.
+    #[test]
+    fn the_root_folder_is_the_one_the_list_keeps() {
+        let info = StaticInfo::default();
+        let mut t = row(SeedState::Seeding);
+        t.original_name = "Dollhouse.S01 - ТВ3".into();
+        t.folder = Path::new("films").join("Куклы");
+        t.root = Some("Куклы".into());
+        let films = Path::new("films").display().to_string();
+        let (save, content, _) = paths(&t, &info);
+        assert_eq!((save.as_str(), content), (films.as_str(), t.folder.display().to_string()));
+        assert_eq!(root_name(&t).as_deref(), Some("Куклы"));
+        let json = torrent_json(&t, &info, 0, 0, 0);
+        assert_eq!(json["root_path"], t.folder.display().to_string());
+        // Straight into a folder that happens to have the torrent's name.
+        t.folder = Path::new("films").join("Dollhouse.S01 - ТВ3");
+        t.root = None;
+        assert_eq!(paths(&t, &info).0, t.folder.display().to_string());
+        assert_eq!(root_name(&t), None);
+        assert_eq!(torrent_json(&t, &info, 0, 0, 0)["root_path"], "");
     }
 }

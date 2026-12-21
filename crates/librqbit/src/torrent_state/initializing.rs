@@ -1,7 +1,7 @@
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
 };
 
@@ -24,18 +24,32 @@ const MAX_FASTRESUME_CHECKS: usize = 64;
 
 use super::{
     ManagedTorrentShared, TorrentMetadata,
+    check_progress::CheckProgress,
     paused::{TorrentStatePaused, size_chosen_files},
+    stats::{CheckFiles, CheckPhase, CheckStats},
 };
+
+/// Says that nothing is read any more when a check ends, however it ends.
+struct CheckEnds<'a>(&'a CheckProgress);
+
+impl Drop for CheckEnds<'_> {
+    fn drop(&mut self) {
+        self.0.set_phase(CheckPhase::Waiting);
+    }
+}
 
 pub struct TorrentStateInitializing {
     pub(crate) files: FileStorage,
     pub(crate) shared: Arc<ManagedTorrentShared>,
     pub(crate) metadata: Arc<TorrentMetadata>,
     pub(crate) only_files: Option<Vec<usize>>,
-    pub(crate) checked_bytes: AtomicU64,
+    /// BoltTorrent (issue #9): how far the check is, in all and file by file.
+    pub(crate) progress: CheckProgress,
     pause_requested: AtomicBool,
     check_running: AtomicBool,
     previously_errored: bool,
+    /// `AddTorrentOptions::trust_fastresume`, until the first check takes it.
+    trusted: AtomicBool,
 }
 
 impl TorrentStateInitializing {
@@ -47,20 +61,39 @@ impl TorrentStateInitializing {
         previously_errored: bool,
     ) -> Self {
         Self {
+            progress: CheckProgress::new(metadata.file_infos.len()),
             shared,
             metadata,
             only_files,
             files,
-            checked_bytes: AtomicU64::new(0),
             pause_requested: AtomicBool::new(false),
             check_running: AtomicBool::new(false),
             previously_errored,
+            trusted: AtomicBool::new(false),
         }
     }
 
+    pub(crate) fn trust_fastresume(&self) {
+        self.trusted.store(true, Ordering::Release);
+    }
+
+    /// Whether the next check takes the saved bitfield as it is (it then needs no check slot).
+    pub(crate) fn trusts_fastresume(&self) -> bool {
+        self.trusted.load(Ordering::Acquire)
+    }
+
     pub fn get_checked_bytes(&self) -> u64 {
-        self.checked_bytes
-            .load(std::sync::atomic::Ordering::Relaxed)
+        self.progress.bytes()
+    }
+
+    /// BoltTorrent (issue #9): where the check is and the file it reads.
+    pub fn check_stats(&self) -> CheckStats {
+        self.progress.stats(&self.metadata.file_infos)
+    }
+
+    /// BoltTorrent (issue #9): what the check found of each file so far.
+    pub fn check_files(&self) -> CheckFiles {
+        self.progress.files(&self.metadata.file_infos)
     }
 
     pub(crate) fn request_pause(&self) {
@@ -85,6 +118,12 @@ impl TorrentStateInitializing {
         self.check_running.store(false, Ordering::Release);
     }
 
+    /// BoltTorrent (issue #17): a check was started and has not ended (it may still wait for a
+    /// check slot of the session).
+    pub(crate) fn check_started(&self) -> bool {
+        self.check_running.load(Ordering::Acquire)
+    }
+
     async fn validate_fastresume(
         &self,
         bitv_factory: &dyn BitVFactory,
@@ -102,6 +141,10 @@ impl TorrentStateInitializing {
             return None;
         }
 
+        let lengths = self.metadata.lengths();
+        let file_infos = &self.metadata.file_infos;
+        self.progress.claim(lengths, file_infos, hp.as_slice());
+        self.progress.set_phase(CheckPhase::Sample);
         let is_broken = self
             .shared
             .spawner
@@ -147,6 +190,7 @@ impl TorrentStateInitializing {
                 }
 
                 let to_validate_count = to_validate.count_ones();
+                let count = u32::try_from(to_validate_count).unwrap_or(u32::MAX);
                 for (id, piece_id) in to_validate
                     .iter_ones()
                     .filter_map(|id| {
@@ -156,18 +200,24 @@ impl TorrentStateInitializing {
                     })
                     .enumerate()
                 {
+                    // The pieces go in their order: the place of this one names its file.
+                    let done = u32::try_from(id).unwrap_or(u32::MAX);
+                    self.progress
+                        .sample_at(done, count, lengths.piece_offset(piece_id));
                     // A piece that reads but does not match its hash is broken too, not only
                     // one that cannot be read (`check_piece` gives Ok(false) for it).
                     if !matches!(fo.check_piece(piece_id), Ok(true)) {
                         return true;
                     }
 
+                    // The sample's own share of its pieces, as bytes: it reads only these.
                     #[allow(clippy::cast_possible_truncation)]
                     let progress = (self.metadata.lengths().total_length() as f64
                         / to_validate_count as f64
                         * (id + 1) as f64) as u64;
                     let progress = progress.min(self.metadata.lengths().total_length());
-                    self.checked_bytes.store(progress, Ordering::Relaxed);
+                    self.progress.set_bytes(progress);
+                    self.progress.sample_at(done + 1, count, lengths.piece_offset(piece_id));
                 }
 
                 false
@@ -183,7 +233,8 @@ impl TorrentStateInitializing {
             if let Err(e) = bitv_factory.clear(self.shared.id.into()).await {
                 warn!(id=?self.shared.id, info_hash = ?self.shared.info_hash, "error clearing bitfield: {e:#}");
             }
-            self.checked_bytes.store(0, Ordering::Relaxed);
+            // The full check that follows reads every piece from the first.
+            self.progress.restart();
             return None;
         }
 
@@ -191,14 +242,13 @@ impl TorrentStateInitializing {
     }
 
     pub async fn check(&self) -> anyhow::Result<TorrentStatePaused> {
+        // A check paused and started again is this same state: it reads every piece again, so
+        // it counts from nothing, not on from where it stopped (it went past 100 %).
+        self.progress.restart();
+        let _ends = CheckEnds(&self.progress);
         let id: TorrentIdOrHash = self.shared.info_hash.into();
-        let bitv_factory = self
-            .shared
-            .session
-            .upgrade()
-            .context("session is dead")?
-            .bitv_factory
-            .clone();
+        let session = self.shared.session.upgrade().context("session is dead")?;
+        let bitv_factory = session.bitv_factory.clone();
         let have_pieces = if self.previously_errored {
             if let Err(e) = bitv_factory.clear(id).await {
                 warn!(id=?self.shared.id, info_hash = ?self.shared.info_hash, error=?e, "error clearing bitfield");
@@ -211,18 +261,44 @@ impl TorrentStateInitializing {
                 .context("error loading have_pieces")?
         };
 
-        let have_pieces = self.validate_fastresume(&*bitv_factory, have_pieces).await;
+        // Trusted once: a later check of this torrent (a recheck) reads the files again.
+        let trusted = self.trusted.swap(false, Ordering::AcqRel) && !self.previously_errored;
+        let expected = self.metadata.lengths().piece_bitfield_bytes();
+        // Started without a check slot (`trusts_fastresume`): a bitfield that cannot be taken
+        // as it is goes through the ordinary check, so it waits for a slot here.
+        let mut _slot = None;
+        let have_pieces = match have_pieces {
+            Some(hp) if trusted && hp.as_bytes().len() == expected => {
+                self.progress
+                    .set_bytes(self.metadata.lengths().total_length());
+                Some(hp)
+            }
+            have_pieces => {
+                if trusted {
+                    _slot = Some(
+                        session
+                            .concurrent_initialize_semaphore
+                            .clone()
+                            .acquire_owned()
+                            .await
+                            .context("bug: concurrent init semaphore was closed")?,
+                    );
+                }
+                self.validate_fastresume(&*bitv_factory, have_pieces).await
+            }
+        };
 
         let mut have_pieces = match have_pieces {
             Some(h) => h,
             None => {
                 info!("Doing initial checksum validation, this might take a while...");
+                self.progress.set_phase(CheckPhase::Full);
                 let have_pieces = self
                     .shared
                     .spawner
                     .block_in_place_with_semaphore(|| {
                         FileOps::new(&self.metadata.info, &self.files, &self.metadata.file_infos)
-                            .initial_check(&self.checked_bytes, &self.pause_requested)
+                            .initial_check(&self.progress, &self.pause_requested)
                     })
                     .await?;
                 bitv_factory

@@ -314,6 +314,7 @@ impl Telemetry {
             info_hash: torrent.map(|(hash, _)| hash.to_owned()),
             name: torrent.map(|(_, name)| name.to_owned()),
             text: sanitize(text),
+            hidden: false,
         };
         self.events.push_front((self.events_rev, event));
         if self.events.len() > EVENT_CAP {
@@ -364,6 +365,40 @@ impl Telemetry {
 
     pub fn events(&self) -> Vec<Event> {
         self.events.iter().map(|(_, e)| e.clone()).collect()
+    }
+
+    /// Revisions identify rows for this run, even after a new event moves them down the list.
+    pub fn journal(&self) -> (u64, Vec<(u64, Event)>) {
+        (self.events_rev, self.events.iter().cloned().collect())
+    }
+
+    /// Clears rows (by their revisions) from the journal's lists, or brings them back
+    /// (`hidden` false). Nothing is removed: what counts events (the charts' losses of the
+    /// adapter, Health, the awards, the programs) reads hidden ones as before. The file is
+    /// written first: a failed write leaves the rows as they were. Returns the new revision.
+    pub fn hide_events(&mut self, ids: &[u64], hidden: bool) -> anyhow::Result<u64> {
+        let ids: std::collections::HashSet<_> = ids.iter().copied().collect();
+        let changed: Vec<usize> = (0..self.events.len())
+            .filter(|&i| ids.contains(&self.events[i].0) && self.events[i].1.hidden != hidden)
+            .collect();
+        if changed.is_empty() {
+            return Ok(self.events_rev);
+        }
+        for &i in &changed {
+            self.events[i].1.hidden = hidden;
+        }
+        let events: Vec<&Event> = self.events.iter().map(|(_, e)| e).collect();
+        if let Err(e) = save_json(&self.path, &events) {
+            for &i in &changed {
+                self.events[i].1.hidden = !hidden;
+            }
+            return Err(e);
+        }
+        self.dirty = false;
+        // A new revision without a new row: the window reads the journal again, and nothing
+        // in it is news (`events_since` goes by the rows' own revisions).
+        self.events_rev += 1;
+        Ok(self.events_rev)
     }
 
     pub fn events_since(&self, revision: u64) -> (u64, Vec<Event>) {
@@ -904,6 +939,57 @@ mod tests {
         assert_eq!(obs.running_secs(at(161)), 61);
         obs.note_running(false, at(170));
         assert_eq!(obs.running_secs(at(171)), 0);
+    }
+
+    /// A cleared row is only hidden: the one picked of two alike, kept on disk, still read by
+    /// whatever counts events (the adapter's losses, the awards), and never news again.
+    #[test]
+    fn clearing_journal_rows_hides_exactly_them_and_keeps_them_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut t = Telemetry::load(dir.path()).unwrap();
+        for _ in 0..2 {
+            t.record_event_at(EventKind::AdapterLost, None, "same", 10);
+        }
+        let (before, rows) = t.journal();
+        t.record_event_at(EventKind::AdapterBack, None, "back", 11);
+        let after = t.hide_events(&[rows[0].0], true).unwrap();
+        assert!(after > before);
+        let (rev, kept) = t.journal();
+        assert_eq!(rev, after);
+        assert_eq!(t.events().len(), 3);
+        let hidden: Vec<u64> = kept
+            .iter()
+            .filter(|(_, e)| e.hidden)
+            .map(|(id, _)| *id)
+            .collect();
+        assert_eq!(hidden, [rows[0].0]);
+        // Only the return is news to the programs; the cleared row is not.
+        assert_eq!(t.events_since(before).1.len(), 1);
+        let back = Telemetry::load(dir.path()).unwrap().events();
+        assert_eq!(back.len(), 3);
+        assert_eq!(back.iter().filter(|e| e.hidden).count(), 1);
+
+        // Cleared again: nothing to write, no new revision.
+        assert_eq!(t.hide_events(&[rows[0].0], true).unwrap(), after);
+        // «Отменить»: shown again, and the file is as an older BoltTorrent writes it.
+        t.hide_events(&[rows[0].0], false).unwrap();
+        assert!(t.events().iter().all(|e| !e.hidden));
+        assert!(t.events_since(after).1.is_empty());
+        let file = std::fs::read_to_string(dir.path().join("events.json")).unwrap();
+        assert!(!file.contains("hidden"));
+    }
+
+    #[test]
+    fn a_failed_clear_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut t = Telemetry::load(dir.path()).unwrap();
+        t.record_event_at(EventKind::CheckDone, None, "keep", 10);
+        let rev = t.events_rev();
+        std::fs::create_dir(&t.path).unwrap();
+        assert!(t.hide_events(&[rev], true).is_err());
+        assert_eq!(t.events_rev(), rev);
+        assert!(t.events().iter().all(|e| !e.hidden));
+        assert!(t.dirty);
     }
 
     #[test]

@@ -47,7 +47,7 @@ pub struct TorrentMeta {
 
 /// Which torrents a pause or a resume is for.
 #[derive(Debug, Clone)]
-enum Which {
+pub(super) enum Which {
     /// One torrent, on purpose.
     One(String),
     Picked(Vec<String>),
@@ -104,7 +104,13 @@ impl Engine {
         hashes: Vec<String>,
     ) -> impl Future<Output = anyhow::Result<Batch>> + Send + 'static + use<> {
         let sh = self.shared.clone();
-        self.on_rt(async move { sh.recheck_many(hashes).await })
+        self.on_rt(async move {
+            // An original a move of their files left goes now if it can.
+            for hash in &hashes {
+                sh.settle_left_now(hash).await;
+            }
+            sh.recheck_many(hashes).await
+        })
     }
 
     /// `remove` for many. With `delete_files`, a torrent of Air is refused and stays.
@@ -175,8 +181,24 @@ enum Step {
 }
 
 impl Shared {
-    async fn pause_many(&self, which: Which, paused: bool) -> anyhow::Result<Batch> {
+    pub(super) async fn pause_many(&self, which: Which, paused: bool) -> anyhow::Result<Batch> {
+        if paused {
+            // A check of a folder pointed at by hand stops: the torrent stays where it was.
+            match &which {
+                Which::One(hash) => self.stop_folder_checks(std::iter::once(hash.as_str())),
+                Which::Picked(hashes) => self.stop_folder_checks(hashes.iter().map(String::as_str)),
+                Which::All(_) => {}
+            }
+        }
         let _guard = self.op_lock.lock().await;
+        // Started by name: if it still has to check its files, that check comes next.
+        if !paused {
+            match &which {
+                Which::One(hash) => self.check_soon(hash),
+                Which::Picked(hashes) => hashes.iter().for_each(|h| self.check_soon(h)),
+                Which::All(_) => {}
+            }
+        }
         let sessions = self.view.lock().sessions.clone();
         for kind in [Kind::Air, Kind::Intake] {
             if let Some(session) = sessions.get(kind) {
@@ -226,6 +248,14 @@ impl Shared {
                 if !is_wanted(seed) {
                     continue;
                 }
+                // A part of its files was found in a folder pointed at by hand: the rest downloads
+                // there only when the user says so (`download_rest`).
+                if !paused && seed.found_part.is_some() {
+                    if !matches!(which, Which::All(_)) {
+                        batch.fail(&seed.info_hash, &anyhow!(super::relocate::REST_FIRST));
+                    }
+                    continue;
+                }
                 let failed = errored.contains(&seed.info_hash);
                 let Some(step) = pause_step(seed, &which, paused, failed, some_held) else {
                     continue;
@@ -259,6 +289,10 @@ impl Shared {
                 self.try_again(session, &seed).await;
             }
         }
+        if !paused && !matches!(which, Which::All(_)) {
+            // Started by name while the start has not loaded them yet: they go in now.
+            self.load_now(&batch.done).await;
+        }
         self.settle(&sessions).await;
         Ok(batch)
     }
@@ -288,7 +322,7 @@ impl Shared {
             } else if seed.kind == Kind::Intake {
                 // It never got into the session: its files may be another download's.
                 let (_, meta) = read_seed_metainfo(seed)?;
-                self.check_download_paths(&seed.folder, &meta)?;
+                self.check_seed_paths(seed, &meta)?;
             }
             self.seed_errors.lock().remove(hash);
             self.telemetry.lock().observed.remove(hash);

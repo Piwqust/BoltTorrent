@@ -7,8 +7,9 @@ use gpui_kit::{Bounds, Modifiers, Pixels, TestAppContext, px};
 use super::{Win, air_on, open, open_with, split};
 use crate::{
     api::{EngineEvent, EventKind, Kind, demo::Scenario},
-    model::{DetailsTab, StartOptions, ToastTone},
-    prefs::Look,
+    model::{AppModel, DetailsTab, StartOptions, ToastTone},
+    prefs::{JournalKey, Look},
+    views::details::journal::{entries, shows},
 };
 
 impl Win {
@@ -89,6 +90,165 @@ fn a_torrents_mark_opens_its_journal_at_the_event(cx: &mut TestAppContext) {
     assert!(!w.drawn("journal-lit"));
     w.update_model(|m, cx| m.open_details(Some(hash), None, cx));
     assert!(!w.drawn("journal-lit"), "a pick is shown once");
+}
+
+/// The rows Events shows now, by id.
+fn events_shown(m: &AppModel) -> Vec<u64> {
+    m.events.iter().filter(|e| !e.hidden).map(|e| e.id).collect()
+}
+
+/// The newest toast that offers to undo something.
+fn last_undo(m: &AppModel) -> u64 {
+    m.toasts
+        .iter()
+        .rev()
+        .find(|t| t.action.is_some())
+        .map(|t| t.id)
+        .expect("a toast offers «Отменить»")
+}
+
+/// What a torrent's «Журнал» shows now.
+fn journal_shown(m: &AppModel, hash: &str) -> Vec<JournalKey> {
+    let t = m.torrent(hash).expect("the torrent is there");
+    let cleared = m.prefs.journal_cleared.get(hash);
+    entries(t, &m.events)
+        .into_iter()
+        .filter(|e| shows(e, t, cleared))
+        .map(|e| e.key)
+        .collect()
+}
+
+/// In Events the bin clears its own row, «Очистить всё» asks first, and what is cleared only
+/// leaves the list: the journal keeps every event.
+#[gpui_kit::test]
+fn clear_one_event_then_cancel_and_confirm_clear_all(cx: &mut TestAppContext) {
+    let mut w = open_with(
+        cx,
+        Look::Tablo,
+        Scenario::Normal,
+        air_on(),
+        StartOptions::default(),
+    );
+    w.wait(|m| m.events.len() > 1);
+    w.update_model(|m, cx| m.open_events(cx));
+    let before = w.read(events_shown);
+    let (first, rest) = (before[0], &before[1..]);
+    let shown = |m: &AppModel, ids: &[u64]| {
+        let now = events_shown(m);
+        ids.iter().filter(|id| now.contains(id)).count()
+    };
+    w.click_at("events-clear-0");
+    w.wait(|m| shown(m, &[first]) == 0);
+    assert_eq!(w.read(|m| shown(m, rest)), rest.len());
+    // «Отменить» in the toast brings it back.
+    let undo = w.read(last_undo);
+    w.update_model(|m, cx| m.run_toast_action(undo, cx));
+    w.wait(|m| shown(m, &[first]) == 1);
+    w.click_at("events-clear-all");
+    w.click_at("confirm-cancel");
+    assert_eq!(w.read(|m| shown(m, rest)), rest.len());
+    w.frames(3);
+    w.click_at("events-clear-all");
+    w.click_at("confirm-ok");
+    w.wait(|m| shown(m, rest) == 0);
+    // Only out of the list: every row is still in the journal.
+    let ids: Vec<u64> = w.read(|m| m.events.iter().map(|e| e.id).collect());
+    assert!(before.iter().all(|id| ids.contains(id)));
+}
+
+/// A torrent's «Журнал» clears in that tab only: one entry by its bin, then all of them; the
+/// rows of Events and the journal of another torrent of Air (the adapter's drops) stay.
+#[gpui_kit::test]
+fn clearing_a_torrent_journal_keeps_events_and_other_journals(cx: &mut TestAppContext) {
+    let mut w = open_with(
+        cx,
+        Look::Tablo,
+        Scenario::Normal,
+        air_on(),
+        StartOptions::default(),
+    );
+    w.wait(|m| m.events.iter().any(|e| e.kind == EventKind::AdapterLost));
+    let (a, b) = w.read(|m| {
+        let air = m.torrents_of(Kind::Air);
+        (air[0].info_hash.clone(), air[1].info_hash.clone())
+    });
+    let (events, other) = w.read(|m| (events_shown(m), journal_shown(m, &b)));
+    let mine = w.read(|m| journal_shown(m, &a));
+    assert!(mine.len() > 1, "the journal has more than its adding");
+    w.update_model(|m, cx| {
+        m.set_mode(Kind::Air, cx);
+        m.open_details(Some(a.clone()), Some(DetailsTab::Journal), cx);
+    });
+    let still = |m: &AppModel, h: &str, keys: &[JournalKey]| {
+        let now = journal_shown(m, h);
+        keys.iter().filter(|k| now.contains(k)).count()
+    };
+    w.click_at("journal-clear-0");
+    w.wait(|m| still(m, &a, &mine[..1]) == 0);
+    assert_eq!(w.read(|m| still(m, &a, &mine[1..])), mine.len() - 1);
+    let undo = w.read(last_undo);
+    w.update_model(|m, cx| m.run_toast_action(undo, cx));
+    w.wait(|m| still(m, &a, &mine[..1]) == 1);
+    w.click_at("journal-clear-all");
+    w.click_at("confirm-ok");
+    w.wait(|m| still(m, &a, &mine) == 0);
+    assert_eq!(w.read(|m| still(m, &b, &other)), other.len());
+    let now = w.read(events_shown);
+    assert!(events.iter().all(|id| now.contains(id)));
+}
+
+/// Clearing the journals changes nothing that is counted from them (round of #3): the adapter's
+/// losses (the red bands over Air's chart, Health), «Что починить», and the events the awards
+/// read.
+#[gpui_kit::test]
+fn clearing_the_journals_changes_no_chart_health_fix_or_award(cx: &mut TestAppContext) {
+    let mut w = open_with(
+        cx,
+        Look::Tablo,
+        Scenario::Troubles,
+        air_on(),
+        StartOptions::default(),
+    );
+    w.wait(|m| m.events.iter().any(|e| e.kind == EventKind::AdapterBack));
+    let counted = |m: &AppModel| {
+        let snap = m.snap.as_deref().expect("a snapshot");
+        let losses: Vec<(u64, Option<u64>)> = crate::health::losses(&m.events, snap)
+            .iter()
+            .map(|l| (l.at, l.back))
+            .collect();
+        let fixes: Vec<String> = crate::views::fixes::of(m)
+            .into_iter()
+            .map(|f| f.key)
+            .collect();
+        let events: Vec<(u64, u64, EventKind)> = m
+            .events
+            .iter()
+            .map(|e| (e.id, e.at_unix, e.kind))
+            .collect();
+        (losses, fixes, events)
+    };
+    let before = w.read(counted);
+    assert!(!before.0.is_empty(), "the demo's adapter was lost and came back");
+    assert!(!before.1.is_empty(), "the demo has troubles");
+    let ids: Vec<u64> = before.2.iter().map(|e| e.0).collect();
+    w.update_model(|m, cx| m.open_events(cx));
+    w.click_at("events-clear-all");
+    w.click_at("confirm-ok");
+    w.wait(|m| m.events.iter().filter(|e| ids.contains(&e.id)).all(|e| e.hidden));
+    w.update_model(|m, cx| m.open_logs(false, cx));
+    let hash = w.read(|m| m.torrents_of(Kind::Air)[0].info_hash.clone());
+    w.update_model(|m, cx| {
+        m.set_mode(Kind::Air, cx);
+        m.open_details(Some(hash.clone()), Some(DetailsTab::Journal), cx);
+    });
+    let mine = w.read(|m| journal_shown(m, &hash));
+    w.click_at("journal-clear-all");
+    w.click_at("confirm-ok");
+    w.wait(|m| journal_shown(m, &hash).iter().all(|k| !mine.contains(k)));
+    let after = w.read(counted);
+    assert_eq!(after.0, before.0);
+    assert_eq!(after.1, before.1);
+    assert!(before.2.iter().all(|e| after.2.contains(e)), "no event left the journal");
 }
 
 /// Over a sign only its own label shows, under it and clear of the column's tip.

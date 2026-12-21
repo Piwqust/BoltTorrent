@@ -6,7 +6,7 @@ use chrono::Datelike as _;
 use gpui_kit::{
     AnyElement, AsyncApp, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
-    div, prelude::FluentBuilder as _, px,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -21,6 +21,10 @@ use crate::{
 use super::{
     DetailsView, l2, pieces::piece_map, ui, ui::Variant, ui::button, ui::icon_button, unix_now,
 };
+
+/// The width of the share limit's buttons (1× 2× 3× ∞) beside their words, and the gap between.
+const RATIO_SEG_W: f32 = 180.;
+const RATIO_GAP: f32 = 12.;
 
 /// `ratioLabel` of Side.tsx.
 fn ratio_label(r: Option<f32>) -> String {
@@ -67,6 +71,16 @@ fn ratio_note(t: &Torrent, every: bool) -> String {
     )
 }
 
+/// How much of a download is here, «1.2 GB · 41 %»; a dash while its files wait for a check (the
+/// share it had would read as found, 0 % as lost).
+fn downloaded(t: &Torrent) -> String {
+    if crate::present::share_unknown(t) {
+        return "—".to_owned();
+    }
+    let share = t.progress_bytes as f64 / t.selected_bytes.max(1) as f64;
+    format!("{} · {}", bytes(t.progress_bytes), percent(share))
+}
+
 /// The rows of the numbers list, in Details.tsx's order.
 pub fn kv_rows(t: &Torrent, now: u64) -> Vec<(String, String)> {
     let mut kv: Vec<(String, String)> = Vec::new();
@@ -78,11 +92,7 @@ pub fn kv_rows(t: &Torrent, now: u64) -> Vec<(String, String)> {
     };
     kv.push((L("Size", "Размер").into(), size));
     if t.kind == Kind::Intake && !t.finished {
-        let share = t.progress_bytes as f64 / t.selected_bytes.max(1) as f64;
-        kv.push((
-            L("Downloaded", "Скачано").into(),
-            format!("{} · {}", bytes(t.progress_bytes), percent(share)),
-        ));
+        kv.push((L("Downloaded", "Скачано").into(), downloaded(t)));
         kv.push((L("Download speed", "Приём").into(), speed(t.down_bps)));
         if let Some(eta) = t.eta_secs.filter(|_| t.down_bps > 0) {
             kv.push((L("Time left", "Осталось").into(), crate::format::eta(eta)));
@@ -146,10 +156,20 @@ fn bar(text: AnyElement, action: AnyElement, p: &Palette) -> gpui_kit::Div {
 }
 
 impl DetailsView {
+    /// The map of the pieces here; while the files wait for a check, the note that it comes
+    /// after one (a count of the pieces found so far would read as all there is).
+    pub(super) fn piece_map_of(&self, t: &Torrent, p: &Palette) -> AnyElement {
+        if crate::present::share_unknown(t) {
+            return piece_map(None, true, p.k, p);
+        }
+        piece_map(self.haves.as_ref(), self.haves_failed, p.k, p)
+    }
+
     pub(super) fn render_overview(
         &mut self,
         t: &Torrent,
         p: &Palette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let now = unix_now();
@@ -167,6 +187,20 @@ impl DetailsView {
                     .child(crate::present::engine_text(e)),
             );
         }
+        if let Some(note) = &t.note {
+            // It does not stop the download: said like a warning, not an error.
+            body = body.child(
+                div()
+                    .mb(px(10.))
+                    .py(px(10.))
+                    .px(px(12.))
+                    .rounded(crate::theme::r(8.))
+                    .bg(ui::mix_over(p.amber, gpui_kit::transparent_black(), 0.12))
+                    .text_color(p.text)
+                    .text_size(crate::theme::fs(13.))
+                    .child(crate::present::engine_text(note)),
+            );
+        }
         body = body
             .child(
                 div()
@@ -181,7 +215,7 @@ impl DetailsView {
                     .items_center()
                     .gap(px(4.))
                     .child(Explain::new("ov-pieces", &[Term::Piece], p)),
-            )            .child(piece_map(self.haves.as_ref(), self.haves_failed, p.k, p))
+            )            .child(self.piece_map_of(t, p))
             .children(self.availability_block(t, p));
 
         let size_val = if t.selected_bytes != t.total_bytes {
@@ -191,11 +225,7 @@ impl DetailsView {
             bytes(t.total_bytes)
         };
         let (io_label, io_val) = if t.kind == Kind::Intake && !t.finished {
-            let share = t.progress_bytes as f64 / t.selected_bytes.max(1) as f64;
-            (
-                L("Downloaded", "Скачано"),
-                format!("{} · {}", bytes(t.progress_bytes), percent(share)),
-            )
+            (L("Downloaded", "Скачано"), downloaded(t))
         } else {
             (
                 L("Uploaded", "Отдано"),
@@ -323,7 +353,7 @@ impl DetailsView {
         );
 
         if t.kind == Kind::Intake {
-            body = body.child(self.render_ratio(t, p, cx));
+            body = body.child(self.render_ratio(t, p, window, cx));
         }
 
         let folder = t.folder.clone();
@@ -390,7 +420,8 @@ impl DetailsView {
                 .is_some_and(|s| s.settings.share.match_all);
             body = body.child(ui::note(ratio_note(t, every), p));
         }
-        body.into_any_element()
+        body.children(self.comment_menu_layer(window, p, cx))
+            .into_any_element()
     }
 
     /// `.dt-ratio`: "After download, seed up to" and 1× 2× 3× ∞.
@@ -398,6 +429,7 @@ impl DetailsView {
         &self,
         t: &Torrent,
         p: &Palette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let choices: [(Option<f32>, &str); 4] = [
@@ -411,7 +443,21 @@ impl DetailsView {
             (Some(a), Some(b)) => (a - b).abs() < 1e-3,
             _ => false,
         };
-        let mut seg = ui::seg(p).w(px(180.)).flex_shrink_0();
+        let label = L("After download, seed up to", "Раздавать после загрузки до");
+        // Beside the buttons while the words fit there on one line; else on a line of their own
+        // above them, rather than a word to a line or a word broken in two in a narrow panel.
+        let above = self.room.is_some_and(|room| {
+            let words = crate::views::tablo::text_width(
+                window,
+                label,
+                crate::theme::fs(13.),
+                FontWeight::NORMAL,
+            );
+            words + RATIO_GAP + RATIO_SEG_W > room
+        });
+        let mut seg = ui::seg(p)
+            .map(|d| if above { d.w_full() } else { d.w(px(RATIO_SEG_W)) })
+            .flex_shrink_0();
         for (i, (v, label)) in choices.into_iter().enumerate() {
             let h = t.info_hash.clone();
             let mut b = ui::seg_button(
@@ -436,20 +482,27 @@ impl DetailsView {
             }
             seg = seg.child(b);
         }
+        let words = div()
+            .debug_selector(|| "dt-ratio-label".to_owned())
+            .min_w_0()
+            .child(label);
         div()
             .mt(px(14.))
             .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(12.))
+            .map(|d| {
+                if above {
+                    d.flex_col().gap(px(8.)).child(words)
+                } else {
+                    // The words wrap rather than push the buttons past the column's edge.
+                    d.items_center()
+                        .justify_between()
+                        .gap(px(RATIO_GAP))
+                        .child(words.flex_1())
+                }
+            })
             .text_size(crate::theme::fs(13.))
             .text_color(p.text_2)
-            // The words wrap rather than push the buttons past the column's edge.
-            .child(div().flex_1().min_w_0().child(L(
-                "After download, seed up to",
-                "Раздавать после загрузки до",
-            )))
-            .child(seg)
+            .child(seg.debug_selector(|| "dt-ratio-seg".to_owned()))
             .into_any_element()
     }
 
@@ -508,8 +561,8 @@ impl DetailsView {
                 ),
             ));
         }
-        if let Some(c) = &info.comment {
-            rows.push((L("Comment", "Комментарий").into(), text(c.clone())));
+        if let Some(c) = self.comment_text("dt-comment", p, cx) {
+            rows.push((L("Comment", "Комментарий").into(), c));
         }
         for (k, v) in super::v2::v2_facts(&t.info_hash, info) {
             rows.push((

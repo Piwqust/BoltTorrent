@@ -42,6 +42,9 @@ pub enum StateName {
     WaitingAdapter,
     /// Intake only: its session on the regular network is not running yet.
     WaitingNetwork,
+    /// Intake only: the session runs and takes its list in steps; this one waits for its turn
+    /// to be loaded (issue #12).
+    Loading,
     Checking,
     /// Its files are on their way to another folder, or wait for their turn.
     Moving,
@@ -116,6 +119,9 @@ pub struct Torrent {
     pub peers_connected: u32,
     pub peers: Vec<Peer>,
     pub folder: String,
+    /// The name of its own folder, the last part of `folder` (or the one it was found in);
+    /// None when its files lie straight in `folder`, or the engine did not say.
+    pub root: Option<String>,
     pub error: Option<String>,
     pub trackers: Vec<Tracker>,
     pub added_unix: u64,
@@ -159,6 +165,9 @@ pub struct Torrent {
     pub first_last_pieces: bool,
     /// Intake: downloading in the folder for incomplete downloads; moves here when finished.
     pub final_folder: Option<String>,
+    /// Something to see to that does not stop it: an original of a moved file that could not
+    /// be deleted, where it is and why.
+    pub note: Option<String>,
     /// Its own choice for each share limit (global, none, own); `ratio_limit` and
     /// `seed_time_limit_mins` are the limits in effect.
     pub share: SeedLimits,
@@ -176,9 +185,23 @@ pub struct Torrent {
     pub share_action: ShareAction,
     /// Automatic torrent management (Intake): the folder follows the category.
     pub auto_tmm: bool,
+    /// Intake: its folder was pointed at by hand ("Use existing folder…"): it is not moved when
+    /// finished nor into its category's folder.
+    pub folder_by_hand: bool,
+    /// Intake: only a part of its files was found in the folder it was pointed at; it waits for
+    /// "Download the rest here".
+    pub found_part: Option<FoundFiles>,
     /// BEP 52: the v2 info hash (64 hex digits) of a v2 or hybrid torrent.
     pub info_hash_v2: Option<String>,
+    /// While its files are checked: the file read now and how far (issue #9).
+    pub check: Option<CheckRow>,
 }
+
+/// A check of the files, whole and file by file: the engine's own types (issue #9).
+pub use bolttorrent_core::{CheckPhase, CheckRow, CheckingFile, FileCheck};
+
+/// "Use existing folder…" (issue #14): a first look at a folder, and what its check found.
+pub use bolttorrent_core::{FolderLook, FoundFiles};
 
 /// Share limits, queue extras and rate-limit rules: the engine's own types.
 pub use bolttorrent_core::{
@@ -393,6 +416,8 @@ pub struct EngineSettings {
     pub preallocate: bool,
     pub incomplete_folder: Option<String>,
     pub incomplete_ext: bool,
+    /// Each finished file leaves the folder for incomplete downloads at once.
+    pub move_completed_files: bool,
     /// Share limit action, inactive seeding time, match all, overall queue cap, slow torrents.
     pub share: ShareSettings,
     /// Rate-limit rules, upload slots, outgoing connections of seeds, requests per peer.
@@ -478,12 +503,18 @@ pub struct Snapshot {
     pub settings: EngineSettings,
     pub sample: Option<Sample>,
     pub events_rev: u64,
+    /// The download session's start with its list: its step and how far it got (issue #12).
+    /// None once the list is in and the checks the start found are over.
+    pub startup: Option<Startup>,
 }
+
+/// A start of the download session with its list, as the engine tells it.
+pub use bolttorrent_core::{Startup, StartupStep};
 
 /// What the speed charts show, as the engine keeps it.
 pub use bolttorrent_core::{ChartSpan, History, UploadDays, WindowShare};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EventKind {
     AdapterLost,
     AdapterBack,
@@ -550,6 +581,8 @@ impl EventKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct EngineEvent {
+    /// The engine's handle on the row while it runs (its revision), for clearing it.
+    pub id: u64,
     pub at_unix: u64,
     pub kind: EventKind,
     pub info_hash: Option<String>,
@@ -557,6 +590,9 @@ pub struct EngineEvent {
     pub text: String,
     /// The tab an event belongs to; None for old entries and for events about the whole app.
     pub scope: Option<Kind>,
+    /// Cleared by the user from the journal's lists (Events, the side's journal, «Журнал» of
+    /// the torrents). The charts, Health, «Что починить» and the awards still count it.
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -600,9 +636,15 @@ pub struct FileRow {
     pub index: u32,
     pub path: Vec<String>,
     pub length: u64,
+    /// While the files are checked: what the check found whole of it so far.
     pub have_bytes: u64,
     pub included: bool,
     pub priority: Priority,
+    /// The folder `path` starts from when it is not the torrent's: a file kept apart for a
+    /// while, in the folder for incomplete downloads or already in the download's own.
+    pub folder: Option<String>,
+    /// Where the check of the files is with it; None when no check is on (issue #9).
+    pub check: Option<FileCheck>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -662,6 +704,8 @@ pub struct Preview {
     pub private: bool,
     pub tracker_hosts: Vec<String>,
     pub files: Vec<PreviewFile>,
+    /// A multi-file torrent: in its original layout it gets a folder of its own.
+    pub multi_file: bool,
     /// Set when this torrent is already in one of the lists.
     pub already: Option<Kind>,
     pub air: Option<AirCheck>,
@@ -817,7 +861,7 @@ pub struct RssItem {
 
 /// RSS settings besides the interval, feed list changes, and the notification and e-mail
 /// settings, as the services keep them.
-pub use bolttorrent_services::{QbImported, QbLook};
+pub use bolttorrent_services::{QbImported, QbLook, QbLost};
 pub use bolttorrent_services::{Alerts, FeedOp, Mail, MailSecurity, RssOptions};
 
 pub use bolttorrent_services::{
@@ -998,6 +1042,12 @@ pub struct LogLine {
 }
 
 impl Torrent {
+    /// Its files wait for their check: only a few downloads are checked at once (the engine's
+    /// `CheckWaiting`). Shown under "Checking", without a percent.
+    pub fn check_waits(&self) -> bool {
+        self.state == StateName::Checking && self.check_fraction.is_none()
+    }
+
     /// Match an already validated prefix of the v1 or v2 info hash (BEP 52).
     pub(crate) fn hash_prefix(&self, q: &str) -> bool {
         let prefix = |h: &str| h.get(..q.len()).is_some_and(|p| p.eq_ignore_ascii_case(q));

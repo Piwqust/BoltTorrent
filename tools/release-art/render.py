@@ -48,8 +48,8 @@ def shoot(profile, url, size, px):
     return Image.open(out).convert("RGB").crop((0, 0, px, round(h * k)))
 
 
-def film_frames(work, f, acts):
-    """The film's frames at FPS, cut to the box, with the pointer drawn in."""
+def film_frames(work, f, acts, fps=FPS):
+    """The film's frames at `fps`, cut to the box, with the pointer drawn in."""
     d = work / "films" / f["film"]
     files = sorted(d.glob("f*.png"), key=lambda p: int(p.stem[1:]))
     if not files:
@@ -60,7 +60,7 @@ def film_frames(work, f, acts):
     x, y, w, h = (float(v) for v in f["box"].split(","))
     size = round(f["rect"][2]), round(f["rect"][3])
     path = rm.parse_pointer(acts.get("pointer", ""))
-    step, out, j, t = 1000 / FPS, [], 0, times[0]
+    step, out, j, t = 1000 / fps, [], 0, times[0]
     cache = {}
     while t <= times[-1]:
         while j + 1 < len(times) and times[j + 1] <= t:
@@ -146,21 +146,24 @@ def main():
                 rm.save_png(shoot(profile, url, at["size"], px), out, "data-full" in attrs)
             else:
                 out = a.out / f"{name}.webp"
-                base, fps = shoot(profile, url, at["size"], px), FPS
+                base = shoot(profile, url, at["size"], px)
+                fps = int((re.search(r'data-fps="(\d+)"', attrs) or [0, FPS])[1])
                 for part in at["films"] + at["trophies"]:
                     part["rect"] = [v * zoom for v in part["rect"]]
                 if at["films"]:
-                    f = at["films"][0]
-                    laid = film_frames(a.work, f, films.get(f["film"], {}))
-                    spot = round(f["rect"][0]), round(f["rect"][1])
-                    mask = rm.rounded_mask(laid[0].size, f["radius"] * zoom)
+                    # several parts of one film on a card play together, each in its own place
+                    parts = []
+                    for f in at["films"]:
+                        laid = film_frames(a.work, f, films.get(f["film"], {}), fps)
+                        spot = round(f["rect"][0]), round(f["rect"][1])
+                        parts.append((laid, spot, rm.rounded_mask(laid[0].size, f["radius"] * zoom)))
                     frames = []
-                    for im in laid:
+                    for i in range(min(len(laid) for laid, _, _ in parts)):
                         b = base.copy()
-                        b.paste(im, spot, mask)
+                        for laid, spot, mask in parts:
+                            b.paste(laid[i], spot, mask)
                         frames.append(b)
                 else:
-                    fps = int((re.search(r'data-fps="(\d+)"', attrs) or [0, FPS])[1])
                     n = 3 * fps                     # a trophy's loop is three seconds
                     moving = trophy_frames([t["key"] for t in at["trophies"]], n, [round(t["rect"][2]) for t in at["trophies"]])
                     frames = []

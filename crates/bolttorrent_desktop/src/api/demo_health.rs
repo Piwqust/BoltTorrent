@@ -164,13 +164,16 @@ impl State {
             )
         });
         let mut tell = |ago: u64, kind, text: &str| {
+            self.events_rev += 1;
             self.log.push(EngineEvent {
+                id: self.events_rev,
                 at_unix: now - ago,
                 kind,
                 info_hash: None,
                 name: None,
                 text: text.to_owned(),
                 scope: Some(Kind::Air),
+                hidden: false,
             });
         };
         const BACK: &str = "Adapter available again";

@@ -545,7 +545,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_slow_web_seed_is_waited_for_and_a_silent_one_is_not() {
-        let client = reqwest::Client::new();
+        // Straight to the local server, not through a proxy of the environment.
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let pause = Duration::from_millis(200);
         // Twice as long as the limit in all, but never silent for that long.
         let url = slow_server(vec![b"ab"; 10], pause).await;

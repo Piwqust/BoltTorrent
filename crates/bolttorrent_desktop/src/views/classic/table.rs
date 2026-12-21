@@ -33,7 +33,6 @@ use crate::{
             menu::{self, Entry, Item, Pick, RowAct, row_menu},
             sort::{cmp_names, order_key, share_of, sorted_in},
         },
-        tablo::state_solid,
     },
 };
 
@@ -215,15 +214,11 @@ fn eta(t: &Torrent) -> Option<u64> {
         .filter(|_| t.state == StateName::Downloading && t.down_bps > 0)
 }
 
-/// The time-left cell without an estimate, as the details pane says it: nothing left for a
-/// finished torrent or an Air one, no estimate while it is checked or broken, never at this
-/// rate for a download standing still.
+/// The time-left cell without an estimate, as the details pane says it: a dash where a time
+/// means nothing now ([`crate::present::no_time_left`]), never at this rate for a download
+/// standing still.
 fn no_eta(t: &Torrent) -> &'static str {
-    if t.finished
-        || t.kind == Kind::Air
-        || t.state.on_files()
-        || t.state == StateName::Error
-    {
+    if crate::present::no_time_left(t) {
         "—"
     } else {
         "∞"
@@ -244,9 +239,9 @@ fn coarse_duration(secs: u64) -> String {
     }
 }
 
-/// What is still to come of a download.
+/// What is still to come of a download (none said while its files wait for a check).
 pub(super) fn left(t: &Torrent) -> u64 {
-    if t.finished || t.kind == Kind::Air {
+    if t.finished || t.kind == Kind::Air || crate::present::share_unknown(t) {
         0
     } else {
         t.selected_bytes.saturating_sub(t.progress_bytes)
@@ -323,7 +318,7 @@ fn rank(t: &Torrent) -> u8 {
         StateName::Seeding => 1,
         StateName::Checking | StateName::Moving => 2,
         StateName::Queued => 3,
-        StateName::WaitingAdapter | StateName::WaitingNetwork => 4,
+        StateName::WaitingAdapter | StateName::WaitingNetwork | StateName::Loading => 4,
         StateName::Paused => 5,
         StateName::Done => 6,
         StateName::Error => 7,
@@ -414,6 +409,16 @@ fn pct(f: f64) -> String {
     format!("{s}{sign}")
 }
 
+/// The figure of the progress cell: a dash while the files wait for a check (the share it had,
+/// or 0 %, would say what nobody knows yet).
+fn progress_text(t: &Torrent) -> String {
+    if crate::present::share_unknown(t) {
+        "—".to_owned()
+    } else {
+        pct(share_of(t).0)
+    }
+}
+
 /// «connected (swarm)»; a dash where the connected count is not known.
 fn pair((n, swarm): (Option<u32>, Option<u32>)) -> String {
     let n = n.map_or_else(|| "—".to_owned(), |n| n.to_string());
@@ -463,7 +468,7 @@ pub(crate) fn cell_text_of(
         Col::Limits => (limits(t), 0.),
         Col::Tags | Col::Left | Col::Seeding | Col::Folder => ("—".to_owned(), 0.),
         Col::Size => (bytes(size_of(t)), 0.),
-        Col::Progress => (pct(share_of(t).0), 36.),
+        Col::Progress => (progress_text(t), 36.),
         Col::Status => (status.to_owned(), 19.),
         Col::Seeds => (pair(seeds(t)), 0.),
         Col::Peers => {
@@ -1194,7 +1199,7 @@ impl ClassicView {
         let lk = look_of(t, p);
         let share = share_of(t).0;
         // New data shows as it comes: a bar gliding after every update kept the table moving.
-        let shown = share as f32;
+        let shown = if crate::present::share_unknown(t) { 0. } else { share as f32 };
         let err = t.state == StateName::Error;
         let muted = |s: String| div().text_color(p.text_3).child(s);
         let num = |s: String, zero: bool| {
@@ -1308,14 +1313,7 @@ impl ClassicView {
                     } else {
                         lk.color
                     };
-                    let text = pct(share);
-                    let label_w = ui::text_w_in(
-                        window,
-                        &text,
-                        theme::fs(10.5).as_f32(),
-                        FontWeight::SEMIBOLD,
-                    );
-                    ui::progress(shown, text, fill, w, label_w, p).into_any_element()
+                    ui::progress(shown, progress_text(t), fill, w, p).into_any_element()
                 }
                 Col::Status => div()
                     .flex()
@@ -1340,10 +1338,21 @@ impl ClassicView {
                                 }))
                                 .into_any_element()
                         }
-                        None => theme::svg_icon_as(lk.icon, 16., lk.color, state_solid(t.state))
+                        None => theme::svg_icon_as(lk.icon, 16., lk.color, ui::solid(t))
                             .into_any_element(),
                     })
-                    .child(div().min_w_0().truncate().child(lk.word))
+                    .child({
+                        // A word cut short ("Waiting for check" in a narrow column) shows in
+                        // full under the pointer, like the name.
+                        let cut = name_cut(lk.word, w - 16. - 6., window);
+                        div()
+                            .id(id("state"))
+                            .debug_selector(|| format!("cl-state-{h}"))
+                            .min_w_0()
+                            .truncate()
+                            .child(lk.word)
+                            .when(cut, |d| d.tooltip(ui::tip(lk.word)))
+                    })
                     .into_any_element(),
                 Col::Seeds | Col::Peers => {
                     let v = if c == Col::Seeds {
@@ -2171,6 +2180,35 @@ mod tests {
             cell_text_of(&numbers, Col::Status, &t, "Downloading"),
             ("Downloading".to_owned(), 19.)
         );
+    }
+
+    /// A download that waits for its turn to be loaded, for its session or for its check has no
+    /// time left to tell, as in the details: a dash, not the ∞ of one standing for want of speed.
+    #[test]
+    fn a_download_waiting_for_its_turn_has_no_time_left() {
+        let numbers = HashMap::new();
+        let eta = |state, f: fn(&mut Torrent)| {
+            let mut t = torrent("Freesound", Kind::Intake, state);
+            t.progress_bytes = 41;
+            f(&mut t);
+            cell_text_of(&numbers, Col::Eta, &t, "").0
+        };
+        for state in [StateName::Loading, StateName::WaitingNetwork, StateName::WaitingAdapter] {
+            assert_eq!(eta(state, |_| ()), "—", "{state:?}");
+        }
+        // Waiting for its check, and its check paused midway.
+        assert_eq!(eta(StateName::Checking, |_| ()), "—");
+        let paused_check = |t: &mut Torrent| {
+            t.check = Some(crate::api::CheckRow {
+                phase: crate::api::CheckPhase::Full,
+                file: None,
+            })
+        };
+        assert_eq!(eta(StateName::Paused, paused_check), "—");
+        // Queued, paused, or nobody to download from: never at this rate.
+        for state in [StateName::Queued, StateName::Paused, StateName::Downloading] {
+            assert_eq!(eta(state, |_| ()), "∞", "{state:?}");
+        }
     }
 
     #[test]

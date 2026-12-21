@@ -48,7 +48,7 @@ BEGIN
       VALUE "FileDescription", "{description}"
       VALUE "FileVersion", "{version}"
       VALUE "InternalName", "{binary}"
-      VALUE "LegalCopyright", "Apache-2.0"
+      VALUE "LegalCopyright", "GPL-3.0-or-later"
       VALUE "OriginalFilename", "{binary}.exe"
       VALUE "ProductName", "BoltTorrent"
       VALUE "ProductVersion", "{version}"

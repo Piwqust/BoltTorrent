@@ -167,6 +167,7 @@ const POST_ONLY: &[&str] = &[
     "torrents/resume",
     "torrents/delete",
     "torrents/recheck",
+    "torrents/checkFirst",
     "torrents/reannounce",
     "torrents/add",
     "torrents/addTrackers",
@@ -182,6 +183,8 @@ const POST_ONLY: &[&str] = &[
     "torrents/setShareLimits",
     "torrents/setUploadLimit",
     "torrents/setLocation",
+    "torrents/setContentPath",
+    "torrents/downloadRest",
     "torrents/setSavePath",
     "torrents/setDownloadPath",
     "torrents/rename",
@@ -488,11 +491,42 @@ pub fn server_state(state: &AppState) -> Map<String, Value> {
         // qBittorrent 5.3: true while the session is paused
         "session_state": state.engine.session_paused(None),
         "write_cache_overload": "0",
+        // BoltTorrent's own: the download session's start with its list (thousands of torrents
+        // take minutes), or null. qBittorrent clients skip keys they do not know.
+        "bolt_startup": snap.startup.as_ref().map(startup_json),
     });
     match v {
         Value::Object(m) => m,
         _ => Map::new(),
     }
+}
+
+/// `bolt_startup` (issue #12): the step ("opening", "loading", "checking"), how far it got
+/// (`done` of `total`, `progress` 0..1), seconds left (`eta`, null until it can be told), the
+/// torrent it is at, and how many torrents wait to load, wait for their check, are being
+/// checked, are ready and are seeding.
+fn startup_json(s: &bolttorrent_core::Startup) -> Value {
+    use bolttorrent_core::StartupStep;
+    json!({
+        "step": match s.step {
+            StartupStep::Opening => "opening",
+            StartupStep::Loading => "loading",
+            StartupStep::Checking => "checking",
+        },
+        "done": s.done,
+        "total": s.total,
+        "progress": match s.step {
+            StartupStep::Opening => 0.0,
+            _ => s.done.min(s.total) as f64 / s.total.max(1) as f64,
+        },
+        "eta": s.eta_secs,
+        "current": s.current,
+        "waiting_to_load": s.load_waiting,
+        "waiting_for_check": s.check_waiting,
+        "checking": s.checking,
+        "ready": s.ready,
+        "seeding": s.seeding,
+    })
 }
 
 /// What the list needs of each torrent besides its row, by info hash.
@@ -870,6 +904,7 @@ async fn transfer_call(ctx: &Ctx<'_>, name: &str) -> ApiResult {
                 "connection_status",
                 "last_external_address_v4",
                 "last_external_address_v6",
+                "bolt_startup",
             ];
             let out: Map<String, Value> = all
                 .into_iter()
@@ -1032,6 +1067,36 @@ mod tests {
     use bolttorrent_core::{Kind, SeedState, TrackerRow};
 
     use super::*;
+
+    /// A long start as remote clients see it (issue #12): its step, how far it got, the time
+    /// left, the torrent it is at and where the torrents are.
+    #[test]
+    fn the_start_is_told_with_its_step_and_counts() {
+        let start = bolttorrent_core::Startup {
+            step: bolttorrent_core::StartupStep::Loading,
+            done: 1250,
+            total: 5000,
+            eta_secs: Some(900),
+            current: Some("Ubuntu".into()),
+            load_waiting: 3750,
+            check_waiting: 12,
+            checking: 2,
+            ready: 1100,
+            seeding: 136,
+        };
+        assert_eq!(
+            startup_json(&start),
+            json!({
+                "step": "loading", "done": 1250, "total": 5000, "progress": 0.25, "eta": 900,
+                "current": "Ubuntu", "waiting_to_load": 3750, "waiting_for_check": 12,
+                "checking": 2, "ready": 1100, "seeding": 136,
+            })
+        );
+        let opening = bolttorrent_core::Startup { total: 5000, ..Default::default() };
+        let v = startup_json(&opening);
+        assert_eq!(v["step"], "opening");
+        assert_eq!((&v["progress"], &v["eta"]), (&json!(0.0), &Value::Null));
+    }
 
     #[test]
     fn maindata_delta_sends_only_changes() {

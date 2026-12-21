@@ -571,6 +571,7 @@ async fn a_torrent_of_qbittorrent_goes_on_from_its_files() {
     let r = row(&engine, &hash);
     assert!(r.finished);
     assert_eq!(r.folder, show);
+    assert_eq!(r.root.as_deref(), Some("My show"), "the folder renamed there is its own");
     assert_eq!(r.uploaded_bytes, 4_008_000);
     assert_eq!((r.added_unix, r.finished_unix), (1_700_000_000, Some(1_700_000_100)));
     assert_eq!(r.ratio_limit, None, "it followed qBittorrent's global limits: none");
@@ -623,5 +624,99 @@ async fn a_torrent_of_qbittorrent_goes_on_from_its_files() {
     })
     .await;
     assert_eq!(row(&engine, &hash).downloaded_bytes, 0);
+
+    // Moved, it takes its folder along under the name it has.
+    let moved = release.parent.join("Moved");
+    engine.move_storage(&hash, moved.clone()).await.unwrap();
+    assert_eq!(row(&engine, &hash).folder, moved.join("My show"));
+    assert!(moved.join("My show/First.bin").is_file() && !show.exists());
     engine.shutdown().await;
+}
+
+/// "Use existing folder…" on a folder with a part of a download's files: the list names it,
+/// the download stays paused and nothing is made there; "Download the rest here" downloads
+/// the rest into it, and it seeds from there. The files found are only read until then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_rest_downloads_into_a_folder_pointed_at() {
+    use librqbit::{AddTorrent, AddTorrentOptions, Session};
+    init_logs();
+    let tmp = tempfile::tempdir().unwrap();
+    let tracker = FakeTracker::start().await;
+    let release = make_release(tmp.path(), &tracker.url()).await;
+    let torrent = write_torrent(tmp.path(), &release);
+    let engine = start(&test_config(tmp.path())).await;
+    let hash = engine
+        .add_request(bolttorrent_core::AddRequest {
+            start_paused: true,
+            ..intake(Source::File(torrent), tmp.path().join("dl"))
+        })
+        .await
+        .unwrap();
+
+    // The owner has a.bin and notes.txt in a folder of another name; sub/b.bin is missing.
+    let mine = tmp.path().join("mine").join("Release copy");
+    std::fs::create_dir_all(&mine).unwrap();
+    for (path, data) in &release.files {
+        if !path.starts_with("sub") {
+            std::fs::write(mine.join(path), data).unwrap();
+        }
+    }
+    let times = |dir: &std::path::Path| -> Vec<_> {
+        ["a.bin", "notes.txt"]
+            .iter()
+            .map(|n| std::fs::metadata(dir.join(n)).unwrap().modified().unwrap())
+            .collect()
+    };
+    let before = times(&mine);
+
+    let found = engine.use_folder(&hash, mine.clone()).await.unwrap();
+    // a.bin ends in the piece where sub/b.bin begins, and notes.txt lies all in it.
+    assert_eq!((found.total, found.found, found.partly, found.unchecked), (3, 2, 1, 1));
+    assert_eq!(found.verified_bytes, 2 * 256 * 1024);
+    let r = row(&engine, &hash);
+    assert_eq!((r.folder.clone(), r.state.clone()), (mine.clone(), SeedState::Paused));
+    assert_eq!(r.found_part.as_ref(), Some(&found));
+    assert!(r.folder_by_hand);
+    let err = engine.pause_one(&hash, false).await.unwrap_err();
+    assert!(format!("{err:#}").contains("Download the rest here"), "{err:#}");
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert!(!mine.join("sub").exists(), "nothing is made before it is asked for");
+    assert_eq!(times(&mine), before, "the files found are only read");
+    assert!(!tmp.path().join("dl").exists());
+
+    let source = Session::new_with_opts(release.parent.clone(), local_peer_options())
+        .await
+        .unwrap();
+    let handle = source
+        .add_torrent(
+            AddTorrent::from_bytes(release.torrent.clone()),
+            Some(AddTorrentOptions {
+                overwrite: true,
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap()
+        .into_handle()
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), handle.wait_until_completed())
+        .await
+        .unwrap()
+        .unwrap();
+    tracker.set_peer(&release.info_hash, source.listen_addr().unwrap().port());
+
+    engine.download_rest(&hash).await.unwrap();
+    wait_until("the rest is downloaded there", 30, || {
+        let r = row(&engine, &hash);
+        r.state == SeedState::Seeding && r.folder == mine
+    })
+    .await;
+    let r = row(&engine, &hash);
+    assert!(r.found_part.is_none() && r.folder_by_hand);
+    for (path, data) in &release.files {
+        assert_eq!(&std::fs::read(mine.join(path)).unwrap(), data, "{}", path.display());
+    }
+    assert!(!tmp.path().join("dl").exists());
+    engine.shutdown().await;
+    source.stop().await;
 }

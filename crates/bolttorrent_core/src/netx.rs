@@ -9,6 +9,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use anyhow::{bail, ensure};
+use librqbit::{EnvProxy, HttpRoute};
 use serde::{Deserialize, Serialize};
 
 use crate::store::TrackerEntry;
@@ -51,6 +52,10 @@ pub struct NetExtras {
     pub reannounce_on_address_change: bool,
     /// "Validate HTTPS tracker certificate".
     pub validate_https_trackers: bool,
+    /// "Use the system proxy (HTTP_PROXY, HTTPS_PROXY)": Intake's HTTP requests and BoltTorrent's
+    /// own go through the proxies of the environment, like other programs (`http_route`). Off,
+    /// as in qBittorrent, which never reads them.
+    pub system_proxy: bool,
 }
 
 impl Default for NetExtras {
@@ -72,6 +77,7 @@ impl Default for NetExtras {
             stop_tracker_timeout_secs: 5,
             reannounce_on_address_change: false,
             validate_https_trackers: true,
+            system_proxy: false,
         }
     }
 }
@@ -127,6 +133,44 @@ impl NetExtras {
     /// The trackers of the list, in tiers (an empty line ends a tier).
     pub fn tracker_tiers(&self) -> Vec<Vec<String>> {
         parse_tracker_list(&self.add_trackers)
+    }
+}
+
+/// Whose HTTP request it is (`http_route`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpUser {
+    /// Air's session: its adapter only, never a proxy.
+    Air,
+    /// Intake's session: HTTP trackers, .torrent links, web seeds, the tracker list, the peers'
+    /// countries. `adapter`: it is bound to one, which is then its only way.
+    Intake { adapter: bool },
+    /// BoltTorrent's own requests on the regular network: feeds, indexers, search plugins,
+    /// updates, DynDNS, the blocklist. The settings' SOCKS5 proxy was never theirs (qBittorrent's
+    /// "for RSS" and "for general purposes" stay off).
+    App,
+}
+
+/// Which way an HTTP request goes. The proxies of the environment (`env`, from HTTP_PROXY and
+/// the rest) only with "Use the system proxy" (`system_proxy`), never for Air, and for Intake
+/// only where neither the settings' proxy (`own_proxy`) nor an adapter is its way.
+pub fn http_route(
+    user: HttpUser,
+    system_proxy: bool,
+    own_proxy: Option<&str>,
+    env: &EnvProxy,
+) -> HttpRoute {
+    let from_env = || {
+        if system_proxy && !env.is_empty() {
+            HttpRoute::Env(env.clone())
+        } else {
+            HttpRoute::Direct
+        }
+    };
+    match (user, own_proxy) {
+        (HttpUser::Air, _) => HttpRoute::Direct,
+        (HttpUser::Intake { .. }, Some(own)) => HttpRoute::Own(own.to_owned()),
+        (HttpUser::Intake { adapter: true }, None) => HttpRoute::Direct,
+        (HttpUser::Intake { adapter: false }, None) | (HttpUser::App, _) => from_env(),
     }
 }
 
@@ -573,5 +617,56 @@ mod tests {
         // An old seeds.json without the block reads as the defaults.
         let old: NetExtras = serde_json::from_str("{}").unwrap();
         assert_eq!(old, NetExtras::default());
+        assert!(!old.system_proxy);
+    }
+
+    /// Every user, with the setting off and on, with and without the settings' proxy, with the
+    /// environment's proxies and without them. The variables are a value here, never this
+    /// process's: tests run side by side and one would see the other's.
+    #[test]
+    fn each_request_goes_the_way_the_settings_say() {
+        use HttpRoute::{Direct, Env, Own};
+        let set = EnvProxy {
+            http: Some("http://127.0.0.1:10808".into()),
+            https: Some("http://127.0.0.1:10808".into()),
+            ..Default::default()
+        };
+        let unset = EnvProxy {
+            no: Some("example.org".into()),
+            ..Default::default()
+        };
+        let socks = "socks5h://127.0.0.1:1080";
+        let own = Some(socks);
+        let intake = HttpUser::Intake { adapter: false };
+        let bound = HttpUser::Intake { adapter: true };
+        let env = || Env(set.clone());
+        let own_way = || Own(socks.to_owned());
+        let table = [
+            // who, setting, own proxy, environment => the way
+            (HttpUser::Air, false, None, &set, Direct),
+            (HttpUser::Air, true, None, &set, Direct),
+            (HttpUser::Air, true, own, &set, Direct),
+            (intake, false, None, &set, Direct),
+            (intake, true, None, &set, env()),
+            (intake, true, None, &unset, Direct),
+            (intake, false, own, &set, own_way()),
+            (intake, true, own, &set, own_way()),
+            (intake, true, own, &unset, own_way()),
+            (bound, false, None, &set, Direct),
+            (bound, true, None, &set, Direct),
+            (bound, true, own, &set, own_way()),
+            (HttpUser::App, false, None, &set, Direct),
+            (HttpUser::App, true, None, &set, env()),
+            (HttpUser::App, true, None, &unset, Direct),
+            (HttpUser::App, false, own, &set, Direct),
+            (HttpUser::App, true, own, &set, env()),
+        ];
+        for (who, on, own_proxy, vars, want) in table {
+            assert_eq!(
+                http_route(who, on, own_proxy, vars),
+                want,
+                "{who:?}, setting {on}, own proxy {own_proxy:?}, {vars:?}"
+            );
+        }
     }
 }

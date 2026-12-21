@@ -1,5 +1,5 @@
-//! Privacy (the IP blocklist, banned peers and bans by range, the SOCKS5 proxy and
-//! anonymous mode), and the watched folders and categories of Downloads (in the «Группы» rows).
+//! Privacy (the IP blocklist, banned peers and bans by range, the SOCKS5 proxy, the system proxy
+//! and anonymous mode), and the watched folders and categories of Downloads (in the «Группы» rows).
 
 use gpui_kit::{
     Context, Div, Focusable as _, InteractiveElement as _, ParentElement as _, SharedString,
@@ -212,6 +212,7 @@ impl SettingsView {
                     )
                 }),
             );
+        let system_proxy = self.system_proxy_row(air, p, window, cx);
         let anon = self.anon_row(p, window, cx);
         let intake = ui::Group::new(L("Proxy and anonymity", "Прокси и анонимность"))
             .intake(air)
@@ -221,6 +222,7 @@ impl SettingsView {
                 "Как скрыть от других, куда идут ваши загрузки",
             ))
             .row(proxy)
+            .row(system_proxy)
             .row(anon);
 
         // By how often people need them: the proxy first.

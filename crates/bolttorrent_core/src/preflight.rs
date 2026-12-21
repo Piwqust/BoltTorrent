@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow, bail};
-use librqbit::torrent_from_bytes;
+use librqbit::{NameRules, torrent_from_bytes};
 
 use crate::{engine::PreviewFile, status::host_of};
 
@@ -104,13 +104,27 @@ pub(crate) struct Metainfo {
 }
 
 impl Metainfo {
+    /// A .torrent read by the current rules: one that comes to the list now.
     pub fn parse(bytes: &[u8]) -> anyhow::Result<Self> {
+        Self::parse_with(bytes, NameRules::default())
+    }
+
+    /// A .torrent read by `rules`: for one in the list, those it was added with
+    /// (`Seed::name_rules`), so its files keep the names they got.
+    pub fn parse_with(bytes: &[u8], rules: NameRules) -> anyhow::Result<Self> {
         let meta = torrent_from_bytes(bytes).map_err(|e| anyhow!("Invalid .torrent file ({e})"))?;
-        Self::from_torrent(meta)
+        Self::from_torrent_with(meta, rules)
     }
 
     pub fn from_torrent<B: AsRef<[u8]> + Clone + From<librqbit::StaticBytes>>(
         meta: librqbit::TorrentMetaV1<B>,
+    ) -> anyhow::Result<Self> {
+        Self::from_torrent_with(meta, NameRules::default())
+    }
+
+    fn from_torrent_with<B: AsRef<[u8]> + Clone + From<librqbit::StaticBytes>>(
+        meta: librqbit::TorrentMetaV1<B>,
+        rules: NameRules,
     ) -> anyhow::Result<Self> {
         let mut tracker_hosts: Vec<_> = meta
             .iter_announce()
@@ -119,7 +133,19 @@ impl Metainfo {
             .collect();
         tracker_hosts.sort_unstable();
         tracker_hosts.dedup();
-        let text = |b: &B| String::from_utf8_lossy(b.as_ref()).into_owned();
+        // `comment.utf-8` and `created by.utf-8` when they are UTF-8 and say something; they
+        // name no file, so whatever the rules.
+        let text = |utf8: &Option<B>, plain: &Option<B>| {
+            utf8.as_ref()
+                .and_then(|b| std::str::from_utf8(b.as_ref()).ok())
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    plain
+                        .as_ref()
+                        .map(|b| String::from_utf8_lossy(b.as_ref()).into_owned())
+                })
+        };
         let tiers: Vec<Vec<&B>> = if meta.announce_list.iter().flatten().next().is_some() {
             meta.announce_list
                 .iter()
@@ -152,13 +178,13 @@ impl Metainfo {
         let web_seed_urls = http_only(&meta.url_list);
         let http_seed_urls = http_only(&meta.httpseeds);
         let web_seeds = web_seed_urls.len() + http_seed_urls.len();
-        let comment = meta.comment.as_ref().map(text);
-        let created_by = meta.created_by.as_ref().map(text);
+        let comment = text(&meta.comment_utf8, &meta.comment);
+        let created_by = text(&meta.created_by_utf8, &meta.created_by);
         let creation_unix = meta.creation_date.map(|d| d as u64);
         let info = meta
             .info
             .data
-            .validate()
+            .validate_with(rules)
             .map_err(|e| anyhow!("Corrupt .torrent file: {e}"))?;
 
         let mut files = Vec::new();
@@ -284,7 +310,7 @@ fn refuse_unsafe(name: &str) -> anyhow::Result<()> {
 }
 
 /// Windows keeps these names for devices, with any extension.
-fn is_device(name: &str) -> bool {
+pub(crate) fn is_device(name: &str) -> bool {
     let device = name
         .split('.')
         .next()
@@ -412,6 +438,14 @@ fn names_on_disk(files: &mut [PreviewFile]) {
     }
 }
 
+/// What a .torrent file holds, read as a new download reads it: its name, whether its files are
+/// in a folder of its own (a multi-file torrent), and its files. For a look at one without the
+/// engine (the window's demo).
+pub fn listing(bytes: &[u8]) -> anyhow::Result<(String, bool, Vec<crate::PreviewFile>)> {
+    let meta = Metainfo::parse(bytes)?;
+    Ok((meta.name, meta.multi_file, meta.files))
+}
+
 /// Parses the torrent and compares it with the folder. The folder may be the release
 /// folder itself or the folder that contains it.
 pub fn analyze(torrent_bytes: &[u8], chosen: &Path) -> anyhow::Result<Analysis> {
@@ -524,6 +558,41 @@ mod tests {
         assert_eq!(named(&[&long])[0], format!("{}.mkv", "я".repeat(240)));
         assert_eq!(fitted("?"), "_");
         assert_eq!(fitted("..."), "_");
+    }
+
+    /// `comment.utf-8` and `created by.utf-8` when they are UTF-8 and say something, else the
+    /// plain ones; the torrent of issue #15 is found by its UTF-8 name.
+    #[test]
+    fn texts_and_names_come_from_their_utf8_fields() {
+        let torrent = |comment: &[u8], comment_utf8: &[u8]| {
+            let mut b = b"d7:comment".to_vec();
+            b.extend(format!("{}:", comment.len()).bytes());
+            b.extend(comment);
+            b.extend(format!("13:comment.utf-8{}:", comment_utf8.len()).bytes());
+            b.extend(comment_utf8);
+            b.extend(b"10:created by3:old16:created by.utf-83:new");
+            b.extend(b"4:infod6:lengthi1e4:name4:\xd2\xc2.x10:name.utf-86:\xd0\xa2\xd0\x92.x");
+            b.extend(b"12:piece lengthi16384e6:pieces20:");
+            b.extend([0u8; 20]);
+            b.extend(b"ee");
+            b
+        };
+        let meta = Metainfo::parse(&torrent(b"plain", "свой".as_bytes())).unwrap();
+        assert_eq!(meta.comment.as_deref(), Some("свой"));
+        assert_eq!(meta.created_by.as_deref(), Some("new"));
+        assert_eq!(meta.name, "ТВ.x");
+        for bad in [&b"\xff"[..], b"", b"  "] {
+            let meta = Metainfo::parse(&torrent(b"plain", bad)).unwrap();
+            assert_eq!(meta.comment.as_deref(), Some("plain"), "{bad:?}");
+        }
+        let old = Metainfo::parse_with(&torrent(b"c", b"d"), NameRules::Legacy).unwrap();
+        assert_ne!(old.name, "ТВ.x");
+        assert_eq!(old.comment.as_deref(), Some("d"), "a comment names no file");
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("ТВ.x"), b"1").unwrap();
+        let analysis = analyze(&torrent(b"c", b"d"), dir.path()).unwrap();
+        assert!(analysis.is_complete(), "{analysis:?}");
     }
 
     #[test]

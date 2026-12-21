@@ -38,7 +38,7 @@ use crate::{
             CopyName, EditTorrents, ForceStart, LockWindow, OpenFolder, OpenQueueSettings,
             OpenSpeedSettings, PauseAll, PlayTorrent, QueueBottom, QueueTop, Reannounce, Recheck,
             ResumeAll, SaveTorrentFile, LookForUpdates, SetLocation, ShowEvents, ShowHealth, SuperSeed, ToggleSession,
-            OpenSearchPlugins,
+            OpenSearchPlugins, UseFolder,
         },
         menu::{can_force, can_order, can_super_seed, force_label, playable, super_seed_label},
     },
@@ -362,14 +362,16 @@ fn lines(which: Menu, n: &Now) -> Vec<Line> {
                 any,
             ),
             item_if(
-                // What the command does to the selected torrent: the merged list mixes both.
-                if t.map_or(n.mode, |t| t.kind) == Kind::Intake {
-                    L("Move files…", "Перенести файлы…")
-                } else {
-                    L("Set location…", "Указать новое место…")
-                },
+                // Air's files are seeded where they are: only a download's are moved.
+                L("Move files…", "Перенести файлы…"),
                 "folder-input",
                 SetLocation,
+                any && t.map_or(n.mode, |t| t.kind) == Kind::Intake,
+            ),
+            item_if(
+                crate::views::dialogs::use_folder::label(),
+                "folder-search",
+                UseFolder,
                 any,
             ),
             item_if(
@@ -957,6 +959,7 @@ mod tests {
             Reannounce.name(),
             EditTorrents.name(),
             SetLocation.name(),
+            UseFolder.name(),
             SuperSeed.name(),
             AddPeersTo.name(),
             OpenFolder.name(),
@@ -1005,7 +1008,8 @@ mod tests {
         air.super_seeding = true;
         let n = now_with(Some(air), Kind::Air);
         let got = items(&lines(Menu::Torrent, &n));
-        assert!(got.iter().any(|i| i.0 == "Set location…" && !i.2));
+        assert!(got.iter().any(|i| i.0 == "Use existing folder…" && !i.2));
+        assert!(got.iter().any(|i| i.0 == "Move files…" && i.2), "Air's files stay");
         assert!(got.iter().any(|i| i.0 == "Stop super seeding" && !i.2));
         assert!(
             got.iter().any(|i| i.0 == "Play in your player" && i.2),

@@ -26,7 +26,7 @@ use crate::{
     i18n::{L, Lang, lang},
     layout::{Column, Layout, Panel},
     miles::{Grown, Rank},
-    prefs::{LastOpen, Look, Prefs},
+    prefs::{JournalCleared, JournalKey, LastOpen, Look, Prefs},
     tabs::{TabId, Tabs},
 };
 
@@ -426,6 +426,16 @@ fn power_message(action: AfterDone, seconds: u64) -> String {
     }
 }
 
+/// The toast of a clear of a journal: how many entries left the list.
+fn cleared_text(n: usize) -> String {
+    match (lang(), n) {
+        (Lang::En, 1) => "Entry cleared".to_owned(),
+        (Lang::Ru, 1) => "Запись убрана".to_owned(),
+        (Lang::En, n) => format!("Entries cleared: {n}"),
+        (Lang::Ru, n) => format!("Убрано записей: {n}"),
+    }
+}
+
 /// What the window can be asked to show at start: the demo address options of the React window
 /// (`#mode=intake&open=details&pick=arch&tab=5`) as command-line flags.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -448,6 +458,10 @@ pub struct StartOptions {
     pub q: Option<String>,
     /// `src=none`: the add dialog opens on its first step.
     pub src_none: bool,
+    /// `src=<file.torrent>`: the add dialog opens on this file (the demo reads a real one).
+    pub src: Option<String>,
+    /// `folder-name=<text>`: the add dialog's «Имя папки» has this typed in (for pictures).
+    pub folder_name: Option<String>,
     /// Pick this many rows.
     pub bulk: usize,
     /// Toasts to show at start, for pictures: countdown | error | info | achievement | all.
@@ -494,8 +508,11 @@ pub struct AppModel {
     pub(crate) chart_turn: u32,
     /// What each download received minute by minute, counted by the window (`Received`).
     pub received: HashMap<String, Received>,
-    /// The engine's journal, newest first.
+    /// The engine's journal, newest first, the rows the user cleared too (`EngineEvent::hidden`):
+    /// the charts, Health, «Что починить» and the awards count them, only the lists skip them.
     pub events: Vec<EngineEvent>,
+    /// The revision of `events`: a read that started before a newer one ended is dropped.
+    journal_rev: u64,
     events_rev: Option<u64>,
     pub daily: Vec<DayTotal>,
     pub daily_archive: bolttorrent_core::DailyArchive,
@@ -521,6 +538,9 @@ pub struct AppModel {
     pub rss_start: Option<String>,
     /// `--stats-hover`: where Statistics is pointed at when it first shows.
     pub stats_hover: Option<String>,
+    /// `--folder-name`: what the add dialog's «Имя папки» says once its torrent is known, taken
+    /// by it once.
+    pub gate_folder_name: Option<String>,
     /// `--settings-show`: what Settings shows when it first opens, taken by it once.
     pub settings_start: Option<String>,
 
@@ -655,6 +675,9 @@ pub struct AppModel {
     /// The free space of the download folder's disk, for the line over the empty Intake
     /// (`free_space_of`): the folder asked about, the answer once it came, when it was asked.
     free: Option<(String, Option<u64>, std::time::Instant)>,
+    /// The remembered folder of the add dialogs and whether it was there at the last look
+    /// (`check_add_folder`).
+    add_folder_there: Option<(String, bool)>,
     /// Torrents of qBittorrent on this computer that are not here yet, for the line over the
     /// empty Intake (`qb_waiting`), and when it was asked.
     qb_fresh: Option<(usize, std::time::Instant)>,
@@ -687,6 +710,7 @@ impl AppModel {
             history: None,
             received: HashMap::new(),
             events: Vec::new(),
+            journal_rev: 0,
             events_rev: None,
             daily: Vec::new(),
             daily_archive: Default::default(),
@@ -704,6 +728,7 @@ impl AppModel {
             rss_rev: 0,
             rss_start: None,
             stats_hover: None,
+            gate_folder_name: None,
             settings_start: None,
             mode: start.mode.or(prefs.last.tab).unwrap_or(Kind::Intake),
             stats_open: false,
@@ -779,9 +804,11 @@ impl AppModel {
             last_save: None,
             remembered: None,
             free: None,
+            add_folder_there: None,
             qb_fresh: None,
         };
         m.win.locked = m.prefs.locked;
+        m.check_add_folder(cx);
         // A change still waiting for its save is written before the app goes.
         cx.on_app_quit(|m: &mut AppModel, cx| {
             if m.layout_save.take().is_some() {
@@ -1291,14 +1318,172 @@ impl AppModel {
         self.events_rev = Some(rev);
         let call = self.backend.engine_events();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            if let Ok(events) = call.await {
-                let _ = this.update(cx, |m, cx| {
-                    m.take_journal(events);
+            let result = call.await;
+            let _ = this.update(cx, |m, cx| match result {
+                Ok((revision, rows)) if revision >= m.journal_rev => {
+                    m.journal_rev = revision;
+                    m.take_journal(rows);
                     cx.notify();
-                });
-            }
+                }
+                Ok(_) => {}                    // An older read finished after a clear.
+                Err(_) => m.events_rev = None, // Retry on the next snapshot.
+            });
         })
         .detach();
+    }
+
+    /// Clears rows of the engine's journal (`EngineEvent::id`, the ones shown when the user
+    /// asked) from the lists: the window's Events, the side's journal, the torrents' «Журнал».
+    /// Nothing is deleted: the charts, Health, «Что починить» and the awards go on counting
+    /// them, and «Отменить» in the toast brings the rows back.
+    pub fn hide_events(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
+        self.set_events_hidden(ids, true, cx);
+    }
+
+    fn set_events_hidden(&mut self, ids: Vec<u64>, hidden: bool, cx: &mut Context<Self>) {
+        if ids.is_empty() {
+            return;
+        }
+        let call = self.backend.hide_events(ids.clone(), hidden);
+        let what = if hidden {
+            L("Couldn't clear the journal", "Не удалось очистить журнал")
+        } else {
+            L("Couldn't bring the entries back", "Не удалось вернуть записи")
+        };
+        let task = self.act(what, call, cx);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let Some(rev) = task.await else { return };
+            let _ = this.update(cx, |m, cx| {
+                // At once, as the engine wrote it; a read that started before is dropped.
+                let set: HashSet<u64> = ids.iter().copied().collect();
+                for e in m.events.iter_mut().filter(|e| set.contains(&e.id)) {
+                    e.hidden = hidden;
+                }
+                m.journal_rev = m.journal_rev.max(rev);
+                m.refresh_events(rev, cx);
+                if hidden {
+                    let n = ids.len();
+                    let undo = ToastAction {
+                        label: L("Undo", "Отменить").to_owned(),
+                        run: Rc::new(move |m: &mut AppModel, cx: &mut Context<AppModel>| {
+                            m.set_events_hidden(ids.clone(), false, cx)
+                        }),
+                    };
+                    m.toast(cleared_text(n), ToastTone::Info, Some(8), Some(undo), cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Clears one entry of a torrent's «Журнал» from that tab (`prefs::JournalCleared`).
+    pub fn clear_journal_entry(&mut self, hash: &str, key: JournalKey, cx: &mut Context<Self>) {
+        self.change_journal_cleared(hash, |c| c.rows.push(key), 1, cx);
+    }
+
+    /// «Очистить всё» of a torrent's «Журнал»: every entry up to `upto` (the newest one shown,
+    /// `n` of them) leaves that tab; the ones that come later show.
+    pub fn clear_journal_upto(
+        &mut self,
+        hash: &str,
+        upto: u64,
+        n: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_journal_cleared(
+            hash,
+            |c| c.upto = Some(c.upto.map_or(upto, |u| u.max(upto))),
+            n,
+            cx,
+        );
+    }
+
+    /// `change` to what is cleared from `hash`'s «Журнал», `n` entries, with «Отменить» in the
+    /// toast: it puts back what was cleared before.
+    fn change_journal_cleared(
+        &mut self,
+        hash: &str,
+        change: impl FnOnce(&mut JournalCleared),
+        n: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(added) = self.torrent(hash).map(|t| t.added_unix) else {
+            return;
+        };
+        let was = self
+            .prefs
+            .journal_cleared
+            .get(hash)
+            .filter(|c| c.added == added)
+            .cloned();
+        let mut now = was.clone().unwrap_or(JournalCleared {
+            added,
+            ..Default::default()
+        });
+        change(&mut now);
+        if self.keep_journal_cleared(hash, Some(now), cx) {
+            let hash = hash.to_owned();
+            let undo = ToastAction {
+                label: L("Undo", "Отменить").to_owned(),
+                run: Rc::new(move |m: &mut AppModel, cx: &mut Context<AppModel>| {
+                    m.keep_journal_cleared(&hash, was.clone(), cx);
+                }),
+            };
+            self.toast(cleared_text(n), ToastTone::Info, Some(8), Some(undo), cx);
+        }
+    }
+
+    /// Writes what is cleared from the torrents' «Журнал», `hash`'s set to `cleared`. What no
+    /// longer hides anything goes: torrents removed or added again, single entries under
+    /// «Очистить всё» or let go of by the engine's journal (it keeps the last thousand).
+    fn keep_journal_cleared(
+        &mut self,
+        hash: &str,
+        cleared: Option<JournalCleared>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mut all = self.prefs.journal_cleared.clone();
+        match cleared {
+            Some(c) => all.insert(hash.to_owned(), c),
+            None => all.remove(hash),
+        };
+        if let Some(snap) = self.snap.as_deref() {
+            all.retain(|h, c| {
+                let Some(t) = snap
+                    .torrents
+                    .iter()
+                    .find(|t| t.info_hash == *h && t.added_unix == c.added)
+                else {
+                    return false;
+                };
+                // The whole journal of the torrent, what is cleared included; until the
+                // engine's journal came, its rows are not known.
+                if self.journal_read {
+                    let keys: Vec<JournalKey> =
+                        crate::views::details::journal::entries(t, &self.events)
+                            .iter()
+                            .map(|e| e.key)
+                            .collect();
+                    c.settle(|k| keys.contains(k));
+                }
+                !c.is_empty()
+            });
+        }
+        if !self.is_demo()
+            && let Some(path) = &self.prefs_path
+            && let Err(e) = crate::prefs::save_journal_cleared(path, &all)
+        {
+            self.failed(
+                L("Couldn't clear the journal", "Не удалось очистить журнал"),
+                &e,
+                cx,
+            );
+            return false;
+        }
+        self.prefs.journal_cleared = all;
+        cx.notify();
+        true
     }
 
     /// The engine's journal, newest first.
@@ -1847,6 +2032,9 @@ impl AppModel {
                 })
             }
         };
+        if self.gate.is_some() {
+            self.check_add_folder(cx);
+        }
         cx.notify();
     }
 
@@ -1995,6 +2183,14 @@ impl AppModel {
         self.edit_layout(|l| *l.tablo.orders.of(scope) = next, cx);
     }
 
+    /// The order of every torrent's file list (Classic's header, Tablo's select and ↑↓); kept
+    /// in the layout.
+    pub fn set_file_order(&mut self, order: crate::layout::FileOrder, cx: &mut Context<Self>) {
+        if self.prefs.layout.files != order {
+            self.edit_layout(|l| l.files = order, cx);
+        }
+    }
+
     pub fn set_view(&mut self, v: ViewMode, cx: &mut Context<Self>) {
         self.view = v;
         self.edit_layout(|l| l.tablo.view = v, cx);
@@ -2082,6 +2278,8 @@ impl AppModel {
         self.links = text;
         if self.links.is_none() {
             self.after_links(cx);
+        } else {
+            self.check_add_folder(cx);
         }
         cx.notify();
     }
@@ -2883,6 +3081,55 @@ impl AppModel {
         known
     }
 
+    /// The initial destination for interactive downloads only. The remembered folder is taken
+    /// only while the last look found it there (`check_add_folder`).
+    pub fn add_folder(&self, auto: bool) -> String {
+        let default_dir = self.app.as_ref().map_or("", |a| a.download_dir.as_str());
+        let there = |f: &str| {
+            self.add_folder_there
+                .as_ref()
+                .is_some_and(|(seen, there)| seen == f && *there)
+        };
+        self.prefs.add_folder(default_dir, auto, there)
+    }
+
+    /// Looks whether the remembered folder of the add dialogs is there, off the window's thread:
+    /// a network drive that went away can keep `is_dir` waiting for seconds. The answer serves
+    /// the next opening.
+    pub fn check_add_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.prefs.last_download.as_ref().map(|l| l.folder.clone()) else {
+            return;
+        };
+        let path = std::path::PathBuf::from(&folder);
+        let look = cx
+            .background_executor()
+            .spawn(async move { path.is_dir() });
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let there = look.await;
+            let _ = this.update(cx, |m, _| m.add_folder_there = Some((folder, there)));
+        })
+        .detach();
+    }
+
+    /// A folder chosen by hand in Add Torrent or Add Links, once something was added to it.
+    pub fn remember_add_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        let Some(app) = &self.app else { return };
+        let last = crate::prefs::LastDownload {
+            folder: folder.to_owned(),
+            default_dir: app.download_dir.clone(),
+        };
+        if !self.is_demo()
+            && let Some(path) = &self.prefs_path
+        {
+            let saved = last.save_to(path);
+            self.prefs_saved(saved, cx);
+        }
+        // A torrent was just added there: it is there.
+        self.add_folder_there = Some((last.folder.clone(), true));
+        self.prefs.last_download = Some(last);
+        cx.notify();
+    }
+
     /// New downloads go to `folder` («Изменить» on the line over the empty Intake): saved as
     /// Settings saves it, with «Отменить» in the toast.
     pub fn set_download_dir(&mut self, folder: String, cx: &mut Context<Self>) {
@@ -3279,12 +3526,13 @@ impl AppModel {
             Some("stats") => self.open_stats(cx),
             Some("details") if pick.is_some() => self.open_details(pick.clone(), tab, cx),
             Some("gate") => {
+                self.gate_folder_name = o.folder_name.clone();
                 self.gate = Some(Gate {
                     kind: self.mode,
                     source: (!o.src_none).then(|| {
-                        Source::File(
-                            "C:\\Users\\you\\Downloads\\Fedora-Workstation-Live-43.torrent".into(),
-                        )
+                        Source::File(o.src.clone().unwrap_or_else(|| {
+                            "C:\\Users\\you\\Downloads\\Fedora-Workstation-Live-43.torrent".into()
+                        }))
                     }),
                 })
             }
@@ -3339,6 +3587,13 @@ impl AppModel {
                 self.win.logs_peers = true;
             }
             Some("look") => self.picking_look = true,
+            Some("usefolder") => {
+                if let Some(h) = pick.clone() {
+                    let name = self.torrent(&h).map(|t| t.name.clone()).unwrap_or_default();
+                    let dir = format!("D:\\Video\\{name}");
+                    crate::views::dialogs::use_folder::ask_about(cx.entity(), h, dir, cx);
+                }
+            }
             Some("achievements") => self.achievements_open = true,
             // "player": the in-window player is gone; Play opens the owner's player.
             _ => {}
