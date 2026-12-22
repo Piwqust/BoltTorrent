@@ -22,6 +22,7 @@ its Web UI included. Publish torrents of your own? It can seed those only throug
 [![CI](https://github.com/Piwqust/BoltTorrent/actions/workflows/ci.yml/badge.svg)](https://github.com/Piwqust/BoltTorrent/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/Piwqust/BoltTorrent?label=release&labelColor=0A0A0B&color=E4F21A)](https://github.com/Piwqust/BoltTorrent/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Piwqust/BoltTorrent/total?label=downloads&labelColor=0A0A0B&color=E4F21A)](https://github.com/Piwqust/BoltTorrent/releases)
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/bolttorrent/)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/hero-dark.gif">
