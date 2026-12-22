@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://piwqust.github.io/BoltTorrent/sitemap-index.xml
