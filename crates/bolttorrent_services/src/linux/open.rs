@@ -75,9 +75,8 @@ fn reveal_on(
 pub fn open_bin() -> io::Result<()> {
     open("trash:///".as_ref()).or_else(|e| {
         // A file manager that knows no such address: the folder of the user's own Trash.
-        let data = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()).map(Into::into);
-        let data = data.or_else(|| Some(std::env::home_dir()?.join(".local/share")));
-        match data.map(|d: std::path::PathBuf| d.join("Trash/files")) {
+        let data = bolttorrent_core::flatpak::user_dir("XDG_DATA_HOME", ".local/share");
+        match data.map(|d| d.join("Trash/files")) {
             Some(files) if files.is_dir() => open(files.as_os_str()),
             _ => Err(e),
         }

@@ -69,7 +69,7 @@ async fn ask(session: &'static Bus, system: &'static Bus) -> anyhow::Result<Held
         }
         let Service { name, path, interface, .. } = *by;
         let asked = if name == GNOME.name {
-            let body = (super::APP, 0u32, WHY, SUSPEND);
+            let body = (super::app(), 0u32, WHY, SUSPEND);
             session.call(name, path, interface, "Inhibit", &body).await
         } else {
             session.call(name, path, interface, "Inhibit", &("BoltTorrent", WHY)).await

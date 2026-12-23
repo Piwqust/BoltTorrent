@@ -70,6 +70,7 @@ $install = @'
 | **bolttorrent-macos-universal.dmg** | Either Mac: both in one app, twice the size |
 | **bolttorrent-linux-x86_64.AppImage**, **…-arm64.AppImage** | Linux, one file for every distribution. Updates itself |
 | **bolttorrent-linux-….deb**, **….rpm**, **….tar.gz** | Linux as a package or an archive with `install.sh`. It tells you about new versions, you install them |
+| **bolttorrent-linux-x86_64.flatpak**, **…-arm64.flatpak** | Linux with Flatpak. It tells you about new versions, you install them |
 | **bolttorrent-server-linux-x86_64.tar.gz**, **…-arm64.tar.gz** | The server without a window, for a home server. With Docker: `ghcr.io/piwqust/bolttorrent` ([how](https://github.com/Piwqust/BoltTorrent/blob/main/docs/SERVER.md)) |
 
 Already have BoltTorrent 2.1 or later? It finds this version by itself: **Settings → General → Updates**.

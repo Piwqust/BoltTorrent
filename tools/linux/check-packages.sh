@@ -7,7 +7,8 @@
 #   tools/linux/check-packages.sh --dir <packages> --out <dir>     # what is looked at; where the pictures go
 #
 # The AppImage and the archive are tried everywhere, the .deb and .rpm where they belong. That an AppImage mounts itself is
-# tried on this computer: a container would need the right to mount. Needs podman or docker, Xvfb, xwininfo and fuse3.
+# tried on this computer: a container would need the right to mount. So is the Flatpak bundle, which gets its runtime from
+# Flathub. Needs podman or docker, Xvfb, xwininfo, fuse3 and flatpak.
 #
 # What runs in the containers is somebody else's: it may read the packages and has no way to change them (each container
 # tries, and one that manages stops the check). A release checks a copy, in a job that nothing is taken from.
@@ -19,7 +20,7 @@ while [ $# -gt 0 ]; do
     case $1 in
         --dir) dir=$2; shift ;;
         --out) out=$2; shift ;;
-        -h | --help) sed -n '2,9p' "$0"; exit 0 ;;
+        -h | --help) sed -n '2,10p' "$0"; exit 0 ;;
         -*) echo "check-packages.sh: unknown option $1" >&2; exit 2 ;;
         *) where+=("$1") ;;
     esac
@@ -74,6 +75,7 @@ for name in "${where[@]}"; do
     echo "== $name"
     if [ "$name" = here ]; then
         PACKAGES=$dir bash "$root/tools/linux/pack/check-inside.sh" appimage "$out/here-appimage" || failed+=("here appimage")
+        PACKAGES=$dir bash "$root/tools/linux/pack/check-inside.sh" flatpak "$out/here-flatpak" || failed+=("here flatpak")
         continue
     fi
     [ -n "${images[$name]-}" ] || { echo "check-packages.sh does not know $name: ${!images[*]}" >&2; exit 2; }

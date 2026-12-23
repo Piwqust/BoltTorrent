@@ -9,6 +9,11 @@ commit that makes the change; tools/release.ps1 gives it the version and the dat
 its cover and a link to its story (docs/releases), then the items under "###" headings. bolttorrent-sign puts the
 items into the signed update file. -->
 
+## Next
+
+- On Linux BoltTorrent also comes as a Flatpak bundle, for x86-64 and 64-bit ARM: one file to install on any distribution with Flatpak.
+  It tells you about new versions, like the other packages.
+
 ## 2.8.0 — 2026-12-23
 
 ![BoltTorrent 2.8: at home everywhere](docs/media/releases/2.8.0/cover.png)

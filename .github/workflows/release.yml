@@ -576,7 +576,7 @@ jobs:
           $names = "macos-arm64.dmg", "macos-x86_64.dmg", "macos-universal.dmg", "update-macos-arm64.tar.xz", "update-macos-x86_64.tar.xz"
           $arches = if ("${{ inputs.without_arm }}" -eq "true") { "x86_64" } else { "x86_64", "arm64" }
           foreach ($arch in $arches) {
-            foreach ($kind in "AppImage", "tar.gz", "deb", "rpm") { $names += "linux-$arch.$kind" }
+            foreach ($kind in "AppImage", "tar.gz", "deb", "rpm", "flatpak") { $names += "linux-$arch.$kind" }
             $names += "server-linux-$arch.tar.gz"
           }
           foreach ($name in $names) {

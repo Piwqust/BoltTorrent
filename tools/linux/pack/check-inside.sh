@@ -1,6 +1,6 @@
 #!/bin/bash
 # Inside a container of tools/linux/check-packages.sh: starts one package and says whether its window came.
-#   check-inside.sh appimage|unpacked|tar|package <where the picture and the words go>
+#   check-inside.sh appimage|unpacked|tar|package|flatpak <where the picture and the words go>
 # The packages lie in /p, or in $PACKAGES where it runs without a container.
 set -euo pipefail
 kind=$1 to=$2 p=${PACKAGES:-/p}
@@ -34,6 +34,17 @@ case $kind in
         app=$(command -v bolttorrent) || fail "it is not there"
         grep -q "^application/x-bittorrent:bolttorrent-file$" /usr/share/mime/icons || fail "a .torrent has no picture"
         grep -q "bolttorrent.desktop" /usr/share/applications/mimeinfo.cache || fail "it opens no links" ;;
+    flatpak)
+        id=io.github.piwqust.BoltTorrent
+        # Into the made-up home folder, runtime and all.
+        flatpak install --user --noninteractive "$p"/bolttorrent-linux-*.flatpak > "$to.txt" 2>&1 || fail "it does not install"
+        shown=$HOME/.local/share/flatpak/exports/share
+        desktop-file-validate "$shown/applications/$id.desktop"
+        grep -q "^application/x-bittorrent:$id-file$" "$shown/mime/icons" || fail "a .torrent has no picture"
+        app=$work/start
+        # The sandbox has a /tmp of its own, and ends with who started it.
+        printf '#!/bin/sh\nexec flatpak run --user --die-with-parent --filesystem="%s" %s "$@"\n' "$work" "$id" > "$app"
+        chmod 755 "$app" ;;
 esac
 "$app" --help > "$to.txt" 2>&1 || fail "it does not start"
 grep -q -- --offscreen "$to.txt" || fail "it says something else"

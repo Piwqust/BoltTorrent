@@ -160,7 +160,7 @@ fn open(cx: &mut App) {
     let display_id = display.or_else(|| cx.primary_display()).map(|d| d.id());
     let options = WindowOptions {
         display_id,
-        app_id: Some("bolttorrent".into()),
+        app_id: Some(sys::app_id().into()),
         // `sys::fit_window` shows it, once it has its size.
         show: !cfg!(any(windows, target_os = "macos")) && !offscreen,
         focus: false,

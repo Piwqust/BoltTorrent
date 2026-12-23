@@ -24,8 +24,11 @@ use std::{
     time::Duration,
 };
 
-/// The name of the program's `.desktop` file and of its icon, and the window's app id.
-pub const APP: &str = "bolttorrent";
+/// The name of the program's `.desktop` file and of its icon, and the window's app id. Flatpak lets
+/// a program bring only files that are named after its id.
+pub fn app() -> &'static str {
+    bolttorrent_core::flatpak::id().unwrap_or("bolttorrent")
+}
 
 /// Where the AppImage this process runs from is unpacked, and the file itself. A process started
 /// by a program from another AppImage has that one's variables: they are not ours.

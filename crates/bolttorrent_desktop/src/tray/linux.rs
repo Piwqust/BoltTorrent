@@ -192,7 +192,9 @@ fn run_tray_worker(sni: SniTray, rx: mpsc::Receiver<TrayCmd>) {
     let (online, win_tx) = (sni.watcher_online.clone(), sni.win_tx.clone());
     // `watcher_online` is called only after an absence: while the icon is put up, no news is good.
     online.store(true, Ordering::Release);
-    let handle = match sni.assume_sni_available(true).spawn() {
+    // A name on the bus with the process's number in it is not allowed there, and panels need none.
+    let in_flatpak = bolttorrent_core::flatpak::id().is_some();
+    let handle = match sni.disable_dbus_name(in_flatpak).assume_sni_available(true).spawn() {
         Ok(handle) => handle,
         Err(e) => {
             tracing::warn!("Could not start the Linux tray icon: {e}");

@@ -13,6 +13,8 @@ pub mod direct;
 pub mod disk;
 pub mod engine;
 mod file_found;
+#[cfg(target_os = "linux")]
+pub mod flatpak;
 pub mod i2p;
 pub mod known_vpn;
 pub mod miles;

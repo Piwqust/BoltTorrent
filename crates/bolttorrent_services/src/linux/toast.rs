@@ -171,7 +171,7 @@ impl Desk {
             .flat_map(|(label, id)| [id.as_str(), label.as_str()])
             .collect();
         let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
-        hints.insert("desktop-entry", super::APP.into());
+        hints.insert("desktop-entry", super::app().into());
         if toast.sound {
             hints.insert("sound-name", "message-new-instant".into());
         } else {
@@ -184,7 +184,7 @@ impl Desk {
         } else {
             -1
         };
-        let icon = icon.as_ref().map_or(super::APP, url::Url::as_str);
+        let icon = icon.as_ref().map_or(super::app(), url::Url::as_str);
         let body = ("BoltTorrent", 0u32, icon, &toast.title, &text, actions, hints, stays_ms);
         let answer = self.bus.call(NAME, PATH, NAME, "Notify", &body).await?;
         shown.waiting.insert(answer.body().deserialize()?, toast.activated);

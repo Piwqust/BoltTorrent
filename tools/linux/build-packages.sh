@@ -1,11 +1,11 @@
 #!/bin/bash
-# BoltTorrent for Linux as people get it: an AppImage, an archive with install.sh, a .deb and an .rpm, and the server without
-# a window as an archive of its own, in dist/linux. The image for Docker is made of that one (build-image.sh).
+# BoltTorrent for Linux as people get it: an AppImage, an archive with install.sh, a .deb, an .rpm and a Flatpak bundle, and the server
+# without a window as an archive of its own, in dist/linux. The image for Docker is made of that one (build-image.sh).
 #
 #   tools/linux/build-packages.sh                       # for this computer's processor (x86-64 or 64-bit ARM)
 #   tools/linux/build-packages.sh --local               # quicker to build, larger, for a look (the profile "local")
 #   tools/linux/build-packages.sh --no-build            # packs what was compiled last
-#   tools/linux/build-packages.sh --only appimage,deb   # some of them: appimage, tar, deb, rpm, server
+#   tools/linux/build-packages.sh --only appimage,deb   # some of them: appimage, tar, deb, rpm, flatpak, server
 #   tools/linux/build-packages.sh --out <dir>
 #   tools/linux/build-packages.sh --for-checks <key>    # tools/linux/update-test.sh: trusts this public key too, and
 #                                                       # BOLTTORRENT_BUILD_VERSION is its version. Never for people
@@ -13,13 +13,13 @@
 # It compiles in a container of an old distribution (pack/base.Containerfile, with podman or docker), so that the
 # program starts on others as well, and stops if it asks for more than they have (pack/needs.sh). What comes from
 # the network is pinned by checksum. Needs: podman or docker, mksquashfs with zstd, desktop-file-validate, appstreamcli,
-# dpkg-deb, rpmbuild (Ubuntu: podman squashfs-tools desktop-file-utils appstream rpm).
+# dpkg-deb, rpmbuild, flatpak (Ubuntu: podman squashfs-tools desktop-file-utils appstream rpm flatpak librsvg2-common).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 pack=$root/tools/linux/pack
 out=$root/dist/linux
-build=1 profile=release only=appimage,tar,deb,rpm,server key=
+build=1 profile=release only=appimage,tar,deb,rpm,flatpak,server key=
 while [ $# -gt 0 ]; do
     case $1 in
         --local) profile=local ;;
@@ -36,7 +36,7 @@ say() { echo "== $*"; }
 stop() { echo "build-packages.sh: $*" >&2; exit 1; }
 wants() { [[ ,$only, == *,$1,* ]]; }
 
-parts=; for one in appimage tar deb rpm; do ! wants $one || parts=window; done
+parts=; for one in appimage tar deb rpm flatpak; do ! wants $one || parts=window; done
 ! wants server || parts="$parts server"
 
 # The AppImage's first part: it mounts the rest and starts it. This one is static and brings its own FUSE, so the
@@ -183,6 +183,45 @@ if wants tar; then
     install -m755 "$pack/install.sh" "$dir/install.sh"
     to=$out/bolttorrent-linux-$arch.tar.gz
     tar -C "$work/tar" --sort=name --mtime="@$stamp" --owner=0 --group=0 --numeric-owner -cf - "bolttorrent-$version" | gzip -n9 > "$to"
+    made "$to"
+fi
+
+# ---- Flatpak ------------------------------------------------------------------------------------------------
+# The same program and libraries as in the archive, packed and not compiled again. The bundle is one file that names where its
+# runtime comes from (Flathub), so nothing of ours lies in a store. Its files carry the id: Flatpak shows no others to the desktop.
+if wants flatpak; then
+    id=io.github.piwqust.BoltTorrent
+    dir=$work/flatpak
+    # A runtime lives for two years: https://freedesktop-sdk.gitlab.io/documentation/updating-and-release/release-schedule/
+    # Written here: `flatpak build-init` wants the SDK, a gigabyte that nothing is compiled with.
+    mkdir -p "$dir/files" "$dir/var"
+    printf '[Application]\nname=%s\nruntime=org.freedesktop.Platform/%s/26.08\nsdk=org.freedesktop.Sdk/%s/26.08\n' "$id" "$(uname -m)" "$(uname -m)" > "$dir/metadata"
+    tree "$dir/files" flatpak with-libraries
+    share=$dir/files/share
+    mv "$share/applications/bolttorrent.desktop" "$share/applications/$id.desktop"
+    mv "$share/mime/packages/bolttorrent.xml" "$share/mime/packages/$id.xml"
+    find "$share/icons" -name 'bolttorrent*' | while read -r file; do
+        name=${file##*/}
+        mv "$file" "${file%/*}/$id${name#bolttorrent}"
+    done
+    sed -i "s/^\(Icon\|StartupWMClass\)=bolttorrent$/\1=$id/" "$share/applications/$id.desktop"
+    sed -i "s/\"bolttorrent-file\"/\"$id-file\"/" "$share/mime/packages/$id.xml"
+    sed -i "s/>bolttorrent\.desktop</>$id.desktop</; s/<icon type=\"stock\">bolttorrent</<icon type=\"stock\">$id</" "$share/metainfo/$id.metainfo.xml"
+    # All of the computer's folders: a torrent is saved and seeded anywhere, and the paths in the list stay true. The data of
+    # other Flatpaks is not among them, and qBittorrent's list is wanted for the move from it.
+    flatpak build-finish "$dir" --command=bolttorrent --share=network --share=ipc \
+        --socket=wayland --socket=fallback-x11 --device=dri --filesystem=host --filesystem=~/.var/app/org.qbittorrent.qBittorrent:ro \
+        --talk-name=org.freedesktop.Notifications --talk-name=org.kde.StatusNotifierWatcher \
+        --talk-name=org.freedesktop.FileManager1 --talk-name=org.gnome.SessionManager \
+        --talk-name=org.freedesktop.PowerManagement --system-talk-name=org.freedesktop.login1 \
+        --system-talk-name=org.freedesktop.NetworkManager --system-talk-name=org.freedesktop.resolve1
+    # What is not here would be missed only by who installs it.
+    for file in "applications/$id.desktop" "mime/packages/$id.xml" "icons/hicolor/256x256/apps/$id.png" "icons/hicolor/256x256/mimetypes/$id-file.png"; do
+        [ -f "$dir/export/share/$file" ] || stop "Flatpak leaves out $file"
+    done
+    flatpak build-export --arch="$(uname -m)" --timestamp="$(date -u -d "@$stamp" +%FT%TZ)" --subject="BoltTorrent $version" "$work/repo" "$dir" stable
+    to=$out/bolttorrent-linux-$arch.flatpak
+    flatpak build-bundle --arch="$(uname -m)" --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo "$work/repo" "$to" "$id" stable
     made "$to"
 fi
 

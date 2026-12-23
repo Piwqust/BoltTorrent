@@ -531,6 +531,14 @@ mod imp;
 
 pub use imp::*;
 
+/// What a Linux desktop finds the window's name and icon by; nothing elsewhere looks at it.
+pub fn app_id() -> &'static str {
+    #[cfg(target_os = "linux")]
+    return bolttorrent_services::linux::app();
+    #[cfg(not(target_os = "linux"))]
+    "bolttorrent"
+}
+
 /// RGB rows, top to bottom, as a PNG.
 pub fn write_png(out: &std::path::Path, cw: u32, ch: u32, rgb: &[u8]) -> anyhow::Result<()> {
     use anyhow::Context as _;

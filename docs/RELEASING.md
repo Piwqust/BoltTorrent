@@ -232,12 +232,16 @@ same scripts as on your computer.
 - **The AppImage** is the runtime of the AppImage project followed by what `mksquashfs` makes. There is no `appimagetool`: it fetches the
   runtime from a tag that moves. The runtime is static and needs no `libfuse2`; its version and SHA-256 are in the script. To change it, take a
   dated release of [type2-runtime](https://github.com/AppImage/type2-runtime/releases) and look at the checksum yourself.
-- **Four forms.** The AppImage is the one to recommend: one file for all distributions, and it updates itself. The `.deb` and `.rpm` are for those
+- **Five forms.** The AppImage is the one to recommend: one file for all distributions, and it updates itself. The `.deb` and `.rpm` are for those
   who want the menu, the icons and the links without doing anything, and cost forty lines in the script; there is no repository behind them, so
-  they only tell of new versions. The `.tar.gz` is for the rest. Flatpak and Snap are not made: each wants a store account and
+  they only tell of new versions. The `.tar.gz` is for the rest. Snap is not made: it wants a store account and
   a recipe of its own that somebody has to keep up.
+- **The Flatpak bundle** needs neither: the script packs the program and libraries of the archive into one file, which names Flathub only as
+  the place its runtime comes from. The runtime is supported for two years: raise its number in the script once a year. In the sandbox the
+  program's own data is elsewhere, while autostart, the menu, the Trash and qBittorrent's data are where they always are
+  (`bolttorrent_core::flatpak`).
 - **The checks** start every form in Ubuntu 22.04, Debian 12, AlmaLinux 9, Fedora and Arch without a network and look whether the window is
-  drawn; that an AppImage mounts itself is tried on the computer itself. What they cannot show is a real graphics card. The images are
+  drawn; that an AppImage mounts itself, and that the Flatpak bundle installs and starts, is tried on the computer itself. What they cannot show is a real graphics card. The images are
   pinned by digest in the script, which says how to raise them. They are other people's programs all the same: they get the packages to read,
   without the right to mount anything, and only in a job from which no file goes on.
 - **After a change to `update/linux.rs`** run `tools/linux/update-test.sh`: the whole way with two builds and a key made for the test. Only builds

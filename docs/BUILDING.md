@@ -55,8 +55,8 @@ What you build this way starts on your distribution and on newer ones. The files
 AlmaLinux 8, so that they start from glibc 2.28 on:
 
 ```sh
-tools/linux/ci-setup.sh pack       # podman and the tools that pack, on Ubuntu 24.04
-tools/linux/build-packages.sh      # dist/linux: the AppImage, .deb, .rpm, .tar.gz and the server for this processor
+tools/linux/ci-setup.sh pack       # podman, flatpak and the tools that pack, on Ubuntu 24.04
+tools/linux/build-packages.sh      # dist/linux: the AppImage, .deb, .rpm, .flatpak, .tar.gz and the server for this processor
 tools/linux/check-packages.sh      # starts each in containers of five distributions; the pictures are in dist/linux/check
 tools/linux/update-test.sh         # an AppImage updates itself, from a server on this computer
 tools/linux/build-image.sh         # the server's archive as an image for Docker, localhost/bolttorrent:local

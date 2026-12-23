@@ -44,13 +44,14 @@ quits.
 
 ## Linux
 
-Four forms of the same program. Take the AppImage unless you have a reason for another: it is the only one that updates itself.
+Five forms of the same program. Take the AppImage unless you have a reason for another: it is the only one that updates itself.
 
 | | x86-64 | 64-bit ARM | |
 | --- | --- | --- | --- |
 | **AppImage** | [Download](https://github.com/Piwqust/BoltTorrent/releases/latest/download/bolttorrent-linux-x86_64.AppImage) | [Download](https://github.com/Piwqust/BoltTorrent/releases/latest/download/bolttorrent-linux-arm64.AppImage) | One file, nothing to install. Updates itself |
 | **.deb** | [Download](https://github.com/Piwqust/BoltTorrent/releases/latest/download/bolttorrent-linux-x86_64.deb) | [Download](https://github.com/Piwqust/BoltTorrent/releases/latest/download/bolttorrent-linux-arm64.deb) | Debian, Ubuntu, Mint |
 | **.rpm** | [Download](https://github.com/Piwqust/BoltTorrent/releases/latest/download/bolttorrent-linux-x86_64.rpm) | [Download](https://github.com/Piwqust/BoltTorrent/releases/latest/download/bolttorrent-linux-arm64.rpm) | Fedora, RHEL, AlmaLinux |
+| **.flatpak** | [Download](https://github.com/Piwqust/BoltTorrent/releases/latest/download/bolttorrent-linux-x86_64.flatpak) | [Download](https://github.com/Piwqust/BoltTorrent/releases/latest/download/bolttorrent-linux-arm64.flatpak) | Any distribution with Flatpak |
 | **.tar.gz** | [Download](https://github.com/Piwqust/BoltTorrent/releases/latest/download/bolttorrent-linux-x86_64.tar.gz) | [Download](https://github.com/Piwqust/BoltTorrent/releases/latest/download/bolttorrent-linux-arm64.tar.gz) | Everything else, with `install.sh` |
 
 `uname -m` in a terminal says which processor you have: `x86_64` or `aarch64` (ARM).
@@ -72,6 +73,16 @@ sudo apt install ./bolttorrent-linux-x86_64.deb      # Debian, Ubuntu
 sudo dnf install ./bolttorrent-linux-x86_64.rpm      # Fedora, RHEL
 ```
 
+**Flatpak:**
+
+```sh
+flatpak install --user ./bolttorrent-linux-x86_64.flatpak
+flatpak run io.github.piwqust.BoltTorrent
+```
+
+The runtime it needs comes from Flathub at the first install. It may use all your folders, so your torrents can lie anywhere. A
+program that you let it start when a download is done runs inside Flatpak too, and finds only what is there.
+
 **On a server without a desktop** you want another program, `bolttorrent-server`, or the image for Docker:
 [BoltTorrent on a home server](SERVER.md).
 
@@ -79,7 +90,7 @@ sudo dnf install ./bolttorrent-linux-x86_64.rpm      # Fedora, RHEL
 `sudo ./install.sh --system` puts it into `/usr/local` for everybody. `bin/bolttorrent` in the unpacked folder also runs as it is.
 
 **The AppImage in the menu.** Your desktop does not know about a single file. Let BoltTorrent open `.torrent` files or magnet links
-(Settings → General → File associations), and it stands in the menu with its icon. The packages and `install.sh` do this at once.
+(Settings → General → File associations), and it stands in the menu with its icon. The packages, Flatpak and `install.sh` do this at once.
 
 **If something is missing.** BoltTorrent uses what your desktop has. On a small or hand-made one a part may not be there:
 
@@ -190,7 +201,7 @@ where it was. **What's new** can be opened again at any time, also with the vers
 - **On a Mac** it updates itself in Applications. If another user or an administrator installed it, that person has to update
   it. If macOS does not let it, switch BoltTorrent on in **System Settings → Privacy & Security → App Management** and try again
 - **On Linux** the AppImage updates itself, in the folder where it lies and under the name you gave it. In a folder you may not
-  write to it only tells you. A copy from a `.deb`, an `.rpm` or the archive tells you too: install the new one over the old one
+  write to it only tells you. A copy from a `.deb`, an `.rpm`, a `.flatpak` or the archive tells you too: install the new one over the old one
 - **A portable copy** only tells you about new versions: replace the files yourself
 
 How it works inside: [Releasing BoltTorrent](RELEASING.md#how-the-app-updates-itself).
@@ -202,6 +213,7 @@ How it works inside: [Releasing BoltTorrent](RELEASING.md#how-the-app-updates-it
 | Windows | `%APPDATA%\bolttorrent` |
 | Mac | `~/Library/Application Support/BoltTorrent` |
 | Linux | `~/.local/share/bolttorrent`, or `bolttorrent` in `$XDG_DATA_HOME` |
+| Linux, Flatpak | `~/.var/app/io.github.piwqust.BoltTorrent/data/bolttorrent` |
 
 They survive every update, and an uninstall too. **Settings → General → BoltTorrent's data folder → Open** shows the folder.
 In it are your list (`seeds.json`), a copy of each `.torrent`, your settings, RSS feeds and rules, statistics and awards. What
@@ -280,4 +292,4 @@ drive or an expected file has been replaced, startup stops and the journal stays
 
 **Linux:** quit it first. Delete the AppImage; or `sudo apt remove bolttorrent`, `sudo dnf remove bolttorrent`; or run `./install.sh --remove`
 from the unpacked archive (with `--system` if you installed it so). The list and settings stay in `~/.local/share/bolttorrent` until you
-delete that folder.
+delete that folder. Flatpak: `flatpak uninstall io.github.piwqust.BoltTorrent`; with `--delete-data` the list and settings go too.

@@ -1229,7 +1229,7 @@ impl MainWindow {
             // films and measured, as the one in front would be.
             inactive_frame_interval: base.inactive_frame_interval.filter(|_| !self.offscreen),
             display_id,
-            app_id: Some("bolttorrent".into()),
+            app_id: Some(sys::app_id().into()),
             // `--offscreen`: created hidden and never activated; `sys` shows it parked
             // and transparent, so automatic checks flash nothing on the user's screen.
             show: self.show,

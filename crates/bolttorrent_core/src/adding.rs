@@ -1172,13 +1172,25 @@ fn recycle_by_system(paths: &[PathBuf], _ask: bool) -> Vec<Kept> {
         .filter(|path| std::fs::symlink_metadata(path).is_ok())
         .filter_map(|path| {
             let why = if path.parent().is_some_and(crate::mounts::has_trash) {
-                trash::delete(path).err()?.to_string()
+                to_trash(path).err()?
             } else {
                 "its drive has no Recycle Bin".to_owned()
             };
             Some(Kept { path: path.clone(), why })
         })
         .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn to_trash(path: &Path) -> Result<(), String> {
+    if crate::flatpak::id().is_none() {
+        return trash::delete(path).map_err(|e| e.to_string());
+    }
+    // `trash` would take the sandbox's own data folder for the user's, where no file manager looks.
+    // GLib's tool asks the desktop to do it.
+    let full = std::path::absolute(path).map_err(|e| e.to_string())?;
+    let said = std::process::Command::new("gio").arg("trash").arg(full).output().map_err(|e| e.to_string())?;
+    if said.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&said.stderr).trim().to_owned()) }
 }
 
 #[cfg(test)]

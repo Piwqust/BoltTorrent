@@ -6,7 +6,7 @@
 //! The helper is the same program, started with [`HELPER`] and a file that says what to do ([`Job`]), out of the
 //! AppImage that is being replaced: what is mounted stays readable whatever its file is called then.
 //!
-//! A copy from a package (.deb, .rpm, the archive with its install.sh) belongs to who installed it: it hears of
+//! A copy from a package (.deb, .rpm, Flatpak, the archive with its install.sh) belongs to who installed it: it hears of
 //! new versions, and the window says how to get them.
 
 use std::{

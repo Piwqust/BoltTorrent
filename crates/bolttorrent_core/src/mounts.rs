@@ -63,7 +63,9 @@ fn table() -> Arc<Table> {
         return table.clone();
     }
     let read = |file| std::fs::read(file).map(|b| folders(&b)).unwrap_or_default();
-    let table = Arc::new(Table { mounted: read("/proc/self/mounts"), listed: read("/etc/fstab") });
+    // The sandbox of Flatpak has an /etc of its own.
+    let fstab = if crate::flatpak::id().is_some() { "/run/host/etc/fstab" } else { "/etc/fstab" };
+    let table = Arc::new(Table { mounted: read("/proc/self/mounts"), listed: read(fstab) });
     *seen = Some((Instant::now(), table.clone()));
     table
 }
@@ -140,8 +142,7 @@ fn writable(dir: &Path) -> bool {
 /// the user may have it. Elsewhere the file would be copied to the home drive, which may have no
 /// room for a film; file managers refuse that too.
 pub(crate) fn has_trash(folder: &Path) -> bool {
-    let data = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()).map(PathBuf::from);
-    let data = data.or_else(|| Some(std::env::home_dir()?.join(".local/share")));
+    let data = crate::flatpak::user_dir("XDG_DATA_HOME", ".local/share");
     let (Some(folder), Some(home)) = (real(folder), data.and_then(|d| real(&d.join("Trash"))))
     else {
         return false;

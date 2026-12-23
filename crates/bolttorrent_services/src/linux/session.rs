@@ -125,7 +125,7 @@ async fn sign_out_told(
     let mut told = MessageStream::for_match_rule(rule, &conn, None).await?;
     let id = std::env::var("DESKTOP_AUTOSTART_ID").unwrap_or_default();
     let answer = session
-        .call(NAME, "/org/gnome/SessionManager", NAME, "RegisterClient", &(super::APP, id))
+        .call(NAME, "/org/gnome/SessionManager", NAME, "RegisterClient", &(super::app(), id))
         .await?;
     let own: zbus::zvariant::OwnedObjectPath = answer.body().deserialize()?;
     while let Some(signal) = told.next().await {

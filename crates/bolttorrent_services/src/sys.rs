@@ -308,7 +308,11 @@ mod imp {
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
         {
-            return runtime.join("bolttorrent");
+            // In Flatpak each start has a folder of its own there; this one they share.
+            return match bolttorrent_core::flatpak::id() {
+                Some(id) => runtime.join("app").join(id),
+                None => runtime.join("bolttorrent"),
+            };
         }
         bolttorrent_core::Config::default_dir().join("run")
     }

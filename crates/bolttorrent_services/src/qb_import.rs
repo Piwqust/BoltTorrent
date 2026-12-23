@@ -83,8 +83,9 @@ struct Places {
 impl Places {
     #[cfg(target_os = "linux")]
     fn of_user() -> Option<Self> {
-        let var = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
-        Some(Self::of_linux(&std::env::home_dir()?, var("XDG_DATA_HOME"), var("XDG_CONFIG_HOME")))
+        use bolttorrent_core::flatpak::user_dir;
+        let (data, config) = (user_dir("XDG_DATA_HOME", ".local/share"), user_dir("XDG_CONFIG_HOME", ".config"));
+        Some(Self::of_linux(&std::env::home_dir()?, data, config))
     }
 
     /// Of a package and of Flatpak, the list saved last when there are both.

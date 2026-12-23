@@ -7,7 +7,7 @@ root=; [ "$(id -u)" = 0 ] || root=sudo
 case ${1-} in
     build) set -- build-essential pkg-config cmake jq libfontconfig1-dev libfreetype-dev \
         libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev ;;
-    pack) set -- podman crun binutils file squashfs-tools desktop-file-utils appstream rpm curl \
+    pack) set -- podman crun binutils file squashfs-tools desktop-file-utils appstream rpm flatpak librsvg2-common curl \
         xvfb x11-utils fuse3 libxcb1 libegl1 libgl1-mesa-dri fonts-dejavu-core ;;
     *) sed -n '2,4p' "$0"; exit 2 ;;
 esac

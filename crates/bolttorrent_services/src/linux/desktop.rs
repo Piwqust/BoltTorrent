@@ -10,9 +10,8 @@ use std::{
 };
 
 use anyhow::{Context as _, ensure};
-use bolttorrent_core::store::write_atomic;
+use bolttorrent_core::{flatpak, store::write_atomic};
 
-use super::APP;
 use crate::Assoc;
 
 const TORRENT: &str = "application/x-bittorrent";
@@ -29,6 +28,9 @@ struct Places {
     data: PathBuf,
     system_config: Vec<PathBuf>,
     system_data: Vec<PathBuf>,
+    /// The id in Flatpak. There the menu's entry comes with the package, and the program is started
+    /// by this name and not by a path.
+    flatpak: Option<&'static str>,
     /// The desktop's names, "ubuntu:GNOME" as ["ubuntu", "gnome"]: each may have a list of its own.
     desktops: Vec<String>,
 }
@@ -38,28 +40,41 @@ impl Places {
         let home = std::env::home_dir().context("There is no home folder")?;
         let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
         let one = |name: &str, usual: &str| {
-            var(name).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(usual))
+            flatpak::user_dir(name, usual).unwrap_or_else(|| home.join(usual))
         };
         let many = |name: &str, usual: &str| {
             std::env::split_paths(&var(name).unwrap_or_else(|| usual.into())).collect()
         };
+        let data = one("XDG_DATA_HOME", ".local/share");
+        let mut system_config: Vec<PathBuf> = many("XDG_CONFIG_DIRS", "/etc/xdg");
+        let mut system_data: Vec<PathBuf> = many("XDG_DATA_DIRS", "/usr/local/share:/usr/share");
+        if flatpak::id().is_some() {
+            // The variables name the sandbox's own: these are the computer's.
+            system_config = vec!["/run/host/etc/xdg".into()];
+            system_data = vec!["/run/host/usr/local/share".into(), "/run/host/usr/share".into()];
+        }
         Ok(Self {
             config: one("XDG_CONFIG_HOME", ".config"),
-            data: one("XDG_DATA_HOME", ".local/share"),
-            system_config: many("XDG_CONFIG_DIRS", "/etc/xdg"),
-            system_data: many("XDG_DATA_DIRS", "/usr/local/share:/usr/share"),
+            data,
+            system_config,
+            system_data,
+            flatpak: flatpak::id(),
             desktops: var("XDG_CURRENT_DESKTOP")
                 .map(|d| d.to_string_lossy().to_lowercase().split(':').map(str::to_owned).collect())
                 .unwrap_or_default(),
         })
     }
 
+    fn app(&self) -> &'static str {
+        self.flatpak.unwrap_or("bolttorrent")
+    }
+
     fn autostart_file(&self) -> PathBuf {
-        self.config.join("autostart").join(format!("{APP}.desktop"))
+        self.config.join("autostart").join(format!("{}.desktop", self.app()))
     }
 
     fn entry_file(&self) -> PathBuf {
-        self.data.join("applications").join(format!("{APP}.desktop"))
+        self.data.join("applications").join(format!("{}.desktop", self.app()))
     }
 
     /// The `.desktop` file with this id: the user's own wins over the system's.
@@ -68,6 +83,12 @@ impl Places {
             .chain(&self.system_data)
             .map(|dir| dir.join("applications").join(id))
             .find(|file| file.is_file())
+    }
+
+    /// Flatpak shows no program the entries of those it installed, not even the program's own: what a
+    /// list names is taken to be there.
+    fn is_there(&self, id: &str) -> bool {
+        self.flatpak.is_some() || self.entry(id).is_some()
     }
 
     /// The lists of what opens what: the first that names a program which is there decides.
@@ -88,12 +109,12 @@ impl Places {
         self.lists().iter().find_map(|list| {
             let text = read(list);
             let ids = value(&text, DEFAULTS, mime)?;
-            ids.split(';').map(str::trim).find(|id| !id.is_empty() && self.entry(id).is_some()).map(str::to_owned)
+            ids.split(';').map(str::trim).find(|id| !id.is_empty() && self.is_there(id)).map(str::to_owned)
         })
     }
 
     fn associations(&self) -> Assoc {
-        let ours = |mime| self.opens(mime).is_some_and(|id| id == format!("{APP}.desktop"));
+        let ours = |mime| self.opens(mime).is_some_and(|id| id == format!("{}.desktop", self.app()));
         Assoc { torrent: ours(TORRENT), magnet: ours(MAGNET) }
     }
 
@@ -114,7 +135,10 @@ impl Places {
     /// package's is the system's; the archive's `install.sh` puts its own where ours would be, and
     /// taken for ours it was deleted with "off", and BoltTorrent was gone from the menu.
     fn installed(&self, program: &Path) -> bool {
-        let Some(file) = self.entry(&format!("{APP}.desktop")).filter(|f| !is_ours(f)) else {
+        if self.flatpak.is_some() {
+            return true;
+        }
+        let Some(file) = self.entry(&format!("{}.desktop", self.app())).filter(|f| !is_ours(f)) else {
             return false;
         };
         let text = read(&file);
@@ -139,14 +163,15 @@ impl Places {
             fs::write(&icon, crate::ICON_PNG)
                 .with_context(|| format!("Could not write {}", icon.display()))?;
         }
+        let app = self.app();
         let mimes = [(kinds.torrent, TORRENT), (kinds.magnet, MAGNET)];
         let mimes: String =
             mimes.iter().filter(|(on, _)| *on).map(|(_, mime)| format!("{mime};")).collect();
         let text = format!(
             "{ENTRY}\nType=Application\nName=BoltTorrent\n\
              GenericName=BitTorrent client\nGenericName[ru]=Торрент-клиент\n\
-             Exec={} %U\nTryExec={}\nIcon={APP}\nTerminal=false\n\
-             Categories=Network;FileTransfer;P2P;\nMimeType={mimes}\nStartupWMClass={APP}\n{OURS}\n",
+             Exec={} %U\nTryExec={}\nIcon={app}\nTerminal=false\n\
+             Categories=Network;FileTransfer;P2P;\nMimeType={mimes}\nStartupWMClass={app}\n{OURS}\n",
             quoted(program)?,
             plain(program)?,
         );
@@ -202,11 +227,14 @@ impl Places {
                 _ => Ok(()),
             };
         };
+        let start = match self.flatpak {
+            Some(id) => format!("Exec=flatpak run {id} --minimized\nX-Flatpak={id}"),
+            None => format!("Exec={} --minimized\nTryExec={}", quoted(program)?, plain(program)?),
+        };
         let text = format!(
-            "{ENTRY}\nType=Application\nName=BoltTorrent\nExec={} --minimized\nTryExec={}\n\
-             Icon={APP}\nTerminal=false\nStartupNotify=false\nX-GNOME-Autostart-enabled=true\n{OURS}\n",
-            quoted(program)?,
-            plain(program)?,
+            "{ENTRY}\nType=Application\nName=BoltTorrent\n{start}\n\
+             Icon={}\nTerminal=false\nStartupNotify=false\nX-GNOME-Autostart-enabled=true\n{OURS}\n",
+            self.app(),
         );
         write(&file, &text)
     }
@@ -219,7 +247,7 @@ impl Places {
         if (want.torrent || want.magnet) && !self.installed(program) {
             self.write_entry(program, want)?;
         }
-        let own = format!("{APP}.desktop");
+        let own = format!("{}.desktop", self.app());
         for (mime, want, has, before) in [
             (TORRENT, want.torrent, has.torrent, &mut before.torrent),
             (MAGNET, want.magnet, has.magnet, &mut before.magnet),
@@ -231,7 +259,7 @@ impl Places {
                 }
                 // The one that opened them before does it again, if it is still there.
                 (false, true) => {
-                    let other = before.take().filter(|id| self.entry(id).is_some());
+                    let other = before.take().filter(|id| self.is_there(id));
                     self.set_opens(mime, other.as_deref())?;
                 }
                 _ => {}
@@ -249,6 +277,9 @@ impl Places {
     /// another AppImage: a new version is a file of another name, and the old one may still be
     /// there.
     fn follow(&self, program: &Path) -> anyhow::Result<()> {
+        if self.flatpak.is_some() {
+            return Ok(());
+        }
         let is_image = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("AppImage"));
         let moved = |file: &Path| {
             let text = read(file);
@@ -431,6 +462,7 @@ mod tests {
             data: dir.join("data"),
             system_config: vec![dir.join("etc")],
             system_data: vec![dir.join("usr")],
+            flatpak: None,
             desktops: vec!["kde".into()],
         }
     }
@@ -562,6 +594,28 @@ mod tests {
         assert!(p.autostart(), "on again");
         p.set_autostart(None).unwrap();
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn in_flatpak_it_is_known_by_its_id_and_brings_its_own_entry() {
+        const ID: &str = "io.github.piwqust.BoltTorrent";
+        let dir = tempfile::tempdir().unwrap();
+        let p = Places { flatpak: Some(ID), ..places(dir.path()) };
+        let program = Path::new("/app/bin/bolttorrent");
+        put(dir.path().join("config/mimeapps.list"), &format!("{DEFAULTS}\n{MAGNET}=org.other.App.desktop\n"));
+        assert_eq!(p.opens(MAGNET).as_deref(), Some("org.other.App.desktop"), "another Flatpak, which is not seen");
+        p.set_associations(dir.path(), program, BOTH).unwrap();
+        assert_eq!((p.associations(), p.opens(MAGNET)), (BOTH, Some(format!("{ID}.desktop"))));
+        assert!(!p.entry_file().exists(), "none of ours beside the package's");
+        p.set_associations(dir.path(), program, Assoc::default()).unwrap();
+        assert_eq!(p.opens(MAGNET).as_deref(), Some("org.other.App.desktop"), "the one before is back");
+
+        p.set_autostart(Some(program)).unwrap();
+        let text = read(&dir.path().join(format!("config/autostart/{ID}.desktop")));
+        assert_eq!(value(&text, ENTRY, "Exec"), Some(&*format!("flatpak run {ID} --minimized")));
+        // `/app/bin/bolttorrent` is nowhere on the computer itself: that is no program that has moved.
+        p.follow(program).unwrap();
+        assert!(p.autostart() && read(&p.autostart_file()) == text);
     }
 
     #[test]
