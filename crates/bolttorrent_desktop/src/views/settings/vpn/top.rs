@@ -292,7 +292,7 @@ impl SettingsView {
                     .rounded(theme::r(17.))
                     .bg(bg)
                     .middle()
-                    .child(theme::svg_icon_as(icon, 32., ink, how != How::Straight)),
+                    .child(theme::svg_icon_as(icon, 24., ink, how != How::Straight)),
             )
             .child(
                 div()
@@ -368,7 +368,7 @@ impl SettingsView {
             let bg = if on { theme::picked_bg(p) } else { p.raise };
             let mark = div().flex_shrink_0().size(px(20.)).rounded_full().middle();
             let mark = match on {
-                true => mark.bg(p.k).child(theme::svg_icon("check", 13., p.k_ink)),
+                true => mark.bg(p.k).child(theme::svg_icon("check", 12., p.k_ink)),
                 false => mark.border(px(1.5)).border_color(p.text_3),
             };
             let way = way.clone();

@@ -299,7 +299,7 @@ impl SettingsView {
         }));
         // Beside the two ends where there is room, else on lines of its own; as many of them as the longest takes, so
         // nothing below moves with the pointer.
-        let wide = f32::from(window.viewport_size().width) / ui::text_scale();
+        let wide = f32::from(crate::chrome::room(window).width) / ui::text_scale();
         let under = if wide >= 1300. {
             div().row(16.).child(first).child(words.rest().text_center()).child(last)
         } else {
