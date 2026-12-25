@@ -208,14 +208,16 @@ impl JsonSessionPersistenceStore {
             output_folder: torrent.shared().options.output_folder.clone(),
         };
 
-        let torrent_bytes = torrent
-            .metadata
-            .load()
-            .as_ref()
-            .map(|i| i.torrent_bytes.clone())
-            .unwrap_or_default();
+        // The whole .torrent file: not read for nothing.
+        let torrent_bytes = if write_torrent_file && !self.bitfields_only {
+            let metadata = torrent.metadata.load();
+            let file = metadata.as_ref().map(|m| m.torrent_file()).transpose()?;
+            file.map(|f| f.torrent_bytes.clone()).unwrap_or_default()
+        } else {
+            Default::default()
+        };
 
-        if write_torrent_file && !self.bitfields_only && !torrent_bytes.is_empty() {
+        if !torrent_bytes.is_empty() {
             let torrent_bytes_file = self.torrent_bytes_filename(&torrent.info_hash());
             match tokio::fs::OpenOptions::new()
                 .create(true)

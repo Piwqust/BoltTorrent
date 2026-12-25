@@ -44,11 +44,7 @@ async fn fixture(dir: &Path, format: TorrentFormat) -> TorrentMetadata {
     )
     .await
     .unwrap();
-    let torrent = created.as_info();
-    let mut info = torrent.info.data.clone().validate().unwrap();
-    info.attach_piece_layers(torrent.piece_layers.as_ref())
-        .unwrap();
-    TorrentMetadata::new(info, created.as_bytes().unwrap(), Default::default()).unwrap()
+    TorrentMetadata::of(created.as_bytes().unwrap())
 }
 
 fn open_files(meta: &TorrentMetadata, dir: &Path) -> ReadOnlyStorage {

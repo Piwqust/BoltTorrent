@@ -418,7 +418,7 @@ pub(crate) fn verified_range(
         start: lengths.piece_offset(piece) + u64::from(offset),
         block: Mutex::new(vec![0; len as usize]),
     };
-    let ops = FileOps::new(&meta.info, &capture, &meta.file_infos);
+    let ops = FileOps::new(meta, &capture);
     if !ops.check_piece(piece)? {
         return Err(HashMismatch(piece.get()).into());
     }

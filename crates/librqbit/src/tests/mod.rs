@@ -1,4 +1,5 @@
 pub mod test_util;
+mod torrent_file;
 
 mod call_back;
 mod disk_queue;

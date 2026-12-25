@@ -36,7 +36,7 @@ pub(crate) fn of_piece(
     piece: ValidPieceIndex,
 ) -> anyhow::Result<Option<BTreeMap<usize, Id20>>> {
     let reads = Reads { files, parts: Mutex::default() };
-    if !FileOps::new(&meta.info, &reads, &meta.file_infos).check_piece(piece)? {
+    if !FileOps::new(meta, &reads).check_piece(piece)? {
         return Ok(None);
     }
     let mut out = BTreeMap::new();

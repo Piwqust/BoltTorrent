@@ -105,9 +105,7 @@ impl Case {
         };
         let spawner = crate::spawn_utils::BlockingSpawner::new(1);
         let made = crate::create_torrent(files.dir.path(), options, &spawner).await.unwrap();
-        let info = made.as_info().info.data.clone().validate().unwrap();
-        let meta =
-            Arc::new(TorrentMetadata::new(info, made.as_bytes().unwrap(), Default::default()).unwrap());
+        let meta = Arc::new(TorrentMetadata::of(made.as_bytes().unwrap()));
         let case = Self { files, meta, hashed: Default::default() };
         case.hashed.begin(&case.meta, None);
         case

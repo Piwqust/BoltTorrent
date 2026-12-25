@@ -92,7 +92,7 @@ impl PeerHandler {
 
     /// I2P PEX with this peer: an I2P connection of a public torrent that takes I2P peers.
     pub(super) fn i2p_pex_on(&self) -> bool {
-        if !is_i2p_addr(&self.addr) || self.state.metadata.info.info().private {
+        if !is_i2p_addr(&self.addr) || self.state.metadata.is_private() {
             return false;
         }
         let (net, pex) = self.torrent_net();

@@ -168,7 +168,12 @@ impl TorrentStateLive {
             without_i2p_hosts(http_seeds),
         );
 
-        let info = &self.metadata.info;
+        // BoltTorrent: read from the disk, if it was not here.
+        let file = match self.shared.spawner.block_in_place(|| self.metadata.torrent_file()) {
+            Ok(file) => file,
+            Err(e) => return warn!("web seeds are not used: {e:#}"),
+        };
+        let info = &file.info;
         let multi_file = info.info().files.is_some();
         let name = info.name().map(|n| n.into_owned()).unwrap_or_default();
         let bep19 = web_seeds.iter().map(|base| (base, false));

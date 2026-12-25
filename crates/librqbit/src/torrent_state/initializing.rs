@@ -452,11 +452,7 @@ impl TorrentStateInitializing {
             .shared
             .spawner
             .block_in_place_with_semaphore(|| {
-                let fo = crate::file_ops::FileOps::new(
-                    &self.metadata.info,
-                    &self.files,
-                    &self.metadata.file_infos,
-                );
+                let fo = crate::file_ops::FileOps::new(&self.metadata, &self.files);
 
                 let to_validate = pieces_to_sample(hp.as_slice(), &self.metadata.file_infos);
                 let to_validate_count = to_validate.count_ones();
@@ -828,11 +824,7 @@ impl TorrentStateInitializing {
                         .shared
                         .spawner
                         .block_in_place_with_semaphore(|| {
-                            FileOps::new(
-                                &self.metadata.info,
-                                &self.files,
-                                &self.metadata.file_infos,
-                            )
+                            FileOps::new(&self.metadata, &self.files)
                             .initial_check(
                                 &self.progress,
                                 &self.pause_requested,

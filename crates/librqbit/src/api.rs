@@ -16,7 +16,7 @@ use crate::{
     },
     session_stats::snapshot::SessionStatsSnapshot,
     torrent_state::{
-        FileStream, ManagedTorrentHandle,
+        FileStream, ManagedTorrentHandle, TorrentFile,
         peer::stats::snapshot::{PeerStatsFilter, PeerStatsSnapshot},
     },
     type_aliases::BF,
@@ -211,7 +211,7 @@ impl Api {
                         .metadata
                         .load()
                         .as_ref()
-                        .map(|m| m.info.lengths().total_pieces())
+                        .map(|m| m.lengths().total_pieces())
                         .unwrap_or(0);
                     let mut r = TorrentDetailsResponse {
                         id: Some(id),
@@ -253,7 +253,7 @@ impl Api {
         make_torrent_details(
             Some(handle.id()),
             &info_hash,
-            handle.metadata.load().as_ref().map(|r| &r.info),
+            torrent_file(&handle)?.as_ref().map(|f| &f.info),
             handle.name().as_deref(),
             only_files.as_deref(),
             output_folder,
@@ -270,7 +270,8 @@ impl Api {
         file_idx: usize,
     ) -> Result<&'static str> {
         let handle = self.mgr_handle(idx)?;
-        handle.with_metadata(|r| torrent_file_mime_type(&r.info, file_idx))?
+        let file = torrent_file(&handle)?;
+        torrent_file_mime_type(&file.context("torrent is not resolved")?.info, file_idx)
     }
 
     pub fn api_peer_stats(
@@ -389,7 +390,7 @@ impl Api {
                 let details = make_torrent_details(
                     Some(id),
                     &handle.info_hash(),
-                    handle.metadata.load().as_ref().map(|r| &r.info),
+                    torrent_file(&handle)?.as_ref().map(|f| &f.info),
                     handle.name().as_deref(),
                     handle.only_files().as_deref(),
                     handle
@@ -437,7 +438,7 @@ impl Api {
                 let details = make_torrent_details(
                     Some(id),
                     &handle.info_hash(),
-                    handle.metadata.load().as_ref().map(|r| &r.info),
+                    torrent_file(&handle)?.as_ref().map(|f| &f.info),
                     handle.name().as_deref(),
                     handle.only_files().as_deref(),
                     handle
@@ -557,6 +558,10 @@ pub struct ApiAddTorrentResponse {
     pub details: TorrentDetailsResponse,
     pub output_folder: String,
     pub seen_peers: Option<Vec<SocketAddr>>,
+}
+
+fn torrent_file(torrent: &ManagedTorrentHandle) -> anyhow::Result<Option<Arc<TorrentFile>>> {
+    torrent.metadata.load().as_ref().map(|m| m.torrent_file()).transpose()
 }
 
 fn make_torrent_details(

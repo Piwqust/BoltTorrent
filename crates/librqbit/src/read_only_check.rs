@@ -23,7 +23,7 @@ use crate::{
     file_ops::FileOps,
     storage::{TorrentStorage, kept::KeptEnds, readonly::ReadOnlyStorage},
     torrent_state::{
-        CheckFiles, CheckPhase, CheckStats, ManagedTorrentShared, TorrentMetadata,
+        CheckFiles, CheckPhase, CheckStats, ManagedTorrentShared, TorrentFile, TorrentMetadata,
         check_progress::{CheckProgress, files_in},
         on_disk,
     },
@@ -83,10 +83,7 @@ impl ReadOnlyCheck {
         mut path: impl FnMut(usize, &Path) -> Option<PathBuf>,
     ) -> anyhow::Result<Self> {
         let parsed = crate::session::torrent_from_bytes(torrent_bytes)?;
-        let mut info = parsed.meta.info.data.validate_with(rules)?;
-        info.attach_piece_layers(parsed.meta.piece_layers.as_ref())?;
-        let metadata =
-            TorrentMetadata::new(info, parsed.torrent_bytes, parsed.meta.info.raw_bytes.0)?;
+        let metadata = TorrentMetadata::new(TorrentFile::new(parsed, rules)?);
         let paths = metadata
             .file_infos
             .iter()
@@ -136,11 +133,7 @@ impl ReadOnlyCheck {
     pub fn run(&self) -> anyhow::Result<CheckedPieces> {
         self.progress.restart();
         self.progress.set_phase(CheckPhase::Full);
-        let result = FileOps::new(
-            &self.metadata.info,
-            &self.storage,
-            &self.metadata.file_infos,
-        )
+        let result = FileOps::new(&self.metadata, &self.storage)
         .initial_check(&self.progress, &self.stop, self.known_missing().as_ref());
         self.progress.set_phase(CheckPhase::Waiting);
         if self.stop.load(Ordering::Relaxed) {
@@ -189,11 +182,7 @@ impl ReadOnlyCheck {
     /// whole or not. A piece that cannot be read (a file missing or short) is not whole; a
     /// number past the last piece is refused.
     pub fn check_pieces(&self, pieces: &[u32]) -> anyhow::Result<Vec<bool>> {
-        let ops = FileOps::new(
-            &self.metadata.info,
-            &self.storage,
-            &self.metadata.file_infos,
-        );
+        let ops = FileOps::new(&self.metadata, &self.storage);
         let lengths = self.metadata.lengths();
         pieces
             .iter()
@@ -236,7 +225,7 @@ impl ReadOnlyCheck {
             return Ok(PieceRead::NotThere(not_there));
         }
         let reader = Blames { files: &self.storage, failed: Mutex::new(None) };
-        let read = FileOps::new(&self.metadata.info, &reader, files).check_piece(index);
+        let read = FileOps::new(&self.metadata, &reader).check_piece(index);
         let failed = *reader.failed.lock();
         match (read, failed) {
             (Ok(true), _) => Ok(PieceRead::Whole),
@@ -313,9 +302,7 @@ impl TorrentLayout {
     /// The torrent of `torrent_bytes`, its names read by `rules`. Nothing on the disk is asked.
     pub fn of(torrent_bytes: Bytes, rules: NameRules) -> anyhow::Result<Self> {
         let parsed = crate::session::torrent_from_bytes(torrent_bytes)?;
-        let info = parsed.meta.info.data.validate_with(rules)?;
-        let metadata =
-            TorrentMetadata::new(info, parsed.torrent_bytes, parsed.meta.info.raw_bytes.0)?;
+        let metadata = TorrentMetadata::new(TorrentFile::new(parsed, rules)?);
         let lengths = metadata.lengths();
         Ok(Self {
             piece_length: lengths.default_piece_length(),

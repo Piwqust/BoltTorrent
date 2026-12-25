@@ -48,7 +48,7 @@ impl TorrentStateLive {
         };
         let files = self.own_writes();
         if whole.is_empty() {
-            return FileOps::new(&self.metadata.info, &files, &self.metadata.file_infos)
+            return FileOps::new(&self.metadata, &files)
                 .write_chunk(who_sent, data, block);
         }
         let (a, b) = data.data();
@@ -96,7 +96,7 @@ impl TorrentStateLive {
             return Ok(matches);
         };
         let over = Over { files: &*self.files, sent: &sent };
-        let ops = FileOps::new(&self.metadata.info, &over, &self.metadata.file_infos);
+        let ops = FileOps::new(&self.metadata, &over);
         if !matches!(ops.check_piece(piece), Ok(true)) {
             warn!(
                 id = self.shared.id,

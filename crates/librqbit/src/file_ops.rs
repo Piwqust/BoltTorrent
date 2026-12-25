@@ -1,7 +1,9 @@
 use std::{
-    marker::PhantomData,
     ops::{Deref, DerefMut},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use anyhow::{Context, bail};
@@ -19,7 +21,7 @@ use tracing::{debug, trace, warn};
 use crate::{
     file_info::FileInfo,
     storage::{FileStamp, TorrentStorage},
-    torrent_state::check_progress::CheckProgress,
+    torrent_state::{TorrentFile, TorrentMetadata, check_progress::CheckProgress},
     type_aliases::{BF, FileInfos, PeerHandle},
 };
 
@@ -105,24 +107,27 @@ pub fn update_hash_from_file<Sha1: ISha1>(
 }
 
 pub(crate) struct FileOps<'a> {
-    torrent: &'a ValidatedTorrentMetaV1Info<ByteBufOwned>,
+    meta: &'a TorrentMetadata,
     files: &'a dyn TorrentStorage,
     file_infos: &'a FileInfos,
-    phantom_data: PhantomData<Sha1>,
+    /// The .torrent file with the hashes, from the first piece that is checked on.
+    hashes: OnceLock<Arc<TorrentFile>>,
 }
 
 impl<'a> FileOps<'a> {
-    pub fn new(
-        torrent: &'a ValidatedTorrentMetaV1Info<ByteBufOwned>,
-        files: &'a dyn TorrentStorage,
-        file_infos: &'a FileInfos,
-    ) -> Self {
-        Self {
-            torrent,
-            files,
-            file_infos,
-            phantom_data: PhantomData,
-        }
+    pub fn new(meta: &'a TorrentMetadata, files: &'a dyn TorrentStorage) -> Self {
+        Self { meta, files, file_infos: &meta.file_infos, hashes: OnceLock::new() }
+    }
+
+    fn torrent(&self) -> anyhow::Result<&ValidatedTorrentMetaV1Info<ByteBufOwned>> {
+        let file = match self.hashes.get() {
+            Some(file) => file,
+            None => {
+                let file = self.meta.torrent_file()?;
+                self.hashes.get_or_init(|| file)
+            }
+        };
+        Ok(&file.info)
     }
 
     // Returns the bitvector with pieces we have.
@@ -139,11 +144,12 @@ impl<'a> FileOps<'a> {
         let known = |piece: ValidPieceIndex| {
             known_missing.is_some_and(|m| m.get(piece.get() as usize).is_some_and(|b| *b))
         };
-        if !self.torrent.has_v1_hashes() {
+        if !self.meta.has_v1_hashes() {
             return self.initial_check_v2(progress, pause_requested, known);
         }
+        let hashes = self.torrent()?;
         let mut have_pieces =
-            BF::from_boxed_slice(vec![0u8; self.torrent.lengths().piece_bitfield_bytes()].into());
+            BF::from_boxed_slice(vec![0u8; self.meta.lengths().piece_bitfield_bytes()].into());
         let mut piece_files = Vec::<usize>::new();
 
         #[derive(Debug)]
@@ -176,7 +182,7 @@ impl<'a> FileOps<'a> {
 
         let mut read_buffer = HashBuffer::take();
 
-        for piece_info in self.torrent.lengths().iter_piece_infos() {
+        for piece_info in self.meta.lengths().iter_piece_infos() {
             if pause_requested.load(Ordering::Relaxed) {
                 bail!("initial check paused");
             }
@@ -240,15 +246,14 @@ impl<'a> FileOps<'a> {
                 continue;
             }
 
-            if self
-                .torrent
+            if hashes
                 .info()
                 .compare_hash(piece_info.piece_index.get(), computed_hash.finish())
                 .context("bug: either torrent info broken or we have a bug - piece index invalid")?
             {
                 have_pieces.set(piece_info.piece_index.get() as usize, true);
                 progress.piece_good(
-                    self.torrent.lengths(),
+                    self.meta.lengths(),
                     self.file_infos,
                     piece_info.piece_index,
                 );
@@ -274,7 +279,7 @@ impl<'a> FileOps<'a> {
         piece_index: ValidPieceIndex,
         also: &mut dyn FnMut(&[u8]),
     ) -> anyhow::Result<Option<(bool, u64)>> {
-        let Some(v2) = self.torrent.v2() else {
+        let Some(v2) = self.torrent()?.v2() else {
             return Ok(None);
         };
         let Some(f) = v2.file_for_piece(piece_index.get()) else {
@@ -287,7 +292,7 @@ impl<'a> FileOps<'a> {
             .file_infos
             .get(f.file_index)
             .context("bug: v2 file index out of range")?;
-        let in_file = self.torrent.lengths().piece_offset(piece_index) - fi.offset_in_torrent;
+        let in_file = self.meta.lengths().piece_offset(piece_index) - fi.offset_in_torrent;
         let total = (f.length - in_file).min(v2.piece_length as u64);
         let mut left = total;
         let mut pos = in_file;
@@ -320,14 +325,14 @@ impl<'a> FileOps<'a> {
     /// file's bytes then padding (hybrid files start at piece boundaries). None when that
     /// does not hold or the v2 hash is not known; the caller checks the v1 hash alone then.
     fn check_piece_hybrid(&self, piece_index: ValidPieceIndex) -> anyhow::Result<Option<bool>> {
-        let Some(v2) = self.torrent.v2() else {
+        let Some(v2) = self.torrent()?.v2() else {
             return Ok(None);
         };
         let Some(f) = v2.file_for_piece(piece_index.get()) else {
             return Ok(None);
         };
-        let v1_len = self.torrent.lengths().piece_length(piece_index) as u64;
-        let piece_end = self.torrent.lengths().piece_offset(piece_index) + v1_len;
+        let v1_len = self.meta.lengths().piece_length(piece_index) as u64;
+        let piece_end = self.meta.lengths().piece_offset(piece_index) + v1_len;
         // Past the file, only padding (or empty files) up to the piece's end.
         let tail_is_padding = self.file_infos[f.file_index + 1..]
             .iter()
@@ -352,7 +357,7 @@ impl<'a> FileOps<'a> {
             pad -= n as u64;
         }
         let v1_ok = self
-            .torrent
+            .torrent()?
             .info()
             .compare_hash(piece_index.get(), h.finish())
             .context("compare_hash() did not find the piece")?;
@@ -368,7 +373,7 @@ impl<'a> FileOps<'a> {
         pause_requested: &AtomicBool,
         known_missing: impl Fn(ValidPieceIndex) -> bool,
     ) -> anyhow::Result<BF> {
-        let lengths = self.torrent.lengths();
+        let lengths = self.meta.lengths();
         let mut have_pieces =
             BF::from_boxed_slice(vec![0u8; lengths.piece_bitfield_bytes()].into());
         for piece_info in lengths.iter_piece_infos() {
@@ -405,7 +410,7 @@ impl<'a> FileOps<'a> {
         }
         // BEP 52: a hybrid piece must match both hashes where both are known (read once);
         // a v2 piece its merkle hash.
-        if !self.torrent.has_v1_hashes() {
+        if !self.meta.has_v1_hashes() {
             return self
                 .check_piece_v2(piece_index)?
                 .with_context(|| format!("the v2 hash of piece {piece_index} is not known"));
@@ -421,8 +426,8 @@ impl<'a> FileOps<'a> {
 
     fn check_piece_v1(&self, piece_index: ValidPieceIndex) -> anyhow::Result<bool> {
         let mut h = Sha1::new();
-        let piece_length = self.torrent.lengths().piece_length(piece_index);
-        let mut absolute_offset = self.torrent.lengths().piece_offset(piece_index);
+        let piece_length = self.meta.lengths().piece_length(piece_index);
+        let mut absolute_offset = self.meta.lengths().piece_offset(piece_index);
         let mut buf = HashBuffer::take();
 
         let mut piece_remaining_bytes = piece_length as usize;
@@ -467,7 +472,7 @@ impl<'a> FileOps<'a> {
         }
 
         match self
-            .torrent
+            .torrent()?
             .info()
             .compare_hash(piece_index.get(), h.finish())
         {
@@ -476,8 +481,8 @@ impl<'a> FileOps<'a> {
                 Ok(true)
             }
             Some(false) => {
-                let piece_length = self.torrent.lengths().piece_length(piece_index);
-                let absolute_offset = self.torrent.lengths().piece_offset(piece_index);
+                let piece_length = self.meta.lengths().piece_length(piece_index);
+                let absolute_offset = self.meta.lengths().piece_offset(piece_index);
                 warn!(
                     piece_length,
                     absolute_offset, "the piece={} hash does not match", piece_index
@@ -521,7 +526,7 @@ impl<'a> FileOps<'a> {
         offset: u32,
         buf: &mut [u8],
     ) -> anyhow::Result<()> {
-        let lengths = self.torrent.lengths();
+        let lengths = self.meta.lengths();
         let piece_len = lengths.piece_length(piece);
         let end = u64::from(offset)
             .checked_add(buf.len() as u64)
@@ -587,7 +592,7 @@ impl<'a> FileOps<'a> {
         offset: u32,
         len: u32,
     ) -> Vec<(usize, FileStamp)> {
-        let start = self.torrent.lengths().piece_offset(piece) + u64::from(offset);
+        let start = self.meta.lengths().piece_offset(piece) + u64::from(offset);
         self.files_under(start, u64::from(len))
             .filter(|&(index, ..)| !self.file_infos[index].attrs.padding)
             .filter_map(|(index, ..)| Some((index, self.files.file_stamp(index)?)))
@@ -607,7 +612,7 @@ impl<'a> FileOps<'a> {
         data: &Piece<ByteBuf<'a>>,
         chunk_info: &ChunkInfo,
     ) -> anyhow::Result<()> {
-        let mut absolute_offset = self.torrent.lengths().chunk_absolute_offset(chunk_info);
+        let mut absolute_offset = self.meta.lengths().chunk_absolute_offset(chunk_info);
         let mut data = DoubleBufHelper::new(data.data().0, data.data().1);
 
         for (file_idx, file_info) in self.file_infos.iter().enumerate() {
@@ -667,8 +672,7 @@ mod tests {
 
     use super::FileOps;
     use crate::{
-        ManagedTorrentShared, TorrentFormat, TorrentMetadata, file_info::FileInfo,
-        storage::TorrentStorage,
+        ManagedTorrentShared, TorrentFormat, TorrentMetadata, storage::TorrentStorage,
     };
 
     /// Files in memory that count the bytes read from them, and the reads.
@@ -733,19 +737,8 @@ mod tests {
         )
         .await
         .unwrap();
-        let meta = created.as_info();
-        let mut info = meta.info.data.clone().validate().unwrap();
-        info.attach_piece_layers(meta.piece_layers.as_ref()).unwrap();
-        let file_infos: Vec<FileInfo> = info
-            .iter_file_details_ext()
-            .map(|fd| FileInfo {
-                relative_filename: fd.details.filename.to_pathbuf(),
-                offset_in_torrent: fd.offset,
-                piece_range: fd.pieces,
-                len: fd.details.len,
-                attrs: fd.details.attrs(),
-            })
-            .collect();
+        let meta = TorrentMetadata::of(created.as_bytes().unwrap());
+        let file_infos = &meta.file_infos;
         assert!(file_infos.iter().any(|f| f.attrs.padding), "the layout has pad files");
         let contents: Vec<Vec<u8>> = file_infos
             .iter()
@@ -763,10 +756,10 @@ mod tests {
             files: RwLock::new(contents),
             ..Default::default()
         };
-        let ops = FileOps::new(&info, &files, &file_infos);
-        let pieces = info.lengths().total_pieces();
+        let ops = FileOps::new(&meta, &files);
+        let pieces = meta.lengths().total_pieces();
         for p in 0..pieces {
-            let p = info.lengths().validate_piece_index(p).unwrap();
+            let p = meta.lengths().validate_piece_index(p).unwrap();
             assert!(ops.check_piece(p).unwrap(), "piece {p}");
         }
         // Each byte of the files was read once.
@@ -780,7 +773,7 @@ mod tests {
             .position(|f| f.relative_filename.ends_with("a.bin"))
             .unwrap();
         files.files.write()[a_index][16384 + 3] ^= 1;
-        let piece = |i| info.lengths().validate_piece_index(i).unwrap();
+        let piece = |i| meta.lengths().validate_piece_index(i).unwrap();
         assert!(!ops.check_piece(piece(1)).unwrap());
         assert!(ops.check_piece(piece(0)).unwrap());
     }
@@ -802,13 +795,10 @@ mod tests {
             };
             let spawner = crate::spawn_utils::BlockingSpawner::new(1);
             let made = crate::create_torrent(&file, options, &spawner).await.unwrap();
-            let torrent = made.as_info();
-            let mut info = torrent.info.data.clone().validate().unwrap();
-            info.attach_piece_layers(torrent.piece_layers.as_ref()).unwrap();
-            let meta = TorrentMetadata::new(info, made.as_bytes().unwrap(), Default::default()).unwrap();
+            let meta = TorrentMetadata::of(made.as_bytes().unwrap());
             let contents = meta.file_infos.iter().map(|f| if f.attrs.padding { Vec::new() } else { data.clone() });
             let files = MemFiles { files: RwLock::new(contents.collect()), ..Default::default() };
-            let ops = FileOps::new(&meta.info, &files, &meta.file_infos);
+            let ops = FileOps::new(&meta, &files);
             let piece = |i| meta.lengths().validate_piece_index(i).unwrap();
             let reads = |i| {
                 let before = files.reads.load(Ordering::Relaxed);
@@ -851,17 +841,8 @@ mod tests {
         )
         .await
         .unwrap();
-        let info = created.as_info().info.data.clone().validate().unwrap();
-        let file_infos: Vec<FileInfo> = info
-            .iter_file_details_ext()
-            .map(|fd| FileInfo {
-                relative_filename: fd.details.filename.to_pathbuf(),
-                offset_in_torrent: fd.offset,
-                piece_range: fd.pieces,
-                len: fd.details.len,
-                attrs: fd.details.attrs(),
-            })
-            .collect();
+        let meta = TorrentMetadata::of(created.as_bytes().unwrap());
+        let file_infos = &meta.file_infos;
         let names: Vec<String> = file_infos
             .iter()
             .map(|f| f.relative_filename.to_string_lossy().into_owned())
@@ -876,7 +857,7 @@ mod tests {
         };
         let progress = crate::torrent_state::check_progress::CheckProgress::new(3);
         progress.set_phase(crate::CheckPhase::Full);
-        let have = FileOps::new(&info, &files, &file_infos)
+        let have = FileOps::new(&meta, &files)
             .initial_check(&progress, &std::sync::atomic::AtomicBool::new(false), None)
             .unwrap();
         // Pieces: 0 (a), 1 (a, changed), 2 (a and b), 3 (b and c), 4 (c).
@@ -884,7 +865,7 @@ mod tests {
             have[..5].iter().by_vals().collect::<Vec<_>>(),
             [true, false, true, false, false]
         );
-        let got = progress.files(&file_infos);
+        let got = progress.files(file_infos);
         assert_eq!(got.checked, vec![40_000, 20_000, 10_000]);
         // a.bin: piece 0 and its 7232 bytes in piece 2; b.bin: its 9152 bytes in piece 2.
         assert_eq!(got.good, vec![16384 + 7232, 9152, 0]);
@@ -899,13 +880,13 @@ mod tests {
             files: RwLock::new(vec![a.clone(), files.files.read()[1][..5000].to_vec(), Vec::new()]),
             ..Default::default()
         };
-        let lengths = *info.lengths();
+        let lengths = *meta.lengths();
         let on_disk = [Some(40_000), Some(5000), None];
         let missing =
-            crate::torrent_state::on_disk::missing_pieces(&lengths, &file_infos, &on_disk);
+            crate::torrent_state::on_disk::missing_pieces(&lengths, file_infos, &on_disk);
         assert_eq!(missing.iter_ones().collect::<Vec<_>>(), [2, 3, 4]);
         let progress = crate::torrent_state::check_progress::CheckProgress::new(3);
-        let have = FileOps::new(&info, &files, &file_infos)
+        let have = FileOps::new(&meta, &files)
             .initial_check(&progress, &std::sync::atomic::AtomicBool::new(false), Some(&missing))
             .unwrap();
         assert_eq!(
@@ -915,6 +896,6 @@ mod tests {
         assert_eq!(files.read.load(Ordering::Relaxed), 2 * 16384, "pieces 0 and 1 only");
         // It went past every byte all the same: the count ends at the whole torrent.
         assert_eq!(progress.bytes(), 70_000);
-        assert_eq!(progress.files(&file_infos).good, vec![2 * 16384, 0, 0]);
+        assert_eq!(progress.files(file_infos).good, vec![2 * 16384, 0, 0]);
     }
 }

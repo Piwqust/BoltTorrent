@@ -540,6 +540,7 @@ impl Shared {
             only_files,
             initial_peers,
             storage_factory: layout.map(|l| crate::disk::DiskStorageFactory::new(l).boxed()),
+            torrent_file: Some(saved_copy(seed)),
             super_seeding: seed.super_seeding,
             web_seeds: if intake { seed.web_seeds.clone() } else { None },
             http_seeds: if intake {
@@ -624,6 +625,15 @@ impl Shared {
         }
         Ok(())
     }
+}
+
+/// The .torrent file of `seed` in our own folder: the session reads it again when a peer or a check asks for it.
+fn saved_copy(seed: &Seed) -> librqbit::TorrentFileSource {
+    let path = seed.torrent_file.clone();
+    Arc::new(move || {
+        let bytes = std::fs::read(&path);
+        Ok(bytes.with_context(|| format!("File not found: {}", path.display()))?.into())
+    })
 }
 
 /// Folders of a drive that does not answer yet.

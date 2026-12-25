@@ -5,6 +5,7 @@ pub mod initializing;
 mod known_first;
 mod left_out;
 pub mod live;
+mod metadata;
 pub(crate) mod on_disk;
 mod part_sums;
 pub mod paused;
@@ -24,18 +25,16 @@ use std::time::Duration;
 use anyhow::Context;
 use anyhow::bail;
 use arc_swap::ArcSwapOption;
-use buffers::ByteBufOwned;
-use bytes::Bytes;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use librqbit_core::hash_id::Id20;
-use librqbit_core::lengths::Lengths;
 
 use librqbit_core::spawn_utils::spawn_with_cancel;
-use librqbit_core::torrent_metainfo::ValidatedTorrentMetaV1Info;
 pub use file_check::{AskedPiece, FoundPiece, PieceToRead};
 pub use left_out::HandMade;
 pub(crate) use left_out::SavedBorders;
+pub(crate) use metadata::ReadLately;
+pub use metadata::{TorrentFile, TorrentFileSource, TorrentMetadata};
 pub(crate) use part_sums::PartSums;
 pub use live::*;
 use parking_lot::RwLock;
@@ -51,14 +50,12 @@ use tracing::warn;
 
 use crate::Session;
 use crate::chunk_tracker::ChunkTracker;
-use crate::file_info::FileInfo;
 use crate::limits::{Limits, LimitsConfig};
 use crate::session::TorrentId;
 use crate::spawn_utils::BlockingSpawner;
 use crate::storage::BoxStorageFactory;
 use crate::stream_connect::StreamConnector;
 use crate::torrent_state::stats::LiveStats;
-use crate::type_aliases::FileInfos;
 use crate::type_aliases::PeerStream;
 
 use initializing::TorrentStateInitializing;
@@ -147,62 +144,6 @@ impl ManagedTorrentOptions {
     #[cfg(not(feature = "disable-upload"))]
     pub const fn disable_upload(&self) -> bool {
         false
-    }
-}
-
-// Torrent bencodee "info" + some precomputed fields based on it for frequent access.
-pub struct TorrentMetadata {
-    pub info: ValidatedTorrentMetaV1Info<ByteBufOwned>,
-    pub torrent_bytes: Bytes,
-    pub info_bytes: Bytes,
-    pub file_infos: FileInfos,
-    /// BEP 52: the v2 info hash (SHA-256 of the info dict) of a v2 or hybrid torrent.
-    pub info_hash_v2: Option<librqbit_core::Id32>,
-}
-
-impl TorrentMetadata {
-    pub(crate) fn new(
-        info: ValidatedTorrentMetaV1Info<ByteBufOwned>,
-        torrent_bytes: Bytes,
-        info_bytes: Bytes,
-    ) -> anyhow::Result<Self> {
-        let file_infos = info
-            .iter_file_details_ext()
-            .map(|fd| {
-                Ok::<_, anyhow::Error>(FileInfo {
-                    relative_filename: fd.details.filename.to_pathbuf(),
-                    offset_in_torrent: fd.offset,
-                    piece_range: fd.pieces,
-                    len: fd.details.len,
-                    attrs: fd.details.attrs(),
-                })
-            })
-            .collect::<anyhow::Result<Vec<FileInfo>>>()?;
-
-        let info_hash_v2 = info
-            .v2()
-            .map(|_| librqbit_core::Id32::new(librqbit_core::merkle::sha256(&info_bytes)));
-        Ok(Self {
-            info,
-            torrent_bytes,
-            info_bytes,
-            file_infos,
-            info_hash_v2,
-        })
-    }
-
-    pub fn lengths(&self) -> &Lengths {
-        self.info.lengths()
-    }
-
-    /// BEP 52: the second swarm of a hybrid torrent, known by the v2 hash truncated to 20
-    /// bytes (its own info hash is the v1 one). None for v1 and pure v2 torrents.
-    pub fn alt_info_hash(&self) -> Option<Id20> {
-        if self.info.has_v1_hashes() {
-            self.info_hash_v2.map(|h| h.truncate_for_dht())
-        } else {
-            None
-        }
     }
 }
 
@@ -475,11 +416,7 @@ impl ManagedTorrent {
 
     pub fn name(&self) -> Option<String> {
         if let Some(m) = &*self.metadata.load() {
-            return m
-                .info
-                .name()
-                .map(|n| n.into_owned())
-                .or_else(|| self.shared.magnet_name.clone());
+            return m.name().map(str::to_owned).or_else(|| self.shared.magnet_name.clone());
         }
         self.shared.magnet_name.clone()
     }
@@ -896,7 +833,11 @@ impl ManagedTorrent {
                                 session.concurrent_initialize_semaphore.clone();
                             let _permit = if init.trusts_fastresume() {
                                 None
+                            } else if let Ok(permit) = concurrent_init_semaphore.try_acquire() {
+                                Some(permit)
                             } else {
+                                // The wait may be long.
+                                init.metadata.rest();
                                 Some(
                                     concurrent_init_semaphore
                                         .acquire()
@@ -1230,7 +1171,7 @@ impl ManagedTorrent {
                 .metadata
                 .load()
                 .as_ref()
-                .map(|r| r.info.lengths().total_length())
+                .map(|r| r.lengths().total_length())
                 .unwrap_or_default(),
             file_progress: Vec::new(),
             state: S::Error,

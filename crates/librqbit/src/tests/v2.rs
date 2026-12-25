@@ -36,7 +36,7 @@ pub(super) async fn session(dir: &Path) -> Arc<Session> {
 }
 
 /// A folder of files whose sizes need pad files between them in the v2 layout.
-fn make_release(dir: &Path) -> PathBuf {
+pub(super) fn make_release(dir: &Path) -> PathBuf {
     let root = dir.join("Release");
     std::fs::create_dir_all(root.join("sub")).unwrap();
     create_new_file_with_random_content(&root.join("a.bin"), 5 * 16384 + 77);
@@ -86,6 +86,16 @@ async fn add(
     out: &Path,
     peer: SocketAddr,
 ) -> ManagedTorrentHandle {
+    add_with(session, add, out, peer, AddTorrentOptions::default()).await
+}
+
+pub(super) async fn add_with(
+    session: &Arc<Session>,
+    add: AddTorrent<'static>,
+    out: &Path,
+    peer: SocketAddr,
+    options: AddTorrentOptions,
+) -> ManagedTorrentHandle {
     session
         .add_torrent(
             add,
@@ -93,7 +103,7 @@ async fn add(
                 output_folder: Some(out.to_str().unwrap().to_owned()),
                 initial_peers: Some(vec![peer]),
                 overwrite: true,
-                ..Default::default()
+                ..options
             }),
         )
         .await
@@ -153,7 +163,7 @@ async fn download(format: TorrentFormat, how: &str) {
 
     // The leecher's saved .torrent has every piece layer, so it can seed on its own. (A
     // hybrid torrent from a magnet is checked by its v1 hashes and keeps no layers.)
-    let saved = handle.with_metadata(|m| m.torrent_bytes.clone()).unwrap();
+    let saved = handle.with_metadata(|m| m.torrent_file().unwrap().torrent_bytes.clone()).unwrap();
     let parsed = librqbit_core::torrent_metainfo::torrent_from_bytes(&saved).unwrap();
     let mut info = parsed.info.data.clone().validate().unwrap();
     info.attach_piece_layers(parsed.piece_layers.as_ref())

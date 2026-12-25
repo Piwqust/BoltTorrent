@@ -1,33 +1,34 @@
 //! BEP 52 piece layers in the session: which torrents still need them, and putting fetched
-//! layers into a torrent's metadata and its .torrent bytes (so they are saved with it).
+//! layers into its .torrent file, the bytes too (so they are saved with it).
 
 use anyhow::Context;
 use buffers::ByteBuf;
 use bytes::Bytes;
 
-use crate::torrent_state::TorrentMetadata;
+use crate::torrent_state::TorrentFile;
 
 /// A pure v2 torrent with a file whose piece layer is unknown: its pieces can't be checked
 /// until the layer comes from a peer. (A hybrid torrent is checked by its v1 hashes.)
-pub(crate) fn needs_piece_layers(m: &TorrentMetadata) -> bool {
-    m.info
+pub(crate) fn needs_piece_layers(file: &TorrentFile) -> bool {
+    file.info
         .v2()
-        .is_some_and(|v2| !m.info.has_v1_hashes() && !v2.has_all_layers())
+        .is_some_and(|v2| !file.info.has_v1_hashes() && !v2.has_all_layers())
 }
 
-/// Takes fetched layers into the metadata (each checked against its root) and rewrites the
+/// Takes fetched layers into the file (each checked against its root) and rewrites the
 /// .torrent bytes with a complete `piece layers` dictionary.
 pub(crate) fn apply_piece_layers(
-    m: &mut TorrentMetadata,
+    file: &mut TorrentFile,
     layers: Vec<([u8; 32], Vec<[u8; 32]>)>,
 ) -> anyhow::Result<()> {
     for (root, layer) in layers {
-        m.info
+        file.info
             .set_piece_layer(&root, layer)
             .context("a peer sent a bad piece layer")?;
     }
-    let all = m.info.v2().map(|v| v.piece_layers()).unwrap_or_default();
-    m.torrent_bytes = torrent_bytes_with_piece_layers(&m.torrent_bytes, &m.info_bytes, &all)?;
+    let all = file.info.v2().map(|v| v.piece_layers()).unwrap_or_default();
+    file.torrent_bytes =
+        torrent_bytes_with_piece_layers(&file.torrent_bytes, &file.info_bytes, &all)?;
     Ok(())
 }
 

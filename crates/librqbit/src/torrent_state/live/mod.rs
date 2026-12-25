@@ -358,6 +358,13 @@ impl TorrentStateLive {
             &paused.metadata.file_infos,
         );
 
+        // BoltTorrent: a hash is wanted for every piece that comes.
+        if paused.chunk_tracker.is_finished() {
+            paused.metadata.rest();
+        } else {
+            paused.metadata.hold();
+        }
+
         let rest = rest_check::RestCheck::new(paused.metadata.file_infos.len());
         paused.shared.runs.fetch_add(1, Ordering::AcqRel);
         let state = Arc::new_cyclic(|this| TorrentStateLive {
@@ -918,9 +925,6 @@ impl TorrentStateLive {
         &self.shared
     }
 
-    pub fn info(&self) -> &ValidatedTorrentMetaV1Info<ByteBufOwned> {
-        &self.metadata.info
-    }
     pub fn info_hash(&self) -> Id20 {
         self.shared.info_hash
     }
@@ -928,7 +932,7 @@ impl TorrentStateLive {
         self.shared.peer_id
     }
     pub(crate) fn file_ops(&self) -> FileOps<'_> {
-        FileOps::new(&self.metadata.info, &*self.files, &self.metadata.file_infos)
+        FileOps::new(&self.metadata, &*self.files)
     }
 
     /// BoltTorrent (issue #72): the files, for what is written to them.
@@ -1147,6 +1151,7 @@ impl TorrentStateLive {
 
     pub fn pause(&self) -> anyhow::Result<TorrentStatePaused> {
         self.cancellation_token.cancel();
+        self.metadata.rest();
         self.note_useful_peers();
         // Issue #21: the files may change while it is paused (copied in by hand, moved). They are
         // looked at before the next upload, and hashed again when they did (issue #72).
@@ -1228,6 +1233,7 @@ impl TorrentStateLive {
         // while it asks whether the torrent is finished (on_peer_died), so touching the
         // table under the state lock is the reverse order, and the two deadlock.
         if !hns.finished() {
+            self.metadata.hold();
             self.reconnect_all_not_needed_peers();
         }
         Ok(())
@@ -1371,6 +1377,7 @@ impl TorrentStateLive {
 
         let chunks = locked.get_chunks()?;
         if chunks.is_finished() {
+            self.metadata.rest();
             if chunks.get_selected_pieces()[id.get_usize()] {
                 locked.try_flush_bitv(&self.shared, false);
                 info!(id=self.shared.id, info_hash=?self.shared.info_hash, "torrent finished downloading");
@@ -1867,7 +1874,7 @@ impl PeerConnectionHandler for &'_ PeerHandler {
             Message::Extended(ExtendedMessage::UtMetadata(UtMetadata::Request(
                 metadata_piece_id,
             ))) => {
-                if self.state.metadata.info.info().private {
+                if self.state.metadata.is_private() {
                     warn!(
                         id = self.state.shared.id,
                         info_hash = ?self.state.shared.info_hash,
@@ -1886,7 +1893,7 @@ impl PeerConnectionHandler for &'_ PeerHandler {
                 trace!("BEP 52 hashes we did not ask for, ignoring")
             }
             Message::Extended(ExtendedMessage::UtPex(pex)) => {
-                if self.state.metadata.info.info().private {
+                if self.state.metadata.is_private() {
                     warn!(
                         id = self.state.shared.id,
                         info_hash = ?self.state.shared.info_hash,
@@ -2091,7 +2098,7 @@ impl PeerConnectionHandler for &'_ PeerHandler {
                     .task_send_i2p_pex_to_peer(self.addr, self.tx.clone(), id),
             );
         }
-        if !self.state.metadata.info.info().private
+        if !self.state.metadata.is_private()
             && hs.m.ut_pex.is_some_and(|id| id != 0)
             && self.ut_pex_on()
             && !self.pex_started.swap(true, Ordering::Relaxed)
@@ -2171,15 +2178,15 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         &self,
         handshake: &mut ExtendedHandshake<ByteBuf>,
     ) -> anyhow::Result<()> {
-        if self.state.metadata.info.info().private || !self.ut_pex_on() {
+        if self.state.metadata.is_private() || !self.ut_pex_on() {
             handshake.m.ut_pex = Some(0);
         }
         if self.i2p_pex_on() {
             handshake.m.i2p_pex = Some(crate::i2p::MY_EXTENDED_I2P_PEX);
         }
-        let info_bytes = &self.state.metadata.info_bytes;
-        if !info_bytes.is_empty()
-            && let Ok(len) = info_bytes.len().try_into()
+        let info_len = self.state.metadata.info_len();
+        if info_len > 0
+            && let Ok(len) = info_len.try_into()
         {
             handshake.metadata_size = Some(len);
         }
@@ -3157,8 +3164,8 @@ impl PeerHandler {
     }
 
     fn send_metadata_piece(&self, piece_id: u32) -> anyhow::Result<()> {
-        let data = &self.state.metadata.info_bytes;
-        let metadata_size = data.len();
+        let metadata = &self.state.metadata;
+        let metadata_size = metadata.info_len();
         if metadata_size == 0 {
             anyhow::bail!("peer requested for info metadata but we don't have it")
         }
@@ -3170,13 +3177,14 @@ impl PeerHandler {
             bail!("piece out of bounds")
         }
 
-        let offset = piece_id * CHUNK_SIZE;
-        let end = (offset + CHUNK_SIZE).min(data.len().try_into()?);
-        let total_size: u32 = data
-            .len()
+        let total_size: u32 = metadata_size
             .try_into()
             .context("can't send metadata: len doesn't fit into u32")?;
-        let data = data.slice(offset as usize..end as usize);
+        let offset = piece_id * CHUNK_SIZE;
+        let end = (offset + CHUNK_SIZE).min(total_size);
+        // BoltTorrent: the file may be read from the disk.
+        let file = self.state.shared.spawner.block_in_place(|| metadata.torrent_file())?;
+        let data = file.info_bytes.slice(offset as usize..end as usize);
 
         self.tx
             .send(WriterRequest::UtMetadata(UtMetadata::Data(

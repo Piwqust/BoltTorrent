@@ -67,7 +67,7 @@ impl TorrentStateLive {
     /// Whether a peer known from there may be kept. A private torrent keeps those its own
     /// trackers named and those that came by themselves, and nobody it cannot tell that of.
     fn may_keep(&self, from: u8) -> bool {
-        !self.metadata.info.info().private
+        !self.metadata.is_private()
             || from & (PEER_SOURCE_TRACKER | PEER_SOURCE_INCOMING) != 0
     }
 

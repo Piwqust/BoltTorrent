@@ -530,12 +530,7 @@ async fn a_range_reads_each_file_it_touches_once() {
         )
         .await
         .unwrap();
-        let torrent = created.as_info();
-        let mut info = torrent.info.data.clone().validate().unwrap();
-        info.attach_piece_layers(torrent.piece_layers.as_ref())
-            .unwrap();
-        let meta =
-            TorrentMetadata::new(info, created.as_bytes().unwrap(), Default::default()).unwrap();
+        let meta = TorrentMetadata::of(created.as_bytes().unwrap());
         let probe = Arc::new(Probe::default());
         let files = Counting {
             inner: ReadOnlyStorage::at(
@@ -546,7 +541,7 @@ async fn a_range_reads_each_file_it_touches_once() {
             ),
             probe: probe.clone(),
         };
-        let ops = FileOps::new(&meta.info, &files, &meta.file_infos);
+        let ops = FileOps::new(&meta, &files);
         let lengths = meta.lengths();
         let piece = |i| lengths.validate_piece_index(i).unwrap();
         let mut buf = vec![0; PIECE as usize];

@@ -15,7 +15,7 @@ use std::{
 use librqbit_core::merkle::PieceTree;
 use parking_lot::Mutex;
 use peer_binary_protocol::{HashRequest, Hashes, Message};
-use tracing::trace;
+use tracing::{debug, trace};
 
 use crate::peer_connection::WriterRequest;
 
@@ -55,7 +55,7 @@ impl PeerHandler {
     /// can't (an unknown file, a layer below the piece layer, a bad request, too many answers
     /// waiting for this peer).
     pub(super) async fn on_hash_request(&self, req: HashRequest) -> anyhow::Result<()> {
-        if self.state.metadata.info.v2().is_none() {
+        if !self.state.metadata.has_v2_hashes() {
             // A v1 torrent: BEP 52 messages are not ours to answer (as before v2 support),
             // and nothing is queued for a peer that keeps sending them.
             trace!(?req, "hash request for a v1 torrent, ignored");
@@ -95,7 +95,14 @@ impl PeerHandler {
         {
             return Err(Refusal::Reject);
         }
-        let v2 = self.state.metadata.info.v2().ok_or(Refusal::Reject)?;
+        // BoltTorrent: the layers may be read from the disk.
+        let (spawner, metadata) = (&self.state.shared.spawner, &self.state.metadata);
+        let file = spawner.block_in_place(|| metadata.torrent_file());
+        let file = file.map_err(|e| {
+            debug!("no hashes to answer with: {e:#}");
+            Refusal::Reject
+        })?;
+        let v2 = file.info.v2().ok_or(Refusal::Reject)?;
         let f = v2
             .files
             .iter()
@@ -265,7 +272,8 @@ pub(super) mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn hash_requests_are_checked_and_answers_bounded() {
         let (_src, session, state, handler, mut rx) = serving(TorrentFormat::V2).await;
-        let root = state.metadata.info.v2().unwrap().files[0].root;        let req = |index, length, proof_layers| HashRequest {
+        let root = state.metadata.torrent_file().unwrap().info.v2().unwrap().files[0].root;
+        let req = |index, length, proof_layers| HashRequest {
             pieces_root: Id32::new(root),
             base_layer: 0,
             index,
