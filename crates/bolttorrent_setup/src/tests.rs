@@ -437,6 +437,74 @@ fn an_update_lets_the_app_that_started_it_close_by_itself() {
     assert_eq!(b.read(APP_EXE), format!("app {V2}").repeat(1000));
 }
 
+/// Since 2.8.3 the one that started its update closes its engine and leaves its window standing until the
+/// next one's is there. Its files may be changed then, and it is not in the way of starting the next.
+#[test]
+fn an_update_goes_in_under_the_window_that_was_left() {
+    let mut b = Bench::new();
+    b.install(&b.v1.clone(), Options::default()).unwrap();
+    b.t.procs.add(509, &b.dir().join(APP_EXE), Behaviour::LeavesItsWindow { let_go: false });
+    assert_eq!(state::open_copies(&b.t.sys, &b.dir()).len(), 1, "it runs");
+    let req = update(&b);
+    let v2 = b.v2.clone();
+    b.run(&v2, &req).unwrap();
+    assert_eq!(b.t.procs.log(), Vec::<String>::new(), "nobody was asked or closed");
+    assert_eq!(b.read(APP_EXE), format!("app {V2}").repeat(1000));
+    assert!(state::open_copies(&b.t.sys, &b.dir()).is_empty(), "a window alone is no open BoltTorrent");
+}
+
+/// What `prepare` unpacks long before is only put in place by the update, and only if it is still what
+/// the setup itself has.
+#[test]
+fn an_update_takes_what_was_unpacked_before() {
+    for spoiled in [false, true] {
+        let mut b = Bench::new();
+        b.install(&b.v1.clone(), Options::default()).unwrap();
+        // It is open, and nobody minds.
+        b.t.procs.add(510, &b.dir().join(APP_EXE), Behaviour::Stubborn);
+        let v2 = b.v2.clone();
+        b.t.sys.paths.setup_exe = v2.clone();
+        let p = b.payload(&v2);
+        let req = update(&b);
+        crate::prepare(&b.t.sys, Some(&p), &req, &mut |_| {}).unwrap();
+        assert_eq!(b.t.procs.log(), Vec::<String>::new());
+        assert_eq!(b.read(APP_EXE), format!("app {V1}").repeat(1000), "nothing is changed yet");
+        let new = b.dir().join(format!("{APP_EXE}.new"));
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), format!("app {V2}").repeat(1000));
+        assert!(b.dir().join(format!("{SETUP_EXE}.new")).exists());
+        if spoiled {
+            std::fs::write(&new, "somebody else's program").unwrap();
+        }
+
+        b.t.procs.procs.lock().unwrap().clear();
+        let mut unpacked = false;
+        // Unpacked already, it needs no room.
+        b.t.fs.set_free((!spoiled).then_some(17 << 20));
+        crate::perform_update(&b.t.sys, Some(&p), &req, &mut |e| unpacked |= matches!(e, Event::Bytes { .. })).unwrap();
+        assert_eq!(unpacked, spoiled, "what is not right is unpacked again");
+        assert_eq!(b.read(APP_EXE), format!("app {V2}").repeat(1000));
+        assert_eq!(std::fs::read(b.dir().join(SETUP_EXE)).unwrap(), std::fs::read(&v2).unwrap());
+        assert!(!b.files().iter().any(|f| f.contains(".new")), "{:?}", b.files());
+    }
+}
+
+/// Without room nothing is left lying about, and without an installed BoltTorrent there is nothing to prepare.
+#[test]
+fn preparing_an_update_leaves_all_or_nothing() {
+    let mut b = Bench::new();
+    let v2 = b.v2.clone();
+    let p = b.payload(&v2);
+    let req = update(&b);
+    let r = crate::prepare(&b.t.sys, Some(&p), &req, &mut |_| {});
+    assert!(matches!(r, Err(SetupError::NotInstalled)), "{r:?}");
+    b.install(&b.v1.clone(), Options::default()).unwrap();
+    let before = b.files();
+    b.t.sys.paths.setup_exe = v2.clone();
+    b.t.fs.fail_write_after("bolttorrent-classic.exe.new", 10, 112);
+    assert!(crate::prepare(&b.t.sys, Some(&p), &req, &mut |_| {}).is_err());
+    assert_eq!(b.files(), before);
+}
+
 /// A file move between two disks outlasts every wait: the update goes in when it is over.
 #[test]
 fn an_update_waits_out_a_long_file_move() {

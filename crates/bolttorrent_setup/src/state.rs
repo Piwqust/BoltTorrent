@@ -184,8 +184,9 @@ pub fn current_options(sys: &System, inst: &Installed) -> Options {
 // ---- what the window shows about an install (read only) ------------------------------------------
 
 /// Copies of BoltTorrent running from `dir` that a run has to close: everything started from the
-/// folder except the processes told to leave alone and another setup (the installed copy waiting
-/// for this relocated one holds nothing to close).
+/// folder except the processes told to leave alone, another setup (the installed copy waiting
+/// for this relocated one holds nothing to close), and a BoltTorrent of which only the window is left
+/// until the next one's is there (`bolttorrent_winint::handover`).
 pub fn open_copies(sys: &System, dir: &Path) -> Vec<crate::sys::Proc> {
     sys.procs
         .running_in(dir)
@@ -196,6 +197,7 @@ pub fn open_copies(sys: &System, dir: &Path) -> Vec<crate::sys::Proc> {
                 .file_name()
                 .is_some_and(|n| n.eq_ignore_ascii_case(SETUP_EXE))
         })
+        .filter(|p| !sys.procs.has_let_go(p.pid))
         .collect()
 }
 

@@ -39,6 +39,11 @@ items into the signed update file. -->
 - The gold cup of **Tenfold** has a second play: its coins pop like popcorn.
 - The magnet of **Ten downloads** has a second play: its poles change, and the cubes cannot land on it.
 - The labels of **Tidy** have a second play: their signs jump off and get muddled.
+- On Windows an update no longer takes the window away. It stays where it is while the files change, and the new version takes its place:
+  the same size, tab, torrent, filters, search and scroll, the same page of Settings. A window in the tray stays in the tray. You will see it
+  from the update after this one.
+- On Windows a new version is unpacked as soon as it is downloaded. The update itself then begins at once, and one that waited for the
+  next start goes in sooner.
 
 ## 2.8.2 — 2026-12-25
 

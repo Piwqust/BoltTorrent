@@ -149,6 +149,15 @@ pub trait Procs: Send + Sync {
     fn close_windows(&self, pid: u32) -> bool;
     /// True when the process has ended (or was never there) within `timeout`.
     fn wait_exit(&self, pid: u32, timeout: Duration) -> bool;
+    /// The same, or it has let go of everything but its window (`bolttorrent_winint::handover`): its files
+    /// may be changed then.
+    fn wait_left(&self, pid: u32, timeout: Duration) -> bool {
+        self.wait_exit(pid, timeout)
+    }
+    /// It runs, and has let go of everything but its window.
+    fn has_let_go(&self, _pid: u32) -> bool {
+        false
+    }
     fn kill(&self, pid: u32) -> io::Result<()>;
     /// Starts a program with no window; returns its process id.
     fn spawn(&self, exe: &Path, args: &[OsString]) -> io::Result<u32>;

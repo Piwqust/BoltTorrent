@@ -277,6 +277,13 @@ impl NewsView {
 }
 
 fn will_happen() -> &'static str {
+    if cfg!(windows) {
+        // Its window stands until the next one's is there (`crate::handover`).
+        return L(
+            "This window stays. Torrents pause for a second or two, then carry on",
+            "Окно останется на\u{a0}месте. Раздачи и\u{a0}загрузки прервутся на\u{a0}секунду-другую и\u{a0}продолжатся",
+        );
+    }
     L(
         "BoltTorrent closes for a few seconds, then downloads carry on",
         "BoltTorrent закроется на\u{a0}несколько секунд, загрузки продолжатся",

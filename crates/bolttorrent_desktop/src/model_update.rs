@@ -18,7 +18,7 @@ use crate::{
     i18n::{L, Lf},
     model::{AppModel, SettingsSection, ToastAction, ToastTone},
     views::{
-        session_ctl::Confirm,
+        session_ctl::{Confirm, Leaving, leave},
         settings::updates::fault_words,
         update::{
             news::NewsOf,
@@ -276,24 +276,68 @@ impl AppModel {
         self.then_quit(what, call, cx);
     }
 
-    /// What the next start would not know: the tab of the network, the torrent and the window's place
-    /// are kept anyway.
-    fn keep_for_the_next(&self) {
-        if let Some(path) = self.prefs_path()
-            && self.stats_open
-            && let Err(e) = crate::prefs::save_reopen_stats(&path, true)
-        {
-            tracing::warn!("Could not keep the open tab: {e:#}");
+    /// The next BoltTorrent is about to come: this one saves everything and closes its engine. Its window
+    /// stays until the next one's is there, where the system has a way for that (Windows).
+    pub fn make_way(&mut self, cx: &mut Context<Self>) {
+        if self.win.leaving != Leaving::Standing {
+            self.win.makes_way = true;
+            leave(self, cx);
         }
     }
 
-    /// The first start after an update goes on where the last one stopped.
+    /// The window stands from now on, and nothing is left behind it. False: it cannot, and quits.
+    #[cfg(windows)]
+    pub(crate) fn stand(&mut self, cx: &mut Context<Self>) -> bool {
+        use crate::{handover::MakeWay, sys, tray::Tray};
+        /// A restart is over in this time as a rule: nothing need be said of it.
+        const A_MOMENT: Duration = Duration::from_millis(1500);
+        let Some(way) = cx.try_global::<MakeWay>().cloned() else { return false };
+        self.save_what_waits(cx);
+        self.save_main_place();
+        crate::later::finish();
+        let window = sys::main_stands();
+        self.leave_a_note(window);
+        self.save_nothing_more();
+        self.win.leaving = Leaving::Standing;
+        if window.is_some_and(|w| w.front) {
+            sys::let_the_next_in_front();
+        }
+        let ends = way.stand();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(A_MOMENT).await;
+            let _ = this.update(cx, |m, cx| {
+                m.win.stands_long = true;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.spawn(async move |_, cx: &mut AsyncApp| {
+            let _ = ends.recv().await;
+            // All at once: the windows, the icon, and then the program.
+            sys::hide_every_window();
+            cx.update(|cx| {
+                cx.set_global(Tray::default());
+                cx.quit();
+            });
+        })
+        .detach();
+        cx.notify();
+        true
+    }
+
+    #[cfg(not(windows))]
+    pub(crate) fn stand(&mut self, _: &mut Context<Self>) -> bool {
+        false
+    }
+
+    /// The first start after an update from a version before 2.8.3, which kept one thing alone: that
+    /// Statistics were open. What came after it leaves a note (`crate::handover`).
     pub(crate) fn reopen_after_update(&mut self, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.prefs.reopen_stats) {
             return;
         }
         if let Some(path) = self.prefs_path()
-            && let Err(e) = crate::prefs::save_reopen_stats(&path, false)
+            && let Err(e) = crate::prefs::forget_reopen_stats(&path)
         {
             tracing::warn!("Could not note that the tab is open again: {e:#}");
         }
@@ -328,8 +372,8 @@ impl AppModel {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             if task.await.is_some() && !demo {
                 let _ = this.update(cx, |m, cx| {
-                    m.keep_for_the_next();
-                    cx.quit();
+                    m.leave_a_note(None);
+                    m.make_way(cx);
                 });
             }
         })

@@ -438,6 +438,12 @@ impl ClassicView {
             status::poll_session(&model, cx),
             status::poll_free(&model, cx),
         ];
+        let (scroll, side_scroll, wide_scroll) = Default::default();
+        model.update(cx, |m, _| {
+            m.note_scroll("table", &scroll);
+            m.note_scroll("sidebar", &side_scroll);
+            m.note_scroll("table-wide", &wide_scroll);
+        });
         Self {
             model,
             details,
@@ -447,8 +453,8 @@ impl ClassicView {
             search: None,
             search_lang: None,
             subs: Vec::new(),
-            scroll: ScrollHandle::new(),
-            side_scroll: ScrollHandle::new(),
+            scroll,
+            side_scroll,
             status: Status::All,
             category: None,
             tag: None,
@@ -462,7 +468,7 @@ impl ClassicView {
             lines: Vec::new(),
             folded_groups: Default::default(),
             grouped_by: layout::GroupBy::None,
-            wide_scroll: ScrollHandle::new(),
+            wide_scroll,
             all_sites: false,
             all_folders: false,
             naming: None,

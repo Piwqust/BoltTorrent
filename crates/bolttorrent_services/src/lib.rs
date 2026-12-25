@@ -116,6 +116,8 @@ pub use winint::Assoc;
 pub use linux::session as quit;
 #[cfg(not(target_os = "linux"))]
 pub use winint::quit;
+/// Leaving the window standing until the next BoltTorrent's is there (Windows).
+pub use winint::handover;
 
 use state::AppState;
 

@@ -13,7 +13,7 @@ use bolttorrent_setup::{
     error::code,
     i18n::{self, L},
     payload::Payload,
-    perform, perform_update, plan,
+    perform, perform_update, plan, prepare,
     selfremove::{self, Start},
     starting_options,
     state,
@@ -265,7 +265,17 @@ fn quiet(
     };
     let req = request(sys, cli, action);
     let mut last_pct = u64::MAX;
+    if cli.prepare {
+        return match prepare(sys, payload.as_ref(), &req, &mut |_| {}) {
+            Ok(_) => code::OK,
+            Err(e) => {
+                eprintln!("{e}");
+                e.exit_code()
+            }
+        };
+    }
     let perform = if cli.update { perform_update } else { perform };
+    let mut started = false;
     // The app that started an update quits once this file is there: everything is unpacked.
     let staged = finish.result.as_ref().filter(|_| cli.update).map(|r| r.with_extension("staged"));
     let result = perform(sys, payload.as_ref(), &req, &mut |e| match e {
@@ -275,6 +285,15 @@ fn quiet(
                 && let Some(f) = &staged
             {
                 let _ = std::fs::write(f, "");
+            }
+            // Everything that can fail and be put back is behind: BoltTorrent starts now, and the old files
+            // go meanwhile.
+            if step == plan::Step::Cleanup && cli.update && cli.launch {
+                let app = state::install_dir(sys).join(state::APP_EXE);
+                match sys.shell.launch_with(&app, &cli.launch_args) {
+                    Ok(()) => started = true,
+                    Err(e) => eprintln!("{}: {e}", app.display()),
+                }
             }
         }
         Event::Bytes { done, total } if total > 0 => {
@@ -301,7 +320,8 @@ fn quiet(
     if c == code::OK {
         println!("{}", L("Done.", "Готово."));
     }
-    if let Some(app) = app_to_start(sys, cli, needs_files, app, dir)
+    if !started
+        && let Some(app) = app_to_start(sys, cli, needs_files, app, dir)
         && let Err(e) = sys.shell.launch_with(&app, &cli.launch_args)
     {
         eprintln!("{}: {e}", app.display());

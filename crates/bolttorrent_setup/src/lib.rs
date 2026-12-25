@@ -51,6 +51,30 @@ pub fn perform(
     run::execute(sys, &plan, payload, req, on)
 }
 
+/// The first half of an update, long before it (`--update --prepare`): the new files are unpacked and checked
+/// beside the installed ones and wait there. The update finds them, compares each with its own list again, and
+/// has only names to change while BoltTorrent is away. Nothing that is installed is touched.
+pub fn prepare(
+    sys: &System,
+    payload: Option<&Payload>,
+    req: &Request,
+    on: &mut dyn FnMut(Event),
+) -> Result<Outcome, SetupError> {
+    let Some(_turn) = sys::take_turn(&sys.paths.install, req.turn_wait) else {
+        return Err(SetupError::Busy);
+    };
+    let Some(installed) = state::detect(sys) else {
+        return Err(SetupError::NotInstalled);
+    };
+    let plan = plan::make(sys, Some(&installed), payload, req)?;
+    if plan.fresh {
+        return Err(SetupError::NotInstalled);
+    }
+    let p = payload.ok_or(SetupError::NoPayload)?;
+    p.verify(&mut |done, total| on(Event::Checking { done, total }))?;
+    run::prepare(sys, &plan, payload, req, on)
+}
+
 /// How long an update waits for a BoltTorrent that takes its time to close: it finishes a file move
 /// between two disks first, however long that takes.
 const CLOSING_PATIENCE: Duration = Duration::from_secs(12 * 3600);
@@ -72,7 +96,7 @@ pub fn perform_update(
         let dir = state::install_dir(sys);
         for p in state::open_copies(sys, &dir) {
             let left = until.saturating_duration_since(Instant::now());
-            if !sys.procs.wait_exit(p.pid, left) {
+            if !sys.procs.wait_left(p.pid, left) {
                 return r;
             }
         }
