@@ -310,6 +310,48 @@ mod ui {
         let mut vcx = gpui_kit::VisualTestContext::from_window(ui.window, cx);
         assert!(vcx.debug_bounds("sx-start-python").is_some());
     }
+
+    /// Dozens of sources: the list opens at the chosen one, and the arrows never leave it out of sight.
+    #[gpui_kit::test]
+    fn a_long_list_of_sources_shows_the_chosen_one(cx: &mut TestAppContext) {
+        let (ui, view) = open_search(cx);
+        let last = ui.act(cx, |_, cx| {
+            view.update(cx, |v, cx| {
+                let one = v.indexers.as_ref().unwrap()[0].clone();
+                let many = (0..60).map(|i| Indexer { name: format!("Site {i:02}"), ..one.clone() });
+                v.indexers = Some(many.collect());
+                if let Some(pl) = v.plugins.as_mut() {
+                    pl.plugins.clear();
+                }
+                v.scope = SearchScope::Indexer("Site 59".into());
+                cx.notify();
+                v.provider_choices().len() - 1
+            })
+        });
+        let mut vcx = gpui_kit::VisualTestContext::from_window(ui.window, cx);
+        let trigger = vcx.debug_bounds("sx-src-sel").unwrap();
+        vcx.simulate_click(trigger.center(), Default::default());
+        vcx.run_until_parked();
+        // The list is 336 high at the most, 6 under its box, and 6 inside its frame.
+        let end = trigger.bottom() + gpui_kit::px(6. + 6. + 336. + 1.);
+        let seen = |vcx: &mut gpui_kit::VisualTestContext, i: usize| {
+            vcx.update(|window, _| window.refresh());
+            vcx.run_until_parked();
+            let b = vcx.debug_bounds(format!("sx-src-opt-{i}").leak()).expect("drawn");
+            b.top() >= trigger.bottom() && b.bottom() <= end
+        };
+        assert!(seen(&mut vcx, last), "it opens at the chosen one");
+        assert!(!seen(&mut vcx, 0));
+        view.update(cx, |v, cx| {
+            v.scope = SearchScope::Enabled;
+            cx.notify();
+        });
+        let mut vcx = gpui_kit::VisualTestContext::from_window(ui.window, cx);
+        for i in 1..=30 {
+            vcx.simulate_keystrokes("down");
+            assert!(seen(&mut vcx, i), "choice {i}");
+        }
+    }
 }
 
 #[test]

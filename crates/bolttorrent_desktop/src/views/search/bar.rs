@@ -152,8 +152,7 @@ impl SearchView {
             .child(go)
     }
 
-    /// `.fx-tabs`: a tab per search with its count; × or a middle click closes it. One search
-    /// needs none: the box says what it is.
+    /// `.fx-tabs`: a tab per search with its count; × or a middle click closes it.
     pub(super) fn tab_strip(&self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
         if self.tabs.is_empty() {
             return None;

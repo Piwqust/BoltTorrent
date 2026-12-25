@@ -1407,7 +1407,15 @@ fn select_box(
     let (hover_bg, press_bg) = (p.raise_3, press_shade(p.raise_2, p.raise_3, p));
     // As a native select: ↑ and ↓ pick the neighbour, Enter or Space opens the list and puts
     // it away.
-    let (n, by_key, scroll_key) = (choices.len(), does.clone(), scroll.clone());
+    let (n, by_key) = (choices.len(), does.clone());
+    // The line between the choices is a child of the list too.
+    let list = scroll.clone();
+    let reveal = move |i: usize| {
+        if let Some(s) = &list {
+            s.scroll_to_item(i + usize::from(divider_after.is_some_and(|d| i > d)));
+        }
+    };
+    let (reveal_key, reveal_press) = (reveal.clone(), reveal);
     let keys = move |e: &KeyDownEvent, window: &mut Window, cx: &mut App| {
         if e.keystroke.modifiers.modified() {
             return;
@@ -1417,6 +1425,9 @@ fn select_box(
             "up" => chosen.wrapping_sub(1),
             "enter" | "space" => {
                 cx.stop_propagation();
+                if !is_open {
+                    reveal_key(chosen);
+                }
                 let turn = move |m: &mut Menus| {
                     m.open = if m.open == Some(id) { None } else { Some(id) };
                     true
@@ -1428,9 +1439,7 @@ fn select_box(
         };
         cx.stop_propagation();
         if to < n {
-            if let Some(s) = &scroll_key {
-                s.scroll_to_item(to);
-            }
+            reveal_key(to);
             (by_key.pick)(&(to, false), window, cx);
         }
     };
@@ -1480,6 +1489,9 @@ fn select_box(
             MouseButton::Left,
             move |e: &MouseDownEvent, window, cx| {
                 let at = e.position;
+                if !is_open {
+                    reveal_press(chosen);
+                }
                 let turn = move |m: &mut Menus| {
                     if m.closed_at == Some((id, at)) {
                         m.closed_at = None;
@@ -1551,7 +1563,7 @@ fn select_box(
                     .flex_shrink_0()
                     .h(theme::menu_line(p))
                     .px(px(8.))
-                    .rounded(theme::r(6.))
+                    .rounded(theme::r(5.))
                     .flex()
                     .items_center()
                     .gap(px(8.))

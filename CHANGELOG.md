@@ -80,10 +80,11 @@ items into the signed update file. -->
 - The gold cup of **Tenfold** has a second play: its coins pop like popcorn.
 - The magnet of **Ten downloads** has a second play: its poles change, and the cubes cannot land on it.
 - The labels of **Tidy** have a second play: their signs jump off and get muddled.
+
 ### Search
 
 - Choose which source to search directly beside the category menu: only enabled sources, all plugins, the built-in Internet
-  Archive, or a single Torznab indexer or plugin. Long lists scroll inside a menu with a visible scrollbar.
+  Archive, or a single Torznab indexer or plugin. Long lists scroll inside a menu with a visible scrollbar, which opens at the one you chose.
 - The Search empty state stays clean with many sources installed (shows the first four names and how many more), keeps its
   icon from being squished, and drops the duplicate recent-searches list from the middle of the card (the clock icon in the
   search bar keeps your history).

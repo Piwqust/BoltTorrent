@@ -143,9 +143,9 @@ pub(super) fn summarize_sources(names: &[String], max_shown: usize) -> String {
     if names.len() <= max_shown {
         return names.join(crate::i18n::comma());
     }
-    let shown = names[..max_shown].join(crate::i18n::comma());
-    let left = names.len() - max_shown;
-    Lf!("{shown} and {left} more", "{shown} и ещё {left}")
+    let list = names[..max_shown].join(crate::i18n::comma());
+    let more = names.len() - max_shown;
+    Lf!("{list} and {more} more", "{list} и ещё {more}")
 }
 
 impl SearchView {
@@ -307,14 +307,9 @@ impl SearchView {
             } else {
                 const MAX_ERRORS: usize = 6;
                 if why.len() > MAX_ERRORS {
-                    let left = why.len() - MAX_ERRORS;
+                    let more = why.len() - MAX_ERRORS;
                     why.truncate(MAX_ERRORS);
-                    let tail = if left == 1 {
-                        L("and 1 more error", "и ещё 1 ошибка").to_owned()
-                    } else {
-                        Lf!("and {left} more errors", "и ещё ошибок: {left}")
-                    };
-                    why.push(tail);
+                    why.push(Lf!("and {more} more", "и ещё {more}"));
                 }
                 why.join("\n")
             };
@@ -483,8 +478,7 @@ impl SearchView {
         )
     }
 
-    /// Before the first search: who will be asked, a way to more of them, and what was looked for
-    /// before.
+    /// Before the first search: who will be asked, and a way to more of them.
     fn start_hint(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let scope = self.effective_scope();
         let (names, alone) = match &scope {
