@@ -1,12 +1,11 @@
 use std::{
-    collections::HashSet,
     net::SocketAddr,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use librqbit_core::lengths::ValidPieceIndex;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::Mutex;
 
 use crate::{
     Error,
@@ -16,7 +15,10 @@ use crate::{
 
 use self::stats::{AggregatePeerStats, AggregatePeerStatsAtomic};
 
-use super::peer::{LivePeerState, Peer, PeerRx, PeerState, PeerTx};
+use super::{
+    peer::{LivePeerState, Peer, PeerRx, PeerState, PeerTx},
+    pex::Reachable,
+};
 
 mod known;
 pub mod stats;
@@ -26,8 +28,8 @@ use known::KnownPeers;
 pub(crate) struct PeerStates {
     pub session_stats: Arc<AggregatePeerStatsAtomic>,
 
-    // This keeps track of live addresses we connected to, for PEX.
-    pub live_outgoing_peers: RwLock<HashSet<PeerHandle>>,
+    /// BoltTorrent: the live ones we connected to, for PEX.
+    pub reachable: Reachable,
     pub stats: AggregatePeerStatsAtomic,
     pub states: KnownPeers,
     /// BoltTorrent: when [`Self::make_room`] last found nobody to forget.
@@ -245,7 +247,7 @@ mod tests {
     fn make_peer_states() -> PeerStates {
         PeerStates {
             session_stats: Default::default(),
-            live_outgoing_peers: Default::default(),
+            reachable: Default::default(),
             stats: Default::default(),
             states: Default::default(),
             no_room_since: Default::default(),

@@ -109,6 +109,13 @@ pub trait PeerConnectionHandler {
     fn upload_still_wanted(&self, _epoch: u32, _chunk: &ChunkInfo) -> bool {
         true
     }
+    /// BoltTorrent: when the peer is to hear of the torrent's other peers (BEP 11), and what it hears then.
+    fn pex_at(&self) -> Option<Instant> {
+        None
+    }
+    fn take_pex(&self) -> Option<WriterRequest> {
+        None
+    }
     /// BoltTorrent: a queued chunk request was dropped instead of sent.
     fn on_upload_dropped(&self, _chunk: &ChunkInfo) {}
     /// BoltTorrent: a BEP 52 `hashes` or `hash reject` we queued was written.
@@ -588,6 +595,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                         } else {
                             keep_alive_interval
                         };
+                    let pex_at = self.handler.pex_at().map(tokio::time::Instant::from_std);
                     break tokio::select! {
                         r = have_broadcast.recv(), if !broadcast_closed => match r {
                             Ok(id) => {
@@ -610,8 +618,14 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                                 return Err(Error::TorrentIsNotLive);
                             }
                         },
-                        _ = tokio::time::sleep_until(keep_alive_at) => {
-                            WriterRequest::Message(Message::KeepAlive)
+                        _ = tokio::time::sleep_until(pex_at.unwrap_or(keep_alive_at).min(keep_alive_at)) => {
+                            let now = tokio::time::Instant::now();
+                            let news = pex_at.filter(|at| *at <= now).and_then(|_| self.handler.take_pex());
+                            match news {
+                                Some(news) => news,
+                                None if keep_alive_at <= now => WriterRequest::Message(Message::KeepAlive),
+                                None => continue,
+                            }
                         }
                     };
                 };

@@ -57,6 +57,7 @@ mod superseed;
 mod v2_hashes;
 mod webseed;
 mod i2p_pex;
+pub(crate) mod pex;
 pub(crate) mod choke;
 mod upload_queue;
 #[cfg(test)]
@@ -91,7 +92,7 @@ use parking_lot::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use peer_binary_protocol::{
     Handshake, Message, Piece, Request,
     extended::{
-        self, ExtendedMessage,
+        ExtendedMessage,
         handshake::ExtendedHandshake,
         ut_metadata::{UtMetadata, UtMetadataData},
         ut_pex::UtPex,
@@ -379,7 +380,7 @@ impl TorrentStateLive {
                 session_stats: session_stats.peers.clone(),
                 stats: Default::default(),
                 states: Default::default(),
-                live_outgoing_peers: Default::default(),
+                reachable: Default::default(),
                 no_room_since: Default::default(),
             },
             _locked: RwLock::new(TorrentStateLocked {
@@ -643,7 +644,8 @@ impl TorrentStateLive {
             client_name_and_version: self.shared.client_name_and_version().to_owned(),
             utp: AtomicBool::new(false),
             queued_uploads: AtomicUsize::new(0),
-            pex_started: AtomicBool::new(false),
+            wants_pex: AtomicBool::new(false),
+            told: Mutex::new(pex::Told::new()),
             i2p_pex_started: AtomicBool::new(false),
             bep52_queued: AtomicUsize::new(0),
             pex_taken_at: Mutex::new(None),
@@ -715,7 +717,8 @@ impl TorrentStateLive {
             client_name_and_version: state.shared.client_name_and_version().to_owned(),
             utp: AtomicBool::new(false),
             queued_uploads: AtomicUsize::new(0),
-            pex_started: AtomicBool::new(false),
+            wants_pex: AtomicBool::new(false),
+            told: Mutex::new(pex::Told::new()),
             i2p_pex_started: AtomicBool::new(false),
             bep52_queued: AtomicUsize::new(0),
             pex_taken_at: Mutex::new(None),
@@ -1702,77 +1705,6 @@ impl TorrentStateLive {
             }
         }
     }
-
-    async fn task_send_pex_to_peer(
-        self: Arc<Self>,
-        this_peer_addr: SocketAddr,
-        tx: PeerTx,
-    ) -> anyhow::Result<()> {
-        // As per BEP 11 we should not send more than 50 peers at once
-        // (here it also applies to fist message, should be OK as we anyhow really have more)
-        const MAX_SENT_PEERS: usize = 50;
-        // As per BEP 11 recommended interval is min 60 seconds
-        const PEX_MESSAGE_INTERVAL: Duration = Duration::from_secs(60);
-
-        let mut peer_view_of_live_peers = HashSet::new();
-
-        let peer_ip_non_local = match this_peer_addr.ip() {
-            IpAddr::V4(a) => !a.is_loopback() && !a.is_private(),
-            IpAddr::V6(a) => !a.is_loopback() && !a.is_unique_local(),
-        };
-        let other_ip_is_local = |addr: &IpAddr| match addr {
-            IpAddr::V4(a) => a.is_loopback() || a.is_private(),
-            IpAddr::V6(a) => a.is_loopback() || a.is_unicast_link_local() || a.is_unique_local(),
-        };
-        // The addresses of our own network mean nothing outside it.
-        let filter = |addr: &SocketAddr| !(peer_ip_non_local && other_ip_is_local(&addr.ip()));
-
-        // Wait 10 seconds before sending the first message to assure that peer will stay with us
-        tokio::time::sleep(Duration::from_secs(10)).await;
-
-        let mut interval = tokio::time::interval(PEX_MESSAGE_INTERVAL);
-
-        loop {
-            interval.tick().await;
-
-            // This task should die with the cancellation token, but check defensively just in case.
-            if tx.is_closed() {
-                return Ok(());
-            }
-
-            let (connected, dropped): (Vec<SocketAddr>, Vec<SocketAddr>) = {
-                let live_peers = self.peers.live_outgoing_peers.read();
-                let connected = live_peers
-                    .difference(&peer_view_of_live_peers)
-                    // BoltTorrent: I2P peers go only into I2P PEX.
-                    .filter(|a| !crate::i2p::is_i2p_addr(a) && filter(a))
-                    .take(MAX_SENT_PEERS);
-                let dropped = peer_view_of_live_peers.difference(&live_peers).take(MAX_SENT_PEERS);
-                (connected.copied().collect(), dropped.copied().collect())
-            };
-
-            trace!(connected_len = connected.len(), dropped_len = dropped.len());
-
-            // BEP 11 - Dont send closed if they are now in live
-            // it's assured by mutual exclusion of two  above sets  if in sent_peers_live, it cannot be in addrs_live_to_sent,
-            // and addrs_closed_to_sent are only filtered addresses from sent_peers_live
-
-            if !connected.is_empty() || !dropped.is_empty() {
-                let pex_msg = extended::ut_pex::UtPex::from_addrs(
-                    connected.iter().copied(),
-                    dropped.iter().copied(),
-                );
-                if tx.send(WriterRequest::UtPex(pex_msg)).is_err() {
-                    return Ok(()); // Peer disconnected
-                }
-
-                for addr in &dropped {
-                    peer_view_of_live_peers.remove(addr);
-                }
-                peer_view_of_live_peers.extend(connected.iter().copied());
-            }
-        }
-    }
 }
 
 const DEFAULT_PEER_REQUEST_WINDOW: usize = 128;
@@ -1821,10 +1753,11 @@ struct PeerHandler {
     utp: AtomicBool,
     /// BoltTorrent: blocks this peer requested that are not sent yet (for the request cap).
     queued_uploads: AtomicUsize,
-    /// BoltTorrent: PEX to this peer is running (an extended handshake sent again by the peer
+    /// BoltTorrent: the peer understands PEX, and what it was told by it.
+    wants_pex: AtomicBool,
+    told: Mutex<pex::Told>,
+    /// BoltTorrent: I2P PEX to this peer is running (an extended handshake sent again by the peer
     /// does not start it twice).
-    pex_started: AtomicBool,
-    /// BoltTorrent: I2P PEX to this peer is running (same reason as `pex_started`).
     i2p_pex_started: AtomicBool,
     /// BoltTorrent: BEP 52 replies queued to this peer and not written yet (`v2_hashes`).
     bep52_queued: AtomicUsize,
@@ -2102,26 +2035,8 @@ impl PeerConnectionHandler for &'_ PeerHandler {
                     .task_send_i2p_pex_to_peer(self.addr, self.tx.clone(), id),
             );
         }
-        if !self.state.metadata.is_private()
-            && hs.m.ut_pex.is_some_and(|id| id != 0)
-            && self.ut_pex_on()
-            && !self.pex_started.swap(true, Ordering::Relaxed)
-        {
-            spawn_with_cancel(
-                debug_span!(
-                    parent: self.state.shared.span.clone(),
-                    "sending_pex_to_peer",
-                    peer = ?self.addr,
-                ),
-                format!(
-                    "[{}][addr={}]sending_pex_to_peer",
-                    self.state.shared.id, self.addr
-                ),
-                self.cancel_token.clone(),
-                self.state
-                    .clone()
-                    .task_send_pex_to_peer(self.addr, self.tx.clone()),
-            );
+        if !self.state.metadata.is_private() {
+            self.wants_pex.store(hs.m.ut_pex.is_some_and(|id| id != 0), Ordering::Relaxed);
         }
         // Lets update outgoing Socket address for incoming connection
         // (BoltTorrent: not for an I2P peer, which is reached by its destination only).
@@ -2160,6 +2075,19 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         }
 
         self.state.get_approx_have_bytes() > 0
+    }
+
+    fn pex_at(&self) -> Option<Instant> {
+        (!self.state.metadata.is_private()).then(|| self.told.lock().next_at())
+    }
+
+    fn take_pex(&self) -> Option<WriterRequest> {
+        let mut told = self.told.lock();
+        if !self.wants_pex.load(Ordering::Relaxed) || !self.ut_pex_on() {
+            told.later();
+            return None;
+        }
+        told.news(&self.state.peers.reachable, self.addr).map(WriterRequest::UtPex)
     }
 
     fn should_transmit_have(&self, _id: ValidPieceIndex) -> bool {
@@ -3307,7 +3235,8 @@ mod tests {
             client_name_and_version: String::new(),
             utp: AtomicBool::new(false),
             queued_uploads: AtomicUsize::new(0),
-            pex_started: AtomicBool::new(false),
+            wants_pex: AtomicBool::new(false),
+            told: Mutex::new(pex::Told::new()),
             i2p_pex_started: AtomicBool::new(false),
             bep52_queued: AtomicUsize::new(0),
             pex_taken_at: Mutex::new(None),
@@ -3427,7 +3356,8 @@ mod tests {
             client_name_and_version: String::new(),
             utp: AtomicBool::new(false),
             queued_uploads: AtomicUsize::new(0),
-            pex_started: AtomicBool::new(false),
+            wants_pex: AtomicBool::new(false),
+            told: Mutex::new(pex::Told::new()),
             i2p_pex_started: AtomicBool::new(false),
             bep52_queued: AtomicUsize::new(0),
             pex_taken_at: Mutex::new(None),

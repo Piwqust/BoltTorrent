@@ -331,7 +331,7 @@ impl Peer {
             counter.dec(&self.state);
         }
         if let (Some(addr), PeerState::Live(..)) = (self.call_address(), &self.state) {
-            counters.live_outgoing_peers.write().remove(&addr);
+            counters.reachable.went(&addr);
         }
     }
 
@@ -349,10 +349,10 @@ impl Peer {
         }
         if let Some(addr) = self.call_address() {
             if matches!(&self.state, PeerState::Live(..)) {
-                counters.live_outgoing_peers.write().remove(&addr);
+                counters.reachable.went(&addr);
             }
             if matches!(&new, PeerState::Live(..)) && self.reached() {
-                counters.live_outgoing_peers.write().insert(addr);
+                counters.reachable.came(addr);
             }
         }
 
