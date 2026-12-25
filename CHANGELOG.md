@@ -27,6 +27,7 @@ items into the signed update file. -->
 - The winged cup of **Hundredfold** has a second play: somebody lives in its fire.
 - The whale of **Whale** has a second play: its fountain brings up a rubber duck.
 - The medal of **A hundred copies** has a second play: it makes copies of itself.
+- The torch of **Marathon** has a second play: it is whirled and draws a wheel of fire.
 
 ## 2.8.2 — 2026-12-25
 
