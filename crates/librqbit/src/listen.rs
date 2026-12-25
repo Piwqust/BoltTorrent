@@ -1,5 +1,6 @@
 use std::{
     net::{Ipv6Addr, SocketAddr},
+    num::NonZeroUsize,
     sync::Arc,
 };
 
@@ -88,6 +89,9 @@ impl ListenerOptions {
         utp_opts.cancellation_token = cancellation_token.clone();
         utp_opts.parent_span = parent_span;
         utp_opts.dont_wait_for_lastack = true;
+        // BoltTorrent: what waits to be sent to a peer. It begins with 32 KB by itself, and doubles as soon as the
+        // connection could send more than it holds.
+        utp_opts.vsock_tx_bufsize_bytes_initial.get_or_insert(NonZeroUsize::new(8 << 10).unwrap());
 
         let mut listen_addr = if self.ipv4_only {
             if self.listen_addr.is_ipv6() && self.listen_addr.ip().is_unspecified() {
