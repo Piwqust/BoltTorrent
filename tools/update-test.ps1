@@ -13,6 +13,7 @@
 #   button   «Restart and update»: BoltTorrent lets go of its engine and its folder, its window stands, the
 #            installer puts the files in and starts the next one with the same config; the window goes when
 #            that one's is there (crates\bolttorrent_desktop\src\handover.rs), and how long that took
+#   tray     the same with BoltTorrent in the tray, its window let go of
 #   start    a version that waited (the computer was switched off, nobody quit) goes in at the next start,
 #            with the files that were unpacked while the old one ran
 #   locked   a file held by another program: everything is put back, the old version says why
@@ -203,6 +204,31 @@ try {
         Assert-That "the note was for this start alone" (-not (Test-Path $note))
         Assert-That "nothing unpacked is left over" ((Get-Prepared).Count -eq 0)
         Assert-That "the list is untouched" ((Get-Content (Join-Path $data "seeds.json") -Raw) -match "intake_proxy")
+    } finally {
+        foreach ($p in $first, $second) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
+    }
+
+    Write-Host "== tray: the same, and the window was let go of there long before"
+    Reset-Box
+    $first = Start-Process -FilePath $app -ArgumentList "$say --film `"$Work\film`" --film-span 60000-60100 --act `"4000 tray; 10000 update`"" -WindowStyle Hidden -PassThru
+    $null = $first.Handle
+    $second = $null
+    try {
+        $r = Wait-Result
+        Assert-That "the installer ended well" ($r -eq "0") "(result: $r)"
+        Assert-That "the installed version is $To" ((Get-Record) -eq $To) "($(Get-Record))"
+        $launch = Get-Content (Join-Path $box "launches.txt") -ErrorAction SilentlyContinue
+        Assert-That "it is started again in the tray" ("$launch" -match "`t--(shown|minimized) --config") "($launch)"
+        $note = Join-Path $data "handover.json"
+        Assert-That "the note says there was no window" ((Test-Path $note) -and (Get-Content $note -Raw) -match '"away"')
+        $how = if ("$launch" -match "--shown") { "--shown" } else { "--minimized" }
+        $second = Start-Process -FilePath $app -ArgumentList "$say $how" -WindowStyle Hidden -PassThru
+        $null = $second.Handle
+        Assert-That "the old one goes" ($first.WaitForExit(20000) -and $first.ExitCode -eq 0) "(exit code: $($first.ExitCode))"
+        Start-Sleep -Seconds 3
+        Assert-That "while the new one runs" (-not $second.HasExited)
+        $null = Start-Quiet $app "--offscreen --config `"$config`" --do quit" 60
+        Assert-That "the new one ends well" ($second.WaitForExit(30000) -and $second.ExitCode -eq 0) "(exit code: $($second.ExitCode))"
     } finally {
         foreach ($p in $first, $second) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
     }

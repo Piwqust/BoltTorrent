@@ -232,6 +232,17 @@ fn pointer(window: &mut Window, cx: &mut App, e: PlatformInput) {
     window.refresh();
 }
 
+/// What the button of an update does; there may be no window, as in the tray.
+pub fn update(model: &Entity<AppModel>, cx: &mut App) {
+    model.update(cx, |m, cx| {
+        if m.update.phase == crate::api::UpdatePhase::Ready {
+            m.install_update(cx)
+        } else {
+            m.check_update(cx)
+        }
+    });
+}
+
 /// Plays one act on the window and its model.
 pub fn perform(act: &Act, model: &Entity<AppModel>, window: &mut Window, cx: &mut App) {
     let at = |x: f32, y: f32| point(px(x), px(y));
@@ -243,13 +254,7 @@ pub fn perform(act: &Act, model: &Entity<AppModel>, window: &mut Window, cx: &mu
         Act::Close => model.update(cx, |m, cx| m.escape(cx)),
         Act::Mode(kind) => model.update(cx, |m, cx| m.set_mode(*kind, cx)),
         Act::Stats => model.update(cx, |m, cx| m.open_stats(cx)),
-        Act::Update => model.update(cx, |m, cx| {
-            if m.update.phase == crate::api::UpdatePhase::Ready {
-                m.install_update(cx)
-            } else {
-                m.check_update(cx)
-            }
-        }),
+        Act::Update => update(model, cx),
         Act::ToApplications => model.update(cx, |m, cx| {
             let moved = m.backend().move_to_applications();
             cx.spawn(async move |_, cx: &mut gpui_kit::AsyncApp| match moved.await {
