@@ -77,8 +77,9 @@ def parts():
     return {
         "engine": dict(packages=[p for p in rest if p not in app]),
         "window": dict(packages=WINDOW + app, skip=[FIT]),
-        # Built with the same packages as `window`: with fewer, cargo gives the libraries other features and builds them anew.
-        "fit": dict(packages=WINDOW + app, only=[FIT], programs=["bolttorrent_desktop-bolttorrent"]),
+        # Built with the same packages as `window`: with fewer, cargo gives the libraries other features and builds them
+        # anew. Of their own programs only the one that runs is made.
+        "fit": dict(packages=WINDOW + app, only=[FIT], programs=["bolttorrent_desktop-bolttorrent"], made=["--bin", "bolttorrent"]),
     }
 
 
@@ -101,9 +102,9 @@ def cargo():
     return ["cargo"]
 
 
-def build(packages):
-    """The test programs of `packages`: (file, folder of the package, name)."""
-    line = cargo() + ["test", "--locked", "--no-run", "--message-format=json-render-diagnostics"]
+def build(packages, made=()):
+    """The test programs of `packages`, or only those `made` names: (file, folder of the package, name)."""
+    line = cargo() + ["test", "--locked", "--no-run", "--message-format=json-render-diagnostics", *made]
     for p in packages:
         line += ["-p", p]
     print("==", " ".join(line), flush=True)
@@ -253,7 +254,8 @@ def main():
     runner, start = Runner(args, logs), time.time()
     # In one go, also for several parts: with other packages beside them the libraries get other features, and each part
     # would build a good half of them anew.
-    built = build(dict.fromkeys(p for job in jobs for p in job["packages"]))
+    made = jobs[0].get("made", ()) if len(jobs) == 1 else ()
+    built = build(dict.fromkeys(p for job in jobs for p in job["packages"]), made)
     if args.no_run:
         return 0
     folders = packages()

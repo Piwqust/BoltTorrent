@@ -93,11 +93,11 @@ jobs:
           tests=
           # A Mac has a smaller window and other words. All of that is laid out on Windows: GitHub's Macs are few.
           for os in windows-2025=Windows ubuntu-24.04=Linux "windows-2025=a Mac on Windows"; do
-            for part in engine window "fit --share 1/2" "fit --share 2/2" "fit --share 1/3" "fit --share 2/3" "fit --share 3/3"; do
-              [[ "$part" != fit* ]] || [ "$fit" = true ] || continue
-              [[ "$part" = fit* ]] || [[ "$os" != *Mac* ]] || continue
-              # In a Mac's small window each scene is looked at in more places: three machines for it, two for the others.
-              case "${os#*=} $part" in *Mac*/2 | Windows*/3 | Linux*/3) continue ;; esac
+            # More of them would not make the run shorter: `window` takes as long. And 20 machines is all we get at a time.
+            shares=4; [[ "$os" != *Linux ]] || shares=3
+            parts=(engine window); [[ "$os" != *Mac* ]] || parts=()
+            for n in $(seq $shares); do [ "$fit" != true ] || parts+=("fit --share $n/$shares"); done
+            for part in "${parts[@]}"; do
               tests="$tests{\"on\":\"${os%%=*}\",\"os\":\"${os#*=}\",\"part\":\"$part\"},"
             done
           done
@@ -334,12 +334,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # One job: GitHub has few Macs, and each that is asked for is waited for. `fit` is laid out on Windows (above), and
-  # the app itself is built where its scripts changed; the Release workflow builds it always.
+  # Two of them: GitHub has few Macs, and each that is asked for may be waited for. `fit` is laid out on Windows (above),
+  # and the app itself is built where its scripts changed; the Release workflow builds it always.
   mac:
-    name: Tests and clippy (macOS)
+    name: Tests, ${{ matrix.part }} (macOS)
     needs: changes
     if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [engine, window]
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -355,7 +359,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: macos
+          shared-key: macos-${{ matrix.part }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Test
@@ -363,28 +367,29 @@ jobs:
         # send themselves such a packet run on a real Mac and on Windows.
         env:
           BT_SKIP: multicast::tests::test_v4_received multicast::tests::test_v6_received multicast::tests::bind_multiple_same_port
-        run: python3 tools/tests.py engine window
+        run: python3 tools/tests.py ${{ matrix.part }}
 
       - name: Run the server without a window
+        if: matrix.part == 'window'
         run: python3 -I -X utf8 tools/server_smoke.py target/debug/bolttorrent-server
 
       # what only Windows has: the classic window, the installer, the Windows integration
       - name: Clippy
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'engine' }}
         run: >-
           cargo clippy --locked --release --workspace --exclude bolttorrent --exclude bolttorrent-setup --exclude bolttorrent-winint
           --all-targets -- -D warnings
 
       # Without the last optimisations, as the packages for Linux below: that it is put together and signed is what is asked.
       - name: BoltTorrent.app
-        if: needs.changes.outputs.mac_app == 'true' && inputs.ref == ''
+        if: needs.changes.outputs.mac_app == 'true' && inputs.ref == '' && matrix.part == 'engine'
         run: tools/mac/build.sh --local
 
       - name: Keep what the tests said
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-logs-macOS
+          name: test-logs-macOS-${{ matrix.part }}
           path: target/test-logs/*.txt
           if-no-files-found: ignore
           retention-days: 7
