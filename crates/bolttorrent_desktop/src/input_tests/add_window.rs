@@ -26,19 +26,22 @@ fn in_the_tray(cx: &mut TestAppContext, look: Look) -> Win {
 }
 
 /// BoltTorrent with all that `app::run` sets up around its main window.
-fn with_windows(cx: &mut TestAppContext, look: Look) -> Win {
+pub(super) fn with_windows(cx: &mut TestAppContext, look: Look) -> Win {
     let demo = DemoBackend::without_clock(DemoOptions { theme: ThemePref::Dark, ..Default::default() });
     with_demo(cx, look, Arc::new(demo))
 }
 
 fn with_demo(cx: &mut TestAppContext, look: Look, demo: Arc<DemoBackend>) -> Win {
+    with_the_rest(open_on(cx, look, demo, Prefs::default(), StartOptions::default()))
+}
+
+/// What `app::run` sets up around the main window.
+pub(super) fn with_the_rest(mut w: Win) -> Win {
     mini::IN_TRAY.set(false);
     TOLD.take();
-    let mut w = open_on(cx, look, demo, Prefs::default(), StartOptions::default());
     let model = w.model.clone();
     w.cx.update(|window, cx| {
         let main = window.window_handle();
-        #[cfg(target_os = "linux")]
         crate::app::remember_main(cx);
         mini::init(cx, Some(main), model.clone(), false);
         popout::init(cx, model.clone(), false);
@@ -366,9 +369,8 @@ fn an_update_waits_for_the_small_window(cx: &mut TestAppContext) {
     assert!(!w.update_model_ret(|m, cx| m.update_from_the_tray(cx)));
 }
 
-/// On Linux the main window is not there at all. Asked for from the small one, which closes, it is
-/// made anew; in between BoltTorrent has no window and must not take that for the end.
-#[cfg(target_os = "linux")]
+/// The main window was let go in the tray. Asked for from the small one, which closes, it is made
+/// anew; in between BoltTorrent has no window and must not take that for the end.
 #[gpui_kit::test]
 fn the_small_window_is_not_the_last_one(cx: &mut TestAppContext) {
     let mut w = with_windows(cx, Look::Tablo);
@@ -382,7 +384,7 @@ fn the_small_window_is_not_the_last_one(cx: &mut TestAppContext) {
             end.set(end.get() || cx.windows().is_empty() && !mini::out_of_sight(cx));
         })
         .detach();
-        mini::put_away(cx);
+        mini::put_away(window, cx);
         window.remove_window();
     });
     cx.run_until_parked();

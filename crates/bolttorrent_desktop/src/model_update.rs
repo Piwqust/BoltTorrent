@@ -295,7 +295,8 @@ impl AppModel {
         self.save_what_waits(cx);
         self.save_main_place();
         crate::later::finish();
-        let window = sys::main_stands();
+        let without = crate::views::mini::out_of_sight(cx);
+        let window = sys::main_stands().or(without.then_some(crate::handover::Stood::NOWHERE));
         self.leave_a_note(window);
         self.save_nothing_more();
         self.win.leaving = Leaving::Standing;

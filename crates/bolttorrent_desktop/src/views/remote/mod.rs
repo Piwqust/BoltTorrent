@@ -370,6 +370,13 @@ impl RemoteScreen {
         }
     }
 
+    /// The window goes with the page closed in it (`AppView::leave`), and what was made for it.
+    pub fn leave_window(&mut self) {
+        self.boxes = None;
+        self.add = add::Form::default();
+        (self.menu, self.menu_gone) = (None, None);
+    }
+
     /// Where the keys go when what had the focus is gone (a menu, a question, the form after a
     /// sign-in): the list, or the page itself.
     pub fn home(&self) -> Option<FocusHandle> {

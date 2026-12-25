@@ -61,6 +61,10 @@ pub enum Act {
     Drop(f32, f32),
     /// They leave the window.
     DragOut,
+    /// The main window goes in the tray, without the wait (`mini::let_go`).
+    Tray,
+    /// Another one comes out of there, as hidden from the screen as the first.
+    Show,
     /// Mouse wheel notches over a point: `wheel 300,400 -3` is one notch down at three lines
     /// a notch (Windows' default), as the platform reports it.
     Wheel(f32, f32, f32),
@@ -171,6 +175,8 @@ pub fn parse_acts(s: &str) -> Result<Vec<(u64, Act)>, String> {
                 Act::Drop(x, y)
             }
             "dragout" => Act::DragOut,
+            "tray" => Act::Tray,
+            "show" => Act::Show,
             "wheel" => {
                 let (at, lines) = arg
                     .rsplit_once(' ')
@@ -192,7 +198,7 @@ pub fn parse_acts(s: &str) -> Result<Vec<(u64, Act)>, String> {
             _ => {
                 return Err(format!(
                     "«{verb}»: acts are open, close, air, intake, stats, update, applications, toast, move, walk, pull, down, up, \
-                     click, menu, key, type, wheel, drag, dragto, drop, dragout"
+                     click, menu, key, type, wheel, drag, dragto, drop, dragout, tray, show"
                 ));
             }
         };
@@ -231,6 +237,8 @@ pub fn perform(act: &Act, model: &Entity<AppModel>, window: &mut Window, cx: &mu
     let at = |x: f32, y: f32| point(px(x), px(y));
     let m = Modifiers::default();
     match act {
+        // `app::run` does these two: they are not about what is in a window.
+        Act::Tray | Act::Show => {}
         Act::Open(what) => model.update(cx, |m, cx| m.film_open(what, cx)),
         Act::Close => model.update(cx, |m, cx| m.escape(cx)),
         Act::Mode(kind) => model.update(cx, |m, cx| m.set_mode(*kind, cx)),

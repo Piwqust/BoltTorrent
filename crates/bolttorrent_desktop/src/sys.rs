@@ -112,6 +112,11 @@ mod imp {
         MAIN.0.store(target.0, Ordering::Relaxed);
     }
 
+    /// It is gone. Windows may give its handle to a window of anybody.
+    pub fn forget_main_window() {
+        MAIN.0.store(0, Ordering::Relaxed);
+    }
+
     /// The main window started out of sight and was maximised when it was last used: the first
     /// time it is shown, it is shown so.
     static MAXIMIZED: AtomicBool = AtomicBool::new(false);
@@ -145,6 +150,11 @@ mod imp {
     /// The main window while it exists.
     pub fn main_window() -> Option<HWND> {
         MAIN.get()
+    }
+
+    /// The same, for a film of it.
+    pub fn main_target() -> Option<WindowTarget> {
+        main_window().map(|hwnd| WindowTarget(hwnd as usize))
     }
 
     /// The main window is in the tray: hidden, not merely minimised.

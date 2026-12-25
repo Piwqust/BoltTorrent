@@ -42,7 +42,7 @@ pub(crate) mod ui;
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc, time::UNIX_EPOCH};
 
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputState, Position};
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::{
     Anchor, App, AppContext as _, Bounds, Context, DragMoveEvent, Entity, FocusHandle,
@@ -305,6 +305,8 @@ pub struct ClassicView {
     table_focus: FocusHandle,
     /// The filter box of the toolbar, made on the first draw (an input needs the window).
     search: Option<Entity<InputState>>,
+    /// Where the caret was in it, if it had the keys in a window that is gone (`leave_window`).
+    search_back: Option<Position>,
     search_lang: Option<Lang>,
     subs: Vec<Subscription>,
     scroll: ScrollHandle,
@@ -451,6 +453,7 @@ impl ClassicView {
             focus: cx.focus_handle(),
             table_focus: cx.focus_handle().tab_stop(true).tab_index(0),
             search: None,
+            search_back: None,
             search_lang: None,
             subs: Vec::new(),
             scroll,

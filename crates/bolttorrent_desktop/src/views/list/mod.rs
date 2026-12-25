@@ -34,10 +34,10 @@ use std::{
     time::{Instant, UNIX_EPOCH},
 };
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, Position};
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, DragMoveEvent, Entity,
-    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    FocusHandle, Focusable as _, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     actions, anchored, deferred, div, prelude::FluentBuilder as _, px,
@@ -281,6 +281,8 @@ pub struct ListView {
     menu_focus: FocusHandle,
     /// Made on the first draw, which has the window an input needs.
     search: Option<Entity<InputState>>,
+    /// Where the caret was in it, if it had the keys in a window that is gone (`leave_window`).
+    search_back: Option<Position>,
     /// The language of the search box's placeholder.
     /// The search box's placeholder.
     search_words: &'static str,
@@ -381,6 +383,7 @@ impl ListView {
             focus: cx.focus_handle().tab_stop(true).tab_index(0),
             menu_focus: cx.focus_handle(),
             search: None,
+            search_back: None,
             search_words: L("Find in the list", "Найти в списке"),
             subs: Vec::new(),
             asked: Vec::new(),
@@ -473,7 +476,20 @@ impl ListView {
         );
         self.search = Some(state.clone());
         self.search_words = words;
+        if let Some(at) = self.search_back.take() {
+            state.update(cx, |s, cx| s.set_cursor_position(at, window, cx));
+        }
         state
+    }
+
+    /// The window goes (`AppView::leave`), and what was made for it, with what was only worked out.
+    pub fn leave_window(&mut self, window: &Window, cx: &App) {
+        let had = self.search.take().filter(|s| s.focus_handle(cx).is_focused(window));
+        self.search_back = had.map(|s| s.read(cx).cursor_position());
+        self.subs.clear();
+        (self.popup, self.popup_gone, self.menu_of, self.closed_by) = (None, None, None, None);
+        (self.hovered, self.gathered) = (None, None);
+        self.shown = Vec::new();
     }
 
     /// From the search box to what it found: Enter or ↓.

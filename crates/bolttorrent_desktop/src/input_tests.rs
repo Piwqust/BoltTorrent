@@ -129,9 +129,11 @@ mod polish_fix_window;
 /// Issue #46: files from links.
 mod links;
 mod pane_columns;
-/// The window's frame on Linux, and its way into the tray.
+/// The window's frame on Linux.
 #[cfg(target_os = "linux")]
 mod linux;
+/// The main window goes in the tray, and the next one has what was in it.
+mod tray;
 
 /// The text boxes made so far, in the order they were made.
 #[derive(Clone, Default)]
@@ -941,37 +943,50 @@ fn first_hash(w: &mut Win) -> String {
     })
 }
 
+/// Runs `check` in a window of its own, which goes into the tray and comes back in the middle: the
+/// next one's boxes take text too, and none of those that were made for the first is left.
+fn in_two_windows(cx: &mut TestAppContext, check: fn(&mut Win, &mut Vec<String>)) {
+    let mut w = add_window::with_windows(cx, Look::Tablo);
+    let mut out = Vec::new();
+    check(&mut w, &mut out);
+    let mut w = w.through_the_tray();
+    check(&mut w, &mut out);
+    assert_clean(out);
+}
+
 #[gpui_kit::test]
 fn every_box_of_both_main_layouts_takes_text(cx: &mut TestAppContext) {
-    let mut out = Vec::new();
-    let mut w = open(cx, Look::Tablo);
-    let n = w.sweep("Tablo", &mut out);
-    assert!(n >= 1, "Tablo shows its search box");
-    w.update_model(|m, cx| m.set_look(Look::Classic, cx));
-    let n = w.sweep("Classic", &mut out);
-    assert!(n >= 1, "Classic shows its filter box");
-    assert_clean(out);
+    in_two_windows(cx, |w, out| {
+        w.update_model(|m, cx| m.set_look(Look::Tablo, cx));
+        let n = w.sweep("Tablo", out);
+        assert!(n >= 1, "Tablo shows its search box");
+        w.update_model(|m, cx| m.set_look(Look::Classic, cx));
+        let n = w.sweep("Classic", out);
+        assert!(n >= 1, "Classic shows its filter box");
+    });
 }
 
 #[gpui_kit::test]
 fn every_box_of_every_settings_section_takes_text(cx: &mut TestAppContext) {
-    let mut out = Vec::new();
-    let mut w = open(cx, Look::Tablo);
-    let under: Vec<TextBox> = w.boxes_on_screen().into_iter().map(|(b, _)| b).collect();
-    let mut total = 0;
-    for sec in crate::model::SettingsSection::ALL {
-        w.update_model(|m, cx| m.open_settings(true, Some(sec), cx));
-        total += w.sweep_except(&format!("Settings → {sec:?}"), &under, &mut out);
-    }
-    assert!(total > 10, "only {total} boxes in Settings");
-    assert_clean(out);
+    in_two_windows(cx, |w, out| {
+        let under: Vec<TextBox> = w.boxes_on_screen().into_iter().map(|(b, _)| b).collect();
+        let mut total = 0;
+        for sec in crate::model::SettingsSection::ALL {
+            w.update_model(|m, cx| m.open_settings(true, Some(sec), cx));
+            total += w.sweep_except(&format!("Settings → {sec:?}"), &under, out);
+        }
+        assert!(total > 10, "only {total} boxes in Settings");
+        w.update_model(|m, cx| m.open_settings(false, None, cx));
+    });
 }
 
 #[gpui_kit::test]
 fn every_box_of_the_dialogs_takes_text(cx: &mut TestAppContext) {
-    let mut out = Vec::new();
-    let mut w = open(cx, Look::Tablo);
-    let hash = first_hash(&mut w);
+    in_two_windows(cx, sweep_dialogs);
+}
+
+fn sweep_dialogs(w: &mut Win, out: &mut Vec<String>) {
+    let hash = first_hash(w);
     type Step = Box<dyn Fn(&mut AppModel, &mut Context<AppModel>)>;
     let gate = |source: Option<crate::api::Source>| -> Step {
         Box::new(move |m, cx| {
@@ -1046,37 +1061,36 @@ fn every_box_of_the_dialogs_takes_text(cx: &mut TestAppContext) {
     for (place, show, hide) in places {
         let under: Vec<TextBox> = w.boxes_on_screen().into_iter().map(|(b, _)| b).collect();
         w.update_model(|m, cx| show(m, cx));
-        let n = w.sweep_except(place, &under, &mut out);
+        let n = w.sweep_except(place, &under, out);
         // A magnet waits for its metadata, and the plugins list has no box of its own.
         if n == 0 && !matches!(place, "Add (a magnet)" | "Search plugins") {
             out.push(format!("{place}: no text box on screen"));
         }
         w.update_model(|m, cx| hide(m, cx));
     }
-    assert_clean(out);
 }
 
 #[gpui_kit::test]
 fn every_box_of_the_details_takes_text_in_both_looks(cx: &mut TestAppContext) {
-    let mut out = Vec::new();
-    let mut w = open(cx, Look::Tablo);
-    let hash = first_hash(&mut w);
-    for tab in crate::model::DetailsTab::ALL {
-        let h = hash.clone();
-        w.update_model(|m, cx| m.open_details(Some(h), Some(tab), cx));
-        w.sweep(&format!("Tablo details → {tab:?}"), &mut out);
-    }
-    w.update_model(|m, cx| m.set_look(Look::Classic, cx));
-    for tab in crate::model::PaneTab::ALL {
-        let h = hash.clone();
-        w.update_model(|m, cx| {
-            m.select(Some(h), cx);
-            m.pane_tab = tab;
-            cx.notify();
-        });
-        w.sweep(&format!("Classic pane → {tab:?}"), &mut out);
-    }
-    assert_clean(out);
+    in_two_windows(cx, |w, out| {
+        let hash = first_hash(w);
+        w.update_model(|m, cx| m.set_look(Look::Tablo, cx));
+        for tab in crate::model::DetailsTab::ALL {
+            let h = hash.clone();
+            w.update_model(|m, cx| m.open_details(Some(h), Some(tab), cx));
+            w.sweep(&format!("Tablo details → {tab:?}"), out);
+        }
+        w.update_model(|m, cx| m.set_look(Look::Classic, cx));
+        for tab in crate::model::PaneTab::ALL {
+            let h = hash.clone();
+            w.update_model(|m, cx| {
+                m.select(Some(h), cx);
+                m.pane_tab = tab;
+                cx.notify();
+            });
+            w.sweep(&format!("Classic pane → {tab:?}"), out);
+        }
+    });
 }
 
 // ---- Settings, «Группы» (round 11) ---------------------------------------------------------

@@ -30,6 +30,10 @@ pub fn window_target(_: &Window) -> Option<WindowTarget> {
     None
 }
 pub fn set_main_window(_: WindowTarget) {}
+pub fn forget_main_window() {}
+pub fn main_target() -> Option<WindowTarget> {
+    None
+}
 pub fn main_in_tray() -> bool {
     false
 }

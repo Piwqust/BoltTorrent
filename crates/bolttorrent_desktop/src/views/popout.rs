@@ -44,6 +44,8 @@ struct Popouts {
     model: Entity<AppModel>,
     offscreen: bool,
     open: HashMap<Panel, Pop>,
+    /// What was in the windows that went with the main one, for the next ones.
+    kept: HashMap<Panel, Entity<PopView>>,
     /// Asked for, and GPUI is still making their windows.
     opening: HashSet<Panel>,
     /// They are out of sight now, with the main window or under the lock.
@@ -99,6 +101,7 @@ pub fn init(cx: &mut App, model: Entity<AppModel>, offscreen: bool) {
         model,
         offscreen,
         open: HashMap::new(),
+        kept: HashMap::new(),
         opening: HashSet::new(),
         away,
         waiting: false,
@@ -115,7 +118,7 @@ pub fn sync(cx: &mut App) {
     };
     let m = s.model.read(cx);
     let shown = m.shown;
-    let away = m.win.locked || (!s.offscreen && sys::main_in_tray());
+    let away = m.win.locked || (!s.offscreen && super::mini::main_in_tray(cx));
     if away != s.away {
         let s = cx.global_mut::<Popouts>();
         s.away = away;
@@ -283,7 +286,11 @@ fn open_as(
             cx.defer(move |cx| close(cx, panel));
             false
         });
-        let view = cx.new(|cx| PopView::new(model, panel, offscreen, window, cx));
+        let view = match cx.global_mut::<Popouts>().kept.remove(&panel) {
+            Some(view) => view,
+            None => cx.new(|cx| PopView::new(model, panel, offscreen, cx)),
+        };
+        view.update(cx, |v, cx| v.settle(window, cx));
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx);
         cx.new(|cx| {
@@ -401,9 +408,18 @@ fn close_all_quietly(cx: &mut App) {
         return;
     }
     let state = cx.global_mut::<Popouts>();
-    let open: Vec<AnyWindowHandle> = state.open.drain().map(|(_, p)| p.window).collect();
-    for h in open {
-        let _ = h.update(cx, |_, window, _| window.remove_window());
+    let open: Vec<(Panel, Pop)> = state.open.drain().collect();
+    for (panel, p) in open {
+        let view = p.window.update(cx, |_, window, cx| {
+            window.remove_window();
+            let root = window.root::<gpui_kit::base::Root>()??;
+            let view = root.read(cx).view().clone().downcast::<PopView>().ok()?;
+            view.update(cx, |v, cx| v.leave(window, cx));
+            Some(view)
+        });
+        if let Ok(Some(view)) = view {
+            cx.global_mut::<Popouts>().kept.insert(panel, view);
+        }
     }
 }
 
@@ -424,6 +440,7 @@ fn raise(cx: &mut App, panel: Panel) {
 struct PopView {
     model: Entity<AppModel>,
     panel: Panel,
+    offscreen: bool,
     body: AnyView,
     /// The details shown (the details' window): its file list gives the Files tab its count.
     details: Option<Entity<DetailsView>>,
@@ -433,17 +450,15 @@ struct PopView {
     /// The language of the window's title.
     lang: Lang,
     _subs: Vec<Subscription>,
+    /// What listens to the window itself (`settle`).
+    hung: Vec<Subscription>,
 }
 
 impl PopView {
-    fn new(
-        model: Entity<AppModel>,
-        panel: Panel,
-        offscreen: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let mut subs = vec![cx.observe(&model, |_, _, cx| cx.notify())];
+    /// What is made for the window: when it opens, and when it takes what another one had.
+    fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let offscreen = self.offscreen;
+        let mut subs = Vec::new();
         if !offscreen {
             subs.push(cx.observe_window_bounds(window, |this, window, cx| {
                 let b = window.window_bounds().get_bounds();
@@ -470,6 +485,39 @@ impl PopView {
                 });
             }));
         }
+        if let Some(seen) = self.details.clone() {
+            // Minimized, nobody sees them: their loads wait.
+            seen.update(cx, |d, cx| d.set_own_shown(true, cx));
+            subs.push(window.observe_window_visibility(move |v, _, cx| {
+                seen.update(cx, |d, cx| d.set_own_shown(offscreen || v.is_visible(), cx));
+            }));
+        }
+        self.hung = subs;
+        // Its title is in the language of the moment.
+        self.lang = lang();
+    }
+
+    /// The window goes with the main one, and what was made for it.
+    fn leave(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.hung.clear();
+        if let Some(d) = &self.details {
+            d.update(cx, |d, cx| {
+                d.leave_window(window, cx);
+                d.set_own_shown(false, cx);
+            });
+        }
+        if let Some(s) = &self.stats {
+            s.update(cx, |s, _| s.leave_window());
+        }
+    }
+
+    fn new(
+        model: Entity<AppModel>,
+        panel: Panel,
+        offscreen: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut subs = vec![cx.observe(&model, |_, _, cx| cx.notify())];
         let mut stats = None;
         let (body, details): (AnyView, Option<Entity<DetailsView>>) = match panel {
             Panel::Stats => {
@@ -492,23 +540,20 @@ impl PopView {
                 });
                 // The tabs' counts follow what the details load (the file list).
                 subs.push(cx.observe(&d, |_, _, cx| cx.notify()));
-                // Minimized, nobody sees them: their loads wait.
-                let seen = d.clone();
-                subs.push(window.observe_window_visibility(move |v, _, cx| {
-                    seen.update(cx, |d, cx| d.set_own_shown(offscreen || v.is_visible(), cx));
-                }));
                 (d.clone().into(), Some(d))
             }
         };
         Self {
             model,
             panel,
+            offscreen,
             body,
             details,
             stats,
             focus: cx.focus_handle(),
             lang: lang(),
             _subs: subs,
+            hung: Vec::new(),
         }
     }
 

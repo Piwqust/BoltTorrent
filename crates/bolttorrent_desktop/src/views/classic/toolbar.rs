@@ -8,7 +8,7 @@ use crate::motion::touch::Touch as _;
 use crate::theme::{KeyStop as _, Words as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
-    Anchor, AnyElement, AppContext as _, Context, Entity, Focusable as _, FontWeight,
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
     px,
@@ -508,6 +508,24 @@ impl ClassicView {
         }
     }
 
+    /// The window goes (`AppView::leave`), and what was made for it, with what was only worked out.
+    pub fn leave_window(&mut self, window: &Window, cx: &App) {
+        let had = self.search.take().filter(|s| s.focus_handle(cx).is_focused(window));
+        self.search_back = had.map(|s| s.read(cx).cursor_position());
+        self.subs.clear();
+        self.naming = None;
+        (self.row_menu, self.bar) = (None, None);
+        self.speed = Default::default();
+        (self.walk, self.menu_peek) = (None, false);
+        self.alt.forget();
+        self.hovered = None;
+        self.sites.take();
+        self.tally.take();
+        self.kept = None;
+        // The table takes the keys, as it does when the window opens, or the box that had them.
+        self.focus_taken = false;
+    }
+
     /// The filter box's state and its wiring to `AppModel::search`, made on the first draw.
     fn ensure_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         if let Some(s) = &self.search {
@@ -581,6 +599,9 @@ impl ClassicView {
         }));
         self.search = Some(state.clone());
         self.search_lang = Some(lang());
+        if let Some(at) = self.search_back.take() {
+            state.update(cx, |s, cx| s.set_cursor_position(at, window, cx));
+        }
         state
     }
 

@@ -72,7 +72,11 @@ impl Dock {
     }
 }
 
-pub fn install(_: &Window, cx: &mut App, model: &Entity<AppModel>, tx: Sender<WindowAction>) {
+/// The Dock's icon is there with the window and without it.
+pub fn take_window(_: &Window, _: &mut App) {}
+pub fn leave_window(_: &mut App) {}
+
+pub fn install(cx: &mut App, model: &Entity<AppModel>, tx: Sender<WindowAction>) {
     macro_rules! ask {
         ($($action:ty => $task:expr),* $(,)?) => {$({
             let tx = tx.clone();

@@ -52,6 +52,15 @@ pub struct Extra {
     fill_box: Option<String>,
 }
 
+impl Extra {
+    pub(super) fn leave_window(&mut self, cx: &App) {
+        (self.menu, self.file_menu) = (None, None);
+        if let Some(s) = self.source_box.take() {
+            self.fill_box = Some(s.read(cx).value().into());
+        }
+    }
+}
+
 struct PeerMenu {
     at: Point<Pixels>,
     addr: String,

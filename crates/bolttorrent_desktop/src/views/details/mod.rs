@@ -52,7 +52,7 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, Position, TextareaState};
 use gpui_kit::{
     AnyElement, AppContext as _, AsyncApp, Context, Div, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, ScrollHandle,
@@ -206,6 +206,9 @@ pub struct DetailsView {
     clear_trackers_box: bool,
 
     inputs: Option<Inputs>,
+    /// The file filter and the new trackers, typed in a window that is gone, and where the caret was
+    /// in the one that had the keys (`leave_window`).
+    typed: [(SharedString, Option<Position>); 2],
     /// The torrent and language the boxes were filled for.
     inputs_for: Option<(String, Lang)>,
     /// What the boxes were filled with: a box that still says it was not touched, and follows
@@ -358,6 +361,7 @@ impl DetailsView {
             tracker_rows: None,
             clear_trackers_box: false,
             inputs: None,
+            typed: Default::default(),
             inputs_for: None,
             filled: Default::default(),
             edit: Default::default(),

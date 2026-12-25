@@ -165,6 +165,16 @@ pub struct PluginsDialog {
 const UNDO_FOR: u32 = 6;
 
 impl PluginsDialog {
+    /// The window goes with the dialog closed in it (`AppView::leave`), and what was made for it.
+    /// Links that were typed and not installed yet wait for the next box.
+    pub fn leave_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(link) = self.link.take() {
+            let left: String = link.read(cx).value().into();
+            self.link_left = Some(left).filter(|l| !l.is_empty());
+        }
+        self._subs.clear();
+    }
+
     pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
         // A plugin that only waits for its «Undo» to pass goes before the app does.

@@ -221,26 +221,49 @@ mod win {
         }
     }
 
-    pub fn install(
-        window: &Window,
-        cx: &mut App,
-        model: &Entity<AppModel>,
-        tx: Sender<WindowAction>,
-    ) {
-        if let Err(e) = write_jump_list() {
+    /// Once a run, before the first window (`take_window`).
+    pub fn install(cx: &mut App, model: &Entity<AppModel>, tx: Sender<WindowAction>) {
+        cx.set_global(Shell {
+            tx,
+            button: None,
+            jump_list: false,
+            progress: TaskbarState::None,
+            quiet: false,
+            last: None,
+        });
+        let_go_at_quit(cx);
+        cx.observe(model, |model, cx| {
+            if let Some(snapshot) = model.read(cx).snap.clone() {
+                cx.global_mut::<Shell>().sync(snapshot);
+            }
+        })
+        .detach();
+    }
+
+    /// The main window is there: its button in the taskbar shows the progress and has buttons of
+    /// its own. The jump list is written with the first one.
+    pub fn take_window(window: &Window, cx: &mut App) {
+        if !cx.has_global::<Shell>() {
+            return;
+        }
+        if !std::mem::replace(&mut cx.global_mut::<Shell>().jump_list, true)
+            && let Err(e) = write_jump_list()
+        {
             tracing::warn!("Could not write the BoltTorrent jump list: {e:#}");
         }
-        if let Err(e) = install_taskbar(window, cx, model, tx) {
+        if let Err(e) = take_button(window, cx) {
             tracing::warn!("Could not install BoltTorrent taskbar integration: {e:#}");
         }
     }
 
-    fn install_taskbar(
-        window: &Window,
-        cx: &mut App,
-        model: &Entity<AppModel>,
-        tx: Sender<WindowAction>,
-    ) -> anyhow::Result<()> {
+    /// It goes, and its button with it.
+    pub fn leave_window(cx: &mut App) {
+        if cx.has_global::<Shell>() {
+            cx.global_mut::<Shell>().button = None;
+        }
+    }
+
+    fn take_button(window: &Window, cx: &mut App) -> anyhow::Result<()> {
         let handle = HasWindowHandle::window_handle(window).map_err(|e| anyhow::anyhow!("{e}"))?;
         let RawWindowHandle::Win32(handle) = handle.as_raw() else {
             anyhow::bail!("Expected a Win32 window handle");
@@ -249,6 +272,7 @@ mod win {
         let created = unsafe { RegisterWindowMessageW(w!("TaskbarButtonCreated")) };
         anyhow::ensure!(created != 0, "Could not register TaskbarButtonCreated");
         let toolbar = Toolbar::new()?;
+        let tx = cx.global::<Shell>().tx.clone();
         let callback = Box::into_raw(Box::new(Subclass { created, tx }));
         if !unsafe { SetWindowSubclass(hwnd, Some(subclass), SUBCLASS_ID, callback as usize) }
             .as_bool()
@@ -259,23 +283,10 @@ mod win {
             return Err(std::io::Error::last_os_error().into());
         }
 
-        cx.set_global(Shell {
-            hwnd,
-            toolbar,
-            progress: TaskbarState::None,
-            quiet: false,
-            last: None,
-            taskbar: None,
-        });
-        let_go_at_quit(cx);
+        let shell = cx.global_mut::<Shell>();
+        shell.button = Some(Button { hwnd, toolbar, taskbar: None });
         // The button may already exist if Explorer sent its notification during window creation.
-        cx.global_mut::<Shell>().refresh().ok();
-        cx.observe(model, |model, cx| {
-            if let Some(snapshot) = model.read(cx).snap.clone() {
-                cx.global_mut::<Shell>().sync(snapshot);
-            }
-        })
-        .detach();
+        shell.refresh().ok();
         Ok(())
     }
 
@@ -283,7 +294,7 @@ mod win {
     /// unloaded the taskbar's library by then, and letting go of its object crashes (#80).
     fn let_go_at_quit(cx: &mut App) {
         cx.on_app_quit(|cx| {
-            cx.global_mut::<Shell>().taskbar = None;
+            cx.global_mut::<Shell>().button = None;
             std::future::ready(())
         })
         .detach();
@@ -298,12 +309,10 @@ mod win {
             tracing::warn!("Could not write the BoltTorrent jump list: {e:#}");
         }
         let shell = cx.global::<Shell>();
-        let buttons = std::array::from_fn::<_, { BUTTONS.len() }, _>(|i| {
-            shell.toolbar.button(i, shell.quiet)
-        });
-        if let Some(taskbar) = &shell.taskbar
-            && let Err(e) = unsafe { taskbar.ThumbBarUpdateButtons(shell.hwnd, &buttons) }
-        {
+        let Some(Button { hwnd, toolbar, taskbar: Some(taskbar) }) = &shell.button else { return };
+        let buttons =
+            std::array::from_fn::<_, { BUTTONS.len() }, _>(|i| toolbar.button(i, shell.quiet));
+        if let Err(e) = unsafe { taskbar.ThumbBarUpdateButtons(*hwnd, &buttons) } {
             tracing::debug!("Could not update the taskbar buttons: {e}");
         }
     }
@@ -317,9 +326,10 @@ mod win {
     static ENDING: AtomicBool = AtomicBool::new(false);
 
     /// The user logs off or Windows shuts down: the program is ended right after its quit
-    /// callbacks (`App::on_app_quit`), and nothing after the window's loop runs.
+    /// callbacks (`App::on_app_quit`), and nothing after the window's loop runs. While the main
+    /// window is not there nobody hears it said, and Windows is asked.
     pub fn session_ending() -> bool {
-        ENDING.load(Ordering::Relaxed)
+        ENDING.load(Ordering::Relaxed) || bolttorrent_services::sys::windows_is_closing()
     }
 
     struct Subclass {
@@ -364,11 +374,20 @@ mod win {
     }
 
     struct Shell {
-        hwnd: HWND,
-        toolbar: Toolbar,
+        tx: Sender<WindowAction>,
+        /// None while the main window is not there.
+        button: Option<Button>,
+        jump_list: bool,
         progress: TaskbarState,
         quiet: bool,
         last: Option<Arc<Snapshot>>,
+    }
+
+    /// The main window's button in the taskbar.
+    struct Button {
+        hwnd: HWND,
+        toolbar: Toolbar,
+        /// There once Explorer has made the button.
         taskbar: Option<ITaskbarList3>,
     }
 
@@ -376,21 +395,22 @@ mod win {
 
     impl Shell {
         fn refresh(&mut self) -> windows::core::Result<()> {
-            self.taskbar = None;
+            let (quiet, progress) = (self.quiet, self.progress);
+            let Some(button) = &mut self.button else { return Ok(()) };
+            button.taskbar = None;
             unsafe {
                 let taskbar: ITaskbarList3 =
                     CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)?;
                 taskbar.HrInit()?;
                 let buttons = std::array::from_fn::<_, { BUTTONS.len() }, _>(|i| {
-                    self.toolbar.button(i, self.quiet)
+                    button.toolbar.button(i, quiet)
                 });
                 // A notification queued during installation can follow a successful initial add.
                 let toolbar = taskbar
-                    .ThumbBarAddButtons(self.hwnd, &buttons)
-                    .or_else(|_| taskbar.ThumbBarUpdateButtons(self.hwnd, &buttons));
-                let progress = self.apply_progress(&taskbar, true);
-                self.taskbar = Some(taskbar);
-                toolbar.and(progress)
+                    .ThumbBarAddButtons(button.hwnd, &buttons)
+                    .or_else(|_| taskbar.ThumbBarUpdateButtons(button.hwnd, &buttons));
+                button.taskbar = Some(taskbar);
+                toolbar.and(button.apply_progress(progress, true))
             }
         }
 
@@ -409,30 +429,33 @@ mod win {
                 let overlay_changed = matches!(self.progress, TaskbarState::Error(..))
                     != matches!(progress, TaskbarState::Error(..));
                 self.progress = progress;
-                if let Some(taskbar) = &self.taskbar
-                    && let Err(e) = self.apply_progress(taskbar, overlay_changed)
+                if let Some(button) = &self.button
+                    && let Err(e) = button.apply_progress(progress, overlay_changed)
                 {
                     tracing::debug!("Could not update taskbar progress: {e}");
                 }
             }
             if self.quiet != quiet {
                 self.quiet = quiet;
-                let button = self.toolbar.button(2, quiet);
-                if let Some(taskbar) = &self.taskbar
-                    && let Err(e) = unsafe { taskbar.ThumbBarUpdateButtons(self.hwnd, &[button]) }
+                if let Some(Button { hwnd, toolbar, taskbar: Some(taskbar) }) = &self.button
+                    && let Err(e) =
+                        unsafe { taskbar.ThumbBarUpdateButtons(*hwnd, &[toolbar.button(2, quiet)]) }
                 {
                     tracing::debug!("Could not update the quiet mode taskbar button: {e}");
                 }
             }
         }
+    }
 
+    impl Button {
         fn apply_progress(
             &self,
-            taskbar: &ITaskbarList3,
+            progress: TaskbarState,
             overlay_changed: bool,
         ) -> windows::core::Result<()> {
             use TaskbarState::*;
-            let (flag, value) = match self.progress {
+            let Some(taskbar) = &self.taskbar else { return Ok(()) };
+            let (flag, value) = match progress {
                 None => (TBPF_NOPROGRESS, Option::None),
                 Checking => (TBPF_INDETERMINATE, Option::None),
                 Normal(done, total) => (TBPF_NORMAL, Some((done, total))),
@@ -661,17 +684,21 @@ mod win {
                 let taskbar: ITaskbarList3 =
                     unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER) }.unwrap();
                 cx.set_global(Shell {
-                    hwnd: HWND::default(),
-                    toolbar: Toolbar::new().unwrap(),
+                    tx: async_channel::unbounded().0,
+                    button: Some(Button {
+                        hwnd: HWND::default(),
+                        toolbar: Toolbar::new().unwrap(),
+                        taskbar: Some(taskbar),
+                    }),
+                    jump_list: false,
                     progress: TaskbarState::None,
                     quiet: false,
                     last: None,
-                    taskbar: Some(taskbar),
                 });
                 let_go_at_quit(cx);
             });
             cx.quit();
-            cx.update(|cx| assert!(cx.global::<Shell>().taskbar.is_none()));
+            cx.update(|cx| assert!(cx.global::<Shell>().button.is_none()));
         }
     }
 }
@@ -689,12 +716,13 @@ mod win {
     }
 
     pub fn install(
-        _: &gpui_kit::Window,
         _: &mut gpui_kit::App,
         _: &gpui_kit::Entity<crate::model::AppModel>,
         _: async_channel::Sender<crate::tray::WindowAction>,
     ) {
     }
+    pub fn take_window(_: &gpui_kit::Window, _: &mut gpui_kit::App) {}
+    pub fn leave_window(_: &mut gpui_kit::App) {}
 }
 
 pub use win::*;

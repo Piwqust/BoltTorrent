@@ -223,6 +223,10 @@ pub struct Comment {
 }
 
 impl Comment {
+    pub(super) fn leave_window(&mut self) {
+        self.menu = None;
+    }
+
     pub fn of(raw: Option<&str>) -> Self {
         Self {
             text: raw.and_then(Prepared::new).map(Rc::new),

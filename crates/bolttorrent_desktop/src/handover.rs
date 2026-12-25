@@ -44,6 +44,12 @@ pub struct Stood {
     pub front: bool,
 }
 
+#[cfg(windows)]
+impl Stood {
+    /// In the tray, and let go of there: BoltTorrent runs without it (`mini::let_go`).
+    pub const NOWHERE: Stood = Stood { hwnd: 0, rect: [0; 4], how: How::Away, front: false };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum How {

@@ -245,6 +245,13 @@ pub struct HeroView {
 }
 
 impl HeroView {
+    /// The window goes (`AppView::leave`), and what was made for it.
+    pub fn leave_window(&mut self) {
+        (self.menu, self.menu_gone, self.menu_back) = (None, None, None);
+        self.span_open = false;
+        (self.drag, self.hover, self.hover_mark) = (None, None, None);
+    }
+
     pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
         Self {

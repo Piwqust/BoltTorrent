@@ -13,6 +13,9 @@ items into the signed update file. -->
 
 - BoltTorrent takes much less memory, most of all with a long list. What it used to keep ready for each torrent all day it keeps now
   only while that torrent has work: a torrent that is seeded and that nobody asks for costs next to nothing.
+- In the tray BoltTorrent takes a few megabytes. Half a minute after the window went there it is put away altogether, and the video card's
+  driver with it. Open it again and everything is as you left it: the torrent, the filters, the place in the list, the word you were typing.
+  Started in the tray, it makes no window until you ask for one. After a start the window comes up sooner.
 - While a long list loads at a start, no download begins before the queue has a place for it. Some began for a second and were stopped again.
 - After a start a long list reaches its trackers in seconds. A tracker that is down is found out once for all the torrents that have it and
   no longer keeps the others waiting: with a thousand torrents, each with three dead trackers and one that works, the one that works

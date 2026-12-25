@@ -263,6 +263,12 @@ impl AppModel {
         self.remote_open || self.dialog_open()
     }
 
+    /// Something is open that only the window it is in has: what was typed into a dialog, the page
+    /// of a remote server. Under the lock every dialog is closed.
+    pub fn holds_the_window(&self) -> bool {
+        self.remote_open || self.keys_open || self.dialog_without_lock()
+    }
+
     /// The page of a remote server has the window, with no dialog over it.
     pub fn remote_on_top(&self) -> bool {
         self.remote_open && !self.dialog_open()
@@ -288,6 +294,10 @@ impl AppModel {
     }
 
     fn dialog_under_keys(&self) -> bool {
+        self.win.locked || self.dialog_without_lock()
+    }
+
+    fn dialog_without_lock(&self) -> bool {
         self.palette_open
             || self.picking_look
             || self.gate_here()
@@ -310,7 +320,6 @@ impl AppModel {
             || self.achievements_open
             || self.plugins_open
             || self.win.confirm.is_some()
-            || self.win.locked
     }
 
     /// Every dialog closes at once (the lock comes over the window).

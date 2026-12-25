@@ -258,6 +258,13 @@ impl StatsView {
         }
     }
 
+    /// The window goes (`AppView::leave`), and what was made for it.
+    pub fn leave_window(&mut self) {
+        (self.focus_back, self.held_focus) = (None, false);
+        self.month.leave_window();
+        (self.hours_hover, self.hours_last, self.day_hover) = (None, None, None);
+    }
+
     /// The page as its window hangs it up: laid out once for each change of its own, and taken
     /// as it was while something else in the window moves, the trophies and the chart under the
     /// pointer first of all.
@@ -288,6 +295,12 @@ impl StatsView {
     #[cfg(test)]
     pub fn acts(&self, cx: &gpui_kit::App) -> Vec<(super::achievements::art::Place, super::achievements::play::Act)> {
         self.stage.read(cx).acts()
+    }
+
+    /// And what of them is in the window.
+    #[cfg(test)]
+    pub fn painted(&self, cx: &gpui_kit::App) -> Vec<(super::achievements::art::Place, u32)> {
+        self.stage.read(cx).painted()
     }
 
     /// The light or the card of the chart is on its way.

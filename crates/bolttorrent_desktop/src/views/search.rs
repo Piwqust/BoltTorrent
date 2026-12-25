@@ -308,6 +308,19 @@ impl SearchView {
         }
     }
 
+    /// The window goes with the dialog closed in it (`AppView::leave`), and what was made for it.
+    /// What was found stays, and what the boxes said is put into the next ones.
+    pub fn leave_window(&mut self, cx: &mut Context<Self>) {
+        if self.query.is_some() {
+            self.pending_text = Some(self.text(cx));
+        }
+        self.query = None;
+        self.boxes.clear();
+        self._subs.clear();
+        self.synced_tab = None;
+        self.menus.close();
+    }
+
     fn ensure_query(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         if let Some(q) = &self.query {
             return q.clone();

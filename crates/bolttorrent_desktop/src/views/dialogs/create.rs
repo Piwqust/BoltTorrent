@@ -285,6 +285,12 @@ impl CreateView {
             .then(|| self.model.read(cx).open_kind(NETS[self.net]))
     }
 
+    /// The window goes with the dialog closed in it (`AppView::leave`), and what was made for it.
+    pub fn leave_window(&mut self) {
+        self.inputs = None;
+        self.menus = Menus::default();
+    }
+
     fn ensure_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.inputs.is_some() {
             return;

@@ -18,12 +18,14 @@ use crate::{
     appearance::MotionPref,
     model::StartOptions,
     prefs::{Look, Prefs},
-    views::achievements::{
-        art::{self, Place, Shown},
-        play::Act,
-        stage::Stage,
+    views::{
+        achievements::{
+            art::{self, Place, Shown},
+            play::Act,
+            stage::Stage,
+        },
+        stats::StatsView,
     },
-    views::stats::StatsView,
 };
 
 /// The frames of one act: the calm loop begins there.
@@ -163,6 +165,29 @@ fn an_award_arrives_once_when_it_is_seen(cx: &mut TestAppContext) {
         w.settle();
     }
     assert_eq!(w.cx.update(|_, cx| art::held(art::Room::Stats, cx)), 0);
+}
+
+/// The page is open, and its window goes in the tray with a frame it still owes the trophy. In the next
+/// one the trophy goes on.
+#[gpui_kit::test]
+fn the_trophies_go_on_in_the_next_window(cx: &mut TestAppContext) {
+    let mut w = super::add_window::with_the_rest(on(cx, Look::Tablo, Scenario::Plain, None));
+    full_motion(&mut w);
+    w.update_model(|m, cx| m.open_stats(cx));
+    let goes_on = |w: &mut Win| {
+        let first = on_page(w, StatsView::painted);
+        (0..500).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            // Nobody draws the window but the frames it was asked for.
+            w.cx.update(|window, cx| window.simulate_next_frame(cx));
+            w.settle();
+            !first.is_empty() && on_page(w, StatsView::painted) != first
+        })
+    };
+    w.frames(3);
+    assert!(goes_on(&mut w));
+    let mut w = w.through_the_tray();
+    assert!(goes_on(&mut w), "it stands still");
 }
 
 /// With reduced motion nothing plays, and the award counts as seen all the same.

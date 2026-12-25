@@ -71,6 +71,13 @@ pub struct TitleBarView {
 struct TabMove(TabId);
 
 impl TitleBarView {
+    /// The window goes (`AppView::leave`), and what was made for it.
+    pub fn leave_window(&mut self) {
+        self.rename = None;
+        (self.menu, self.menu_gone) = (None, None);
+        self.speed = Default::default();
+    }
+
     pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
         Self {

@@ -54,6 +54,16 @@ pub fn set_main_window(target: WindowTarget) {
     MAIN.store(target.0, Ordering::Relaxed);
 }
 
+/// It is gone, and its address may be another window's.
+pub fn forget_main_window() {
+    MAIN.store(0, Ordering::Relaxed);
+}
+
+/// The same, for a film of it.
+pub fn main_target() -> Option<WindowTarget> {
+    main_window().map(|_| WindowTarget(MAIN.load(Ordering::Relaxed)))
+}
+
 fn main_window() -> Option<Retained<NSWindow>> {
     match MAIN.load(Ordering::Relaxed) {
         0 => None,

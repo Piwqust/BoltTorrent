@@ -3,6 +3,28 @@
 use super::*;
 
 impl DetailsView {
+    /// The window goes (`AppView::leave`), and what was made for it. The boxes of Options save, as
+    /// when they are left; what was typed for something still to be pressed comes back.
+    pub fn leave_window(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.save_boxes(cx);
+        if let Some(i) = self.inputs.take() {
+            let (q, new) = (i.files_q.read(cx), i.trackers.read(cx));
+            let had = |h: FocusHandle, at: Position| h.is_focused(window).then_some(at);
+            self.typed = [
+                (q.value(), had(q.focus_handle(cx), q.cursor_position())),
+                (new.value(), had(new.focus_handle(cx), new.cursor_position())),
+            ];
+        }
+        self.inputs_for = None;
+        self.subs.clear();
+        self.own_open = Default::default();
+        (self.renaming, self.popup) = (None, None);
+        self.popup_gone.set(None);
+        (self.file_hover, self.file_key) = (None, None);
+        self.comment.leave_window();
+        self.extra.leave_window(cx);
+    }
+
     pub(super) fn ensure_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.inputs.is_some() {
             return;
@@ -26,8 +48,13 @@ impl DetailsView {
         let ratio = make(cx);
         let idle = make(cx);
         let files_q = make(cx);
+        let [(files_typed, files_back), (trackers_typed, trackers_back)] = std::mem::take(&mut self.typed);
         files_q.update(cx, |s, cx| {
-            s.set_placeholder(L("Find a file", "Найти файл"), window, cx)
+            s.set_placeholder(L("Find a file", "Найти файл"), window, cx);
+            s.set_value(files_typed, window, cx);
+            if let Some(at) = files_back {
+                s.set_cursor_position(at, window, cx);
+            }
         });
         // A box of Options saves on Enter and when it is left (`options.rs`).
         for (s, f) in [
@@ -72,8 +99,13 @@ impl DetailsView {
             ));
         }
         let trackers = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder("udp://tracker.example.org:1337/announce")
+            TextareaState::new(window, cx)
+                .placeholder("udp://tracker.example.org:1337/announce")
+                .default_value(trackers_typed)
         });
+        if let Some(at) = trackers_back {
+            trackers.update(cx, |s, cx| s.set_cursor_position(at, window, cx));
+        }
         self.subs
             .push(cx.subscribe(&trackers, |_, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {

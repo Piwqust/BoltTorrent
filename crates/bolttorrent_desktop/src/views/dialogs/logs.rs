@@ -222,6 +222,11 @@ impl LogsView {
         }
     }
 
+    /// The window goes with the dialog closed in it (`AppView::leave`), and what was made for it.
+    pub fn leave_window(&mut self) {
+        (self.query, self._sub) = (None, None);
+    }
+
     fn ensure_query(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         if let Some(q) = &self.query {
             return q.clone();

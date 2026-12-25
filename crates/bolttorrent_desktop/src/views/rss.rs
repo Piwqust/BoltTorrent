@@ -112,6 +112,8 @@ pub struct RssView {
     draft: Option<Draft>,
     /// Counts the pages opened: the boxes are filled anew for each.
     page: u64,
+    /// What the filter said in a window that is gone (`leave_window`).
+    filter_was: String,
     /// The folder a rule saves to and what the disk says of it, for the page it was asked on.
     disk: RefCell<(u64, String, Option<DirLook>)>,
     filled: u64,
@@ -210,6 +212,7 @@ impl RssView {
             draft: None,
             page: 0,
             disk: RefCell::default(),
+            filter_was: String::new(),
             filled: 0,
             refreshing: None,
             confirm: None,
@@ -250,13 +253,27 @@ impl RssView {
         }
     }
 
+    /// The window goes with the dialog closed in it (`AppView::leave`), and what was made for it. A
+    /// rule being written stays, and is put into the next boxes.
+    pub fn leave_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(i) = self.inputs.take() {
+            self.filter_was = i.filter.read(cx).value().into();
+        }
+        self.filled = u64::MAX;
+        self.renaming = None;
+        self.menus.close();
+    }
+
     fn ensure_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.inputs.is_some() {
             return;
         }
         let add_url = cx.new(|cx| InputState::new(window, cx).placeholder("https://\u{2026}/rss"));
+        let words = std::mem::take(&mut self.filter_was);
         let filter = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(L("Filter by name", "Фильтр по названию"))
+            InputState::new(window, cx)
+                .placeholder(L("Filter by name", "Фильтр по названию"))
+                .default_value(words)
         });
         let name = cx.new(|cx| {
             InputState::new(window, cx).placeholder(L(

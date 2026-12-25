@@ -359,10 +359,9 @@ fn run_live(mut args: cli::Args) -> anyhow::Result<i32> {
     let services = Services::new(engine, handle.clone(), &config_path, logging, mode);
     let (win_tx, win_rx) = async_channel::unbounded::<WindowAction>();
     let backend = LiveBackend::new(services.clone(), handle.clone(), win_tx.clone());
-    let starts_minimized =
-        !offscreen
-            && !args.shown
-            && (args.minimized || services.app_settings().start_minimized);
+    // Off screen only when it is asked for by name: to see what BoltTorrent takes in the tray.
+    let starts_minimized = !args.shown
+        && (args.minimized || !offscreen && services.app_settings().start_minimized);
     #[cfg(windows)]
     let again = again_args(&config_path, offscreen);
     let mut options = run_options(args, Some(data_dir.join("window.json")));

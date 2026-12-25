@@ -92,39 +92,3 @@ fn a_desktop_with_its_own_frame_gets_no_second_one(cx: &mut TestAppContext) {
         }
     }
 }
-
-/// No program can hide its window on Wayland: into the tray it goes for good, the panels with it,
-/// and what comes back is a new window on the same list, where the user was.
-#[gpui_kit::test]
-fn out_of_the_tray_comes_a_new_window_on_the_same_list(cx: &mut TestAppContext) {
-    use crate::views::mini;
-    let mut w = open(cx, Look::Tablo);
-    let model = w.model.clone();
-    w.cx.update(|window, cx| {
-        crate::app::remember_main(cx);
-        mini::init(cx, Some(window.window_handle()), model.clone(), false);
-        crate::views::popout::init(cx, model.clone(), false);
-        model.update(cx, |m, cx| m.set_mode(Kind::Air, cx));
-        assert!(!mini::out_of_sight(cx));
-        mini::put_away(cx);
-        window.remove_window();
-    });
-    cx.run_until_parked();
-    assert_eq!(cx.windows().len(), 0);
-    assert!(cx.update(|cx| mini::out_of_sight(cx)));
-    assert!(!cx.read(|cx| model.read(cx).shown), "nothing is drawn for nobody");
-
-    // Two calls at once (the icon and a link) make one window.
-    cx.update(|cx| {
-        mini::show_main(cx);
-        mini::show_main(cx);
-    });
-    cx.run_until_parked();
-    assert_eq!(cx.windows().len(), 1);
-    cx.update(|cx| {
-        assert!(!mini::out_of_sight(cx));
-        assert_eq!(mini::main_window(cx), cx.windows().first().copied());
-        assert!(model.read(cx).shown);
-        assert_eq!(model.read(cx).mode, Kind::Air);
-    });
-}

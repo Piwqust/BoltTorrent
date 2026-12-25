@@ -313,6 +313,12 @@ pub struct MonthPick {
     at: std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<Pixels>>>,
 }
 
+impl MonthPick {
+    pub(super) fn leave_window(&mut self) {
+        (self.menu, self.gone) = (None, None);
+    }
+}
+
 impl StatsView {
     fn open_months(&mut self, all: Vec<NaiveDate>, shown: NaiveDate, window: &mut Window, cx: &mut Context<Self>) {
         let now = month_start(crate::clock::local().date_naive());

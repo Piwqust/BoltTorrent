@@ -31,7 +31,7 @@ use std::{
 
 use gpui_kit::{
     AnyElement, App, AsyncApp, AvailableSpace, Bounds, ContentMask, Context, Entity, Global, Hsla, IntoElement,
-    ParentElement as _, Pixels, Point, Render, Styled as _, WeakEntity, Window, canvas, div, fill, px,
+    ParentElement as _, Pixels, Point, Render, Styled as _, WeakEntity, Window, WindowId, canvas, div, fill, px,
     size,
 };
 
@@ -216,9 +216,10 @@ pub struct Stage {
     pointer: (Point<Pixels>, Instant),
     /// When the page was drawn last: after a while without it somebody has just opened it.
     last: Option<Instant>,
-    /// The frames painted last; a new one is asked for when a play has another.
+    /// The frames painted last; a new one is asked for when a play has another, of the window it is
+    /// in: one that is gone (`mini::let_go`) sends none any more.
     painted: HashMap<Place, u32>,
-    asked: bool,
+    asked: Option<WindowId>,
     /// Drawn since the clock last looked, and whether the clock runs (`keep`).
     drawn: bool,
     kept: bool,
@@ -242,7 +243,7 @@ impl Stage {
             pointer: (Point::default(), Instant::now()),
             last: None,
             painted: HashMap::new(),
-            asked: false,
+            asked: None,
             drawn: false,
             kept: false,
             offscreen: false,
@@ -405,6 +406,12 @@ impl Stage {
         self.plays.keys().filter_map(|p| Some((*p, self.frame(*p, now)?.tick()))).collect()
     }
 
+    /// The frames that are in the window.
+    #[cfg(test)]
+    pub fn painted(&self) -> Vec<(Place, u32)> {
+        self.painted.iter().map(|(place, tick)| (*place, *tick)).collect()
+    }
+
     /// What the large one does or is about to.
     #[cfg(test)]
     pub fn next_act(&self) -> Option<super::play::Act> {
@@ -502,7 +509,8 @@ impl Stage {
             });
             out.push((mask, trophy));
         }
-        if !self.painted.is_empty() && !std::mem::replace(&mut self.asked, true) {
+        let here = window.window_handle().window_id();
+        if !self.painted.is_empty() && self.asked.replace(here) != Some(here) {
             again(cx.weak_entity(), window);
         }
         self.drawn = true;
@@ -550,7 +558,7 @@ fn again(stage: WeakEntity<Stage>, window: &mut Window) {
             this.wait(now, cx);
             let due = (this.painted.iter()).any(|(place, t)| this.frame(*place, now).map(|f| f.tick()) != Some(*t));
             if due {
-                this.asked = false;
+                this.asked = None;
                 cx.notify();
             }
             due

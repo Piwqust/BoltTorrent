@@ -318,6 +318,18 @@ impl GateView {
         self.focus.handle.clone()
     }
 
+    /// The window goes with the dialog closed in it (`AppView::leave`), and what was made for it.
+    pub fn leave_window(&mut self, cx: &mut Context<Self>) {
+        self.inputs = None;
+        self.menus = Menus::default();
+        self.forget_folders();
+        self.folders = Default::default();
+        self.seen = None;
+        self.one = self.blank(cx);
+        self.all.clear();
+        self.at = None;
+    }
+
     fn ensure_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.inputs.is_some() {
             return;

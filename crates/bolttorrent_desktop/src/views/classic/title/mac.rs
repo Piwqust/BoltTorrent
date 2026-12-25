@@ -159,11 +159,7 @@ fn forward(action: Box<dyn Action>, cx: &mut App) {
         return;
     }
     mini::show_main(cx);
-    let Some(main) = mini::main_window(cx) else { return };
-    cx.spawn(async move |cx: &mut AsyncApp| {
-        let _ = main.update(cx, |_, window, cx| window.dispatch_action(action, cx));
-    })
-    .detach();
+    mini::in_main(cx, move |window, cx| window.dispatch_action(action, cx));
 }
 
 /// The window's own side of the bar. Classic takes these commands at its root; here they are
