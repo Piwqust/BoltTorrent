@@ -1142,8 +1142,8 @@ impl Backend for LiveBackend {
         self.call(async move |s| s.update_plugins().await)
     }
 
-    fn find_start(&self, query: String, category: String) -> Call<u64> {
-        self.call(async move |s| s.find_start(&query, &category).await)
+    fn find_start(&self, query: String, category: String, scope: SearchScope) -> Call<u64> {
+        self.call(async move |s| s.find_start_in(&query, &category, scope).await)
     }
 
     fn plugin_search_poll(&self, job: u64, from: usize) -> Call<PluginSearchPage> {

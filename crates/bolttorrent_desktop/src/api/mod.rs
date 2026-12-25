@@ -19,6 +19,7 @@ use std::{path::PathBuf, sync::Arc};
 use futures::future::BoxFuture;
 
 pub use bolttorrent_core::{Batch, CompleteFile, CompleteReport, TorrentMeta};
+pub use bolttorrent_services::SearchScope;
 pub use dir_look::DirLook;
 pub use remote::{RemoteApi, RemoteCall};
 pub use types::*;
@@ -448,9 +449,9 @@ pub trait Backend: Send + Sync + 'static {
     fn uninstall_plugin(&self, id: &str) -> Call<()>;
     /// Installs newer versions from the official index; returns what was updated.
     fn update_plugins(&self) -> Call<Vec<PluginUpdated>>;
-    /// Asks every source that is on and knows `category` (indexers, plugins, the built-in one),
-    /// each on its own; returns the search to poll.
-    fn find_start(&self, query: String, category: String) -> Call<u64>;
+    /// Asks the sources in `scope` that know `category`, each on its own; returns the search to
+    /// poll.
+    fn find_start(&self, query: String, category: String, scope: SearchScope) -> Call<u64>;
     fn plugin_search_poll(&self, job: u64, from: usize) -> Call<PluginSearchPage>;
     fn plugin_search_stop(&self, job: u64) -> Call<()>;
     /// The plugin downloads its result itself; returns the saved .torrent's path.

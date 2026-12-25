@@ -23,6 +23,23 @@ const ARCHIVE_ROWS: &str = "100";
 pub const ARCHIVE: &str = "Internet Archive";
 const ARCHIVE_SITE: &str = "https://archive.org";
 
+/// Which sources a search asks.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum SearchScope {
+    /// Enabled indexers, enabled plugins, and the built-in archive when it is on.
+    #[default]
+    Enabled,
+    /// All installed plugins (even disabled ones), enabled indexers, and the archive.
+    All,
+    /// The built-in Internet Archive only.
+    Archive,
+    /// One Torznab indexer, by name.
+    Indexer(String),
+    /// One Python search plugin, by id (works even while disabled).
+    Plugin(String),
+}
+
 /// Whether the Archive is asked: as chosen; left alone, while no other source is on.
 pub fn archive_on(chosen: Option<bool>, others: bool) -> bool {
     chosen.unwrap_or(!others)
@@ -117,21 +134,61 @@ fn read_archive(text: &str, site: &str) -> anyhow::Result<Vec<Hit>> {
 impl crate::Services {
     /// Asks every source that is on and knows `category`; returns the search to poll.
     pub async fn find_start(&self, query: &str, category: &str) -> anyhow::Result<u64> {
-        self.find_start_at(query, category, ARCHIVE_SITE).await
+        self.find_start_in(query, category, SearchScope::Enabled).await
     }
 
-    async fn find_start_at(&self, query: &str, category: &str, site: &str) -> anyhow::Result<u64> {
+    /// Asks the sources in `scope` that know `category`; returns the search to poll.
+    pub async fn find_start_in(
+        &self,
+        query: &str,
+        category: &str,
+        scope: SearchScope,
+    ) -> anyhow::Result<u64> {
+        self.find_start_at(query, category, ARCHIVE_SITE, scope).await
+    }
+
+    async fn find_start_at(
+        &self,
+        query: &str,
+        category: &str,
+        site: &str,
+        scope: SearchScope,
+    ) -> anyhow::Result<u64> {
         let cat = meta::category(category).unwrap_or("all");
         let st = &self.state;
         // Torznab has no pictures: asked without a category, an indexer gives everything.
         let torznab = meta::torznab_category(cat);
-        let mut indexers = st.indexers.list();
-        indexers.retain(|i| i.enabled);
-        let any_indexer = !indexers.is_empty();
-        indexers.retain(|_| cat == "all" || torznab.is_some());
-        let plugins = st.plugins.chosen(cat).await;
-        let others = any_indexer || plugins.usable();
-        let archive_too = archive_on(st.plugins.settings().archive, others) && media(cat).is_some();
+        let cat_ok = cat == "all" || torznab.is_some();
+        let (indexers, plugins, archive_too) = match scope {
+            SearchScope::Enabled => {
+                let mut indexers = st.indexers.list();
+                indexers.retain(|i| i.enabled);
+                let any_indexer = !indexers.is_empty();
+                indexers.retain(|_| cat_ok);
+                let plugins = st.plugins.chosen(cat, crate::plugins::Pick::Enabled).await;
+                let others = any_indexer || plugins.usable();
+                let archive_too =
+                    archive_on(st.plugins.settings().archive, others) && media(cat).is_some();
+                (indexers, plugins, archive_too)
+            }
+            SearchScope::All => {
+                let mut indexers = st.indexers.list();
+                indexers.retain(|i| i.enabled && cat_ok);
+                let plugins = st.plugins.chosen(cat, crate::plugins::Pick::All).await;
+                (indexers, plugins, media(cat).is_some())
+            }
+            SearchScope::Archive => {
+                (Vec::new(), crate::plugins::Chosen::empty(), media(cat).is_some())
+            }
+            SearchScope::Indexer(name) => {
+                let mut indexers = st.indexers.list();
+                indexers.retain(|i| i.name == name && cat_ok);
+                (indexers, crate::plugins::Chosen::empty(), false)
+            }
+            SearchScope::Plugin(id) => {
+                (Vec::new(), st.plugins.chosen(cat, crate::plugins::Pick::Only(vec![id])).await, false)
+            }
+        };
 
         let mut waiting: Vec<String> = indexers.iter().map(|i| i.name.clone()).collect();
         waiting.extend(plugins.names());
@@ -245,7 +302,10 @@ mod tests {
         let s = Services { state: offline_state(dir.path()) };
         let of = |n: &str| indexer(n, format!("{base}/{}", n.to_lowercase()));
         s.set_indexers(vec![of("Slow"), of("Broken"), of("Fast")]).unwrap();
-        let id = s.find_start_at("one", "all", &base).await.unwrap();
+        let id = s
+            .find_start_at("one", "all", &base, SearchScope::Enabled)
+            .await
+            .unwrap();
         let page = until(&s, id, |p| p.running == 1).await;
         assert_eq!(page.waiting, ["Slow"]);
         assert_eq!(page.hits.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["Fast one"]);
@@ -272,20 +332,110 @@ mod tests {
         .await;
         let dir = tempfile::tempdir().unwrap();
         let s = Services { state: offline_state(dir.path()) };
-        let id = s.find_start_at("Living dead", "movies", &base).await.unwrap();
+        let id = s
+            .find_start_at("Living dead", "movies", &base, SearchScope::Enabled)
+            .await
+            .unwrap();
         let page = until(&s, id, |p| p.running == 0).await;
         assert_eq!((page.hits.len(), page.asked), (3, 1));
         assert_eq!(page.hits[0].indexer, ARCHIVE);
         // Nothing of the kind there: nobody is asked.
-        let id = s.find_start_at("Living dead", "anime", &base).await.unwrap();
+        let id = s
+            .find_start_at("Living dead", "anime", &base, SearchScope::Enabled)
+            .await
+            .unwrap();
         assert_eq!(s.plugin_search_poll(id, 0).unwrap().asked, 0);
         // An indexer of the user's own: the Archive is left alone, unless it was switched on.
         s.set_indexers(vec![indexer("Mine", format!("{base}/fast"))]).unwrap();
-        let id = s.find_start_at("Living dead", "all", &base).await.unwrap();
+        let id = s
+            .find_start_at("Living dead", "all", &base, SearchScope::Enabled)
+            .await
+            .unwrap();
         assert_eq!(until(&s, id, |p| p.running == 0).await.hits.len(), 1);
         s.set_plugin_settings(PluginSettings { archive: Some(true), ..Default::default() }).unwrap();
-        let id = s.find_start_at("Living dead", "all", &base).await.unwrap();
+        let id = s
+            .find_start_at("Living dead", "all", &base, SearchScope::Enabled)
+            .await
+            .unwrap();
         assert_eq!(until(&s, id, |p| p.running == 0).await.hits.len(), 4);
         assert_eq!(asked.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn search_scope_serde_roundtrip() {
+        let cases = [
+            SearchScope::Enabled,
+            SearchScope::All,
+            SearchScope::Archive,
+            SearchScope::Indexer("Jackett".into()),
+            SearchScope::Plugin("openfilms".into()),
+        ];
+        for scope in cases {
+            let json = serde_json::to_string(&scope).unwrap();
+            let back: SearchScope = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, scope, "{json}");
+        }
+        assert_eq!(SearchScope::default(), SearchScope::Enabled);
+    }
+
+    #[tokio::test]
+    async fn find_start_in_respects_scope() {
+        let base = serve(|path| match path {
+            p if p.starts_with("/advancedsearch.php") => Reply::ok(ANSWER),
+            _ => Reply::ok(FEED),
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let search_dir = dir.path().join("data/search");
+        std::fs::create_dir_all(search_dir.join("engines")).unwrap();
+        std::fs::write(search_dir.join("engines/off.py"), "not valid python\n").unwrap();
+        std::fs::write(
+            search_dir.join("plugins.json"),
+            serde_json::json!({
+                "plugins": [{
+                    "id": "off",
+                    "name": "Off",
+                    "enabled": false,
+                    "error": "broken"
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let s = Services { state: offline_state(dir.path()) };
+        s.set_indexers(vec![
+            indexer("Mine", format!("{base}/fast")),
+            Indexer { enabled: false, ..indexer("Other", format!("{base}/fast")) },
+        ])
+        .unwrap();
+
+        let id = s.find_start_at("Living dead", "movies", &base, SearchScope::Archive).await.unwrap();
+        let page = until(&s, id, |p| p.running == 0).await;
+        assert_eq!((page.hits.len(), page.asked, page.errors.len()), (3, 1, 0));
+        assert!(page.hits.iter().all(|h| h.indexer == ARCHIVE));
+
+        let id = s
+            .find_start_at("one", "all", &base, SearchScope::Indexer("Other".into()))
+            .await
+            .unwrap();
+        let page = until(&s, id, |p| p.running == 0).await;
+        assert_eq!((page.hits.len(), page.asked, page.errors.len()), (1, 1, 0));
+        assert_eq!(page.hits[0].indexer, "Other");
+        let id = s
+            .find_start_at("one", "pictures", &base, SearchScope::Indexer("Other".into()))
+            .await
+            .unwrap();
+        assert_eq!(s.plugin_search_poll(id, 0).unwrap().asked, 0);
+
+        let id = s
+            .find_start_at("one", "all", &base, SearchScope::Plugin("off".into()))
+            .await
+            .unwrap();
+        let page = until(&s, id, |p| p.running == 0).await;
+        assert_eq!((page.hits.len(), page.asked, page.errors.len()), (0, 1, 1));
+
+        let id = s.find_start_at("Living dead", "all", &base, SearchScope::All).await.unwrap();
+        let page = until(&s, id, |p| p.running == 0).await;
+        assert_eq!((page.hits.len(), page.asked, page.errors.len()), (4, 3, 1));
     }
 }

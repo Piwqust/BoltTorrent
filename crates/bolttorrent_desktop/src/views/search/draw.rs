@@ -13,7 +13,7 @@ use bolttorrent_services::{ARCHIVE, plugins::meta};
 
 use super::{PYTHON_DOWNLOAD, SearchView, source_name, waiting_text};
 use crate::{
-    api::{Kind, PythonState},
+    api::{Kind, PythonState, SearchScope},
     app::FindTorrent,
     i18n::{L, Lf, count},
     theme::{self, KeyStop as _, Palette, glyph},
@@ -138,6 +138,16 @@ impl Render for SearchView {
     }
 }
 
+/// Caps how many source names are listed in full.
+pub(super) fn summarize_sources(names: &[String], max_shown: usize) -> String {
+    if names.len() <= max_shown {
+        return names.join(crate::i18n::comma());
+    }
+    let shown = names[..max_shown].join(crate::i18n::comma());
+    let left = names.len() - max_shown;
+    Lf!("{shown} and {left} more", "{shown} и ещё {left}")
+}
+
 impl SearchView {
     fn body(
         &mut self,
@@ -181,13 +191,17 @@ impl SearchView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut out = div().flex_1().min_h_0().col();
-        if let Some(n) = self.python_note(p) {
+        let plugin_needs_python =
+            matches!(self.effective_scope(), SearchScope::Plugin(_)) && !self.python_ok();
+        if !(plugin_needs_python && self.tabs.is_empty())
+            && let Some(n) = self.python_note(p)
+        {
             out = out.child(n);
         }
         out = out.child(self.query_bar(query, window, p, cx));
         // Searches from last time are shown, but nothing would answer a new one: say why
         // «Найти» is grey, and how to get something to search with.
-        if !self.can_search() && !self.tabs.is_empty() {
+        if !self.can_search() && !self.tabs.is_empty() && !plugin_needs_python {
             out = out.child(self.no_sources_note(p, cx));
         }
         out = out.children(self.tab_strip(p, cx));
@@ -283,18 +297,31 @@ impl SearchView {
         }
         // Nobody answered at all: that is not «nothing found» yet.
         if t.failed || !t.errors.is_empty() && t.errors.len() as u32 >= t.asked {
-            let why: Vec<String> = t
+            let mut why: Vec<String> = t
                 .errors
                 .iter()
                 .map(|e| format!("{}{colon}{}", source_name(&e.indexer), source_error(&e.error), colon = crate::i18n::colon()))
                 .collect();
+            let text = if why.is_empty() {
+                L("Try again in a moment.", "Повторите поиск чуть позже.").to_owned()
+            } else {
+                const MAX_ERRORS: usize = 6;
+                if why.len() > MAX_ERRORS {
+                    let left = why.len() - MAX_ERRORS;
+                    why.truncate(MAX_ERRORS);
+                    let tail = if left == 1 {
+                        L("and 1 more error", "и ещё 1 ошибка").to_owned()
+                    } else {
+                        Lf!("and {left} more errors", "и ещё ошибок: {left}")
+                    };
+                    why.push(tail);
+                }
+                why.join("\n")
+            };
             return empty_state(
                 glyph::WARNING,
                 L("Nobody answered", "Никто не ответил"),
-                match why.is_empty() {
-                    true => L("Try again in a moment.", "Повторите поиск чуть позже.").to_owned(),
-                    false => why.join("\n"),
-                },
+                text,
                 Some(again("sx-retry-tab", glyph::REFRESH, cx)),
                 p,
             )
@@ -408,10 +435,16 @@ impl SearchView {
             )
     }
 
-    /// Plugins are on but Python can't run them.
+    /// Plugins in the chosen scope can't run because Python isn't available.
     fn python_note(&self, p: &Palette) -> Option<Div> {
         let v = self.plugins.as_ref()?;
-        if self.enabled_plugins().is_empty() || v.python.state == PythonState::Ok {
+        let needs_python = match self.effective_scope() {
+            SearchScope::Enabled => !self.enabled_plugins().is_empty(),
+            SearchScope::All => !self.loadable_plugins().is_empty(),
+            SearchScope::Plugin(_) => true,
+            SearchScope::Archive | SearchScope::Indexer(_) => false,
+        };
+        if !needs_python || v.python.state == PythonState::Ok {
             return None;
         }
         let min = &v.python.min;
@@ -453,14 +486,68 @@ impl SearchView {
     /// Before the first search: who will be asked, a way to more of them, and what was looked for
     /// before.
     fn start_hint(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let mut names = self.enabled_indexers();
-        if self.python_ok() {
-            names.extend(self.enabled_plugins());
-        }
-        let alone = names.is_empty() && self.archive();
-        if self.archive() {
-            names.push(source_name(ARCHIVE).to_owned());
-        }
+        let scope = self.effective_scope();
+        let (names, alone) = match &scope {
+            SearchScope::Enabled => {
+                let mut names = self.enabled_indexers();
+                if self.python_ok() {
+                    names.extend(self.enabled_plugins());
+                }
+                let alone = names.is_empty() && self.archive();
+                if self.archive() {
+                    names.push(source_name(ARCHIVE).to_owned());
+                }
+                (names, alone)
+            }
+            SearchScope::All => {
+                let mut names = self.enabled_indexers();
+                if self.python_ok() {
+                    names.extend(
+                        self.loadable_plugins()
+                            .into_iter()
+                            .map(|p| p.display_name().to_owned()),
+                    );
+                }
+                let alone = names.is_empty();
+                names.push(source_name(ARCHIVE).to_owned());
+                (names, alone)
+            }
+            SearchScope::Archive => (vec![source_name(ARCHIVE).to_owned()], true),
+            SearchScope::Indexer(name) => (vec![name.clone()], false),
+            SearchScope::Plugin(id) => {
+                if !self.python_ok() {
+                    let get = btn(
+                        "sx-start-py",
+                        Btn::Primary,
+                        Size::Md,
+                        Some(glyph::DOWNLOAD),
+                        L("Get Python", "Скачать Python"),
+                        false,
+                        p,
+                    )
+                    .on_click(|_, _, cx| cx.open_url(PYTHON_DOWNLOAD));
+                    return empty_state(
+                        glyph::WARNING,
+                        L("Python is needed", "Нужен Python"),
+                        L(
+                            "This search plugin runs on Python. Install it from python.org, then search again.",
+                            "Этот плагин работает на Python. Установите его с python.org и повторите поиск.",
+                        ),
+                        Some(get.into_any_element()),
+                        p,
+                    )
+                    .debug_selector(|| "sx-start-python".into())
+                    .into_any_element();
+                }
+                let name = self
+                    .loadable_plugins()
+                    .into_iter()
+                    .find(|p| p.id == *id)
+                    .map(|p| p.display_name().to_owned())
+                    .unwrap_or_else(|| id.clone());
+                (vec![name], false)
+            }
+        };
         if names.is_empty() {
             let on = btn("sx-start-on", Btn::Primary, Size::Md, Some(glyph::GLOBE), L("Where to search\u{2026}", "Где искать\u{2026}"), false, p)
                 .on_click(cx.listener(|this, _, _, cx| this.open_plugins(cx)));
@@ -481,52 +568,26 @@ impl SearchView {
             )
             .to_owned()
         } else {
-            let names = names.join(crate::i18n::comma());
+            let names = summarize_sources(&names, 4);
             Lf!(
                 "Type a name and press Enter. We'll look in: {names}.",
                 "Введите название и нажмите Enter. Поищем здесь: {names}.",
             )
         };
-        let add = btn(
-            "sx-start-add",
-            Btn::Ghost,
-            Size::Md,
-            Some(glyph::ADD),
-            L("Add your own sites\u{2026}", "Добавить свои сайты\u{2026}"),
-            false,
-            p,
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.open_plugins(cx)));
-        let hover = p.raise;
-        let recent = self.history.iter().take(5).enumerate().map(|(i, q)| {
-            let words = q.clone();
-            div()
-                .id(("sx-recent", i))
-                .debug_selector(move || format!("sx-recent-{i}"))
-                .px(px(10.))
-                .py(px(5.))
-                .rounded(theme::r(6.))
-                .row(8.)
-                .cursor_pointer()
-                .key_stop()
-                .hover(move |s| s.bg(hover))
-                .text_size(theme::fs(13.))
-                .text_color(p.text_2)
-                .child(div().text_color(p.text_3).child(glyph_el(glyph::HISTORY, 16.)))
-                .child(sf::tab_label(q, 40))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.pending_text = Some(words.clone());
-                    this.focus_query = true;
-                    this.run(Some(words.clone()), cx);
-                }))
+        let under = alone.then(|| {
+            btn(
+                "sx-start-add",
+                Btn::Ghost,
+                Size::Md,
+                Some(glyph::ADD),
+                L("Add your own sites\u{2026}", "Добавить свои сайты\u{2026}"),
+                false,
+                p,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.open_plugins(cx)))
+            .into_any_element()
         });
-        let under = div()
-            .col()
-            .items_center()
-            .gap(px(12.))
-            .when(alone, |d| d.child(add))
-            .when(!self.history.is_empty(), |d| d.child(div().col().children(recent)));
-        empty_state(glyph::FIND, L("What are you looking for?", "Что ищем?"), text, Some(under.into_any_element()), p)
+        empty_state(glyph::FIND, L("What are you looking for?", "Что ищем?"), text, under, p)
             .debug_selector(move || if alone { "sx-start-archive".into() } else { "sx-start".into() })
             .into_any_element()
     }

@@ -250,6 +250,85 @@ mod ui {
         );
         ui.wait_engine(cx, 1100);
     }
+
+    #[gpui_kit::test]
+    fn selecting_a_provider_scopes_start_hint_and_search(cx: &mut TestAppContext) {
+        let (ui, view) = open_search(cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(ui.window, cx);
+        assert!(vcx.debug_bounds("sx-src-sel").is_some(), "provider selector renders");
+
+        ui.act(cx, |_, cx| {
+            view.update(cx, |v, cx| {
+                v.menus.open = Some("sx-src");
+                cx.notify();
+            })
+        });
+        let mut vcx = gpui_kit::VisualTestContext::from_window(ui.window, cx);
+        assert!(vcx.debug_bounds("sx-src-opt-0").is_some());
+        assert!(vcx.debug_bounds("sx-src-opt-1").is_some());
+        assert!(vcx.debug_bounds("sx-src-opt-2").is_some());
+
+        ui.act(cx, |_, cx| {
+            view.update(cx, |v, cx| {
+                v.menus.open = None;
+                v.tabs.clear();
+                v.current = 0;
+                v.scope = SearchScope::Archive;
+                cx.notify();
+            })
+        });
+        let mut vcx = gpui_kit::VisualTestContext::from_window(ui.window, cx);
+        assert!(vcx.debug_bounds("sx-start-archive").is_some());
+
+        ui.act(cx, |_, cx| {
+            view.update(cx, |v, cx| v.run(Some("living dead".into()), cx))
+        });
+        ui.wait_engine(cx, 1200);
+        let (names, scope) = view.read_with(cx, |v, _| {
+            let t = &v.tabs[v.current];
+            (
+                t.results.iter().map(|r| r.indexer.clone()).collect::<Vec<_>>(),
+                t.scope.clone(),
+            )
+        });
+        assert_eq!(scope, SearchScope::Archive);
+        assert!(!names.is_empty() && names.iter().all(|n| n == ARCHIVE), "{names:?}");
+
+        ui.act(cx, |_, cx| {
+            view.update(cx, |v, cx| {
+                v.tabs.clear();
+                v.current = 0;
+                let id = v.loadable_plugins()[0].id.clone();
+                if let Some(pl) = v.plugins.as_mut() {
+                    pl.python.state = PythonState::Missing;
+                }
+                v.scope = SearchScope::Plugin(id);
+                cx.notify();
+            })
+        });
+        assert!(!view.read_with(cx, |v, _| v.can_search()));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(ui.window, cx);
+        assert!(vcx.debug_bounds("sx-start-python").is_some());
+    }
+}
+
+#[test]
+fn summarize_sources_caps_long_lists() {
+    let _g = crate::i18n::own_lang();
+    let list = |names: &[&str]| names.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    crate::i18n::set_lang(crate::i18n::Lang::En);
+    assert_eq!(
+        draw::summarize_sources(&list(&["Internet Archive", "Internet Archive", "Jackett"]), 4),
+        "Internet Archive, Internet Archive, Jackett"
+    );
+    assert_eq!(
+        draw::summarize_sources(&list(&["A", "B", "C", "D"]), 4),
+        "A, B, C, D"
+    );
+    let many: Vec<String> = (1..=74).map(|n| format!("S{n}")).collect();
+    assert_eq!(draw::summarize_sources(&many, 4), "S1, S2, S3, S4 and 70 more");
+    crate::i18n::set_lang(crate::i18n::Lang::Ru);
+    assert_eq!(draw::summarize_sources(&many, 4), "S1, S2, S3, S4 и ещё 70");
 }
 
 #[test]

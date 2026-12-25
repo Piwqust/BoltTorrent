@@ -1269,6 +1269,51 @@ pub fn select<V: 'static>(
     pick: OnPick<V>,
     is_open: bool,
 ) -> AnyElement {
+    let does = select_does(cx, menus, pick);
+    select_box(id, choices, chosen, height, None, None, None, p, window, cx, does, is_open)
+}
+
+/// `select` with a trigger capped at `max_w` (truncating its label) and a scrollable menu
+/// capped at `max_h` tall and `max_w.max(320.)` wide, for long lists of choices.
+/// `divider_after` draws a subtle horizontal line after that 0-based choice index.
+#[allow(clippy::too_many_arguments)]
+pub fn select_capped<V: 'static>(
+    id: &'static str,
+    choices: &[String],
+    chosen: usize,
+    height: f32,
+    max_w: f32,
+    max_h: f32,
+    divider_after: Option<usize>,
+    p: &Palette,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    menus: impl Fn(&mut V) -> &mut Menus + Copy + 'static,
+    pick: OnPick<V>,
+    is_open: bool,
+) -> AnyElement {
+    let does = select_does(cx, menus, pick);
+    select_box(
+        id,
+        choices,
+        chosen,
+        height,
+        Some(max_w),
+        Some(max_h),
+        divider_after,
+        p,
+        window,
+        cx,
+        does,
+        is_open,
+    )
+}
+
+fn select_does<V: 'static>(
+    cx: &mut Context<V>,
+    menus: impl Fn(&mut V) -> &mut Menus + Copy + 'static,
+    pick: OnPick<V>,
+) -> SelectDoes {
     let change = cx.listener(move |this, change: &Change, _, cx| {
         if change(menus(this)) {
             cx.notify();
@@ -1281,8 +1326,7 @@ pub fn select<V: 'static>(
         pick(this, n, window, cx);
         cx.notify();
     });
-    let does = SelectDoes { change: Rc::new(change), pick: Rc::new(pick) };
-    select_box(id, choices, chosen, height, p, window, cx, does, is_open)
+    SelectDoes { change: Rc::new(change), pick: Rc::new(pick) }
 }
 
 /// A change of which list is open; whether it changed anything.
@@ -1307,6 +1351,9 @@ fn select_box(
     choices: &[String],
     chosen: usize,
     height: f32,
+    max_w: Option<f32>,
+    max_h: Option<f32>,
+    divider_after: Option<usize>,
     p: &Palette,
     window: &mut Window,
     cx: &mut App,
@@ -1316,7 +1363,8 @@ fn select_box(
     // Wide enough for the longest choice at the text size in use (about 0.57 em a letter), so
     // picking a longer one does not push its neighbours aside.
     let longest = choices.iter().map(|c| c.chars().count()).max().unwrap_or(4) as f32;
-    let width = (longest * theme::fs(13.).as_f32() * 0.57 + 32.).round();
+    let raw_w = (longest * theme::fs(13.).as_f32() * 0.57 + 32.).round();
+    let width = max_w.map_or(raw_w, |cap| raw_w.min(cap));
     let label = choices.get(chosen).cloned().unwrap_or_default();
     // Where the box was last drawn: whether the list fits under it.
     let seen = window
@@ -1325,10 +1373,23 @@ fn select_box(
         })
         .read(cx)
         .clone();
+    let extra_h = if divider_after.is_some_and(|i| i + 1 < choices.len()) { 9. } else { 0. };
+    let raw_h = list_height(choices.len(), p) + extra_h;
+    let list_h = max_h.map_or(raw_h, |cap| raw_h.min(cap) + 12.);
+    let scroll = max_h.map(|_| {
+        window
+            .use_keyed_state(
+                SharedString::from(format!("{id}-list-scroll")),
+                cx,
+                |_, _| ScrollHandle::new(),
+            )
+            .read(cx)
+            .clone()
+    });
     let up = seen.get().is_some_and(|b| {
         opens_up(
             b,
-            list_height(choices.len(), p),
+            list_h,
             window.viewport_size().height.as_f32(),
         )
     });
@@ -1343,7 +1404,7 @@ fn select_box(
     let (hover_bg, press_bg) = (p.raise_3, press_shade(p.raise_2, p.raise_3, p));
     // As a native select: ↑ and ↓ pick the neighbour, Enter or Space opens the list and puts
     // it away.
-    let (n, by_key) = (choices.len(), does.clone());
+    let (n, by_key, scroll_key) = (choices.len(), does.clone(), scroll.clone());
     let keys = move |e: &KeyDownEvent, window: &mut Window, cx: &mut App| {
         if e.keystroke.modifiers.modified() {
             return;
@@ -1364,6 +1425,9 @@ fn select_box(
         };
         cx.stop_propagation();
         if to < n {
+            if let Some(s) = &scroll_key {
+                s.scroll_to_item(to);
+            }
             (by_key.pick)(&(to, false), window, cx);
         }
     };
@@ -1373,6 +1437,7 @@ fn select_box(
         .debug_selector(move || format!("{id}-sel"))
         .flex_shrink_0()
         .min_w(px(width))
+        .when_some(max_w, |d, cap| d.max_w(px(cap)))
         .h(px(height))
         .pl(px(8.))
         .pr(px(6.))
@@ -1399,8 +1464,14 @@ fn select_box(
                 .left_0()
                 .size_full(),
         )
-        .child(div().min_w_0().whitespace_nowrap().child(label))
-        .child(glyph_el(glyph::CHEVRON_DOWN, 12.).text_color(p.text_2))
+        .child(
+            div()
+                .min_w_0()
+                .whitespace_nowrap()
+                .when(max_w.is_some(), |d| d.truncate())
+                .child(label),
+        )
+        .child(glyph_el(glyph::CHEVRON_DOWN, 12.).flex_shrink_0().text_color(p.text_2))
         .on_mouse_down(
             MouseButton::Left,
             move |e: &MouseDownEvent, window, cx| {
@@ -1425,6 +1496,7 @@ fn select_box(
         let by_press = does.clone();
         let mut card = div()
             .id(SharedString::from(format!("{id}-list")))
+            .relative()
             .when(!leaving, |this| {
                 this.occlude().on_mouse_down_out(move |e: &MouseDownEvent, window, cx| {
                     let at = e.position;
@@ -1440,26 +1512,42 @@ fn select_box(
                 })
             })
             .min_w(px(width))
+            .when_some(max_w, |d, cap| d.max_w(px(cap.max(320.))))
             .flex()
             .flex_col()
-            .p(px(4.))
             .bg(p.menu)
             .border_1()
             .border_color(p.line_2)
-            .rounded(theme::r(8.))
+            .rounded(theme::r(if max_h.is_some() { 10. } else { 8. }))
             .shadow(p.shadow_sm())
             .text_size(theme::fs(13.))
             .font_weight(FontWeight::NORMAL);
+        let mut rows = if let (Some(cap), Some(scroll)) = (max_h, &scroll) {
+            div()
+                .id(SharedString::from(format!("{id}-scroll")))
+                .track_scroll(scroll)
+                .max_h(px(cap))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .px(px(6.))
+                .py(px(2.))
+                .when(raw_h > cap, |d| d.pr(px(14.)))
+        } else {
+            div().id(SharedString::from(format!("{id}-rows"))).flex().flex_col().p(px(4.))
+        };
         for (i, c) in choices.iter().enumerate() {
             let on = i == chosen;
             let pick = does.pick.clone();
-            card = card.child(
+            rows = rows.child(
                 div()
                     .id(SharedString::from(format!("{id}-opt-{i}")))
                     .debug_selector(move || format!("{id}-opt-{i}"))
+                    .flex_shrink_0()
                     .h(theme::menu_line(p))
                     .px(px(8.))
-                    .rounded(theme::r(5.))
+                    .rounded(theme::r(6.))
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -1467,17 +1555,46 @@ fn select_box(
                     .text_color(if on { p.k_text() } else { p.text })
                     .child(
                         div()
+                            .flex_shrink_0()
                             .w(px(12.))
                             .when(on, |this| this.child(glyph_el(glyph::CHECK, 12.))),
                     )
-                    .child(c.clone())
+                    .child(
+                        div()
+                            .when(max_w.is_some(), |d| d.min_w_0().truncate())
+                            .child(c.clone()),
+                    )
                     .when(!leaving, |this| {
                         this.cursor_pointer()
                             .hover(move |s| s.bg(hover))
                             .on_click(move |_, window, cx| pick(&(i, true), window, cx))
                     }),
             );
+            if divider_after == Some(i) && i + 1 < choices.len() {
+                rows = rows.child(
+                    div()
+                        .flex_shrink_0()
+                        .h(px(1.))
+                        .mx(px(8.))
+                        .my(px(4.))
+                        .bg(p.line),
+                );
+            }
         }
+        card = if let Some(s) = scroll {
+            // Inset the scroll track vertically and slightly from the right edge so the thumb
+            // never hugs the rounded corners of the popup card.
+            card.child(
+                div()
+                    .relative()
+                    .my(px(6.))
+                    .mr(px(2.))
+                    .child(rows)
+                    .children(scroll_thumb(&s, p.line_2)),
+            )
+        } else {
+            card.child(rows)
+        };
         // The list's own margins would upset `anchored`'s measuring: the drop moves a child.
         let list = anchored()
             .anchor(if up {
@@ -1487,11 +1604,12 @@ fn select_box(
             })
             .snap_to_window_with_margin(px(4.))
             .child(div().child(motion::drop(card, v, up)));
+        let gap = if max_h.is_some() { 6. } else { 2. };
         let spot = div().absolute().left_0();
         let spot = if up {
-            spot.top(px(-2.))
+            spot.top(px(-gap))
         } else {
-            spot.top(px(height + 2.))
+            spot.top(px(height + gap))
         };
         out = out.child(spot.child(deferred(list).with_priority(3)));
     }

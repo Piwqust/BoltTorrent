@@ -29,7 +29,7 @@ fn words_from_elsewhere_are_searched_at_once(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.search_for("  ubuntu ".into(), cx));
     // The demo has one result kept from last time: more than that is this search's.
     until_drawn(&mut w, "sx-r-4");
-    let b = w.find(&["Name of a release, such as ubuntu 24.04"]);
+    let b = w.find(&["e.g. ubuntu 24.04"]);
     assert_eq!(b.value(&mut w.cx), "ubuntu");
     assert!(w.read(|m| m.search_open && m.search_words.is_none()));
     w.update_model(|m, cx| m.search_for("netinst".into(), cx));
@@ -105,7 +105,7 @@ fn searched(cx: &mut TestAppContext, q: &str, last: &'static str) -> Win {
 }
 
 fn in_box(w: &mut Win) -> bool {
-    let b = w.find(&["Name of a release, such as ubuntu 24.04"]);
+    let b = w.find(&["e.g. ubuntu 24.04"]);
     b.focused(&mut w.cx)
 }
 
@@ -139,7 +139,7 @@ fn the_results_are_walked_with_the_keys(cx: &mut TestAppContext) {
     assert!(!w.drawn("popup") && w.read(|m| m.search_open));
     // A letter starts the next query; Ctrl+F goes back to it.
     w.keys("d");
-    let b = w.find(&["Name of a release, such as ubuntu 24.04"]);
+    let b = w.find(&["e.g. ubuntu 24.04"]);
     assert_eq!(b.value(&mut w.cx), "d");
     assert!(in_box(&mut w));
 }
