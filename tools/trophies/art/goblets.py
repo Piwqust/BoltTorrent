@@ -234,10 +234,15 @@ def rolling_coin(g, at, axis, roll, r, step, show=100):
     h.paint(rim(0.6, star_=True), ("#8e1230", 100, 5), "#f82450")
 
 
-@trophy("ratio_10", fit=(1.0, (256, 498)), acts=True, plays=True)
+@trophy("ratio_10", fit=(1.0, (256, 498)), acts=True, plays=2)
 def ratio_10(t):
     """Tenfold: the gold cup lands, the coins well up in it to the brim, and it stays full. Touched, one of the coins climbs onto
-    the brim and rolls all the way round it; the cup tips after its weight, till the coin topples back into the heap."""
+    the brim and rolls all the way round it; the cup tips after its weight, till the coin topples back into the heap.
+    Or its gold is popcorn: the cup begins to shake, one coin pops, then another, then they all go off at once, and the last one,
+    which nobody waited for, comes down when it is quiet again."""
+    # When each goes off, how long it is in the air, how high, from where and to where.
+    pops = ((20, 36, 74, -18, -44), (36, 38, 104, 30, 58), (46, 40, 132, -52, -20), (51, 36, 90, 8, -72), (55, 42, 144, 44, 26), (60, 38, 110, -24, 40), (64, 38, 126, 62, 84), (70, 36, 84, 6, -46), (75, 56, 136, -10, 8))
+    first, last = pops[0][0], pops[-1][0] + pops[-1][1]
     up_, on_, off_, back_ = 7, 21, 100, 114                  # it gets up, stands on the brim, topples, lies again
     lies, brim = (92, 9 + 360 / 11, 4), 124                 # which of the coins it is
     way = keyed((on_, lies[1] + 26, "go"), (off_, lies[1] - 366), (back_, lies[1] - 360))
@@ -245,7 +250,10 @@ def ratio_10(t):
     c = Goblet(t, GOLD, "#a01a3c", "#f82450", [(130, 98, 0), (124, 190), (98, 262), (24, 312, 0)],
                [(20, 300, 0), (33, 322), (18, 344), (64, 388, 0)], spin=270,
                play=dict(r=lambda f: 7 * sin(way(f - 3)) * tips(f), d=lambda f: (-14 * sin(way(f - 3)) * tips(f), 0.0),
-                         squash=lambda f: 0.022 * cos(way(f - 3)) * tips(f) + ring(f, back_, 0.05, 20, 0.09) - 0.02 * during(f, 0, on_, 9)))
+                         squash=lambda f: 0.022 * cos(way(f - 3)) * tips(f) + ring(f, back_, 0.05, 20, 0.09) - 0.02 * during(f, 0, on_, 9)),
+               anew=dict(k=anew(t, (0, 1), (first, 0.90), (44, 0.80), (last - 17, 0.80), (last + 3, 0.965), (last + 19, 1), (END, 1)),
+                         r=lambda f: (0.5 + 1.3 * smooth((f - 14) / 34)) * during(f, 2, 100, 14) * math.sin(0.78 * f) + ring(f, last, -2.6, 26, 0.075) * (1 - smooth((f - 152) / 22)),
+                         squash=lambda f: 0.03 * during(f, 4, first, 6) + sum(ring(f, b, 0.032, 15, 0.13) for b, *_ in pops) + ring(f, last, 0.05, 20, 0.09) * (1 - smooth((f - 152) / 22))))
     s, r = c.s, radius(c.prof)
     c.back([(122, 128), (158, 74), (198, 100), (182, 160), (150, 190), (162, 226), (108, 246)], 16)
 
@@ -301,6 +309,9 @@ def ratio_10(t):
     rise = come(t, (0, 92), (50, 92), (78, -7), (92, 3), (104, 0), (END, 0))
     if t.plays:
         rise = (lambda f: -ring(f, back_, 9, 18, 0.11) - 4 * during(f, 1, up_ + 6, 6))
+    if t.again:
+        # The heap bubbles.
+        rise = (lambda f: -5 * during(f, 8, 100, 12) - 3.4 * during(f, 12, 104, 12) * math.sin(0.62 * f) - ring(f, last, 9, 18, 0.11) * (1 - smooth((f - 152) / 22)))
     heap = c.layer("heap")
     heap.mask = join(arc(CX, 99, 118, 118 * sin(PITCH), 0, 180, 6), Path([(120, -20) * 3, (392, -20) * 3], False))
     up = heap.group(pivot=(CX, 98), d=B(lambda f: (0, rise(f)), 3), o=K((0, 0, "hold"), (48, 100, "hold"), (END, 100)) if t.enters else 100)
@@ -327,6 +338,18 @@ def ratio_10(t):
         t.layers.remove(front)
         t.layers.append(front)
         spark(t, CX - 40, 60, 92, 34, parent=c.root, dur=40)
+    elif t.again:
+        for i, (b, dur, h, x0, x1) in enumerate(pops):
+            e = b + dur
+            l = t.layer("popped", c.root, pivot=(0, 0), ip=b, op=e, d=B(lambda f, b=b, dur=dur, h=h, x0=x0, x1=x1: (CX + lerp(x0, x1, (f - b) / dur), 84 - h * 4 * ((f - b) / dur) * (1 - (f - b) / dur)), 2, b, e),
+                        s=B(lambda f, i=i, b=b: (100 + 14 * math.sin(math.pi * (f - b) / dur), (100 + 14 * math.sin(math.pi * (f - b) / dur)) * max(abs(math.cos((f - b) * (0.21 + 0.02 * (i % 3)))), 0.17)), 2, b, e), r=B(lambda f, i=i, b=b: (-1) ** i * (6 + 1.2 * (f - b)), 4, b, e))
+            coins(30 if i < len(pops) - 1 else 36)(l, 0)
+            if i in (1, 4):
+                l.fill(star(0, 0, 14, 6.4, 5, round_out=1.5), "#f82450")
+        t.layers.remove(front)
+        t.layers.append(front)
+        spark(t, CX + 8, 74, last - 2, 60, parent=c.root, dur=30, tint="#ffe27a")
+        spark(t, 146, 122, last + 8, 32, parent=c.root, dur=36)
     elif t.plays:
         runs(front, True)
         spark(t, 330, 78, back_ + 1, 38, parent=c.root, dur=36)
