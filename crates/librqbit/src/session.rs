@@ -3688,6 +3688,39 @@ mod tests {
         session.stop().await;
     }
 
+    /// The caller keeps the list of torrents, and the session saves which pieces are there: each torrent has a number
+    /// of its own all the same, and a number is free once its torrent is gone.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn torrents_have_their_numbers_when_only_pieces_are_saved() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let options = SessionOptions {
+            dht: None,
+            disable_local_service_discovery: true,
+            listen: None,
+            persistence: Some(super::SessionPersistenceConfig::Json { folder: Some(tmp.path().join("saved")) }),
+            disable_persistence_restore: true,
+            fastresume: true,
+            ..Default::default()
+        };
+        let session = Session::new_with_opts(tmp.path().join("files"), options).await.unwrap();
+        let torrent = |name: char| {
+            let pieces = "a".repeat(20);
+            bytes::Bytes::from(format!("d4:infod6:lengthi4e4:name1:{name}12:piece lengthi16384e6:pieces20:{pieces}ee"))
+        };
+        let add = async |name: char| {
+            let opts = AddTorrentOptions { overwrite: true, ..Default::default() };
+            let added = session.add_torrent(AddTorrent::from_bytes(torrent(name)), Some(opts)).await.unwrap();
+            let AddTorrentResponse::Added(id, handle) = added else { panic!("{name} is not there yet") };
+            handle.wait_until_initialized().await.unwrap();
+            id
+        };
+        assert_eq!([add('a').await, add('b').await, add('c').await], [0, 1, 2]);
+        session.delete(super::TorrentIdOrHash::Id(2), false).await.unwrap();
+        assert_eq!(add('d').await, 2);
+        assert_eq!(session.with_torrents(|all| all.count()), 3);
+        session.stop().await;
+    }
+
     #[test]
     fn test_is_bare_info_hash() {
         assert!(is_bare_info_hash(

@@ -36,6 +36,8 @@ pub struct JsonSessionPersistenceStore {
     output_folder: PathBuf,
     db_filename: PathBuf,
     db_content: tokio::sync::RwLock<SerializedSessionDatabase>,
+    /// BoltTorrent: with `bitfields_only` this is all that is kept of the torrents.
+    hashes: parking_lot::Mutex<HashMap<TorrentId, Id20>>,
     spawner: BlockingSpawner,
     /// By torrent, the bitfields on their way to the disk.
     flushes: parking_lot::Mutex<HashMap<Id20, Arc<PendingFlushes>>>,
@@ -88,6 +90,7 @@ impl JsonSessionPersistenceStore {
             db_filename,
             output_folder,
             db_content: tokio::sync::RwLock::new(db),
+            hashes: Default::default(),
             spawner,
             flushes: Default::default(),
             bitfields_only: !restore_torrents,
@@ -96,6 +99,9 @@ impl JsonSessionPersistenceStore {
 
     async fn to_hash(&self, id: TorrentIdOrHash) -> anyhow::Result<Id20> {
         match id {
+            TorrentIdOrHash::Id(id) if self.bitfields_only => {
+                self.hashes.lock().get(&id).copied().context("not found")
+            }
             TorrentIdOrHash::Id(id) => self
                 .db_content
                 .read()
@@ -190,6 +196,10 @@ impl JsonSessionPersistenceStore {
         {
             bail!("storages other than FilesystemStorageFactory are not supported");
         }
+        if self.bitfields_only {
+            self.hashes.lock().insert(id, torrent.info_hash());
+            return Ok(());
+        }
 
         let st = SerializedTorrent {
             seed_only: torrent.shared().options.seed_only,
@@ -209,7 +219,7 @@ impl JsonSessionPersistenceStore {
         };
 
         // The whole .torrent file: not read for nothing.
-        let torrent_bytes = if write_torrent_file && !self.bitfields_only {
+        let torrent_bytes = if write_torrent_file {
             let metadata = torrent.metadata.load();
             let file = metadata.as_ref().map(|m| m.torrent_file()).transpose()?;
             file.map(|f| f.torrent_bytes.clone()).unwrap_or_default()
@@ -247,16 +257,19 @@ impl JsonSessionPersistenceStore {
         debug!(?id, "attempting to delete");
         // BIG NOTE: DO NOT inline this variable. Otherwise Rust doesn't drop the lock and it deadlocks
         // when calling flush - because let bindings prolong the duration.
-        let removed = self.db_content.write().await.torrents.remove(&id);
-        if let Some(t) = removed {
+        let removed = match self.bitfields_only {
+            true => self.hashes.lock().remove(&id),
+            false => self.db_content.write().await.torrents.remove(&id).map(|t| t.info_hash),
+        };
+        if let Some(info_hash) = removed {
             debug!(?id, "deleted from in-memory db, flushing");
             self.flush().await?;
-            let mut files = vec![self.torrent_bytes_filename(&t.info_hash)];
+            let mut files = vec![self.torrent_bytes_filename(&info_hash)];
             if with_fastresume {
-                self.finish_flushes_of(t.info_hash).await;
-                let bitv = self.bitv_filename(&t.info_hash);
+                self.finish_flushes_of(info_hash).await;
+                let bitv = self.bitv_filename(&info_hash);
                 let _ = tokio::fs::remove_file(part_filename(&bitv)).await;
-                self.forget_hashed(t.info_hash);
+                self.forget_hashed(info_hash);
                 forget_claims(&borders_filename(&bitv)).await;
                 files.push(bitv);
             }
@@ -465,16 +478,11 @@ impl BitVFactory for JsonSessionPersistenceStore {
 #[async_trait]
 impl SessionPersistenceStore for JsonSessionPersistenceStore {
     async fn next_id(&self) -> anyhow::Result<TorrentId> {
-        Ok(self
-            .db_content
-            .read()
-            .await
-            .torrents
-            .keys()
-            .copied()
-            .max()
-            .map(|max| max + 1)
-            .unwrap_or(0))
+        let last = match self.bitfields_only {
+            true => self.hashes.lock().keys().copied().max(),
+            false => self.db_content.read().await.torrents.keys().copied().max(),
+        };
+        Ok(last.map_or(0, |last| last + 1))
     }
 
     async fn delete(&self, id: TorrentId) -> anyhow::Result<()> {
