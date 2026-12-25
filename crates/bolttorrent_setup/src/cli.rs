@@ -31,6 +31,8 @@ bolttorrent-setup: installs BoltTorrent for this Windows user (no administrator 
   --update                           what BoltTorrent itself runs to update: --install --quiet, with
                                      three minutes for the open BoltTorrent to close; with --launch
                                      it is started again also when the update failed
+  --update --prepare                 only unpacks the new files beside the installed ones, where the
+                                     update takes them from later; the open BoltTorrent is left alone
   --dir <folder>                     another folder for a first install
   --root <folder>                    a sandbox: files, a fake registry and fake shortcuts all
                                      inside this folder; nothing else on the computer is touched
@@ -61,6 +63,7 @@ pub struct Cli {
     pub launch: bool,
     pub launch_args: String,
     pub update: bool,
+    pub prepare: bool,
     pub delete_data: bool,
     pub desktop_shortcut: Option<bool>,
     pub autostart: Option<bool>,
@@ -136,6 +139,7 @@ pub fn parse(args: &[OsString]) -> Result<Cli, String> {
             "--launch" => c.launch = true,
             "--launch-args" => c.launch_args = value("--launch-args")?.to_string_lossy().into(),
             "--update" => c.update = true,
+            "--prepare" => c.prepare = true,
             "--delete-data" => c.delete_data = true,
             "--desktop-shortcut" => c.desktop_shortcut = Some(on_off(&key, Some(value(&key)?))?),
             "--autostart" => c.autostart = Some(on_off(&key, Some(value(&key)?))?),
@@ -198,6 +202,9 @@ pub fn parse(args: &[OsString]) -> Result<Cli, String> {
         c.action = Some(Action::Install);
         c.quiet = true;
     }
+    if c.prepare && !c.update {
+        return Err("--prepare goes with --update".into());
+    }
     if c.quiet && c.action.is_none() && !c.verify {
         return Err("--quiet needs --install, --repair, --modify or --uninstall".into());
     }
@@ -240,6 +247,8 @@ mod tests {
         assert_eq!(c.action, Some(Action::Install));
         assert_eq!(c.launch_args, "--minimized --config \"D:\\my sb\\c.toml\"");
         assert!(p(&["--update", "--uninstall"]).is_err());
+        assert!(!c.prepare && p(&["--update", "--prepare"]).unwrap().prepare);
+        assert!(p(&["--install", "--prepare"]).is_err());
         assert!(p(&["--launch-args"]).is_err());
     }
 

@@ -62,7 +62,7 @@ pub struct Request {
     pub leave_wait: Duration,
     /// Unpack the files while the open BoltTorrent still runs, and only then have it closed: an
     /// update from the app. It is away for a second instead of three, and when there is no room
-    /// or the setup is damaged it need not close at all.
+    /// or the setup is damaged it need not close at all. What `prepare` has unpacked is taken as it is.
     pub unpack_first: bool,
     /// How long to wait for another setup that is at work.
     pub turn_wait: Duration,

@@ -319,6 +319,9 @@ pub enum Behaviour {
     Leaves { waits: u32 },
     /// Listens for its own process id (a BoltTorrent later than 2.1.0).
     Listens,
+    /// Started its own update and lets go of everything but its window once it was waited for; the
+    /// process stays until the next BoltTorrent has come.
+    LeavesItsWindow { let_go: bool },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -418,6 +421,20 @@ impl Procs for FakeProcs {
         });
         !self.has(pid)
     }
+    fn wait_left(&self, pid: u32, timeout: Duration) -> bool {
+        for p in self.lock().iter_mut().filter(|p| p.pid == pid) {
+            if let Behaviour::LeavesItsWindow { let_go } = &mut p.behaviour {
+                *let_go = true;
+                return true;
+            }
+        }
+        self.wait_exit(pid, timeout)
+    }
+    fn has_let_go(&self, pid: u32) -> bool {
+        self.lock()
+            .iter()
+            .any(|p| p.pid == pid && p.behaviour == Behaviour::LeavesItsWindow { let_go: true })
+    }
     fn kill(&self, pid: u32) -> io::Result<()> {
         self.note(format!("kill {pid}"));
         self.lock().retain(|p| p.pid != pid);
@@ -483,6 +500,26 @@ impl Procs for SandboxProcs {
             let _ = timeout;
             true
         }
+    }
+    fn wait_left(&self, pid: u32, timeout: Duration) -> bool {
+        if self.fake.has(pid) {
+            return self.fake.wait_left(pid, timeout);
+        }
+        #[cfg(windows)]
+        {
+            super::real::RealProcs.wait_left(pid, timeout)
+        }
+        #[cfg(not(windows))]
+        {
+            self.wait_exit(pid, timeout)
+        }
+    }
+    fn has_let_go(&self, pid: u32) -> bool {
+        #[cfg(windows)]
+        if super::real::RealProcs.has_let_go(pid) {
+            return true;
+        }
+        self.fake.has_let_go(pid)
     }
     fn kill(&self, pid: u32) -> io::Result<()> {
         self.fake.kill(pid)
