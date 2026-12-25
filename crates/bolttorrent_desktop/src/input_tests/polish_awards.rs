@@ -367,11 +367,15 @@ fn the_big_one_plays_when_pressed(cx: &mut TestAppContext) {
     let mut w = on(cx, Look::Tablo, Scenario::Few, None);
     full_motion(&mut w);
     w.update_model(|m, cx| m.open_achievements(true, Some(Award::Ratio10), cx));
+    // The act that was on before it, too: on a busy computer the pointer that came with the press may ask for one more
+    // play when the first is as good as over.
     let until = |w: &mut Win, act: Act| {
+        let mut before = None;
         for _ in 0..400 {
             pass(w, 20);
-            if acts(w).get(&Place::Panel) == Some(&act) {
-                return;
+            match acts(w).get(&Place::Panel) {
+                Some(now) if *now == act => return before,
+                now => before = now.copied().or(before),
             }
         }
         panic!("the big one: never {act:?}");
@@ -386,10 +390,10 @@ fn the_big_one_plays_when_pressed(cx: &mut TestAppContext) {
     let first = next(&mut w).unwrap();
     // The way into the play is a piece of the loop: first the play, then the calm after it.
     until(&mut w, first);
-    until(&mut w, Act::Calm);
+    let last = until(&mut w, Act::Calm).unwrap_or(first);
     // The press gave it the keyboard. It does the other thing it knows.
     w.press("enter");
-    assert_ne!(play_of(next(&mut w).unwrap()), play_of(first), "Enter");
+    assert_ne!(play_of(next(&mut w).unwrap()), play_of(last), "Enter");
     point_at(&mut w, "ach-step-ratio_5");
     play_of(first_act(&mut w, Place::Step(Award::Ratio5)));
 }
