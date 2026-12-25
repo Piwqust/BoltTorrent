@@ -29,6 +29,7 @@ items into the signed update file. -->
 - The medal of **A hundred copies** has a second play: it makes copies of itself.
 - The torch of **Marathon** has a second play: it is whirled and draws a wheel of fire.
 - The gold cup of **Tenfold** has a second play: its coins pop like popcorn.
+- The magnet of **Ten downloads** has a second play: its poles change, and the cubes cannot land on it.
 
 ## 2.8.2 — 2026-12-25
 
