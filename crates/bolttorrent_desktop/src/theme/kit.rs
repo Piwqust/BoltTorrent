@@ -3,13 +3,15 @@
 use super::*;
 use super::keys::{KEY_INK, TICK};
 
-/// `gpui_kit::init` that leaves the Kit no mono font to look for. To learn whether Consolas is
+/// `gpui_kit::init` that leaves the Kit no font to look for. To learn whether Consolas is
 /// installed, the Kit (1.0) also asks for a font nobody has, and on Windows GPUI reads all the
 /// system's fonts again for every font it does not find: 12 s at each start on a PC with 2800
 /// families. Nothing here is drawn in the Kit's mono font (`font_mono` is ours), so it gets one
-/// that is always there.
+/// that is always there. Its other one is ours from the start: it would look for the system's, and
+/// that takes the list of them all.
 pub fn init_kit(cx: &mut App) {
     let mut theme = Theme::default();
+    theme.font_family = default_text().into();
     theme.mono_font_family = SYSTEM.into();
     cx.set_global(theme);
     gpui_kit::init(cx);

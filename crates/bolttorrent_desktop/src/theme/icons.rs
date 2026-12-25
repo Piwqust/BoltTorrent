@@ -3,14 +3,12 @@
 use super::*;
 
 /// Segoe Fluent Icons (Windows 11); Segoe MDL2 Assets on Windows 10 has the same code points.
+pub(super) const ICON_FONTS: [(&str, &str); 2] =
+    [("Segoe Fluent Icons", "SegoeIcons.ttf"), ("Segoe MDL2 Assets", "segmdl2.ttf")];
+
 pub fn icon_font() -> &'static str {
     static F: OnceLock<&str> = OnceLock::new();
-    F.get_or_init(|| {
-        first_installed(&[
-            ("Segoe Fluent Icons", "SegoeIcons.ttf"),
-            ("Segoe MDL2 Assets", "segmdl2.ttf"),
-        ])
-    })
+    F.get_or_init(|| first_installed(&ICON_FONTS).0)
 }
 
 /// Segoe Fluent Icons code points: the `G` map of ui/src/app/components/ui.tsx.

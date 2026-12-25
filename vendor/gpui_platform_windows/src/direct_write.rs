@@ -102,8 +102,30 @@ impl Drop for DirectWriteComponents {
     }
 }
 
+/// BoltTorrent: the fonts of Windows. DirectWrite makes an object for each, 0.6 MB for the two thousand of a
+/// designer's computer, so it is asked for them when one is needed. A program may bring all it uses.
+#[derive(Default)]
+struct SystemFonts(OnceLock<IDWriteFontCollection1>);
+
+impl SystemFonts {
+    fn get(&self, factory: &IDWriteFactory5) -> Result<&IDWriteFontCollection1> {
+        if let Some(fonts) = self.0.get() {
+            return Ok(fonts);
+        }
+        let fonts = Self::ask(factory, false)?;
+        Ok(self.0.get_or_init(|| fonts))
+    }
+
+    /// Those that are there now: with `again` the ones installed since are among them.
+    fn ask(factory: &IDWriteFactory5, again: bool) -> Result<IDWriteFontCollection1> {
+        let mut fonts = None;
+        unsafe { factory.GetSystemFontCollection(false, &mut fonts, again)? };
+        fonts.context("Failed to get system font collection")
+    }
+}
+
 struct DirectWriteState {
-    system_font_collection: IDWriteFontCollection1,
+    system_fonts: SystemFonts,
     custom_font_collection: IDWriteFontCollection1,
     fonts: Vec<FontInfo>,
     font_to_font_id: FxHashMap<Font, FontId>,
@@ -141,13 +163,6 @@ impl DirectWriteTextSystem {
             system_subpixel_rendering,
         };
 
-        let system_font_collection = unsafe {
-            let mut result = None;
-            components
-                .factory
-                .GetSystemFontCollection(false, &mut result, false)?;
-            result.context("Failed to get system font collection")?
-        };
         let custom_font_set = unsafe { components.builder.CreateFontSet()? };
         let custom_font_collection = unsafe {
             components
@@ -158,7 +173,7 @@ impl DirectWriteTextSystem {
         Ok(Self {
             components,
             state: RwLock::new(DirectWriteState {
-                system_font_collection,
+                system_fonts: SystemFonts::default(),
                 custom_font_collection,
                 fonts: Vec::new(),
                 font_to_font_id: FxHashMap::default(),
@@ -257,17 +272,18 @@ impl DirectWriteState {
         font: &Font,
     ) -> Option<FontId> {
         let select_font = |this: &mut DirectWriteState, font: &Font| -> Option<FontId> {
-            let info = [&this.custom_font_collection, &this.system_font_collection]
-                .into_iter()
-                .find_map(|font_collection| unsafe {
-                    DirectWriteState::make_font_from_font_collection(
-                        font,
-                        font_collection,
-                        &components.factory,
-                        &this.system_font_collection,
-                        &components.system_ui_font_name,
-                    )
-                })?;
+            let find_in = |font_collection: &IDWriteFontCollection1| unsafe {
+                DirectWriteState::make_font_from_font_collection(
+                    font,
+                    font_collection,
+                    &components.factory,
+                    &this.system_fonts,
+                    &components.system_ui_font_name,
+                )
+            };
+            let info = find_in(&this.custom_font_collection).or_else(|| {
+                find_in(this.system_fonts.get(&components.factory).log_err()?)
+            })?;
 
             let font_id = FontId(this.fonts.len());
             let font_face_key = info.font_face.cast::<IUnknown>().unwrap().as_raw().addr();
@@ -279,16 +295,8 @@ impl DirectWriteState {
         let mut font_id = select_font(self, font);
         if font_id.is_none() {
             // try updating system fonts and reselect
-            let mut collection = None;
-            let font_collection_updated = unsafe {
-                components
-                    .factory
-                    .GetSystemFontCollection(false, &mut collection, true)
-            }
-            .log_err()
-            .is_some();
-            if font_collection_updated && let Some(collection) = collection {
-                self.system_font_collection = collection;
+            if let Some(fonts) = SystemFonts::ask(&components.factory, true).log_err() {
+                self.system_fonts = SystemFonts(fonts.into());
             }
             font_id = select_font(self, font);
         };
@@ -328,7 +336,7 @@ impl DirectWriteState {
     fn generate_font_fallbacks(
         fallbacks: &FontFallbacks,
         factory: &IDWriteFactory5,
-        system_font_collection: &IDWriteFontCollection1,
+        system_fonts: &SystemFonts,
     ) -> Result<Option<IDWriteFontFallback>> {
         let fallback_list = fallbacks.fallback_list();
         if fallback_list.is_empty() {
@@ -336,7 +344,7 @@ impl DirectWriteState {
         }
         unsafe {
             let builder = factory.CreateFontFallbackBuilder()?;
-            let font_set = &system_font_collection.GetFontSet()?;
+            let font_set = &system_fonts.get(factory)?.GetFontSet()?;
             let mut unicode_ranges = Vec::new();
             for family_name in fallback_list {
                 let family_name = HSTRING::from(family_name);
@@ -402,7 +410,7 @@ impl DirectWriteState {
         }: &Font,
         collection: &IDWriteFontCollection1,
         factory: &IDWriteFactory5,
-        system_font_collection: &IDWriteFontCollection1,
+        system_fonts: &SystemFonts,
         system_ui_font_name: &SharedString,
     ) -> Option<FontInfo> {
         const SYSTEM_UI_FONT_NAME: &str = ".SystemUIFont";
@@ -431,7 +439,7 @@ impl DirectWriteState {
                 let direct_write_features =
                     unsafe { Self::generate_font_features(factory, features).log_err()? };
                 let fallbacks = fallbacks.as_ref().and_then(|fallbacks| {
-                    Self::generate_font_fallbacks(fallbacks, factory, system_font_collection)
+                    Self::generate_font_fallbacks(fallbacks, factory, system_fonts)
                         .log_err()
                         .flatten()
                 });
@@ -1087,8 +1095,10 @@ impl DirectWriteState {
     }
 
     fn all_font_names(&self, components: &DirectWriteComponents) -> Vec<String> {
-        let mut result =
-            get_font_names_from_collection(&self.system_font_collection, &components.locale);
+        let system = self.system_fonts.get(&components.factory).log_err();
+        let mut result = system.map_or_else(Vec::new, |fonts| {
+            get_font_names_from_collection(fonts, &components.locale)
+        });
         result.extend(get_font_names_from_collection(
             &self.custom_font_collection,
             &components.locale,
@@ -2300,6 +2310,27 @@ mod tests {
             start.addr()
         };
         assert_eq!(read, at);
+        Ok(())
+    }
+
+    /// BoltTorrent: a program that draws with the fonts it brought never hears of the others.
+    #[test]
+    fn the_fonts_of_windows_wait_until_one_is_needed() -> Result<()> {
+        let system = DirectWriteTextSystem::new()?;
+        let asked = || system.state.read().system_fonts.0.get().is_some();
+        system.add_fonts(vec![std::fs::read(r"C:\Windows\Fonts\segoeui.ttf")?.into()])?;
+        system.font_id(&gpui::font("Segoe UI"))?;
+        assert!(!asked());
+        system.font_id(&gpui::font("Arial"))?;
+        assert!(asked());
+        // The letters the first one has not are drawn by this one, and it is Windows' own.
+        let system = DirectWriteTextSystem::new()?;
+        system.add_fonts(vec![std::fs::read(r"C:\Windows\Fonts\segoeui.ttf")?.into()])?;
+        let fallbacks = Some(gpui::FontFallbacks::from_fonts(vec!["Arial".into()]));
+        system.font_id(&gpui::Font { fallbacks, ..gpui::font("Segoe UI") })?;
+        assert!(system.state.read().system_fonts.0.get().is_some());
+        assert!(system.state.read().fonts[0].fallbacks.is_some());
+        assert!(DirectWriteTextSystem::new()?.all_font_names().iter().any(|n| n == "Arial"));
         Ok(())
     }
 

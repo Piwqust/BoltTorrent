@@ -9,15 +9,12 @@ fn fonts_dir() -> PathBuf {
         .join("Fonts")
 }
 
-/// The first family whose font file Windows has, else the last one.
-pub(super) fn first_installed(choices: &[(&'static str, &str)]) -> &'static str {
+/// The first family whose font file Windows has, else the last one, and that file.
+pub(super) fn first_installed(choices: &[(&'static str, &str)]) -> (&'static str, PathBuf) {
     let dir = fonts_dir();
-    choices
-        .iter()
-        .find(|(_, file)| dir.join(file).exists())
-        .or(choices.last())
-        .map(|(family, _)| *family)
-        .unwrap_or("Segoe UI")
+    let there = choices.iter().find(|(_, file)| dir.join(file).exists());
+    let (family, file) = there.or(choices.last()).unwrap_or(&("Segoe UI", "segoeui.ttf"));
+    (family, dir.join(file))
 }
 
 /// Inter (SIL OFL 1.1, assets/fonts/OFL.txt), cut into static weights from Inter 4.001's
@@ -35,12 +32,26 @@ pub const FONTS: [&[u8]; 7] = [
 
 /// Registers the bundled fonts; call once before the first window.
 pub fn load_fonts(cx: &App) {
-    let fonts = FONTS.iter().map(|f| Cow::Borrowed(*f)).collect();
-    if let Err(e) = cx.text_system().add_fonts(fonts) {
+    let fonts = FONTS.iter().copied();
+    // The signs of the window's buttons are Windows' own. Asked for by its name, that font costs a list
+    // of all the fonts there are: 0.6 MB on a computer with 2800 of them.
+    #[cfg(all(windows, not(test)))]
+    let fonts = fonts.chain(mapped(&first_installed(&super::icons::ICON_FONTS).1));
+    if let Err(e) = cx.text_system().add_fonts(fonts.map(Cow::Borrowed).collect()) {
         eprintln!("Could not load the bundled fonts: {e:#}");
     }
     #[cfg(target_os = "linux")]
     stand_in_for_a_font(cx);
+}
+
+/// A font of Windows where it lies, for as long as the program runs.
+#[cfg(all(windows, not(test)))]
+fn mapped(file: &std::path::Path) -> Option<&'static [u8]> {
+    let file = std::fs::File::open(file).ok()?;
+    // SAFETY: nobody writes into a font of Windows. An update puts another file in its place, and this
+    // one stays until nobody has it open.
+    let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+    Some(Box::leak(Box::new(map)))
 }
 
 /// GPUI asks for a font of the system before it has any of ours to go by, and panics when none of
@@ -171,10 +182,10 @@ pub fn first_font<'a>(names: &'a [String], choices: &[&str]) -> Option<&'a str> 
 /// Takes the appearance's fonts and sizes for every view. A saved font that is no longer
 /// installed falls back to the default.
 pub(super) fn set_live(cx: &App, a: &Appearance) {
-    let names = installed_fonts(cx);
     #[cfg(target_os = "linux")]
-    LINUX_MONO.get_or_init(|| linux_mono(names));
-    let pick = |slot| a.font(slot).and_then(|f| find_font(names, f)).map(intern);
+    LINUX_MONO.get_or_init(|| linux_mono(installed_fonts(cx)));
+    // Windows is asked for its fonts, hundreds or thousands of them, only for somebody who chose one.
+    let pick = |slot| a.font(slot).and_then(|f| find_font(installed_fonts(cx), f)).map(intern);
     let next = Live {
         text: pick(FontSlot::Text),
         display: pick(FontSlot::Display),
@@ -315,5 +326,6 @@ fn windows_mono() -> &'static str {
             ("Cascadia Mono", "CascadiaMono.ttf"),
             ("Consolas", "consola.ttf"),
         ])
+        .0
     })
 }
