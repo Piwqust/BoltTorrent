@@ -2085,7 +2085,7 @@ pub fn run(backend: Arc<dyn Backend>, mut o: RunOptions) -> i32 {
                             }
                             match act {
                                 Act::Tray => cx.update(mini::let_go),
-                                Act::Update if cx.update(|cx| mini::main_window(cx)).is_none() => {
+                                Act::Update if cx.update(|cx| mini::out_of_sight(cx)) => {
                                     cx.update(|cx| crate::film::update(&model, cx))
                                 }
                                 Act::Show => {

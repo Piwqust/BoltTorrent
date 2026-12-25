@@ -210,7 +210,7 @@ try {
 
     Write-Host "== tray: the same, and the window was let go of there long before"
     Reset-Box
-    $first = Start-Process -FilePath $app -ArgumentList "$say --film `"$Work\film`" --film-span 60000-60100 --act `"4000 tray; 10000 update`"" -WindowStyle Hidden -PassThru
+    $first = Start-Process -FilePath $app -ArgumentList "$say --open updates --film `"$Work\film`" --film-span 60000-60100 --act `"8000 tray; 11000 update`"" -WindowStyle Hidden -PassThru
     $null = $first.Handle
     $second = $null
     try {
