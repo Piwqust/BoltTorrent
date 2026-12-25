@@ -1,6 +1,6 @@
 //! «Обзор» of the panel: the road of copies, the facts, the pieces.
 
-use crate::motion::touch::Touch as _;
+use crate::motion::{alive, touch::Touch as _};
 use super::*;
 use crate::theme::Words as _;
 use crate::views::{popup::RightMenu as _, right};
@@ -121,7 +121,10 @@ impl DetailsView {
         // What it has grown into: the block's one spot of colour.
         let rank = at.rank().map(|r| {
             div()
+                .id("rank-now")
+                .debug_selector(|| "rank-now".into())
                 .row(5.)
+                .feels_past(4.)
                 .text_size(theme::fs(12.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.text)
@@ -149,7 +152,8 @@ impl DetailsView {
                 .text_color(p.text_3)
                 // What the next milestone makes of it stands right at its number.
                 .when_some(Rank::opened_by(m).filter(|_| on), |d, r| {
-                    d.child(theme::svg_icon(r.icon(), 12., p.text_3)).child(r.name())
+                    let mark = alive::icon(r.icon(), 12., false, Some(p.text_3));
+                    d.child(div().id("rank-next").row(4.).feels_past(4.).child(mark).child(r.name()))
                 })
                 .child(
                     div()
@@ -218,12 +222,15 @@ impl DetailsView {
             } else {
                 (p.text_3, p.text_2)
             };
-            div()
+            // No wider than its name: the hand has to come to it.
+            let named = div()
+                .id(SharedString::from(format!("rank-{}", r.icon())))
                 .row(5.)
                 .text_color(name)
+                .feels()
                 .child(meters::rank_mark(r, reached, mark))
-                .child(r.name())
-                .into_any_element()
+                .child(r.name());
+            div().flex().child(named).into_any_element()
         };
 
         // What its share limit lets it reach; past that the way ends by the user's own choice.
@@ -321,7 +328,6 @@ impl DetailsView {
                     .cursor_pointer()
                     .key_stop()
                     .hover(move |s| s.text_color(hover))
-                    .feels()
                     .child(div().min_w_0().child(label))
                     .child(theme::svg_icon_inherit(
                         if open { "chevron-up" } else { "chevron-down" },

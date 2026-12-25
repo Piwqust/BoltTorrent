@@ -23,6 +23,7 @@ use crate::{
     i18n::L,
     miles::Rank,
     model::AppModel,
+    motion::{alive, touch::Touch as _},
     prefs::{JournalCleared, JournalKey},
     present::{copies_given, event_icon, event_text},
     theme::{self, Palette},
@@ -216,8 +217,8 @@ pub(super) fn day_title(d: NaiveDate, today: NaiveDate) -> String {
         .unwrap_or_default()
 }
 
-/// The 26 px circle of an entry's icon.
-fn icon_dot(icon: &'static str, mark: Mark, p: &Palette) -> AnyElement {
+/// The 28 px circle of an entry's icon. That of a milestone moves when the hand comes to it.
+fn icon_dot(id: String, icon: &'static str, mark: Mark, p: &Palette) -> AnyElement {
     // A rank that was reached is solid, as it is everywhere.
     let solid = Rank::ALL.iter().any(|r| r.icon() == icon);
     let (bg, fg): (Hsla, Hsla) = match mark {
@@ -226,14 +227,12 @@ fn icon_dot(icon: &'static str, mark: Mark, p: &Palette) -> AnyElement {
         Mark::Bad => (p.red.opacity(0.12), p.red),
         Mark::Plain => (p.raise_2, p.text_2),
     };
-    div()
-        .flex_shrink_0()
-        .size(px(28.))
-        .rounded_full()
-        .bg(bg)
-        .middle()
-        .child(theme::svg_icon_as(icon, 16., fg, solid))
-        .into_any_element()
+    let dot = div().id(SharedString::from(id)).flex_shrink_0().size(px(28.)).rounded_full().bg(bg).middle();
+    match mark {
+        Mark::Mile => dot.feels().child(alive::icon(icon, 16., solid, Some(fg))),
+        _ => dot.child(theme::svg_icon_as(icon, 16., fg, solid)),
+    }
+    .into_any_element()
 }
 
 impl DetailsView {
@@ -370,7 +369,7 @@ impl DetailsView {
                                 .font_features(theme::tnum())
                                 .child(clock(e.at, false)),
                         )
-                        .child(icon_dot(e.icon, e.mark, p))
+                        .child(icon_dot(format!("journal-dot-{}-{}", e.at, e.key.2), e.icon, e.mark, p))
                         .child(
                             div()
                                 .rest()

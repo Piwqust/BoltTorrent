@@ -72,7 +72,7 @@ pub fn button(
                 this.cursor_pointer().key_stop().touch(hover_bg, hover_fg, theme::r(6.))
             }
         })
-        .when_some(g, |this, g| this.child(touch::glyph(g, 16.)))
+        .when_some(g, |this, g| this.child(theme::icon_inherit(g, 16.)))
         .child(label.into())
 }
 
@@ -118,7 +118,7 @@ pub fn icon_button_roomy(
         .pl(px(nudge))
         .group_hover(group.clone(), move |s| s.text_color(hover_fg))
         .child(touch::glow_wide(hover_bg, press, theme::r(6.), 3., y))
-        .child(touch::glyph(g, if small { 12. } else { 16. }));
+        .child(theme::icon_inherit(g, if small { 12. } else { 16. }));
     hit_area(id, group, 3., y)
         .text_color(p.text_2)
         .child(face)

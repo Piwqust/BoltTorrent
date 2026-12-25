@@ -28,7 +28,7 @@ use crate::{
     views::tablo::anim::pressed,
 };
 
-use super::{ListView, face, plan, row::still_icon};
+use super::{ListView, face, plan};
 
 /// A row in sight, as the list drew it.
 #[derive(Clone, Debug)]
@@ -374,7 +374,7 @@ impl ListView {
                     div()
                         .relative()
                         .size(px(plan::TOOL))
-                        .child(div().cover().middle().opacity(1. - buttons).child(still_icon("ellipsis", false, 16., p.text_3)))
+                        .child(div().cover().middle().opacity(1. - buttons).child(theme::svg_icon_as("ellipsis", 16., p.text_3, false)))
                         .child(more.opacity(buttons)),
                 ),
         )

@@ -6,12 +6,14 @@
 //!
 //!   ```ignore
 //!   div().id("save").rounded(theme::r(8.)).touch(p.raise_2, p.text, theme::r(8.))
-//!       .child(touch::icon("save", 16.)).child(L("Save", "Сохранить"))
+//!       .child(theme::svg_icon_inherit("save", 16.)).child(L("Save", "Сохранить"))
 //!   ```
 //!
 //!   [`glow`] is the shade alone, for a control that is put together otherwise.
-//! * [`Touch::feels`]: the same without a shade, for a thing that does nothing: only its icons move.
-//! * An icon in any of them moves once when the pointer comes, and once more after a press (`super::alive`).
+//! * [`Touch::feels`]: the same without a shade, for what does nothing or has its shade from elsewhere, and holds an
+//!   icon that moves.
+//! * Icons stand still. The few that move ask for it by themselves (`super::alive::icon`), and take the hand's coming
+//!   from the control around them.
 //! * [`plate`] and [`member`]: the ground of the chosen one among several (Rows or Table). The plate is
 //!   the first child of the group, a `member` the first child of every button in it, and the plate
 //!   slides from one to the other under their words.
@@ -20,8 +22,8 @@
 //! all in them: who uses those has nothing to do.
 //!
 //! The rules: the first frame under the hand is lit already ([`HEAD`]); it comes in 100 ms and goes in
-//! 160; an icon moves once and ends as it began; nothing moves that the hand did not touch, and with reduced motion nothing moves at all. The state lives with the element, so
-//! a frame is asked for only while something is on its way, and only the view around it is drawn anew.
+//! 160; nothing moves that the hand did not touch, and with reduced motion nothing moves at all. The state lives with
+//! the element, so a frame is asked for only while something is on its way, and only the view around it is drawn anew.
 
 use std::{
     cell::RefCell,
@@ -32,8 +34,7 @@ use std::{
 use gpui_kit::{
     App, BorderStyle, Bounds, BoxShadow, Canvas, Corners, DispatchPhase, Edges, ElementId, Hitbox,
     HitboxBehavior, Hsla, InteractiveElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, SharedString, Styled as _, Window, canvas,
-    point, px, quad, size,
+    ParentElement, Pixels, Point, SharedString, Styled as _, Window, canvas, point, px, quad, size,
 };
 
 use super::{Tween, ease_out, ms};
@@ -48,8 +49,6 @@ pub const RELEASE: Duration = ms(140);
 /// How far on its way the shade is in the first frame it is seen in: the hand gets its answer at
 /// once, not one frame later.
 pub const HEAD: Duration = ms(14);
-/// What is wider and higher than this is a card.
-const CARD: (Pixels, Pixels) = (px(190.), px(44.));
 /// The corners of what is round at its ends, however high.
 pub const ROUND: Pixels = px(999.);
 
@@ -61,17 +60,25 @@ pub(crate) struct Hand {
     down: bool,
     lit: Tween,
     pushed: Tween,
-    /// When the pointer came, or let go of the button: an icon's move goes from there.
-    came: Option<Instant>,
-    /// It is a card rather than a button: the icons in it have moves of their own besides.
-    card: bool,
+    /// The pointer went in and not out again, by its own moves: `over` is what the last frame showed.
+    inside: bool,
+    came: Option<Came>,
+}
+
+/// The hand came to a control by itself, or pressed it.
+#[derive(Clone, Copy)]
+pub(super) struct Came {
+    pub at: Instant,
+    /// Where the pointer was then.
+    pub from: Point<Pixels>,
+    pub pressed: bool,
 }
 
 impl Hand {
-    /// A control that appears under a resting pointer is lit already, and its icon stands.
+    /// A control that appears under a resting pointer is lit already.
     pub(crate) fn new(over: bool) -> Self {
         let v = if over { 1. } else { 0. };
-        Hand { over, down: false, lit: Tween::rest(v), pushed: Tween::rest(0.), came: None, card: false }
+        Hand { over, down: false, lit: Tween::rest(v), pushed: Tween::rest(0.), inside: over, came: None }
     }
 
     /// The pointer is over it now, or not.
@@ -82,7 +89,6 @@ impl Hand {
             self.lit.retarget(to, dur, ease_out, still);
             if over {
                 self.lit.ahead(HEAD);
-                self.came = (!still).then(Instant::now);
             }
         }
         let to = if self.down && over { 1. } else { 0. };
@@ -106,28 +112,13 @@ impl Hand {
         self.over
     }
 
-    /// The icons in it move with it, and not by themselves.
-    pub(super) fn holds(&self) -> bool {
-        self.over && !self.card
+    /// Its last coming: an icon in the control answers it (`super::alive`). A scroll under a resting pointer is none.
+    pub(super) fn came(&self) -> Option<Came> {
+        self.came
     }
 
-    /// How long ago the move of its icons began.
-    pub(super) fn since(&self) -> Option<Duration> {
-        self.came.map(|at| at.elapsed())
-    }
-
-    /// The pointer came; its icons move from the beginning if `anew`.
-    pub(super) fn come(&mut self, anew: bool, still: bool) {
-        let was = self.came;
-        self.look(true, still);
-        if !anew {
-            self.came = was;
-        }
-    }
-
-    /// The button is let go: its icons move once more.
-    pub(super) fn again(&mut self, still: bool) {
-        self.came = (self.over && !still).then(Instant::now);
+    pub(super) fn comes(&mut self, came: Came) {
+        self.came = Some(came);
     }
 }
 
@@ -156,10 +147,15 @@ pub trait Touch: InteractiveElement + ParentElement + Sized {
         self.hover(move |s| s.text_color(ink)).child(glow(hover, pressed(hover, ink), r))
     }
 
-    /// It has no shade and does nothing, but its icons move when the pointer comes to any part of it.
+    /// It has no shade from here, but the icon in it that moves does so when the pointer comes to any part of it.
     fn feels(self) -> Self {
+        self.feels_past(0.)
+    }
+
+    /// [`Touch::feels`], from `reach` px past its sides on.
+    fn feels_past(self, reach: f32) -> Self {
         let none = gpui_kit::transparent_black();
-        self.child(glow(none, none, px(0.)))
+        self.child(glow_wide(none, none, px(0.), reach, reach))
     }
 }
 
@@ -204,7 +200,6 @@ fn shade(key: SharedString, hover: Hsla, press: Hsla, r: Pixels, x: f32, y: f32)
         move |b, hit, window, cx| {
             let over = hit.is_hovered(window) && !cx.has_active_drag();
             let hand = hand_at(key.clone(), window, over);
-            hand.borrow_mut().card = b.size.width > CARD.0 && b.size.height > CARD.1;
             hand.borrow_mut().look(over, cx.reduce_motion());
             let (lit, pushed, moving) = hand.borrow().now();
             if lit > 0.002 && hover.a > 0. {
@@ -231,10 +226,18 @@ fn shade(key: SharedString, hover: Hsla, press: Hsla, r: Pixels, x: f32, y: f32)
 fn listen(hand: Shared, hit: Hitbox, window: &mut Window) {
     let view = window.current_view();
     let (h, b) = (hand.clone(), hit.clone());
-    window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
-        if phase == DispatchPhase::Capture
-            && h.borrow().over != (b.is_hovered(window) && !cx.has_active_drag())
-        {
+    window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+        if phase != DispatchPhase::Capture {
+            return;
+        }
+        let over = b.is_hovered(window) && !cx.has_active_drag();
+        let mut hand = h.borrow_mut();
+        // Several moves may pass between two frames: the first of them is the one that came.
+        if over && !hand.inside {
+            hand.comes(Came { at: Instant::now(), from: e.position, pressed: false });
+        }
+        hand.inside = over;
+        if hand.over != over {
             cx.notify(view);
         }
     });
@@ -245,12 +248,12 @@ fn listen(hand: Shared, hit: Hitbox, window: &mut Window) {
             && hit.is_hovered(window)
             && h.borrow_mut().press(true)
         {
+            h.borrow_mut().comes(Came { at: Instant::now(), from: e.position, pressed: true });
             cx.notify(view);
         }
     });
     window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
         if phase == DispatchPhase::Capture && hand.borrow_mut().press(false) {
-            hand.borrow_mut().again(cx.reduce_motion());
             cx.notify(view);
         }
     });
@@ -262,23 +265,6 @@ fn between(a: Hsla, b: Hsla, v: f32) -> Hsla {
         return b.opacity(v);
     }
     theme::mix(b, a, v)
-}
-
-// ---- the icons ---------------------------------------------------------------------------------------
-
-/// An icon of the set in the colour of the text around it (`super::alive`).
-pub fn icon(name: &str, size: f32) -> Canvas<Option<Hitbox>> {
-    icon_as(name, size, false)
-}
-
-/// [`icon`], solid when `filled`.
-pub fn icon_as(name: &str, side: f32, filled: bool) -> Canvas<Option<Hitbox>> {
-    super::alive::icon(name, side, filled, None)
-}
-
-/// The icon of a glyph constant (`theme::glyph`).
-pub fn glyph(g: char, size: f32) -> gpui_kit::Div {
-    theme::icon_inherit(g, size)
 }
 
 // ---- the plate under the chosen one --------------------------------------------------------------------
@@ -418,24 +404,13 @@ mod tests {
         h.look(true, false);
         let (lit, _, moving) = h.now();
         assert!(lit > 0.2 && lit < 0.9 && moving, "{lit}");
-        assert!(h.since().is_some(), "its icon moves");
         let mut h = Hand::new(false);
         h.look(true, true);
         assert_eq!(h.now(), (1., 0., false));
-        assert!(h.since().is_none());
-        // What appears under a resting pointer does not greet it.
+        // What appears under a resting pointer is lit, and the hand has not come to it.
         let mut h = Hand::new(true);
         h.look(true, false);
-        assert_eq!((h.now(), h.since()), ((1., 0., false), None));
-        // Let go of after a press, its icons move once more.
-        h.press(true);
-        assert!(h.press(false));
-        h.again(false);
-        assert!(h.since().is_some());
-        // Left while it was held down, it has nobody to answer.
-        h.look(false, false);
-        h.again(false);
-        assert!(h.since().is_none());
+        assert_eq!((h.now(), h.came().is_none()), ((1., 0., false), true));
     }
 
     #[test]

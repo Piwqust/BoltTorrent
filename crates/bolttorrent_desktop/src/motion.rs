@@ -67,15 +67,27 @@ pub const DROP: f32 = 4.;
 
 // ---- slow motion (pictures) ---------------------------------------------------------------------
 
+#[cfg(not(test))]
 static SLOW_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0
+// The tests run side by side.
+#[cfg(test)]
+thread_local! {
+    static SLOW_BITS: AtomicU32 = const { AtomicU32::new(0x3f80_0000) };
+}
 
 /// `--slow <x>`: every duration here is `x` times longer.
 pub fn set_slow(x: f32) {
     let x = if x.is_finite() { x.clamp(0.1, 50.) } else { 1. };
+    #[cfg(test)]
+    SLOW_BITS.with(|s| s.store(x.to_bits(), Ordering::Relaxed));
+    #[cfg(not(test))]
     SLOW_BITS.store(x.to_bits(), Ordering::Relaxed);
 }
 
 pub fn slow() -> f32 {
+    #[cfg(test)]
+    return f32::from_bits(SLOW_BITS.with(|s| s.load(Ordering::Relaxed)));
+    #[cfg(not(test))]
     f32::from_bits(SLOW_BITS.load(Ordering::Relaxed))
 }
 

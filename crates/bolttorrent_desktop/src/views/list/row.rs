@@ -407,7 +407,7 @@ impl ListView {
                     .flex()
                     .justify_end()
                     .pr(px(plan::PAD_R))
-                    .child(div().size(px(plan::TOOL)).middle().child(still_icon("ellipsis", false, 16., p.text_3))),
+                    .child(div().size(px(plan::TOOL)).middle().child(theme::svg_icon_as("ellipsis", 16., p.text_3, false))),
             );
         self.row_events(self.queue_row(el, t, cx), &h, cx)
     }
@@ -955,7 +955,7 @@ fn total(t: &Torrent, told: &Told, w: f32, look: &Look) -> Stateful<Div> {
         let way = if comes(t) { "arrow-down" } else { "arrow-up" };
         div()
             .row(3.)
-            .children((look.holds == Holds::Both).then(|| still_icon(way, false, WAY_MARK, p.text_3)))
+            .children((look.holds == Holds::Both).then(|| theme::svg_icon_as(way, WAY_MARK, p.text_3, false)))
             .child(
                 div()
                     .flex()
@@ -978,12 +978,6 @@ fn total(t: &Torrent, told: &Told, w: f32, look: &Look) -> Stateful<Div> {
         .font_features(theme::tnum())
         .children(inside)
         .when_some(told.total_hint.clone().filter(|_| look.tips), |d, s| d.tooltip(tip(s)))
-}
-
-/// An icon that is part of a row's drawing, solid where it is `filled`: it does not answer the pointer, or the list
-/// would be drawn anew for every one that is passed.
-pub(super) fn still_icon(name: &str, filled: bool, size: f32, ink: Hsla) -> gpui_kit::Svg {
-    gpui_kit::svg().path(theme::icon_path(name, filled)).size(px(size)).flex_shrink_0().text_color(ink)
 }
 
 /// What the bar of a torrent says in words, in the table too.

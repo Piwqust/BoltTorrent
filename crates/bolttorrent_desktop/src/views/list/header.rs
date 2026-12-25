@@ -34,7 +34,7 @@ use super::{
     menu::{Cat, RowAct},
     sort::{filter_label_in, passes_in, pauses, sort_label_in, starts},
     tracker_lines,
-    ui::{self, Variant, button, icon, icon_button, quiet_icon, text_width, tip},
+    ui::{self, Sign, Variant, button, icon, icon_button, quiet_icon, text_width, tip},
 };
 
 /// How high the row is; the bar of the picked is as tall, so nothing under it moves.
@@ -561,9 +561,9 @@ impl ListView {
     fn ways_to_new(&self, f: &Frame, fit: &Fit, p: &Palette, cx: &mut Context<Self>) -> Div {
         let quiet = |id: &'static str, g: char, label: &'static str, word: bool| {
             let b = if word {
-                button(id, Variant::Quiet, true, Some(g), label, p)
+                button(id, Variant::Quiet, true, Sign::alive(g), label, p)
             } else {
-                quiet_icon(id, g, p)
+                quiet_icon(id, Sign::alive(g), p)
             };
             b.debug_selector(move || id.to_owned())
         };
@@ -605,7 +605,7 @@ impl ListView {
         // One list with Air on has both ways in, the seeding one as a round button beside Add.
         if f.scope.is_none() && f.air {
             row = row.child(
-                icon_button("list-seed", glyph::AIR, p)
+                icon_button("list-seed", Sign::alive(glyph::AIR), p)
                     .tooltip(tip(L(
                         "Seed your own files through the VPN",
                         "Раздать свои файлы через VPN",
@@ -616,7 +616,7 @@ impl ListView {
         let mode = add_kind(f);
         let look = if mode == Kind::Air { Variant::Tint } else { Variant::Primary };
         row.child(
-            button("list-add", look, false, Some(glyph::ADD), if fit.add { add_label(f) } else { "" }, p)
+            button("list-add", look, false, Sign::alive(glyph::ADD), if fit.add { add_label(f) } else { "" }, p)
                 .debug_selector(|| "list-add".into())
                 .tooltip(tip(match fit.add {
                     true => crate::keys::shown("Ctrl+O").to_string(),

@@ -2,7 +2,6 @@
 //! there is room, what uploads. With one list it tells of both networks, as the list does; with a
 //! tab for each it shows one of them and has a switch.
 
-use crate::motion::touch::Touch as _;
 use crate::theme::{KeyStop as _, Words as _, TextFont as _};
 use std::{cmp::Reverse, sync::Arc, time::Duration};
 
@@ -654,7 +653,6 @@ impl Render for MiniView {
                 .key_stop()
                 .hover(move |s| s.bg(hover).text_color(lit))
                 .active(move |s| s.bg(press))
-                .feels()
                 .tooltip(tip(hint))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(theme::svg_icon_inherit(icon, 16.))

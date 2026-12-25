@@ -228,14 +228,22 @@ pub fn svg_icon_as(name: &str, size: f32, color: Hsla, filled: bool) -> gpui_kit
     icon_box(name, size, filled, Some(color))
 }
 
-/// Every icon of the window is drawn by `motion::alive`: it moves a little under the pointer.
+/// Icons stand still. One that moves under the hand is `motion::alive::icon`, and has its place.
 fn icon_box(name: &str, size: f32, filled: bool, color: Option<Hsla>) -> gpui_kit::Div {
     use gpui_kit::{ParentElement as _, Styled as _};
-    gpui_kit::div()
-        .flex_shrink_0()
-        .size(px(icon_size(size)))
-        .middle()
-        .child(crate::motion::alive::icon(name, size, filled, color))
+    let (side, path) = (px(icon_size(size)), icon_path(name, filled));
+    gpui_kit::div().flex_shrink_0().size(side).middle().child(
+        gpui_kit::canvas(
+            |_, _, _| {},
+            move |b, (), window, cx| {
+                let color = color.unwrap_or_else(|| window.text_style().color);
+                // The set has every icon it is asked for (a test says so).
+                let _ = window.paint_svg(b, path, None, gpui_kit::TransformationMatrix::unit(), color, cx);
+            },
+        )
+        .size(side)
+        .flex_shrink_0(),
+    )
 }
 
 /// An icon of the set by its key as a line, in the parent's `text_color` (hover and active

@@ -9,7 +9,6 @@
 //! could have given more in the rest. How many people it went to is not kept anywhere, so the
 //! copies stand for it.
 
-use crate::motion::touch::Touch as _;
 use chrono::{Datelike as _, Days, Months, NaiveDate};
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::{
@@ -524,7 +523,6 @@ pub fn tile(
             .key_stop()
             .hover(move |s| s.bg(hover).text_color(p.text))
             .active(move |s| s.bg(press))
-            .feels()
     };
     let at = this.month.at.clone();
     let several = all.len() > 1;

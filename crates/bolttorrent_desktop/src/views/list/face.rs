@@ -14,7 +14,7 @@ use crate::{
     theme::{self, Palette, TINT, Words as _},
 };
 
-use super::{facts::stands, row::still_icon, sort::comes};
+use super::{facts::stands, sort::comes};
 
 /// The side of the picture in a row `row_h` high.
 pub(super) fn side(row_h: f32) -> f32 {
@@ -50,7 +50,7 @@ pub(super) fn picture(t: &Torrent, side: f32, art: Option<&Art>, p: &Palette) ->
         }
         None => {
             let icon = if bad { "triangle-alert" } else { theme::glyph_key(content_glyph(t.content)).unwrap_or("file") };
-            tile.child(still_icon(icon, bad, if side < 36. { 16. } else { 20. }, ink))
+            tile.child(theme::svg_icon_as(icon, if side < 36. { 16. } else { 20. }, ink, bad))
         }
     }
 }

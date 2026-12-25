@@ -4,7 +4,6 @@
 //! table the strip is narrow: the tabs other than the open one keep only their icons. The
 //! pane's body is the docked details view.
 
-use crate::motion::touch::Touch as _;
 use crate::theme::{KeyStop as _, Words as _};
 use gpui_kit::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
@@ -181,7 +180,7 @@ impl ClassicView {
                     .when(on, |d| d.bg(p.raise_3))
                     .when(!on, |d| {
                         d.hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                            .active(move |s| s.bg(press_bg).text_color(hover_fg)).feels()
+                            .active(move |s| s.bg(press_bg).text_color(hover_fg))
                     })
                     // The open tab's icon is filled.
                     .when(!narrow || on || icon_only, |d| {
@@ -220,7 +219,6 @@ impl ClassicView {
                 .key_stop()
                 .hover(move |s| s.bg(hover).text_color(ink))
                 .active(move |s| s.bg(press).text_color(ink))
-                .feels()
                 .child(theme::svg_icon_inherit(icon, 16.))
                 .tooltip(tip(hint))
         };

@@ -4,7 +4,6 @@
 //! some on this computer. Both looks draw them, each with its own button and at its own size
 //! (`dense`: Classic); the texts and what the buttons do live here.
 
-use crate::motion::touch::Touch as _;
 use gpui_kit::{
     AnyElement, App, AsyncApp, Div, Entity, FontWeight, InteractiveElement as _,
     ParentElement as _, PathPromptOptions, SharedString, Stateful,
@@ -191,7 +190,6 @@ pub fn qb_line(
         .cursor_pointer()
         .hover(move |s| s.bg(hover).text_color(ink))
         .active(move |s| s.bg(press))
-        .feels()
         .child(theme::svg_icon_inherit("x", 12.))
         .tooltip(tip(L("Don't offer again", "Больше не\u{a0}предлагать")))
         .on_click(move |_, _, cx| model.update(cx, |m, cx| m.decline_qb(true, cx)));

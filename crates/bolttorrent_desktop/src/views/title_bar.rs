@@ -3,7 +3,6 @@
 //! buttons. Empty parts of the bar drag the window; the window buttons are Windows' own caption
 //! buttons (snap layouts included) through GPUI's window control areas.
 
-use crate::motion::touch::Touch as _;
 use crate::theme::KeyStop as _;
 use std::{cell::Cell, rc::Rc};
 
@@ -23,7 +22,7 @@ use crate::{
     brand, chrome,
     i18n::{L, Lf},
     model::{AppModel, SettingsSection},
-    motion::{self, touch},
+    motion::{self, alive, touch},
     present::{engine_text, startup_details, startup_part, startup_short, startup_text},
     tabs::TabId,
     theme::{self, Palette, glyph, size},
@@ -967,7 +966,7 @@ impl Render for TitleBarView {
                 .when(t != TabId::Stats, |d| {
                     d.text_color(if count > 0 { theme::mix(p.k, color, lit[slot]) } else { color })
                 })
-                .child(touch::icon_as(t.icon(), 16., on));
+                .child(alive::icon(t.icon(), 16., on, None));
             let label: AnyElement = match &renaming {
                 Some((rt, st)) if *rt == t => div()
                     .w(px(150.))
@@ -1205,7 +1204,6 @@ impl Render for TitleBarView {
                 .key_stop()
                 .hover(move |s| s.bg(hover))
                 .active(move |s| s.bg(press))
-                .feels()
                 .child(fixes_probe)
                 .child(theme::svg_icon_inherit_as("triangle-alert", 12., true))
                 .child(fixes_n.to_string())
@@ -1240,7 +1238,7 @@ impl Render for TitleBarView {
             .text_size(theme::fs(12.))
             .text_color(p.text_3)
             .child(tool_glow(p.raise_3, tool_hover_fg, theme::r(8.)))
-            .child(touch::icon("command", 16.))
+            .child(theme::svg_icon_inherit("command", 16.))
             .when(fit.word, |d| d.child(L("Commands", "Команды")))
             .when(fit.word && fit.kbd, |d| {
                 d.child(
@@ -1323,11 +1321,7 @@ impl Render for TitleBarView {
             .child(self.speed.probe())
             .child(tool_glow(speed_hover, speed_hover_fg, theme::r(if held.is_some() { 7. } else { 6. })))
             // What is on is filled.
-            .child(touch::icon_as(
-                if quiet_on { "feather" } else { "gauge" },
-                16.,
-                held.is_some(),
-            ))
+            .child(alive::icon(if quiet_on { "feather" } else { "gauge" }, 16., held.is_some(), None))
             .children(held.filter(|_| fit.limits).map(|[full, brief]| if fit.brief { brief } else { full }));
         let speed_btn = tool("tb-speed", speed_face, speed_hover_fg, None)
             .debug_selector(|| "tb-speed".into())
@@ -1368,7 +1362,7 @@ impl Render for TitleBarView {
                 square()
                     .text_color(p.text_2)
                     .child(tool_glow(tool_hover_bg, tool_hover_fg, theme::r(6.)))
-                    .child(touch::icon("satellite-dish", 16.)),
+                    .child(alive::icon("satellite-dish", 16., false, None)),
                 tool_hover_fg,
                 None,
             )
@@ -1387,7 +1381,7 @@ impl Render for TitleBarView {
                 .when(settings_open, |this| this.bg(tool_hover_bg))
                 .text_color(if settings_open { p.text } else { p.text_2 })
                 .child(tool_glow(tool_hover_bg, tool_hover_fg, theme::r(6.)))
-                .child(touch::icon_as("settings", 16., settings_open)),
+                .child(alive::icon("settings", 16., settings_open, None)),
             tool_hover_fg,
             None,
         )

@@ -1,6 +1,5 @@
 //! How the log is drawn: the lines, the bar over them, the entries of the journal and the refused peers.
 
-use crate::motion::touch::Touch as _;
 use crate::views::{popup::RightMenu as _, right};
 use super::*;
 
@@ -151,7 +150,6 @@ impl LogsView {
                 .cursor_pointer()
                 .key_stop()
                 .hover(move |s| s.bg(bg).text_color(fg))
-                .feels()
                 .child(text)
                 .child(theme::svg_icon_inherit(
                     if open { "chevron-up" } else { "chevron-down" },

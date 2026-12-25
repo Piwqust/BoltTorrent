@@ -1,6 +1,5 @@
 //! The list «Что починить» and the badge that opens it.
 
-use crate::motion::touch::Touch as _;
 use super::*;
 use crate::theme::Words as _;
 
@@ -301,7 +300,6 @@ impl FixesView {
             .key_stop()
             .hover(move |s| s.bg(hover))
             .active(move |s| s.bg(press))
-            .feels()
             .child(theme::svg_icon_inherit(b.icon, 16.))
             .child(div().min_w_0().truncate().child(b.label.clone()))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -654,7 +652,6 @@ fn quiet_word(id: String, icon: &'static str, label: &str, p: &Palette) -> State
         .cursor_pointer()
         .key_stop()
         .hover(move |s| s.text_color(hover).bg(hover_bg))
-        .feels()
         .child(theme::svg_icon_inherit(icon, 16.))
         .child(label.to_owned())
 }

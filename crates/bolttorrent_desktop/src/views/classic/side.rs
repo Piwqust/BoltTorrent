@@ -8,7 +8,6 @@
 //! it among the others, a right click offers the same and hiding it (Settings → «Раскладка»
 //! brings hidden ones back).
 
-use crate::motion::touch::Touch as _;
 use crate::theme::{KeyStop as _, Words as _};
 use std::rc::Rc;
 
@@ -453,7 +452,7 @@ impl ClassicView {
                     .cursor_pointer()
                     .when(!it.on, |d| {
                         d.hover(move |s| s.bg(hover_bg))
-                            .active(move |s| s.bg(press_bg)).feels()
+                            .active(move |s| s.bg(press_bg))
                     })
                     .child(mark)
                     // Nothing passes it: there, but quiet.
@@ -831,7 +830,6 @@ impl ClassicView {
             .key_stop()
             .hover(move |s| s.text_color(hover).bg(hover_bg))
             .active(move |s| s.text_color(hover).bg(press_bg))
-            .feels()
             .child(theme::svg_icon_inherit("plus", 12.))
             .tooltip(ui::tip(hint))
         };

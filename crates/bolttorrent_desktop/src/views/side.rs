@@ -18,7 +18,7 @@ mod facts;
 mod log;
 mod rules;
 
-use crate::motion::touch::Touch as _;
+use crate::motion::{alive, touch::Touch as _};
 use crate::views::{popup::RightMenu as _, right};
 use crate::theme::Words as _;
 use crate::theme::KeyStop as _;
@@ -217,7 +217,6 @@ fn action(id: &'static str, label: &'static str, p: &Palette) -> Stateful<Div> {
         .key_stop()
         .hover(move |s| s.bg(hover).text_color(ink))
         .active(move |s| s.bg(press).text_color(ink))
-        .feels()
         .child(label)
         .child(theme::svg_icon_inherit("chevron-right", 12.))
 }
@@ -293,7 +292,6 @@ fn segmented<T: Copy + PartialEq + 'static>(
                 let s = s.text_color(hover);
                 if on { s } else { s.bg(press) }
             })
-            .feels()
             .when_some(o.glyph, |this, g| this.child(theme::icon_inherit_as(g, 12., on)))
             .child(o.label)
             .when_some(o.hint, |this, h| this.tooltip(tip(h)))
@@ -397,7 +395,7 @@ impl SideView {
         for (i, n) in list.iter().enumerate() {
             let hash = n.hash.clone();
             let (name, whose) = (n.name.clone(), n.hash.clone());
-            let icon = theme::svg_icon(n.icon, 16., p.text_3);
+            let icon = div().child(alive::mark(format!("side-next-mark-{i}"), n.icon, 16., false, p.text_3));
             rows = rows.child(
                 self.one_row(format!("side-next-{i}"), icon, &n.name, n.then.clone(), p)
                     .on_click(cx.listener(move |this, _, _, cx| {

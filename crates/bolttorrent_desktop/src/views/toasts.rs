@@ -32,7 +32,7 @@ use crate::{
     api::AfterDone,
     model::{AppModel, Toast, ToastTone},
     prefs::Look,
-    motion::{self, Presence},
+    motion::{self, Presence, alive},
     theme::{self, Palette, glyph, size},
     views::{dialogs::icon_button, tablo::meters},
 };
@@ -304,9 +304,12 @@ fn card(
         line.items_center()
     };
     // Beside several lines of a narrow toast the sign stands at the first.
-    let sign = theme::svg_icon_as(icon, 16., color, true)
-        .flex_shrink_0()
-        .when(narrow, |d| d.mt(theme::fs(2.)));
+    let sign = match t.icon {
+        // A new rank: the wind moves its mark.
+        Some(mark) => div().child(alive::mark(format!("toast-{id}-mark"), mark, 16., true, color)),
+        None => theme::svg_icon_as(icon, 16., color, true),
+    };
+    let sign = sign.flex_shrink_0().when(narrow, |d| d.mt(theme::fs(2.)));
     // The words start past the sign: so do the button and the bar under them.
     let words = 26.;
     let mut under = None;

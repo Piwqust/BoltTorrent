@@ -359,7 +359,7 @@ pub fn button_if(
                 d.opacity(0.5)
             }
         })
-        .when_some(icon, |d, i| d.child(touch::icon(i, 16.)))
+        .when_some(icon, |d, i| d.child(theme::svg_icon_inherit(i, 16.)))
         .child(text.into())
 }
 
@@ -383,7 +383,7 @@ pub fn x_btn(
         .cursor_pointer()
         .key_stop()
         .touch(hover_bg, hover_fg, theme::r(6.))
-        .child(touch::icon(icon, 16.))
+        .child(theme::svg_icon_inherit(icon, 16.))
         .tooltip(tip(label.into()))
 }
 

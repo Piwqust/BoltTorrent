@@ -9,7 +9,6 @@
 //! A press, or Enter / Space while it has the focus, opens the card; a second press, Esc or a
 //! press beside the card closes it.
 
-use crate::motion::touch::Touch as _;
 use crate::theme::{KeyStop as _, Words as _};
 use std::rc::Rc;
 
@@ -97,7 +96,6 @@ impl RenderOnce for Explain {
             .tab_index(0)
             .key_spot()
             .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-            .feels()
             .focus_visible(theme::key_wash)
             .child(theme::svg_icon_inherit("circle-question-mark", 16.))
             .on_click(move |e, _, cx| {

@@ -32,7 +32,6 @@ mod ui;
 #[cfg(test)]
 pub use self::{chart::CHART_H, plot::gutter_w};
 
-use crate::motion::touch::Touch as _;
 use crate::theme::{KeyStop as _, Words as _};
 use std::{cell::Cell, rc::Rc};
 
@@ -488,7 +487,6 @@ impl StatsView {
                     .key_stop()
                     .hover(move |s| s.bg(hover))
                     .active(move |s| s.bg(press))
-                    .feels()
                     .on_click(cx.listener(|this, _, _, cx| this.export(cx)))
             })
             .tooltip(crate::views::dialogs::tip(if words {
@@ -1177,7 +1175,6 @@ fn intro(skin: &Skin, model: &Entity<AppModel>, docked: bool) -> Div {
         .key_stop()
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(press))
-        .feels()
         .child(theme::svg_icon_inherit("plus", 16.))
         .child(L("Add a torrent", "Добавить торрент"))
         .child(div().ml(px(2.)).text_color(p.text_3).child(crate::keys::shown("Ctrl+O")))

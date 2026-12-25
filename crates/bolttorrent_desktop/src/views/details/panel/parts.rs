@@ -1,6 +1,6 @@
 //! What the panel is built from: its sections and rows, its buttons, and what the wide one at the foot does.
 
-use crate::motion::touch::Touch as _;
+use crate::motion::{alive, touch::Touch as _};
 use super::*;
 use crate::theme::Words as _;
 
@@ -158,7 +158,6 @@ pub(in crate::views::details) fn ib(id: String, icon: &str, tip: &str, p: &Palet
         .key_stop()
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
         .active(move |s| s.bg(press).text_color(hover_fg))
-        .feels()
         .child(theme::svg_icon_inherit(icon, 16.))
         .tooltip(ui::tip(tip.to_owned()))
 }
@@ -181,7 +180,7 @@ pub(in crate::views::details) fn round(id: String, g: char, p: &Palette) -> Stat
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
         .active(move |s| s.bg(press).text_color(hover_fg))
         .feels()
-        .child(theme::icon_inherit(g, 16.))
+        .child(alive::glyph(g, 16.))
 }
 
 /// The disc at the head of the wide button, and the room round it.
@@ -215,7 +214,7 @@ pub(in crate::views::details) fn main_button(
         MainAct::Resume => (p.k.opacity(0.16), p.text, p.k.opacity(0.24), Some((p.k, p.k_ink))),
     };
     let press = anim::pressed(hover, fg);
-    let sign = theme::icon_inherit(act.glyph(), 16.);
+    let sign = alive::glyph(act.glyph(), 16.);
     div()
         .id(SharedString::from(id))
         .rest()
@@ -253,7 +252,7 @@ pub(in crate::views::details) fn main_button(
                 .middle()
                 .when(act == MainAct::Resume, |d| d.pl(px(1.)))
                 .child(sign),
-            None => sign,
+            None => div().flex_shrink_0().child(sign),
         })
         .child(div().min_w_0().truncate().child(label.to_owned()))
         .when_some(tail, |d, tail| {

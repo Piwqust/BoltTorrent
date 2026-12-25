@@ -1,7 +1,6 @@
 //! The health mark as every list draws it (`crate::mark` says when): an amber sign, its tooltip
 //! with the reason, and a press that opens the details where the reason is seen.
 
-use crate::motion::touch::Touch as _;
 use gpui_kit::{
     AnyView, App, Div, FontWeight, InteractiveElement as _, ParentElement as _, SharedString,
     Stateful, StatefulInteractiveElement as _, Styled as _, Window,
@@ -42,7 +41,6 @@ pub fn sign(
         .key_stop()
         .tab_stop(stop)
         .hover(move |s| s.bg(hover))
-        .feels()
         .child(theme::svg_icon_as(m.icon(), SIDE, p.amber, true))
         .when(tips, |d| d.tooltip(words(m)))
 }

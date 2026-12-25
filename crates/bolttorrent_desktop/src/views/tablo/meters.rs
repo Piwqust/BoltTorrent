@@ -8,12 +8,13 @@
 //! flashes kept every downloading row blinking (the owner, 2026-12-11).
 
 use gpui_kit::{
-    Bounds, Canvas, Corners, Div, Hsla, Pixels, Styled as _, Window, canvas, fill, point, px,
+    Bounds, Canvas, Corners, Hsla, Pixels, Styled as _, Window, canvas, fill, point, px,
 };
 
 use crate::{
     miles::{Place, Rank},
-    theme::{self, Palette},
+    motion::alive,
+    theme::Palette,
 };
 
 // ---- device pixels ----------------------------------------------------------------------------
@@ -300,9 +301,10 @@ pub fn road(at: &Place, pip: f32, h: f32, p: &Palette) -> Canvas<()> {
     .flex_shrink_0()
 }
 
-/// The mark of a rank: solid once it is reached, a line while it is ahead.
-pub fn rank_mark(rank: Rank, reached: bool, color: Hsla) -> Div {
-    theme::svg_icon_as(rank.icon(), 16., color, reached)
+/// The mark of a rank: solid once it is reached, a line while it is ahead. The wind moves it when the hand comes to
+/// what it stands in (`motion::touch::Touch::feels`).
+pub fn rank_mark(rank: Rank, reached: bool, color: Hsla) -> Canvas<()> {
+    alive::icon(rank.icon(), 16., reached, Some(color))
 }
 
 /// The softer ink of the steps already passed.

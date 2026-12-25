@@ -8,7 +8,6 @@
 //! column, an edge dragged resizes the column it belongs to (a double click fits it to what it
 //! shows), a right click on the header shows and hides columns.
 
-use crate::motion::touch::Touch as _;
 use std::{cmp::Ordering, collections::HashMap};
 
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
@@ -1692,7 +1691,6 @@ impl ClassicView {
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover).text_color(ink))
                 .active(move |s| s.bg(press))
-                .feels()
                 .child(theme::svg_icon_inherit(icon, 16.))
                 .tooltip(ui::tip(hint))
                 // The press is the button's: it neither picks the row nor drags it.

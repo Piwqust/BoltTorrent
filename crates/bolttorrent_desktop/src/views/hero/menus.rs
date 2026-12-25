@@ -45,7 +45,7 @@ pub(super) fn kind_switch(mode: Kind, p: &Palette, cx: &Context<HeroView>) -> Di
             .text_color(if on { p.text } else { p.text_3 })
             .child(touch::member(id, ground))
             .when(!on, |d| d.cursor_pointer().key_stop().touch(p.raise, p.text, r))
-            .child(touch::icon_as(glyph, 16., on))
+            .child(theme::svg_icon_inherit_as(glyph, 16., on))
             .tooltip(tip(hint))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.model.update(cx, |m, cx| m.set_mode(k, cx));
@@ -158,7 +158,7 @@ impl HeroView {
             .touch(hover, p.text, theme::r(6.))
             .child(canvas(move |b, _, _| at.set(b), |_, (), _, _| {}).cover())
             .child(span_short(span))
-            .child(touch::icon("chevron-down", 12.))
+            .child(theme::svg_icon_inherit("chevron-down", 12.))
             // The hint would cover the menu it opens.
             .when(self.menu.is_none(), |d| {
                 d.tooltip(tip(L("How much time the chart shows", "За какое время график")))

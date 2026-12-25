@@ -10,6 +10,7 @@ use crate::{
     api::{Kind, StateName, Torrent},
     i18n::{Lf},
     miles::{self, Rank, mile},
+    motion::touch::Touch as _,
     present::{copies, share_unknown},
     theme::Palette,
     views::tablo::meters,
@@ -79,6 +80,7 @@ pub(super) fn rank_mark(id: impl Into<SharedString>, t: &Torrent, tips: bool, p:
             .debug_selector(move || name)
             .flex_shrink_0()
             .font_weight(FontWeight::NORMAL)
+            .feels_past(5.)
             .child(meters::rank_mark(rank, true, p.text_2))
             .when(tips, |d| d.tooltip(tip(rank_words(rank)))),
     )

@@ -3,12 +3,12 @@
 
 use crate::theme::KeyStop as _;
 use gpui_kit::{
-    Div, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, SharedString, Stateful,
-    Styled as _, div, prelude::FluentBuilder as _, px,
+    AnyElement, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, Stateful, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
-    motion::touch::{self, ROUND, Touch as _},
+    motion::{alive, touch::{self, ROUND, Touch as _}},
     theme::{self, Palette, glyph, mix},
     views::{details::ui::seg_face, tablo::anim::{hit_area, pressed}},
 };
@@ -25,12 +25,45 @@ pub enum Variant {
     Quiet,
 }
 
+/// The icon of a button, a glyph of the set (`theme::glyph`), if it has one.
+#[derive(Clone, Copy)]
+pub struct Sign {
+    glyph: Option<char>,
+    alive: bool,
+}
+
+impl Sign {
+    /// It moves when the hand comes to the button (`motion::alive`): for the few places that have such a one.
+    pub fn alive(g: char) -> Sign {
+        Sign { glyph: Some(g), alive: true }
+    }
+
+    fn icon(self) -> Option<AnyElement> {
+        self.glyph.map(|g| match self.alive {
+            true => alive::glyph(g, 16.).into_any_element(),
+            false => theme::icon_inherit(g, 16.).into_any_element(),
+        })
+    }
+}
+
+impl From<Option<char>> for Sign {
+    fn from(glyph: Option<char>) -> Sign {
+        Sign { glyph, alive: false }
+    }
+}
+
+impl From<char> for Sign {
+    fn from(g: char) -> Sign {
+        Some(g).into()
+    }
+}
+
 /// `.btn` (`sm`: `.btn-sm`), with an optional icon before the label.
 pub fn button(
     id: impl Into<SharedString>,
     variant: Variant,
     sm: bool,
-    g: Option<char>,
+    g: impl Into<Sign>,
     label: impl Into<SharedString>,
     p: &Palette,
 ) -> Stateful<Div> {
@@ -82,7 +115,7 @@ pub fn button(
             this.border_1().border_color(p.line_2)
         })
         .touch(hover_bg, hover_fg, ROUND)
-        .when_some(g, |this, g| this.child(touch::glyph(g, 16.)))
+        .children(g.into().icon())
         .children(label)
 }
 
@@ -93,7 +126,7 @@ pub fn icon(g: char, size: f32) -> Div {
 
 /// `.ibtn`: a 30 px round button with a glyph (Tablo's `.t-rb`), filled, no outline. It takes
 /// clicks a little past its circle (`hit_area`): 34 × 40, while it looks and lays out as 30.
-pub fn icon_button(id: impl Into<SharedString>, g: char, p: &Palette) -> Stateful<Div> {
+pub fn icon_button(id: impl Into<SharedString>, g: impl Into<Sign>, p: &Palette) -> Stateful<Div> {
     let (hover_bg, hover_fg) = (p.text.opacity(0.17), p.text);
     let press = pressed(hover_bg, hover_fg);
     let id: SharedString = id.into();
@@ -109,7 +142,7 @@ pub fn icon_button(id: impl Into<SharedString>, g: char, p: &Palette) -> Statefu
         .text_color(p.text_2)
         .group_hover(group.clone(), move |s| s.text_color(hover_fg))
         .child(touch::glow_wide(hover_bg, press, ROUND, 2., 5.))
-        .child(touch::glyph(g, 16.));
+        .children(g.into().icon());
     hit_area(id, group, 2., 5.).child(face)
 }
 
@@ -146,7 +179,7 @@ pub fn view_button(id: &'static str, g: char, word: Option<&'static str>, on: bo
         .px(px(if word.is_some() { 10. } else { 6. }))
         .py(px(3.))
         .text_size(theme::fs(12.))
-        .children(theme::glyph_key(g).map(|name| touch::icon_as(name, 16., on)))
+        .children(theme::glyph_key(g).map(|name| theme::svg_icon_inherit_as(name, 16., on)))
         .children(word)
 }
 
@@ -220,8 +253,8 @@ fn chip_face(id: impl Into<SharedString>, on: bool, p: &Palette) -> Stateful<Div
 
 /// A quiet button with only its glyph, 28 px round: `button(Quiet, sm)` when the row has no
 /// room for its word (the tooltip says it).
-pub fn quiet_icon(id: impl Into<SharedString>, g: char, p: &Palette) -> Stateful<Div> {
-    quiet_face(id, p).child(touch::glyph(g, 16.))
+pub fn quiet_icon(id: impl Into<SharedString>, g: impl Into<Sign>, p: &Palette) -> Stateful<Div> {
+    quiet_face(id, p).children(g.into().icon())
 }
 
 /// The same without its glyph, for an icon that has no key.

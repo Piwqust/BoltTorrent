@@ -92,29 +92,53 @@ fn a_pointer_over_the_rows_draws_none_of_them_anew(cx: &mut TestAppContext) {
     }
 }
 
-/// «Чтобы я наводил на вот такие очень маленькие иконки, и они хоть немного анимировались»: the tree beside a
-/// name of the table does nothing, and answers. It moves once, by the hand alone, and then the window rests.
+/// The mark of a torrent that has grown does nothing, and answers: it sways when the hand comes, comes to rest, and
+/// sways again the next time. A pointer that moves on it is no new coming.
 #[gpui_kit::test]
-fn an_icon_that_does_nothing_answers_the_hand_too(cx: &mut TestAppContext) {
+fn a_tree_sways_when_the_hand_comes(cx: &mut TestAppContext) {
     let mut w = open_with(cx, Look::Tablo, Scenario::Few, Prefs::default(), StartOptions::default());
     w.update_model(|m, cx| m.set_view(ViewMode::Table, cx));
     moving(&mut w);
+    crate::motion::set_slow(0.2);
     let tree = a_tree(&mut w);
     w.hand_at(tree.0 + 90., 4.);
     rest(&mut w);
-    assert!(alive::moving().is_empty(), "nobody pointed at one");
-    w.hand_at(tree.0, tree.1);
-    assert_eq!(alive::moving().len(), 1, "{:?}", alive::moving());
-    assert!(rest(&mut w) > 3, "it is seen moving");
-    // The pointer stays, and so does the icon.
-    w.hand_at(tree.0 + 1., tree.1);
-    assert_eq!(rest(&mut w), 0);
-    // Away and back: once more.
-    w.hand_at(tree.0 + 90., 4.);
+    assert_eq!(alive::played(), [""; 0], "nobody pointed at one");
+    for _ in 0..2 {
+        w.hand_at(tree.0, tree.1);
+        rest(&mut w);
+        let played = alive::played();
+        assert!(played.len() > 8 && played.iter().all(|n| *n == "tree"), "{played:?}");
+        w.hand_at(tree.0 + 1., tree.1);
+        assert_eq!(rest(&mut w), 0);
+        w.hand_at(tree.0 + 90., 4.);
+        rest(&mut w);
+    }
+}
+
+/// «Прям подряд я бы не ставил»: a hand on its way over the title starts nothing; one that stays on the gear turns it.
+/// An icon without a move of its own stands under any hand.
+#[gpui_kit::test]
+fn a_button_moves_its_icon_for_a_hand_that_stays(cx: &mut TestAppContext) {
+    let mut w = open_with(cx, Look::Tablo, Scenario::Normal, Prefs::default(), StartOptions::default());
+    moving(&mut w);
+    crate::motion::set_slow(0.5);
+    let at = |w: &mut Win, id: &str| {
+        let c = w.at(id.to_owned()).unwrap_or_else(|| panic!("{id} is not there")).center();
+        (c.x.as_f32(), c.y.as_f32())
+    };
+    let (gear, commands) = (at(&mut w, "tb-settings"), at(&mut w, "tb-palette"));
+    alive::played();
+    w.hand_at(gear.0, gear.1);
+    w.hand_at(gear.0, gear.1 + 300.);
     rest(&mut w);
-    std::thread::sleep(Duration::from_millis(650));
-    w.hand_at(tree.0, tree.1);
-    assert_eq!(alive::moving().len(), 1);
+    assert!(!alive::played().contains(&"settings"), "it only passed");
+    w.hand_at(gear.0, gear.1);
+    rest(&mut w);
+    assert!(alive::played().contains(&"settings"));
+    w.hand_at(commands.0, commands.1);
+    rest(&mut w);
+    assert_eq!(alive::played(), [""; 0]);
 }
 
 /// The middle of the mark of a torrent of the table that has grown.
@@ -132,7 +156,8 @@ fn with_reduced_motion_the_icons_stand(cx: &mut TestAppContext) {
     w.frames(2);
     let tree = a_tree(&mut w);
     w.hand_at(tree.0, tree.1);
-    assert!(alive::moving().is_empty());
+    w.frames(3);
+    assert_eq!(alive::played(), [""; 0]);
 }
 
 /// Another order asked for: the rows go to their places, once, and the window rests. The speeds move nothing so.
