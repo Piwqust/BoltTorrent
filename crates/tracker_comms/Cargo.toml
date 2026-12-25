@@ -13,7 +13,6 @@ readme = "README.md"
 tokio = { workspace = true, features = ["sync", "time", "macros", "rt"] }
 anyhow.workspace = true
 futures.workspace = true
-async-stream.workspace = true
 buffers.workspace = true
 librqbit-core.workspace = true
 serde.workspace = true

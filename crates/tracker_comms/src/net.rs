@@ -19,42 +19,26 @@ pub struct HttpResponse {
     pub body: Vec<u8>,
 }
 
+/// Somebody answered, and the answer is of no use: the tracker is there, and has something against
+/// this request. Every other error of an announce means that nobody answered at its host, which
+/// goes for all the torrents that have a tracker there.
+#[derive(Debug)]
+pub struct BadAnswer(pub String);
+
+impl std::fmt::Display for BadAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BadAnswer {}
+
 pub trait TrackerNet: Send + Sync + 'static {
-    /// GET the URL (following a few redirects) and return status and body.
+    /// GET the URL (following a few redirects) and return status and body. The error is a
+    /// [`BadAnswer`] when there was an answer.
     fn http_get(&self, url: Url) -> BoxFuture<'static, anyhow::Result<HttpResponse>>;
     /// Resolve a hostname to IP addresses.
     fn resolve(&self, host: String) -> BoxFuture<'static, anyhow::Result<Vec<IpAddr>>>;
-}
-
-/// Lets at most `limit` HTTP announces of a session run at once (libtorrent's
-/// `max_concurrent_http_announces`); the others wait their turn. Lookups are not limited.
-pub struct LimitedTrackerNet {
-    inner: std::sync::Arc<dyn TrackerNet>,
-    permits: std::sync::Arc<tokio::sync::Semaphore>,
-}
-
-impl LimitedTrackerNet {
-    pub fn new(inner: std::sync::Arc<dyn TrackerNet>, limit: usize) -> Self {
-        Self {
-            inner,
-            permits: std::sync::Arc::new(tokio::sync::Semaphore::new(limit.max(1))),
-        }
-    }
-}
-
-impl TrackerNet for LimitedTrackerNet {
-    fn http_get(&self, url: Url) -> BoxFuture<'static, anyhow::Result<HttpResponse>> {
-        let inner = self.inner.clone();
-        let permits = self.permits.clone();
-        Box::pin(async move {
-            let _permit = permits.acquire_owned().await?;
-            inner.http_get(url).await
-        })
-    }
-
-    fn resolve(&self, host: String) -> BoxFuture<'static, anyhow::Result<Vec<IpAddr>>> {
-        self.inner.resolve(host)
-    }
 }
 
 /// Default: reqwest plus the system resolver.
@@ -74,12 +58,19 @@ impl TrackerNet for SystemTrackerNet {
         Box::pin(async move {
             // BoltTorrent: reqwest has no limits of its own. A tracker that took the connection and
             // never answered held this announce, and its place among the session's, for ever.
-            let mut response = client.get(url).timeout(HTTP_TIMEOUT).send().await?;
+            // The address stays out of its errors: it can hold a key, and the error of one torrent
+            // is told to all that have a tracker there.
+            let response = client.get(url).timeout(HTTP_TIMEOUT).send().await;
+            let mut response = response.map_err(|e| {
+                let useless = e.is_redirect() || e.is_builder();
+                let e = anyhow::Error::new(e.without_url());
+                if useless { BadAnswer(format!("{e:#}")).into() } else { e }
+            })?;
             let status = response.status().as_u16();
             let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await? {
+            while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url())? {
                 if body.len() + chunk.len() > MAX_BODY {
-                    anyhow::bail!("the answer is longer than {MAX_BODY} bytes");
+                    return Err(BadAnswer(format!("the answer is longer than {MAX_BODY} bytes")).into());
                 }
                 body.extend_from_slice(&chunk);
             }
@@ -126,7 +117,8 @@ mod tests {
         assert!(r.expect("no time limit").is_err());
         let endless = server(b"HTTP/1.1 200 OK\r\n\r\n", true).await;
         let r = tokio::time::timeout(wait, net.http_get(endless)).await;
-        assert!(r.expect("no limit of size").is_err());
+        let e = r.expect("no limit of size").err().unwrap();
+        assert!(e.is::<BadAnswer>() || format!("{e:#}").contains("timed out"), "{e:#}");
         let good = server(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nde", false).await;
         let r = tokio::time::timeout(wait, net.http_get(good)).await;
         assert_eq!(r.unwrap().unwrap().body, b"de");

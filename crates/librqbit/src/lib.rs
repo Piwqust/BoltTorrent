@@ -113,7 +113,7 @@ pub use journal::{
     Journal, JournalEntry, JournalEvent, JournalLevel, JournalQuery, JournalScope, JournalTopic,
     JournalWire, PeerEnd,
 };
-pub use tracker_comms::TrackerOptions;
+pub use tracker_comms::{TrackerOptions, TrackerUrl};
 pub use librqbit_core::{Id20, merkle::sha256};
 pub use librqbit_core::speed_estimator::SpeedEstimator;
 pub use librqbit_dualstack_sockets as dualstack;

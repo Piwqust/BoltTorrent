@@ -4,7 +4,7 @@
 //! API, the window's own wording in the language of the window. So a kind of event without words
 //! in both languages does not compile.
 
-use std::io;
+use std::{io, sync::Arc};
 
 use serde::Serialize;
 
@@ -61,24 +61,25 @@ impl JournalTopic {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JournalEvent {
-    /// Trackers by their host: the path and the query of an address may hold a personal key.
+    /// Trackers by their host: the path and the query of an address may hold a personal key. One
+    /// text for all the torrents that have it, and so is an error that goes for all of them.
     TrackerAsked {
-        host: Box<str>,
+        host: Arc<str>,
     },
     TrackerAnswered {
-        host: Box<str>,
+        host: Arc<str>,
         peers: u32,
         /// The swarm as the tracker counts it, when it says so: seeds and leechers.
         swarm: Option<(u32, u32)>,
     },
     TrackerWarned {
-        host: Box<str>,
-        text: Box<str>,
+        host: Arc<str>,
+        text: Arc<str>,
     },
     /// `again`: the announce before this one failed too.
     TrackerFailed {
-        host: Box<str>,
-        error: Box<str>,
+        host: Arc<str>,
+        error: Arc<str>,
         again: bool,
     },
     /// A round of the DHT search every public torrent runs by itself.
@@ -438,15 +439,22 @@ impl JournalEvent {
         }
     }
 
-    /// Every text that came from outside, for the journal to clean before it keeps the event.
-    pub(super) fn free_texts(&mut self) -> Option<&mut Box<str>> {
-        match self {
-            Self::TrackerWarned { text, .. } | Self::App { text, .. } => Some(text),
-            Self::TrackerFailed { error, .. } => Some(error),
-            Self::FilesMoved { to, .. } => Some(to),
-            Self::PeerClient { name } => Some(name),
+    /// Cleans every text that came from outside, before the journal keeps the event.
+    pub(super) fn clean_texts(&mut self, clean: impl Fn(&str) -> String) {
+        let own = match self {
+            Self::TrackerWarned { text, .. } | Self::TrackerFailed { error: text, .. } => {
+                let cleaned = clean(text);
+                // One that has nothing to hide stays the same for all.
+                if *cleaned != **text {
+                    *text = cleaned.into();
+                }
+                return;
+            }
+            Self::App { text, .. } => text,
+            Self::FilesMoved { to, .. } => to,
+            Self::PeerClient { name } => name,
             Self::PeerLeft { why: PeerEnd::Other(text) }
-            | Self::PeerNotReached { why: PeerEnd::Other(text) } => Some(text),
+            | Self::PeerNotReached { why: PeerEnd::Other(text) } => text,
             Self::TrackerAsked { .. }
             | Self::TrackerAnswered { .. }
             | Self::DhtAsked { .. }
@@ -461,8 +469,9 @@ impl JournalEvent {
             | Self::Started
             | Self::Stopped { .. }
             | Self::LooksForPeers { .. }
-            | Self::FilesChecked { .. } => None,
-        }
+            | Self::FilesChecked { .. } => return,
+        };
+        *own = clean(own).into();
     }
 }
 

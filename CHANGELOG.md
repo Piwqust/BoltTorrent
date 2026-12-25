@@ -14,6 +14,11 @@ items into the signed update file. -->
 - BoltTorrent takes much less memory, most of all with a long list. What it used to keep ready for each torrent all day it keeps now
   only while that torrent has work: a torrent that is seeded and that nobody asks for costs next to nothing.
 - While a long list loads at a start, no download begins before the queue has a place for it. Some began for a second and were stopped again.
+- After a start a long list reaches its trackers in seconds. A tracker that is down is found out once for all the torrents that have it and
+  no longer keeps the others waiting: with a thousand torrents, each with three dead trackers and one that works, the one that works
+  used to hear of the last of them after two minutes, and after much longer where the dead ones say nothing at all. Now it takes ten
+  seconds. When a tracker comes back, all its torrents ask it again at once.
+- Downloads ask their trackers before finished torrents do, and the ones where you press “Announce now” go before all others.
 
 ## 2.8.2 — 2026-12-25
 

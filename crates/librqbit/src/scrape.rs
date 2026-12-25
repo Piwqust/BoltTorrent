@@ -8,10 +8,7 @@ use librqbit_core::hash_id::Id20;
 use tracker_comms::{Scraped, scrape_url};
 use url::Url;
 
-use crate::{
-    ManagedTorrent, Session,
-    torrent_state::{ManagedTorrentHandle, ManagedTorrentShared, TrackerStatus},
-};
+use crate::{ManagedTorrent, Session, torrent_state::ManagedTorrentHandle};
 
 pub use tracker_comms::MAX_SCRAPE;
 
@@ -40,19 +37,18 @@ impl Session {
     /// The trackers of the torrent that can be asked, in the order of their tiers: those it
     /// would announce itself to. None of them is an I2P one.
     pub fn trackers_to_scrape(&self, torrent: &ManagedTorrentHandle) -> Vec<Url> {
-        let shared = torrent.shared();
-        let trackers: Vec<Url> = shared.trackers.read().iter().cloned().collect();
+        let trackers = torrent.shared().trackers.read();
         if self.disable_trackers || !self.peer_net_for(trackers.iter()).ip() {
             return Vec::new();
         }
-        let tiers = shared.tracker_tiers.read();
-        let mut list: Vec<(usize, Url)> = trackers
-            .into_iter()
-            .filter(|t| scrape_url(t).is_some() && !crate::i2p::is_i2p_tracker(t))
-            .map(|t| (tiers.get(&t).copied().unwrap_or(usize::MAX), t))
-            .collect();
-        list.sort();
-        list.into_iter().map(|(_, t)| t).collect()
+        let mut list = trackers.with_tiers();
+        drop(trackers);
+        list.sort_by_key(|(_, tier)| tier.unwrap_or(u32::MAX));
+        list.iter()
+            .filter(|(t, _)| !crate::i2p::is_i2p_host(t.host()))
+            .map(|(t, _)| t.url())
+            .filter(|t| scrape_url(t).is_some())
+            .collect()
     }
 
     /// Asks one tracker about the torrents (at most [`MAX_SCRAPE`]) and writes its numbers down
@@ -70,8 +66,12 @@ impl Session {
         let (reads, numbers) = read_answer(&hashes, &told, reads_all);
         let now = SystemTime::now();
         for (torrent, numbers) in torrents.iter().zip(numbers) {
-            if let Some(numbers) = numbers {
-                torrent.shared().record_scrape(tracker, numbers, now);
+            // Not an announce: when the tracker was last reached and with what error, and when it is
+            // announced to next, stay as they are. One taken off the torrent meanwhile is not there.
+            if let Some(Scraped { seeders, leechers }) = numbers
+                && let Some(known) = torrent.shared().trackers.write().get_mut(tracker.as_str())
+            {
+                known.count(Some(seeders), Some(leechers), now, false);
             }
         }
         Ok(reads)
@@ -105,42 +105,11 @@ fn read_answer(
     (reads, numbers)
 }
 
-impl ManagedTorrentShared {
-    /// An answer to a scrape. It is no announce: when the tracker was last reached and with what
-    /// error, and when it is announced to next, stay as they are.
-    fn record_scrape(&self, tracker: &Url, numbers: Scraped, at: SystemTime) {
-        if !self.trackers.read().contains(tracker) {
-            // Taken off the torrent meanwhile.
-            return;
-        }
-        let mut map = self.tracker_status.lock();
-        let status = map
-            .entry(tracker.to_string())
-            .or_insert_with(|| TrackerStatus {
-                url: tracker.to_string(),
-                ..Default::default()
-            });
-        status.seeders = Some(numbers.seeders);
-        status.leechers = Some(numbers.leechers);
-        status.swarm = Some(SwarmReport {
-            seeders: numbers.seeders,
-            leechers: numbers.leechers,
-            at,
-            announced: false,
-        });
-    }
-}
-
 impl ManagedTorrent {
     /// What each of its trackers last said of the swarm's size, those that said anything.
     pub fn swarm_reports(&self) -> Vec<(Url, SwarmReport)> {
-        // In this order, as `tracker_statuses` takes them.
-        let known = self.shared.tracker_status.lock();
         let trackers = self.shared.trackers.read();
-        trackers
-            .iter()
-            .filter_map(|t| Some((t.clone(), known.get(t.as_str())?.swarm?)))
-            .collect()
+        trackers.statuses().iter().filter_map(|t| Some((t.url.url(), t.swarm?))).collect()
     }
 }
 

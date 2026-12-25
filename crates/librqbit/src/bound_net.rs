@@ -14,14 +14,14 @@ use std::{
 use anyhow::{Context, bail};
 use bytes::Bytes;
 use futures::future::BoxFuture;
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper_util::rt::TokioIo;
 use librqbit_dualstack_sockets::{BindDevice, BindOpts, ConnectOpts, TcpStream, UdpSocket, tcp_connect};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     time::timeout,
 };
-use tracker_comms::{HttpResponse, TrackerNet};
+use tracker_comms::{BadAnswer, HttpResponse, TrackerNet};
 use url::{Host, Url};
 
 use crate::stream_connect::SocksProxyConfig;
@@ -105,12 +105,13 @@ impl BoundTrackerNet {
             if matches!(status, 301 | 302 | 303 | 307 | 308)
                 && let Some(loc) = location
             {
-                url = url.join(&loc).context("bad redirect location")?;
+                let next = url.join(&loc);
+                url = next.map_err(|e| BadAnswer(format!("bad redirect location: {e}")))?;
                 continue;
             }
             return Ok(HttpResponse { status, body });
         }
-        bail!("too many redirects")
+        bail!(BadAnswer("too many redirects".to_owned()))
     }
 
     pub(crate) async fn connect_proxy<'a>(
@@ -157,7 +158,12 @@ impl BoundTrackerNet {
         )
         .await
         .context("tracker response timed out")?
-        .map_err(|e| anyhow::anyhow!("error reading tracker response: {e}"))?
+        .map_err(|e| {
+            if e.is::<LengthLimitError>() {
+                return BadAnswer(format!("the answer is longer than {max_body} bytes")).into();
+            }
+            anyhow::anyhow!("error reading tracker response: {e}")
+        })?
         .to_bytes();
         Ok((status, location, body.to_vec()))
     }
@@ -200,7 +206,7 @@ impl BoundTrackerNet {
         let https = match url.scheme() {
             "http" => false,
             "https" => true,
-            s => bail!("unsupported tracker scheme {s}"),
+            s => bail!(BadAnswer(format!("unsupported tracker scheme {s}"))),
         };
         let host = url.host().context("tracker URL has no host")?;
         let port = url

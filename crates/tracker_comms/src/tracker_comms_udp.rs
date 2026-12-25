@@ -11,10 +11,13 @@ use librqbit_core::{hash_id::Id20, spawn_utils::spawn_with_cancel};
 use librqbit_dualstack_sockets::{BindDevice, UdpSocket};
 use parking_lot::RwLock;
 use rand::RngExt;
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, DropGuard};
 use tracing::{debug, debug_span, trace, warn};
 
-use crate::scrape::{MAX_SCRAPE, Scraped};
+use crate::{
+    net::BadAnswer,
+    scrape::{MAX_SCRAPE, Scraped},
+};
 
 const ACTION_CONNECT: u32 = 0;
 const ACTION_ANNOUNCE: u32 = 1;
@@ -33,6 +36,7 @@ pub type TransactionId = u32;
 
 /// How long to wait for an answer before the request is sent again, and after that.
 const REQUEST_WAITS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(10)];
+const TIMED_OUT: &str = "the tracker timed out";
 
 pub fn new_transaction_id() -> TransactionId {
     rand::rng().random()
@@ -277,6 +281,8 @@ struct ClientShared {
 #[derive(Clone)]
 pub struct UdpTrackerClient {
     state: Arc<ClientShared>,
+    /// Its answers are read for as long as anybody can ask.
+    _reads: Arc<DropGuard>,
 }
 
 struct TransactionIdGuard<'a> {
@@ -291,12 +297,55 @@ impl Drop for TransactionIdGuard<'_> {
     }
 }
 
+impl ClientShared {
+    async fn run(self: Arc<Self>) -> anyhow::Result<()> {
+        // Not a part of the task, which would take twice as much.
+        let mut buf = vec![0u8; 8192];
+        let mut errors = 0;
+        loop {
+            let (len, addr) = match self.sock.recv_from(&mut buf).await {
+                Ok(r) => r,
+                Err(e) => {
+                    warn!("error in UdpSocket::recv_from: {e:#}");
+                    // One comes for each packet nobody wanted; a socket that is broken for good
+                    // gives them without an end.
+                    errors += 1;
+                    if errors > 50 {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                    continue;
+                }
+            };
+            errors = 0;
+
+            let (tid, response) = match Response::parse(&buf[..len], addr.is_ipv6()) {
+                Ok(r) => r,
+                Err(e) => {
+                    debug!(?addr, "error parsing UDP response: {e:#}");
+                    continue;
+                }
+            };
+
+            trace!(?tid, ?response, ?addr, "received");
+
+            let t = self.locked.write().transactions.remove(&tid);
+            match t {
+                Some(tx) => match tx.send(response) {
+                    Ok(_) => {}
+                    Err(_) => {
+                        debug!(tid, "reader dead");
+                    }
+                },
+                None => {
+                    debug!(tid, "nowhere to send response");
+                }
+            };
+        }
+    }
+}
+
 impl UdpTrackerClient {
-    pub async fn new(
-        cancel_token: CancellationToken,
-        bind_device: Option<&BindDevice>,
-        ipv4_only: bool,
-    ) -> anyhow::Result<Self> {
+    pub async fn new(bind_device: Option<&BindDevice>, ipv4_only: bool) -> anyhow::Result<Self> {
         let addr = if ipv4_only {
             SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 0)
         } else {
@@ -312,60 +361,29 @@ impl UdpTrackerClient {
         )
         .with_context(|| format!("error creating UDP socket at {addr}"))?;
 
-        let client = Self {
-            state: Arc::new(ClientShared {
-                sock,
-                locked: RwLock::new(Default::default()),
-            }),
-        };
-
-        spawn_with_cancel(debug_span!("udp_tracker"), "udp_tracker", cancel_token, {
-            let client = client.clone();
-            async move { client.run().await }
+        let state = Arc::new(ClientShared {
+            sock,
+            locked: RwLock::new(Default::default()),
         });
-
-        Ok(client)
+        // BoltTorrent: not with the session, whose trackers are told "stopped" after it was
+        // stopped: nobody read their answers then, and nobody but those asked a minute before
+        // was told anything.
+        let reads = CancellationToken::new();
+        spawn_with_cancel(
+            debug_span!("udp_tracker"),
+            "udp_tracker",
+            reads.clone(),
+            state.clone().run(),
+        );
+        Ok(Self {
+            state,
+            _reads: Arc::new(reads.drop_guard()),
+        })
     }
 
     /// BoltTorrent: we have a socket for addresses of this family.
     pub(crate) fn can_send_to(&self, addr: &SocketAddr) -> bool {
         self.state.sock.can_send_to(addr)
-    }
-
-    async fn run(self) -> anyhow::Result<()> {
-        let mut buf = [0u8; 16384];
-        loop {
-            let (len, addr) = match self.state.sock.recv_from(&mut buf).await {
-                Ok(r) => r,
-                Err(e) => {
-                    warn!("error in UdpSocket::recv_from: {e:#}");
-                    continue;
-                }
-            };
-
-            let (tid, response) = match Response::parse(&buf[..len], addr.is_ipv6()) {
-                Ok(r) => r,
-                Err(e) => {
-                    debug!(?addr, "error parsing UDP response: {e:#}");
-                    continue;
-                }
-            };
-
-            trace!(?tid, ?response, ?addr, "received");
-
-            let t = self.state.locked.write().transactions.remove(&tid);
-            match t {
-                Some(tx) => match tx.send(response) {
-                    Ok(_) => {}
-                    Err(_) => {
-                        debug!(tid, "reader dead");
-                    }
-                },
-                None => {
-                    debug!(tid, "nowhere to send response");
-                }
-            };
-        }
     }
 
     async fn get_connection_id(&self, addr: SocketAddr) -> anyhow::Result<ConnectionId> {
@@ -376,7 +394,7 @@ impl UdpTrackerClient {
         }
 
         let response = self.request(addr, Request::Connect).await?;
-        match response {
+        match response.context(TIMED_OUT)? {
             Response::Connect(connection_id) => {
                 self.state.locked.write().connections.insert(
                     addr,
@@ -387,11 +405,12 @@ impl UdpTrackerClient {
                 );
                 Ok(connection_id)
             }
-            _ => anyhow::bail!("expected connect response"),
+            _ => bail!(BadAnswer("expected connect response".to_owned())),
         }
     }
 
-    async fn request(&self, addr: SocketAddr, request: Request) -> anyhow::Result<Response> {
+    /// None: there was no answer in time.
+    async fn request(&self, addr: SocketAddr, request: Request) -> anyhow::Result<Option<Response>> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let tid_g = self.reserve_transaction_id(tx)?;
 
@@ -412,17 +431,20 @@ impl UdpTrackerClient {
                 break;
             }
         }
-        let response = answer.context("the tracker timed out")?.context("sender dead")?;
+        let Some(answer) = answer else {
+            return Ok(None);
+        };
+        let response = answer.context("sender dead")?;
         match &response {
             Response::Error(e) => {
-                anyhow::bail!("remote errored: {e}")
+                bail!(BadAnswer(format!("remote errored: {e}")))
             }
             Response::Unknown => {
-                anyhow::bail!("remote replied with something we could not parse")
+                bail!(BadAnswer("remote replied with something we could not parse".to_owned()))
             }
             _ => {}
         }
-        Ok(response)
+        Ok(Some(response))
     }
 
     fn reserve_transaction_id(
@@ -455,12 +477,17 @@ impl UdpTrackerClient {
         let request = Request::Announce(connection_id, fields);
         let response = self.request(tracker, request).await;
         match response {
-            Ok(Response::Announce(r)) => Ok(r),
+            Ok(Some(Response::Announce(r))) => Ok(r),
             other => {
                 // BoltTorrent: the tracker may have forgotten the connection (it restarted): the
                 // next try makes a new one.
                 self.state.locked.write().connections.remove(&tracker);
-                bail!("unexpected response {:?}, expected announce", other?)
+                bail!(BadAnswer(match other? {
+                    Some(r) => format!("unexpected response {r:?}, expected announce"),
+                    // It gave the connection a minute ago at most: it is there, and says nothing
+                    // to this torrent.
+                    None => TIMED_OUT.to_owned(),
+                }))
             }
         }
     }
@@ -475,11 +502,14 @@ impl UdpTrackerClient {
         let connection_id = self.get_connection_id(tracker).await?;
         let request = Request::Scrape(connection_id, hashes.to_vec());
         match self.request(tracker, request).await {
-            Ok(Response::Scrape(numbers)) => Ok(numbers),
+            Ok(Some(Response::Scrape(numbers))) => Ok(numbers),
             other => {
                 // As after an announce that failed.
                 self.state.locked.write().connections.remove(&tracker);
-                bail!("unexpected response {:?}, expected scrape", other?)
+                bail!(BadAnswer(match other? {
+                    Some(r) => format!("unexpected response {r:?}, expected scrape"),
+                    None => TIMED_OUT.to_owned(),
+                }))
             }
         }
     }

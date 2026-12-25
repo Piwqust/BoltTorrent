@@ -14,8 +14,9 @@ use serde_derive::Deserialize;
 use url::Url;
 
 use crate::{
+    announce::udp_tracker_to_socket_addrs,
     net::TrackerNet,
-    tracker_comms::{UdpTrackerResolveResult, udp_tracker_to_socket_addrs},
+    tracker_comms::UdpTrackerResolveResult,
     tracker_comms_http::TrackerError,
     tracker_comms_udp::UdpTrackerClient,
 };
@@ -141,7 +142,6 @@ mod tests {
 
     use futures::future::BoxFuture;
     use parking_lot::Mutex;
-    use tokio_util::sync::CancellationToken;
 
     use super::*;
     use crate::net::HttpResponse;
@@ -175,7 +175,7 @@ mod tests {
     }
 
     async fn client() -> UdpTrackerClient {
-        UdpTrackerClient::new(CancellationToken::new(), None, true).await.unwrap()
+        UdpTrackerClient::new(None, true).await.unwrap()
     }
 
     #[test]

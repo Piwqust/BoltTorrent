@@ -22,6 +22,7 @@ use futures::future::BoxFuture;
 use tokio::{io::AsyncWriteExt, net::TcpStream};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
+use tracker_comms::TrackerUrl;
 use url::Url;
 
 pub use i2p_sam::{
@@ -165,7 +166,7 @@ pub fn is_i2p_tracker(url: &Url) -> bool {
 /// else the mixed mode.
 pub(crate) fn peer_net<'a>(
     mixed: Option<bool>,
-    trackers: impl IntoIterator<Item = &'a Url>,
+    trackers: impl IntoIterator<Item = &'a TrackerUrl>,
 ) -> PeerNet {
     match mixed {
         None => PeerNet::Ip,
@@ -173,7 +174,7 @@ pub(crate) fn peer_net<'a>(
         Some(false) => {
             let mut any = false;
             for t in trackers {
-                if !is_i2p_tracker(t) {
+                if !is_i2p_host(t.host()) {
                     return PeerNet::Ip;
                 }
                 any = true;
@@ -527,9 +528,10 @@ mod tests {
 
     #[test]
     fn torrents_with_only_i2p_trackers_are_i2p_torrents() {
-        let i2p: Url = "http://tracker2.postman.i2p/announce.php".parse().unwrap();
-        let b32: Url = "http://abc.b32.i2p/a".parse().unwrap();
-        let ip: Url = "udp://tracker.example.org:6969/announce".parse().unwrap();
+        let of = |url: &str| TrackerUrl::from(&Url::parse(url).unwrap());
+        let i2p = of("http://tracker2.postman.i2p/announce.php");
+        let b32 = of("http://abc.b32.i2p/a");
+        let ip = of("udp://tracker.example.org:6969/announce");
         assert_eq!(peer_net(Some(false), [&i2p, &b32]), PeerNet::I2pOnly);
         assert_eq!(peer_net(Some(false), [&i2p, &ip]), PeerNet::Ip);
         assert_eq!(peer_net(Some(false), []), PeerNet::Ip);

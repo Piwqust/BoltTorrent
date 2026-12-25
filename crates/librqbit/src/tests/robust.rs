@@ -1041,15 +1041,59 @@ async fn a_tracker_that_tells_no_numbers_is_known_for_one() {
     let within = Duration::from_secs(10);
     wait_for("both trackers and the numbers", within, || {
         let all = known();
-        all.iter().all(|t| t.last_ok.is_some()) && all[0].seeders.is_some()
+        all.iter().all(|t| t.last_ok.is_some()) && all[0].seeders().is_some()
     })
     .await;
     let all = known();
-    assert_eq!((all[0].seeders, all[0].leechers, all[0].sent_peers), (Some(7), Some(2), Some(2)));
-    assert_eq!((all[1].seeders, all[1].leechers, all[1].sent_peers), (None, None, Some(2)));
+    let numbers = |i: usize| (all[i].seeders(), all[i].leechers(), all[i].sent_peers());
+    assert_eq!(numbers(0), (Some(7), Some(2), Some(2)));
+    assert_eq!(numbers(1), (None, None, Some(2)));
     let told = handle.swarm_reports();
     assert_eq!(told.len(), 1);
     assert!(told[0].1.announced, "we are in the swarm it counted");
+    s.stop().await;
+}
+
+/// A tracker where nobody answers is asked for one torrent and shown by all that have it. The one that
+/// works has heard of them all meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dead_tracker_is_asked_by_one_torrent_and_shown_by_all() {
+    const TORRENTS: usize = 12;
+    let dir = tempfile::tempdir().unwrap();
+    // Every connection ends without a word.
+    let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let dead = format!("http://{}/key/announce", l.local_addr().unwrap());
+    let tried = Arc::new(AtomicU32::new(0));
+    let count = tried.clone();
+    tokio::spawn(async move {
+        while l.accept().await.is_ok() {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let (works, said) = tracker().await;
+    let s = session_with(dir.path(), |o| o.disable_trackers = false).await;
+    let mut handles = Vec::new();
+    for i in 0..TORRENTS {
+        let file = dir.path().join(format!("{i}.bin"));
+        create_new_file_with_random_content(&file, PIECE);
+        let options = CreateTorrentOptions {
+            piece_length: Some(PIECE as u32),
+            trackers: vec![dead.clone(), works.clone()],
+            ..Default::default()
+        };
+        handles.push(s.create_and_serve_torrent(&file, options).await.unwrap().1);
+    }
+    let is_known = |t: &crate::TrackerStatus| {
+        let is_right = if t.url.as_str() == dead { t.error.is_some() } else { t.last_ok.is_some() };
+        is_right && t.is_contacted() && !t.is_updating()
+    };
+    wait_for("what both trackers are", Duration::from_secs(10), || {
+        handles.iter().all(|h| h.tracker_statuses().iter().all(is_known))
+    })
+    .await;
+    assert_eq!(said.lock().len(), TORRENTS);
+    let tried = tried.load(Ordering::SeqCst);
+    assert!(tried <= 2, "{tried}");
     s.stop().await;
 }
 

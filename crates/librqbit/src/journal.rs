@@ -197,10 +197,7 @@ impl Journal {
         peer: Option<SocketAddr>,
         mut event: JournalEvent,
     ) -> u64 {
-        if let Some(text) = event.free_texts() {
-            let clean = plain_text(&(self.sanitize)(text));
-            *text = clean.into();
-        }
+        event.clean_texts(|text| plain_text(&(self.sanitize)(text)));
         let level = event.level();
         let topic = event.topic();
         let mut books = self.books.lock();

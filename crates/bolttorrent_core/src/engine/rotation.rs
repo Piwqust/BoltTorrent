@@ -420,8 +420,8 @@ mod tests {
         assert_eq!(scraped(), std::slice::from_ref(&needed.info_hash));
         let handle = torrent_handle(sessions.get(Kind::Intake), &needed.info_hash).unwrap();
         let told = &handle.tracker_statuses()[0];
-        assert_eq!((told.seeders, told.leechers), (Some(0), Some(4)));
-        assert!(told.last_attempt.is_none(), "it was not announced");
+        assert_eq!((told.seeders(), told.leechers()), (Some(0), Some(4)));
+        assert!(!told.is_contacted(), "it was not announced");
         let later = |mins: u64| {
             let by = Duration::from_secs(mins * 60);
             sh.rotation.lock().ranks.let_time_pass(by);

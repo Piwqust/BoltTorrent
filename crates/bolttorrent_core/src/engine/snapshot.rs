@@ -1,8 +1,6 @@
 //! What the window and the Web API see: a `Snapshot` with a row for each torrent, twice a second
 //! and after each command.
 
-use librqbit::TrackerStatus;
-
 use super::*;
 use crate::{
     status::{AirReach, DhtStats, IntakeReach, SessionStats, TorrentRecord, TrackerRow},
@@ -623,39 +621,23 @@ fn row_in_session(
             };
         }
     }
-    let not_asked = TrackerStatus::default();
-    handle.each_tracker(|url, known| {
-        let t = known.unwrap_or(&not_asked);
-        row.trackers.push(TrackerRow {
-            host: host_of(url),
-            seeders: t.seeders,
-            leechers: t.leechers,
-            last_ok_secs: t
-                .last_ok
-                .and_then(|ok| at.now.duration_since(ok).ok())
-                .map(|d| d.as_secs()),
-            next_announce_secs: next_announce_secs(t, at.now),
-            error: t.error.as_deref().map(sanitize),
-            contacted: t.last_attempt.is_some(),
-            updating: t.request.strong_count() > 0,
-            warning: t.warning.as_deref().map(sanitize),
-            sent_peers: t.sent_peers,
-        });
+    row.trackers = handle.read_trackers(|t| TrackerRow {
+        host: t.url.host().to_string(),
+        seeders: t.seeders(),
+        leechers: t.leechers(),
+        last_ok_secs: t
+            .last_ok
+            .and_then(|ok| at.now.duration_since(ok).ok())
+            .map(|d| d.as_secs()),
+        next_announce_secs: t.next_announce(at.now).map(|d| d.as_secs()),
+        error: t.error.as_deref().map(sanitize),
+        contacted: t.is_contacted(),
+        updating: t.is_updating(),
+        warning: t.warning().map(|text| sanitize(text)),
+        sent_peers: t.sent_peers(),
     });
     row.seeders = row.trackers.iter().filter_map(|t| t.seeders).max();
     row.leechers = row.trackers.iter().filter_map(|t| t.leechers).max();
-}
-
-fn next_announce_secs(tracker: &TrackerStatus, now: SystemTime) -> Option<u64> {
-    if tracker.error.is_some() {
-        return None;
-    }
-    let interval = tracker.interval?;
-    let remaining = match now.duration_since(tracker.last_ok?) {
-        Ok(elapsed) => interval.saturating_sub(elapsed),
-        Err(until_last_ok) => interval.saturating_add(until_last_ok.duration()),
-    };
-    Some(remaining.as_secs())
 }
 
 fn private_address(ip: Ipv4Addr) -> bool {
@@ -665,8 +647,6 @@ fn private_address(ip: Ipv4Addr) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::time::UNIX_EPOCH;
-
     use super::*;
 
     /// The rows of the engine's next snapshot, and how many records were made for them.
@@ -759,29 +739,5 @@ mod tests {
         engine.shared.metadata.lock().insert(hash, meta);
         assert_eq!(next_rows(&engine).1, 1, "its files are known now");
         assert_eq!(next_rows(&engine).1, 0);
-    }
-
-    #[test]
-    fn next_announce_is_estimated_from_the_last_success() {
-        let last_ok = UNIX_EPOCH + Duration::from_secs(100);
-        let mut tracker = TrackerStatus {
-            last_ok: Some(last_ok),
-            interval: Some(Duration::from_secs(60)),
-            ..Default::default()
-        };
-        let now = last_ok + Duration::from_secs(25);
-        assert_eq!(next_announce_secs(&tracker, now), Some(35));
-        assert_eq!(
-            next_announce_secs(&tracker, last_ok + Duration::from_secs(61)),
-            Some(0)
-        );
-        tracker.error = Some("timeout".to_owned());
-        assert_eq!(next_announce_secs(&tracker, now), None);
-        tracker.error = None;
-        tracker.interval = None;
-        assert_eq!(next_announce_secs(&tracker, now), None);
-        tracker.interval = Some(Duration::from_secs(60));
-        tracker.last_ok = None;
-        assert_eq!(next_announce_secs(&tracker, now), None);
     }
 }

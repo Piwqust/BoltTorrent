@@ -177,7 +177,7 @@ impl Shared {
                 );
             }
             for (tracker, error) in handle.take_tracker_failures() {
-                let text = format!("{} · {}", host_of(&tracker), sanitize(&error));
+                let text = format!("{} · {}", tracker.host(), sanitize(&error));
                 telemetry.record_event(EventKind::TrackerError, Some(seed), &text);
             }
             // Issue #21: a piece taken on trust failed before upload. Nothing of it was sent; the

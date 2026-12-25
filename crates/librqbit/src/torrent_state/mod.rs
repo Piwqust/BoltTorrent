@@ -11,10 +11,11 @@ mod part_sums;
 pub mod paused;
 pub mod stats;
 mod streaming;
+mod trackers;
 pub(crate) mod upload_gate;
 pub mod utils;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -38,6 +39,8 @@ pub use metadata::{TorrentFile, TorrentFileSource, TorrentMetadata};
 pub(crate) use part_sums::PartSums;
 pub use live::*;
 use parking_lot::RwLock;
+pub use trackers::TrackerStatus;
+pub(crate) use trackers::Trackers;
 
 use tokio::sync::Notify;
 use tokio::time::timeout;
@@ -157,16 +160,14 @@ pub struct ManagedTorrentShared {
     pub info_hash: Id20,
     pub(crate) spawner: BlockingSpawner,
     /// Changed with `Session::update_trackers`; a live torrent restarts its announces.
-    pub(crate) trackers: RwLock<HashSet<url::Url>>,
+    pub(crate) trackers: RwLock<Trackers>,
     /// This torrent's own speed limits, kept across pause and resume. The session's limits
     /// apply on top.
     pub(crate) ratelimits: Limits,
     /// Most peers connected at once; 0 = `DEFAULT_PEER_LIMIT`.
     pub(crate) peer_limit: AtomicUsize,
-    /// Wakes the tracker announcers before their interval ends.
-    pub(crate) reannounce: Arc<Notify>,
-    /// BoltTorrent (issue #53): more peers are wanted; a tracker is asked when it allows that.
-    pub(crate) more_peers: Arc<Notify>,
+    /// Calls for announces before their interval ends.
+    pub(crate) reannounce: tracker_comms::Reannounce,
     /// Files whose pieces are fetched before the others (streaming still comes first).
     pub(crate) high_priority_files: RwLock<Vec<usize>>,
     pub peer_id: Id20,
@@ -181,10 +182,7 @@ pub struct ManagedTorrentShared {
 
     pub(crate) client_name_and_version: String,
 
-    /// What the trackers said on the last announces, by tracker URL.
-    pub(crate) tracker_status:
-        parking_lot::Mutex<std::collections::BTreeMap<String, TrackerStatus>>,
-    pub(crate) tracker_failures: parking_lot::Mutex<VecDeque<(String, String)>>,
+    pub(crate) tracker_failures: parking_lot::Mutex<Vec<(tracker_comms::TrackerUrl, Arc<str>)>>,
     pub(crate) traffic: TrafficCounters,
     /// BoltTorrent: how much was there when the torrent last stopped, and its size, for the
     /// "stopped" announce of a torrent that is gone from the session by then.
@@ -199,8 +197,6 @@ pub struct ManagedTorrentShared {
     /// BEP 17 HTTP seeds (http and https only), from the .torrent's `httpseeds` or set with
     /// `Session::update_web_seeds`.
     pub(crate) http_seeds: parking_lot::RwLock<Vec<url::Url>>,
-    /// The tier of each tracker, where it is known (see `TrackerOptions`).
-    pub(crate) tracker_tiers: RwLock<std::collections::HashMap<url::Url, usize>>,
     /// `PieceOrder` bits: sequential, first and last pieces first. Kept across pause.
     pub(crate) piece_order: std::sync::atomic::AtomicU8,
     /// BoltTorrent (issue #21): the pieces taken on trust, hashed before their first upload.
@@ -228,156 +224,12 @@ pub(crate) struct TrafficCounters {
     pub disk: AtomicU64,
 }
 
-/// What is known about one tracker of a torrent.
-#[derive(Clone, Debug, Default)]
-pub struct TrackerStatus {
-    /// Tracker URL as listed in the torrent. It may contain a personal key: show the host only.
-    pub url: String,
-    pub seeders: Option<u32>,
-    pub leechers: Option<u32>,
-    pub last_ok: Option<std::time::SystemTime>,
-    pub last_attempt: Option<std::time::SystemTime>,
-    /// Only the future performing the announce owns the strong reference.
-    pub request: Weak<()>,
-    /// The last error, cleared by the next successful announce.
-    pub error: Option<String>,
-    pub interval: Option<Duration>,
-    pub ok_count: u32,
-    /// The "warning message" of the last successful announce, if it had one.
-    pub warning: Option<String>,
-    /// BoltTorrent (issue #56): how many addresses of peers that announce brought.
-    pub sent_peers: Option<u32>,
-    /// BoltTorrent (issue #37): the seeds and peers of one answer, and when it came: the last
-    /// announce or scrape that told both.
-    pub swarm: Option<crate::SwarmReport>,
-}
-
-/// BoltTorrent (issue #37): what the journal calls a tracker.
-pub(crate) fn tracker_host(tracker: &url::Url) -> Box<str> {
-    tracker.host_str().unwrap_or("tracker").into()
-}
-
-impl ManagedTorrentShared {
-    pub(crate) fn record_tracker_event(
-        &self,
-        tracker: &url::Url,
-        event: tracker_comms::TrackerEvent,
-    ) {
-        let now = std::time::SystemTime::now();
-        let mut map = self.tracker_status.lock();
-        let st = map
-            .entry(tracker.to_string())
-            .or_insert_with(|| TrackerStatus {
-                url: tracker.to_string(),
-                ..Default::default()
-            });
-        if let tracker_comms::TrackerEvent::Counted(numbers) = event {
-            // The rest of the announce before it, which is written down already. It found us
-            // in the swarm, as an announce's own numbers do.
-            st.seeders = Some(numbers.seeders);
-            st.leechers = Some(numbers.leechers);
-            st.swarm = Some(crate::SwarmReport {
-                seeders: numbers.seeders,
-                leechers: numbers.leechers,
-                at: now,
-                announced: true,
-            });
-            return;
-        }
-        st.last_attempt = Some(now);
-        self.journal_tracker(tracker, &event, st.error.is_some());
-        match event {
-            tracker_comms::TrackerEvent::Announced {
-                seeders,
-                leechers,
-                interval,
-                warning,
-                peers,
-            } => {
-                st.last_ok = Some(now);
-                st.error = None;
-                st.warning = warning;
-                st.sent_peers = Some(u32::try_from(peers).unwrap_or(u32::MAX));
-                st.seeders = seeders.or(st.seeders);
-                st.leechers = leechers.or(st.leechers);
-                if let (Some(seeders), Some(leechers)) = (seeders, leechers) {
-                    st.swarm = Some(crate::SwarmReport {
-                        seeders,
-                        leechers,
-                        at: now,
-                        announced: true,
-                    });
-                }
-                st.interval = Some(interval);
-                st.ok_count = st.ok_count.saturating_add(1);
-            }
-            tracker_comms::TrackerEvent::Failed(e) => {
-                if st.error.is_none() {
-                    let mut failures = self.tracker_failures.lock();
-                    if failures.len() == 300 {
-                        failures.pop_front();
-                    }
-                    failures.push_back((tracker.to_string(), e.clone()));
-                }
-                st.error = Some(e);
-            }
-            tracker_comms::TrackerEvent::Counted(_) => {}
-        }
-    }
-}
-
 impl ManagedTorrentShared {
     /// BoltTorrent (issue #37): writes to the session's journal about this torrent, and about
     /// `peer` when it is about one.
     pub(crate) fn journal(&self, peer: Option<std::net::SocketAddr>, event: crate::JournalEvent) {
         self.journal
             .push(crate::JournalScope::Torrent(self.info_hash), peer, event);
-    }
-
-    /// A tracker by its host only: its path and query may hold a key.
-    pub(crate) fn journal_tracker(
-        &self,
-        tracker: &url::Url,
-        event: &tracker_comms::TrackerEvent,
-        was_failing: bool,
-    ) {
-        let host = || tracker_host(tracker);
-        match event {
-            tracker_comms::TrackerEvent::Announced {
-                seeders,
-                leechers,
-                peers,
-                warning,
-                ..
-            } => {
-                self.journal(
-                    None,
-                    crate::JournalEvent::TrackerAnswered {
-                        host: host(),
-                        peers: u32::try_from(*peers).unwrap_or(u32::MAX),
-                        swarm: seeders.zip(*leechers),
-                    },
-                );
-                if let Some(text) = warning {
-                    self.journal(
-                        None,
-                        crate::JournalEvent::TrackerWarned {
-                            host: host(),
-                            text: text.as_str().into(),
-                        },
-                    );
-                }
-            }
-            tracker_comms::TrackerEvent::Failed(e) => self.journal(
-                None,
-                crate::JournalEvent::TrackerFailed {
-                    host: host(),
-                    error: e.as_str().into(),
-                    again: was_failing,
-                },
-            ),
-            tracker_comms::TrackerEvent::Counted(_) => {}
-        }
     }
 
     pub(crate) fn client_name_and_version(&self) -> &str {
@@ -423,34 +275,6 @@ impl ManagedTorrent {
 
     pub fn shared(&self) -> &ManagedTorrentShared {
         &self.shared
-    }
-
-    /// Trackers of this torrent with what they answered so far. Trackers that have not been
-    /// contacted yet (the torrent is not live) are listed without data.
-    pub fn tracker_statuses(&self) -> Vec<TrackerStatus> {
-        let mut out = Vec::new();
-        self.each_tracker(|url, known| {
-            let not_asked = || TrackerStatus { url: url.to_owned(), ..Default::default() };
-            out.push(known.cloned().unwrap_or_else(not_asked));
-        });
-        out
-    }
-
-    /// BoltTorrent: the same without a copy of anything: `f` gets each URL, in order, and what is
-    /// known of it (None: not asked yet). It must not ask the torrent for its trackers.
-    pub fn each_tracker(&self, mut f: impl FnMut(&str, Option<&TrackerStatus>)) {
-        let known = self.shared.tracker_status.lock();
-        let trackers = self.shared.trackers.read();
-        let mut urls: Vec<&str> = trackers.iter().map(url::Url::as_str).collect();
-        urls.sort_unstable();
-        for url in urls {
-            f(url, known.get(url));
-        }
-    }
-
-    /// Drain tracker transitions from a healthy state to an error since the last call.
-    pub fn take_tracker_failures(&self) -> Vec<(String, String)> {
-        self.shared.tracker_failures.lock().drain(..).collect()
     }
 
     /// BoltTorrent (issue #21): pieces taken on trust that failed their hash, or could not be
@@ -554,13 +378,6 @@ impl ManagedTorrent {
             ManagedTorrentState::Initializing(init) => init.trusts_fastresume(),
             _ => false,
         })
-    }
-
-    /// The trackers this torrent announces to, sorted.
-    pub fn trackers(&self) -> Vec<url::Url> {
-        let mut out: Vec<_> = self.shared.trackers.read().iter().cloned().collect();
-        out.sort();
-        out
     }
 
     /// Asks every tracker of a live torrent for peers now instead of at the end of its
