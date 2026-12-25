@@ -60,20 +60,23 @@ impl Updates {
 
     /// Pictures of versions nobody speaks of any more go.
     pub(super) fn clear_pictures(&self) {
-        let keep: Vec<PathBuf> = {
+        let there = std::fs::read_dir(self.pictures()).into_iter().flatten().flatten();
+        let mut there = there.map(|f| f.path()).peekable();
+        if there.peek().is_none() {
+            return;
+        }
+        let (own, found) = {
             let v = self.view.lock();
-            let news = v.found.as_ref().map(|f| f.news.clone());
-            [Some(v.news.clone()), news]
-                .into_iter()
-                .flatten()
-                .flat_map(|n| n.pictures())
-                .map(|p| self.picture_path(&p))
-                .collect()
+            (v.news.clone(), v.found.as_ref().map(|f| f.news.clone()))
         };
-        for f in std::fs::read_dir(self.pictures()).into_iter().flatten().flatten() {
-            if !keep.contains(&f.path()) {
-                let _ = std::fs::remove_file(f.path());
-            }
+        let keep: Vec<PathBuf> = [Some(own.get()), found.as_ref()]
+            .into_iter()
+            .flatten()
+            .flat_map(|n| n.pictures())
+            .map(|p| self.picture_path(&p))
+            .collect();
+        for f in there.filter(|f| !keep.contains(f)) {
+            let _ = std::fs::remove_file(f);
         }
     }
 }

@@ -45,7 +45,7 @@ use tokio::sync::{Notify, broadcast};
 use crate::{ServiceEvent, state::AppState, sys};
 use manifest::{MANIFEST_FILE, MANIFEST_MAX, Manifest, PUBLIC_KEYS, Pack, System, Version};
 use news::News;
-pub use news::{Highlight, Picture, Section, VersionNews};
+pub use news::{Highlight, OwnNews, Picture, Section, VersionNews};
 use place::Place;
 
 /// This build's version.
@@ -207,7 +207,7 @@ pub struct UpdateView {
     pub updated_from: Option<String>,
     /// What the version that runs now brought, first in the list; after an update the versions
     /// skipped by it follow. Known without a connection. Empty only in a build nobody released.
-    pub news: Arc<News>,
+    pub news: OwnNews,
     /// It may still be installed without asking (`ALONE_TRIES`).
     pub alone: bool,
 }
@@ -222,7 +222,7 @@ impl Default for UpdateView {
             found: None,
             checked_unix: None,
             updated_from: None,
-            news: Arc::default(),
+            news: OwnNews::default(),
             alone: true,
         }
     }
@@ -233,19 +233,6 @@ impl UpdateView {
     pub fn installed(&self) -> bool {
         self.place == UpdatePlace::Installed
     }
-}
-
-/// What `current` brought, and what came with it when it followed `from`.
-fn news_since(from: Option<&str>, current: &str) -> Arc<News> {
-    let Some(now) = Version::parse(current) else {
-        return Arc::default();
-    };
-    let own = news::own();
-    let list = match from.and_then(Version::parse) {
-        Some(from) => news::between(own, from, now),
-        None => own.iter().filter(|r| r.number() == Some(now)).cloned().collect(),
-    };
-    Arc::new(News::of(&list))
 }
 
 /// The release page of `version`.
@@ -415,7 +402,7 @@ impl Updates {
             current: src.current.clone(),
             place: place.shown(),
             checked_unix: memo.checked_unix,
-            news: news_since(
+            news: OwnNews::since(
                 memo.updated
                     .as_ref()
                     .filter(|(to, _)| *to == src.current)
@@ -497,7 +484,7 @@ impl Updates {
                 });
                 self.clear_files();
                 self.set(|v| {
-                    v.news = news_since(Some(&p.from), &v.current);
+                    v.news = OwnNews::since(Some(&p.from), &v.current);
                     v.updated_from = Some(p.from);
                 });
             } else if code.is_some() || unix_now().saturating_sub(p.at_unix) > PATIENCE {

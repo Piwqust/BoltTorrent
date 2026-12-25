@@ -8,7 +8,10 @@
 //! (`news.json`), which can then always tell what it brought itself, offline too.
 //! The window gets it in one language, as [`VersionNews`].
 
-use std::{path::Path, sync::LazyLock};
+use std::{
+    path::Path,
+    sync::{Arc, LazyLock, OnceLock},
+};
 
 use anyhow::{Context as _, ensure};
 use regex::Regex;
@@ -108,6 +111,44 @@ impl News {
         out
     }
 }
+
+/// What this program brought itself. It is read when somebody first asks for it: the list of all the
+/// versions takes 0.2 MB in memory, and most days nobody does.
+#[derive(Clone, Debug, Default)]
+pub struct OwnNews {
+    current: String,
+    from: Option<String>,
+    pub(super) told: Arc<OnceLock<Arc<News>>>,
+}
+
+impl OwnNews {
+    /// What `current` brought, and what came with it when it followed `from`.
+    pub fn since(from: Option<&str>, current: &str) -> Self {
+        OwnNews { current: current.to_owned(), from: from.map(str::to_owned), told: Arc::default() }
+    }
+
+    pub fn get(&self) -> &Arc<News> {
+        self.told.get_or_init(|| {
+            let Some(now) = Version::parse(&self.current) else {
+                return Arc::default();
+            };
+            let own = own();
+            let list = match self.from.as_deref().and_then(Version::parse) {
+                Some(from) => between(&own, from, now),
+                None => own.into_iter().filter(|r| r.number() == Some(now)).collect(),
+            };
+            Arc::new(News::of(&list))
+        })
+    }
+}
+
+impl PartialEq for OwnNews {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.current, &self.from) == (&other.current, &other.from)
+    }
+}
+
+impl Eq for OwnNews {}
 
 // ---- as it is kept, in both languages --------------------------------------------------------------
 
@@ -240,11 +281,8 @@ impl PictureFile {
 
 /// What this program brought and the versions before it, the newest first.
 /// `tools\release.ps1` writes the file (`bolttorrent-sign news`).
-pub fn own() -> &'static [ReleaseNews] {
-    static OWN: LazyLock<Vec<ReleaseNews>> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("news.json")).unwrap_or_default()
-    });
-    &OWN
+pub fn own() -> Vec<ReleaseNews> {
+    serde_json::from_str(include_str!("news.json")).unwrap_or_default()
 }
 
 /// The versions after `from` up to `to`.
@@ -664,20 +702,21 @@ mod tests {
     fn the_program_carries_the_news_of_a_version() {
         let own = own();
         assert!(!own.is_empty(), "news.json is not readable");
-        for r in own {
+        for r in &own {
             r.check().unwrap();
         }
         assert_eq!(own, read(&root(), &own[0].version).unwrap(), "run bolttorrent-sign news");
         let last = Version::parse(&own[0].version).unwrap();
-        assert_eq!(between(own, last, last), []);
+        assert_eq!(between(&own, last, last), []);
         let before = Version::parse(&own[1].version).unwrap();
-        assert_eq!(between(own, before, last), own[..1]);
+        assert_eq!(between(&own, before, last), own[..1]);
     }
 
     /// A long version must not push the file over its size with the main things of an older one.
     #[test]
     fn an_older_version_gives_way() {
-        let one = own().iter().find(|r| !r.highlights.is_empty() && !r.en.is_empty()).unwrap();
+        let own = own();
+        let one = own.iter().find(|r| !r.highlights.is_empty() && !r.en.is_empty()).unwrap();
         let len = |r: &ReleaseNews| serde_json::to_string(r).unwrap().len();
         let main = ReleaseNews { en: Vec::new(), ru: Vec::new(), ..one.clone() };
         assert_eq!(fitted(one.clone(), len(one)).unwrap().as_ref(), Some(one));

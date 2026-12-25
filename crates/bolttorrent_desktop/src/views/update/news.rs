@@ -115,7 +115,7 @@ impl NewsView {
         let v = &self.model.read(cx).update;
         let now = match news {
             NewsOf::Update => v.found.as_ref().map(|f| f.news.clone()).unwrap_or_default(),
-            NewsOf::Current => v.news.clone(),
+            NewsOf::Current => v.news.get().clone(),
         };
         if !Arc::ptr_eq(&self.told, &now) {
             self.read.clear();

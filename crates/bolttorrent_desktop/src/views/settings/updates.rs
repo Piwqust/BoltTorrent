@@ -50,7 +50,7 @@ impl SettingsView {
         }
 
         // Of the newer version when there is one, else of this one.
-        let news = v.found.as_ref().map_or(&v.news, |f| &f.news);
+        let news = v.found.as_ref().map_or_else(|| v.news.get(), |f| &f.news);
         let first = news.list(lang() == Lang::Ru).first();
         let version = v.found.as_ref().map_or(&v.current, |f| &f.version);
         let title = Lf!("What's new in {version}", "Что нового в\u{a0}{version}");

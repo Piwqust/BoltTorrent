@@ -7,19 +7,23 @@
 //! Their pictures come from the repository the program was built in; where that is not there, none
 //! come, as offline.
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 use bolttorrent_services::update::{
     manifest::Version,
-    news::{between, own},
+    news::{ReleaseNews, between},
     pictures,
 };
 use futures_timer::Delay;
 
 use super::{Call, DemoBackend, State};
 use crate::api::{
-    BackendEvent, FoundUpdate, News, Package, Picture, UpdateFault, UpdateMode, UpdatePhase, UpdatePlace,
-    UpdateView, ready,
+    BackendEvent, FoundUpdate, News, OwnNews, Package, Picture, UpdateFault, UpdateMode, UpdatePhase,
+    UpdatePlace, UpdateView, ready,
 };
 
 const SIZE: u64 = 61_400_000;
@@ -50,6 +54,11 @@ pub const STATES: [&str; 18] = [
 
 fn number(v: &str) -> Version {
     Version::parse(v).unwrap_or(Version(0, 0, 0))
+}
+
+fn own() -> &'static [ReleaseNews] {
+    static OWN: LazyLock<Vec<ReleaseNews>> = LazyLock::new(bolttorrent_services::update::news::own);
+    &OWN
 }
 
 /// The version the demo runs as when a newer one is out.
@@ -107,14 +116,12 @@ pub(super) fn view(state: &str, now: u64) -> UpdateView {
         v.current = before().to_owned();
     }
     v.news = match state {
-        "unknown" => Arc::default(),
+        "unknown" => OwnNews::default(),
         "updated" => {
             v.updated_from = Some(before().to_owned());
-            news(before(), &current)
+            OwnNews::since(Some(before()), &current)
         }
-        _ => Arc::new(News::of(
-            &own().iter().filter(|r| r.version == v.current).cloned().collect::<Vec<_>>(),
-        )),
+        _ => OwnNews::since(None, &v.current),
     };
     v
 }
@@ -195,8 +202,9 @@ impl DemoBackend {
             Delay::new(Duration::from_millis(1600)).await;
             state.lock().set_update(|v| {
                 let f = v.found.take().unwrap_or_else(found);
-                v.updated_from = Some(std::mem::replace(&mut v.current, f.version));
-                v.news = f.news;
+                let from = std::mem::replace(&mut v.current, f.version);
+                v.news = OwnNews::since(Some(&from), &v.current);
+                v.updated_from = Some(from);
                 v.phase = UpdatePhase::Fresh;
                 v.fault = None;
                 v.checked_unix = Some(crate::model::unix_now());
@@ -243,7 +251,7 @@ mod tests {
                     | UpdatePhase::Installing
             );
             assert_eq!(v.found.is_some(), waits, "{state}");
-            assert_eq!(v.news.is_empty(), state == "unknown", "{state}");
+            assert_eq!(v.news.get().is_empty(), state == "unknown", "{state}");
             if let Some(f) = &v.found {
                 assert_eq!(f.news.en.len(), 2, "{state}: the new version and a skipped one");
                 assert_eq!(f.news.en[0].version, f.version);

@@ -428,8 +428,9 @@ async fn the_new_version_knows_what_it_brought() {
     let lab = Lab::new();
     let u = lab.updates("http://127.0.0.1:1", now);
     let list = |u: &Updates| -> Vec<String> {
-        u.view().news.list(true).iter().map(|v| v.version.clone()).collect()
+        u.view().news.get().list(true).iter().map(|v| v.version.clone()).collect()
     };
+    assert!(u.view().news.told.get().is_none(), "nobody asked yet");
     assert_eq!(list(&u), std::slice::from_ref(now), "a fresh install");
     u.remember(|m| {
         m.pending = Some(Pending { from: from.clone(), to: now.clone(), at_unix: unix_now() });
@@ -441,7 +442,7 @@ async fn the_new_version_knows_what_it_brought() {
     u.settle().await;
     assert_eq!(u.view().updated_from, None);
     assert_eq!(list(&u), [now.clone(), skipped.clone()], "still there to be read");
-    assert!(lab.updates("http://127.0.0.1:1", "0.0.1").view().news.is_empty());
+    assert!(lab.updates("http://127.0.0.1:1", "0.0.1").view().news.get().is_empty());
 }
 
 #[cfg(windows)]
