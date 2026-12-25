@@ -83,9 +83,8 @@ use librqbit_core::{
     constants::CHUNK_SIZE,
     hash_id::Id20,
     lengths::{ChunkInfo, Lengths, ValidPieceIndex},
-    spawn_utils::spawn_with_cancel,
+    spawn_utils::{spawn_holding, spawn_with_cancel},
     speed_estimator::SpeedEstimator,
-    torrent_metainfo::ValidatedTorrentMetaV1Info,
 };
 use parking_lot::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use peer_binary_protocol::{
@@ -432,10 +431,7 @@ impl TorrentStateLive {
         fut: impl std::future::Future<Output = crate::Result<()>> + Send + 'static,
     ) {
         let ends = self.shared.session.upgrade().map(|s| s.ends());
-        spawn_with_cancel(span, name, self.cancellation_token.clone(), async move {
-            let _ends = ends;
-            fut.await
-        });
+        spawn_holding(span, name, self.cancellation_token.clone(), ends, fut);
     }
 
     /// BoltTorrent: starts a task that the torrent has only now and then ([`OnDemand`]).

@@ -5303,6 +5303,7 @@ dependencies = [
  "librqbit-sha1-wrapper",
  "memchr",
  "parking_lot",
+ "pin-project-lite",
  "rand 0.10.3",
  "serde",
  "serde_derive",
