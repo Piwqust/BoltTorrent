@@ -3,6 +3,7 @@ a diamond among crystals, wings and a flame), then stands and turns a little, al
 swallows its stars, the second has a coin run round its brim, the third shuts like a flower, and the last one flies."""
 from space import *  # noqa: F403
 from art import trophy
+from art.air import blinks
 
 ICE = Mat(["#1c4f9c", "#3f86d8", "#1c4f9c"], ["#e9fbff", "#8fdcff", "#3f9cf0"], "#ffffff", "#1f5fb8",
           ramp=["#1b56b8", "#2f8cec", "#4fb0ff", "#8fdcff", "#d8f7ff", "#ffffff"])
@@ -23,18 +24,19 @@ def plate_of(label, y, a, b):
 class Goblet:
     """A cup in two acts: the solid `s` (`Turned`) everything hangs on, and its layers from the back to the front.
     Draw it in that order: stand, back, bowl, sign, rim, front.
-    `play`: what the whole of it does under the pointer, functions of the frame for `pose` (d, r, lean, squash)."""
+    `play`: what the whole of it does under the pointer, functions of the frame for `pose` (d, r, lean, squash, k); `anew`:
+    the same for its second play."""
 
-    def __init__(self, t, mat, base, accent, prof, stem, spin=-270, turn=15, play=None):
+    def __init__(self, t, mat, base, accent, prof, stem, spin=-270, turn=15, play=None, anew=None):
         self.t, self.mat, self.accent, self.prof, self.stem = t, mat, accent, prof, stem
-        play = play if t.plays else {}
+        play = play if t.plays else anew if t.again else {}
         # It is thrown up spinning, seen from above, lands and comes round to the front.
         yaw = add(come(t, (0, spin, "go"), (68, 7), (92, 0), (END, 0)), t.live(sway(turn)))
         pitch = come(t, (0, 34), (14, 34), (48, 8), (64, 12.5), (80, PITCH), (END, PITCH))
         up = come(t, (0, 16, "out"), (22, -12, "in"), (42, 0), (END, 0))
         size = come(t, (0, 0.0, "out"), (22, 0.88), (42, 1), (END, 1))
         land = come(t, (0, 0), (34, -0.04), (42, -0.05, "out"), (47, 0.085), (59, -0.03), (72, 0.012), (86, 0), (END, 0))
-        self.step = swing() if t.plays else grid(t, yaw)
+        self.step = swing() if t.plays or t.again else grid(t, yaw)
         self.s = Turned(yaw, pitch, step=self.step)
         if t.enters:
             shadow_of(t, 484, 128, height=lambda f: up(f) - 150 * (1 - size(f)))
@@ -334,16 +336,20 @@ def ratio_10(t):
         spark(t, 330, 268, 134, 30, parent=front, dur=40)
 
 
-@trophy("ratio_50", fit=(0.89, (256, 498)), acts=True, plays=True)
+@trophy("ratio_50", fit=(0.89, (256, 498)), acts=True, plays=2)
 def ratio_50(t):
     """Fiftyfold: crystals grow up behind the cup and a diamond rises out of it; it hangs there and turns. Touch-me-not: under
-    the pointer the diamond ducks into the cup and the crystals clap shut over it; it peeps out, and all of it springs open."""
+    the pointer the diamond ducks into the cup and the crystals clap shut over it; it peeps out, and all of it springs open. Or a ray of white light falls into the diamond, and
+    comes out on the other side as a rainbow, which sweeps over the crystals and flies off."""
     peep, open_ = 56, 86
     shut = act(t, (0, 0), (7, -0.10, "in"), (21, 1.06, "out"), (28, 0.97), (35, 1), (peep, 1), (peep + 12, 0.86), (open_ - 9, 0.88), (open_, 1.0, "out"), (open_ + 9, -0.24), (open_ + 22, 0.08), (open_ + 36, -0.02), (open_ + 48, 0), (END, 0))
+    hits, ends = 24, 104             # the ray reaches the diamond; it is gone
     c = Goblet(t, PLAT, "#3a30a0", "#7245fa", [(128, 98, 0), (123, 188), (98, 260), (24, 310, 0)],
                [(20, 298, 0), (32, 320), (18, 342), (62, 388, 0)], spin=-270,
                play=dict(squash=act(t, (0, 0), (8, -0.02, "in"), (21, 0, "out"), (26, 0.07), (38, 0.03), (open_ - 10, 0.03), (open_ - 1, 0.085, "out"), (open_ + 7, -0.03), (open_ + 17, 0.03), (open_ + 30, -0.01), (open_ + 42, 0), (END, 0)),
-                         r=lambda f: 0.9 * during(f, 26, peep, 8) * math.sin(f * 0.68)))
+                         r=lambda f: 0.9 * during(f, 26, peep, 8) * math.sin(f * 0.68)),
+               anew=dict(squash=anew(t, (0, 0), (hits - 2, 0.012, "out"), (hits + 4, 0.045), (hits + 14, -0.02), (hits + 26, 0), (ends, 0), (ends + 8, 0.02), (ends + 22, 0), (END, 0)),
+                         r=anew(t, (0, 0), (hits - 2, -0.6, "out"), (hits + 5, 2.4), (hits + 18, 0.6), (ends, 1.1), (ends + 10, -1.2), (ends + 24, 0.3), (ends + 36, 0), (END, 0))))
     s, r = c.s, radius(c.prof)
     rear = c.back()
     ice = [Mat([d], [a, b], "#ffffff", d, None, ramp) for d, a, b, ramp in (
@@ -384,16 +390,26 @@ def ratio_50(t):
         float_ = add(float_, act(t, (0, 0), (6, -9, "in"), (20, 150), (peep - 6, 150), (peep + 7, 56), (open_ - 10, 62, "io"), (open_ - 1, 118, "out"), (open_ + 11, -8), (open_ + 27, 9), (open_ + 41, 0), (END, 0)))
     # It turns by an eighth in a loop, and comes to that pace from a fast spin.
     way = add(come(t, (0, -230), (58, -230, "out"), (140, 0), (END, 0)), lambda f: 45 * (f - (END if t.enters else 0)) / END + 10)
+    if t.again:
+        float_ = add(float_, anew(t, (0, 0), (hits - 3, -9, "out"), (hits + 5, 3), (hits + 18, -6), (ends, -6), (ends + 12, 5), (ends + 28, 0), (END, 0)))
+        size = anew(t, (0, 1), (hits - 2, 0.98, "out"), (hits + 5, 1.16), (hits + 16, 1.06), (ends, 1.06), (ends + 14, 0.98), (ends + 28, 1), (END, 1))
+        way = add(way, keyed((0, 0), (8, -6), (hits, 20, "lin"), (ends, 150, "out"), (150, 180), (END, 180)))
     if t.plays:
         # Down there it looks to one side and to the other; then it leaps out spinning.
         way = add(way, act(t, (0, 0), (peep, 0), (peep + 9, -30), (open_ - 11, 30), (open_ - 1, 0, "go"), (open_ + 48, 360), (END, 360)))
     g = c.layer("diamond", o=K((0, 0, "hold"), (56, 100, "hold"), (END, 100)) if t.enters else 100)
     if t.enters or t.plays:
         g.mask = join(arc(CX, 99, 116, 116 * sin(PITCH), 0, 180, 6), Path([(60, -120) * 3, (452, -120) * 3], False))
+    if t.again:
+        ray(t, c, float_, hits, ends)
+        t.layers.remove(g)
+        t.layers.append(g)
+        blaze = K((0, 0), (hits - 1, 0, "out"), (hits + 4, 100), (ends - 4, 70), (ends + 14, 0), (END, 0))
+        glow(g.group(pivot=(CX, 26), d=B(lambda f: (0, float_(f)), 4), o=blaze), (CX, 26), 92, "#ffffff", 0.9)
     glow(g.group(pivot=(CX, 26), d=B(lambda f: (0, float_(f)), 4)), (CX, 26), 112, "#8fdcff", 0.5)
     solid3(g, cut_stone(), lambda f: View(way(f), 20, c=(CX, 26 + float_(f)), k=58 * size(f)), ICE, w=14, edge=2.2,
            step=[56, *range(58, 93, 5), 104, *range(116, END, 13), END] if t.enters else
-           [*range(0, 21, 4), peep, *range(peep + 4, open_, 5), *range(open_, open_ + 50, 3), *range(open_ + 58, END, 9)] if t.plays else 9, gain=1.5, level=0.42, edge_o=80)
+           [*range(0, 21, 4), peep, *range(peep + 4, open_, 5), *range(open_, open_ + 50, 3), *range(open_ + 58, END, 9)] if t.plays else 5 if t.again else 9, gain=1.5, level=0.42, edge_o=80)
     front = c.front(True)
     if t.enters:
         spark(t, CX - 34, 0, 96, 40, parent=front, tint="#8fdcff")
@@ -405,31 +421,113 @@ def ratio_50(t):
         t.layers.remove(front)
         t.layers.append(front)
         spark(t, CX - 34, 4, open_ + 11, 50, parent=front, tint="#8fdcff", dur=42)
+    elif t.again:
+        spark(t, CX - 14, 22, hits - 2, 92, parent=front, tint="#ffffff", dur=26, drift=(0, 0))
+        spark(t, CX - 34, 0, ends + 26, 38, parent=front, tint="#8fdcff", dur=40)
     else:
         spark(t, CX - 34, 0, 30, 36, parent=front, tint="#8fdcff")
         spark(t, 150, 128, 84, 32, parent=front, dur=40)
         spark(t, 336, 262, 128, 32, parent=front, dur=40)
 
 
-@trophy("ratio_100", fit=(0.86, (256, 498)), acts=True, plays=True)
+def ray(t, c, float_, hits, ends):
+    """White light into the diamond from the upper left, and out of it on the right in six colours."""
+    a, o = 10, (CX, 26)
+    head, tail = keyed((0, 0), (a, 0, "in"), (hits, 1), (END, 1)), keyed((0, 0), (ends - 8, 0, "in"), (ends, 1), (END, 1))
+    p0 = (-14, -24)
+
+    def beam(w):
+        def now(f):
+            u, v = tail(f), max(head(f), tail(f) + 0.01)
+            q = (o[0], o[1] + float_(f))
+            x0, y0, x1, y1 = lerp(p0[0], q[0], u), lerp(p0[1], q[1], u), lerp(p0[0], q[0], v), lerp(p0[1], q[1], v)
+            return poly((x0, y0 - w * 0.36), (x1, y1 - w * 0.5), (x1, y1 + w * 0.5), (x0, y0 + w * 0.36))
+        return Morph(now, 2, a, ends)
+    l = c.layer("ray", ip=a, op=ends)
+    l.fill(beam(40), lin(p0, o, (0, "#8fdcff", 0), (0.35, "#8fdcff", 0.34), (1, "#c4ecff", 0.5)))
+    l.fill(beam(20), lin(p0, o, (0, "#ffffff", 0), (0.3, "#ffffff", 0.95), (1, "#ffffff", 1)))
+    # The fan: it opens band by band, sweeps down over the crystals and up again, and flies off from the diamond.
+    turn = keyed((0, 6), (hits, 6), (hits + 24, 14), (62, 30), (86, 8), (ends, 16), (END, 16))
+    wide = keyed((0, 1.0), (hits, 1.0, "out"), (hits + 10, 9.2), (hits + 22, 7.6), (86, 8.4), (ends + 14, 9), (END, 9))
+    l = c.layer("rainbow", ip=hits, op=ends + 16)
+    fan = l.group(pivot=o, d=B(lambda f: (0, float_(f)), 4, hits, ends + 16), r=B(turn, 3, hits, ends + 16))
+    n, long = 6, 296
+    for i, colour in enumerate(("#ff3b4e", "#ff962e", "#ffe03a", "#3fd873", "#35a6ff", "#8f5bff")):
+        near = keyed((0, 22), (ends - 4 + i, 22, "in"), (ends + 12, long - 12), (END, long - 12))
+        far = keyed((0, 24), (hits + i, 24, "out"), (hits + 15 + i, long), (END, long))
+
+        def band(f, i=i, near=near, far=far):
+            r0, r1, w = near(f), max(far(f), near(f) + 2), wide(f)
+            b0, b1 = w * (i - n / 2) - 0.25, w * (i + 1 - n / 2) + 0.25
+            mid = (b0 + b1) / 2
+            e = r1 * (1 - 0.05 * abs(i - 2.5))
+            return Path([(o[0] + q * cos(b), o[1] + q * sin(b)) * 3 for q, b in ((r0, b0), (e, b0), (e * 1.012, mid), (e, b1), (r0, b1))])
+        fan.fill(Morph(band, 2, hits, ends + 16), rad(o, long, (0, "#ffffff", 1), (0.16, mix(colour, "#ffffff", 0.35), 1), (0.4, colour, 0.96), (0.68, colour, 0.84), (0.93, colour, 0)))
+
+
+def spirit(t, c, fire, roar, ducks, peeps, boo, ends):
+    """Who lives in the fire: a pair of eyes over the brim, and then a whole face in the flame."""
+    look = anew(t, (0, 0), (peeps + 7, 0), (peeps + 12, -8), (peeps + 18, -8), (peeps + 23, 8), (peeps + 28, 8), (boo - 1, 0), (END, 0))
+    # On the lookout they are over the brim, in the flame they are where its breast is.
+    high = anew(t, (0, 40), (peeps, 40, "out"), (peeps + 7, -8), (boo - 7, -5), (boo - 2, 16, "out"), (boo + 8, -70), (boo + 19, -57), (ends - 6, -59), (ends + 8, 34), (END, 40))
+    size = anew(t, (0, 1), (boo - 2, 1, "out"), (boo + 8, 1.42), (boo + 19, 1.28), (END, 1))
+    l = c.layer("who", ip=peeps, op=ends + 6)
+    l.mask = well(98, 122)
+    at = B(lambda f: (0, high(f)), 2, peeps, ends + 6)
+    # A little of the fire is round the eyes while they wait.
+    low = l.group(pivot=(CX, 98), d=at, o=K((peeps, 100, "hold"), (boo + 1, 0, "hold"), (END, 0)))
+    m = Morph(lambda f: flame_path(CX, 150, 128, 100, f, 0.3, 0, 0.8, 4), 4, peeps, boo + 1)
+    low.paint(m, (BLUE_FIRE[0], 100, 15), lin((CX, 50), (CX, 120), *BLUE_FIRE[1][::-1]))
+    who = l.group(pivot=(CX, 98), d=at, s=B(lambda f: (100 * size(f),) * 2, 2, peeps, ends + 6))
+    shut, wink = blinks(peeps + 15, boo - 9), (lambda f: during(f, 82, 96, 4))
+    glad = (lambda f: boo + 14 < f < 76)
+    for q in (-1, 1):
+        x = CX + q * 22
+        e = who.group(pivot=(x, 92), s=B(lambda f, q=q: (100, 100 * (1 - 0.94 * max(shut(f), wink(f) if q > 0 else 0))), 1, peeps, ends + 6), o=B(lambda f: 0 if glad(f) else 100, 1, peeps, ends + 6))
+        e.stroke(ell(x, 92, 15, 18), "#152a86", 6)
+        e.fill(ell(x, 92, 15, 18), "#ffffff")
+        p = e.group(d=B(lambda f: (look(f), 0), 2, peeps, ends + 6))
+        p.fill(ell(x, 94, 8.4, 11), "#101a4e")
+        p.fill(ell(x - 3, 89, 3.4, 4), "#ffffff")
+        g = who.group(o=B(lambda f: 100 if glad(f) else 0, 1, peeps, ends + 6))
+        g.stroke(arc(x, 99, 14, 15, 198, 342, 4), "#152a86", 8)
+    gape = anew(t, (0, 0), (boo, 0, "out"), (boo + 7, 1.15), (boo + 14, 0.75), (boo + 20, 1.05), (boo + 27, 0.7), (76, 0.9), (84, 0.30), (ends - 6, 0.25), (END, 0))
+    mouth = who.group(o=B(lambda f: 100 if f >= boo else 0, 1, peeps, ends + 6))
+    lips = Morph(lambda f: Path([(CX - 19, 114, CX - 15, 114 + 33 * gape(f), CX - 9, 118), (CX + 19, 114, CX + 9, 118, CX + 15, 114 + 33 * gape(f))]), 2, peeps, ends + 6)
+    mouth.paint(lips, "#101a4e", ("#152a86", 100, 6))
+    mouth.fill(Morph(lambda f: ell(CX, 116 + 17 * gape(f), 9 * min(gape(f), 1), 5.5 * min(gape(f), 1)), 2, peeps, ends + 6), "#ff8fb4")
+    for q in (-1, 1):
+        mouth.fill(ell(CX + q * 39, 112, 8, 5), "#ff9fd0", o=75)
+
+
+@trophy("ratio_100", fit=(0.86, (256, 498)), acts=True, plays=2)
 def ratio_100(t):
     """A hundredfold: the cup lands with its wings folded, opens them, and the fire in it lights up. Touched, it beats those wings,
-    three times and each time harder, and lifts off the floor, the fire pressed flat; then it sails down and lands heavily."""
+    three times and each time harder, and lifts off the floor, the fire pressed flat; then it sails down and lands heavily.
+    Or somebody lives in the fire: it ducks into the cup, two eyes look over the brim, left, right, and boo, up it shoots with
+    a face, laughs, winks at us, and is a fire again."""
+    ducks, peeps, boo, ends = 14, 24, 56, 112
     down = (15, 37, 59)         # the wings strike down
     high = act(t, (0, 0), (15, 0, "out"), (28, -16), (37, -11, "out"), (50, -32), (59, -26, "out"), (74, -51), (84, -49, "in"), (108, 0), (END, 0))
     c = Goblet(t, PLAT, "#2a3aa8", "#0f99ff", [(136, 92, 0), (130, 188), (102, 264), (24, 314, 0)],
                [(20, 302, 0), (34, 324), (19, 346), (70, 388, 0)], spin=270,
                play=dict(d=lambda f: (0.0, high(f)), r=act(t, (0, 0), (15, 0), (30, -2.6), (52, 3.0), (75, -2.2), (94, 1.6), (108, 0), (END, 0)),
-                         squash=act(t, (0, 0), (14, 0.07, "out"), (19, -0.05), (32, 0.01), (41, -0.045), (54, 0.01), (63, -0.05), (78, 0), (104, -0.04), (108, -0.03, "out"), (113, 0.095), (125, -0.03), (137, 0.01), (148, 0), (END, 0))))
+                         squash=act(t, (0, 0), (14, 0.07, "out"), (19, -0.05), (32, 0.01), (41, -0.045), (54, 0.01), (63, -0.05), (78, 0), (104, -0.04), (108, -0.03, "out"), (113, 0.095), (125, -0.03), (137, 0.01), (148, 0), (END, 0))),
+               anew=dict(squash=anew(t, (0, 0), (ducks, 0.05), (ducks + 10, 0), (boo - 8, 0.03), (boo - 1, 0.10, "out"), (boo + 6, -0.05), (boo + 16, 0.025), (boo + 28, 0), (ends, 0), (ends + 8, 0.03), (ends + 20, 0), (END, 0)),
+                         r=lambda f: 1.1 * during(f, peeps + 2, boo - 2, 6) * math.sin(f * 0.62) + 1.4 * during(f, boo + 8, ends, 8) * math.sin(f * 0.36)))
     s, r = c.s, radius(c.prof)
     roar = come(t, (0, 0.0), (74, 0.0, "out"), (90, 1.14), (106, 0.92), (124, 1), (END, 1))
     # Air from above presses the fire down as the cup shoots up; on the way down it stands up tall.
     pressed = act(t, (0, 0), (15, -0.05, "out"), (22, 0.34), (36, 0.02, "out"), (44, 0.42), (58, 0.04, "out"), (66, 0.5), (86, 0.2), (100, 0.14), (111, 0.30), (124, -0.08), (138, 0), (END, 0))
+    if t.again:
+        roar = anew(t, (0, 1), (5, 1.10, "in"), (ducks, 0.10), (boo - 8, 0.08), (boo - 1, 0.05, "out"), (boo + 8, 1.21), (boo + 19, 1.13), (ends - 6, 1.17), (ends + 10, 0.90), (ends + 24, 1.03), (ends + 38, 1), (END, 1))
     rear = c.back()
     glow(rear.group(pivot=(CX, 66), s=B(lambda f: (100 * roar(f) * (1 + high(f) / 170),) * 2, 4)), (CX, 66), 165, "#4fa8ff", 0.5)
     # A ring of nine stars goes round it, one place on in a loop.
     reach = come(t, (0, 0.3), (66, 0.3, "out"), (92, 1.05), (108, 1), (END, 1))
     whirl = add(come(t, (0, -200), (66, -200, "out"), (140, 0), (END, 0)), lambda f: 40 * (f - (END if t.enters else 0)) / END)
+    if t.again:
+        reach = anew(t, (0, 1), (boo - 6, 0.97, "out"), (boo + 7, 1.09), (boo + 24, 1), (END, 1))
     if t.plays:
         # The wind of the wings sends the stars round faster and lower.
         reach = act(t, (0, 1), (15, 1, "out"), (28, 1.05), (60, 1.02, "out"), (74, 1.08), (112, 1), (END, 1))
@@ -457,6 +555,10 @@ def ratio_100(t):
     # `raised`: how far they are thrown up, degrees. Struck down they reach towards us, so they look shorter.
     raised = act(t, (0, 0), (14, 15, "in"), (22, -40), (35, 10, "in"), (43, -44), (57, 0, "in"), (65, -48), (80, -20), (90, -27), (104, -14, "out"), (114, 14), (127, -7), (140, 2), (152, 0), (END, 0))
     half_shut = act(t, (0, 1), (14, 0.90), (22, 0.92), (35, 0.86), (43, 0.9), (57, 0.80), (66, 0.9), (104, 0.86), (114, 0.92), (127, 0.97), (140, 1), (END, 1))
+    if t.again:
+        # It pricks its wings up like ears, and throws them up with the fright it gives us.
+        raised = anew(t, (0, 0), (ducks, -8), (peeps + 6, 6), (boo - 8, 9), (boo - 1, 15, "out"), (boo + 8, -20), (boo + 18, -6), (boo + 28, -16), (boo + 38, -6), (boo + 48, -12), (ends, -4), (ends + 16, 2), (ends + 30, 0), (END, 0))
+        half_shut = anew(t, (0, 1), (boo - 2, 0.96, "out"), (boo + 8, 0.92), (ends, 0.94), (ends + 24, 1), (END, 1))
     shorter = (lambda f: min(half_shut(f), 149 / (232 * cos(49 + min(raised(f), 0)))))
 
     def wing(side):
@@ -466,7 +568,7 @@ def ratio_100(t):
                 return path.map(lambda u, v: s.xyz(f, side * (112 + u * cos(a)), 214 - v, -u * sin(a)))
             return Morph(now, late(c.step, 54, 100, 7))
         g = wings.group(pivot=(CX + side * 100, 214), s=B(lambda f: (100 * spring(f),) * 2, 3))
-        if t.plays:
+        if t.plays or t.again:
             g = g.group(pivot=(CX + side * 104, 218), s=B(lambda f: (100 * shorter(f), 100 * lerp(1, shorter(f), 0.5)), 2)).group(pivot=(CX + side * 104, 218), r=B(lambda f: -side * raised(f), 2))
         for i in range(5):
             tip = [(118, 58), (142, 98), (156, 140), (158, 182), (146, 222)][i]
@@ -500,6 +602,8 @@ def ratio_100(t):
     fire.tr.update(pivot=(CX, 104), s=B(lambda f: (100 * (0.4 + 0.6 * roar(f)) * (1 + 0.3 * pressed(f)) if roar(f) > 0.02 else 0, 100 * roar(f) * (1 - pressed(f))), 3))
     for x, w, h, lean, seed in ((-46, 64, 78, -10, 0.5), (46, 64, 82, 10, 0.8), (0, 100, 124, 0, 0.15)):
         flame(fire, CX + x, 98, w, h, BLUE_FIRE, seed=seed, lean=lean, cycles=2, halo=False, step=[74, *range(80, END, 7), END] if t.enters else 7)
+    if t.again:
+        spirit(t, c, fire, roar, ducks, peeps, boo, ends)
     front = c.front(True)
     ring_of_stars(True)
     if t.enters:
@@ -509,6 +613,10 @@ def ratio_100(t):
         for q in (-1, 1):
             dust(t, None, CX + q * 84, 488, 109, 0.8, side=q, dur=28)
         spark(t, 340, 268, 128, 34, parent=front, dur=40)
+    elif t.again:
+        for i, x in enumerate((-74, 70, -34, 44)):
+            mote(t, [(CX + x * 0.6, 40), (CX + x, 0), (CX + x * 1.35, -30)], boo + 2 + 2 * i, boo + 34 + 2 * i, 7, ("#8be4ff", "#ffffff")[i % 2], parent=c.root)
+        spark(t, 340, 268, 138, 34, parent=front, dur=38)
     else:
         for i in range(3):
             mote(t, [(CX - 40 + 41 * i, 34), (CX - 34 + 38 * i, 6), (CX - 44 + 41 * i, -22)], 20 + 48 * i, 62 + 48 * i, 5, ("#8be4ff", "#ffffff", "#4fa8ff")[i], parent=front)

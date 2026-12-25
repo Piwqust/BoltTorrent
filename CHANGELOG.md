@@ -23,6 +23,7 @@ items into the signed update file. -->
 - The balloon of **A hundred gigabytes** has a second play: a gull sits down on top of it, and it sinks.
 - The galaxy of **A hundred terabytes** has a second play: two jets of light shoot out of its core.
 - The wolf of **Full moon** has a second play: it takes a bite out of the moon.
+- The cup of **Fiftyfold** has a second play: a ray of light goes into its diamond and comes out as a rainbow.
 
 ## 2.8.2 — 2026-12-25
 
