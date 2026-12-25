@@ -6,11 +6,12 @@ from art.intake import PITCH_M, Horseshoe, brick, flat_shadow, rocking, toss
 from space import *  # noqa: F403
 
 
-@trophy("up_100t", acts=True, plays=True)
+@trophy("up_100t", acts=True, plays=2)
 def galaxy(t):
     """Beyond the balloon, the rocket and the planet: a star lights up in the dark, a whole galaxy unwinds out of it and
     lies down, and goes on turning slowly. Touched, its core goes black and drinks the light: arms and worlds are drawn in round
-    it, and then it gives everything back at once."""
+    it, and then it gives everything back at once. Or it holds its breath, light runs in along the arms, and two jets of it shoot out
+    of the core, up and down through the whole sky; they tear off and fly away."""
     deep, gives = 58, 76        # all of it is in there; it comes out again
     c, R, wound = (256, 256), 234, 0.84
     # Four arms alike, so a quarter of a turn closes the loop.
@@ -23,8 +24,13 @@ def galaxy(t):
         spin_ = add(spin_, keyed((0, 0), (8, 12, "in"), (deep, -430, "lin"), (gives, -640, "out"), (138, -900), (END, -900)))
         turns = act(t, (0, wound), (8, wound), (deep, 1.75), (gives, 1.75, "out"), (gives + 20, 0.72), (gives + 40, 0.88), (gives + 58, wound), (END, wound))
         grow = act(t, (0, 1), (8, 1.03, "in"), (deep, 0.24), (gives - 8, 0.27), (gives, 0.2, "out"), (gives + 16, 1.05), (gives + 32, 0.975), (gives + 48, 1), (END, 1))
-    keys = [*range(18, 90, 4), *range(90, 126, 7), 126] if t.enters else [8, 20, 30, 38, 45, 51, deep, gives, 80, 84, 89, 96, 106, 116, 134] if t.plays else 60
-    slow = 3 if t.enters else [*range(0, 141, 3), *range(145, END, 6), END] if t.plays else swing()
+    fires, tears = 40, 96         # the jets come; they leave the core
+    if t.again:
+        spin_ = add(spin_, anew(t, (0, 0), (10, 8, "in"), (fires, -70, "lin"), (tears, -300, "out"), (150, -360), (END, -360)))
+        turns = anew(t, (0, wound), (8, wound), (fires, 0.97), (fires + 9, 0.72), (tears, 0.76), (tears + 26, 0.87), (tears + 46, wound), (END, wound))
+        grow = anew(t, (0, 1), (8, 1.015), (fires - 3, 0.86, "out"), (fires + 9, 1.05), (fires + 22, 0.98), (tears, 0.99), (tears + 12, 1.01), (tears + 30, 1), (END, 1))
+    keys = [6, 16, 26, 34, fires, 44, 49, 56, 66, 80, tears, 108, 122, 134, 142] if t.again else [*range(18, 90, 4), *range(90, 126, 7), 126] if t.enters else [8, 20, 30, 38, 45, 51, deep, gives, 80, 84, 89, 96, 106, 116, 134] if t.plays else 60
+    slow = 3 if t.enters else [*range(0, 141, 3), *range(145, END, 6), END] if t.plays or t.again else swing()
     hold = 0.75        # the arms wind round this part of their length
 
     def spiral(k, tw, side=0.0, w=0.0, r0=26, r1=R, a0=0.0):
@@ -48,7 +54,7 @@ def galaxy(t):
         return Path(out, False)
 
     def bent(fn):
-        return Morph(fn, keys) if t.enters or t.plays else fn(0)
+        return Morph(fn, keys) if t.enters or t.plays or t.again else fn(0)
 
     def arm(w, n=6, **kw):
         ks = [i / n for i in range(n + 1)]
@@ -60,9 +66,11 @@ def galaxy(t):
     lit_up = come(t, (0, 0.0, "out"), (16, 0.42), (26, 0.36), (70, 1.05), (92, 1), (END, 1))
     if t.plays:
         lit_up = act(t, (0, 1), (deep, 0.45), (gives, 0.4, "out"), (gives + 9, 1.18), (gives + 40, 1), (END, 1))
+    if t.again:
+        lit_up = anew(t, (0, 1), (fires - 4, 0.72, "out"), (fires + 8, 1.2), (tears, 1.12), (tears + 34, 1), (END, 1))
     far = t.layer("halo", pivot=c, s=B(lambda f: (100 * lit_up(f) + 3 * t.live(sway(1))(f),) * 2, slow))
     glow(far, c, 250, "#8a5bff", 0.5)
-    if not t.enters and not t.plays:
+    if not t.enters and not t.plays and not t.again:
         tail = t.layer("comet", ip=70, op=122, pivot=(0, 0), d=K((70, (430, 40), "soft"), (122, (200, 152))), s=K((70, (0, 0), "out"), (86, (90, 90)), (122, (0, 0))))
         tail.fill(poly((0, -6), (86, -43), (2, 6)), lin((0, 0), (86, -43), (0, "#d2faff", 1), (1, "#64abff", 0)))
         tail.fill(spark_path(21), "#ffffff")
@@ -83,6 +91,9 @@ def galaxy(t):
                 out_, late_ = drawn((1, 2, 0)[i])
             else:
                 out_, late_ = out0, late0
+            if t.again:
+                # The blast pushes them a little way out.
+                out_ = anew(t, (0, 1), (8, 1), (fires, 0.93, "out"), (fires + 9 + 2 * i, 1.03), (fires + 26 + 2 * i, 0.99), (fires + 42, 1), (END, 1))
 
             def at(f, r=r, a0=a0, i=i, out_=out_, late_=late_):
                 a = a0 + late_(f) + t.live(sway(5, 1, i / 3))(f)
@@ -101,10 +112,13 @@ def galaxy(t):
 
     # ---- the disc
     flat = t.null("flat", tilt, pivot=c, s=B(lambda f: (100, 100 * lay(f)), slow))
-    size, turn = B(lambda f: (100 * grow(f),) * 2, 3) if t.enters or t.plays else (100, 100), B(spin_, 3) if t.enters or t.plays else K((0, 0, "lin"), (END, -90))
+    busy = t.enters or t.plays or t.again
+    size, turn = B(lambda f: (100 * grow(f),) * 2, 3) if busy else (100, 100), B(spin_, 3) if busy else K((0, 0, "lin"), (END, -90))
+    if t.again:
+        jet(t, tilt, c, 1, fires, tears)
     mist = t.layer("mist", flat, pivot=c, s=size)
     mist.fill(ell(*c, 226), rad(c, 226, (0, "#ff9ee6", 0.9), (0.35, "#a05cff", 0.72), (0.7, "#4b3fd0", 0.5), (1, "#2d2a9c", 0)))
-    under, top = (t.layer(n, flat, pivot=c, r=turn, s=size, **kw) for n, kw in (("thick", {"d": B(lambda f: (0, 24 * grow(f)), 4) if t.enters or t.plays else (0, 24)}), ("arms", {})))
+    under, top = (t.layer(n, flat, pivot=c, r=turn, s=size, **kw) for n, kw in (("thick", {"d": B(lambda f: (0, 24 * grow(f)), 4) if busy else (0, 24)}), ("arms", {})))
     for j in range(4):
         under.group(pivot=c, r=90 * j).paint(wide, ("#160f45", 100, 14), "#33259a")
     for j in range(4):
@@ -115,7 +129,7 @@ def galaxy(t):
         for i in range(8):
             k, off, q = 0.24 + 0.72 * ((i * 0.618) % 1), 0.7 * math.cos(i * 2.3), 3.4 + (i * 7) % 4 * 0.9
             place = (lambda f, k=k, off=off: tuple(round(v, 1) for v in spiral(k, turns(f), off, 27)))
-            h = g.group(d=B(place, keys) if t.enters or t.plays else place(0))
+            h = g.group(d=B(place, keys) if busy else place(0))
             h.fill(ell(0, 0, q, q * 1.15) if i % 4 else spark_path(q * 3.1, 0.26), ("#ffffff", "#fff3a0", "#c9f5ff")[i % 3])
 
     # ---- the core
@@ -133,7 +147,19 @@ def galaxy(t):
             l.stroke(p, lin((c[0] - 110, c[1]), (c[0] + 110, c[1]), "#ff8a3c", "#ffd45e", "#fff6cf", "#ffd45e", "#ff6a8a"), 21, cap=1)
             l.stroke(p, "#ffffff", 6, o=95, cap=1)
         hoop("hoop far", 178, 362)
-    core = t.layer("core", tilt, pivot=c, s=B(lambda f: (100 * beat(f),) * 2, slow if t.enters or t.plays else swing(2)))
+    if t.again:
+        beat = add(beat, anew(t, (0, 0), (8, 0.07), (fires - 4, -0.34, "in"), (fires, -0.38, "out"), (fires + 6, 0.52), (fires + 16, 0.16), (tears - 8, 0.20), (tears, 0.30), (tears + 12, -0.10), (tears + 26, 0.03), (tears + 40, 0), (END, 0)),
+                   lambda f: 0.05 * math.sin(0.9 * f) * during(f, fires + 8, tears, 8))
+        # A wave of light runs out over the disc from the core.
+        w = t.layer("wave", flat, pivot=c, ip=fires + 1, op=fires + 27, s=K((fires + 1, (24, 24), "out"), (fires + 27, (100, 100))), o=K((fires + 1, 100, "in"), (fires + 27, 0)))
+        w.stroke(ell(*c, 214), "#8fe6ff", 34, o=55)
+        w.stroke(ell(*c, 214), "#ffffff", 13)
+        jet(t, tilt, c, -1, fires, tears)
+        for i in range(8):
+            a, b0 = 45 * i + 10, 4 + 3 * i
+            pts = [(c[0] + q * cos(a - w_), c[1] + 0.53 * q * sin(a - w_)) for q, w_ in ((222, 0), (170, 40), (108, 92), (52, 150), (10, 210))]
+            mote(t, pts, b0, min(b0 + 26, fires), 8 - i % 3, ("#ffffff", "#9fe4ff", "#ffd45e")[i % 3], parent=tilt)
+    core = t.layer("core", tilt, pivot=c, s=B(lambda f: (100 * beat(f),) * 2, slow if busy else swing(2)))
     glow(core, c, 132, "#ff9ad0", 0.75)
     glow(core, c, 100, "#ffe08a", 1.0)
     ball = ell(*c, 50, 43)
@@ -155,6 +181,10 @@ def galaxy(t):
         spark(t, 256, 252, gives - 3, 150, tint="#ffe9b0", dur=26, drift=(0, 0))
         for x, y, t0, s in ((104, 122, 112, 40), (424, 372, 132, 36)):
             spark(t, x, y, t0, s, tint="#c9b4ff", dur=36)
+    elif t.again:
+        spark(t, 256, 252, fires - 3, 130, tint="#d8f6ff", dur=22, drift=(0, 0))
+        for x, y, t0, s in ((104, 122, 134, 38), (424, 372, 142, 34)):
+            spark(t, x, y, t0, s, tint="#c9b4ff", dur=36)
     elif t.enters:
         spark(t, 256, 256, 0, 84, tint="#ffe9b0", dur=26)
         for x, y, t0, s in ((104, 122, 84, 40), (424, 372, 104, 36)):
@@ -162,6 +192,43 @@ def galaxy(t):
     else:
         for x, y, t0, s in ((104, 122, 6, 38), (424, 372, 128, 38), (120, 396, 52, 32)):
             spark(t, x, y, t0, s, tint="#c9b4ff", dur=44)
+
+
+def jet(t, tilt, c, way, t0, t1):
+    """The light that shoots out of the core along its axis, `way` -1 up and 1 down: it is there at once, throbs, tears off
+    and flies on, a drop that gets smaller."""
+    gone = t1 + 30
+    tip = keyed((0, 0), (t0, 14, "out"), (t0 + 8, 221), (t0 + 16, 210), (t1, 214), (gone, 240), (END, 240))
+    root_ = keyed((0, 0), (t1 - 4, 0, "in"), (gone - 4, 220), (gone, 233), (END, 233))
+    fat = keyed((0, 0), (t0, 26, "out"), (t0 + 5, 42), (t0 + 14, 30), (t1 - 8, 27), (t1, 34), (gone, 8), (END, 8))
+
+    def shape(k):
+        def now(f):
+            a, b, w = root_(f), tip(f), fat(f) * k * (1 + 0.09 * math.sin(0.85 * f))
+            a, b = a + (1 - k) * 0.08 * (b - a), b - (1 - k) * 0.22 * (b - a)
+            foot = w * lerp(0.62, 1, smooth(a / 60))
+            y = (lambda v: c[1] + way * v)
+            m = lerp(a, b, 0.42)
+            return Path([(c[0], y(b), c[0] - 0.10 * w, y(lerp(b, m, 0.3)), c[0] + 0.10 * w, y(lerp(b, m, 0.3))),
+                         (c[0] + w, y(m), c[0] + w, y(lerp(m, b, 0.45)), c[0] + w, y(lerp(m, a, 0.5))),
+                         (c[0] + 0.5 * foot, y(a), c[0] + 0.62 * foot, y(lerp(a, m, 0.4)), c[0] + 0.3 * foot, y(a - 5)),
+                         (c[0] - 0.5 * foot, y(a), c[0] - 0.3 * foot, y(a - 5), c[0] - 0.62 * foot, y(lerp(a, m, 0.4))),
+                         (c[0] - w, y(m), c[0] - w, y(lerp(m, a, 0.5)), c[0] - w, y(lerp(m, b, 0.45)))])
+        return Morph(now, 2, t0, gone)
+    l = t.layer("jet", tilt, ip=t0, op=gone)
+    p = shape(1)
+    y0, y1 = c[1], c[1] + way * 236
+    # Light has no outline: it is brightest along its middle and dies away to its sides.
+    x = c[0]
+    for k, side in ((1.9, ((0, "#7a5cff", 0), (0.3, "#7a5cff", 0.34), (0.5, "#8f9dff", 0.8), (0.7, "#7a5cff", 0.34), (1, "#7a5cff", 0))),
+                    (1.05, ((0, "#4f7dff", 0.25), (0.28, "#59c4ff", 0.95), (0.5, "#d9f6ff", 1), (0.72, "#59c4ff", 0.95), (1, "#4f7dff", 0.25)))):
+        l.fill(shape(k), lin((x - 31 * k, y0), (x + 31 * k, y0), *side))
+    l.fill(shape(0.42), lin((0, y0), (0, y1), "#ffffff", "#ffffff", "#e4fbff"))
+    # Knots of light run along it.
+    for i in range(4):
+        b0 = t0 + 5 + 13 * i
+        k = l.group(pivot=(0, 0), d=K((b0, (c[0], c[1] + way * 30), "lin"), (b0 + 20, (c[0], c[1] + way * 205))), s=K((b0, (0, 0), "out"), (b0 + 6, (100, 100)), (b0 + 20, (20, 20))), o=B(lambda f, b0=b0: 100 if b0 < f < b0 + 20 else 0, 1, t0, gone))
+        k.fill(ell(0, 0, 19, 11), "#ffffff")
 
 
 @trophy("downloads_1000", fit=(1.0, (256, 480)), acts=True, plays=True)

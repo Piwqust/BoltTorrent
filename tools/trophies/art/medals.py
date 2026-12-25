@@ -35,7 +35,7 @@ class Medal:
         self.roll, self.yaw, self.pull, self.size = roll, yaw, pull or zero, size or (lambda f: 1.0)
         shift, tilt = shift or (lambda f: (0.0, 0.0)), tilt or zero
         self.step = step or (Glide([*range(0, busy, 3), busy, busy + 8, busy + 18, busy + 30, busy + 46, busy + 64, 163], yaw, busy) if t.enters else swing())
-        self.slow = [*range(0, busy + 30, 3), *range(busy + 34, END, 9), END] if t.enters else [*range(0, 129, 3), *range(135, END, 9), END] if t.plays else 9
+        self.slow = [*range(0, busy + 30, 3), *range(busy + 34, END, 9), END] if t.enters else [*range(0, 129, 3), *range(135, END, 9), END] if t.plays else [*range(0, 150, 2), *range(153, END, 9), END] if t.again else 9
 
         self.tie = tie or roll
         loop = (256, cy - R - 22)
@@ -297,11 +297,12 @@ def runs(u, p=1.2):
     return 1 - (1 - u) ** (p + 1) * (1 + (p + 1) * u)
 
 
-@trophy("copies_100", fit=(0.99, (256, 10)), acts=True, plays=True)
+@trophy("copies_100", fit=(0.99, (256, 10)), acts=True, plays=2)
 def copies_100(t):
     """A coin is tossed up out of the depth, its ribbon drops and catches it, and a laurel grows round it, leaf by
     leaf from the foot up; last the three stars. Touched, the coin whirls on the spot within its wreath, and the wind of it
-    ruffles the leaves."""
+    ruffles the leaves. Or it copies itself: two more coins come out from behind it on each side and stand there like a hand of
+    cards, a wave runs through the five of them, and they clap together into one."""
     catch, grow = 40, 56
     c, R = (256, 322), 128
     yaw = add(come(t, (0, -760, "out"), (catch, -40, "soft"), (catch + 16, 17), (catch + 34, -8), (catch + 52, 3), (catch + 66, 0), (END, 0)), t.live(sway(15)))
@@ -314,6 +315,13 @@ def copies_100(t):
     if t.plays:
         roll = add(roll, act(t, (0, 0), (9, 1.6), (26, -4.5), (46, 3.6), (66, -3), (86, 2.2), (106, -1), (124, 0), (END, 0)))
         pull = act(t, (0, 0), (9, -6, "out"), (18, 9), (34, 4), (84, 3), (98, 12), (112, -4), (126, 0), (END, 0))
+    deals, clap = (12, 22), 104
+    waves = (lambda f, i: -30 * sum(math.sin(math.pi * clamp((f - a) / 22)) for a in (50 + 6 * (i + 2), 74 + 6 * (2 - i))))
+    if t.again:
+        pull = anew(t, (0, 0), (6, 5), (deals[0], 7, "out"), (deals[0] + 7, -4), (deals[1], 3, "out"), (deals[1] + 7, -4), (deals[1] + 18, 0), (END, 0))
+        pull = add(pull, lambda f: waves(f, 0) + ring(f, clap, 9, 22, 0.075) * (1 - smooth((f - 150) / 24)))
+        roll = add(roll, anew(t, (0, 0), (clap, 0, "out"), (clap + 9, 2.6), (clap + 26, -1.8), (clap + 44, 0), (END, 0)))
+        size = anew(t, (0, 1), (6, 0.985), (36, 0.845), (clap - 10, 0.845, "in"), (clap, 0.97, "out"), (clap + 6, 1.02), (clap + 18, 0.99), (clap + 30, 1), (END, 1))
     wind = (lambda f: during(f, 9, 116, 26) if t.plays else 0.0)
     m = Medal(t, SILVER, c[1], R, roll, yaw, pull, size, shift=(lambda f: (aside(f), fly(f) - pull(f)) if t.enters and f < catch else (0.0, 0.0)),
               tilt=come(t, (0, -34, "lin"), (catch, 0), (END, 0)), busy=catch + 8)
@@ -349,6 +357,21 @@ def copies_100(t):
                 on_ = 108 + 2 * i if t.plays else 20 + 5 * i
                 g.fill(pair, "#ffffff", o=K((0, 0), (on_, 0), (on_ + 12, 62), (on_ + 30, 0), (END, 0)))
 
+    if t.again:
+        # The copies are flat: they are seen for a second, and never quite alone.
+        many = t.layer("copies", m.hang, ip=deals[0], op=clap + 1)
+        tint, number = TINT[SILVER], text("100", FONT, 92, 254, 322, -5)
+        for i in (-2, 2, -1, 1):
+            a = deals[abs(i) - 1]
+            out = keyed((0, 0), (a, 0, "out"), (a + 12, 1.16), (a + 22, 0.94), (a + 32, 1), (clap - 9 + 2 * abs(i), 1.05, "in"), (clap, 0), (END, 0))
+            card = many.group(pivot=(c[0], c[1] + 190), r=B(lambda f, i=i, out=out: 21.5 * i * out(f), 2, deals[0], clap + 1), d=B(lambda f, i=i: (0, (waves(f, i) - waves(f, 0)) / 0.845), 2, deals[0], clap + 1))
+            card = card.group(pivot=c, s=(100 * (1 - 0.05 * abs(i)),) * 2)
+            coin = ell(*c, R)
+            card.paint(coin, (SILVER.dark, 100, 15), lin(*diag(coin.bbox(), 58), *SILVER.fill), (SILVER.hi, 80, 4))
+            card.paint(ell(*c, 96), (SILVER.line[1], 100, 6), rad((c[0], c[1] + 40), 140, tone(tint, 0.18), tint, tone(tint, -0.22, 1, 18)))
+            card.paint(number, (mix(SILVER.dark, "#000000", 0.16), 100, 13), lin((190, 290), (320, 352), *[mix(q, SILVER.hi, 0.42) for q in SILVER.fill]))
+            # The one behind stands in the shade of the one before it.
+            card.fill(coin, lin(*((c[0] - R, c[1]), (c[0] + R, c[1]))[::1 if i < 0 else -1], (0, "#20264a", 0), (0.45, "#20264a", 0.05), (1, "#20264a", 0.6)))
     if t.plays:
         # The plate has a turn of its own now, on the pin of its loop.
         m = copy(m)
@@ -364,6 +387,9 @@ def copies_100(t):
         spark(t, 166, 232, 126, 42, parent=m.hang, dur=44)
     elif t.plays:
         spark(t, 166, 232, 122, 46, parent=m.hang, dur=44)
+    elif t.again:
+        spark(t, 256, 322, clap - 2, 150, parent=m.hang, dur=24, drift=(0, 0), tint="#d9d2ff")
+        spark(t, 166, 232, 132, 40, parent=m.hang, dur=40)
     else:
         spark(t, 166, 232, 104, 42, parent=m.hang, dur=44)
 

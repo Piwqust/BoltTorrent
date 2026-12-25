@@ -233,7 +233,7 @@ pub fn panel(
     };
     let steps = steps(of, stage, p, cx);
     let (on_hover, on_press) = (stage.clone(), stage.clone());
-    let plays = art::plays(s.award, Shown::of(s)) && !cx.reduce_motion();
+    let plays = art::plays(s.award, Shown::of(s)) > 0 && !cx.reduce_motion();
     let trophy = div()
         .id("ach-trophy")
         .debug_selector(|| format!("ach-picked-{}", s.award.rule().key))
@@ -242,9 +242,9 @@ pub fn panel(
         .rounded(theme::r(if classic { 6. } else { 14. }))
         .child(stage.read(cx).slots.slot(Place::Panel, s.award, dress(s, of.ahead), of.room.trophy))
         .on_hover(move |over, _, cx| on_hover.update(cx, |s, cx| s.hover(Place::Panel, *over, cx)))
-        // A press or Enter: once more.
+        // A press or Enter: another of its plays.
         .when(plays, |d| {
-            d.cursor_pointer().key_stop().on_click(move |_, _, cx| on_press.update(cx, |s, cx| s.touch(cx)))
+            d.cursor_pointer().key_stop().on_click(move |_, _, cx| on_press.update(cx, |s, cx| s.touch(Place::Panel, cx)))
         });
     let words = div()
         .opacity(of.fade)

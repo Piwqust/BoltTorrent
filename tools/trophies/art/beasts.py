@@ -279,10 +279,12 @@ def crown(t, name, x, y, t0, dur, w, h, n=6, parent=None, seed=1, wide=0.45, low
     return l
 
 
-@trophy("whale", acts=True, plays=True)
+@trophy("whale", acts=True, plays=2)
 def whale(t):
     """The sea wells up, humps, and the whale breaches: shows its belly, hangs, comes down on the water and blows for joy.
-    Play: it takes a breath, dives nose first, waves to us with its tail and comes up blowing."""
+    Play: it takes a breath, dives nose first, waves to us with its tail and comes up blowing.
+    Or there is something in its blowhole: it swells, and out shoots a rubber duck, which rides on the fountain, as surprised as
+    the whale, till the water stops and it drops into the sea behind."""
     thrift(t, rough=(14, 140))
     blue, water_ = enamel("#2f78e0"), enamel("#49b4ff")
     A = (250, 300)                    # the middle of the whale; everything of it turns about this point
@@ -292,10 +294,17 @@ def whale(t):
     X = come(t, (0, 288), (up - 3, 288, "out"), (50, 222, "lin"), (hit, 222), (102, 240), (END, 240))
     # The play: down head first, the tail stands and waves, then it slips under; nobody sees it turn round there.
     under, back = 97, 108
+    pops, stops, plops = 34, 106, 121            # the duck: out of the blowhole, no more water under it, in the sea
     X = add(X, act(t, (0, 0), (12, 2), (26, -20), (48, 8), (under, 14, "hold"), (back - 4, 0), (END, 0)))
     Y = add(act(t, (0, 0), (13, 15), (22, -6), (50, 178), (64, 170), (80, 178, "in"), (under, 440, "hold"), (back - 4, 300, "out"), (back + 14, -36), (back + 29, 18), (back + 44, -6), (back + 58, 0), (END, 0)), come(t, (0, 640), (up - 3, 640, "out"), (50, 198, "in"), (hit, 338, "out"), (hit + 9, 368), (hit + 26, 316), (hit + 44, 338), (hit + 62, 328), (END, 330)), t.live(sway(-8, 1, 0.08)))
+    if t.again:
+        Y = add(Y, anew(t, (0, 0), (10, 8), (pops - 3, 30, "in"), (pops, 32, "out"), (pops + 7, 56), (pops + 20, 24), (pops + 34, 32), (stops, 30), (plops, 26, "out"), (plops + 9, 6), (plops + 24, -4), (plops + 40, 0), (END, 0)),
+                lambda f: 5 * during(f, pops + 24, stops, 10) * math.sin(0.33 * f))
     turn = add(act(t, (0, 0), (13, 7), (24, -4), (47, -62), (58, -74), (69, -56), (80, -74), (90, -62), (under, -62, "hold"), (back - 4, 26), (back + 12, 10), (back + 29, -7), (back + 44, 2), (END, 0)), come(t, (0, 84), (up - 3, 84), (40, 78), (54, 54, "in"), (hit, -5), (hit + 14, 6), (hit + 32, -3), (hit + 50, 0), (END, 0)), t.live(sway(3.2)))
     bend = add(act(t, (0, 0), (13, 0.16), (28, -0.34), (52, -0.12), (under, 0, "hold"), (back - 4, 0.24), (back + 18, 0.2), (back + 32, -0.12), (back + 48, 0), (END, 0)), come(t, (0, -0.42), (up, -0.42), (44, 0.24), (58, 0.46), (hit, -0.2, "out"), (hit + 10, 0.34), (hit + 28, -0.12), (hit + 46, 0), (END, 0)), t.live(sway(0.07, 1, 0.86)))
+    if t.again:
+        turn = add(turn, anew(t, (0, 0), (12, 4), (pops - 3, 7, "out"), (pops + 5, -6), (pops + 22, 3), (stops, 2), (plops, 3, "out"), (plops + 10, -4), (plops + 28, 1), (plops + 42, 0), (END, 0)))
+        bend = add(bend, anew(t, (0, 0), (12, -0.10), (pops - 3, -0.22, "out"), (pops + 5, 0.24), (pops + 18, -0.06), (pops + 32, 0.04), (stops, 0.03), (plops + 8, -0.08), (plops + 26, 0), (END, 0)))
     roll = add(come(t, (0, 0), (up + 4, 0), (48, 0.8), (58, 0.8), (hit - 2, 0.06), (hit + 8, 0), (END, 0)), t.live(lambda f: 0.05 * (1 - math.cos(TAU * f / END))))
     roll = add(roll, act(t, (0, 0), (28, 0), (40, -0.38), (under, -0.38, "hold"), (back - 4, 0), (END, 0)))
     # The flukes come after the back that drives them, and slap the water on the way down.
@@ -326,6 +335,10 @@ def whale(t):
         for side, t0 in ((-1, 52), (1, 62)):
             burst(t, None, (236 + 60 * side, 268), 2, t0, tear, power=96, spread_=50, dur=34, fall=1.5, seed=5, stagger=5, turn=0, lead=-90 + 40 * side)
         crown(t, "crown back", 264, 400, back - 3, 34, 150, 128, 6, seed=4, wide=0.3, low=0.4, tint=deep_)
+    if t.again:
+        under_ = len(t.layers)
+        crown(t, "crown back", 420, 404, plops - 2, 30, 48, 118, 5, seed=4, wide=0.3, low=0.4, tint=deep_)
+        burst(t, None, (426, 372), 4, plops - 1, tear, power=128, spread_=70, dur=36, fall=1.3, seed=9, stagger=1.0, turn=0)
     if t.enters:
         crown(t, "crown back", 240, 398, hit - 1, 40, 176, 262, 6, seed=4, wide=0.2, low=0.3, tint=deep_)
         crown(t, "burst back", 292, 398, up - 3, 34, 128, 130, 5, seed=11, tint=deep_)
@@ -337,7 +350,12 @@ def whale(t):
     # What is under water is not seen below the bowl of the sea.
     bowl = Path([(-60, -200) * 3, (572, -200) * 3, (572, 404) * 3, (492, 404, 492, 404, 486, 460), (256, 484, 360, 484, 152, 484), (20, 404, 26, 460, 20, 404), (-60, 404) * 3])
 
+    # It swells with what is stuck in it.
+    swells = anew(t, (0, 0), (12, -0.03), (pops - 9, -0.075), (pops - 2, -0.11, "out"), (pops + 5, 0.10), (pops + 15, -0.02), (pops + 26, 0), (END, 0))
+
     def flat(f):
+        if t.again:
+            return swells(f) + 0.012 * during(f, 14, pops, 5) * math.sin(1.1 * f)
         if not t.enters:
             return 0.0
         return 0.12 * settle(f, hit + 5, 1, 24, 0.07) * calm(f) * (1 if f > hit + 5 else smooth((f - hit) / 5)) - 0.09 * during(f, up - 2, 48, 10)
@@ -358,6 +376,14 @@ def whale(t):
     def near_(f, p):
         """Whole pixels do for what flies past, not for what floats."""
         return whole(p) if t.enters and f < 118 else p
+
+    def top(f):
+        """Where the fountain ends, on the canvas."""
+        x, y = bent(bend(f))(206, 164)
+        x, y = x - A[0], y - 104 * max(tall(f), 0) - A[1]
+        a, k, q = turn(f), 0.92, flat(f)
+        x, y = x * k * (1 + q), y * k / (1 + q)
+        return X(f) + x * cos(a) - y * sin(a), Y(f) + x * sin(a) + y * cos(a)
 
     HULL = spline((50, 300), (66, 222), (136, 166), (232, 156), (320, 186), (384, 212), (428, 186, 0), (454, 198, 0), (430, 262), (386, 340), (300, 400), (176, 404), (82, 366))
     side_ = ((96, 325), (150, 330), (212, 324), (284, 326), (342, 337))
@@ -415,6 +441,11 @@ def whale(t):
         wide = keyed((0, 1), (12, 1.3), (24, 1.1), (33, 0.07), (back, 0.07), (back + 7, 1.2), (back + 14, 1), (END, 1))
         glad = (lambda f: back + 12 <= f < back + 46)
         look = (lambda f: (-3 * during(f, 2, 26, 7), -4 * during(f, 2, 26, 7)))
+    elif t.again:
+        # It holds its breath with its eyes shut tight, stares at what came out, and laughs.
+        wide = (lambda f: 1 - 0.93 * during(f, 13, pops - 1, 5) + 0.35 * during(f, pops, pops + 34, 4) - 0.93 * during(f, 138, 147, 4))
+        glad = (lambda f: pops + 38 <= f < stops + 4)
+        look = (lambda f: (2 * during(f, pops, stops, 6) + 6 * during(f, stops, plops + 22, 7), -8 * during(f, pops, stops + 6, 6)))
     else:
         wide = (lambda f: 1 - 0.93 * during(f, 76, 87, 4))
         glad = None
@@ -430,10 +461,13 @@ def whale(t):
     # The fountain: after the leap it blows for joy, and then it goes on softly.
     tall = come(t, (0, 0.0), (blow, 0.0, "out"), (blow + 9, 1.78), (blow + 22, 0.86), (blow + 34, 1.12), (blow + 45, 1), (END, 1))
     tall = add(tall, act(t, (0, 0), (4, 0.10), (14, -1, "hold"), (back + 6, -1, "out"), (back + 15, 0.34), (back + 28, -0.12), (back + 42, 0.06), (back + 54, 0), (END, 0)))
+    if t.again:
+        tall = add(tall, anew(t, (0, 0), (5, 0.12), (12, -1, "hold"), (pops, -1, "out"), (pops + 11, 0.16), (pops + 24, 0.0), (pops + 38, 0.12), (stops - 8, 0.08), (stops, 0.14, "in"), (stops + 7, -1, "hold"), (plops + 13, -1, "out"), (plops + 24, 0.22), (plops + 36, -0.06), (plops + 46, 0), (END, 0)),
+                   lambda f: 0.10 * during(f, pops + 22, stops - 2, 9) * math.sin(0.33 * f + 0.9))
     lives = t.live(lambda f: math.sin(TAU * 2 * f / END))
     jet = g.group(**rides(206, 160)).group(pivot=(206, 164), s=B(lambda f: (100 * clamp(0.35 + 0.65 * tall(f), 0, 1.1) * (1 - 0.035 * lives(f)), 100 * tall(f) * (1 + 0.07 * lives(f))), 3 if t.enters else every(t, 8)),
-                                           o=B(lambda f: 100 if tall(f) > 0.03 else 0, 1) if t.enters or t.plays else 100)
-    if not t.enters and not t.plays:
+                                           o=B(lambda f: 100 if tall(f) > 0.03 else 0, 1) if t.enters or t.plays or t.again else 100)
+    if not t.enters and not t.plays and not t.again:
         # A few drops fall off its ends on to the back.
         for n, (side, a) in enumerate(((-1, 14), (1, 52), (-1, 96), (1, 134))):
             q = jet.group(d=B(lambda f, a=a, side=side: (206 + side * (66 + 5 * clamp((f - a) / 30)), 112 + 58 * clamp((f - a) / 30) ** 2), 5, a, a + 30),
@@ -454,6 +488,11 @@ def whale(t):
         crown(t, "splash", 262, 422, 90, 26, 74, 74, 5, seed=3)
         crown(t, "crown", 250, 420, back - 2, 32, 168, 104, 7, seed=7, wide=0.3, low=0.25)
         burst(t, None, (200, 96), 4, back + 10, tear, power=92, spread_=230, dur=34, fall=1.9, seed=6, stagger=1.5, turn=0)
+    if t.again:
+        duck(t, top, pops, stops, plops, True)
+        t.layers.insert(under_, t.layers.pop())
+        duck(t, top, pops, stops, plops, False)
+        burst(t, None, (lambda p: (p[0], p[1] + 60))(top(pops + 6)), 5, pops + 1, tear, power=105, spread_=230, dur=34, fall=1.5, seed=6, stagger=0.6, turn=0)
     front = sea(t, "sea", 414, 9, 2, 0.0, enamel("#2f9be8"), deep=54, x0=14, x1=498, parent=pool, swell_=humps if t.enters or t.plays else None, step=waves, cycles=1)
     # Light in the water: strokes that slide along under the crest.
     for i, (x, y, w) in enumerate(((104, 452, 26), (212, 470, 34), (330, 456, 24), (408, 462, 18))):
@@ -461,8 +500,44 @@ def whale(t):
             spline((x - w, y + 1), (x, y - 5), (x + w, y + 1), closed=False), "#bfeaff", 6, o=62)
     if t.enters:
         spark(t, 330, 226, 128, 36, dur=30)
+    elif t.again:
+        spark(t, 116, 246, 146, 34, dur=30)
     elif not t.plays:
         spark(t, 116, 246, 40, 36, dur=30)
+
+
+def duck(t, top, pops, stops, plops, behind):
+    """A rubber duck on the fountain that ends at top(f): thrown up, it sits there and turns to and fro, and falls when the
+    water stops. `behind`: that part of its way which is behind the whale."""
+    over = stops + 6                    # from here on it is behind the whale
+    a, b = (over, plops) if behind else (pops, over)
+    rubber = Mat(["#8a4c00", "#c47a08", "#8a4c00"], ["#fff07a", "#ffd21f", "#f09a0c"], "#fffbd0", "#b56a04")
+    falls = top(stops)
+
+    def at(f):
+        if f <= stops:
+            x, y = top(f)
+            return x, y + 16 - 13 * math.sin(math.pi * clamp((f - pops - 3) / 18)) * (f < pops + 21)
+        k = (f - stops) / (plops - stops)
+        return lerp(falls[0], 410, k), falls[1] + 16 - 26 * 4 * k * (1 - k) + 292 * k * k
+    sway_ = (lambda f: 15 * during(f, pops + 8, stops, 8) * math.sin(0.21 * (f - pops)) + ring(f, pops + 6, 16, 22, 0.08))
+    turn = (lambda f: sway_(f) + 80 * smooth((f - stops) / (plops - stops + 4)))
+    size = keyed((0, 0.45), (pops, 0.45, "out"), (pops + 7, 1.10), (pops + 16, 1), (END, 1))
+    long = (lambda f: -0.16 * during(f, pops, pops + 9, 4) + ring(f, pops + 20, 0.10, 15, 0.12))
+    l = t.layer("duck", None, pivot=(0, 0), ip=a, op=b, d=B(at, 2, a, b), r=B(turn, 2, a, b), s=B(lambda f: (100 * size(f) * (1 + long(f)), 100 * size(f) / (1 + long(f))), 2, a, b))
+    # It looks to the left, then to the right, then to the left again: its head turns round.
+    way = keyed((0, 1), (pops + 31, 1), (pops + 37, -1), (pops + 53, -1), (pops + 59, 1), (END, 1))
+    hull = spline((-52, -34), (-24, -44), (14, -40), (50, -58, 0), (54, -26), (34, -4), (-6, 2), (-42, -8))
+    body(l, hull, rubber, w=7, edge=5)
+    l.stroke(spline((2, -32), (26, -34), (36, -24), (18, -14), (0, -18), closed=False), rubber.dark, 4.5)
+    h = l.group(pivot=(-22, -44), s=B(lambda f: (100 * (way(f) if abs(way(f)) > 0.5 else math.copysign(0.5, way(f))), 100), 1, a, b))
+    for p in (spline((-52, -74), (-78, -68), (-80, -58), (-52, -56)),):
+        h.stroke(p, "#8a2a08", 11)
+        h.fill(p, lin((-60, -76), (-60, -54), "#ff9d4a", "#f0541e"))
+    h.stroke(spline((-56, -64), (-70, -62), closed=False), "#8a2a08", 3.4)
+    body(h, ell(-24, -72, 32, 30), rubber, w=7, edge=5)
+    h.fill(ell(-38, -78, 8, 10.5), "#1f1408")
+    h.fill(ell(-41, -82, 3.2, 4), "#ffffff")
 
 
 def crate(g, view, e, step=2, thrifty=False):

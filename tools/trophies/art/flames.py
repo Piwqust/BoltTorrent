@@ -291,11 +291,52 @@ class Imp:
         h.fill(shape(0.6, 0.66), rad(head, 52, (0, "#fffde6"), (0.4, "#fff681"), (1, "#ffe01e")))
 
 
-@trophy("streak_30", fit=(0.96, (256, 268)), acts=True, plays=True)
+def burning_wheel(t, root, at, wheel, y, stops):
+    """What the fire of a whirled torch leaves in the air: a comet bent into a circle, whose tail almost catches its head."""
+    a0, a1, n = 20, stops + 12, 12
+    # The tail is as long as the way it has come, up to almost a whole round; when the torch stops it runs home into the fire.
+    ends = keyed((0, 330), (stops - 16, 330), (stops, 215, "in"), (a1, 0), (END, 0))
+    long = (lambda f: min(wheel(f) - wheel(a0) + 4, ends(f)))
+    # The place of each point of the tail is where the torch was; only how fat it is there changes.
+
+    def shape(mid, fat, end):
+        def now(f):
+            pts = []
+            for side in (1, -1):
+                row = []
+                for i in range(n + 1):
+                    s = i / n * end
+                    w = fat * (math.sqrt(clamp(1 - (1 - s / 0.05) ** 2)) if s < 0.05 else (1 - (s - 0.05) / max(end - 0.05, 0.01)) ** 0.75)
+                    q = -s * long(f)
+                    r = mid + 10 * s * math.sin(0.5 * f - 9 * s) + side * (w * (1 + 0.16 * math.sin(0.62 * f + 11 * s + side)) + 0.4)
+                    row.append((256 + r * cos(q), 262 + r * sin(q)))
+                pts += row if side > 0 else row[::-1]
+            return spline(*pts)
+        return Morph(now, [*range(a0, 47, 3), *range(47, stops, 5), *range(stops, a1, 3)], a0, a1)
+    # All of it turns with the torch; the shape has only its tail and its flicker to change.
+    l = t.layer("wheel", None, ip=a0, op=a1, pivot=(256, 262), d=B(lambda f: (0, y(f)), 3, a0, a1), r=B(lambda f: at(f) - 95, 2, a0, a1))
+    t.layers.remove(l)
+    t.layers.insert(t.layers.index(root), l)
+    c = (256, 262)
+    glow(l, c, 262, "#ff7a1e", 0.34, K((a0, 0), (48, 100), (stops, 80), (a1, 0)))
+    big = shape(156, 44, 1)
+    l.paint(big, (FIRE[0], 100, 15), rad(c, 206, (0.5, "#ffbc0a"), (0.76, "#ff7b00"), (1, "#ff3438")))
+    l.fill(shape(150, 27, 0.8), rad(c, 190, (0.6, "#fff681"), (0.8, "#ffe01e"), (1, "#ffb20e")))
+    l.fill(shape(147, 12, 0.55), "#fff3ae")
+    for i in range(6):
+        f0 = 30 + 10 * i
+        q = at(f0) - 90
+        x0, y0 = c[0] + 190 * cos(q), c[1] + 190 * sin(q)
+        go = 40 * (1 if i % 2 else 0.7)
+        mote(t, [(x0, y0), (x0 + go * cos(q + 70), y0 + go * sin(q + 70)), (x0 + 1.5 * go * cos(q + 60), y0 + 1.5 * go * sin(q + 60) + 12)], f0, f0 + 26, 7 - i % 3, SPARKS[i % 3])
+
+
+@trophy("streak_30", fit=(0.96, (256, 268)), acts=True, plays=2)
 def torch(t):
     """A torch comes whirling out of the distance with an ember in its bowl; it is caught, and the swing has fanned
     the ember into a blaze. Touched, a tongue of the fire jumps out, runs down round the handle like a squirrel, and leaps back
-    into the bowl, which flares up."""
+    into the bowl, which flares up. Or it is whirled as fire jugglers do: its fire draws a burning wheel, and as it stops dead the
+    wheel runs into the flame."""
     TILT, caught = 20, 44
     off, on, leave, home = 6, 32, 74, 106        # it jumps out, is on the handle, leaves it, is in the fire again
     turn = add(come(t, (0, -440, "go"), (caught, 17), (caught + 14, -8), (caught + 28, 3.5), (caught + 44, 0), (END, 0)), t.live(sway(2.6, 1, 0.12)))
@@ -311,7 +352,22 @@ def torch(t):
     step = Glide([*range(0, caught + 1, 6), 52, 62, 74, 90, 108, 126, 144, 162], yaw, caught) if t.enters else paces(yaw, 146, 5) if t.plays else swing()
     s = Turned(yaw, foot=474, step=step)
     root = pose(t, "torch", None, (256, 262), d=lambda f: (x(f), y(f)), r=lambda f: TILT + turn(f), k=size, step=2 if t.enters else [*range(0, 158, 2), *range(162, END, 9), END] if t.plays else 9)
-    drag = (lambda f: clamp(-(turn(min(f + 1, END)) - turn(max(f - 3, 0))) * 2.2, -66, 66))
+    wheel, spun, stops = (lambda f: 0.0), 720, 105
+    if t.again:
+        # Wound up, set going, at an even speed for a second and more, and stopped with both hands: past the mark and back.
+        back_, ahead, on_, off_ = -34, 16, 40, stops - 13
+        rate = (spun + ahead - back_) / ((on_ - 15) / 2 + off_ - on_ + (stops - off_) / 2)
+        run = [0.0]
+        for f in range(15, stops):
+            run.append(run[-1] + rate * smooth((f + 0.5 - 15) / (on_ - 15)) * (1 - smooth((f + 0.5 - off_) / (stops - off_))))
+        ends_ = keyed((0, 0), (15, back_, "hold"), (stops, spun + ahead), (stops + 13, spun - 9), (stops + 26, spun + 3.5), (stops + 40, spun), (END, spun))
+        wheel = (lambda f: back_ + lerp(run[int(f) - 15], run[min(int(f) - 14, len(run) - 1)], f % 1) if 15 <= f <= stops else ends_(f))
+        y = add(y, anew(t, (0, 0), (15, 6), (34, -4), (stops, -2, "out"), (stops + 7, 9), (stops + 20, -4), (stops + 36, 0), (END, 0)))
+        size = anew(t, (0, 1), (15, 0.97), (32, 0.91), (stops - 8, 0.91), (stops, 0.95, "out"), (stops + 12, 1.02), (stops + 28, 1), (END, 1))
+        whole_ = [*range(0, 136, 2), *range(140, END, 8), END]
+        root.tr.update(d=B(lambda f: (x(f), y(f)), whole_), r=B(lambda f: TILT + turn(f) + wheel(f), whole_), s=B(lambda f: (100 * size(f),) * 2, whole_))
+        burning_wheel(t, root, lambda f: TILT + turn(f) + wheel(f), wheel, y, stops)
+    drag = (lambda f: clamp(-(turn(min(f + 1, END)) - turn(max(f - 3, 0)) + wheel(min(f + 1, END)) - wheel(max(f - 3, 0))) * 2.2, -66, 66))
     burn = come(t, (0, 0.5), (caught - 8, 0.56), (caught + 2, 0.6, "go"), (caught + 18, 1.09), (caught + 32, 0.94), (caught + 48, 1), (END, 1))
     if t.plays:
         burn = act(t, (0, 1), (off - 2, 0.90, "out"), (off + 7, 1.05), (off + 22, 0.78), (home - 6, 0.74), (home, 0.70, "go"), (home + 11, 1.06), (home + 25, 0.93), (home + 40, 1.02), (home + 54, 1), (END, 1))
@@ -340,6 +396,8 @@ def torch(t):
             return CX + 48 * sin(a), 300 + 156 * k ** 1.15, 48 * cos(a) + 6
         imp = Imp(way, off, home, keyed((off, 26), (off + 9, 33), (on - 4, 27), (on + 4, 19), (leave - 4, 19), (leave + 10, 34), (home, 28)),
                   keyed((0, 132), (on - 4, 118), (on + 6, 74), (leave - 2, 74), (leave + 12, 136), (END, 136)))
+    if t.again:
+        burn = anew(t, (0, 1), (15, 0.88, "out"), (30, 0.95), (stops - 4, 0.82, "go"), (stops + 9, 1.08), (stops + 22, 0.93), (stops + 38, 1.02), (stops + 54, 1), (END, 1))
     breath = t.live(lambda f: 0.03 * math.sin(TAU * 2 * f / END))
     prof = [(78, 200, 0), (74, 226), (50, 252), (34, 266, 0)]
     r = radius(prof)
@@ -385,7 +443,7 @@ def torch(t):
     s.bowl(f, 200, 78, SILVER, "#a8480c", 12)
     f.fill(s.morph(lambda q: ell(CX, 205, 54, 9)), rad((CX, 206), 56, "#fff0a0", "#ff9a1e", ("#e23a12")))
     fire = t.layer("flame", root)
-    keys = [*range(0, 78, 4), *range(80, END, 9), END] if t.enters else [*range(0, 157, 4), *range(162, END, 9), END] if t.plays else 9
+    keys = [*range(0, 78, 4), *range(80, END, 9), END] if t.enters else [*range(0, 157, 4), *range(162, END, 9), END] if t.plays or t.again else 9
     tall = (lambda q: burn(q) * (1 + breath(q)))
     girth = (lambda q: 0.72 + 0.28 * burn(q))
 
@@ -427,6 +485,10 @@ def torch(t):
             mote(t, [(x0, y0), (x0 + 5 - 3 * i, y0 + 14), (x0 + 3, y0 + 36)], b0 + 3, b0 + 31, 6 - i % 2, SPARKS[i % 3], parent=root)
         burst(t, root, (236, 130), 6, home + 1, lambda g, i: g.fill(ell(0, 0, 6 + i % 3), SPARKS[i % 3]), power=125, spread_=170, dur=36, fall=0.15, stagger=0.7, seed=4, turn=0)
         spark(t, 160, 232, 132, 34, parent=root, dur=40)
+    elif t.again:
+        q.fill(st, "#ffffff", o=K((0, 0), (stops, 0, "out"), (stops + 7, 90), (stops + 28, 0), (END, 0)))
+        burst(t, None, (346, 116), 6, stops - 1, lambda g, i: g.fill(ell(0, 0, 6 + i % 3), SPARKS[i % 3]), power=120, spread_=150, dur=36, fall=0.3, stagger=0.7, seed=4, turn=0, lead=-20)
+        spark(t, 160, 232, 134, 34, parent=root, dur=40)
     else:
         spark(t, 160, 232, 24, 34, parent=root, dur=40)
         spark(t, 270, 226, 110, 36, parent=root, dur=40)

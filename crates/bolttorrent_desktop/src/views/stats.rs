@@ -282,6 +282,12 @@ impl StatsView {
         self.stage.read(cx).playing()
     }
 
+    /// What those who move there do now.
+    #[cfg(test)]
+    pub fn acts(&self, cx: &gpui_kit::App) -> Vec<(super::achievements::art::Place, super::achievements::play::Act)> {
+        self.stage.read(cx).acts()
+    }
+
     /// The light or the card of the chart is on its way.
     #[cfg(test)]
     pub fn plot_moves(&self, cx: &gpui_kit::App) -> bool {

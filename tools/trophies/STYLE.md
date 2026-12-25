@@ -6,7 +6,8 @@ The bar is Telegram's collectible gifts. A trophy is **animations of three secon
   says what the award is for, and then it settles.
 * `<key>.tgs`, **how it lives** after that: a calm loop, round and round. It breathes, turns a little, something
   glints. Nothing happens. Its frame 0 is the picture that stands on the card.
-* `<key>_play.tgs`, **what it does when the pointer comes to it**: out of the calm and back into it.
+* `<key>_play.tgs`, **what it does when the pointer comes to it**: out of the calm and back into it. `<key>_play2.tgs` is another
+  thing it does then: the window picks one of them, never the same twice in a row.
 
 The owner's words (22 December 2026): the ones that acted all the time were too much; one animation for the
 appearance and a separate one of calm, "a little animated, moving a little, but not so actively".
@@ -75,6 +76,18 @@ its calm by the end.
   by the canvas. What flies off is gone by frame 170.
 * `check.py`: it leaves and enters the calm act without a seam, `move` 0.9 to 5 and at least one and a half times the calm one, 64 KB.
 * Switch it on with `@trophy(key, acts=True, plays=True)`.
+
+**More than one** (the owner, 25 December 2026: "you happen to point at it, and some new animation happens there, not when you press"). The
+surprise is the point, so a trophy that is met every day does two things or more: `plays=2`. In the second play `t.plays` is false and
+`t.again` is true: all of the first play lies still, the drawer draws its calm act, and `anew(t, (0, 0), …, (END, 0))` adds to it as `act`
+does in the first. Steps written for the calm act are too coarse for it wherever something moves.
+
+* It is **an event**: it begins, it has a peak and a pay-off that nobody saw coming. A thing that only shrinks, turns, wobbles or
+  whirls is a shape being shaken, and he refused two like that (the rocket's loop, the ring of the planet as a hula hoop).
+* **Somebody or something else comes into it**, or the thing does what such a thing never does: a gull sits down on the balloon, the storm of
+  the planet is an eye, the pilot of the rocket climbs out of its nose. The silhouette has to show it: a trophy on its way stands
+  in the shade, one not earned is grey, and both play too.
+* Three ideas on paper first. Take the one that reads at 96 px and that nobody would expect.
 
 ## Both from one drawing
 

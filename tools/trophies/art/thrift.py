@@ -14,13 +14,13 @@ TOL = {"p": 0.35, "r": 0.2, "s": 0.3, "o": 1.5, "path": 0.55, "end": 1.2, "c": 0
 
 def every(t, calm, play=3):
     """The `step` of a motion: `calm` as it was in the other acts, every `play`-th frame in the play."""
-    return [*range(0, END, play), END] if t.plays else calm
+    return [*range(0, END, play), END] if t.plays or t.again else calm
 
 
 def thrift(t, tol=1.0, rough=None):
     """Call it first in a drawer that plays. `tol`: more than 1 is coarser; `rough`: (a, b), between these frames everything
     is too fast to be seen closely, and paths are written in whole pixels."""
-    if not t.plays:
+    if not (t.plays or t.again):
         return
     plain, kept = t.lottie, []
 

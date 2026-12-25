@@ -11,30 +11,33 @@
 //! * The pointer comes to one: it **plays** (`play`), at once, and then lives while the pointer stays.
 //!   One only passed over does not. What it needs for that is read and drawn in the moment
 //!   the pointer has to rest on it, and its clock starts with its first picture, so it begins
-//!   without a jump. A trophy that has no act of its own for it just lives.
+//!   without a jump. A trophy that has no act of its own for it just lives. One that knows several things
+//!   to do does another one each time, wherever it stands (`Did`): what comes is a surprise. Pointed at again
+//!   before it has come to rest it plays again, from any place of its loop.
 //! * What it stands on lights up under the pointer (`Slots::ground`), here and not there: a hover
 //!   that the page itself drew would lay all of it out again, several milliseconds for each card passed.
 //! * The large one comes with its scene when it is new here: in Statistics when it is first seen after
 //!   it was earned, in the window of awards when it is picked. Then it lives while it is in sight, in
 //!   the window in front, with nothing over it and somebody there; and waits while another one
-//!   plays under the pointer. Pointed at or pressed, it plays too, wherever in its loop it is.
+//!   plays under the pointer. Pointed at or pressed, it plays too.
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, hash_map::RandomState},
+    hash::BuildHasher as _,
     rc::Rc,
     time::{Duration, Instant},
 };
 
 use gpui_kit::{
-    AnyElement, AsyncApp, AvailableSpace, Bounds, ContentMask, Context, Entity, Hsla, IntoElement,
+    AnyElement, App, AsyncApp, AvailableSpace, Bounds, ContentMask, Context, Entity, Global, Hsla, IntoElement,
     ParentElement as _, Pixels, Point, Render, Styled as _, WeakEntity, Window, canvas, div, fill, px,
     size,
 };
 
 use super::{
     art::{self, Frame, Place, Room, Shown},
-    play::{ACT, Play},
+    play::{self, ACT, Play},
 };
 use crate::{
     api::Award,
@@ -183,6 +186,19 @@ impl Slots {
     }
 }
 
+/// What each trophy did last when it was touched, wherever it stood.
+#[derive(Default)]
+struct Did(HashMap<&'static str, u8>);
+
+impl Global for Did {}
+
+/// What a trophy does now that it is touched: none of its plays twice in a row. None: it has none.
+fn another(award: Award, shown: Shown, cx: &mut App) -> Option<u8> {
+    let count = art::plays(award, shown);
+    let did = cx.default_global::<Did>().0.get(art::key(award, shown)).copied();
+    (count > 0).then(|| play::another(count, did, RandomState::new().hash_one(count)))
+}
+
 pub struct Stage {
     model: Entity<AppModel>,
     pub slots: Slots,
@@ -250,28 +266,29 @@ impl Stage {
         cx.after_time(REST, move |this, cx| {
             if this.hovered == Some(place) {
                 this.awake = Some(place);
-                if place == this.large {
-                    this.touch(cx);
-                }
+                this.touch(place, cx);
                 cx.notify();
             }
         }).detach();
     }
 
-    /// The large one is pointed at or pressed: it plays.
-    pub fn touch(&mut self, cx: &mut Context<Self>) {
-        let dress = self.slots.0.borrow().slots.iter().find(|s| s.place == self.large).map(|s| (s.award, s.dress));
+    /// A trophy is pointed at, or the large one pressed: it plays.
+    pub fn touch(&mut self, place: Place, cx: &mut Context<Self>) {
+        let dress = self.slots.0.borrow().slots.iter().find(|s| s.place == place).map(|s| (s.award, s.dress));
         let Some((award, dress)) = dress else {
             return;
         };
-        if cx.reduce_motion() || !art::plays(award, dress.shown()) {
+        if cx.reduce_motion() {
             return;
         }
+        let Some(which) = another(award, dress.shown(), cx) else {
+            return;
+        };
         let now = Instant::now();
-        match self.plays.get_mut(&self.large) {
-            Some((_, play)) if play.tick(now).is_some() => play.touch(now),
+        match self.plays.get_mut(&place) {
+            Some((_, play)) if play.tick(now).is_some() => play.touch(now, || which),
             _ => {
-                self.plays.insert(self.large, (award, Play::touched(now).ready()));
+                self.plays.insert(place, (award, Play::touched(now, which).ready()));
             }
         }
         self.pointer.1 = now;
@@ -342,13 +359,16 @@ impl Stage {
                         Play::enter(now + motion::d(motion::GLIDE))
                     } else if large {
                         Play::calm(now)
-                    } else if art::plays(s.award, s.dress.shown()) {
-                        Play::touched(now)
                     } else {
-                        Play::calm(now)
+                        // Chosen already here: its first pictures are drawn while the pointer rests.
+                        let which = another(s.award, s.dress.shown(), cx);
+                        which.map_or_else(|| Play::calm(now), |which| Play::touched(now, which))
                     };
                     self.plays.insert(s.place, (s.award, play.ready()));
                 }
+            }
+            if let Some(which) = self.plays.get(&s.place).and_then(|(_, play)| play.plays(now)) {
+                cx.default_global::<Did>().0.insert(art::key(s.award, s.dress.shown()), which);
             }
             let tick = self.frame(s.place, now).map(|f| f.tick());
             if news && front {
@@ -390,6 +410,13 @@ impl Stage {
     pub fn next_act(&self) -> Option<super::play::Act> {
         let (_, play) = self.plays.get(&self.large)?;
         Some(play.heads_for(play.tick(Instant::now())?))
+    }
+
+    /// What somebody who only got ready is going to do.
+    #[cfg(test)]
+    pub fn ready_with(&self, place: Place) -> Option<super::play::Act> {
+        let (_, play) = self.plays.get(&place).filter(|(_, play)| play.stands())?;
+        Some(play.heads_for(play.first()))
     }
 
     /// Who moves now, and in which act: not those who only got ready.
