@@ -7,7 +7,7 @@
 
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    sync::Arc,
+    sync::{Arc, Weak},
     time::Duration,
 };
 
@@ -15,12 +15,15 @@ use anyhow::{Context, bail};
 use bytes::Bytes;
 use futures::future::BoxFuture;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use hyper::{body::Incoming, client::conn::http1::SendRequest};
 use hyper_util::rt::TokioIo;
 use librqbit_dualstack_sockets::{BindDevice, BindOpts, ConnectOpts, TcpStream, UdpSocket, tcp_connect};
+use parking_lot::Mutex;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    time::timeout,
+    time::{Instant, timeout},
 };
+use tracing::debug;
 use tracker_comms::{BadAnswer, HttpResponse, TrackerNet};
 use url::{Host, Url};
 
@@ -31,6 +34,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const DNS_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_BODY: usize = 4 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 3;
+/// How long a connection to a tracker is kept for the next announce there. A long list that starts
+/// has hundreds for one tracker, and a TLS handshake costs more than all the rest of an announce;
+/// those that come one by one afterwards have a connection each.
+const KEEP: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 
 #[derive(Debug, Clone)]
 pub(crate) struct BoundTrackerNet {
@@ -41,6 +48,7 @@ pub(crate) struct BoundTrackerNet {
     /// Announces (`TrackerNet::http_get`) accept an HTTPS certificate that does not check out.
     /// Other requests (a .torrent link, UPnP) always check it.
     insecure_tracker_tls: bool,
+    kept: Arc<Kept>,
 }
 
 impl BoundTrackerNet {
@@ -67,6 +75,7 @@ impl BoundTrackerNet {
             user_agent,
             proxy,
             insecure_tracker_tls,
+            kept: Default::default(),
         })
     }
 }
@@ -75,43 +84,19 @@ impl BoundTrackerNet {
     /// GET with explicit limits on the body size and the number of redirects followed.
     pub async fn get_limited(
         &self,
-        url: Url,
+        mut url: Url,
         max_body: usize,
         max_redirects: usize,
     ) -> anyhow::Result<HttpResponse> {
-        self.get_limited_tls(url, max_body, max_redirects, false)
-            .await
-    }
-
-    async fn get_limited_tls(
-        &self,
-        url: Url,
-        max_body: usize,
-        max_redirects: usize,
-        insecure_tls: bool,
-    ) -> anyhow::Result<HttpResponse> {
-        let mut url = url;
         for _ in 0..=max_redirects {
-            let (status, location, body) = self
-                .request_once(
-                    &url,
-                    http::Method::GET,
-                    http::HeaderMap::new(),
-                    Bytes::new(),
-                    max_body,
-                    insecure_tls,
-                )
-                .await?;
-            if matches!(status, 301 | 302 | 303 | 307 | 308)
-                && let Some(loc) = location
-            {
-                let next = url.join(&loc);
-                url = next.map_err(|e| BadAnswer(format!("bad redirect location: {e}")))?;
-                continue;
+            let (get, none) = (http::Method::GET, http::HeaderMap::new());
+            let answer = self.request_once(&url, get, none, Bytes::new(), max_body).await?;
+            match answer.leads_to(&url)? {
+                Some(next) => url = next,
+                None => return Ok(HttpResponse { status: answer.status, body: answer.body }),
             }
-            return Ok(HttpResponse { status, body });
         }
-        bail!(BadAnswer("too many redirects".to_owned()))
+        Err(too_many_redirects())
     }
 
     pub(crate) async fn connect_proxy<'a>(
@@ -147,25 +132,33 @@ impl BoundTrackerNet {
         headers: http::HeaderMap,
         body: Bytes,
         max_body: usize,
-        insecure_tls: bool,
-    ) -> anyhow::Result<(u16, Option<String>, Vec<u8>)> {
-        let (resp, _conn) = self.send(url, method, headers, body, insecure_tls).await?;
-        let status = resp.status().as_u16();
-        let location = location_of(resp.headers());
-        let body = timeout(
-            REQUEST_TIMEOUT,
-            Limited::new(resp.into_body(), max_body).collect(),
-        )
-        .await
-        .context("tracker response timed out")?
-        .map_err(|e| {
-            if e.is::<LengthLimitError>() {
-                return BadAnswer(format!("the answer is longer than {max_body} bytes")).into();
+    ) -> anyhow::Result<Answer> {
+        let (resp, _conn) = self.send(url, method, headers, body).await?;
+        Answer::read(resp, max_body).await
+    }
+
+    /// One request to a tracker. An earlier one may have left a connection for it.
+    async fn ask_tracker(&self, url: &Url) -> anyhow::Result<Answer> {
+        let server = &url[..url::Position::BeforePath];
+        let mut kept = self.kept.take(server);
+        loop {
+            let is_kept = kept.is_some();
+            let mut conn = match kept.take() {
+                Some(conn) => conn,
+                None => self.connect(url, self.insecure_tracker_tls).await?,
+            };
+            let request = self.request(url, http::Method::GET, Bytes::new())?;
+            let answer = async { Answer::read(conn.ask(request).await?, MAX_BODY).await };
+            match answer.await {
+                Ok(answer) => {
+                    self.kept.put(server, conn);
+                    return Ok(answer);
+                }
+                // The tracker may have closed it this very moment: a new one tells.
+                Err(e) if is_kept => debug!("a kept connection to a tracker is of no use: {e:#}"),
+                Err(e) => return Err(e),
             }
-            anyhow::anyhow!("error reading tracker response: {e}")
-        })?
-        .to_bytes();
-        Ok((status, location, body.to_vec()))
+        }
     }
 
     /// GET with its body left to be read (`Session::http_get`): the last status, where the
@@ -177,20 +170,17 @@ impl BoundTrackerNet {
         max_redirects: usize,
     ) -> anyhow::Result<(u16, Url, http::HeaderMap, BoundBody)> {
         for _ in 0..=max_redirects {
-            let (resp, conn) = self
-                .send(&url, http::Method::GET, headers.clone(), Bytes::new(), false)
-                .await?;
+            let (resp, conn) =
+                self.send(&url, http::Method::GET, headers.clone(), Bytes::new()).await?;
             let status = resp.status().as_u16();
-            if matches!(status, 301 | 302 | 303 | 307 | 308)
-                && let Some(to) = location_of(resp.headers())
-            {
-                url = url.join(&to).context("bad redirect location")?;
+            if let Some(next) = redirect(&url, status, resp.headers())? {
+                url = next;
                 continue;
             }
             let (head, body) = resp.into_parts();
             return Ok((status, url, head.headers, BoundBody { body, _conn: conn }));
         }
-        bail!("too many redirects")
+        Err(too_many_redirects())
     }
 
     /// Sends one request through the adapter; its answer's body is still to come, over the
@@ -201,8 +191,35 @@ impl BoundTrackerNet {
         method: http::Method,
         headers: http::HeaderMap,
         body: Bytes,
-        insecure_tls: bool,
-    ) -> anyhow::Result<(http::Response<hyper::body::Incoming>, ConnTask)> {
+    ) -> anyhow::Result<(http::Response<Incoming>, ConnTask)> {
+        let mut conn = self.connect(url, false).await?;
+        let mut request = self.request(url, method, body)?;
+        let close = http::HeaderValue::from_static("close");
+        request.headers_mut().insert(http::header::CONNECTION, close);
+        request.headers_mut().extend(headers);
+        let resp = conn.ask(request).await?;
+        Ok((resp, conn.task))
+    }
+
+    fn request(&self, url: &Url, method: http::Method, body: Bytes) -> anyhow::Result<Request> {
+        let host = url.host_str().context("tracker URL has no host")?;
+        let host_header = match url.port() {
+            Some(p) => format!("{host}:{p}"),
+            None => host.to_owned(),
+        };
+        let mut req = http::Request::builder()
+            .method(method)
+            .uri(&url[url::Position::BeforePath..url::Position::AfterQuery])
+            .header(http::header::HOST, host_header);
+        // An empty name (anonymous mode) sends no User-Agent at all.
+        if !self.user_agent.is_empty() {
+            req = req.header(http::header::USER_AGENT, self.user_agent.as_str());
+        }
+        Ok(req.header(http::header::ACCEPT, "*/*").body(Full::new(body))?)
+    }
+
+    /// A new connection through the adapter to the server of `url`.
+    async fn connect(&self, url: &Url, insecure_tls: bool) -> anyhow::Result<Connection> {
         let https = match url.scheme() {
             "http" => false,
             "https" => true,
@@ -244,46 +261,6 @@ impl BoundTrackerNet {
             }
         };
 
-        let host_header = match url.port() {
-            Some(p) => format!("{host}:{p}"),
-            None => host.to_string(),
-        };
-        let path_and_query = match url.query() {
-            Some(q) => format!("{}?{}", url.path(), q),
-            None => url.path().to_owned(),
-        };
-        let mut req = http::Request::builder()
-            .method(method)
-            .uri(path_and_query)
-            .header(http::header::HOST, host_header);
-        // An empty name (anonymous mode) sends no User-Agent at all.
-        if !self.user_agent.is_empty() {
-            req = req.header(http::header::USER_AGENT, self.user_agent.as_str());
-        }
-        let mut req = req
-            .header(http::header::ACCEPT, "*/*")
-            .header(http::header::CONNECTION, "close")
-            .body(Full::new(body))?;
-        req.headers_mut().extend(headers);
-
-        async fn exchange<S>(
-            io: S,
-            req: http::Request<Full<Bytes>>,
-        ) -> anyhow::Result<(http::Response<hyper::body::Incoming>, ConnTask)>
-        where
-            S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-        {
-            let (mut sender, conn) =
-                hyper::client::conn::http1::handshake(TokioIo::new(io)).await?;
-            let conn_task = ConnTask(tokio::spawn(async move {
-                let _ = conn.await;
-            }));
-            let resp = timeout(REQUEST_TIMEOUT, sender.send_request(req))
-                .await
-                .context("tracker request timed out")??;
-            Ok((resp, conn_task))
-        }
-
         if https {
             #[cfg(windows)]
             let connecting = {
@@ -302,11 +279,146 @@ impl BoundTrackerNet {
                 .await
                 .context("TLS handshake timed out")?
                 .context("TLS handshake failed")?;
-            exchange(tls, req).await
+            Connection::over(tls).await
         } else {
-            exchange(stream, req).await
+            Connection::over(stream).await
         }
     }
+}
+
+type Request = http::Request<Full<Bytes>>;
+
+/// A connection to one server, one request at a time.
+struct Connection {
+    sender: SendRequest<Full<Bytes>>,
+    task: ConnTask,
+}
+
+impl Connection {
+    async fn over<S>(io: S) -> anyhow::Result<Self>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(io)).await?;
+        let task = ConnTask(tokio::spawn(async move {
+            let _ = conn.await;
+        }));
+        Ok(Self { sender, task })
+    }
+
+    async fn ask(&mut self, request: Request) -> anyhow::Result<http::Response<Incoming>> {
+        let answer = async {
+            // It has to see that the last answer is over.
+            self.sender.ready().await?;
+            self.sender.send_request(request).await
+        };
+        Ok(timeout(REQUEST_TIMEOUT, answer).await.context("tracker request timed out")??)
+    }
+}
+
+/// Connections to trackers that had an answer and may be asked again, for a while.
+#[derive(Default)]
+struct Kept(Mutex<KeptNow>);
+
+#[derive(Default)]
+struct KeptNow {
+    /// The oldest first.
+    all: Vec<Idle>,
+    is_watched: bool,
+}
+
+struct Idle {
+    until: Instant,
+    server: Box<str>,
+    conn: Connection,
+}
+
+impl Kept {
+    fn take(&self, server: &str) -> Option<Connection> {
+        let all = &mut self.0.lock().all;
+        let at = all.iter().rposition(|i| *i.server == *server && !i.conn.sender.is_closed())?;
+        Some(all.remove(at).conn)
+    }
+
+    fn put(self: &Arc<Self>, server: &str, conn: Connection) {
+        if conn.sender.is_closed() {
+            return;
+        }
+        let mut now = self.0.lock();
+        now.all.push(Idle { until: Instant::now() + KEEP, server: server.into(), conn });
+        if !std::mem::replace(&mut now.is_watched, true) {
+            tokio::spawn(Self::close_idle(Arc::downgrade(self)));
+        }
+    }
+
+    /// Closes each when its time is up. There only while there are any.
+    async fn close_idle(kept: Weak<Self>) {
+        loop {
+            let next = {
+                let Some(kept) = kept.upgrade() else { return };
+                let mut now = kept.0.lock();
+                now.all.retain(|i| i.until > Instant::now() && !i.conn.sender.is_closed());
+                match now.all.first() {
+                    Some(oldest) => oldest.until,
+                    None => {
+                        *now = Default::default();
+                        return;
+                    }
+                }
+            };
+            tokio::time::sleep_until(next).await;
+        }
+    }
+}
+
+impl std::fmt::Debug for Kept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} connections", self.0.lock().all.len())
+    }
+}
+
+/// A whole answer.
+struct Answer {
+    status: u16,
+    headers: http::HeaderMap,
+    body: Vec<u8>,
+}
+
+impl Answer {
+    async fn read(resp: http::Response<Incoming>, max_body: usize) -> anyhow::Result<Self> {
+        let (head, body) = resp.into_parts();
+        let body = timeout(REQUEST_TIMEOUT, Limited::new(body, max_body).collect())
+            .await
+            .context("tracker response timed out")?
+            .map_err(|e| {
+                if e.is::<LengthLimitError>() {
+                    return BadAnswer(format!("the answer is longer than {max_body} bytes")).into();
+                }
+                anyhow::anyhow!("error reading tracker response: {e}")
+            })?;
+        let body = body.to_bytes().to_vec();
+        Ok(Self { status: head.status.as_u16(), headers: head.headers, body })
+    }
+
+    fn leads_to(&self, url: &Url) -> anyhow::Result<Option<Url>> {
+        redirect(url, self.status, &self.headers)
+    }
+}
+
+/// Where an answer to a request for `url` sends us, if it does.
+fn redirect(url: &Url, status: u16, headers: &http::HeaderMap) -> anyhow::Result<Option<Url>> {
+    if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+        return Ok(None);
+    }
+    let Some(to) = headers.get(http::header::LOCATION).and_then(|v| v.to_str().ok()) else {
+        return Ok(None);
+    };
+    let next = url.join(to).map_err(|e| BadAnswer(format!("bad redirect location: {e}")))?;
+    Ok(Some(next))
+}
+
+fn too_many_redirects() -> anyhow::Error {
+    BadAnswer("too many redirects".to_owned()).into()
 }
 
 /// The task that carries one connection; it ends with its answer.
@@ -336,13 +448,6 @@ impl BoundBody {
     }
 }
 
-fn location_of(headers: &http::HeaderMap) -> Option<String> {
-    headers
-        .get(http::header::LOCATION)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned)
-}
-
 impl librqbit_upnp::UpnpHttp for BoundTrackerNet {
     fn request(
         &self,
@@ -354,27 +459,32 @@ impl librqbit_upnp::UpnpHttp for BoundTrackerNet {
                 .body()
                 .and_then(reqwest::Body::as_bytes)
                 .unwrap_or_default();
-            let (status, _, response) = net
+            let answer = net
                 .request_once(
                     request.url(),
                     request.method().clone(),
                     request.headers().clone(),
                     Bytes::copy_from_slice(body),
                     MAX_BODY,
-                    false,
                 )
                 .await?;
-            Ok((status, String::from_utf8_lossy(&response).into_owned()))
+            Ok((answer.status, String::from_utf8_lossy(&answer.body).into_owned()))
         })
     }
 }
 
 impl TrackerNet for BoundTrackerNet {
-    fn http_get(&self, url: Url) -> BoxFuture<'static, anyhow::Result<HttpResponse>> {
+    fn http_get(&self, mut url: Url) -> BoxFuture<'static, anyhow::Result<HttpResponse>> {
         let net = self.clone();
         Box::pin(async move {
-            net.get_limited_tls(url, MAX_BODY, MAX_REDIRECTS, net.insecure_tracker_tls)
-                .await
+            for _ in 0..=MAX_REDIRECTS {
+                let answer = net.ask_tracker(&url).await?;
+                match answer.leads_to(&url)? {
+                    Some(next) => url = next,
+                    None => return Ok(HttpResponse { status: answer.status, body: answer.body }),
+                }
+            }
+            Err(too_many_redirects())
         })
     }
 
@@ -624,14 +734,69 @@ async fn query_tcp(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::net::TcpListener;
+
+    fn loopback() -> BindDevice {
+        let device = librqbit_dualstack_sockets::list_adapters()
+            .unwrap()
+            .into_iter()
+            .find(|a| a.ipv4.iter().any(|ip| ip.is_loopback()))
+            .unwrap();
+        BindDevice::new_from_name(&device.name).unwrap()
+    }
+
+    /// The announces of a long list go over the connections the first of them made. One the tracker
+    /// closed meanwhile costs no announce, and none is left open.
+    #[tokio::test]
+    async fn a_connection_to_a_tracker_is_used_again_for_a_while() {
+        let tracker = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/announce?key=1", tracker.local_addr().unwrap());
+        let url = Url::parse(&url).unwrap();
+        let counts: Arc<[AtomicUsize; 2]> = Default::default();
+        let (opened, closed) = (counts.clone(), counts.clone());
+        let (opened, closed) = (
+            move || opened[0].load(Ordering::SeqCst),
+            move || closed[1].load(Ordering::SeqCst),
+        );
+        tokio::spawn(async move {
+            // How many answers each connection gives before the tracker closes it.
+            for gives in [3, 1, usize::MAX] {
+                let (mut s, _) = tracker.accept().await.unwrap();
+                counts[0].fetch_add(1, Ordering::SeqCst);
+                let counts = counts.clone();
+                tokio::spawn(async move {
+                    for _ in 0..gives {
+                        if s.read(&mut [0u8; 2048]).await.unwrap_or(0) == 0 {
+                            counts[1].fetch_add(1, Ordering::SeqCst);
+                            return;
+                        }
+                        let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nde";
+                        s.write_all(answer).await.unwrap();
+                    }
+                });
+            }
+        });
+        let net = BoundTrackerNet::new(loopback(), vec![], "test".to_owned(), None);
+        let ask = async || TrackerNet::http_get(&*net, url.clone()).await.unwrap().body;
+        for connections in [1, 1, 1, 2, 3, 3, 3] {
+            assert_eq!(ask().await, b"de");
+            assert_eq!(opened(), connections);
+        }
+        let all_closed = async {
+            while closed() == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        timeout(KEEP * 5, all_closed).await.expect("a connection was left open");
+        assert!(net.kept.0.lock().all.is_empty());
+    }
 
     /// A certificate names addresses where more about it can be had: its issuer's certificate,
     /// its revocation. Windows fetched the first by itself over the regular network, so a tracker
     /// could see the address Air hides. macOS does the same. Nobody may be asked.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn checking_a_certificate_asks_nobody_outside_the_adapter() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use tokio::net::TcpListener;
         use tokio_rustls::rustls::{self, pki_types::PrivateKeyDer};
 
         fn der(tag: u8, content: &[u8]) -> Vec<u8> {
@@ -704,12 +869,7 @@ mod tests {
             }
         });
 
-        let device = librqbit_dualstack_sockets::list_adapters()
-            .unwrap()
-            .into_iter()
-            .find(|a| a.ipv4.iter().any(|ip| ip.is_loopback()))
-            .unwrap();
-        let device = BindDevice::new_from_name(&device.name).unwrap();
+        let device = loopback();
         for insecure in [false, true] {
             let net = BoundTrackerNet::new_with_tracker_tls(
                 device.clone(),
