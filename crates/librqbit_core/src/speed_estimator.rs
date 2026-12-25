@@ -15,6 +15,7 @@ struct ProgressSnapshot {
 /// Estimates download/upload speed in a sliding time window.
 pub struct SpeedEstimator {
     latest_per_second_snapshots: Mutex<VecDeque<ProgressSnapshot>>,
+    window: usize,
     bytes_per_second: AtomicU64,
     time_remaining_millis: AtomicU64,
 }
@@ -29,15 +30,17 @@ impl SpeedEstimator {
     pub fn new(window_seconds: usize) -> Self {
         assert!(window_seconds > 1);
         Self {
-            latest_per_second_snapshots: Mutex::new(VecDeque::with_capacity(window_seconds)),
+            latest_per_second_snapshots: Mutex::new(VecDeque::new()),
+            window: window_seconds,
             bytes_per_second: Default::default(),
             time_remaining_millis: Default::default(),
         }
     }
 
-    /// BoltTorrent (issue #46): what is measured starts anew, maybe from a smaller number.
+    /// BoltTorrent (issue #46): what is measured starts anew, maybe from a smaller number. Also for a rest: nothing
+    /// is kept of the steps before.
     pub fn reset(&self) {
-        self.latest_per_second_snapshots.lock().clear();
+        *self.latest_per_second_snapshots.lock() = VecDeque::new();
         self.bytes_per_second.store(0, Ordering::Relaxed);
         self.time_remaining_millis.store(0, Ordering::Relaxed);
     }
@@ -46,8 +49,9 @@ impl SpeedEstimator {
     /// not told (`add_snapshot`): as if each had been, with nothing moved in it.
     pub fn rested(&self, progress_bytes: u64, now: Instant, step: Duration) {
         let mut g = self.latest_per_second_snapshots.lock();
-        let steps = u32::try_from(g.capacity()).unwrap_or(u32::MAX);
+        let steps = u32::try_from(self.window).unwrap_or(u32::MAX);
         g.clear();
+        g.reserve_exact(self.window);
         let told = |i| Some(ProgressSnapshot { progress_bytes, instant: now.checked_sub(step * i)? });
         g.extend((1..=steps).rev().filter_map(told));
     }
@@ -83,9 +87,10 @@ impl SpeedEstimator {
             };
 
             if g.is_empty() {
+                g.reserve_exact(self.window);
                 g.push_back(current);
                 return;
-            } else if g.len() < g.capacity() {
+            } else if g.len() < self.window {
                 g.push_back(current);
                 g.front().copied().unwrap()
             } else {

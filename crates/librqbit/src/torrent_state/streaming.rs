@@ -1,5 +1,5 @@
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     io::SeekFrom,
     sync::{
         Arc,
@@ -10,9 +10,9 @@ use std::{
 };
 
 use anyhow::Context;
-use dashmap::DashMap;
 
 use librqbit_core::lengths::{CurrentPiece, Lengths, ValidPieceIndex};
+use parking_lot::Mutex;
 use tokio::{
     io::{AsyncRead, AsyncSeek},
     sync::OwnedSemaphorePermit,
@@ -51,20 +51,11 @@ impl StreamState {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct TorrentStreams {
     next_stream_id: AtomicUsize,
-    streams: DashMap<StreamId, StreamState>,
-}
-
-impl Default for TorrentStreams {
-    fn default() -> Self {
-        Self {
-            next_stream_id: Default::default(),
-            // BoltTorrent: for the few players of one torrent. By itself dashmap makes four parts for
-            // each processor, 16 KB on a computer of 32, and every running torrent has this map.
-            streams: DashMap::with_shard_amount(2),
-        }
-    }
+    /// BoltTorrent: the few players of one torrent, and most have none: nothing for many threads at once.
+    streams: Mutex<BTreeMap<StreamId, StreamState>>,
 }
 
 impl TorrentStreams {
@@ -73,9 +64,8 @@ impl TorrentStreams {
     }
 
     fn register_waker(&self, stream_id: StreamId, waker: Waker) {
-        if let Some(mut s) = self.streams.get_mut(&stream_id) {
-            let vm = s.value_mut();
-            vm.waker = Some(waker);
+        if let Some(s) = self.streams.lock().get_mut(&stream_id) {
+            s.waker = Some(waker);
         }
     }
 
@@ -102,7 +92,7 @@ impl TorrentStreams {
             }
         }
 
-        let mut all: Vec<_> = self.streams.iter().map(|s| s.queue(lengths)).collect();
+        let mut all: Vec<_> = self.streams.lock().values().map(|s| s.queue(lengths)).collect();
 
         // Shuffle to decrease determinism and make queueing fairer.
         use rand::seq::SliceRandom;
@@ -116,12 +106,12 @@ impl TorrentStreams {
         piece_id: ValidPieceIndex,
         lengths: &Lengths,
     ) {
-        for mut w in self.streams.iter_mut() {
-            if w.value().current_piece(lengths).map(|p| p.id) == Some(piece_id)
-                && let Some(waker) = w.value_mut().waker.take()
+        for (stream_id, w) in self.streams.lock().iter_mut() {
+            if w.current_piece(lengths).map(|p| p.id) == Some(piece_id)
+                && let Some(waker) = w.waker.take()
             {
                 debug!(
-                    stream_id = *w.key(),
+                    stream_id,
                     piece_id = piece_id.get(),
                     "waking stream"
                 );
@@ -132,11 +122,12 @@ impl TorrentStreams {
 
     fn drop_stream(&self, stream_id: StreamId) -> Option<StreamState> {
         debug!(stream_id, "dropping stream");
-        self.streams.remove(&stream_id).map(|s| s.1)
+        self.streams.lock().remove(&stream_id)
     }
 
-    pub(crate) fn streamed_file_ids(&self) -> impl Iterator<Item = usize> + '_ {
-        self.streams.iter().map(|s| s.value().file_id)
+    /// Whether somebody plays a file for which `is` says yes.
+    pub(crate) fn plays(&self, is: impl Fn(usize) -> bool) -> bool {
+        self.streams.lock().values().any(|s| is(s.file_id))
     }
 }
 
@@ -396,7 +387,7 @@ impl ManagedTorrent {
             metadata,
         };
         s.torrent.maybe_reconnect_needed_peers_for_file(file_id);
-        streams.streams.insert(
+        streams.streams.lock().insert(
             s.stream_id,
             StreamState {
                 file_id,
@@ -426,9 +417,9 @@ impl FileStream {
         self.position = new_pos;
         self.streams
             .streams
+            .lock()
             .get_mut(&self.stream_id)
             .unwrap()
-            .value_mut()
             .position = new_pos;
     }
 

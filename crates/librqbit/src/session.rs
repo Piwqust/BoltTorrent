@@ -2211,7 +2211,7 @@ impl Session {
         if opts.list_only {
             return Ok(AddTorrentResponse::ListOnly(ListOnlyResponse {
                 info_hash,
-                info: file.info,
+                info: *file.info,
                 only_files,
                 output_folder,
                 seen_peers,
@@ -3112,7 +3112,7 @@ impl Session {
                 trace!(?info, "received result from DHT");
                 let info = info.validate()?;
                 let mut file = TorrentFile {
-                    info,
+                    info: Box::new(info),
                     torrent_bytes: torrent_file_from_info_bytes(info_bytes.as_ref(), trackers, web_seeds)?,
                     info_bytes: info_bytes.0,
                 };

@@ -68,7 +68,7 @@ mod read_cache_tests;
 
 use std::{
     borrow::Cow,
-    collections::{HashSet, VecDeque},
+    collections::{BTreeSet, HashSet, VecDeque},
     net::{IpAddr, SocketAddr},
     num::NonZeroU32,
     sync::{
@@ -249,7 +249,7 @@ pub struct TorrentStateLive {
 
     /// BoltTorrent: peers not connected to because "seeding outgoing connections" was off, queued
     /// again when it is turned back on.
-    held_back_outgoing: Mutex<HashSet<SocketAddr>>,
+    held_back_outgoing: Mutex<BTreeSet<SocketAddr>>,
 
     /// BoltTorrent: BEP 52 trees of the files, built when a peer first asks for hashes.
     piece_trees: v2_hashes::PieceTreeCache,
@@ -262,7 +262,7 @@ pub struct TorrentStateLive {
     held_back: border_writes::HeldBack,
     /// BoltTorrent (issue #54): the reader of border pieces (`border_reads.rs`), and those it could not read.
     reading_borders: OnDemand,
-    unreadable_borders: Mutex<HashSet<u32>>,
+    unreadable_borders: Mutex<BTreeSet<u32>>,
 
     /// BoltTorrent: who sent pieces that do not match their hashes.
     bad_senders: bad_senders::BadSenders,
@@ -1339,8 +1339,7 @@ impl TorrentStateLive {
             Err(_) => return false,
         };
         self.streams
-            .streamed_file_ids()
-            .any(|file_id| !chunks.is_file_finished(&self.metadata.file_infos[file_id]))
+            .plays(|file_id| !chunks.is_file_finished(&self.metadata.file_infos[file_id]))
     }
 
     // We might have the torrent "finished" i.e. no selected files. But if someone is streaming files despite
@@ -1693,7 +1692,7 @@ impl TorrentStateLive {
     /// while it was off are queued again (those that are still not needed for that reason).
     pub(crate) fn reconnect_held_back_peers(&self) {
         self.mind_the_calls();
-        let held: Vec<SocketAddr> = self.held_back_outgoing.lock().drain().collect();
+        let held = std::mem::take(&mut *self.held_back_outgoing.lock());
         for addr in held {
             let again = self.peers.with_peer_mut(addr, "reconnect_held_back", |p| {
                 p.reconnect_not_needed_peer(&self.peers)

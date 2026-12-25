@@ -8,7 +8,7 @@
 //! us hold its answers.
 
 use std::{
-    collections::HashMap,
+    collections::BTreeMap,
     sync::{Arc, atomic::Ordering},
 };
 
@@ -38,7 +38,7 @@ type TreeCell = Arc<tokio::sync::OnceCell<Arc<PieceTree>>>;
 /// The trees of a torrent's files, by `pieces root`, built when first asked for.
 #[derive(Default)]
 pub(crate) struct PieceTreeCache {
-    trees: Mutex<HashMap<[u8; 32], TreeCell>>,
+    trees: Mutex<BTreeMap<[u8; 32], TreeCell>>,
 }
 
 /// Why a request is not answered with hashes.

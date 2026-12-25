@@ -253,7 +253,7 @@ impl Api {
         make_torrent_details(
             Some(handle.id()),
             &info_hash,
-            torrent_file(&handle)?.as_ref().map(|f| &f.info),
+            torrent_file(&handle)?.as_ref().map(|f| &*f.info),
             handle.name().as_deref(),
             only_files.as_deref(),
             output_folder,
@@ -390,7 +390,7 @@ impl Api {
                 let details = make_torrent_details(
                     Some(id),
                     &handle.info_hash(),
-                    torrent_file(&handle)?.as_ref().map(|f| &f.info),
+                    torrent_file(&handle)?.as_ref().map(|f| &*f.info),
                     handle.name().as_deref(),
                     handle.only_files().as_deref(),
                     handle
@@ -438,7 +438,7 @@ impl Api {
                 let details = make_torrent_details(
                     Some(id),
                     &handle.info_hash(),
-                    torrent_file(&handle)?.as_ref().map(|f| &f.info),
+                    torrent_file(&handle)?.as_ref().map(|f| &*f.info),
                     handle.name().as_deref(),
                     handle.only_files().as_deref(),
                     handle

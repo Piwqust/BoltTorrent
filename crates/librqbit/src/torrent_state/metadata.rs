@@ -34,9 +34,10 @@ use crate::{
 /// Reads the copy of the .torrent file a torrent was added with. It may wait for the disk.
 pub type TorrentFileSource = Arc<dyn Fn() -> anyhow::Result<Bytes> + Send + Sync>;
 
-/// A .torrent file, read.
+/// A .torrent file, read. What is large in it stands apart: somebody who only remembers that there was one
+/// (`Kept::lent`) keeps the block of this struct.
 pub struct TorrentFile {
-    pub info: ValidatedTorrentMetaV1Info<ByteBufOwned>,
+    pub info: Box<ValidatedTorrentMetaV1Info<ByteBufOwned>>,
     pub torrent_bytes: Bytes,
     pub info_bytes: Bytes,
 }
@@ -47,7 +48,7 @@ impl TorrentFile {
         let mut info = parsed.meta.info.data.validate_with(rules)?;
         info.attach_piece_layers(parsed.meta.piece_layers.as_ref())?;
         let info_bytes = parsed.meta.info.raw_bytes.0;
-        Ok(Self { info, torrent_bytes: parsed.torrent_bytes, info_bytes })
+        Ok(Self { info: Box::new(info), torrent_bytes: parsed.torrent_bytes, info_bytes })
     }
 
     pub(crate) fn is_private(&self) -> bool {
@@ -107,7 +108,7 @@ struct Again {
 impl TorrentMetadata {
     pub(crate) fn new(file: TorrentFile) -> Self {
         let info = &file.info;
-        let file_infos = info
+        let mut file_infos: FileInfos = info
             .iter_file_details_ext()
             .map(|fd| FileInfo {
                 relative_filename: fd.details.filename.to_pathbuf(),
@@ -117,6 +118,8 @@ impl TorrentMetadata {
                 attrs: fd.details.attrs(),
             })
             .collect();
+        // Most torrents have one file, and a list that grows begins with four.
+        file_infos.shrink_to_fit();
         Self {
             name: info.name().map(Into::into),
             lengths: *info.lengths(),
@@ -218,7 +221,7 @@ impl TorrentMetadata {
         }
         let mut kept = self.kept.lock();
         if let Some(file) = kept.held.take() {
-            kept.lent = Arc::downgrade(&file);
+            kept.lent = if Arc::strong_count(&file) > 1 { Arc::downgrade(&file) } else { Weak::new() };
         }
     }
 

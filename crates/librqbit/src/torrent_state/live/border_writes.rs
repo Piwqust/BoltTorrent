@@ -8,7 +8,7 @@
 //! thrown away.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     path::Path,
 };
 
@@ -32,7 +32,7 @@ type Sent = BTreeMap<(usize, u64), Vec<u8>>;
 
 /// By piece, what of it peers sent that differs from the files it was not written to.
 #[derive(Default)]
-pub(super) struct HeldBack(Mutex<HashMap<u32, Sent>>);
+pub(super) struct HeldBack(Mutex<BTreeMap<u32, Sent>>);
 
 impl TorrentStateLive {
     /// Writes a block that came, but for its part in files that have it, or may.

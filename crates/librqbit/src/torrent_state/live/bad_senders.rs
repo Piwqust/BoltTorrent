@@ -1,7 +1,7 @@
 //! BoltTorrent: peers that send bad data. rqbit only dropped the connection, and the peer came back
 //! at once to spoil the next piece. A peer that did it several times is refused until the restart.
 
-use std::{collections::HashMap, net::IpAddr};
+use std::{collections::BTreeMap, net::IpAddr};
 
 use parking_lot::Mutex;
 
@@ -21,7 +21,7 @@ struct Record {
 
 /// The senders of bad pieces of one torrent.
 #[derive(Default)]
-pub(crate) struct BadSenders(Mutex<HashMap<IpAddr, Record>>);
+pub(crate) struct BadSenders(Mutex<BTreeMap<IpAddr, Record>>);
 
 impl BadSenders {
     /// A piece that came from `ip` alone does not match its hash; `verified` pieces of the

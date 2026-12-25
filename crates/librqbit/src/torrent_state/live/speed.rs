@@ -43,6 +43,11 @@ impl Measured {
             return true;
         } else {
             self.still += 1;
+            if self.still == REST {
+                t.down_speed_estimator.reset();
+                t.up_speed_estimator.reset();
+                return true;
+            }
         }
         let remaining = {
             let g = t.lock_read("get_remaining_bytes");

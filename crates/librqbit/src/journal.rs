@@ -217,6 +217,10 @@ impl Journal {
         if full {
             lane.pop_front();
         }
+        if lane.is_empty() {
+            // Most torrents have a line or two for hours; by itself it begins with four.
+            lane.reserve_exact(1);
+        }
         lane.push_back(Kept {
             id,
             at_ms,

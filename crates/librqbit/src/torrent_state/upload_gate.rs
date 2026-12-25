@@ -25,7 +25,7 @@
 //! file it lies in is as it was then (issue #72, `hashed`): [`UploadGate::hashed_before`].
 
 use std::{
-    collections::HashSet,
+    collections::BTreeSet,
     path::Path,
     sync::{
         Arc,
@@ -92,11 +92,11 @@ struct GateState {
     /// The storage's `files_changed` when the gate last looked.
     files_seen: u64,
     /// Pieces being hashed now; the others who want them wait.
-    busy: HashSet<u32>,
+    busy: BTreeSet<u32>,
     /// Pieces whose [`Turn`] somebody has: it hashes the piece or waits for a place to do it.
-    turns: HashSet<u32>,
+    turns: BTreeSet<u32>,
     /// Pieces that failed: refused until the next check arms the gate again.
-    refused: HashSet<u32>,
+    refused: BTreeSet<u32>,
     /// Changes with every `arm`: a hash begun before it counts for nothing after it.
     generation: u64,
 }
