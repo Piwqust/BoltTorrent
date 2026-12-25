@@ -34,6 +34,8 @@ pub(super) struct IntakeLoad {
     pub(super) generation: u64,
     /// Not in the session yet, by info hash.
     pub(super) pending: HashSet<String>,
+    /// In the session since the last look at the queue: whether they run is not decided yet.
+    undecided: HashSet<String>,
     /// How many the session had to take when it started, and when that was.
     pub(super) total: usize,
     pub(super) began: Option<Instant>,
@@ -67,6 +69,18 @@ impl Shared {
         load.pending.clone()
     }
 
+    /// The downloads of a loading list the queue has not looked at yet. None of them starts: it would be stopped again
+    /// a moment later, for want of a place.
+    pub(super) fn undecided(&self) -> HashSet<String> {
+        self.intake_load.lock().undecided.clone()
+    }
+
+    /// The queue looks at everything that is in the session now. The downloads that are not (`unloaded`).
+    pub(super) fn look_at_all(&self) -> HashSet<String> {
+        self.intake_load.lock().undecided = HashSet::new();
+        self.unloaded()
+    }
+
     pub(super) fn waits_to_load(&self, hash: &str) -> bool {
         self.intake_load.lock().pending.contains(hash)
     }
@@ -74,7 +88,10 @@ impl Shared {
     /// It went into the session (or tried to, and has its error), or left the list: it waits
     /// no more.
     pub(super) fn loaded(&self, hash: &str) {
-        self.intake_load.lock().pending.remove(hash);
+        let mut load = self.intake_load.lock();
+        if let Some(hash) = load.pending.take(hash) {
+            load.undecided.insert(hash);
+        }
     }
 
     /// These downloads wait for a new session from now on; what was begun for a session before
@@ -713,6 +730,35 @@ mod tests {
         )
         .await
         .unwrap()
+    }
+
+    /// A check that is over passes its place on at once, not at the next look at the queue. What went into the
+    /// session since the last one has no place in the queue yet.
+    #[tokio::test]
+    async fn nothing_starts_before_the_queue_has_looked_at_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let engine = offline(root);
+        let sh = engine.shared.clone();
+        let seeds: Vec<Seed> = (1..4).map(|id| listed(&engine, root, &format!("d{id}"), id)).collect();
+        sh.store.lock().settings.max_active_downloads = 1;
+        let session = quiet_session(root).await;
+        sh.view.lock().sessions.intake = Some(session.clone());
+        sh.wait_for_load(seeds.iter().map(|s| s.info_hash.clone()).collect());
+        let handle = |s: &Seed| torrent_handle(Some(&session), &s.info_hash).unwrap();
+        let started = || seeds.iter().filter(|s| !handle(s).is_paused()).count();
+        {
+            let _guard = sh.op_lock.lock().await;
+            for seed in &seeds {
+                sh.attach_ready(&session, seed, None, Vec::new(), false).await;
+            }
+            sh.start_next_checks().await;
+            assert_eq!(started(), 0);
+            sh.reconcile(Kind::Intake, Some(&session)).await;
+            sh.start_next_checks().await;
+            assert_eq!(started(), 1);
+        }
+        session.stop().await;
     }
 
     /// What each command does to a download the start has not loaded yet (#11): a start, a

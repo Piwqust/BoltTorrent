@@ -214,7 +214,7 @@ impl Shared {
 
     /// Starts the checks there is a place for now, of the torrents the last look at the queue lets
     /// run. Call with `op_lock` held.
-    async fn start_next_checks(&self) {
+    pub(super) async fn start_next_checks(&self) {
         let sessions = self.view.lock().sessions.clone();
         for kind in [Kind::Air, Kind::Intake] {
             let Some(session) = sessions.get(kind) else { continue };
@@ -363,7 +363,7 @@ impl Shared {
         if waiting.iter().all(HashMap::is_empty) {
             return (Vec::new(), running);
         }
-        let unloaded = self.unloaded();
+        let (unloaded, undecided) = (self.unloaded(), self.undecided());
         let mut line = Vec::new();
         let store = self.store.lock();
         // The drives with downloads the start has not opened yet, looked up when it matters.
@@ -395,7 +395,8 @@ impl Shared {
             let mut seeds: Vec<&Seed> = store
                 .seeds
                 .iter()
-                .filter(|s| s.kind == k && !unloaded.contains(&s.info_hash))
+                .filter(|s| s.kind == k)
+                .filter(|s| !unloaded.contains(&s.info_hash) && !undecided.contains(&s.info_hash))
                 .collect();
             match k {
                 // As the queue of downloads has them (`reconcile`).

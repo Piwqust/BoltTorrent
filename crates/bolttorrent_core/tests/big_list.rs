@@ -10,7 +10,7 @@ use std::{
 };
 
 use bolttorrent_core::{
-    Config, EncryptionMode, Engine, IntakeLink, Kind, SeedState, StartupStep, store::Seed,
+    Config, EncryptionMode, Engine, IntakeLink, Kind, SeedState, StartupStep, TorrentRow, store::Seed,
     store::Store,
 };
 use common::*;
@@ -155,12 +155,15 @@ async fn loaded_with_the_queue_kept(engine: &Engine, but: &[&str]) -> usize {
     loop {
         let snap = engine.snapshot();
         let intake = snap.torrents.iter().filter(|r| r.kind == Kind::Intake);
-        let places = intake
-            .clone()
-            .filter(|r| !r.finished && !r.forced && r.state == SeedState::Downloading)
-            .count();
-        most = most.max(places);
-        assert!(places <= 3, "{places} downloads have a place of 3");
+        let downloads = |r: &&&TorrentRow| !r.finished && !r.forced && r.state == SeedState::Downloading;
+        let places: Vec<_> = intake.clone().filter(|r| downloads(&r)).collect();
+        most = most.max(places.len());
+        assert!(
+            places.len() <= 3,
+            "{} downloads have a place of 3: {:?}",
+            places.len(),
+            places.iter().map(|r| (&r.name, r.queue_pos, r.pause_reason, r.finished_unix, r.rest, r.progress_bytes)).collect::<Vec<_>>()
+        );
         for r in intake.clone().filter(|r| !but.contains(&r.info_hash.as_str())) {
             assert_eq!(r.error, None, "{}", r.name);
         }

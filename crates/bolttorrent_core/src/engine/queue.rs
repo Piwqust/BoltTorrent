@@ -35,7 +35,7 @@ impl Shared {
         // Not in the session yet: they take no place in the queue and are not started, and their
         // saved state stands until they are in (issue #11).
         let unloaded = match kind {
-            Kind::Intake => self.unloaded(),
+            Kind::Intake => self.look_at_all(),
             Kind::Air => HashSet::new(),
         };
         let decided = {

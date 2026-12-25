@@ -13,6 +13,7 @@ items into the signed update file. -->
 
 - BoltTorrent takes much less memory, most of all with a long list. What it used to keep ready for each torrent all day it keeps now
   only while that torrent has work: a torrent that is seeded and that nobody asks for costs next to nothing.
+- While a long list loads at a start, no download begins before the queue has a place for it. Some began for a second and were stopped again.
 
 ## 2.8.2 — 2026-12-25
 
