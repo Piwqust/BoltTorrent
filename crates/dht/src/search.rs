@@ -6,15 +6,17 @@
 //! dual-stack session is then two lookups, a hybrid one four.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     net::SocketAddr,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
+    task::{Context, Poll},
     time::{Duration, Instant},
 };
 
+use futures::task::AtomicWaker;
 use librqbit_core::hash_id::Id20;
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -22,6 +24,8 @@ use tokio::sync::{
     Notify,
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
 };
+
+use crate::rounds::Schedule;
 
 /// The shortest time between two searches of one torrent started by hand: clicks before it are
 /// taken as the same search.
@@ -106,24 +110,22 @@ pub(crate) struct ByHand {
 }
 
 /// What a round of a lookup has found so far.
-#[derive(Default)]
 pub(crate) struct Round {
     found: HashSet<SocketAddr>,
     by_hand: Option<ByHand>,
 }
 
 impl Round {
-    pub fn add(&mut self, peer: SocketAddr) {
-        self.found.insert(peer);
+    pub fn new(by_hand: Option<ByHand>) -> Self {
+        Self { found: HashSet::new(), by_hand }
+    }
+
+    /// Whether nobody named this one before.
+    pub fn add(&mut self, peer: SocketAddr) -> bool {
         if let Some(hand) = &self.by_hand {
             let _ = hand.found.send(peer);
         }
-    }
-
-    pub fn start_by_hand(&mut self, hand: Option<ByHand>) {
-        if hand.is_some() {
-            self.by_hand = hand;
-        }
+        self.found.insert(peer)
     }
 
     /// How many peers a round of the lookup's own schedule found; None for one started by hand,
@@ -136,28 +138,43 @@ impl Round {
 /// Told after every round of a lookup that nobody started by hand: how many peers it found.
 pub type RoundTold = Arc<dyn Fn(usize) + Send + Sync>;
 
-/// One family's loop of a peer search: its own wake-up and whether its round is still asking.
+/// One family's rounds of a peer search.
 #[derive(Default)]
 pub(crate) struct Family {
-    pub wake: Notify,
+    /// A round asks nodes now.
     pub busy: AtomicBool,
-    /// Left for the round `wake` starts.
-    pub by_hand: Mutex<Option<ByHand>>,
+    /// Rounds of the schedule so far.
+    pub rounds: AtomicU32,
 }
 
-/// One torrent's peer search (one `RequestPeersStream`): its IPv4 and IPv6 loops.
+/// One torrent's peer search (one `RequestPeersStream`).
 pub(crate) struct Search {
+    pub info_hash: Id20,
+    pub announce_port: Option<u16>,
+    pub told: Option<RoundTold>,
     pub v4: Family,
     pub v6: Family,
     last_manual: Mutex<Option<Instant>>,
+    /// What was found and the torrent has not taken yet.
+    found: Mutex<VecDeque<SocketAddr>>,
+    taker: AtomicWaker,
+    is_over: AtomicBool,
+    over: Notify,
 }
 
 impl Search {
-    pub fn new() -> Arc<Self> {
+    pub fn new(info_hash: Id20, announce_port: Option<u16>, told: Option<RoundTold>) -> Arc<Self> {
         Arc::new(Self {
+            info_hash,
+            announce_port,
+            told,
             v4: Family::default(),
             v6: Family::default(),
-            last_manual: Mutex::new(None),
+            last_manual: Mutex::default(),
+            found: Mutex::default(),
+            taker: AtomicWaker::new(),
+            is_over: AtomicBool::new(false),
+            over: Notify::new(),
         })
     }
 
@@ -168,6 +185,42 @@ impl Search {
     fn busy(&self) -> bool {
         self.v4.busy.load(Ordering::Relaxed) || self.v6.busy.load(Ordering::Relaxed)
     }
+
+    pub fn found(&self, peer: SocketAddr) {
+        self.found.lock().push_back(peer);
+        self.taker.wake();
+    }
+
+    /// The next peer that was found, for the one task that asks for them.
+    pub fn poll_found(&self, cx: &Context<'_>) -> Poll<SocketAddr> {
+        let next = || {
+            let mut found = self.found.lock();
+            let peer = found.pop_front();
+            if found.is_empty() {
+                *found = VecDeque::new();
+            }
+            peer
+        };
+        if let Some(peer) = next() {
+            return Poll::Ready(peer);
+        }
+        self.taker.register(cx.waker());
+        next().map_or(Poll::Pending, Poll::Ready)
+    }
+
+    /// Nobody takes what is found any more.
+    fn end(&self) {
+        self.is_over.store(true, Ordering::Release);
+        self.over.notify_waiters();
+    }
+
+    pub async fn gone(&self) {
+        let mut over = std::pin::pin!(self.over.notified());
+        over.as_mut().enable();
+        if !self.is_over.load(Ordering::Acquire) {
+            over.await;
+        }
+    }
 }
 
 /// The running searches by info hash.
@@ -176,21 +229,42 @@ pub(crate) struct Searches {
     by_hash: Mutex<HashMap<Id20, Vec<Arc<Search>>>>,
     /// Searches started by hand that ask now.
     by_hand: Arc<AtomicUsize>,
+    begun: AtomicU64,
+    /// Locked after `by_hash` where both are.
+    pub schedule: Mutex<Schedule>,
+    /// Whoever keeps the schedule (`DhtState::keep_schedule`) looks at it again.
+    pub changed: Notify,
 }
 
 impl Searches {
-    pub fn add(&self, hash: Id20, search: Arc<Search>) {
-        self.by_hash.lock().entry(hash).or_default().push(search);
+    pub fn add(&self, search: &Arc<Search>) {
+        self.by_hash.lock().entry(search.info_hash).or_default().push(search.clone());
+        self.begun.fetch_add(1, Ordering::Relaxed);
+        self.schedule.lock().add(search);
+        self.changed.notify_one();
     }
 
-    pub fn remove(&self, hash: Id20, search: &Arc<Search>) {
+    pub fn remove(&self, search: &Arc<Search>) {
+        search.end();
         let mut map = self.by_hash.lock();
-        if let Some(list) = map.get_mut(&hash) {
+        if let Some(list) = map.get_mut(&search.info_hash) {
             list.retain(|s| !Arc::ptr_eq(s, search));
             if list.is_empty() {
-                map.remove(&hash);
+                map.remove(&search.info_hash);
             }
         }
+    }
+
+    /// The network is another one: all of them ask again now.
+    pub fn start_over(&self) {
+        let map = self.by_hash.lock();
+        self.schedule.lock().start_over(map.values().flatten());
+        self.changed.notify_one();
+    }
+
+    /// How many there were so far.
+    pub fn begun(&self) -> u64 {
+        self.begun.load(Ordering::Relaxed)
     }
 
     /// Info hashes searched for.
@@ -198,7 +272,7 @@ impl Searches {
         self.by_hash.lock().len()
     }
 
-    /// Wakes the searches of `hash` once (`families`: which tables have nodes to ask). What they
+    /// Starts a round of the searches of `hash` (`families`: which tables have nodes to ask). What they
     /// find comes with `Started` only.
     pub fn search_now(
         &self,
@@ -237,57 +311,17 @@ impl Searches {
             by_person,
             _place: Arc::new(Place(self.by_hand.clone())),
         };
+        let mut schedule = self.schedule.lock();
         for s in list {
             *s.last_manual.lock() = Some(now);
             for (is_v4, has_nodes) in [(true, families[0]), (false, families[1])] {
                 if has_nodes {
-                    let family = s.family(is_v4);
-                    *family.by_hand.lock() = Some(hand.clone());
-                    // A stored permit: a loop between its rounds takes it on its next wait.
-                    family.wake.notify_one();
+                    schedule.add_by_hand(s.clone(), is_v4, hand.clone());
                 }
             }
         }
+        self.changed.notify_one();
         (SearchNow::Started { lookups }, Some(FoundByHand(rx)))
-    }
-}
-
-/// Keeps `Counters::running` right while a lookup's round asks nodes, also when its task is
-/// aborted half-way.
-pub(crate) struct Running<'a> {
-    counters: &'a Counters,
-    family: &'a Family,
-    on: bool,
-}
-
-impl<'a> Running<'a> {
-    pub fn new(counters: &'a Counters, family: &'a Family) -> Self {
-        Self {
-            counters,
-            family,
-            on: false,
-        }
-    }
-
-    /// True when this ended a round.
-    pub fn set(&mut self, on: bool) -> bool {
-        if on == self.on {
-            return false;
-        }
-        self.on = on;
-        self.family.busy.store(on, Ordering::Relaxed);
-        if on {
-            self.counters.running.fetch_add(1, Ordering::Relaxed);
-        } else {
-            self.counters.running.fetch_sub(1, Ordering::Relaxed);
-        }
-        !on
-    }
-}
-
-impl Drop for Running<'_> {
-    fn drop(&mut self) {
-        self.set(false);
     }
 }
 
@@ -295,27 +329,24 @@ impl Drop for Running<'_> {
 mod tests {
     use super::*;
 
-    fn hash(b: u8) -> Id20 {
-        Id20::new([b; 20])
+    fn search(b: u8) -> Arc<Search> {
+        Search::new(Id20::new([b; 20]), None, None)
     }
 
     #[test]
     fn a_search_by_hand_wakes_only_its_own_torrent() {
         let searches = Searches::default();
-        let (a, b) = (Search::new(), Search::new());
-        searches.add(hash(1), a.clone());
-        searches.add(hash(2), b.clone());
+        let (a, b) = (search(1), search(2));
+        searches.add(&a);
+        searches.add(&b);
         let now = Instant::now();
-        let ask = |h, families, at| searches.search_now(hash(h), families, at, true).0;
-        assert_eq!(ask(1, [true, false], now), SearchNow::Started { lookups: 1 });
-        // a's IPv4 loop holds a permit, nobody else does
-        let permit = |f: &Family| {
-            let mut n = std::pin::pin!(f.wake.notified());
-            n.as_mut().enable()
+        let ask = |h, families, at| searches.search_now(Id20::new([h; 20]), families, at, true).0;
+        let started = || {
+            let by_hand = searches.schedule.lock().take_by_hand();
+            Vec::from_iter(by_hand.iter().map(|(s, is_v4, _)| (s.info_hash.0[0], *is_v4)))
         };
-        assert!(permit(&a.v4));
-        assert!(!permit(&a.v6), "no nodes in the IPv6 table: nothing to wake");
-        assert!(!permit(&b.v4) && !permit(&b.v6));
+        assert_eq!(ask(1, [true, false], now), SearchNow::Started { lookups: 1 });
+        assert_eq!(started(), [(1, true)], "no nodes in the IPv6 table: nobody to ask");
         // clicks right after are the same search
         assert_eq!(
             ask(1, [true, false], now + Duration::from_secs(5)),
@@ -325,33 +356,14 @@ mod tests {
             ask(1, [true, true], now + MANUAL_SEARCH_GAP),
             SearchNow::Started { lookups: 2 }
         );
+        assert_eq!(started(), [(1, true), (1, false)]);
         assert_eq!(ask(3, [true, true], now), SearchNow::NotSearching);
         assert_eq!(ask(2, [false, false], now), SearchNow::NoNodes);
-        searches.remove(hash(2), &b);
+        a.v6.busy.store(true, Ordering::Relaxed);
+        assert_eq!(ask(1, [true, true], now + MANUAL_SEARCH_GAP * 3), SearchNow::Running);
+        assert!(started().is_empty());
+        searches.remove(&b);
         assert_eq!(searches.hashes(), 1);
-    }
-
-    #[test]
-    fn a_running_round_takes_the_click_and_is_counted_once() {
-        let searches = Searches::default();
-        let counters = Counters::default();
-        let a = Search::new();
-        searches.add(hash(1), a.clone());
-        {
-            let mut running = Running::new(&counters, &a.v4);
-            assert!(!running.set(true));
-            assert!(!running.set(true));
-            assert_eq!(counters.running.load(Ordering::Relaxed), 1);
-            assert_eq!(
-                searches.search_now(hash(1), [true, true], Instant::now(), true).0,
-                SearchNow::Running
-            );
-            assert!(running.set(false), "the round is over");
-            running.set(true);
-            // dropped while asking: the task was aborted
-        }
-        assert_eq!(counters.running.load(Ordering::Relaxed), 0);
-        assert!(!a.v4.busy.load(Ordering::Relaxed));
     }
 
     /// "Search DHT now" on a thousand torrents starts sixteen; the next may go when one of them
@@ -359,44 +371,75 @@ mod tests {
     #[tokio::test]
     async fn only_so_many_searches_by_hand_ask_at_once() {
         let searches = Searches::default();
-        let all: Vec<_> = (0..30).map(|i| (hash(i), Search::new())).collect();
-        for (h, s) in &all {
-            searches.add(*h, s.clone());
+        let all: Vec<_> = (0..30).map(search).collect();
+        for s in &all {
+            searches.add(s);
         }
         let now = Instant::now();
         let mut started = Vec::new();
-        for (h, _) in &all {
-            match searches.search_now(*h, [true, true], now, true) {
+        for s in &all {
+            match searches.search_now(s.info_hash, [true, true], now, true) {
                 (SearchNow::Started { lookups: 2 }, Some(found)) => started.push(found),
                 (SearchNow::TooMany, None) => {}
                 (other, _) => panic!("{other:?}"),
             }
         }
         assert_eq!(started.len(), MANUAL_SEARCHES_AT_ONCE);
-        let more = || searches.search_now(all[20].0, [true, true], now, true).0;
+        let more = || searches.search_now(all[20].info_hash, [true, true], now, true).0;
 
         // The first one's two lookups ask, one after the other ends.
         let peer: SocketAddr = "10.0.0.1:1".parse().unwrap();
-        let round = |family: &Family| {
-            let mut round = Round::default();
-            round.start_by_hand(family.by_hand.lock().take());
-            round.add(peer);
+        let mut asking = searches.schedule.lock().take_by_hand().into_iter();
+        let mut round = || {
+            let (_, _, hand) = asking.next().unwrap();
+            let mut round = Round::new(Some(hand));
+            assert!(round.add(peer));
+            assert!(!round.add(peer), "named again");
             assert_eq!(round.scheduled(), None);
             round
         };
-        drop(round(&all[0].1.v4));
+        drop(round());
         assert_eq!(more(), SearchNow::TooMany, "its other lookup still asks");
-        drop(round(&all[0].1.v6));
-        assert_eq!(started[0].next().await, Some(peer));
-        assert_eq!(started[0].next().await, Some(peer));
+        drop(round());
+        for _ in 0..4 {
+            assert_eq!(started[0].next().await, Some(peer));
+        }
         assert_eq!(started[0].next().await, None, "both are done");
         assert_eq!(more(), SearchNow::Started { lookups: 2 });
 
         // The second one's torrent stops before its search asked anybody.
-        let (h, s) = &all[1];
-        searches.remove(*h, s);
-        *s.v4.by_hand.lock() = None;
-        *s.v6.by_hand.lock() = None;
+        searches.remove(&all[1]);
+        drop(asking);
         assert_eq!(started[1].next().await, None);
+    }
+
+    #[tokio::test]
+    async fn what_was_found_waits_for_the_torrent() {
+        let s = search(1);
+        let peer = |i: u8| SocketAddr::from(([10, 0, 0, i], 1));
+        s.found(peer(1));
+        s.found(peer(2));
+        let next = || std::future::poll_fn(|cx| s.poll_found(cx));
+        assert_eq!((next().await, next().await), (peer(1), peer(2)));
+        let (later, ()) = tokio::join!(next(), async {
+            tokio::task::yield_now().await;
+            s.found(peer(3));
+        });
+        assert_eq!(later, peer(3));
+    }
+
+    #[tokio::test]
+    async fn a_round_hears_that_its_torrent_is_gone() {
+        let searches = Searches::default();
+        let s = search(1);
+        searches.add(&s);
+        let short = Duration::from_millis(20);
+        assert!(tokio::time::timeout(short, s.gone()).await.is_err());
+        let (over, ()) = tokio::join!(tokio::time::timeout(short * 100, s.gone()), async {
+            tokio::task::yield_now().await;
+            searches.remove(&s);
+        });
+        assert!(over.is_ok());
+        s.gone().await;
     }
 }

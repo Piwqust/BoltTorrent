@@ -3,6 +3,7 @@ mod dht;
 mod error;
 mod peer_store;
 mod persistence;
+mod rounds;
 mod routing_table;
 mod search;
 mod utils;

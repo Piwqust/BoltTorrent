@@ -3468,8 +3468,6 @@ mod tests {
         net::{TcpListener, UdpSocket},
         time::timeout,
     };
-    use tracing::instrument::WithSubscriber;
-    use tracing_subscriber::{Layer, Registry, prelude::*};
 
     use super::{
         AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, Id20, Session,
@@ -3479,21 +3477,6 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn private_magnet_uses_only_its_tracker_and_discards_resolution_peers() {
-        struct CountDhtLookups(Arc<AtomicUsize>);
-
-        impl<S: tracing::Subscriber> Layer<S> for CountDhtLookups {
-            fn on_new_span(
-                &self,
-                attrs: &tracing::span::Attributes<'_>,
-                _: &tracing::Id,
-                _: tracing_subscriber::layer::Context<'_, S>,
-            ) {
-                if attrs.metadata().name() == "get_peers" {
-                    self.0.fetch_add(1, Ordering::Relaxed);
-                }
-            }
-        }
-
         let tmp = tempfile::tempdir().unwrap();
         let payload = tmp.path().join("payload.bin");
         std::fs::write(&payload, b"private payload").unwrap();
@@ -3593,10 +3576,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(session.get_dht().is_some());
-        let lookups = Arc::new(AtomicUsize::new(0));
-        let subscriber =
-            tracing::Dispatch::new(Registry::default().with(CountDhtLookups(lookups.clone())));
+        let dht = session.get_dht().unwrap();
         let test = async {
             let opts = AddTorrentOptions {
                 list_only: true,
@@ -3626,14 +3606,11 @@ mod tests {
             };
             private.wait_until_initialized().await.unwrap();
             assert!(private.shared().options.initial_peers.is_empty());
-        }
-        .with_subscriber(subscriber.clone());
+        };
         timeout(Duration::from_secs(10), test).await.unwrap();
-        assert_eq!(lookups.load(Ordering::Relaxed), 0);
-        tracing::dispatcher::with_default(&subscriber, || {
-            drop(session.get_dht().unwrap().get_peers(hash, None));
-        });
-        assert!(lookups.load(Ordering::Relaxed) > 0);
+        assert_eq!(dht.searches_begun(), 0);
+        drop(dht.get_peers(hash, None));
+        assert_eq!(dht.searches_begun(), 1);
         tracker_task.await.unwrap();
         peer_task.await.unwrap();
         session.stop().await;
