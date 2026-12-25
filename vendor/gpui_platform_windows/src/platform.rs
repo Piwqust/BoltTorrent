@@ -59,10 +59,6 @@ pub struct WindowsPlatform {
     raw_window_handles: Arc<RwLock<SmallVec<[TrackedWindow; 4]>>>,
     /// The windowing mode to start in, applied when `run` starts. Windowed when unset.
     initial_windowing: RefCell<Option<WindowingRequest>>,
-    /// Set to stop the current `VSyncProvider` thread, which runs while windowed.
-    vsync_stop: RefCell<Option<Arc<AtomicBool>>>,
-    /// Where that thread rests while no window wants a frame.
-    vsync_rest: Arc<VsyncRest>,
     // The below members will never change throughout the entire lifecycle of the app.
     /// Created with `headless()`: never windowed, and without a real text system.
     headless: bool,
@@ -74,7 +70,6 @@ pub struct WindowsPlatform {
     handle: HWND,
     suspend_resume_notification: RefCell<Option<HPOWERNOTIFY>>,
     power_saving_notification: RefCell<Option<HPOWERNOTIFY>>,
-    disable_direct_composition: bool,
     windows_build_number: u32,
     has_package_identity: bool,
     app_identity: RefCell<Option<(String, String)>>,
@@ -101,8 +96,21 @@ pub(crate) struct WindowsPlatformState {
     /// Shared with each window to coordinate draws across windows on the UI
     /// thread; see [`DrawCoordinator`].
     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
-    graphics: RefCell<Option<GraphicsSession>>,
+    graphics: RefCell<Option<Graphics>>,
+    /// BoltTorrent: the app may open windows. The devices are there only while it has one: a video
+    /// card's driver holds more memory than all the rest of a program that sits in the tray.
+    windowed: Cell<bool>,
+    disable_direct_composition: bool,
     low_power_mode_enabled: Cell<bool>,
+}
+
+/// BoltTorrent: what draws the windows, while there are any.
+struct Graphics {
+    session: GraphicsSession,
+    /// Set to stop the `VSyncProvider` thread.
+    vsync_stop: Arc<AtomicBool>,
+    /// Where that thread rests while no window wants a frame.
+    vsync_rest: Arc<VsyncRest>,
 }
 
 #[derive(Default)]
@@ -133,6 +141,9 @@ impl WindowsPlatformState {
             cursor_visible: Arc::new(AtomicBool::new(true)),
             draw_coordinator: Rc::new(DrawCoordinator::new()),
             graphics: RefCell::new(None),
+            windowed: Cell::new(false),
+            disable_direct_composition: std::env::var("GPUI_DISABLE_DIRECT_COMPOSITION")
+                .is_ok_and(|value| value == "true" || value == "1"),
             low_power_mode_enabled: Cell::new(false),
             menus: RefCell::new(Vec::new()),
         }
@@ -255,8 +266,6 @@ impl WindowsPlatform {
             .context("CreateWindowExW did not run correctly")?;
         let handle = result?;
 
-        let disable_direct_composition = std::env::var("GPUI_DISABLE_DIRECT_COMPOSITION")
-            .is_ok_and(|value| value == "true" || value == "1");
         let background_executor = BackgroundExecutor::new(dispatcher.clone());
         let foreground_executor = ForegroundExecutor::new(dispatcher);
         let system_notifications = SystemNotificationState::new(&foreground_executor);
@@ -280,8 +289,6 @@ impl WindowsPlatform {
             handle,
             raw_window_handles,
             initial_windowing: RefCell::new(None),
-            vsync_stop: RefCell::new(None),
-            vsync_rest: Arc::default(),
             headless,
             icon,
             background_executor,
@@ -289,7 +296,6 @@ impl WindowsPlatform {
             text_system,
             suspend_resume_notification: RefCell::new(None),
             power_saving_notification: RefCell::new(None),
-            disable_direct_composition,
             windows_build_number: windows_build_number(),
             has_package_identity: has_package_identity(),
             drop_target_helper,
@@ -313,13 +319,8 @@ impl WindowsPlatform {
     }
 
     fn generate_creation_info(&self) -> Result<WindowCreationInfo> {
-        let graphics = self
-            .inner
-            .state
-            .graphics
-            .borrow()
-            .clone()
-            .context("cannot open windows while headless")?;
+        let graphics = self.inner.state.graphics.borrow();
+        let graphics = graphics.as_ref().context("cannot open windows while headless")?;
         Ok(WindowCreationInfo {
             icon: self.icon,
             executor: self.foreground_executor.clone(),
@@ -334,9 +335,9 @@ impl WindowsPlatform {
             platform_window_handle: self.handle,
             platform: Rc::downgrade(&self.inner),
             windows_build_number: self.windows_build_number,
-            graphics,
+            graphics: graphics.session.clone(),
             draw_coordinator: self.inner.state.draw_coordinator.clone(),
-            frame_demand: Arc::new(FrameDemand::new(self.vsync_rest.clone())),
+            frame_demand: Arc::new(FrameDemand::new(graphics.vsync_rest.clone())),
         })
     }
 
@@ -402,15 +403,12 @@ impl WindowsPlatform {
     }
 
     fn is_windowed(&self) -> bool {
-        self.inner.state.graphics.borrow().is_some()
+        self.inner.state.windowed.get()
     }
 
     /// Connects in the initial windowing mode, before the app finishes launching.
     ///
-    /// # Panics
-    ///
-    /// Panics if graphics can't be initialized, since the app can't start. Starts headless if this
-    /// process can't show windows, for example when started over SSH.
+    /// Starts headless if this process can't show windows, for example when started over SSH.
     fn connect_initially(&self) {
         let request = self
             .initial_windowing
@@ -424,124 +422,7 @@ impl WindowsPlatform {
             log::info!("starting headless: {error:#}");
             return;
         }
-        self.attach_gpu()
-            .unwrap_or_else(|error| panic!("failed to initialize graphics: {error:#}"));
-    }
-
-    fn attach_gpu(&self) -> Result<()> {
-        let graphics = GraphicsSession::new(self.disable_direct_composition)?;
-        let platform_window: SafeHwnd = self.handle.into();
-        let validation_number = WPARAM(self.inner.validation_number);
-        let device_monitor = graphics.device_monitor(move |recovered, lost| {
-            // The UI thread must finish installing this borrowed snapshot before the
-            // monitor resumes. Posting the pointer instead would outlive the borrow.
-            unsafe {
-                SendMessageW(
-                    platform_window.as_raw(),
-                    WM_GPUI_GPU_DEVICE_LOST,
-                    Some(validation_number),
-                    Some(LPARAM(std::ptr::from_ref(recovered) as isize)),
-                );
-            }
-            // The card's devices only take over from the stand-in: nothing has to calm down.
-            if lost {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-            }
-            unsafe {
-                SendMessageW(
-                    platform_window.as_raw(),
-                    WM_GPUI_FORCE_UPDATE_WINDOW,
-                    Some(validation_number),
-                    None,
-                );
-            }
-        });
-        *self.inner.state.graphics.borrow_mut() = Some(graphics);
-        self.begin_vsync_thread(device_monitor);
-        Ok(())
-    }
-
-    /// Stops vsync and releases the graphics session. No window may be open.
-    fn detach_gpu(&self) {
-        if let Some(stop) = self.vsync_stop.borrow_mut().take() {
-            // Not joined: the thread can be sending this thread a message. It exits after its
-            // next vsync, and drops its reference to the devices then.
-            stop.store(true, Ordering::Release);
-        }
-        self.inner.state.graphics.borrow_mut().take();
-    }
-
-    fn begin_vsync_thread(&self, mut device_monitor: impl FnMut() -> Result<()> + Send + 'static) {
-        let stop = Arc::new(AtomicBool::new(false));
-        *self.vsync_stop.borrow_mut() = Some(stop.clone());
-        let validation_number = self.inner.validation_number;
-        let all_windows = Arc::downgrade(&self.raw_window_handles);
-        let rest = self.vsync_rest.clone();
-
-        std::thread::Builder::new()
-            .name("VSyncProvider".to_owned())
-            .spawn(move || {
-                let vsync_provider = VSyncProvider::new();
-                // When every window was invalidated last, as each refresh did before.
-                let mut looked: Option<std::time::Instant> = None;
-                loop {
-                    let signal_source = vsync_provider.wait_for_vsync();
-                    let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
-                    if stop.load(Ordering::Acquire) {
-                        break;
-                    }
-                    if let Err(err) = device_monitor() {
-                        panic!("Device lost: {err}");
-                    }
-                    let Some(all_windows) = all_windows.upgrade() else {
-                        break;
-                    };
-                    let look = looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY);
-                    if look {
-                        looked = Some(std::time::Instant::now());
-                    }
-                    let mut wanted = false;
-                    for hwnd in all_windows.read().iter() {
-                        let presentable = is_window_presentable(hwnd.as_raw());
-                        if hwnd.presentable.swap(presentable, Ordering::Relaxed) != presentable {
-                            unsafe {
-                                PostMessageW(
-                                    Some(hwnd.as_raw()),
-                                    WM_GPUI_PRESENTABILITY_CHANGED,
-                                    WPARAM(validation_number),
-                                    LPARAM(0),
-                                )
-                            }
-                            .log_err();
-                            hwnd.frame_demand.want();
-                        }
-                        let demand = hwnd.frame_demand.take(presentable);
-                        wanted |= demand;
-                        if !demand && !look {
-                            continue;
-                        }
-                        if let Some(signal_at) = signal_at {
-                            if presentable {
-                                hwnd.frame_signal.record(signal_at, signal_source);
-                            } else {
-                                // Hidden, minimized or cloaked windows may not
-                                // paint until shown, so don't latch a signal.
-                                hwnd.frame_signal.take();
-                            }
-                        }
-                        unsafe {
-                            RedrawWindow(Some(hwnd.as_raw()), None, None, RDW_INVALIDATE)
-                                .ok()
-                                .log_err();
-                        }
-                    }
-                    drop(all_windows);
-                    if !wanted {
-                        rest.rest();
-                    }
-                }
-            })
-            .unwrap();
+        self.inner.state.windowed.set(true);
     }
 }
 
@@ -675,13 +556,13 @@ impl Platform for WindowsPlatform {
         Task::ready(match request {
             WindowingRequest::Headless if !windowed => Err(anyhow!("already headless")),
             WindowingRequest::Headless => {
-                self.detach_gpu();
+                self.inner.detach_gpu();
+                self.inner.state.windowed.set(false);
                 Ok(())
             }
             WindowingRequest::Windowed(_) if windowed => Err(anyhow!("already windowed")),
-            WindowingRequest::Windowed(environment) => {
-                check_can_show_windows(&environment).and_then(|()| self.attach_gpu())
-            }
+            WindowingRequest::Windowed(environment) => check_can_show_windows(&environment)
+                .map(|()| self.inner.state.windowed.set(true)),
         })
     }
 
@@ -803,9 +684,16 @@ impl Platform for WindowsPlatform {
         handle: AnyWindowHandle,
         options: WindowParams,
     ) -> Result<Box<dyn PlatformWindow>> {
+        if self.is_windowed() && self.inner.state.graphics.borrow().is_none() {
+            self.inner.attach_gpu()?;
+        }
         let info = self.generate_creation_info()?;
         let used = info.graphics.clone();
-        let window = WindowsWindow::new(handle, options, info)?;
+        let window = WindowsWindow::new(handle, options, info).inspect_err(|_| {
+            if self.raw_window_handles.read().is_empty() {
+                self.inner.detach_gpu();
+            }
+        })?;
         let handle = window.get_raw_handle();
         self.raw_window_handles.write().push(TrackedWindow {
             handle: handle.into(),
@@ -815,7 +703,7 @@ impl Platform for WindowsPlatform {
         });
         // Windows handles messages of other threads while it makes a window: the devices may have
         // been replaced meanwhile, and nobody told this one.
-        let now = self.inner.state.graphics.borrow().clone();
+        let now = self.inner.state.graphics.borrow().as_ref().map(|g| g.session.clone());
         if let Some(now) = now.filter(|now| !now.same_devices(&used)) {
             window.adopt(&now);
         }
@@ -1357,9 +1245,142 @@ impl WindowsPlatformInner {
     }
 
     pub(crate) fn unregister_window(&self, hwnd: HWND) {
-        if let Some(windows) = self.raw_window_handles.upgrade() {
-            windows.write().retain(|window| window.as_raw() != hwnd);
+        let Some(windows) = self.raw_window_handles.upgrade() else {
+            return;
+        };
+        let last_went = {
+            let mut windows = windows.write();
+            let before = windows.len();
+            windows.retain(|window| window.as_raw() != hwnd);
+            windows.is_empty() && before > 0
+        };
+        if last_went {
+            self.detach_gpu();
         }
+    }
+
+    fn attach_gpu(&self) -> Result<()> {
+        let session = GraphicsSession::new(self.state.disable_direct_composition)
+            .context("failed to initialize graphics")?;
+        let platform_window = self.dispatcher.platform_window_handle;
+        let validation_number = WPARAM(self.validation_number);
+        let device_monitor = session.device_monitor(move |recovered, lost| {
+            // The UI thread must finish installing this borrowed snapshot before the
+            // monitor resumes. Posting the pointer instead would outlive the borrow.
+            unsafe {
+                SendMessageW(
+                    platform_window.as_raw(),
+                    WM_GPUI_GPU_DEVICE_LOST,
+                    Some(validation_number),
+                    Some(LPARAM(std::ptr::from_ref(recovered) as isize)),
+                );
+            }
+            // The card's devices only take over from the stand-in: nothing has to calm down.
+            if lost {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            unsafe {
+                SendMessageW(
+                    platform_window.as_raw(),
+                    WM_GPUI_FORCE_UPDATE_WINDOW,
+                    Some(validation_number),
+                    None,
+                );
+            }
+        });
+        let (stop, rest) = (Arc::<AtomicBool>::default(), Arc::<VsyncRest>::default());
+        *self.state.graphics.borrow_mut() = Some(Graphics {
+            session,
+            vsync_stop: stop.clone(),
+            vsync_rest: rest.clone(),
+        });
+        self.begin_vsync_thread(device_monitor, stop, rest);
+        Ok(())
+    }
+
+    /// Stops vsync and releases the graphics session. No window may be open.
+    fn detach_gpu(&self) {
+        if let Some(graphics) = self.state.graphics.borrow_mut().take() {
+            // Not joined: the thread can be sending this thread a message. It exits after its
+            // next vsync, and drops its reference to the devices then.
+            graphics.vsync_stop.store(true, Ordering::Release);
+            graphics.vsync_rest.ring();
+        }
+    }
+
+    fn begin_vsync_thread(
+        &self,
+        mut device_monitor: impl FnMut() -> Result<()> + Send + 'static,
+        stop: Arc<AtomicBool>,
+        rest: Arc<VsyncRest>,
+    ) {
+        let validation_number = self.validation_number;
+        let all_windows = self.raw_window_handles.clone();
+
+        std::thread::Builder::new()
+            .name("VSyncProvider".to_owned())
+            .spawn(move || {
+                let vsync_provider = VSyncProvider::new();
+                // When every window was invalidated last, as each refresh did before.
+                let mut looked: Option<std::time::Instant> = None;
+                loop {
+                    let signal_source = vsync_provider.wait_for_vsync();
+                    let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
+                    if stop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    if let Err(err) = device_monitor() {
+                        panic!("Device lost: {err}");
+                    }
+                    let Some(all_windows) = all_windows.upgrade() else {
+                        break;
+                    };
+                    let look = looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY);
+                    if look {
+                        looked = Some(std::time::Instant::now());
+                    }
+                    let mut wanted = false;
+                    for hwnd in all_windows.read().iter() {
+                        let presentable = is_window_presentable(hwnd.as_raw());
+                        if hwnd.presentable.swap(presentable, Ordering::Relaxed) != presentable {
+                            unsafe {
+                                PostMessageW(
+                                    Some(hwnd.as_raw()),
+                                    WM_GPUI_PRESENTABILITY_CHANGED,
+                                    WPARAM(validation_number),
+                                    LPARAM(0),
+                                )
+                            }
+                            .log_err();
+                            hwnd.frame_demand.want();
+                        }
+                        let demand = hwnd.frame_demand.take(presentable);
+                        wanted |= demand;
+                        if !demand && !look {
+                            continue;
+                        }
+                        if let Some(signal_at) = signal_at {
+                            if presentable {
+                                hwnd.frame_signal.record(signal_at, signal_source);
+                            } else {
+                                // Hidden, minimized or cloaked windows may not
+                                // paint until shown, so don't latch a signal.
+                                hwnd.frame_signal.take();
+                            }
+                        }
+                        unsafe {
+                            RedrawWindow(Some(hwnd.as_raw()), None, None, RDW_INVALIDATE)
+                                .ok()
+                                .log_err();
+                        }
+                    }
+                    drop(all_windows);
+                    if !wanted {
+                        rest.rest();
+                    }
+                }
+            })
+            .unwrap();
     }
 
     #[inline]
@@ -1483,16 +1504,12 @@ impl WindowsPlatformInner {
     fn handle_device_lost(&self, lparam: LPARAM) -> Option<isize> {
         let graphics = unsafe { (lparam.0 as *const GraphicsSession).as_ref()? };
         // A detached monitor can finish recovery after a new session has started.
-        if !self
-            .state
-            .graphics
-            .borrow()
-            .as_ref()
-            .is_some_and(|active| active.same_session(graphics))
-        {
-            return Some(0);
+        match self.state.graphics.borrow_mut().as_mut() {
+            Some(active) if active.session.same_session(graphics) => {
+                active.session = graphics.clone();
+            }
+            _ => return Some(0),
         }
-        self.state.graphics.replace(Some(graphics.clone()));
         self.broadcast_recovery_message(WM_GPUI_GPU_DEVICE_LOST, lparam);
         Some(0)
     }
@@ -1546,9 +1563,7 @@ unsafe fn power_saving_status(lparam: LPARAM) -> Option<bool> {
 
 impl Drop for WindowsPlatform {
     fn drop(&mut self) {
-        if let Some(stop) = self.vsync_stop.borrow_mut().take() {
-            stop.store(true, Ordering::Release);
-        }
+        self.inner.detach_gpu();
         finish_making();
         unsafe {
             if let Some(notification) = self.suspend_resume_notification.borrow_mut().take() {
@@ -1960,6 +1975,47 @@ mod tests {
     use windows::core::{PCWSTR, PWSTR};
 
     use super::{encode_restart_arguments, username_and_password};
+
+    /// BoltTorrent: the devices come with the first window and go with the last one.
+    #[cfg(feature = "d3d11")]
+    #[test]
+    fn the_devices_are_there_while_a_window_is() -> anyhow::Result<()> {
+        use std::{cell::RefCell, rc::Rc};
+
+        use gpui::{AppContext as _, Application, Empty, QuitMode, WindowOptions};
+
+        let platform = Rc::new(super::WindowsPlatform::new(false)?);
+        let has = {
+            let platform = platform.clone();
+            move || platform.inner.state.graphics.borrow().is_some()
+        };
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let told = seen.clone();
+        Application::with_platform(platform).run(move |cx| {
+            cx.set_quit_mode(QuitMode::Explicit);
+            told.borrow_mut().push(has());
+            cx.spawn(async move |cx| {
+                for _ in 0..2 {
+                    let hidden = WindowOptions {
+                        show: false,
+                        focus: false,
+                        ..Default::default()
+                    };
+                    let opening = cx.update(|cx| cx.open_window(hidden, |_, cx| cx.new(|_| Empty)));
+                    let window = opening.await.unwrap();
+                    told.borrow_mut().push(has());
+                    window
+                        .update(cx, |_, window, _| window.remove_window())
+                        .unwrap();
+                    told.borrow_mut().push(has());
+                }
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+        assert_eq!(*seen.borrow(), [false, true, false, true, false]);
+        Ok(())
+    }
 
     #[cfg(not(feature = "d3d11"))]
     #[test]

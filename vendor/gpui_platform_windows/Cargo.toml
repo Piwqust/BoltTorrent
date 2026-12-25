@@ -4,6 +4,8 @@
 #     refresh of the display, hidden ones too: 143 empty WM_PAINT a second, some 5 % of a core. GPUI tells when
 #     a window wants a frame (the Mac's windows are driven that way); src/frame_demand.rs says the rest.
 #   - The fonts the program brings stay where they are: DirectWrite made a copy of each, 2.3 MB of ours.
+#   - The Direct3D devices are there only while the program has a window: they came with its start, and a video
+#     card's driver holds more memory than all the rest of a program that sits in the tray (`Graphics`).
 # When GPUI does these itself, take its release and delete this folder.
 
 [package]

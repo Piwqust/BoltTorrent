@@ -33,7 +33,7 @@ pub(crate) struct VsyncRest {
 }
 
 impl VsyncRest {
-    fn ring(&self) {
+    pub(crate) fn ring(&self) {
         *self.called.lock() = true;
         self.bell.notify_one();
     }
