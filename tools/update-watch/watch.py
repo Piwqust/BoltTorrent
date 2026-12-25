@@ -21,6 +21,8 @@ a.add_argument("--state", choices=("normal", "maximized", "minimized", "tray"), 
 a.add_argument("--torrents", type=int, default=6)
 a.add_argument("--film", action="store_true")
 o = a.parse_args()
+if o.way == "button" and o.state == "maximized":
+    a.error("where the buttons are is known in a window of the usual size: look at a maximized one with swap")
 
 # In a window of 1430 × 766: the pill of a new version in the title, and "Update and restart" in the window it opens.
 SIZE, PILL, BUTTON = (1430.0, 766.0), (1045, 21), (1037, 709)

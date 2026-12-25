@@ -21,5 +21,5 @@ py -3.12 tools\update-watch\watch.py button --work <that folder> --out <a folder
 | `start` | started with a version waiting |
 | `swap` | the handover alone, as `tools\deploy.ps1` asks for it, with the same files |
 
-`--state maximized`, `minimized` or `tray` puts the window there first, `--film` leaves a picture of each window every 50 ms and a sheet of them,
+`--state maximized`, `minimized` or `tray` puts the window there first (a maximized one with `swap` or `start`), `--film` leaves a picture of each window every 50 ms and a sheet of them,
 `--torrents 40` makes a longer list. Measure on a quiet computer, and the old and the new version in turns: on a busy one every number doubles.
