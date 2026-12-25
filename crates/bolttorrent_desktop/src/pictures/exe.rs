@@ -15,11 +15,15 @@ const PART_MOST: u32 = 4 << 20;
 const SIDE_MOST: u32 = 1024;
 /// No directory of a file worth reading has more entries.
 const ENTRIES_MOST: usize = 4096;
+/// Nor is an icon drawn in more sizes and colours.
+const DRAWINGS_MOST: usize = 64;
 /// The kinds of resources an icon is made of: the list of its drawings, and a drawing.
 const GROUP: u32 = 14;
 const DRAWING: u32 = 3;
 /// In an entry: it is named by a word, or leads to another directory.
 const HIGH: u32 = 1 << 31;
+/// So begins a drawing that is a whole picture; any other is a bitmap without the head of its file.
+const PNG: &[u8] = b"\x89PNG";
 
 /// The first icon of the program at `path`, the one Explorer shows, as it is drawn for `side` px or the next size up.
 pub fn icon(path: &Path, side: u32) -> Option<RgbaImage> {
@@ -32,32 +36,33 @@ fn read<R: Read + Seek>(file: R, side: u32) -> Option<RgbaImage> {
     let groups = exe.directory(under(&root, GROUP)?)?;
     let drawings = exe.directory(under(&root, DRAWING)?)?;
     // Those with a name come first, then by number: so does Explorer count them.
-    let group = exe.leaf(groups.first()?.1)?;
-    for drawing in by_worth(&group, side) {
-        let to = drawings.iter().find(|e| e.0 == drawing).map(|e| e.1);
-        if let Some(image) = to.and_then(|to| exe.leaf(to)).and_then(|bytes| decode(&bytes)) {
-            return Some(image);
-        }
-    }
-    None
-}
-
-/// The numbers of the drawings in the list of an icon, the best for `side` px first: of full colours and just large
-/// enough.
-fn by_worth(group: &[u8], side: u32) -> Vec<u32> {
-    let n = usize::from(u16_at(group, 4).unwrap_or(0));
-    let entries = group.get(6..).unwrap_or_default().as_chunks::<14>().0;
-    let mut all: Vec<(bool, bool, u32, u32)> = (entries.iter().take(n))
-        .filter_map(|e| {
-            // A nought is 256.
-            let wide = if e[0] == 0 { 256 } else { u32::from(e[0]) };
-            let small = wide < side;
-            let pale = u16_at(e, 6)? < 32;
-            Some((small, pale, if small { side - wide } else { wide - side }, u32::from(u16_at(e, 12)?)))
+    let (at, n) = exe.leaf(groups.first()?.1)?;
+    let group = exe.at(at, n)?;
+    let mut all: Vec<_> = (listed(&group).into_iter())
+        .filter_map(|(wide, number)| {
+            let to = drawings.iter().find(|e| e.0 == number)?.1;
+            let (at, n) = exe.leaf(to)?;
+            // Just large enough and of full colours first. The list may promise those of a drawing in sixteen.
+            let pale = depth(&exe.at(at, n.min(16))?) < 24;
+            Some((wide < side, pale, wide.abs_diff(side), at, n))
         })
         .collect();
     all.sort_unstable();
-    all.into_iter().map(|e| e.3).collect()
+    all.into_iter().find_map(|(.., at, n)| decode(&exe.at(at, n)?))
+}
+
+/// The drawings in the list of an icon: how wide each is, and its number.
+fn listed(group: &[u8]) -> Vec<(u32, u32)> {
+    let n = usize::from(u16_at(group, 4).unwrap_or(0)).min(DRAWINGS_MOST);
+    let entries = group.get(6..).unwrap_or_default().as_chunks::<14>().0;
+    // A nought is 256.
+    let wide = |b: u8| if b == 0 { 256 } else { u32::from(b) };
+    entries.iter().take(n).filter_map(|e| Some((wide(e[0]), u32::from(u16_at(e, 12)?)))).collect()
+}
+
+/// How many bits a pixel of a drawing that begins so has.
+fn depth(head: &[u8]) -> u16 {
+    if head.starts_with(PNG) { 32 } else { u16_at(head, 14).unwrap_or(0) }
 }
 
 /// An entry of a directory of resources: its number, and where it leads.
@@ -123,8 +128,8 @@ impl<R: Read + Seek> Exe<R> {
         Some(all.as_chunks::<8>().0.iter().filter_map(|e| Some((u32_at(e, 0)?, u32_at(e, 4)?))).collect())
     }
 
-    /// The bytes an entry leads to, in the first language it is there in.
-    fn leaf(&mut self, mut to: u32) -> Option<Vec<u8>> {
+    /// What an entry leads to, in the first language it is there in: where it lies in memory, and its length.
+    fn leaf(&mut self, mut to: u32) -> Option<(u32, usize)> {
         for _ in 0..3 {
             if to & HIGH == 0 {
                 break;
@@ -136,7 +141,7 @@ impl<R: Read + Seek> Exe<R> {
         }
         let data = self.at(self.resources.checked_add(to)?, 16)?;
         let (rva, size) = (u32_at(&data, 0)?, u32_at(&data, 4)?);
-        (size <= PART_MOST).then(|| self.at(rva, size as usize))?
+        (size <= PART_MOST).then_some((rva, size as usize))
     }
 }
 
@@ -157,7 +162,7 @@ fn u32_at(b: &[u8], i: usize) -> Option<u32> {
 
 /// A drawing: a PNG, or a bitmap without the head of its file.
 fn decode(b: &[u8]) -> Option<RgbaImage> {
-    if b.starts_with(b"\x89PNG") {
+    if b.starts_with(PNG) {
         let mut png = ImageReader::with_format(Cursor::new(b), ImageFormat::Png);
         let mut limits = image::Limits::default();
         (limits.max_image_width, limits.max_image_height) = (Some(SIDE_MOST), Some(SIDE_MOST));
@@ -314,12 +319,28 @@ mod tests {
         }
     }
 
+    fn png(side: u32) -> Vec<u8> {
+        let mut png = Vec::new();
+        let image = RgbaImage::from_pixel(side, side, Rgba([1, 2, 3, 4]));
+        image.write_to(&mut Cursor::new(&mut png), ImageFormat::Png).unwrap();
+        png
+    }
+
+    /// The installer of TouchDesigner 2025.33550: its list calls every drawing one of full colours, and those up to
+    /// 48 px have sixteen, dotted.
+    #[test]
+    fn a_drawing_of_few_colours_is_known_whatever_the_list_says() {
+        let few = |side: u32| dib(side, 4, &[[0; 4]; 16], &vec![vec![0; side as usize / 2]; side as usize], &[]);
+        let exe = program(&[(16, 32, few(16)), (48, 32, few(48)), (0, 32, png(256))]);
+        assert_eq!(read(Cursor::new(&exe), 48).unwrap().dimensions(), (256, 256));
+        // Where there is nothing better, it will do.
+        let exe = program(&[(16, 32, few(16)), (48, 32, few(48))]);
+        assert_eq!(read(Cursor::new(&exe), 48).unwrap().dimensions(), (48, 48));
+    }
+
     #[test]
     fn a_png_and_the_old_drawings_are_read_too() {
-        let mut png = Vec::new();
-        let image = RgbaImage::from_pixel(48, 48, Rgba([1, 2, 3, 4]));
-        image.write_to(&mut Cursor::new(&mut png), ImageFormat::Png).unwrap();
-        let icon = read(Cursor::new(program(&[(48, 32, png)])), 48).unwrap();
+        let icon = read(Cursor::new(program(&[(48, 32, png(48))])), 48).unwrap();
         assert_eq!((icon.dimensions(), icon[(9, 9)].0), ((48, 48), [1, 2, 3, 4]));
         // Sixteen colours, and a mask: the second pixel is the second colour, the first is not there.
         let palette: Vec<[u8; 4]> = (0..16).map(|i| [i * 10, 0, 200, 0]).collect();
