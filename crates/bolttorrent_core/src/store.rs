@@ -1117,7 +1117,7 @@ fn write_generation<T: serde::de::DeserializeOwned>(path: &std::path::Path, byte
             }
             let ours = WRITTEN.lock().get(path) == Some(&hash(&old));
             if (ours || serde_json::from_slice::<T>(&old).is_ok())
-                && let Err(e) = write_atomic(&backup, &old)
+                && let Err(e) = keep_as(path, &backup, &old)
             {
                 // A read-only backup must never block saving the running session.
                 tracing::warn!("Cannot save {}: {e:#}", backup.display());
@@ -1138,6 +1138,19 @@ fn write_generation<T: serde::de::DeserializeOwned>(path: &std::path::Path, byte
     write_atomic(path, bytes)?;
     WRITTEN.lock().insert(path.to_owned(), hash(bytes));
     Ok(())
+}
+
+/// The file at `path`, which reads `bytes`, is its own copy from now on: nobody writes into it, the next version comes in
+/// a file of its own. So a save writes the list to the disk once, not twice. Where a drive has no second name for a
+/// file (exFAT), its bytes are written again.
+fn keep_as(path: &Path, backup: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let second = path.with_extension("json.kept");
+    let _ = std::fs::remove_file(&second);
+    if std::fs::hard_link(path, &second).and_then(|()| std::fs::rename(&second, backup)).is_ok() {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(&second);
+    write_atomic(backup, bytes)
 }
 
 /// Writes a complete document to a separate file before publishing its name.
@@ -1227,6 +1240,21 @@ mod tests {
         assert!(Store::load(path.clone()).is_err());
         assert!(!path.exists());
         assert_eq!(Store::load(backup).unwrap().seeds[0].name, "original");
+    }
+
+    #[test]
+    fn the_list_of_before_becomes_the_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("seeds.json");
+        let backup = dir.path().join("seeds.json.bak");
+        let mut store = Store::load(path.clone()).unwrap();
+        let active = |of: &Path| Store::load(of.to_owned()).unwrap().settings.max_active_downloads;
+        for i in 1..5 {
+            store.settings.max_active_downloads = i;
+            store.save().unwrap();
+            assert_eq!((active(&path), active(&backup)), (i, i.max(2) - 1));
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3, "the list, its copy and the reserve");
+        }
     }
 
     /// Something reading the list at that moment (another thread, the installer, the virus scan
