@@ -16,7 +16,7 @@ const INTERVAL: u64 = 30 * 60;
 
 fn tracker(host: &str, seeders: u32, leechers: u32, ok: u64) -> TrackerRow {
     TrackerRow {
-        host: host.to_owned(),
+        host: host.into(),
         seeders: Some(seeders),
         leechers: Some(leechers),
         last_ok_secs: Some(ok),
@@ -108,7 +108,7 @@ pub fn snapshot(kind: &str) -> Snapshot {
         0.0,
     );
     b.trackers = vec![TrackerRow {
-        host: "bt.example.org".to_owned(),
+        host: "bt.example.org".into(),
         seeders: None,
         leechers: None,
         last_ok_secs: None,
@@ -130,12 +130,12 @@ pub fn snapshot(kind: &str) -> Snapshot {
     let mut d = row("Инди-игра 1.4", SeedState::Seeding, 23.9, 8.4);
     d.peers_connected = 0;
     d.trackers = vec![TrackerRow {
-        host: "bt.example.org".to_owned(),
+        host: "bt.example.org".into(),
         seeders: None,
         leechers: None,
         last_ok_secs: None,
         next_announce_secs: None,
-        error: Some("tracker returned failure. Failure reason: Torrent not registered".to_owned()),
+        error: Some("tracker returned failure. Failure reason: Torrent not registered".into()),
         contacted: true,
         updating: false,
         warning: None,

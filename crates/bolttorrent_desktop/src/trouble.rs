@@ -58,11 +58,11 @@ pub fn bad_trackers(s: &Snapshot, kind: Kind) -> Vec<BadTracker> {
             let Some(error) = x.error.as_ref().filter(|_| counts(&x.host)) else {
                 continue;
             };
-            if !seen.insert(x.host.as_str()) {
+            if !seen.insert(&*x.host) {
                 continue;
             }
             let others = t.trackers.iter().any(|y| y.host != x.host && answers(y));
-            match out.iter_mut().find(|b| b.host == x.host) {
+            match out.iter_mut().find(|b| *b.host == *x.host) {
                 Some(b) => {
                     b.hashes.push(t.info_hash.clone());
                     b.others_answer &= others;
@@ -72,8 +72,8 @@ pub fn bad_trackers(s: &Snapshot, kind: Kind) -> Vec<BadTracker> {
                     };
                 }
                 None => out.push(BadTracker {
-                    host: x.host.clone(),
-                    error: error.clone(),
+                    host: x.host.to_string(),
+                    error: error.to_string(),
                     hashes: vec![t.info_hash.clone()],
                     last_ok_secs: x.last_ok_secs,
                     others_answer: others,
@@ -98,9 +98,9 @@ pub fn trackers_answering(s: &Snapshot, kind: Kind) -> (usize, usize) {
         .flat_map(|t| &t.trackers)
         .filter(|x| x.contacted && counts(&x.host))
     {
-        all.insert(x.host.as_str());
+        all.insert(&*x.host);
         if x.error.is_none() {
-            ok.insert(x.host.as_str());
+            ok.insert(&*x.host);
         }
     }
     (ok.len(), all.len())
@@ -233,7 +233,7 @@ mod tests {
             leechers: None,
             last_ok_secs: ok,
             next_announce_secs: None,
-            error: error.map(str::to_owned),
+            error: error.map(Into::into),
             contacted: true,
             updating: false,
             warning: None,

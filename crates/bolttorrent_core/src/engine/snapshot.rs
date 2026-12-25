@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::{
-    status::{AirReach, DhtStats, IntakeReach, SessionStats, TorrentRecord, TrackerRow},
+    status::{AirReach, DhtStats, IntakeReach, SessionStats, TorrentRecord, TrackerRow, sanitize_shared},
     store::DayPeak,
 };
 
@@ -622,7 +622,7 @@ fn row_in_session(
         }
     }
     row.trackers = handle.read_trackers(|t| TrackerRow {
-        host: t.url.host().to_string(),
+        host: t.url.host().clone(),
         seeders: t.seeders(),
         leechers: t.leechers(),
         last_ok_secs: t
@@ -630,10 +630,10 @@ fn row_in_session(
             .and_then(|ok| at.now.duration_since(ok).ok())
             .map(|d| d.as_secs()),
         next_announce_secs: t.next_announce(at.now).map(|d| d.as_secs()),
-        error: t.error.as_deref().map(sanitize),
+        error: t.error.as_ref().map(sanitize_shared),
         contacted: t.is_contacted(),
         updating: t.is_updating(),
-        warning: t.warning().map(|text| sanitize(text)),
+        warning: t.warning().map(sanitize_shared),
         sent_peers: t.sent_peers(),
     });
     row.seeders = row.trackers.iter().filter_map(|t| t.seeders).max();

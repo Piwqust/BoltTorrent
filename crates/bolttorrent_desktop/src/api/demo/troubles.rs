@@ -28,14 +28,14 @@ pub(super) fn set(st: &mut State) {
         let (hash, kind) = (t.t.info_hash.clone(), t.t.kind);
         let mut tell = |ago: u64, text: String| failed.push((ago, hash.clone(), text, kind));
         for x in &mut t.t.trackers {
-            if x.host == "retracker.local" {
+            if &*x.host == "retracker.local" {
                 x.host = DEAD.into();
-                x.error = Some(format!(
-                    "error looking up hostname {DEAD}: No such host is known. (os error 11001)"
-                ));
+                x.error = Some(
+                    format!("error looking up hostname {DEAD}: No such host is known. (os error 11001)").into(),
+                );
                 x.last_ok_secs = Some(DEAD_SECS);
                 tell(DEAD_SECS - 60, format!("{DEAD} · {}", x.error.clone().unwrap_or_default()));
-            } else if x.host == SILENT && silent < 2 {
+            } else if &*x.host == SILENT && silent < 2 {
                 silent += 1;
                 x.error = Some("tracker timed out after 20 s".into());
                 x.last_ok_secs = Some(SILENT_SECS);

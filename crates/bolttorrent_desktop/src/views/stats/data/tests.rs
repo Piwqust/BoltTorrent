@@ -467,7 +467,7 @@ fn torrents_rank_and_group() {
     }
     let trackers = groups(&list, Group::Tracker, Rank::Ratio, None);
     assert_eq!(trackers.len(), 2);
-    assert_eq!(trackers[0].name, Some(tracker[0].host.clone()));
+    assert_eq!(trackers[0].name.as_deref(), Some(&*tracker[0].host));
     assert_eq!((trackers[0].value, trackers[1].value), (3., 500. / 1100.));
     assert!(Group::ALL.iter().all(|g| g.telling(&list)));
     assert!(!Group::Tracker.telling(&list[1..]), "none of them has a tracker");

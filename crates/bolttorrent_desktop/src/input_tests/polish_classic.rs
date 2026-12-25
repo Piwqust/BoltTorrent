@@ -409,7 +409,7 @@ fn every_tracker_of_a_long_list_is_reached(cx: &mut TestAppContext) {
         let mut s = m.snap.as_deref().unwrap().clone();
         let like = s.torrents[0].trackers[0].clone();
         s.torrents[0].trackers.extend((0..20).map(|i| crate::api::Tracker {
-            host: format!("tracker.site{i:02}.example"),
+            host: format!("tracker.site{i:02}.example").into(),
             ..like.clone()
         }));
         m.win.snap_at = None;

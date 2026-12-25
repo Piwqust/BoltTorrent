@@ -408,7 +408,7 @@ async fn retracker_is_hidden_and_never_queried_by_air_but_intake_announces() {
         engine.snapshot().torrents[0]
             .trackers
             .iter()
-            .any(|t| t.host == "retracker.local" && t.last_ok_secs.is_some())
+            .any(|t| &*t.host == "retracker.local" && t.last_ok_secs.is_some())
     })
     .await;
     assert!(!tracker.announces_for(&rel.info_hash).is_empty());
@@ -840,7 +840,7 @@ async fn tracker_failure_is_shown_without_the_personal_key() {
     assert_eq!(row.state, SeedState::Seeding);
     let err = row.trackers[0].error.clone().unwrap();
     assert!(err.contains("Torrent not registered"), "{err}");
-    assert_eq!(row.trackers[0].host, "127.0.0.1");
+    assert_eq!(&*row.trackers[0].host, "127.0.0.1");
     engine.shutdown().await;
 }
 

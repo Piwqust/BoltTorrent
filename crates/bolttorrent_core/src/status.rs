@@ -89,21 +89,22 @@ pub enum SeedState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TrackerRow {
-    /// Host only: tracker URLs carry a personal key which must not be shown.
-    pub host: String,
+    /// Host only: tracker URLs carry a personal key which must not be shown. Rows are made twice a
+    /// second for every tracker of every torrent, so their texts are shared, not copied.
+    pub host: Arc<str>,
     pub seeders: Option<u32>,
     pub leechers: Option<u32>,
     /// Seconds since the last successful announce.
     pub last_ok_secs: Option<u64>,
     /// Seconds until the next announce, estimated from the last successful response.
     pub next_announce_secs: Option<u64>,
-    pub error: Option<String>,
+    pub error: Option<Arc<str>>,
     /// False until the first announce was tried.
     pub contacted: bool,
     /// An announce is in flight, including a retry of an earlier failure.
     pub updating: bool,
     /// The tracker's warning message on its last successful answer.
-    pub warning: Option<String>,
+    pub warning: Option<Arc<str>>,
     /// How many addresses of peers its last successful answer held (issue #56).
     pub sent_peers: Option<u32>,
 }
@@ -939,6 +940,16 @@ pub fn sanitize(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// [`sanitize`] of a text many have: the same one, not a copy, where there is nothing to hide.
+pub fn sanitize_shared(text: &Arc<str>) -> Arc<str> {
+    let is_magnet = |w: &[u8]| w.eq_ignore_ascii_case(b"magnet:");
+    let has_link = text.contains("://") || text.as_bytes().windows(7).any(is_magnet);
+    if has_link || text.contains('\n') || text.trim().len() < text.len() {
+        return sanitize(text).into();
+    }
+    text.clone()
 }
 
 /// The next link of a kind that can carry a key: where it starts and where its scheme ends.

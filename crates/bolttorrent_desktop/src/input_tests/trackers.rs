@@ -29,7 +29,7 @@ fn broken(w: &mut Win) -> String {
         let s = m.snap.as_ref().unwrap();
         s.torrents
             .iter()
-            .find(|t| t.trackers.iter().any(|x| x.host == "plab.example"))
+            .find(|t| t.trackers.iter().any(|x| &*x.host == "plab.example"))
             .map(|t| t.info_hash.clone())
             .unwrap()
     })
@@ -65,7 +65,7 @@ fn replacing_the_start_of_tracker_addresses_counts_what_changed(cx: &mut TestApp
         let s = m.snap.as_ref().unwrap();
         s.torrents
             .iter()
-            .filter(|t| t.trackers.iter().any(|x| x.host == "bt.example.org"))
+            .filter(|t| t.trackers.iter().any(|x| &*x.host == "bt.example.org"))
             .map(|t| t.info_hash.clone())
             .collect()
     });

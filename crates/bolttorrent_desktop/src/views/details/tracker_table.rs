@@ -208,7 +208,7 @@ impl DetailsView {
             .into_iter()
             .map(|i| {
                 let (x, own) = (&t.trackers[i], own[i].clone());
-                let address = own.as_ref().map_or(&x.host, |(_, r)| &r.url).clone();
+                let address = own.as_ref().map_or(&*x.host, |(_, r)| &r.url).to_owned();
                 let menu = self.tracker_menu(t, x, own.as_ref());
                 let waits = x.state() == TrackerState::NotContacted;
                 let silent = x.silent();
@@ -238,7 +238,7 @@ impl DetailsView {
                                 .min_w_0()
                                 .truncate()
                                 .text_color(p.text)
-                                .child(x.host.clone())
+                                .child(SharedString::from(x.host.clone()))
                                 .tooltip(ui::tip(address)),
                         ),
                     )

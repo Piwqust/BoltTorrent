@@ -207,7 +207,7 @@ pub(super) fn trackers(ctx: &Ctx) -> ApiResult {
     // (`bolttorrent_masked_url`).
     for row in ctx.state.engine.tracker_urls(&t.info_hash).unwrap_or_default() {
         let host = bolttorrent_core::status::host_of(&row.url);
-        let live = t.trackers.iter().find(|x| x.host == host);
+        let live = t.trackers.iter().find(|x| *x.host == *host);
         let status = match live {
             Some(l) if l.updating => 3,
             Some(l) if l.error.is_some() => 4,

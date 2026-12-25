@@ -112,9 +112,9 @@ pub fn tracker_status_tip(t: &Torrent) -> Option<String> {
         .trackers
         .iter()
         .map(|x| {
-            let mut parts = vec![x.host.clone(), crate::views::details::tracker_sub(x)];
+            let mut parts = vec![x.host.to_string(), crate::views::details::tracker_sub(x)];
             if let Some(w) = x.warning.as_ref().filter(|_| x.error.is_none()) {
-                parts.push(w.clone());
+                parts.push(w.to_string());
             }
             match (x.seeders, x.leechers) {
                 (Some(s), Some(l)) => {

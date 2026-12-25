@@ -299,7 +299,7 @@ pub(crate) fn cell_tip(c: Col, t: &Torrent, now: u64) -> Option<String> {
         Col::Tracker if !t.trackers.is_empty() => Some(
             t.trackers
                 .iter()
-                .map(|x| x.host.as_str())
+                .map(|x| &*x.host)
                 .collect::<Vec<_>>()
                 .join("\n"),
         ),
@@ -2515,8 +2515,8 @@ mod tests {
             "error sending request for url (http://plab.site/ann?uk=SECRET_KEY&info_hash=x): timed out",
         );
         t.trackers = vec![crate::api::Tracker {
-            host,
-            error: Some(error),
+            host: host.into(),
+            error: Some(error.into()),
             contacted: true,
             seeders: Some(12),
             leechers: Some(3),

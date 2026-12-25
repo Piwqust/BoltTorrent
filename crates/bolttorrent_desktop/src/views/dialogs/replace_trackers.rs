@@ -59,7 +59,7 @@ pub fn check(from: &str, to: &str) -> Result<(), String> {
 pub fn hosts(targets: &[Torrent]) -> Vec<String> {
     let mut seen: Vec<(String, usize)> = Vec::new();
     for t in targets {
-        let mut mine: Vec<&str> = t.trackers.iter().map(|x| x.host.as_str()).collect();
+        let mut mine: Vec<&str> = t.trackers.iter().map(|x| &*x.host).collect();
         mine.sort_unstable();
         mine.dedup();
         for h in mine {

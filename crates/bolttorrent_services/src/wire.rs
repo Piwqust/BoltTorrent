@@ -272,12 +272,12 @@ pub fn torrent(t: &TorrentRow, content: &'static str) -> TorrentDto {
             .trackers
             .iter()
             .map(|x| TrackerDto {
-                host: x.host.clone(),
+                host: x.host.to_string(),
                 seeders: x.seeders,
                 leechers: x.leechers,
                 last_ok_secs: x.last_ok_secs,
                 next_announce_secs: x.next_announce_secs,
-                error: x.error.clone(),
+                error: x.error.as_deref().map(str::to_owned),
                 contacted: x.contacted,
                 updating: x.updating,
             })

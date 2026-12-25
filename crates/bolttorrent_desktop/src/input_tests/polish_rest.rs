@@ -194,7 +194,7 @@ fn the_report_names_nobody(cx: &mut TestAppContext) {
     assert!(text.contains("The files do not match the torrent"), "what went wrong is there");
     let (names, hosts) = w.read(|m| {
         let t = &m.snap.as_ref().unwrap().torrents;
-        let hosts: Vec<String> = t.iter().flat_map(|t| &t.trackers).map(|t| t.host.clone()).collect();
+        let hosts: Vec<String> = t.iter().flat_map(|t| &t.trackers).map(|t| t.host.to_string()).collect();
         (t.iter().map(|t| t.name.clone()).collect::<Vec<_>>(), hosts)
     });
     for own in names.iter().chain(&hosts).map(String::as_str).chain(["192.0.2.4", "10.8.0.6", "Users"]) {

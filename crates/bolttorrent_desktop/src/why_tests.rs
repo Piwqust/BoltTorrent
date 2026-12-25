@@ -58,7 +58,7 @@ fn tracker(error: Option<&str>) -> Tracker {
         leechers: None,
         last_ok_secs: error.is_none().then_some(60),
         next_announce_secs: None,
-        error: error.map(str::to_owned),
+        error: error.map(Into::into),
         contacted: true,
         updating: false,
         warning: None,

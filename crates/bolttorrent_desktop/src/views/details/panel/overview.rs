@@ -436,7 +436,7 @@ impl DetailsView {
                     // What it said has a line of its own: beside the host it was cut.
                     div()
                         .col()
-                        .child(tr.host.clone())
+                        .child(SharedString::from(tr.host.clone()))
                         .child(div().text_color(p.text_3).child(tracker_sub(tr))),
                     p,
                 )

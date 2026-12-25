@@ -289,7 +289,7 @@ impl State {
                 let new = format!("{to}{}", &row.url[from.len()..]);
                 if i < n_base {
                     let host = bolttorrent_core::host_of(&new);
-                    self.find(h)?.t.trackers[i].host = host;
+                    self.find(h)?.t.trackers[i].host = host.into();
                 } else if let Some(extra) = self.extra_trackers.get_mut(h) {
                     extra[i - n_base] = new;
                 }

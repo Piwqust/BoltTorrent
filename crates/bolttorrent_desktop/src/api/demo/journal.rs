@@ -168,14 +168,14 @@ fn past(t: &Torrent, peers: &[PeerDetail]) -> Vec<Past> {
     say(start, None, told(JournalEvent::Started));
     for (i, tr) in t.trackers.iter().enumerate() {
         let i = i as u64;
-        let host: std::sync::Arc<str> = tr.host.as_str().into();
+        let host = tr.host.clone();
         for (round, ago) in [start - 3, 5_460, 3_640, 1_820].into_iter().enumerate() {
             let ago = ago - i * 2;
             say(ago, None, told(JournalEvent::TrackerAsked { host: host.clone() }));
             let event = match &tr.error {
                 Some(error) => JournalEvent::TrackerFailed {
                     host: host.clone(),
-                    error: error.as_str().into(),
+                    error: error.clone(),
                     again: round > 0,
                 },
                 None => {

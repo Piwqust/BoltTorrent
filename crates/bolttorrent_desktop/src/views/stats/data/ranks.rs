@@ -98,7 +98,7 @@ impl Group {
         match self {
             Group::Torrent => None,
             Group::Category => t.category.as_deref().filter(|c| !c.is_empty()),
-            Group::Tracker => t.trackers.first().map(|tr| tr.host.as_str()),
+            Group::Tracker => t.trackers.first().map(|tr| &*tr.host),
         }
     }
 

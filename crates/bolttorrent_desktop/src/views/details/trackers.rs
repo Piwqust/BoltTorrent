@@ -55,7 +55,7 @@ pub(super) fn short_error(x: &Tracker) -> String {
 /// What the words of a tracker leave out: when it answered, or its error in its own words, and a
 /// warning.
 pub(super) fn status_hint(x: &Tracker) -> String {
-    let said = x.error.clone().unwrap_or_else(|| tracker_sub(x));
+    let said = x.error.clone().unwrap_or_else(|| tracker_sub(x).into());
     std::iter::once(said).chain(x.warning.clone()).collect::<Vec<_>>().join("\n")
 }
 
@@ -271,7 +271,7 @@ impl DetailsView {
             .text(13., 18.6);
         for (i, x) in t.trackers.iter().enumerate() {
             let (h, own) = (t.info_hash.clone(), own[i].clone());
-            let address = own.as_ref().map_or(&x.host, |(_, r)| &r.url).clone();
+            let address = own.as_ref().map_or(&*x.host, |(_, r)| &r.url).to_owned();
             let menu = self.tracker_menu(t, x, own.as_ref());
             let next = x.next_announce_secs.filter(|_| !x.updating).map(|s| {
                 let d = duration(s);
@@ -311,7 +311,7 @@ impl DetailsView {
                                             .truncate()
                                             .line_height(theme::fs(20.))
                                             .text_color(p.text)
-                                            .child(x.host.clone())
+                                            .child(SharedString::from(x.host.clone()))
                                             .tooltip(ui::tip(address)),
                                     )
                                     .children(own.map(|(index, row)| {
@@ -536,7 +536,7 @@ fn own_rows(t: &Torrent, rows: Option<&[TrackerRow]>) -> Vec<Option<(usize, Trac
             let mut of_host = rows
                 .iter()
                 .enumerate()
-                .filter(|(_, r)| bolttorrent_core::host_of(&r.url) == x.host);
+                .filter(|(_, r)| *bolttorrent_core::host_of(&r.url) == *x.host);
             let one = of_host.next().filter(|_| of_host.next().is_none())?;
             let alone = t.trackers.iter().filter(|y| y.host == x.host).count() == 1;
             alone.then(|| (one.0, one.1.clone()))

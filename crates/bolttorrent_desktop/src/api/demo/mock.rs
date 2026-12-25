@@ -75,7 +75,7 @@ fn trackers_for(r: &mut Rng, private: bool, n: usize, broken: bool) -> Vec<Track
         .map(|(i, &host)| {
             if host == "retracker.local" || (broken && i == 0) {
                 Tracker {
-                    host: host.to_owned(),
+                    host: host.into(),
                     seeders: None,
                     leechers: None,
                     last_ok_secs: None,
@@ -84,9 +84,9 @@ fn trackers_for(r: &mut Rng, private: bool, n: usize, broken: bool) -> Vec<Track
                         // Normal outside the ISP's network.
                         "error looking up hostname retracker.local: No such host is known. \
                          (os error 11001)"
-                            .to_owned()
+                            .into()
                     } else {
-                        "tracker timed out after 20 s".to_owned()
+                        "tracker timed out after 20 s".into()
                     }),
                     contacted: true,
                     updating: false,
@@ -99,7 +99,7 @@ fn trackers_for(r: &mut Rng, private: bool, n: usize, broken: bool) -> Vec<Track
                 let last_ok = r.below(1500.0);
                 let next = 60.0 + r.below(1700.0);
                 Tracker {
-                    host: host.to_owned(),
+                    host: host.into(),
                     seeders: Some(seeders as u32),
                     leechers: Some(leechers as u32),
                     last_ok_secs: Some(last_ok as u64),
@@ -109,7 +109,7 @@ fn trackers_for(r: &mut Rng, private: bool, n: usize, broken: bool) -> Vec<Track
                     updating: false,
                     // A tracker that answers with a warning (the tracker filter's "Warning").
                     warning: (host == "bt2.example.org")
-                        .then(|| "Please update your client to the latest version".to_owned()),
+                        .then(|| "Please update your client to the latest version".into()),
                     sent_peers: Some((seeders + leechers) as u32),
                 }
             }

@@ -58,7 +58,7 @@ fn dead(t: &mut Torrent, host: &str, error: bool) {
         leechers: None,
         last_ok_secs: (!error).then_some(60),
         next_announce_secs: None,
-        error: error.then(|| "timed out".to_owned()),
+        error: error.then(|| "timed out".into()),
         contacted: true,
         updating: false,
         warning: None,

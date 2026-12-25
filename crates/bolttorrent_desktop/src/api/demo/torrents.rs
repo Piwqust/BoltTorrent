@@ -235,7 +235,7 @@ impl State {
             private: false,
             tracker_hosts: match already {
                 Some(_) => vec!["open.example.org".into()],
-                None => t.t.trackers.iter().map(|x| x.host.clone()).collect(),
+                None => t.t.trackers.iter().map(|x| x.host.to_string()).collect(),
             },
             // One file alone has no folder of its own; the demo makes no others like that.
             multi_file: files.len() != 1 || files[0].path.len() > 1,

@@ -417,7 +417,7 @@ pub fn torrent_json(
             let host = bolttorrent_core::status::host_of(url);
             t.trackers
                 .iter()
-                .any(|tr| tr.host == host && tr.contacted && tr.error.is_none())
+                .any(|tr| *tr.host == *host && tr.contacted && tr.error.is_none())
         })
         .cloned()
         .unwrap_or_default();

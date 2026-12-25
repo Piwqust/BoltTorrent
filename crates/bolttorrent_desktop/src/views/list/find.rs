@@ -77,7 +77,7 @@ pub enum TrackerFilter {
 /// `tracker returned failure. Failure reason: …` is what the tracker said itself; everything
 /// else (timeouts, names that do not resolve, HTTP errors) is "other".
 pub fn is_tracker_failure(error: &str) -> bool {
-    error.to_ascii_lowercase().contains("failure reason")
+    error.as_bytes().windows(14).any(|w| w.eq_ignore_ascii_case(b"failure reason"))
 }
 
 impl TrackerFilter {
