@@ -535,9 +535,12 @@ pub(crate) mod tests {
     pub fn torrent(name: &str, kind: Kind, state: StateName) -> Torrent {
         Torrent {
             record: Arc::new(crate::api::TorrentRecord {
-                info_hash: name.to_lowercase().replace(' ', "-"),
-                name: name.to_owned(),
-                original_name: name.to_owned(),
+                engine: Arc::new(bolttorrent_core::TorrentRecord {
+                    info_hash: name.to_lowercase().replace(' ', "-"),
+                    name: name.to_owned(),
+                    original_name: name.to_owned(),
+                    ..Default::default()
+                }),
                 ..Default::default()
             }),
             kind,

@@ -89,33 +89,29 @@ pub struct Peer {
 }
 
 /// What is said of a torrent in words: it changes when somebody changes the torrent. The snapshots
-/// share it while it is the same (the engine's `TorrentRecord`).
+/// share it while it is the same. All but what stands here is the engine's own record, shared with the engine; it reads
+/// as fields of this one (`t.name`), and writing to one gives this torrent a record of its own.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TorrentRecord {
-    pub info_hash: String,
-    pub name: String,
+    pub engine: Arc<bolttorrent_core::TorrentRecord>,
+    /// The folders, as they are shown.
     pub folder: String,
-    /// The name of its own folder, the last part of `folder` (or the one it was found in);
-    /// None when its files lie straight in `folder`, or the engine did not say.
-    pub root: Option<String>,
-    pub content: ContentHint,
-    pub category: Option<String>,
-    pub tags: Vec<String>,
-    /// The name the owner gave it in the list; `name` already shows it.
-    pub display_name: Option<String>,
-    pub original_name: String,
-    /// The copy milestones reached (1, 2, 5, 10, 20, 50, 100, …×), oldest first.
-    pub copy_marks: Vec<CopyMark>,
-    /// Bytes this torrent uploaded in each of the last 24 clock hours, oldest first; the last is
-    /// the current hour so far. Empty when the engine has none.
-    pub up_hours: Vec<u64>,
-    /// Intake: downloading in the folder for incomplete downloads; moves here when finished.
     pub final_folder: Option<String>,
-    /// Intake: only a part of its files was found in the folder it was pointed at; it waits for
-    /// "Download the rest here".
-    pub found_part: Option<FoundFiles>,
-    /// BEP 52: the v2 info hash (64 hex digits) of a v2 or hybrid torrent.
-    pub info_hash_v2: Option<String>,
+    pub content: ContentHint,
+}
+
+impl std::ops::Deref for TorrentRecord {
+    type Target = bolttorrent_core::TorrentRecord;
+
+    fn deref(&self) -> &bolttorrent_core::TorrentRecord {
+        &self.engine
+    }
+}
+
+impl std::ops::DerefMut for TorrentRecord {
+    fn deref_mut(&mut self) -> &mut bolttorrent_core::TorrentRecord {
+        Arc::make_mut(&mut self.engine)
+    }
 }
 
 /// A torrent as it is now. Its record reads as fields of its own (`t.name`); writing to one gives
@@ -251,13 +247,9 @@ pub use bolttorrent_core::{
 /// The copy milestones the engine marks: 1, 2, 5, 10, 20, 50, … × without an end.
 pub use bolttorrent_core::copy_milestones;
 
-/// A copy milestone a torrent reached: `copies` full copies given away.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CopyMark {
-    pub copies: u32,
-    /// When; None: reached before BoltTorrent kept the dates (only "earlier" is known).
-    pub at_unix: Option<u64>,
-}
+/// A copy milestone a torrent reached: `copies` full copies given away. `at_unix` None: reached before
+/// BoltTorrent kept the dates (only "earlier" is known).
+pub use bolttorrent_core::store::CopyMark;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Priority {

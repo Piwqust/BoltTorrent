@@ -25,23 +25,22 @@ pub(super) fn log_line(line: service::LogLine) -> LogLine {
 /// The window's records of the last snapshot, each beside the engine's one it was made from: one
 /// that is still the same is not made again. Most of a snapshot was this, twice a second.
 #[derive(Default)]
-pub(super) struct KeptRecords(Vec<(Arc<core::TorrentRecord>, Arc<TorrentRecord>)>);
+pub(super) struct KeptRecords(Vec<Arc<TorrentRecord>>);
 
 impl KeptRecords {
     /// Of the torrent at place `i`. A list one torrent shorter makes those after it once more.
     fn of(&mut self, i: usize, t: &core::TorrentRow, content: &str) -> Arc<TorrentRecord> {
         let content = content_hint(content);
-        if let Some((from, made)) = self.0.get(i)
-            && Arc::ptr_eq(from, &t.record)
+        if let Some(made) = self.0.get(i)
+            && Arc::ptr_eq(&made.engine, &t.record)
             && made.content == content
         {
             return made.clone();
         }
         let made = Arc::new(record(&t.record, content));
-        let kept = (t.record.clone(), made.clone());
         match self.0.get_mut(i) {
-            Some(place) => *place = kept,
-            None => self.0.push(kept),
+            Some(place) => *place = made.clone(),
+            None => self.0.push(made.clone()),
         }
         made
     }
@@ -210,29 +209,12 @@ fn content_hint(content: &str) -> ContentHint {
     }
 }
 
-fn record(t: &core::TorrentRecord, content: ContentHint) -> TorrentRecord {
+fn record(t: &Arc<core::TorrentRecord>, content: ContentHint) -> TorrentRecord {
     TorrentRecord {
-        info_hash: t.info_hash.clone(),
-        name: t.name.clone(),
-        display_name: t.display_name.clone(),
-        original_name: t.original_name.clone(),
-        category: t.category.clone(),
-        tags: t.tags.clone(),
+        engine: t.clone(),
         folder: t.folder.display().to_string(),
-        root: t.root.clone(),
-        content,
-        copy_marks: t
-            .copy_marks
-            .iter()
-            .map(|mark| CopyMark {
-                copies: mark.copies,
-                at_unix: mark.at_unix,
-            })
-            .collect(),
-        up_hours: t.up_hours.clone(),
         final_folder: t.final_folder.as_ref().map(|p| p.display().to_string()),
-        found_part: t.found_part.clone(),
-        info_hash_v2: t.info_hash_v2.clone(),
+        content,
     }
 }
 

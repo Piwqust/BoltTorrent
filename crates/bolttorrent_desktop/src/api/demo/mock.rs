@@ -505,28 +505,27 @@ pub(super) fn make_torrent(r: &mut Rng, hash_n: &mut u32, s: &Seed, now: u64) ->
         });
     let t = Torrent {
         record: Arc::new(TorrentRecord {
-            info_hash,
-            name: s.name.to_owned(),
+            engine: Arc::new(bolttorrent_core::TorrentRecord {
+                info_hash,
+                name: s.name.to_owned(),
+                root: intake.then(|| s.name.to_owned()),
+                category,
+                tags: if s.private {
+                    vec!["private".to_owned()]
+                } else {
+                    Vec::new()
+                },
+                original_name: s.name.to_owned(),
+                info_hash_v2,
+                ..Default::default()
+            }),
             folder: if intake {
                 format!("{}\\{}", s.folder, s.name)
             } else {
                 s.folder.clone()
             },
-            root: intake.then(|| s.name.to_owned()),
-            content: s.content,
-            category,
-            tags: if s.private {
-                vec!["private".to_owned()]
-            } else {
-                Vec::new()
-            },
-            display_name: None,
-            original_name: s.name.to_owned(),
-            copy_marks: Vec::new(),
-            up_hours: Vec::new(),
             final_folder: None,
-            found_part: None,
-            info_hash_v2,
+            content: s.content,
         }),
         kind: s.kind,
         state,
