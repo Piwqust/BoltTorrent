@@ -144,10 +144,19 @@ cargo run -p bolttorrent-services --bin bolttorrent-sign -- news --version 2.7.0
   tell, or never check. Installing by itself means: when BoltTorrent quits, at the next start before the window shows,
   or after a while out of sight with nothing downloading. A portable copy only tells.
 
-**On Windows** the file is `bolttorrent-setup.exe`, checked again right before it runs. `--update` unpacks and checks the files
-while BoltTorrent is still open and says so (`updates\result.staged`); then BoltTorrent quits, the files change places (the old ones
-come back if anything fails), and it is started again. If there is no room, or the setup is damaged, BoltTorrent has not
-even closed.
+**On Windows** the file is `bolttorrent-setup.exe`, checked again right before it runs. Once it is downloaded, the setup unpacks its files
+beside the installed ones (`--update --prepare`, `<name>.new`), slowly and out of sight, so that the update itself has little left to do.
+`--update` compares each of them with its own list of sums again, unpacks what is not right, and says so while BoltTorrent is still open
+(`updates\result.staged`); then BoltTorrent makes way, the files change places (the old ones come back if anything fails), and the new one is
+started before the old files are cleared away. If there is no room, or the setup is damaged, BoltTorrent has not even closed.
+
+*Making way* (`crates/bolttorrent_desktop/src/handover.rs`): BoltTorrent saves everything, writes down what is open in its window
+(`handover.json` in the data folder), closes its engine and every port, and lets go of the data folder. Only its window stays, a still picture.
+The new one opens on what was written down, right behind it, and when it is drawn it tells the old one to go. Three events of Windows,
+named by the process, carry this (`crates/bolttorrent_winint/src/handover.rs`): `make-way` asks for it, `let-go` says that nothing is held any
+more, `taken-over` says that the window may go. `tools\deploy.ps1` asks the same way. Two engines never run at once: the new one needs
+the lock on the data folder first. If nobody comes in 40 seconds, the old one starts the program again itself, and 15 seconds later it goes.
+A version up to 2.8.2 knows nothing of this and quits as before.
 
 **On a Mac** the file is `bolttorrent-update-macos-arm64.tar.xz` or `…-x86_64.tar.xz`, by the Mac's processor and not by the app's:
 an Intel copy on Apple silicon becomes a native one. It is unpacked beside the old app's place, on the same volume, and
@@ -296,7 +305,8 @@ signed with the **old** key; sign the following ones with the new key, and remov
 `BOLTTORRENT_UPDATE_BASE=http://127.0.0.1:<port>` makes the app take updates from a folder on this
 computer, laid out like GitHub's (`/releases/latest/download/bolttorrent-update.json`,
 `/releases/download/v2.2.0/bolttorrent-setup.exe`). Only `127.0.0.1` is accepted, and the signature is
-checked all the same. `tools\update-test.ps1` does the whole round in a folder of its own, off screen:
+checked all the same. `tools\update-watch` measures what one sees of an update, moment by moment (its README says how).
+`tools\update-test.ps1` does the whole round in a folder of its own, off screen:
 installs one version, serves a higher one and watches the first become the second. `tools/mac/update-test.sh` is the same for a Mac,
 with a test app of its own identifier; it says how.
 
