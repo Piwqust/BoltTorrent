@@ -5,10 +5,12 @@
 //! 2. The file of a newer version for this system (`bolttorrent-setup.exe`; a Mac: the packed app; Linux:
 //!    the AppImage) is downloaded into `<data>\updates` (an AppImage: beside the old one) and kept only when
 //!    its size and SHA-256 are the signed ones.
-//!    What can be done while BoltTorrent runs is done now: the new files are unpacked and checked.
+//!    What can be done while BoltTorrent runs is done now: the new files are unpacked and checked
+//!    (Windows: beside the installed ones, `bolttorrent-setup --update --prepare`).
 //! 3. The rest is done once BoltTorrent has quit, by `bolttorrent-setup --update` or, on a Mac and Linux, by the
 //!    program itself as a helper (`mac`, `linux`): the new files take their place, everything goes back if a
-//!    step fails, and BoltTorrent is started again. That happens when the user presses the button;
+//!    step fails, and BoltTorrent is started again. (On Windows only the engine has quit by then: the
+//!    window stands until the new one's is there, `winint::handover`.) That happens when the user presses the button;
 //!    with [`UpdateMode::Auto`] also by itself, when nobody is looking: on quitting, at the next
 //!    start before there is a window, or after a while in the tray with nothing downloading (the
 //!    window decides that, `AppModel::update_alone`).
@@ -78,6 +80,9 @@ const TICK: Duration = Duration::from_secs(60);
 /// How long the button waits for the installer to unpack its files before BoltTorrent quits. After that
 /// it quits all the same: the installer is slow, not wrong.
 const UNPACKING: Duration = Duration::from_secs(20);
+/// How long unpacking a version that has just come may take: it is done for later, so there is time.
+#[cfg(windows)]
+const PREPARING: Duration = Duration::from_secs(180);
 /// An installer that has not reported for this long is not going to.
 const PATIENCE: u64 = 10 * 60;
 /// How many times one version is installed without being asked: a version that cannot be installed
@@ -565,7 +570,38 @@ impl Updates {
         if let Place::AppImage { file } = &self.place {
             linux::make_ready(&self.pack_path(&_m.version), file)?;
         }
+        // Not in the tests, whose installer is a few words.
+        #[cfg(windows)]
+        if let Place::Installed { sandbox } = &self.place
+            && !cfg!(test)
+        {
+            self.unpack_for_later(&self.pack_path(&_m.version), sandbox.as_deref()).await;
+        }
         Ok(())
+    }
+
+    /// The installer unpacks its files beside the installed ones, so that the update itself has only
+    /// names to change. When it does not work out the update unpacks them itself, as before.
+    #[cfg(windows)]
+    async fn unpack_for_later(&self, setup: &Path, sandbox: Option<&Path>) {
+        let mut args = vec!["--update".to_owned(), "--prepare".to_owned()];
+        if let Some(root) = sandbox {
+            args.extend(["--root".to_owned(), root.display().to_string()]);
+        }
+        let mut installer = match place::start_in_the_background(setup, &args) {
+            Ok(child) => child,
+            Err(e) => return tracing::info!("The new version is not unpacked yet: {e}"),
+        };
+        let until = Instant::now() + PREPARING;
+        while Instant::now() < until {
+            match installer.try_wait() {
+                Ok(None) => tokio::time::sleep(Duration::from_millis(50)).await,
+                Ok(Some(end)) if end.success() => return,
+                end => return tracing::info!("The new version is not unpacked yet: {end:?}"),
+            }
+        }
+        tracing::info!("The new version is not unpacked yet: it takes too long");
+        let _ = installer.kill();
     }
 
     /// What `install` is about to use is there, whole and the one that was signed.
@@ -638,6 +674,10 @@ impl Updates {
                 let _ = std::fs::remove_file(f.path());
             }
         }
+        #[cfg(windows)]
+        if self.installed() && !cfg!(test) {
+            place::clear_prepared();
+        }
         // On a Mac after an update this is the version before it: the new one runs, so it may go.
         #[cfg(target_os = "macos")]
         if let Place::Bundle { app } = &self.place {
@@ -647,6 +687,26 @@ impl Updates {
         if let Place::AppImage { file } = &self.place {
             linux::clear(file);
         }
+    }
+
+    /// The installer that started this run is still at work for a moment, tidying up, and holds its own
+    /// file, which `settle` could not take. False once there is nothing left to take.
+    fn sweep(&self) -> bool {
+        let current = &self.src.current;
+        if self.found.lock().is_some() || self.memo.lock().updated.as_ref().is_none_or(|(to, _)| to != current) {
+            return false;
+        }
+        let Ok(_job) = self.job.try_lock() else {
+            return false;
+        };
+        let left = |dir: &Path| {
+            let mut names = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.file_name());
+            names.any(|n| n.to_string_lossy().starts_with("bolttorrent-setup-"))
+        };
+        if left(&self.dir) {
+            self.clear_files();
+        }
+        left(&self.dir)
     }
 
     // ---- looking -----------------------------------------------------------------------------
@@ -945,7 +1005,7 @@ impl Updates {
                 tracing::warn!("The installer ended before BoltTorrent did (exit code {code:?})");
                 return Err(UpdateFault::Install(code));
             }
-            tokio::time::sleep(Duration::from_millis(30)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         Ok(())
     }
@@ -1234,6 +1294,15 @@ pub(crate) fn start(state: &Arc<AppState>) {
     state.rt.clone().spawn(async move {
         let u = &state.updates;
         u.settle().await;
+        let sweeper = state.clone();
+        state.rt.spawn(async move {
+            for _ in 0..10 {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                if !sweeper.updates.sweep() {
+                    break;
+                }
+            }
+        });
         let wait = if u.src.local { Duration::from_millis(300) } else { FIRST };
         tokio::time::sleep(wait).await;
         let mut failed: Option<Instant> = None;

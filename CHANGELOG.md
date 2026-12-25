@@ -9,6 +9,13 @@ commit that makes the change; tools/release.ps1 gives it the version and the dat
 its cover and a link to its story (docs/releases), then the items under "###" headings. bolttorrent-sign puts the
 items into the signed update file. -->
 
+## Next
+
+### The window
+
+- A new version is unpacked as soon as it is downloaded, so the update itself begins at once, and one that waited for the next start of
+  BoltTorrent goes in sooner. This is for Windows too.
+
 ## 2.8.2 — 2026-12-25
 
 ![BoltTorrent 2.8.2: every torrent has a face](docs/media/releases/2.8.2/cover.png)
