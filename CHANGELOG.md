@@ -18,6 +18,10 @@ items into the signed update file. -->
   round, the eye blinks. Under a press an icon gets a little smaller. Each moves once and stands still again; with animations off nothing
   moves.
 
+### Statistics and awards
+
+- The card over the chart opens and shuts softly when a day has more or less to tell, instead of jumping to another height.
+
 ## 2.8.2 — 2026-12-25
 
 ![BoltTorrent 2.8.2: every torrent has a face](docs/media/releases/2.8.2/cover.png)

@@ -5,7 +5,8 @@
 //!
 //! Under the pointer a column lights up and the others step back, and a card tells its numbers. The
 //! light and the card run after the pointer and are with it in about a tenth of a second, so a quick
-//! hand sees them glide and never waits for them. A press and a pull along the days adds them up; the
+//! hand sees them glide and never waits for them. A day with more to tell has a taller card, and that grows
+//! and shrinks on the same way (round 46: «увеличивается по высоте, нет никакой анимации»). A press and a pull along the days adds them up; the
 //! sum stays until the next press, or Esc.
 
 use std::{
@@ -41,7 +42,7 @@ use super::{
     chart::{CHART_H, bucket_name, tick},
     data::{Bucket, Records, Sum, Unit, month_name},
     scale::Scale,
-    ui::{Skin, bubble, bubble_line, em},
+    ui::{Skin, bubble_line, em, shell, told_in},
 };
 
 /// Under the columns: the marks of their days, then the days' names.
@@ -51,11 +52,15 @@ const NAMES: f32 = 16.;
 pub const PLOT_H: f32 = CHART_H + LANE + 4. + NAMES;
 /// The width of a column's card, in heights of its letters.
 const CARD_W: f32 = 21.2;
+/// Its two hairlines.
+const EDGES: f32 = 2.;
 /// The first growth: how far behind the first column the last one starts, as a share of one
 /// column's growth.
 const STAGGER: f32 = 0.35;
 /// What runs after the pointer has nine tenths of its way behind it after 2.3 of these.
 const RUN: Duration = Duration::from_millis(36);
+/// The card's lower edge runs a little behind the rest: a part that opens is seen opening.
+const OPEN: Duration = Duration::from_millis(48);
 /// The lights come as quickly and go a little slower.
 const LIGHT: Duration = Duration::from_millis(34);
 const DARK: Duration = Duration::from_millis(52);
@@ -224,6 +229,18 @@ pub struct Plot {
     right: bool,
     /// What the card tells, kept while it goes.
     told: Option<Span>,
+    /// How tall the card is, and how tall what it tells makes it (`Plot::need`).
+    tall: f32,
+    need: Option<Need>,
+}
+
+/// The height of the card that tells of `told`, as long as the sheet and the size of the letters are these.
+#[derive(Clone)]
+struct Need {
+    told: Span,
+    sheet: Rc<Sheet>,
+    letters: Pixels,
+    tall: f32,
 }
 
 /// A step of `at` toward `to` after `dt`: quick at first, and there once it is within `near`.
@@ -285,6 +302,8 @@ impl Plot {
             card: 0.,
             right: true,
             told: None,
+            tall: 0.,
+            need: None,
         }
     }
 
@@ -340,6 +359,12 @@ impl Plot {
         }
     }
 
+    /// The card's height, and the one it goes to.
+    #[cfg(test)]
+    pub fn height(&self) -> (f32, f32) {
+        (self.tall, self.need.as_ref().map_or(0., |n| n.tall))
+    }
+
     /// The pointer went to column `at`: over the plot, or pulling from it.
     fn moved(&mut self, over: bool, at: usize, held: bool, cx: &mut Context<Self>) {
         if !held {
@@ -383,13 +408,33 @@ impl Plot {
         (t < 1.).then_some(t)
     }
 
+    /// How tall the card that tells of `told` wants to be. It is laid out for that once, not in each frame.
+    fn need(&mut self, sheet: &Rc<Sheet>, told: Span, card_w: f32, window: &mut Window, cx: &mut Context<Self>) -> f32 {
+        let letters = theme::fs(11.5);
+        if let Some(n) = &self.need
+            && (n.told, n.letters) == (told, letters)
+            && Rc::ptr_eq(&n.sheet, sheet)
+        {
+            return n.tall;
+        }
+        let room = size(AvailableSpace::Definite(px(card_w - EDGES)), AvailableSpace::MinContent);
+        let lines = card(sheet, told).w(px(card_w - EDGES)).into_any_element().layout_as_root(room, window, cx);
+        let tall = lines.height.as_f32() + EDGES;
+        self.need = Some(Need { told, sheet: sheet.clone(), letters, tall });
+        tall
+    }
+
+    /// Brings the card's lower edge toward `to`. True: it is not there yet.
+    fn open(&mut self, to: f32, dt: f32, fresh: bool, still: bool) -> bool {
+        self.tall = if fresh || still { to } else { run(self.tall, to, dt, OPEN, 0.3) };
+        self.tall != to
+    }
+
     /// Brings all that moves one frame further. True: it is not there yet.
-    fn step(&mut self, sheet: &Sheet, card_w: f32, w: f32, now: Instant, still: bool) -> bool {
+    fn step(&mut self, sheet: &Sheet, card_w: f32, w: f32, now: Instant, dt: f32, still: bool) -> bool {
         let n = sheet.buckets.len();
         let on = (self.range.map(sorted)).or(self.hover.map(|i| (i, i))).filter(|_| !sheet.modal && n > 0);
         let on = on.map(|(a, b)| (a.min(n - 1), b.min(n - 1)));
-        // After a rest the first step is one of a usual frame.
-        let dt = self.last.map_or(1. / 120., |last| (now - last).as_secs_f32()).min(0.05);
         self.light.resize(n, 0.);
         let slot = 1. / n.max(1) as f32;
         let edges = |(a, b): Span| [a as f32 * slot, (b + 1) as f32 * slot];
@@ -469,7 +514,15 @@ impl Plot {
         let still = cx.reduce_motion();
         let grow = self.growth(sheet.any(), still);
         let card_w = em(11.5, CARD_W).as_f32();
-        let moving = self.step(&sheet, card_w, w, Instant::now(), still);
+        let now = Instant::now();
+        // After a rest the first step is one of a usual frame.
+        let dt = self.last.map_or(1. / 120., |last| (now - last).as_secs_f32()).min(0.05);
+        let fresh = self.lit <= 0.02;
+        let mut moving = self.step(&sheet, card_w, w, now, dt, still);
+        if let Some(told) = self.told {
+            let need = self.need(&sheet, told, card_w, window, cx);
+            moving |= self.open(need, dt, fresh, still);
+        }
         if moving || grow.is_some() {
             window.request_animation_frame();
         } else {
@@ -486,7 +539,16 @@ impl Plot {
         let card = self.told.map(|told| {
             let nudge = motion::DROP * (1. - self.lit) * if self.right { -1. } else { 1. };
             let left = gutter + self.card * w + nudge;
-            let card = card(&sheet, told).left(px(left)).top(px(4.)).opacity(self.lit);
+            let skin = &sheet.skin;
+            // The box has the height of this moment; what it tells is whole from the first, and what has no
+            // room yet comes into sight as the box opens.
+            let card = shell(skin)
+                .left(px(left))
+                .top(px(4.))
+                .w(px(card_w))
+                .h(px(self.tall))
+                .opacity(self.lit)
+                .child(div().size_full().overflow_hidden().child(card(&sheet, told).w(px(card_w - EDGES))));
             // An element of its own size, so that what is in it knows where it stands.
             div().relative().size_full().child(card).into_any_element()
         });
@@ -843,7 +905,8 @@ fn columns(unit: Unit, n: u64) -> String {
 
 /// The card of a column, or of several added up: its name and what moved in it, by network where
 /// they are told apart. Everything adds the ratio, the peak and the peers; one direction its share
-/// of the period; several their average; and what happened on those days at the end.
+/// of the period; several their average; and what happened on those days at the end. Without its ground: that
+/// is `shell`, and its height is on the way from the last card's to this one's.
 fn card(a: &Sheet, (from, to): Span) -> Div {
     let (skin, p) = (&a.skin, &a.skin.p);
     let of = &a.buckets[from..=to];
@@ -853,7 +916,7 @@ fn card(a: &Sheet, (from, to): Span) -> Div {
     let many = of.len() as u64;
     let s = of.iter().skip(1).fold(first.sum, |sum, b| sum.and(&b.sum));
     let name = if many == 1 { bucket_name(first, a.unit) } else { span_name(a, first, last) };
-    let card = bubble(skin).w(em(11.5, CARD_W)).child(
+    let card = told_in(skin).child(
         div()
             .mb(px(2.))
             .flex()
@@ -1054,6 +1117,21 @@ mod tests {
             assert_eq!(Column::of(&b, split, Flow::Down).whole(), (40., 0.));
         }
         assert_eq!(Column::of(&b, true, Flow::Up).up, [60., 40., 0.]);
+    }
+
+    /// A part that opens is seen opening, and does not keep anybody waiting.
+    #[test]
+    fn the_card_opens_in_a_moment() {
+        for rate in [60., 144., 240.] {
+            let (mut at, mut t) = (180_f32, 0.);
+            while t < 0.15 {
+                let next = run(at, 220., 1. / rate, OPEN, 0.3);
+                assert!(next - at < 14., "{rate} a second: {} px at once", next - at);
+                at = next;
+                t += 1. / rate;
+            }
+            assert!(at > 217., "{rate} a second: {at}");
+        }
     }
 
     /// The card is with the pointer in a tenth of a second, whatever the screen's rate, and never

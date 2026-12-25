@@ -279,3 +279,40 @@ fn the_card_glides_and_rests(cx: &mut TestAppContext) {
     }
     assert!(!moving(&mut w));
 }
+
+/// A day with more to tell opens its part of the card, and a day with less shuts it: the height is on
+/// its way for a moment (the owner, round 46: «увеличивается по высоте, нет никакой анимации»).
+#[gpui_kit::test]
+fn the_card_grows_with_what_it_tells(cx: &mut TestAppContext) {
+    let (mut w, plot) = thirty_days(cx, Look::Tablo);
+    w.update_model(|m, cx| {
+        let mut a = m.prefs.appearance.clone();
+        a.motion = MotionPref::Full;
+        m.set_appearance(a, cx);
+    });
+    let page = page(&mut w);
+    let height = |w: &mut Win| w.cx.update(|_, cx| page.read(cx).card_height(cx));
+    let rest = |w: &mut Win| {
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            w.frames(1);
+        }
+    };
+    let mut tall = Vec::new();
+    for i in 0..30 {
+        walk_to(&mut w, column(plot, i, 60.), false);
+        tall.push(height(&mut w).1);
+    }
+    let (low, high) = ((0..30).min_by(|a, b| tall[*a].total_cmp(&tall[*b])).unwrap(), (0..30).max_by(|a, b| tall[*a].total_cmp(&tall[*b])).unwrap());
+    assert!(tall[high] > tall[low] + 15., "{tall:?}");
+    for (from, to) in [(low, high), (high, low)] {
+        walk_to(&mut w, column(plot, from, 60.), false);
+        rest(&mut w);
+        assert_eq!(height(&mut w), (tall[from], tall[from]));
+        walk_to(&mut w, column(plot, to, 60.), false);
+        let (now, want) = height(&mut w);
+        assert!(want == tall[to] && (now - want).abs() > 1., "it does not jump: {now} of {want}");
+        rest(&mut w);
+        assert_eq!(height(&mut w).0, tall[to]);
+    }
+}
