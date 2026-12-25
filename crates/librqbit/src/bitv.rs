@@ -9,10 +9,11 @@ use std::{
 
 use anyhow::Context;
 use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice, vec::BitVec};
-use tokio::sync::Notify;
+use parking_lot::Mutex;
+use tokio::{sync::Notify, time::Instant};
 use tracing::debug_span;
 
-use crate::{chunk_tracker::Unread, spawn_utils::BlockingSpawner};
+use crate::{chunk_tracker::Unread, on_demand::OnDemand, spawn_utils::BlockingSpawner};
 
 mod saved;
 pub(crate) use saved::{part_filename, read_part, remove_if_there, write_whole};
@@ -111,9 +112,8 @@ const LONGEST_REST: Duration = Duration::from_secs(10);
 
 pub struct DiskBackedBitV {
     bv: BitBox<u8, Msb0>,
-    flush_tx: tokio::sync::mpsc::UnboundedSender<DiskFlushRequest>,
+    flusher: Arc<Flusher>,
     data: Option<DataFlusher>,
-    pending: Arc<PendingFlushes>,
     /// Changed since the last flush.
     changed: bool,
     /// The pieces that wait for their check (issue #32).
@@ -122,7 +122,7 @@ pub struct DiskBackedBitV {
 
 impl Drop for DiskBackedBitV {
     fn drop(&mut self) {
-        if self.changed && self.flush_tx.send(self.request(false)).is_err() {
+        if self.changed && self.flusher.send(self.request(false)).is_err() {
             tracing::warn!("error flushing bitv on drop: flusher task is dead")
         }
     }
@@ -138,7 +138,7 @@ impl DiskBackedBitV {
             saved: Saved::new(&self.bv, self.unread.as_ref()),
             data: self.data.clone(),
             can_wait,
-            _pending: self.pending.start(),
+            _pending: self.flusher.pending.start(),
         }
     }
 
@@ -179,82 +179,145 @@ impl DiskBackedBitV {
 
     fn over(
         filename: PathBuf,
-        mut file: SavedFile,
+        file: SavedFile,
         bv: BitBox<u8, Msb0>,
         unread: Option<Unread>,
         spawner: BlockingSpawner,
         pending: Arc<PendingFlushes>,
     ) -> Self {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DiskFlushRequest>();
-        let flushes = pending.clone();
-        librqbit_core::spawn_utils::spawn(
-            debug_span!("diskbitv-flusher", ?filename),
-            format!("DiskBackedBitV::flusher {filename:?}"),
-            async move {
-                let mut failing = false;
-                let mut rested = tokio::time::Instant::now();
-                loop {
-                    let Some(mut req) = rx.recv().await else {
-                        break;
-                    };
-                    // The last request has the pieces of all before it.
-                    while req.can_wait {
-                        tokio::select! {
-                            biased;
-                            next = rx.recv() => match next {
-                                Some(next) => req = next,
-                                None => break,
-                            },
-                            _ = tokio::time::sleep_until(rested) => break,
-                            _ = flushes.closing() => break,
-                        }
-                    }
-                    while let Ok(next) = rx.try_recv() {
-                        req = next;
-                    }
-
-                    if let Some(data) = req.data.take() {
-                        let started = tokio::time::Instant::now();
-                        // Waits for the disk: not in the way of reads and writes, which share
-                        // the spawner's places.
-                        let flushed = tokio::task::spawn_blocking(move || data())
-                            .await
-                            .context("the flusher of the data stopped")
-                            .and_then(|r| r);
-                        if let Err(e) = flushed {
-                            if !std::mem::replace(&mut failing, true) {
-                                tracing::warn!(?filename, "the checked pieces are not saved: {e:#}");
-                            }
-                            continue;
-                        }
-                        failing = false;
-                        let rest = started.elapsed() * REST_AFTER_FLUSH;
-                        rested = tokio::time::Instant::now() + rest.min(LONGEST_REST);
-                    }
-
-                    if let Err(e) = spawner
-                        .block_in_place_with_semaphore(|| file.write(&req.saved))
-                        .await
-                    {
-                        tracing::error!(?filename, "error writing to bitv: {e:#}");
-                        if let Err(e) = file.remove() {
-                            tracing::error!(?filename, "error removing bitv: {e:#}");
-                        }
-                        break;
-                    }
-                }
-
-                Ok::<_, anyhow::Error>(())
-            },
-        );
+        let keeper = Keeper { filename, file, rested: Instant::now(), failing: false };
+        let flusher = Arc::new(Flusher {
+            next: Mutex::new(None),
+            news: Notify::new(),
+            at_work: OnDemand::default(),
+            keeper: Mutex::new(Some(keeper)),
+            dead: AtomicBool::new(false),
+            spawner,
+            pending,
+            rt: tokio::runtime::Handle::current(),
+        });
         Self {
             bv,
-            flush_tx: tx,
+            flusher,
             data: None,
-            pending,
             changed: false,
             unread,
         }
+    }
+}
+
+/// What saves the pieces of one torrent. A task does it, while there is something to save (`crate::on_demand`).
+struct Flusher {
+    /// What is to be saved next: the last request has the pieces of all before it.
+    next: Mutex<Option<DiskFlushRequest>>,
+    news: Notify,
+    at_work: OnDemand,
+    /// With whoever is at work.
+    keeper: Mutex<Option<Keeper>>,
+    /// The file could not be written: nothing is saved any more.
+    dead: AtomicBool,
+    spawner: BlockingSpawner,
+    pending: Arc<PendingFlushes>,
+    /// The last request comes from wherever the torrent is dropped.
+    rt: tokio::runtime::Handle,
+}
+
+struct Keeper {
+    filename: PathBuf,
+    file: SavedFile,
+    /// No flush of the data before this, unless it cannot wait.
+    rested: Instant,
+    /// The data could not be flushed the last time.
+    failing: bool,
+}
+
+impl Flusher {
+    fn send(self: &Arc<Self>, mut request: DiskFlushRequest) -> anyhow::Result<()> {
+        {
+            let mut next = self.next.lock();
+            // Under the lock: whoever gives up empties it after it has said so.
+            anyhow::ensure!(!self.dead.load(Ordering::SeqCst), "flusher task is dead");
+            request.can_wait &= next.as_ref().is_none_or(|n| n.can_wait);
+            *next = Some(request);
+        }
+        if self.at_work.call() {
+            let _in = self.rt.enter();
+            let flusher = self.clone();
+            librqbit_core::spawn_utils::spawn(debug_span!("diskbitv-flusher"), "diskbitv-flusher", async move {
+                flusher.work().await;
+                Ok::<_, anyhow::Error>(())
+            });
+        } else {
+            self.news.notify_one();
+        }
+        Ok(())
+    }
+
+    async fn work(&self) {
+        let Some(mut keeper) = self.keeper.lock().take() else { return };
+        loop {
+            let next = self.next.lock().take();
+            let Some(request) = next else {
+                *self.keeper.lock() = Some(keeper);
+                if self.at_work.rest() {
+                    return;
+                }
+                match self.keeper.lock().take() {
+                    Some(k) => keeper = k,
+                    None => return,
+                }
+                continue;
+            };
+            if let Err(e) = self.save(&mut keeper, request).await {
+                let filename = &keeper.filename;
+                tracing::error!(?filename, "error writing to bitv: {e:#}");
+                if let Err(e) = keeper.file.remove() {
+                    tracing::error!(?filename, "error removing bitv: {e:#}");
+                }
+                self.dead.store(true, Ordering::SeqCst);
+                self.next.lock().take();
+                return;
+            }
+        }
+    }
+
+    async fn save(&self, keeper: &mut Keeper, mut req: DiskFlushRequest) -> anyhow::Result<()> {
+        while req.can_wait {
+            tokio::select! {
+                biased;
+                _ = self.news.notified() => {
+                    if let Some(next) = self.next.lock().take() {
+                        req = next;
+                    }
+                }
+                _ = tokio::time::sleep_until(keeper.rested) => break,
+                _ = self.pending.closing() => break,
+            }
+        }
+        if let Some(next) = self.next.lock().take() {
+            req = next;
+        }
+        if let Some(data) = req.data.take() {
+            let started = Instant::now();
+            // Waits for the disk: not in the way of reads and writes, which share
+            // the spawner's places.
+            let flushed = tokio::task::spawn_blocking(move || data())
+                .await
+                .context("the flusher of the data stopped")
+                .and_then(|r| r);
+            if let Err(e) = flushed {
+                if !std::mem::replace(&mut keeper.failing, true) {
+                    let filename = &keeper.filename;
+                    tracing::warn!(?filename, "the checked pieces are not saved: {e:#}");
+                }
+                return Ok(());
+            }
+            keeper.failing = false;
+            let rest = started.elapsed() * REST_AFTER_FLUSH;
+            keeper.rested = Instant::now() + rest.min(LONGEST_REST);
+        }
+        let file = &mut keeper.file;
+        self.spawner.block_in_place_with_semaphore(|| file.write(&req.saved)).await
     }
 }
 
@@ -296,10 +359,7 @@ impl BitV for DiskBackedBitV {
     }
 
     fn flush(&mut self, flush_async: bool) -> anyhow::Result<()> {
-        self.flush_tx
-            .send(self.request(flush_async))
-            .ok()
-            .context("flusher task is dead")?;
+        self.flusher.send(self.request(flush_async))?;
         self.changed = false;
         Ok(())
     }
