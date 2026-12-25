@@ -389,18 +389,26 @@ impl TorrentStateLive {
         }
     }
 
-    /// Waits for the time of the calls that are planned. With none to make it ends.
+    /// Waits for the time of the calls that are planned, and of the peers that are tried again (`retries`). With none
+    /// to make it ends.
     async fn task_call_back(self: Arc<Self>) -> crate::Result<()> {
         loop {
             let changed = self.useful.changed.notified();
-            let Some(at) = self.useful.next_call().filter(|_| !self.calls_put_off()) else {
+            let call = self.useful.next_call().filter(|_| !self.calls_put_off());
+            let retry = self.retries.next();
+            let Some(at) = call.into_iter().chain(retry).min() else {
                 if self.calling.rest() {
                     return Ok(());
                 }
                 continue;
             };
             tokio::select! {
-                () = tokio::time::sleep_until(at.into()) => self.call_due(),
+                () = tokio::time::sleep_until(at.into()) => {
+                    if call.is_some_and(|call| call <= Instant::now()) {
+                        self.call_due();
+                    }
+                    self.retry_due()?;
+                }
                 () = changed => {}
             }
         }

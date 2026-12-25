@@ -51,6 +51,7 @@ pub mod stats;
 mod file_check;
 mod hash_first;
 mod rest_check;
+mod retries;
 pub(crate) mod speed;
 mod superseed;
 mod v2_hashes;
@@ -269,6 +270,8 @@ pub struct TorrentStateLive {
     /// waits for their time to come (`Self::task_call_back`).
     useful: Arc<crate::peer_book::TorrentPeers>,
     calling: OnDemand,
+    /// The peers that are tried again after a pause; the same task waits for them.
+    retries: retries::Retries,
 
     /// BoltTorrent (issue #37): this run's blocks in the session's read cache.
     cached: cached_reads::CachedReads,
@@ -415,6 +418,7 @@ impl TorrentStateLive {
             bad_senders: Default::default(),
             useful: session.peer_book.of(paused.shared.info_hash),
             calling: Default::default(),
+            retries: Default::default(),
             cached: cached_reads::CachedReads::new(
                 session.read_cache.clone(),
                 lengths.total_pieces(),
@@ -2380,52 +2384,7 @@ impl PeerHandler {
             if cfg!(feature = "_disable_reconnect_test") {
                 return Ok(());
             }
-            self.state
-                .peers
-                .with_peer_mut(handle, "retrying", |p| p.retrying = p.is_idle());
-            self.state.clone().spawn(
-                debug_span!(
-                    parent: self.state.shared.span.clone(),
-                    "wait_for_peer",
-                    peer = ?handle,
-                    duration = format!("{dur:?}")
-                ),
-                format!("[{}][addr={}]wait_for_peer", self.state.shared.id, handle),
-                async move {
-                    trace!("waiting to reconnect again");
-                    tokio::time::sleep(dur).await;
-                    trace!("finished waiting");
-                    let should_requeue = self
-                        .state
-                        .peers
-                        .with_peer_mut(handle, "dead_to_queued", |peer| {
-                            match peer.get_state() {
-                                PeerState::Dead => {
-                                    peer.set_state(PeerState::Queued, &self.state.peers);
-                                    true
-                                }
-                                // Peer reconnected (e.g. via incoming connection) while we were
-                                // waiting. No need to queue - it's already connected or queued.
-                                PeerState::Live(_)
-                                | PeerState::Connecting(_)
-                                | PeerState::Queued => {
-                                    trace!(
-                                        state = peer.get_state().name(),
-                                        "peer is no longer dead, skipping requeue"
-                                    );
-                                    false
-                                }
-                                // Don't need this peer anymore.
-                                PeerState::NotNeeded => false,
-                            }
-                        })
-                        .unwrap_or(false);
-                    if should_requeue {
-                        self.state.dial(handle, false)?;
-                    }
-                    Ok::<_, Error>(())
-                },
-            );
+            self.state.retry_in(handle, dur);
         } else {
             debug!("dropping peer, backoff exhausted");
             self.state.peers.drop_peer(handle);
