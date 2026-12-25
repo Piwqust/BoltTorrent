@@ -15,7 +15,7 @@ use crate::{
     i18n::{L, Lf},
     theme::{self, KeyStop as _, Words as _, Palette, glyph},
     views::{
-        dialogs::{Btn, Size, btn, check, glyph_el, input_frame, select, spinner, tip},
+        dialogs::{Btn, Size, btn, check, glyph_el, input_frame, select, select_capped, spinner, tip},
         popup,
         rss::{ibtn, text_scale},
         search_filter as sf,
@@ -76,6 +76,30 @@ impl SearchView {
             }),
             self.menus.open == Some("sx-cat"),
         );
+        let providers = self.provider_choices();
+        let chosen = self.selected_provider(&providers);
+        let labels: Vec<String> = providers.iter().map(|(_, label)| label.clone()).collect();
+        let scopes: Vec<_> = providers.into_iter().map(|(scope, _)| scope).collect();
+        let provider = select_capped(
+            "sx-src",
+            &labels,
+            chosen,
+            36.,
+            190.,
+            336.,
+            Some(2),
+            p,
+            window,
+            cx,
+            |this: &mut Self| &mut this.menus,
+            Rc::new(move |this: &mut Self, i, _, cx| {
+                if let Some(scope) = scopes.get(i) {
+                    this.scope = scope.clone();
+                }
+                cx.notify();
+            }),
+            self.menus.open == Some("sx-src"),
+        );
         let history = (!self.history.is_empty()).then(|| {
             ibtn("sx-hist", glyph::HISTORY, 28., L("Recent searches", "Недавние запросы"), false, p)
                 .on_click(cx.listener(|this, e: &gpui_kit::ClickEvent, window, cx| {
@@ -124,13 +148,14 @@ impl SearchView {
                     .children(history),
             )
             .child(category)
+            .child(provider)
             .child(go)
     }
 
     /// `.fx-tabs`: a tab per search with its count; × or a middle click closes it. One search
     /// needs none: the box says what it is.
     pub(super) fn tab_strip(&self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
-        if self.tabs.len() < 2 {
+        if self.tabs.is_empty() {
             return None;
         }
         let middle = self

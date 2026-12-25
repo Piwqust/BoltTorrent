@@ -8,7 +8,7 @@ use bolttorrent_services::{ARCHIVE, archive_on};
 
 use crate::api::{
     IndexerError, PluginSearchPage, PluginSettings, PluginUpdated, PluginsView, PythonState,
-    PythonStatus, SavedFilter, SavedTab, SearchPlugin, SearchResult, SearchSession,
+    PythonStatus, SavedFilter, SavedTab, SearchPlugin, SearchResult, SearchScope, SearchSession,
 };
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -189,11 +189,12 @@ impl DemoPlugins {
             jobs: Vec::new(),
         };
         // One tab kept from the last time, with its results.
-        let results = me.matching("big buck bunny", "all", now);
+        let results = me.matching("big buck bunny", "all", now, true);
         me.session = SearchSession {
             tabs: vec![SavedTab {
                 query: "big buck bunny".into(),
                 category: "all".into(),
+                scope: SearchScope::default(),
                 results,
                 filter: SavedFilter::default(),
             }],
@@ -279,7 +280,13 @@ impl DemoPlugins {
         }]
     }
 
-    fn matching(&self, query: &str, category: &str, now: u64) -> Vec<SearchResult> {
+    fn matching(
+        &self,
+        query: &str,
+        category: &str,
+        now: u64,
+        enabled_only: bool,
+    ) -> Vec<SearchResult> {
         let words: Vec<String> = query
             .to_lowercase()
             .split_whitespace()
@@ -290,7 +297,8 @@ impl DemoPlugins {
             .filter(|(pid, title, ..)| {
                 let p = self.plugins.iter().find(|p| p.id == *pid);
                 p.is_some_and(|p| {
-                    p.enabled && (category == "all" || p.categories.iter().any(|c| c == category))
+                    (!enabled_only || p.enabled)
+                        && (category == "all" || p.categories.iter().any(|c| c == category))
                 }) && words
                     .iter()
                     .all(|w| title.to_lowercase().contains(w.as_str()))
@@ -319,19 +327,36 @@ impl DemoPlugins {
             .collect()
     }
 
-    /// Searches with the plugins that are on, the built-in source when it is asked, and `more`
-    /// (the indexers). «slow» in the query: one source never answers; «fail»: one fails.
-    pub fn start(&mut self, query: &str, category: &str, more: Vec<Source>) -> u64 {
+    /// Searches the sources in `scope` and `more` (the indexers). «slow» in the query: one source
+    /// never answers; «fail»: one fails.
+    pub fn start(
+        &mut self,
+        query: &str,
+        category: &str,
+        scope: SearchScope,
+        more: Vec<Source>,
+    ) -> u64 {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let words = |w: &&str| !["slow", "fail"].contains(w);
         let (slow, fail) = (query.contains("slow"), query.contains("fail"));
         let bare = query.split_whitespace().filter(words).collect::<Vec<_>>().join(" ");
-        let others = !more.is_empty() || self.plugins.iter().any(|p| p.enabled && p.error.is_none());
+        let enabled_only = matches!(scope, SearchScope::Enabled);
+        let picked: Vec<SearchPlugin> = match &scope {
+            SearchScope::Enabled => self.plugins.iter().filter(|p| p.enabled).cloned().collect(),
+            SearchScope::All => self.plugins.clone(),
+            SearchScope::Plugin(id) => self.plugins.iter().filter(|p| p.id == *id).cloned().collect(),
+            SearchScope::Archive | SearchScope::Indexer(_) => Vec::new(),
+        };
+        let others = !more.is_empty() || picked.iter().any(|p| p.error.is_none());
         let mut sources = more;
-        let found = self.matching(&bare, category, now);
-        for p in self.plugins.iter().filter(|p| p.enabled) {
+        let found = if picked.is_empty() {
+            Vec::new()
+        } else {
+            self.matching(&bare, category, now, enabled_only)
+        };
+        for p in picked {
             if p.error.is_none() && category != "all" && !p.categories.iter().any(|c| c == category) {
                 continue;
             }
@@ -354,7 +379,12 @@ impl DemoPlugins {
                 error: broken,
             });
         }
-        if archive_on(self.settings.archive, others) && category != "anime" {
+        let archive_too = match scope {
+            SearchScope::Enabled => archive_on(self.settings.archive, others) && category != "anime",
+            SearchScope::All | SearchScope::Archive => category != "anime",
+            SearchScope::Indexer(_) | SearchScope::Plugin(_) => false,
+        };
+        if archive_too {
             let hits = self.archive(&bare, now);
             sources.push(Source {
                 name: ARCHIVE.into(),
@@ -458,14 +488,14 @@ mod tests {
     #[test]
     fn the_demo_streams_and_stops() {
         let mut d = DemoPlugins::new();
-        let job = d.start("ubuntu", "all", Vec::new());
+        let job = d.start("ubuntu", "all", SearchScope::Enabled, Vec::new());
         let first = d.poll(job, 0).unwrap();
         assert!(first.running > 0 && first.hits.is_empty());
         d.stop(job);
         let after = d.poll(job, 0).unwrap();
         assert_eq!(after.running, 0);
         // The broken plugin is enabled, so it says so; the disabled one doesn't search.
-        let job = d.start("night", "movies", Vec::new());
+        let job = d.start("night", "movies", SearchScope::Enabled, Vec::new());
         std::thread::sleep(Duration::from_millis(50));
         d.stop(job);
         assert!(
@@ -475,6 +505,19 @@ mod tests {
                 .iter()
                 .all(|h| h.indexer != "Public Domain Torrents")
         );
+        let job = d.start("night", "movies", SearchScope::Archive, Vec::new());
+        let page = d.poll(job, 0).unwrap();
+        assert_eq!((page.asked, page.waiting), (1, vec![ARCHIVE.to_owned()]));
+        d.stop(job);
+        let job = d.start(
+            "night",
+            "movies",
+            SearchScope::Plugin("publicdomain".into()),
+            Vec::new(),
+        );
+        let page = d.poll(job, 0).unwrap();
+        assert_eq!((page.asked, page.waiting), (1, vec!["Public Domain Torrents".to_owned()]));
+        d.stop(job);
         assert_eq!(d.session.tabs[0].results.len(), 1);
         assert_eq!(d.update().len(), 1);
         assert!(d.update().is_empty());

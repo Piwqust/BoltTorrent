@@ -200,6 +200,8 @@ pub struct SavedTab {
     #[serde(default)]
     pub category: String,
     #[serde(default)]
+    pub scope: crate::find::SearchScope,
+    #[serde(default)]
     pub results: Vec<Hit>,
     #[serde(default)]
     pub filter: SavedFilter,
@@ -259,6 +261,13 @@ impl Job {
     }
 }
 
+/// Which installed plugins a search asks.
+pub(crate) enum Pick {
+    Enabled,
+    All,
+    Only(Vec<String>),
+}
+
 /// The plugins one search asks.
 pub(crate) struct Chosen {
     list: Vec<SearchPlugin>,
@@ -270,6 +279,15 @@ pub(crate) struct Chosen {
 }
 
 impl Chosen {
+    pub(crate) fn empty() -> Self {
+        Self {
+            list: Vec::new(),
+            failed: Vec::new(),
+            runner: None,
+            usable: false,
+        }
+    }
+
     pub(crate) fn usable(&self) -> bool {
         self.usable
     }
@@ -696,7 +714,8 @@ impl Plugins {
         only: Option<Vec<String>>,
     ) -> anyhow::Result<u64> {
         let cat = meta::category(category).unwrap_or("all");
-        let (chosen, no_python) = self.pick(cat, only).await;
+        let pick = only.map_or(Pick::Enabled, Pick::Only);
+        let (chosen, no_python) = self.pick(cat, pick).await;
         if let Some(e) = no_python {
             return Err(e);
         }
@@ -705,9 +724,10 @@ impl Plugins {
         Ok(id)
     }
 
-    /// The plugins that are on and know `cat`. Without a Python to run them they are one error.
-    pub(crate) async fn chosen(&self, cat: &str) -> Chosen {
-        let (mut chosen, no_python) = self.pick(cat, None).await;
+    /// The plugins that know `cat`, selected by `pick`. Without a Python to run them they are one
+    /// error.
+    pub(crate) async fn chosen(&self, cat: &str, pick: Pick) -> Chosen {
+        let (mut chosen, no_python) = self.pick(cat, pick).await;
         if let Some(e) = no_python {
             let names: Vec<String> = chosen.names().collect();
             let error = format!("{e:#}");
@@ -718,14 +738,15 @@ impl Plugins {
     }
 
     /// The plugins of a search, and why they cannot run when they cannot.
-    async fn pick(&self, cat: &str, only: Option<Vec<String>>) -> (Chosen, Option<anyhow::Error>) {
+    async fn pick(&self, cat: &str, pick: Pick) -> (Chosen, Option<anyhow::Error>) {
         let chosen: Vec<SearchPlugin> = self
             .list()
             .await
             .into_iter()
-            .filter(|p| match &only {
-                Some(ids) => ids.contains(&p.id),
-                None => p.enabled,
+            .filter(|p| match &pick {
+                Pick::Enabled => p.enabled,
+                Pick::All => true,
+                Pick::Only(ids) => ids.contains(&p.id),
             })
             .collect();
         // Plugins that don't load are named in the errors rather than left out silently.
@@ -1174,6 +1195,7 @@ mod tests {
             tabs: vec![SavedTab {
                 query: "ubuntu".into(),
                 category: "software".into(),
+                scope: crate::find::SearchScope::default(),
                 results: vec![hit.clone()],
                 filter: SavedFilter::default(),
             }],

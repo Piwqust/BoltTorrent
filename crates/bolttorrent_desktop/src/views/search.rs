@@ -22,7 +22,7 @@ use crate::views::after::After as _;
 use crate::{
     api::{
         Indexer, IndexerError, Kind, PluginSearchPage, PluginsView, PythonState, SavedFilter,
-        SavedTab, SearchResult, SearchSession, Source,
+        SavedTab, SearchPlugin, SearchResult, SearchScope, SearchSession, Source,
     },
     i18n::{L, Lf},
     model::{AppModel, Gate, ToastTone},
@@ -96,6 +96,7 @@ struct Tab {
     id: u64,
     query: String,
     category: String,
+    scope: SearchScope,
     results: Vec<SearchResult>,
     /// The sources that did not answer.
     errors: Vec<IndexerError>,
@@ -128,6 +129,7 @@ impl Tab {
             id,
             query,
             category,
+            scope: SearchScope::Enabled,
             results: Vec::new(),
             errors: Vec::new(),
             starting: false,
@@ -202,6 +204,8 @@ pub struct SearchView {
     session_loaded: bool,
     /// The category new searches use (an index of `meta::CATEGORIES`).
     category: usize,
+    /// Which sources new searches ask.
+    scope: SearchScope,
     sort: SortKey,
     /// Biggest first; a second click on the column's header turns it round.
     sort_desc: bool,
@@ -287,6 +291,7 @@ impl SearchView {
             history: Vec::new(),
             session_loaded: false,
             category: 0,
+            scope: SearchScope::Enabled,
             sort: SortKey::Seeders,
             sort_desc: true,
             menus: Menus::default(),
@@ -327,8 +332,8 @@ impl SearchView {
         }
         let q = cx.new(|cx| {
             InputState::new(window, cx).placeholder(L(
-                "Name of a release, such as ubuntu 24.04",
-                "Название раздачи, например ubuntu 24.04",
+                "e.g. ubuntu 24.04",
+                "напр. ubuntu 24.04",
             ))
         });
         self._subs
@@ -412,7 +417,7 @@ impl SearchView {
         }
         self.synced_tab = Some(tab.id);
         let f = tab.filter.clone();
-        let (unit, query) = (tab.unit, tab.query.clone());
+        let (unit, query, scope) = (tab.unit, tab.query.clone(), tab.scope.clone());
         let category = meta::CATEGORIES.iter().position(|c| *c == tab.category).unwrap_or(0);
         let n = |v: Option<u32>| v.map(|v| v.to_string()).unwrap_or_default();
         let values = [
@@ -434,6 +439,7 @@ impl SearchView {
         if self.text_of != Some(id) {
             self.text_of = Some(id);
             self.category = category;
+            self.scope = scope;
             self.pending_text.get_or_insert(query);
         }
     }
@@ -465,6 +471,82 @@ impl SearchView {
             .filter(|x| x.enabled)
             .map(|x| x.name.clone())
             .collect()
+    }
+
+    /// Plugins that load (their own error is None), sorted by display name then id.
+    fn loadable_plugins(&self) -> Vec<&SearchPlugin> {
+        let mut out: Vec<&SearchPlugin> = self
+            .plugins
+            .iter()
+            .flat_map(|v| &v.plugins)
+            .filter(|p| p.error.is_none())
+            .collect();
+        out.sort_by(|a, b| {
+            a.display_name()
+                .to_lowercase()
+                .cmp(&b.display_name().to_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        out
+    }
+
+    /// What the provider dropdown offers, in qBittorrent's order.
+    fn provider_choices(&self) -> Vec<(SearchScope, String)> {
+        let plugins = self.loadable_plugins();
+        let archive_label = source_name(ARCHIVE).to_owned();
+        let mut taken: HashSet<String> = plugins
+            .iter()
+            .map(|p| p.display_name().to_lowercase())
+            .collect();
+        taken.insert(ARCHIVE.to_lowercase());
+        taken.insert(archive_label.to_lowercase());
+        let mut out = vec![
+            (SearchScope::Enabled, L("Only enabled", "Включённые").to_owned()),
+            (SearchScope::All, L("All plugins", "Все плагины").to_owned()),
+            (SearchScope::Archive, archive_label),
+        ];
+        for ix in self.indexers.iter().flatten() {
+            let label = if taken.contains(&ix.name.to_lowercase()) {
+                format!("{} (Torznab)", ix.name)
+            } else {
+                ix.name.clone()
+            };
+            out.push((SearchScope::Indexer(ix.name.clone()), label));
+        }
+        for pl in plugins {
+            out.push((SearchScope::Plugin(pl.id.clone()), pl.display_name().to_owned()));
+        }
+        out
+    }
+
+    fn selected_provider(&self, choices: &[(SearchScope, String)]) -> usize {
+        choices.iter().position(|(s, _)| s == &self.scope).unwrap_or(0)
+    }
+
+    /// `scope` if its indexer or plugin still exists, else `Enabled`.
+    fn resolve_scope(&self, scope: &SearchScope) -> SearchScope {
+        match scope {
+            SearchScope::Enabled | SearchScope::All | SearchScope::Archive => scope.clone(),
+            SearchScope::Indexer(name) => {
+                if self.indexers.iter().flatten().any(|ix| ix.name == *name) {
+                    scope.clone()
+                } else {
+                    SearchScope::Enabled
+                }
+            }
+            SearchScope::Plugin(id) => {
+                if self.loadable_plugins().iter().any(|p| p.id == *id) {
+                    scope.clone()
+                } else {
+                    SearchScope::Enabled
+                }
+            }
+        }
+    }
+
+    /// The chosen scope, or `Enabled` if a saved indexer or plugin is no longer there.
+    fn effective_scope(&self) -> SearchScope {
+        self.resolve_scope(&self.scope)
     }
 
     /// Enabled plugins that load (their own names).
@@ -500,7 +582,12 @@ impl SearchView {
     /// Someone would answer. Without that a search would open a tab that only says «nothing
     /// found».
     fn can_search(&self) -> bool {
-        self.own_sources() || self.archive()
+        match self.effective_scope() {
+            SearchScope::Enabled => self.own_sources() || self.archive(),
+            // `All` always asks the built-in archive too.
+            SearchScope::All | SearchScope::Archive | SearchScope::Indexer(_) => true,
+            SearchScope::Plugin(_) => self.python_ok(),
+        }
     }
 
     fn tab_index(&self, id: u64) -> Option<usize> {
@@ -516,10 +603,12 @@ impl SearchView {
             return;
         }
         let cat = meta::CATEGORIES[self.category.min(meta::CATEGORIES.len() - 1)].to_owned();
+        let scope = self.effective_scope();
         // The same words once more: the open tab asks again, there is nothing for a second one.
         if let Some(t) = self.tabs.get(self.current)
             && t.query == query
             && t.category == cat
+            && t.scope == scope
         {
             if !t.busy() {
                 self.again(t.id, cx);
@@ -532,7 +621,9 @@ impl SearchView {
             .map_or(50, |v| v.settings.history_len as usize);
         sf::remember(&mut self.history, &query, len);
         self.next_tab += 1;
-        self.tabs.push(Tab::new(self.next_tab, query, cat));
+        let mut tab = Tab::new(self.next_tab, query, cat);
+        tab.scope = scope;
+        self.tabs.push(tab);
         self.current = self.tabs.len() - 1;
         self.reveal_tab = true;
         self.start(self.next_tab, cx);
@@ -553,14 +644,16 @@ impl SearchView {
     /// Asks every source that is on for the tab `id`.
     fn start(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(i) = self.tab_index(id) else { return };
+        let scope = self.resolve_scope(&self.tabs[i].scope);
         let t = &mut self.tabs[i];
+        t.scope = scope.clone();
         let (query, cat) = (t.query.clone(), t.category.clone());
         t.starting = true;
         t.unasked = false;
         t.failed = false;
         t.next = 0;
         t.waiting.clear();
-        let call = self.model.read(cx).backend().find_start(query, cat);
+        let call = self.model.read(cx).backend().find_start(query, cat, scope);
         let task = self.model.update(cx, |m, cx| {
             m.act(L("Couldn't search", "Не удалось выполнить поиск"), call, cx)
         });
@@ -733,6 +826,7 @@ impl SearchView {
                 .map(|t| SavedTab {
                     query: t.query.clone(),
                     category: t.category.clone(),
+                    scope: t.scope.clone(),
                     results: t.results.clone(),
                     filter: t.filter.clone(),
                 })
@@ -760,6 +854,7 @@ impl SearchView {
         for t in s.tabs {
             self.next_tab += 1;
             let mut tab = Tab::new(self.next_tab, t.query, t.category);
+            tab.scope = t.scope;
             if let Some(size) = t.filter.min_size.or(t.filter.max_size) {
                 tab.unit = sf::unit_for(Some(size));
             }

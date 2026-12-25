@@ -2,6 +2,7 @@
 //! state and answers.
 
 use super::*;
+use crate::api::SearchScope;
 
 impl Backend for DemoBackend {
     fn is_demo(&self) -> bool {
@@ -1585,11 +1586,17 @@ impl Backend for DemoBackend {
         })
     }
 
-    fn find_start(&self, query: String, category: String) -> Call<u64> {
+    fn find_start(&self, query: String, category: String, scope: SearchScope) -> Call<u64> {
         // Torznab has no pictures: nobody there is asked for them.
         let known = category == "all" || bolttorrent_services::plugins::meta::torznab_category(&category).is_some();
-        let more = if known { self.state.lock().search(&query) } else { Vec::new() };
-        ready(Ok(self.plugins.lock().start(&query, &category, more)))
+        let more = match &scope {
+            SearchScope::Enabled | SearchScope::All if known => self.state.lock().search(&query),
+            SearchScope::Indexer(name) if known => {
+                self.state.lock().search(&query).into_iter().filter(|s| s.name == *name).collect()
+            }
+            _ => Vec::new(),
+        };
+        ready(Ok(self.plugins.lock().start(&query, &category, scope, more)))
     }
 
     fn plugin_search_poll(&self, job: u64, from: usize) -> Call<PluginSearchPage> {
