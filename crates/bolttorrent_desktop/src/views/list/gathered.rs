@@ -16,7 +16,7 @@ use crate::{
     views::classic::groups::{Group, Line},
 };
 
-use super::{Asked, Frame, menu::Cat};
+use super::{Asked, Frame, facts::Holds, menu::Cat};
 
 #[cfg(test)]
 thread_local! {
@@ -58,6 +58,7 @@ pub(super) struct Rest {
     pub cats: Rc<[String]>,
     pub chips: Rc<[(Filter, usize)]>,
     pub queue: Rc<HashMap<String, u32>>,
+    pub holds: Holds,
 }
 
 pub(super) struct Gathered {
@@ -94,5 +95,6 @@ impl Gathered {
         f.total = self.total.clone();
         f.chips = self.chips.clone();
         f.queue = self.queue.clone();
+        f.holds = self.holds;
     }
 }

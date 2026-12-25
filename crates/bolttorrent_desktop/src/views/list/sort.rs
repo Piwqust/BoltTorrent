@@ -11,7 +11,7 @@ use crate::{
     api::{Asked, Kind, StateName, Torrent},
     i18n::L,
     layout::{Column, GroupBy},
-    model::{Filter, Order, SortKey},
+    model::{Filter, SortKey},
     present::copies,
     views::classic::{groups, table},
 };
@@ -64,6 +64,16 @@ pub fn paused_now(t: &Torrent) -> bool {
 /// A file from a link (issue #46) that is here: there is nothing left to start or to pause.
 pub fn rests(t: &Torrent) -> bool {
     t.direct.is_some() && t.finished
+}
+
+/// It is on its way here: a download that is not whole yet, or a file from a link, which never seeds.
+pub fn comes(t: &Torrent) -> bool {
+    t.direct.is_some() || t.kind == Kind::Intake && !t.finished
+}
+
+/// What it has moved the way it goes: received as long as it comes, given away once it is here.
+pub fn moved(t: &Torrent) -> u64 {
+    if comes(t) { t.downloaded_bytes } else { t.uploaded_bytes }
 }
 
 /// Pausing it does something.
@@ -153,6 +163,7 @@ pub fn sorted<'a>(list: &[&'a Torrent], kind: Kind, key: SortKey) -> Vec<&'a Tor
         }),
         SortKey::Added => by(&mut v, &|t| t.added_unix as f64),
         SortKey::Ratio => by(&mut v, &copies),
+        SortKey::Moved => by(&mut v, &|t| moved(t) as f64),
         SortKey::Col(c) => v.sort_by(|a, b| {
             let o = table::cmp(c, a, b);
             let o = if c.first_desc() { o.reverse() } else { o };
@@ -305,6 +316,7 @@ pub fn sort_label(k: SortKey) -> &'static str {
         SortKey::Size => L("By size", "по размеру"),
         SortKey::Progress => L("By progress", "по готовности"),
         SortKey::Ratio => L("By amount shared", "по отданному"),
+        SortKey::Moved => L("By total moved", "по общему объёму"),
         SortKey::Added => L("By date added", "по дате добавления"),
         SortKey::Col(c) => match c {
             Column::Down => L("By download speed", "по приёму"),
@@ -368,13 +380,11 @@ pub fn marked(c: Column, scope: Option<Kind>, by: SortKey, ratio_shown: bool) ->
         }
 }
 
-/// `sorted_in` the way `order` runs: turned round, the last one first.
-pub fn ordered<'a>(list: &[&'a Torrent], scope: Option<Kind>, order: Order) -> Vec<&'a Torrent> {
-    let mut v = sorted_in(list, scope, order.by);
-    if order.turned {
-        v.reverse();
-    }
-    v
+/// Those at the end of a list by speed, which move nothing, by how long `ago` each was taken; the ones that move
+/// keep their places.
+pub fn rested_by(sorted: &mut [&Torrent], ago: impl Fn(&Torrent) -> u64) {
+    let moving = sorted.iter().rposition(|t| t.up_bps > 0 || t.down_bps > 0).map_or(0, |i| i + 1);
+    sorted[moving..].sort_by_cached_key(|t| ago(t));
 }
 
 /// The rows of `sorted` under the headings of `by`: the rows, the group of each and the groups'
@@ -721,13 +731,51 @@ pub(crate) mod tests {
             of("seed", Kind::Air, 100, 360),
         );
         let list = [&half, &done, &seed];
-        let order = |by, turned| names(&ordered(&list, None, Order { by, turned }));
+        let order = |by, turned| {
+            let mut v = sorted_in(&list, None, by);
+            if turned {
+                v.reverse();
+            }
+            names(&v)
+        };
         assert_eq!(order(SortKey::Progress, false), ["seed", "done", "half"]);
         assert_eq!(order(SortKey::Progress, true), ["half", "done", "seed"]);
         // A column of its own: the biggest first, the other way round when turned.
         let sent = SortKey::Col(Column::Uploaded);
         assert_eq!(order(sent, false), ["half", "seed", "done"]);
         assert_eq!(order(sent, true), ["done", "seed", "half"]);
+    }
+
+    #[test]
+    fn what_stands_goes_by_when_it_was_taken_last() {
+        let of = |name: &str, up_bps: u64| {
+            let mut t = torrent(name, Kind::Air, StateName::Seeding);
+            t.up_bps = up_bps;
+            t
+        };
+        let (a, b, c, d) = (of("a", 0), of("b", 0), of("c", 5), of("d", 0));
+        let mut list = sorted(&[&a, &b, &c, &d], Kind::Air, SortKey::Speed);
+        assert_eq!(names(&list), ["c", "a", "b", "d"]);
+        rested_by(&mut list, |t| match t.name.as_str() { "b" => 60, "d" => 7200, _ => u64::MAX });
+        assert_eq!(names(&list), ["c", "b", "d", "a"]);
+        rested_by(&mut [], |_| 0);
+    }
+
+    #[test]
+    fn a_total_is_what_each_has_moved_the_way_it_goes() {
+        let of = |name: &str, kind, finished, got: u64, sent: u64| {
+            let mut t = torrent(name, kind, StateName::Seeding);
+            (t.finished, t.downloaded_bytes, t.uploaded_bytes) = (finished, got, sent);
+            t
+        };
+        let (dl, done, seed) = (
+            of("dl", Kind::Intake, false, 50, 900),
+            of("done", Kind::Intake, true, 100, 40),
+            of("seed", Kind::Air, false, 0, 45),
+        );
+        let list = sorted_in(&[&done, &seed, &dl], None, SortKey::Moved);
+        assert_eq!(names(&list), ["dl", "seed", "done"]);
+        assert!(comes(&dl) && !comes(&done) && !comes(&seed));
     }
 
     #[test]

@@ -304,7 +304,8 @@ pub fn weekday_short(i: usize) -> &'static str {
     weekdays()[i % 7]
 }
 
-fn days_between(unix: u64, now: u64) -> i64 {
+/// How many midnights lie between them.
+pub fn days_between(unix: u64, now: u64) -> i64 {
     (local(now).date_naive() - local(unix).date_naive()).num_days()
 }
 

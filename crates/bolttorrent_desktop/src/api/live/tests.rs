@@ -43,7 +43,7 @@ fn converts_a_core_snapshot() {
         up_secs: 60,
     });
 
-    let converted = convert_snapshot(&source, 2048, (true, false), "WireGuard", |_| "video", &mut KeptRecords::default());
+    let converted = convert_snapshot(&source, 2048, (true, false), "WireGuard", |_| service::MainFile::named("a.mkv"), &mut KeptRecords::default());
     assert_eq!(
         converted.link,
         Link::Up {
@@ -55,7 +55,7 @@ fn converts_a_core_snapshot() {
     // Gone or looked for, the adapter keeps the name config.toml gives it (audit 5: the
     // window used to write "TorrentVPN" whatever the adapter was called).
     let gone = core::Snapshot::empty("Adapter \"WireGuard\" not found");
-    let waiting = convert_snapshot(&gone, 0, (true, false), "WireGuard", |_| "video", &mut KeptRecords::default());
+    let waiting = convert_snapshot(&gone, 0, (true, false), "WireGuard", |_| service::MainFile::named("a.mkv"), &mut KeptRecords::default());
     assert!(matches!(waiting.link, Link::Waiting { .. }));
     assert_eq!(waiting.link.adapter(), "WireGuard");
     assert!(converted.settings.dht && !converted.settings.utp);
@@ -110,7 +110,7 @@ fn places_in_the_queue_have_no_gaps_of_finished_downloads() {
             ..Default::default()
         });
     }
-    let got = convert_snapshot(&source, 0, (true, true), "", |_| "video", &mut KeptRecords::default());
+    let got = convert_snapshot(&source, 0, (true, true), "", |_| service::MainFile::named("a.mkv"), &mut KeptRecords::default());
     let places: Vec<_> = got.torrents.iter().map(|t| t.queue_pos).collect();
     assert_eq!(places, [None, None, Some(0), Some(1)]);
 }
@@ -127,7 +127,7 @@ fn a_record_that_is_the_same_is_not_made_again() {
     source.torrents = ["a", "b", "c"].map(row).to_vec();
     let mut kept = KeptRecords::default();
     let mut look = |s: &core::Snapshot| {
-        convert_snapshot(s, 0, (true, true), "", |_| "video", &mut kept).torrents
+        convert_snapshot(s, 0, (true, true), "", |_| service::MainFile::named("a.mkv"), &mut kept).torrents
     };
     let first = look(&source);
     source.torrents[1].name = "other".into();

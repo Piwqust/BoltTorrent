@@ -2529,8 +2529,8 @@ mod tests {
         assert!(!tip.contains("SECRET_KEY"), "{tip}");
         assert!(tip.contains("plab.site") && tip.contains("12 seeds, 3 peers"), "{tip}");
         assert!(tip.contains("next in 25"), "{tip}");
-        let line = crate::present::with_tracker_fact(crate::present::line(&t, None), &t);
-        assert!(line.contains("tracker not working") && !line.contains("SECRET_KEY"), "{line}");
+        let fact = crate::present::tracker_fact(&t).unwrap();
+        assert!(fact.contains("tracker not working") && !fact.contains("SECRET_KEY"), "{fact}");
         // A paused torrent's old answers are not news.
         t.state = StateName::Paused;
         assert!(crate::present::tracker_fact(&t).is_none());

@@ -48,7 +48,7 @@ pub fn sign(
 }
 
 /// A bold line, the sentence that explains it, what a press does.
-fn words(m: Mark) -> impl Fn(&mut Window, &mut App) -> AnyView {
+pub fn words(m: Mark) -> impl Fn(&mut Window, &mut App) -> AnyView {
     crate::views::tip::tip_of(move |_, cx| {
         let p = theme::colors(cx);
         div()

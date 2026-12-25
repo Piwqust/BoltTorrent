@@ -2,26 +2,6 @@
 
 use super::*;
 
-/// green: giving away; blue: busy (checking, downloading); gray: resting; red: needs a look.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tone {
-    Green,
-    Blue,
-    Gray,
-    Red,
-}
-
-pub fn tone(t: &Torrent) -> Tone {
-    match t.state {
-        StateName::Seeding => Tone::Green,
-        StateName::Checking | StateName::Moving | StateName::Downloading => Tone::Blue,
-        StateName::Error => Tone::Red,
-        // Waiting for the adapter is not the torrent's fault: the title bar and the graph say
-        // it once.
-        _ => Tone::Gray,
-    }
-}
-
 /// What was asked of a torrent and has not begun (issue #50): the engine is still at something else.
 /// As the details and Classic's Status column say it.
 pub fn asked_word(asked: Asked) -> &'static str {
@@ -153,18 +133,6 @@ pub fn tracker_fact(t: &Torrent) -> Option<String> {
     })
 }
 
-/// `story` with the tracker fact after its first part, where a narrow row keeps it longest.
-pub fn with_tracker_fact(story: String, t: &Torrent) -> String {
-    let Some(fact) = tracker_fact(t) else {
-        return story;
-    };
-    match story.split_once(" · ") {
-        Some((first, rest)) => format!("{first} · {fact} · {rest}"),
-        None if story.is_empty() => fact,
-        None => format!("{story} · {fact}"),
-    }
-}
-
 fn downloaded() -> String {
     L("downloaded", "скачано").to_owned()
 }
@@ -183,7 +151,7 @@ fn sent(t: &Torrent) -> String {
 /// what holds it instead, or how far the next milestone is.
 fn given_back(t: &Torrent) -> Vec<String> {
     if t.ratio_limit == Some(0.) {
-        return vec![L("don't seed", "не раздавать").to_owned()];
+        return time_limit(t).into_iter().collect();
     }
     if let Some(limit) = crate::miles::goal_limit(t) {
         let all = bytes((limit * t.selected_bytes as f64) as u64);
@@ -191,19 +159,25 @@ fn given_back(t: &Torrent) -> Vec<String> {
         return vec![Lf!("sent {part} of {all}", "отдано {part} из {all}")];
     }
     let mut out = vec![sent(t)];
-    match (t.seed_time_limit_mins, t.inactive_limit_mins) {
-        (Some(m), _) => {
-            let d = duration(u64::from(m) * 60);
-            out.push(Lf!("seeding for {d} at most", "раздаём не дольше {d}"));
-        }
-        (None, Some(m)) => {
-            let d = duration(u64::from(m) * 60);
-            out.push(Lf!("seeding until idle for {d}", "раздаём до простоя в {d}"));
-        }
-        (None, None) if t.uploaded_bytes > 0 => out.extend(crate::miles::ahead(t)),
-        (None, None) => {}
+    match time_limit(t) {
+        Some(limit) => out.push(limit),
+        None if t.uploaded_bytes > 0 => out.extend(crate::miles::ahead(t)),
+        None => {}
     }
     out
+}
+
+/// What holds a seed that has no ratio to reach: it is not to seed at all, or its time.
+pub fn time_limit(t: &Torrent) -> Option<String> {
+    if t.ratio_limit == Some(0.) {
+        return Some(L("don't seed", "не раздавать").to_owned());
+    }
+    let long = |m: u32| duration(u64::from(m) * 60);
+    match (t.seed_time_limit_mins, t.inactive_limit_mins) {
+        (Some(m), _) => Some(Lf!("seeding for {d} at most", "раздаём не дольше {d}", d = long(m))),
+        (None, Some(m)) => Some(Lf!("seeding until idle for {d}", "раздаём до простоя в {d}", d = long(m))),
+        (None, None) => None,
+    }
 }
 
 pub(super) fn peers(t: &Torrent) -> String {
@@ -237,32 +211,12 @@ fn queued_text(n: Option<u32>) -> String {
     }
 }
 
-/// The place in the queue where the speed of a running one stands: "2nd in line", and in fewer
-/// letters.
-pub fn place_in_line(n: u32) -> (String, String) {
-    if n == 0 {
-        let s = L("queued", "в очереди").to_owned();
-        return (s.clone(), s);
+/// The place in the queue where the speed of a running one stands: "2nd in line".
+pub fn place_in_line(n: u32) -> String {
+    match n {
+        0 => L("queued", "в очереди").to_owned(),
+        _ => Lf!("{nth} in line", "{n}-я в очереди", nth = ordinal(n)),
     }
-    (
-        Lf!("{nth} in line", "{n}-я в очереди", nth = ordinal(n)),
-        // translators: The place in the queue in as few letters as it can be: "2nd", or only {n}.
-        Lf!("{nth}", "{n}-я", nth = ordinal(n)),
-    )
-}
-
-/// How much of a download is here: the line of one that waits, where its place is said elsewhere.
-pub fn what_is_here(t: &Torrent) -> String {
-    let size = bytes(t.selected_bytes);
-    let mut parts = vec![if t.progress_bytes > 0 {
-        let here = bytes(t.progress_bytes);
-        Lf!("{here} of {size}", "{here} из {size}")
-    } else {
-        Lf!("{size}, not started yet", "{size}, ещё не начата")
-    }];
-    parts.extend(rest_words(t));
-    parts.extend(t.direct.as_ref().map(|d| d.host.clone()));
-    parts.join(" · ")
 }
 
 /// Issue #9: the check of its files was paused midway (the engine keeps where it stood). It reads

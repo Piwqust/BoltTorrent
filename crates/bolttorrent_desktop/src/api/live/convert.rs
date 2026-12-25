@@ -29,15 +29,16 @@ pub(super) struct KeptRecords(Vec<Arc<TorrentRecord>>);
 
 impl KeptRecords {
     /// Of the torrent at place `i`. A list one torrent shorter makes those after it once more.
-    fn of(&mut self, i: usize, t: &core::TorrentRow, content: &str) -> Arc<TorrentRecord> {
-        let content = content_hint(content);
+    fn of(&mut self, i: usize, t: &core::TorrentRow, main: service::MainFile) -> Arc<TorrentRecord> {
+        let content = content_hint(main.content);
         if let Some(made) = self.0.get(i)
             && Arc::ptr_eq(&made.engine, &t.record)
             && made.content == content
+            && made.ending == main.ending
         {
             return made.clone();
         }
-        let made = Arc::new(record(&t.record, content));
+        let made = Arc::new(record(&t.record, content, main.ending));
         match self.0.get_mut(i) {
             Some(place) => *place = made.clone(),
             None => self.0.push(made.clone()),
@@ -55,7 +56,7 @@ pub(super) fn snapshot(services: &Services, s: &core::Snapshot, kept: &mut KeptR
         services.quiet_upload_bps(),
         services.network(),
         &adapter,
-        |row| services.content_hint(row),
+        |row| services.main_file(row),
         kept,
     );
     out.settings.schedule_now = services.schedule_now();
@@ -74,7 +75,7 @@ pub(super) fn convert_snapshot(
     quiet_upload_bps: u64,
     (dht, utp): (bool, bool),
     adapter: &str,
-    content: impl Fn(&core::TorrentRow) -> &'static str,
+    main: impl Fn(&core::TorrentRow) -> service::MainFile,
     kept: &mut KeptRecords,
 ) -> Snapshot {
     let link = match &s.link {
@@ -105,7 +106,7 @@ pub(super) fn convert_snapshot(
     };
     let settings = &s.settings;
     let mut torrents: Vec<Torrent> = (s.torrents.iter().enumerate())
-        .map(|(i, t)| torrent(t, kept.of(i, t, content(t))))
+        .map(|(i, t)| torrent(t, kept.of(i, t, main(t))))
         .collect();
     kept.0.truncate(torrents.len());
     crate::views::list::queue::settle(&mut torrents);
@@ -209,12 +210,13 @@ fn content_hint(content: &str) -> ContentHint {
     }
 }
 
-fn record(t: &Arc<core::TorrentRecord>, content: ContentHint) -> TorrentRecord {
+fn record(t: &Arc<core::TorrentRecord>, content: ContentHint, ending: Arc<str>) -> TorrentRecord {
     TorrentRecord {
         engine: t.clone(),
         folder: t.folder.display().to_string(),
         final_folder: t.final_folder.as_ref().map(|p| p.display().to_string()),
         content,
+        ending,
     }
 }
 

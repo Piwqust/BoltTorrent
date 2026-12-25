@@ -14,6 +14,7 @@ mod face;
 mod facts;
 mod lately;
 mod over;
+mod plan;
 pub(crate) mod dht_search;
 pub(crate) mod find;
 pub(crate) mod gathered;
@@ -69,7 +70,7 @@ use menu::{
 };
 use queue_drag::{Held, QueueList as _, QueueMove};
 use sort::{
-    filter_label_in, filters_in, gathered, order_key, ordered, passes_in, queue_numbers,
+    filter_label_in, filters_in, gathered, order_key, passes_in, queue_numbers, sorted_in,
     state_group,
 };
 use ui::{Variant, button, icon, tip};
@@ -271,6 +272,8 @@ struct Frame<'a> {
     /// The chips of the header (`chip_list`).
     chips: Rc<[(Filter, usize)]>,
     queue: Rc<HashMap<String, u32>>,
+    /// Downloads, seeds or both: what the headings of the rows speak of.
+    holds: facts::Holds,
     now: u64,
 }
 
@@ -304,7 +307,10 @@ pub struct ListView {
     held: Held,
     /// The widest things of the rows seen so far, and where the parts of a row stand by them.
     needs: row::Needs,
-    plan: row::Plan,
+    plan: plan::Plan,
+    /// When this window first showed the rows, and the rows on their way to another order.
+    came: Option<Instant>,
+    travel: Option<row::Travel>,
     /// The rows of the last frame in sight, for what comes over them under the pointer (`over.rs`).
     shown: Vec<Shown>,
     /// When the torrents were taken last, and what the downloads got by the minute.
@@ -395,7 +401,9 @@ impl ListView {
             hand: calm::Hand::default(),
             typed: jump::Typed::default(),
             needs: row::Needs::default(),
-            plan: row::Plan::default(),
+            plan: plan::Plan::default(),
+            came: None,
+            travel: None,
             shown: Vec::new(),
             lately: lately::Lately::default(),
             held: Held::default(),
@@ -489,6 +497,7 @@ impl ListView {
         self.subs.clear();
         (self.popup, self.popup_gone, self.menu_of, self.closed_by) = (None, None, None, None);
         (self.hovered, self.gathered) = (None, None);
+        (self.came, self.travel) = (None, None);
         self.shown = Vec::new();
     }
 
@@ -627,6 +636,7 @@ impl ListView {
             cats,
             chips: Rc::new([]),
             queue: Rc::default(),
+            holds: facts::Holds::default(),
             now: unix_now(),
         };
         let holds = self.menu_open()
@@ -642,7 +652,13 @@ impl ListView {
             hour: f.now / 3600,
             folded: self.folded.clone(),
         };
-        let kept = self.gathered.take().filter(|g| g.key == key);
+        let was = self.gathered.take();
+        // Another order was asked for in this very list: its rows go there, they do not jump.
+        let same_list = |g: &gathered::Gathered| (g.key.asked.0, g.key.asked.2) == (scope, by);
+        let turned = f.view == ViewMode::Rows
+            && was.as_ref().is_some_and(|g| same_list(g) && g.key.asked.1 != order)
+            && !cx.reduce_motion();
+        let kept = was.filter(|g| g.key == key);
         let gathered = kept.unwrap_or_else(|| {
             let rest = self.gather(&f, &key);
             // The headings of another order begin unfolded.
@@ -656,7 +672,7 @@ impl ListView {
             .map(|(i, _)| i)
             .collect();
         let (row, low) = match f.view {
-            ViewMode::Rows => (row_height(), 0.),
+            ViewMode::Rows => (row_height(scale), 0.),
             ViewMode::Table => (table::row_h(scale), table::group_h(scale)),
         };
         self.steps = viewport::Steps::new(f.lines.len(), row, low, heads);
@@ -671,6 +687,11 @@ impl ListView {
             self.model.update(cx, |m, cx| m.select(Some(next.clone()), cx));
             self.cursor = Some(next.clone());
             f.selected = Some(next);
+        }
+        if turned {
+            let was = std::mem::take(&mut self.rows);
+            self.set_off(&was, &f.rows);
+            self.rows = was;
         }
         crate::views::list::sort::update_rows(&mut self.rows, &f.rows);
         if f.rows.len() < f.all.len() {
@@ -725,7 +746,14 @@ impl ListView {
         // Who moves by the keys keeps the row in sight when it takes another place.
         let follow = stale && self.kbd && f.selected.as_deref().is_some_and(|h| self.seen(h));
         if stale {
-            let sorted = ordered(&f.all, scope, order);
+            let mut sorted = sorted_in(&f.all, scope, order.by);
+            if order.by == SortKey::Speed {
+                // Those that stand go by when they were taken last: "Last taken" sorts by that.
+                sort::rested_by(&mut sorted, |t| self.lately.ago(t, f.now));
+            }
+            if order.turned {
+                sorted.reverse();
+            }
             let (rows, at, names) = gathered(&sorted, by, order.turned, f.now);
             if self.order_for.is_some_and(|k| k.asked.2 != by) {
                 self.folded.clear();
@@ -752,11 +780,7 @@ impl ListView {
         } else {
             HashSet::new()
         };
-        if self.shown_for != shown_for {
-            // Other names: the bars may have another width.
-            self.needs = row::Needs::default();
-            self.shown_for = shown_for;
-        }
+        self.shown_for = shown_for;
         let passing: Vec<(usize, &Torrent)> = self
             .order
             .iter()
@@ -805,6 +829,7 @@ impl ListView {
             cats: f.cats.clone(),
             chips: chip_list(scope, filter, &f.all).into(),
             queue: Rc::new(queue_numbers(&f.all).into_iter().collect()),
+            holds: facts::Holds::of(&f.all),
         }
     }
 
@@ -1721,9 +1746,10 @@ fn put(to: &mut Div, child: impl IntoElement) {
     *to = std::mem::replace(to, div()).child(child);
 }
 
-/// How high a row of the rows view is, at the user's density and text size.
-fn row_height() -> f32 {
-    theme::row_h(theme::grow(theme::fit().tablo_row))
+/// How high a row of the rows view is, at the user's density and text size. In whole device pixels, as the
+/// window draws it: the card ends where its last row does.
+fn row_height(scale: f32) -> f32 {
+    (theme::row_h(theme::grow(theme::fit().tablo_row)) * scale).floor() / scale
 }
 
 /// The row that stands where `gone` stood among the rows `was`: the next one that is still there,

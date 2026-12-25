@@ -20,7 +20,6 @@ fn rows_tell_their_story() {
             .unwrap()
     };
     let blender = by("Blender");
-    assert_eq!(tone(blender), Tone::Green);
     assert_eq!(state_word(blender), "sharing");
     let l = line(blender, None);
     assert_eq!(

@@ -503,6 +503,10 @@ pub(super) fn make_torrent(r: &mut Rng, hash_n: &mut u32, s: &Seed, now: u64) ->
             let rev: String = info_hash.chars().rev().collect();
             format!("{rev}{}", &info_hash[..24])
         });
+    let ending = |name: &str| name.rsplit_once('.').map_or(String::new(), |(_, e)| e.to_owned());
+    let named = Some(ending(s.name)).filter(|e| ["exe", "dmg"].contains(&e.as_str()));
+    let biggest = files.iter().max_by_key(|f| f.length).and_then(|f| f.path.last());
+    let ending = named.unwrap_or_else(|| biggest.map_or(String::new(), |n| ending(n)));
     let t = Torrent {
         record: Arc::new(TorrentRecord {
             engine: Arc::new(bolttorrent_core::TorrentRecord {
@@ -526,6 +530,7 @@ pub(super) fn make_torrent(r: &mut Rng, hash_n: &mut u32, s: &Seed, now: u64) ->
             },
             final_folder: None,
             content: s.content,
+            ending: ending.into(),
         }),
         kind: s.kind,
         state,

@@ -176,16 +176,34 @@ impl Palette {
     /// (none stands in a menu). `k` alone is a fill: dark Classic's blue was made for white words
     /// on it.
     pub fn k_text(&self) -> Hsla {
+        self.words_in(self.k)
+    }
+
+    /// What comes down, in a list where downloads and seeds stand together: blue, where a seed has the
+    /// accent. A violet where the accent is a blue itself.
+    pub fn down(&self) -> Hsla {
+        let of = |dark, light| rgb_hsla(if self.dark { dark } else { light });
+        let blue = of(0x6cb2ff, 0x2f74d0);
+        let apart = (self.k.h - blue.h).abs();
+        if self.k.s > 0.25 && apart.min(1. - apart) < 0.1 { of(0xb8a1ff, 0x7a4fd0) } else { blue }
+    }
+
+    /// The same for words, as [`Self::k_text`].
+    pub fn down_text(&self) -> Hsla {
+        self.words_in(self.down())
+    }
+
+    fn words_in(&self, c: Hsla) -> Hsla {
         let tinted = [self.bg, self.bg_2, self.surface, self.card].map(|g| {
             let g = picked_over(self, g);
-            luminance(if self.dark { over(self.k.opacity(TINT_HOVER), g) } else { g })
+            luminance(if self.dark { over(c.opacity(TINT_HOVER), g) } else { g })
         });
         let grounds = tinted.into_iter().chain([luminance(picked_over(self, self.menu))]);
         // The one nearest to the words decides.
         let near = grounds.reduce(if self.dark { f32::max } else { f32::min });
         let near = near.unwrap_or_default();
-        std::iter::once(self.k)
-            .chain((1..=20).map(|i| mix(self.text, self.k, i as f32 / 20.)))
+        std::iter::once(c)
+            .chain((1..=20).map(|i| mix(self.text, c, i as f32 / 20.)))
             .find(|m| {
                 let l = luminance(*m);
                 (l.max(near) + 0.05) / (l.min(near) + 0.05) >= 4.5

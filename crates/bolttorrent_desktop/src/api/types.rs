@@ -98,6 +98,8 @@ pub struct TorrentRecord {
     pub folder: String,
     pub final_folder: Option<String>,
     pub content: ContentHint,
+    /// The ending of its biggest file ("iso"), without the dot; empty when it has none.
+    pub ending: Arc<str>,
 }
 
 impl std::ops::Deref for TorrentRecord {

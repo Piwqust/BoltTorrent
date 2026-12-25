@@ -206,6 +206,27 @@ fn text_reads_on_every_ground() {
     assert_eq!(tablo.k_text(), tablo.k);
 }
 
+/// In one list a download is told from a seed by its colour alone: with every theme and every accent the two are
+/// apart, and the words of both read.
+#[test]
+fn what_comes_down_has_a_colour_of_its_own() {
+    for p in PRESETS.iter().filter(|p| p.look == Look::Tablo) {
+        for (name, _, rgb) in SWATCHES {
+            let mut a = Appearance::default();
+            a.set_preset(p.look, p.dark, p.key);
+            a.set_accent(p.look, Some(rgb));
+            let pal = Palette::themed(p.dark, Kind::Intake, false, p.look, &a);
+            let (down, k) = (pal.down().to_rgb(), pal.k.to_rgb());
+            let apart = (down.r - k.r).abs() + (down.g - k.g).abs() + (down.b - k.b).abs();
+            assert!(apart > 0.3, "{} with {name}: {apart:.2}", p.key);
+            let ground = over(pal.down().opacity(0.13), hsla(p.tokens.bg_2));
+            let reads = contrast(pal.down_text(), ground);
+            assert!(reads >= 4.5, "{} with {name}: {reads:.2}", p.key);
+            assert!(contrast(pal.down(), hsla(p.tokens.bg_2)) >= 3., "{}: its bar is seen", p.key);
+        }
+    }
+}
+
 /// Words on a filled blue read at 4.5:1 in every preset (round 13): a blue button (Classic's
 /// Intake tab colour with its ink), and the figure of a download's bar where the fill runs
 /// under it, in the better of white and Classic's near-black, as the bar picks it. Dark

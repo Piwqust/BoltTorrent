@@ -657,15 +657,12 @@ fn ctrl_v_outside_a_text_box_still_adds_the_link(cx: &mut TestAppContext) {
 
 /// A click on the first row of the list: it takes the focus (and the keys of a listbox).
 fn click_first_row(w: &mut Win, look: Look) {
-    let below = match look {
-        Look::Tablo => w.find(&["Find in the list", "Найти в списке"]),
-        Look::Classic => w.find(&["Filter torrents", "Фильтр раздач"]),
+    let top = match look {
+        // Under the headings.
+        Look::Tablo => w.cx.debug_bounds("list-scroll").expect("the rows").top() + px(12.),
+        Look::Classic => w.find(&["Filter torrents", "Фильтр раздач"]).center(&mut w.cx).y + px(90.),
     };
-    let at = below.center(&mut w.cx);
-    let row = gpui_kit::point(
-        px(300.),
-        at.y + px(if look == Look::Tablo { 28. } else { 90. }),
-    );
+    let row = gpui_kit::point(px(300.), top);
     w.cx.simulate_click(row, Modifiers::none());
     w.settle();
 }

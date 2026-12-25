@@ -70,6 +70,7 @@ fn become_file(m: &mut MockTorrent, name: &str, host: &str, bytes: u64) {
     let t = &mut m.t;
     t.name = name.to_owned();
     t.original_name = name.to_owned();
+    t.ending = name.rsplit_once('.').map_or("", |(_, e)| e).into();
     (t.total_bytes, t.selected_bytes) = (bytes, bytes);
     (t.uploaded_bytes, t.up_bps, t.peers_connected) = (0, 0, 0);
     (t.seeders, t.leechers, t.availability, t.lone_pieces) = (None, None, None, None);

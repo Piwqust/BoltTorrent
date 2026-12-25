@@ -37,6 +37,8 @@ pub enum SortKey {
     Progress,
     Added,
     Ratio,
+    /// What each has moved the way it goes: a download what it received, a seed what it gave.
+    Moved,
     /// A column of the table that the menu «Сортировка» has no line of its own for.
     Col(Column),
 }

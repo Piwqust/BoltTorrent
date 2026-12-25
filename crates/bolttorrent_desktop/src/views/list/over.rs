@@ -28,7 +28,7 @@ use crate::{
     views::tablo::anim::pressed,
 };
 
-use super::{ListView, row::TOOLS_W};
+use super::{ListView, plan, row::still_icon};
 
 /// A row in sight, as the list drew it.
 #[derive(Clone, Debug)]
@@ -276,16 +276,12 @@ impl ListView {
         let shade = shade(p);
         let shade = theme::mix(pressed(shade, p.text), shade, push);
         let shade = shade.opacity(lit);
-        // Under a corner of the panel it is round as well, and so is one half scrolled out of sight.
-        let top = px(self.steps.top(shown.line)) + self.scroll.offset().y;
-        let radius = theme::r_in(16., 1.);
-        let heads = self.model.read(cx).view == ViewMode::Table;
-        let first = !heads && (shown.edge.0 || top < px(0.));
+        let table = self.model.read(cx).view == ViewMode::Table;
         // A line stays between two rows.
         let line = if shown.edge.1 { 0. } else { 1. };
         let ground = theme::over(shade, shown.ground);
-        let grip = under.then(|| self.grip(t, if heads { 1. } else { 2. }, p, cx)).flatten();
-        let tools = if heads && !under && shown.selected && self.table.whole_name(window, t) {
+        let grip = under.then(|| self.grip(t, if table { 1. } else { 2. }, p, cx)).flatten();
+        let tools = if table && !under && shown.selected && self.table.whole_name(window, t) {
             // The table's selected row keeps its buttons.
             self.tools_of(t, shown, ground, 1., p, cx)
         } else {
@@ -297,8 +293,8 @@ impl ListView {
                     .absolute()
                     .inset_0()
                     .bottom(px(line))
-                    .when(first, |d| d.rounded_t(radius))
-                    .when(shown.edge.1, |d| d.rounded_b(radius))
+                    // Under a corner of the card it is round as well.
+                    .when(shown.edge.1, |d| d.rounded_b(theme::r_in(16., 1.)))
                     .bg(shade),
             )
             .children(tools)
@@ -306,8 +302,8 @@ impl ListView {
             .into_any_element()
     }
 
-    /// The buttons of a row on a piece of its own colour, `v` of the way in: over the strip's columns,
-    /// or where the speed is; in the table at the end of the name.
+    /// The buttons of a row on a piece of its own colour, `v` of the way in: where the speed is; in the table at
+    /// the end of the name.
     fn tools_of(
         &self,
         t: &Torrent,
@@ -348,40 +344,32 @@ impl ListView {
                     ),
             );
         }
-        let plan = self.plan;
-        let beside = plan.beside();
-        // An error's way out stands at the end of its row and stays there.
-        if !beside && t.state == StateName::Error {
-            return None;
-        }
-        let (w, h) = match beside {
-            true => (TOOLS_W, super::bar::TOOLS_H),
-            false => (plan.side.max(TOOLS_W), super::row_height() - 2.),
-        };
-        let row_h = super::row_height();
-        let top = if beside { (row_h - super::bar::STRIP_H) / 2. + super::bar::TOOLS_TOP } else { 1. };
-        // The columns lie under all of the road, an error's sentence under the buttons alone.
-        let wide = match plan.strip.filter(|_| beside && t.state != StateName::Error) {
-            Some(strip) => strip - super::bar::TAIL,
-            None => w + VEIL,
-        };
+        let line = if shown.edge.1 { 0. } else { 1. };
+        let more = self.row_more(t, shown.selected, p, cx);
+        // An error's way out stands at the end of its row and stays there: only the menu is lit.
+        let bad = t.state == StateName::Error;
+        // Up to the «⋯»: the thumb of the scroll bar stands past it.
+        let wide = if bad { plan::TOOL } else { self.plan.end() - plan::PAD_R };
         Some(
             div()
                 .absolute()
-                .right(px(plan.tools_right()))
-                .top(px(top))
+                .right(px(plan::PAD_R))
+                .top_0()
+                .bottom(px(line))
                 .w(px(wide))
-                .h(px(h))
+                .row(2.)
+                .justify_end()
                 .child(div().cover().bg(ground).opacity(cover))
+                .children((!bad).then(|| {
+                    self.row_tools(t, shown.selected, p, cx).relative().right(come).opacity(buttons)
+                }))
+                // The drawn «⋯» is under the cover: this one is there from the first moment.
                 .child(
                     div()
-                        .absolute()
-                        .right(come)
-                        .top_0()
-                        .bottom_0()
-                        .row(0.)
-                        .opacity(buttons)
-                        .child(self.row_tools(t, beside, shown.selected, p, cx)),
+                        .relative()
+                        .size(px(plan::TOOL))
+                        .child(div().cover().middle().opacity(1. - buttons).child(still_icon("ellipsis", false, 16., p.text_3)))
+                        .child(more.opacity(buttons)),
                 ),
         )
     }

@@ -93,15 +93,13 @@ fn a_pointer_over_the_rows_draws_none_of_them_anew(cx: &mut TestAppContext) {
 }
 
 /// «Чтобы я наводил на вот такие очень маленькие иконки, и они хоть немного анимировались»: the tree beside a
-/// name does nothing, and answers. It moves once, by the hand alone, and then the window rests.
+/// name of the table does nothing, and answers. It moves once, by the hand alone, and then the window rests.
 #[gpui_kit::test]
 fn an_icon_that_does_nothing_answers_the_hand_too(cx: &mut TestAppContext) {
     let mut w = open_with(cx, Look::Tablo, Scenario::Few, Prefs::default(), StartOptions::default());
-    w.update_model(|m, cx| m.set_view(ViewMode::Rows, cx));
+    w.update_model(|m, cx| m.set_view(ViewMode::Table, cx));
     moving(&mut w);
-    let hashes = w.read(|m| m.snap.as_ref().unwrap().torrents.iter().map(|t| t.info_hash.clone()).collect::<Vec<_>>());
-    let (hash, tree) = hashes.iter().find_map(|h| Some((h.clone(), w.at(format!("row-rank-{h}"))?))).expect("one that has grown");
-    let tree = (tree.center().x.as_f32(), tree.center().y.as_f32());
+    let tree = a_tree(&mut w);
     w.hand_at(tree.0 + 90., 4.);
     rest(&mut w);
     assert!(alive::moving().is_empty(), "nobody pointed at one");
@@ -111,32 +109,48 @@ fn an_icon_that_does_nothing_answers_the_hand_too(cx: &mut TestAppContext) {
     // The pointer stays, and so does the icon.
     w.hand_at(tree.0 + 1., tree.1);
     assert_eq!(rest(&mut w), 0);
-    // Away and back: once more. A press moves it as well.
+    // Away and back: once more.
     w.hand_at(tree.0 + 90., 4.);
     rest(&mut w);
     std::thread::sleep(Duration::from_millis(650));
     w.hand_at(tree.0, tree.1);
     assert_eq!(alive::moving().len(), 1);
-    rest(&mut w);
-    // The facts under the name feel the hand on their words too.
-    let fact = w.at(format!("row-Way-{hash}")).expect("the way to its next step");
-    w.hand_at(tree.0 + 90., 4.);
-    rest(&mut w);
-    let before = DRAWN.get();
-    w.hand_at(fact.right().as_f32() - 3., fact.center().y.as_f32());
-    assert!(rest(&mut w) > 3 && DRAWN.get() > before, "its flag waves");
+}
+
+/// The middle of the mark of a torrent of the table that has grown.
+fn a_tree(w: &mut Win) -> (f32, f32) {
+    let hashes = w.read(|m| m.snap.as_ref().unwrap().torrents.iter().map(|t| t.info_hash.clone()).collect::<Vec<_>>());
+    let tree = hashes.iter().find_map(|h| w.at(format!("tt-rank-{h}"))).expect("one that has grown").center();
+    (tree.x.as_f32(), tree.y.as_f32())
 }
 
 /// With motion off no icon moves.
 #[gpui_kit::test]
 fn with_reduced_motion_the_icons_stand(cx: &mut TestAppContext) {
     let mut w = open_with(cx, Look::Tablo, Scenario::Few, Prefs::default(), StartOptions::default());
-    w.update_model(|m, cx| m.set_view(ViewMode::Rows, cx));
+    w.update_model(|m, cx| m.set_view(ViewMode::Table, cx));
     w.frames(2);
-    let hashes = w.read(|m| m.snap.as_ref().unwrap().torrents.iter().map(|t| t.info_hash.clone()).collect::<Vec<_>>());
-    let tree = hashes.iter().find_map(|h| w.at(format!("row-rank-{h}"))).expect("one that has grown").center();
-    w.hand_at(tree.x.as_f32(), tree.y.as_f32());
+    let tree = a_tree(&mut w);
+    w.hand_at(tree.0, tree.1);
     assert!(alive::moving().is_empty());
+}
+
+/// Another order asked for: the rows go to their places, once, and the window rests. The speeds move nothing so.
+#[gpui_kit::test]
+fn rows_go_to_another_order_and_then_rest(cx: &mut TestAppContext) {
+    let (mut w, _) = thirty(cx, ViewMode::Rows);
+    rest(&mut w);
+    let top = |w: &mut Win, i: usize| w.at(format!("torrent-row-{}", hash(i))).map(|b| b.top().as_f32());
+    let was = top(&mut w, 0).unwrap();
+    // By name from the end: the first row leaves its place on the way to the last one.
+    w.update_model(|m, cx| m.set_sort(crate::model::SortKey::Name, cx));
+    rest(&mut w);
+    w.click_at("rh-Name");
+    let now = top(&mut w, 29).expect("the last one comes first");
+    assert!((now - was).abs() > 1., "it is on its way, not there: {now} {was}");
+    assert!(rest(&mut w) > 2);
+    assert!((top(&mut w, 29).unwrap() - was).abs() < 1.);
+    assert_eq!(rest(&mut w), 0);
 }
 
 /// The shade follows the rows and not the glass: a wheel under a resting pointer.
@@ -169,23 +183,24 @@ fn the_switch_of_the_view_slides_and_then_rests(cx: &mut TestAppContext) {
     assert!(w.read(|m| m.view) == ViewMode::Rows);
 }
 
-/// The strip gets shorter and goes before a name is cut, at every width of the list.
+/// The chart of the day and the total go before a name is cut, at every width of the list.
 #[gpui_kit::test]
-fn a_name_is_cut_only_where_the_strip_is_gone(cx: &mut TestAppContext) {
+fn a_name_is_cut_only_where_the_chart_is_gone(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     w.update_model(|m, cx| m.set_view(ViewMode::Rows, cx));
-    let mut strips = 0;
-    for width in (960..1500).step_by(60) {
+    let mut charts = 0;
+    for width in (960..2000).step_by(80) {
         w.cx.simulate_resize(gpui_kit::size(px(width as f32), px(1300.)));
         w.frames(3);
         let h = w.named("MIT 18.01");
         assert!(w.at(format!("torrent-row-{h}")).is_some());
         let whole = w.at(format!("row-name-whole-{h}")).is_some();
-        let strip = w.at(format!("row-bar-{h}")).is_some();
-        assert!(whole || !strip, "cut beside a strip at {width}");
-        strips += usize::from(strip);
+        let chart = w.at(format!("row-day-{h}")).is_some();
+        assert!(whole || !chart, "cut beside a chart at {width}");
+        assert!(w.at(format!("row-bar-{h}")).is_some() && w.at(format!("row-speed-{h}")).is_some());
+        charts += usize::from(chart);
     }
-    assert!(strips > 4, "a wide list has them");
+    assert!(charts > 3, "a wide list has them");
 }
 
 /// Whoever turned the motion off gets the light and the buttons at once, and no frame more.

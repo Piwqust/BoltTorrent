@@ -1,5 +1,5 @@
 //! The small controls of the list column, drawn the way ui.tsx and app.css draw them: `.btn`
-//! in its variants, `.ibtn`, `.chip`, `.seg`, `.select`, the state and tag pills.
+//! in its variants, `.ibtn`, `.chip`, `.seg`, `.select`, the tag pill.
 
 use crate::theme::KeyStop as _;
 use gpui_kit::{
@@ -9,7 +9,6 @@ use gpui_kit::{
 
 use crate::{
     motion::touch::{self, ROUND, Touch as _},
-    present::Tone,
     theme::{self, Palette, glyph, mix},
     views::{details::ui::seg_face, tablo::anim::{hit_area, pressed}},
 };
@@ -243,38 +242,21 @@ pub fn quiet_face(id: impl Into<SharedString>, p: &Palette) -> Stateful<Div> {
         .touch(hover_bg, hover_fg, ROUND)
 }
 
-/// `.row-st`: the state word as a small pill.
-pub fn state_pill(text: &str, t: Tone, p: &Palette) -> Div {
-    let fg = match t {
-        Tone::Red => p.red,
-        _ => p.text_2,
-    };
-    let line = match t {
-        Tone::Red => p.red.opacity(0.5),
-        _ => p.line_2,
-    };
-    pill(text, line, fg).font_weight(FontWeight::MEDIUM)
-}
-
-/// `.row-tag` (`cat`: `.row-cat`): an outlined tag; the category a shade brighter.
-pub fn tag_pill(text: &str, cat: bool, p: &Palette) -> Div {
-    pill(text, p.line_2, if cat { p.text } else { p.text_2 })
-}
-
-fn pill(text: &str, line: Hsla, fg: Hsla) -> Div {
+/// `.row-tag`: an outlined tag.
+pub fn tag_pill(text: &str, p: &Palette) -> Div {
     div()
         .flex_shrink_0()
         .h(px(17.))
         .px(px(6.))
         .rounded(theme::r(5.))
         .border_1()
-        .border_color(line)
+        .border_color(p.line_2)
         .flex()
         .items_center()
         .whitespace_nowrap()
         .text_size(theme::fs(10.5))
         .line_height(theme::fs(15.))
-        .text_color(fg)
+        .text_color(p.text_2)
         .child(div().min_w_0().truncate().child(text.to_owned()))
 }
 

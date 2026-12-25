@@ -205,8 +205,8 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
 
 - Rows or a table, a click apart over Tablo's list, the columns you choose, and a second column to sort by. Tablo's table is grouped by state; in Classic
   you choose: status, category, tracker, folder or day added
-- A row shows what is in a torrent, its last 24 hours, who is connected and how far it is from the next step; a download shows its last
-  half hour, what is left and when it will be here
+- Rows have headings that sort: the copies given away or how much is here, over a thin bar; the last 24 hours; the total; the speed, or when
+  somebody took it last. Downloads are blue, seeds have your accent, and what stands is paler
 - With no torrent selected, the column beside Tablo's list says what needs attention, what finishes next and at what time, and what came
   lately. The rules for new downloads are changed right there: how many at a time, how long they seed
 - Rows keep their places while the pointer moves over the list

@@ -226,17 +226,23 @@ impl State {
 
     /// `name` cut in the middle to fit `room`; None when it fits whole.
     fn cut(&self, window: &mut Window, name: &str, room: f32) -> Option<SharedString> {
-        self.cut_as(window, name, TEXT, room)
+        self.cut_as(window, name, (TEXT, FontWeight::SEMIBOLD), room)
     }
 
-    /// The same in letters of `size`, for the rows.
-    pub fn cut_as(&self, window: &mut Window, name: &str, size: f32, room: f32) -> Option<SharedString> {
-        let key = text_key(name, theme::fs(size).as_f32(), FontWeight::SEMIBOLD, room);
+    /// The same in letters of another size and weight, for the rows.
+    pub fn cut_as(
+        &self,
+        window: &mut Window,
+        name: &str,
+        (size, weight): (f32, FontWeight),
+        room: f32,
+    ) -> Option<SharedString> {
+        let key = text_key(name, theme::fs(size).as_f32(), weight, room);
         if let Some(c) = self.cuts.borrow().get(&key) {
             return c.clone();
         }
         let c = cut_middle(name, room, |s| {
-            self.width(window, s, size, FontWeight::SEMIBOLD)
+            self.width(window, s, size, weight)
         })
         .map(SharedString::from);
         let mut cuts = self.cuts.borrow_mut();
@@ -276,7 +282,7 @@ fn words(t: &Torrent, queue: Option<u32>) -> Option<(String, Ink)> {
             None => None,
         },
         StateName::Queued => match queue.filter(|q| *q > 0) {
-            Some(q) => Some((crate::present::place_in_line(q).0, Ink::Quiet)),
+            Some(q) => Some((crate::present::place_in_line(q), Ink::Quiet)),
             None => quiet(state_word(t)),
         },
         StateName::Seeding if t.forced => quiet(L("forced", "вне очереди")),

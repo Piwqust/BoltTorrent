@@ -26,6 +26,18 @@ items into the signed update file. -->
   seconds. When a tracker comes back, all its torrents ask it again at once.
 - Downloads ask their trackers before finished torrents do, and the ones where you press “Announce now” go before all others.
 
+### The list
+
+- **Rows** are a table you read at a glance. Under a name stand its size and its labels, and beside it four columns with headings: the copies
+  given away, or how much is here, over a thin bar; the last 24 hours; the total; and the speed, or when somebody took it last. Press a heading
+  to sort by it, press it again to turn the order round.
+- Downloads and seeds in one list are told apart by their colour: a download is blue with an arrow down, a seed is white with your accent and
+  an arrow up. What is paused or waits is paler.
+- Pause, play and the folder come up under the pointer, and “⋯” is always there. The trees, the flags and the dots of the peers have left the
+  rows. You find them in the details and in the hints.
+- A torrent that was taken long ago says so (“over a week ago”). It used to say “nobody yet”.
+- Sorted by speed, the torrents that stand go by when they were taken last.
+
 ### The window
 
 - The signs of pause, play and fast forward are solid everywhere: the outlined pause was four thin lines.

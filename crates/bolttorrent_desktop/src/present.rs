@@ -22,10 +22,9 @@ use crate::{
 pub use bolttorrent_core::status::{TrackerState, tracker_summary};
 
 pub use state::{
-    Tone, all_done_in, asked_word, check_aside, check_now, check_paused, copies, how_much, line,
-    no_time_left, place_in_line, rest_aside, rest_words, share_unknown, state_word, tone,
-    tracker_fact, tracker_state_word, tracker_status, tracker_status_tip, what_is_here,
-    with_tracker_fact,
+    all_done_in, asked_word, check_aside, check_now, check_paused, copies, how_much, line,
+    no_time_left, place_in_line, rest_aside, rest_words, share_unknown, state_word, time_limit,
+    tracker_fact, tracker_state_word, tracker_status, tracker_status_tip,
 };
 pub use errors::{
     after_colon, asked_again, copies_given, engine_text, error_brief, event_text, files_gone,

@@ -300,14 +300,14 @@ fn the_right_button_opens_a_menu_wherever_one_is_looked_for(cx: &mut TestAppCont
     w.keys("escape");
     w.frames(2);
     assert!(w.is_there("panel-name"), "Esc went to the menu alone: the torrent is still picked");
-    // Under the last row the list itself.
+    // Under the card of the rows, which is as high as they are, the list itself.
     w.cx.simulate_resize(gpui_kit::size(px(1430.), px(1300.)));
     w.frames(3);
     w.right_click("panel-folder-path");
     assert!(w.is_there("r-folder") && !w.is_there("menu-CopyMenu"));
     w.keys("escape");
     let list = w.area_named("list-scroll");
-    w.right_press(point(list.center().x, list.bottom() - px(8.)));
+    w.right_press(point(list.center().x, list.bottom() + px(30.)));
     assert!(w.is_there("r-add") && !w.is_there("menu-CopyMenu"));
     w.keys("escape");
     // On a row its own, and only its own.

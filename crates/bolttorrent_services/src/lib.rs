@@ -71,6 +71,7 @@ pub use backup::{
     BackupService, BackupSource, BackupTake, FolderGap, FolderOf, OWN_WINDOW,
 };
 pub use commands::TorrentExport;
+pub use content::MainFile;
 pub use find::{ARCHIVE, SearchScope, archive_on};
 pub use logs::{LogLine, Logging};
 pub use notify::{APP_ID, ICON_PNG, check_program, program_warning, set_notification_localizer};
@@ -230,8 +231,9 @@ impl Services {
         self.state.engine.set_watched(watched);
     }
 
-    pub fn content_hint(&self, torrent: &TorrentRow) -> &'static str {
-        self.state.content_hint(torrent)
+    /// What the biggest chosen file of a torrent is.
+    pub fn main_file(&self, torrent: &TorrentRow) -> MainFile {
+        self.state.main_file(torrent)
     }
 
     /// `shutdown` while Windows is closing, which gives a program a few seconds: the list is

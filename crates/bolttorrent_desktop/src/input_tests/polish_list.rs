@@ -106,24 +106,27 @@ fn apart(a: &Bounds<Pixels>, b: &Bounds<Pixels>) -> bool {
     a.right() <= b.left() || b.right() <= a.left()
 }
 
-/// Pause, play, the folder and the menu come where the bar was: the percent and the speed stay.
+/// Pause, play and the folder come in the place of the last column, beside the «⋯»: every other number of the row
+/// stays in sight.
 #[gpui_kit::test]
-fn a_rows_buttons_cover_no_number(cx: &mut TestAppContext) {
+fn a_rows_buttons_cover_only_the_last_column(cx: &mut TestAppContext) {
     let mut w = list(cx, Scenario::Plain, ViewMode::Rows);
+    // Every column is there.
+    w.cx.simulate_resize(gpui_kit::size(px(1800.), px(900.)));
+    w.frames(3);
     let h = w.named("Kdenlive");
     let row = w.row("Kdenlive");
     assert!(w.at(format!("row-pause-{h}")).is_none());
-    let bar = w.at(format!("row-bar-{h}")).unwrap();
     w.point_at(row.center());
     assert_eq!(w.row("Kdenlive"), row, "the row does not jump");
-    let (figure, speed) = (
-        w.at(format!("row-figure-{h}")).unwrap(),
-        w.at(format!("row-speed-{h}")).unwrap(),
-    );
+    let now = w.at(format!("row-speed-{h}")).unwrap();
     for what in ["pause", "play", "folder", "more"] {
         let b = w.at(format!("row-{what}-{h}")).unwrap_or_else(|| panic!("{what}"));
-        assert!(b.left() >= bar.left() && b.right() <= bar.right(), "{what}: {b:?}, {bar:?}");
-        assert!(apart(&b, &figure) && apart(&b, &speed), "{what}");
+        assert!(b.left() >= now.left() - px(8.) && b.right() <= row.right(), "{what}: {b:?}, {now:?}");
+        for cell in ["figure", "bar", "day", "total"] {
+            let at = w.at(format!("row-{cell}-{h}")).unwrap_or_else(|| panic!("no {cell}"));
+            assert!(apart(&b, &at), "{what} over {cell}");
+        }
     }
     w.click_at(format!("row-pause-{h}").leak());
     w.wait(|m| m.torrent(&h).unwrap().state == StateName::Paused);
@@ -134,28 +137,83 @@ fn a_rows_buttons_cover_no_number(cx: &mut TestAppContext) {
     assert!(w.at(format!("row-play-{h}")).is_none() && w.at(format!("row-folder-{h}")).is_some());
 }
 
-/// An error has the bar's room for its sentence, and a button that opens what mends it.
+/// An error has a button that opens what mends it. It stands there under the pointer too, in a narrow list as well.
 #[gpui_kit::test]
-fn an_error_says_all_of_it_and_leads_to_the_fix(cx: &mut TestAppContext) {
+fn an_error_leads_to_the_fix(cx: &mut TestAppContext) {
     let mut w = list(cx, Scenario::Troubles, ViewMode::Rows);
-    let (bad, good) = (w.named("Kdenlive"), w.named("Arch"));
-    assert!(w.at(format!("row-bar-{bad}")).is_none() && w.at(format!("row-bar-{good}")).is_some());
+    let bad = w.named("Kdenlive");
     w.click_at(format!("row-fix-{bad}").leak());
     assert!(w.read(|m| m.fixes_open));
-    // In a narrow list, where the buttons stand over the speed, it is not covered by them.
     w.keys("escape");
-    w.engine_says(|all| {
-        for t in all {
-            (t.name, t.category) = ("A name that leaves no room for a bar beside it, 1".into(), None);
-        }
-    });
     w.cx.simulate_resize(gpui_kit::size(px(960.), px(640.)));
     w.frames(2);
     let at = w.at(format!("torrent-row-{bad}")).unwrap().center();
     w.point_at(at);
-    assert!(w.at(format!("row-pause-{bad}")).is_none());
+    assert!(w.at(format!("row-pause-{bad}")).is_none() && w.at(format!("row-more-{bad}")).is_some());
     w.click_at(format!("row-fix-{bad}").leak());
     assert!(w.read(|m| m.fixes_open));
+}
+
+/// A press on a heading of the rows sorts by it, another turns the order round: what one expects of a table.
+#[gpui_kit::test]
+fn the_headings_of_the_rows_sort(cx: &mut TestAppContext) {
+    let mut w = list(cx, Scenario::Plain, ViewMode::Rows);
+    let order = |w: &mut Win| w.read(|m| (m.cur_order().by, m.cur_order().turned));
+    assert_eq!(order(&mut w), (SortKey::State, false));
+    let usual = w.names();
+    w.click_at("rh-Name");
+    w.frames(2);
+    assert_eq!(order(&mut w), (SortKey::Name, false));
+    let names = w.names();
+    assert!(names.is_sorted() && names != usual, "{names:?}");
+    w.click_at("rh-Name");
+    w.frames(2);
+    assert_eq!((order(&mut w), w.names()), ((SortKey::Name, true), names.into_iter().rev().collect()));
+    // Downloads and seeds in one list: the total is what each has moved the way it goes.
+    w.click_at("rh-Total");
+    w.frames(2);
+    assert_eq!(order(&mut w), (SortKey::Moved, false));
+    let moved = |w: &mut Win| {
+        let names = w.names();
+        w.read(|m| {
+            let of = |n: &String| m.list_torrents().into_iter().find(|t| t.name == *n).map(crate::views::list::sort::moved);
+            names.iter().filter_map(of).collect::<Vec<_>>()
+        })
+    };
+    let v = moved(&mut w);
+    assert!(v.is_sorted_by(|a, b| a >= b) && v.len() > 4, "{v:?}");
+    w.click_at("rh-Way");
+    w.click_at("rh-Now");
+    w.frames(2);
+    assert_eq!(order(&mut w), (SortKey::Speed, false));
+}
+
+/// Downloads and seeds are one list, and its headings stand over it once (2026-12-25: «не нравится вот такое прям
+/// разделение»): the rows begin right under them and follow one another without a gap.
+#[gpui_kit::test]
+fn downloads_and_seeds_stand_in_one_list(cx: &mut TestAppContext) {
+    let mut w = list(cx, Scenario::Plain, ViewMode::Rows);
+    let names = w.names();
+    let rows: Vec<_> = names.iter().map(|n| w.row(n)).collect();
+    let (dl, seeds): (Vec<_>, Vec<_>) = w.read(|m| {
+        m.list_torrents().into_iter().map(|t| t.name.clone()).partition(|n| {
+            m.list_torrents().into_iter().any(|t| t.name == *n && crate::views::list::sort::comes(t))
+        })
+    });
+    assert!(!dl.is_empty() && !seeds.is_empty(), "the demo has both");
+    let head = w.at("rh-Name".into()).unwrap();
+    assert!((rows[0].top() - head.bottom()).abs() < px(2.), "{head:?} {:?}", rows[0]);
+    for pair in rows.windows(2) {
+        assert!((pair[1].top() - pair[0].bottom()).abs() < px(1.), "{pair:?}");
+    }
+    // The headings stay where they are when the rows go.
+    w.cx.simulate_event(gpui_kit::ScrollEvent {
+        position: rows[1].center(),
+        delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-90.))),
+        ..Default::default()
+    });
+    w.frames(2);
+    assert_eq!(w.at("rh-Name".into()).unwrap(), head);
 }
 
 /// The clock of the window, so many seconds after noon: the order by speed is worked out every five.

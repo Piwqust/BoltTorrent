@@ -717,7 +717,7 @@ impl SpaceView {
                                     .child(r.name.clone()),
                             )
                             .when(private, |d| {
-                                d.child(tag_pill(L("private tracker", "закрытый трекер"), false, p))
+                                d.child(tag_pill(L("private tracker", "закрытый трекер"), p))
                             }),
                     )
                     .child(line),
