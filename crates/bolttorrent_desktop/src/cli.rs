@@ -171,6 +171,10 @@ pub const HELP: &str = "bolttorrent: BoltTorrent's window on GPUI + GPUI Kit
              vpns, vpnon, vpnlost, vpngone, vpnpast   a computer with VPNs (Settings, VPN): none is
                              used; one is; it is gone; it was removed; its program lets torrents
                              past it
+             vpnused, vpnwait, vpnsame, vpnmute, vpnsystem, vpnproxy   none is on, one was; it is
+                             connecting; it hides nothing; nobody can say what it shows; all of
+                             the computer goes through one; there is a proxy instead
+             vpnseeds, vpntwo   only what is seeded in Air goes through one; it has one of its own
   --reach none               nobody has reached Air yet
   --update <state>           how it stands with a new version of BoltTorrent: idle, fresh, checking,
                              found, downloading, ready, installing, updated; plain (ready, no pictures

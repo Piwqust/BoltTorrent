@@ -58,7 +58,8 @@
 //! * [`Group::new`]`(title)` → `.scope(tag)` / `.intake(air)` (the «↓ Обычная сеть» tag, only
 //!   while Air is on; never write it into a heading), `.icon(name)` (16 px before the heading; never on rows),
 //!   `.about(text)` (round 12, «Подписи»: one quiet line under the heading saying what the group
-//!   is for, in plain words, no full stop; search finds it too), `.row(r)`, `.rows(iter)`,
+//!   is for, in plain words, no full stop; search finds it too), `.side(el)` (at the other end of the
+//!   heading's line: a button, a sum), `.row(r)`, `.rows(iter)`,
 //!   then `.build(p)`. Put the groups in order of how often they are
 //!   needed. Nothing is folded away (round 26, the owner: «зачем какие-то разделы скрывать, если
 //!   и так места достаточно?»): the rare rows come last in their group, the dependents of a
@@ -177,11 +178,11 @@ pub use pass::{
 pub use help_card::{FocusPool, HelpCtx, HelpPress, help_begin};
 use help_card::help_button;
 pub(in crate::views) use help_card::help_card;
-pub use group::{Group, card, crumb_words, group_frame, line_frame, GROUP_GAP};
+pub use group::{Group, card, crumb_words, group_frame, group_frame_with, line_frame, GROUP_GAP};
 pub use row::{Reset, Row, and_air, check_row, jump_anchor, switch_row};
 pub use controls::{
     acts, button, button_if, check_square, chevron, chip, choice, cs, empty, field_btn,
-    file_control, folder_control, folder_control_open, kbd_chord, none, num_box, num_box_saying,
+    file_control, folder_control, folder_control_open, kbd_chord, large_switch, none, num_box, num_box_saying,
     segment, segmented, switch_at, text_area, text_box, text_box_inert, text_scale, warn_color,
     with_btn, x_btn,
 };

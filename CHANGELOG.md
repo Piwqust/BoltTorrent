@@ -38,6 +38,21 @@ items into the signed update file. -->
 - On Windows a new version is unpacked as soon as it is downloaded. The update itself then begins at once, and one that waited for the
   next start goes in sooner.
 
+### VPN
+
+- **Settings → VPN** is new. On top stands whether your address is hidden and which one others see, with one switch beside it. Under that: which
+  VPN it is and how fast it answers, whether peers can get in, and what happens when it goes away. The block turns amber when the VPN is gone and
+  your torrents wait, and red when others see your usual address.
+- The switch turns on the VPN you used last. While that one connects the switch stands half-way, and you can cancel. With none to turn on it takes
+  you to the list and says what is the matter.
+- What goes through the VPN is a choice of two large cards: all torrents, or only your seeds. You can choose before you turn the VPN on.
+- A strip shows the last 7 days: when the VPN was there, and when it was gone and your torrents waited. Point at a part to see when that was and
+  for how long. BoltTorrent begins to remember this with this version and keeps the times alone, on your computer. While it is closed the strip
+  stays empty.
+- If your downloads and your seeds go through two VPNs, the page shows which address others see for each.
+- When only your seeds go through a VPN and it is gone, **Settings → VPN** says that they wait for it. For a VPN whose name was never chosen by
+  hand the page said that nothing goes through a VPN.
+
 ### Statistics and awards
 
 - The card over the chart opens and shuts softly when a day has more or less to tell, instead of jumping to another height.

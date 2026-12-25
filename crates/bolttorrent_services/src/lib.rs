@@ -109,7 +109,7 @@ pub use webui::{
     WebUiStatus,
     WebUiView,
 };
-pub use vpn::{Hides, VpnScope, VpnView, VpnWay, WayKind, WayState};
+pub use vpn::{Had, Hides, VpnScope, VpnSpan, VpnView, VpnWay, WEEK_SECS, WayKind, WayState};
 pub use winint::Assoc;
 /// Being asked to quit by the installer, on Linux by a signal or by the end of the session.
 #[cfg(target_os = "linux")]
@@ -238,6 +238,7 @@ impl Services {
     /// saved first, and the rest gets what is left of `wait`.
     pub async fn shutdown_within(&self, wait: Duration) {
         self.state.achievements.flush();
+        self.state.vpns.save_week(true);
         let engine = &self.state.engine;
         if tokio::time::timeout(wait, engine.shutdown_with_timeout(wait))
             .await
@@ -254,6 +255,7 @@ impl Services {
             monitor.stop().await;
         }
         self.state.achievements.flush();
+        self.state.vpns.save_week(true);
         // "Session shutdown timeout" (Advanced): None waits as long as closing takes.
         let limit = self.state.settings.lock().behaviour.shutdown_timeout_secs;
         match limit {

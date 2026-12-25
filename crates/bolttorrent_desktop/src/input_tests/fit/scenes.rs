@@ -26,7 +26,7 @@ const OPENS: [&str; 9] = ["open", "section", "tab", "pick", "mode", "rss", "q", 
 /// What no command line opens, only a press in a scene (`Glass::press_all`): a question over the
 /// files of a torrent, a dialog of the remote page. The presses go one after another: a name of
 /// `debug_selector`, or `=` and the English words (or the name) on screen; `^` is the right button.
-const PRESSED: [&str; 69] = [
+const PRESSED: [&str; 80] = [
     "mode=intake&press=speed-button",
     "mode=intake&press=speed-button+speed-down-number",
     "mode=intake&press=speed-button+speed-quiet",
@@ -86,6 +86,7 @@ const PRESSED: [&str; 69] = [
     // The VPN page in each of its states (issue #75), and what the window says of them.
     "open=settings&section=vpn&scenario=vpns",
     "open=settings&section=vpn&scenario=vpns&press=set-vpn-use-0",
+    "open=settings&section=vpn&scenario=vpns&press=set-vpn-use-1",
     "open=settings&section=vpn&scenario=vpnon",
     "open=settings&section=vpn&scenario=vpnon&press=set-vpn-off",
     "open=settings&section=vpn&scenario=vpnon&press=set-vpn-name-0",
@@ -93,6 +94,16 @@ const PRESSED: [&str; 69] = [
     "open=settings&section=vpn&scenario=vpngone",
     "open=settings&section=vpn&scenario=vpnpast",
     "open=settings&section=vpn&scenario=plain",
+    "open=settings&section=vpn&scenario=vpnused",
+    "open=settings&section=vpn&scenario=vpnwait",
+    "open=settings&section=vpn&scenario=vpnsame",
+    "open=settings&section=vpn&scenario=vpnmute",
+    "open=settings&section=vpn&scenario=vpnsystem",
+    "open=settings&section=vpn&scenario=vpnproxy",
+    "open=settings&section=vpn&scenario=vpnseeds",
+    "open=settings&section=vpn&scenario=vpntwo",
+    "open=settings&section=vpn&scenario=lost",
+    "open=settings&section=vpn&scenario=unreached&press=set-vpn-on",
     "mode=intake&scenario=vpnon",
     "mode=intake&scenario=vpnlost",
     "mode=intake&scenario=vpngone",

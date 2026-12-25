@@ -527,7 +527,7 @@ impl SettingsView {
     pub(super) fn lead_to(
         &mut self,
         s: SettingsSection,
-        id: &'static str,
+        id: impl Into<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

@@ -307,8 +307,9 @@ All of it, step by step: [BoltTorrent on a home server](SERVER.md).
 - **Settings → VPN** finds the VPN you have by itself, whatever its protocol: by its adapter, or by the proxy that Hiddify, v2rayN,
   Throne, Clash and others open. One press, and your torrents go through it
 - Connects WireGuard and AmneziaWG files by itself: no other program, no driver, no administrator, and the rest of your computer stays outside
-- Shows the address other people see
+- Says whether your address is hidden and shows the one other people see, with one switch for the VPN
 - When the VPN is gone, the torrents wait and go on by themselves when it is back. Nothing goes around it
+- Shows the last 7 days: when the VPN was there, and when it was gone and for how long
 - Asks the VPN for a port and listens there, where the VPN gives one (Proton)
 - All torrents, or only what you seed in Air
 

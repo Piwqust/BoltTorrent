@@ -82,6 +82,22 @@ pub enum Scenario {
     VpnGone,
     /// The torrents go through a program's proxy, and a rule of the program lets them past its VPN.
     VpnPast,
+    /// None is on, and one was until a while ago: the switch turns it on again.
+    VpnUsed,
+    /// The one that is chosen is still connecting.
+    VpnWait,
+    /// The VPN's other end has the usual address.
+    VpnSame,
+    /// Nobody can say which address others see behind it.
+    VpnMute,
+    /// None is chosen, and everything on this computer goes through one.
+    VpnSystem,
+    /// None is chosen, and the Privacy page has a proxy.
+    VpnProxy,
+    /// As the owner has it: what is seeded in Air goes through a VPN given to it by hand, the downloads go straight.
+    VpnSeeds,
+    /// The downloads go through one, and Air through another.
+    VpnTwo,
 }
 
 /// What the demo address of the React window chose for the engine itself.
@@ -143,19 +159,33 @@ impl Scenario {
             "vpnlost" => Some(Scenario::VpnLost),
             "vpngone" => Some(Scenario::VpnGone),
             "vpnpast" => Some(Scenario::VpnPast),
+            "vpnused" => Some(Scenario::VpnUsed),
+            "vpnwait" => Some(Scenario::VpnWait),
+            "vpnsame" => Some(Scenario::VpnSame),
+            "vpnmute" => Some(Scenario::VpnMute),
+            "vpnsystem" => Some(Scenario::VpnSystem),
+            "vpnproxy" => Some(Scenario::VpnProxy),
+            "vpnseeds" => Some(Scenario::VpnSeeds),
+            "vpntwo" => Some(Scenario::VpnTwo),
             _ => None,
         }
     }
 
     /// As most people have it: the regular network, no Air.
     pub(super) fn plain(self) -> bool {
-        matches!(self, Scenario::Plain | Scenario::Unreached) || self.vpns()
+        matches!(self, Scenario::Plain | Scenario::Unreached) || self.vpns() && !self.vpns_air()
+    }
+
+    /// A computer with VPNs where one is Air's.
+    pub(super) fn vpns_air(self) -> bool {
+        matches!(self, Scenario::VpnSeeds | Scenario::VpnTwo)
     }
 
     /// A computer with VPNs (`api::demo::vpn`).
     pub(super) fn vpns(self) -> bool {
-        use Scenario::{VpnGone, VpnLost, VpnOn, VpnPast, Vpns};
-        matches!(self, Vpns | VpnOn | VpnLost | VpnGone | VpnPast)
+        use Scenario::{VpnGone, VpnLost, VpnMute, VpnOn, VpnPast, VpnProxy, VpnSame, VpnSystem, VpnUsed, VpnWait, Vpns};
+        matches!(self, Vpns | VpnOn | VpnLost | VpnGone | VpnPast | VpnUsed | VpnWait | VpnSame | VpnMute | VpnSystem | VpnProxy)
+            || self.vpns_air()
     }
 
     /// No torrents and no history yet.
