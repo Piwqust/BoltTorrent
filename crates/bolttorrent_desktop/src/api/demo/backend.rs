@@ -377,6 +377,22 @@ impl Backend for DemoBackend {
         })
     }
 
+    /// Its files are made up. For the pictures of a page, `BT_DEMO_FILES` names a folder of real ones, each with the
+    /// name of its torrent.
+    fn main_path(&self, hash: &str) -> Call<Option<PathBuf>> {
+        let Some(folder) = std::env::var_os("BT_DEMO_FILES") else { return ready(Ok(None)) };
+        let hash = hash.to_owned();
+        self.now(move |s| {
+            let name = s.torrents.iter().find(|t| t.t.info_hash == hash).map(|t| t.t.name.clone());
+            let files = std::fs::read_dir(folder)?.flatten().map(|f| f.path());
+            let is = |p: &PathBuf| {
+                let of = |part: Option<&std::ffi::OsStr>| part.map(|s| s.to_string_lossy().into_owned());
+                name.is_some() && (of(p.file_name()) == name || of(p.file_stem()) == name)
+            };
+            Ok(files.into_iter().find(is))
+        })
+    }
+
     fn open_in_player(&self, _hash: &str, _file_index: Option<u32>) -> Call<()> {
         ready(Ok(()))
     }

@@ -459,6 +459,11 @@ impl Backend for LiveBackend {
         })
     }
 
+    fn main_path(&self, hash: &str) -> Call<Option<PathBuf>> {
+        let hash = hash.to_owned();
+        self.call(async move |s| Ok(s.main_path(&hash)))
+    }
+
     fn open_in_player(&self, hash: &str, file_index: Option<u32>) -> Call<()> {
         let hash = hash.to_owned();
         self.call(async move |s| {

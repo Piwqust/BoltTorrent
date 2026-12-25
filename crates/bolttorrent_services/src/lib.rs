@@ -57,7 +57,7 @@ mod webui;
 use bolttorrent_winint as winint;
 pub mod wire;
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{path::{Path, PathBuf}, sync::Arc, time::Duration};
 
 use bolttorrent_core::{Engine, Snapshot, TorrentRow};
 use tokio::{runtime::Handle, sync::broadcast};
@@ -234,6 +234,11 @@ impl Services {
     /// What the biggest chosen file of a torrent is.
     pub fn main_file(&self, torrent: &TorrentRow) -> MainFile {
         self.state.main_file(torrent)
+    }
+
+    /// Where it lies on the disk, once all of it is there.
+    pub fn main_path(&self, hash: &str) -> Option<PathBuf> {
+        self.state.engine.main_path(hash)
     }
 
     /// `shutdown` while Windows is closing, which gives a program a few seconds: the list is

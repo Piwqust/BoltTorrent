@@ -12,15 +12,13 @@ pub struct MainFile {
     pub content: &'static str,
     /// Its ending in small letters, without the dot; empty when it has none.
     pub ending: Arc<str>,
-    /// Its place among the files of the torrent.
-    pub index: usize,
 }
 
 impl MainFile {
     /// A file of this name.
     pub fn named(name: &str) -> Self {
         let ending = ending_of(name);
-        MainFile { content: content_by(&ending), ending: ending.into(), index: 0 }
+        MainFile { content: content_by(&ending), ending: ending.into() }
     }
 }
 
@@ -34,10 +32,7 @@ impl AppState {
         self.content.get_or(&t.info_hash, || {
             let files = self.engine.files(&t.info_hash).ok()?;
             let most = files.iter().filter(|f| f.included).max_by_key(|f| f.length);
-            Some(match most {
-                Some(f) => MainFile { index: f.index, ..MainFile::named(f.path.last().map_or("", String::as_str)) },
-                None => MainFile::named(""),
-            })
+            Some(MainFile::named(most.and_then(|f| f.path.last()).map_or("", String::as_str)))
         })
     }
 

@@ -28,7 +28,7 @@ use crate::{
     views::tablo::anim::pressed,
 };
 
-use super::{ListView, plan, row::still_icon};
+use super::{ListView, face, plan, row::still_icon};
 
 /// A row in sight, as the list drew it.
 #[derive(Clone, Debug)]
@@ -287,6 +287,11 @@ impl ListView {
         } else {
             self.tools_of(t, shown, ground, lit, p, cx)
         };
+        let near = self.plan.pic.filter(|_| !table && lit > 0.).and_then(|side| {
+            let high = self.steps.row;
+            face::nearer(t, side, self.shelf.art(t), lit, shown.ground, p)
+                .map(|d| d.absolute().left(px(plan::PAD_L)).top(px((high - side) / 2.)))
+        });
         self.box_of(shown)
             .child(
                 div()
@@ -297,6 +302,7 @@ impl ListView {
                     .when(shown.edge.1, |d| d.rounded_b(theme::r_in(16., 1.)))
                     .bg(shade),
             )
+            .children(near)
             .children(tools)
             .children(grip)
             .into_any_element()

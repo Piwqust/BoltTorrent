@@ -455,9 +455,12 @@ async fn a_file_goes_and_its_neighbours_stay_whole() {
     assert_eq!(asked.kept_bytes, kept);
     assert!(asked.freed_bytes > 0, "{asked:?}");
     assert!(w.home().join("b.bin").exists(), "asking changes nothing");
+    assert_eq!(w.engine().main_path(&w.hash), Some(w.home().join("b.bin")), "the largest");
 
     let done = w.delete(&["b.bin"]).await.unwrap();
     assert_eq!(done, DeletedFiles { deleted: 1, kept: Vec::new() });
+    assert_eq!(w.engine().main_path(&w.hash), Some(w.home().join("c.bin")), "of those that are there");
+    assert_eq!(w.engine().main_path("0000"), None);
     let side = format!(".bolttorrent/{}-{b}.kept", &w.hash[..16]);
     let left = [".bolttorrent/".to_owned(), side, "a.bin".into(), "c.bin".into()];
     assert_eq!(tree(&w.home()), left);

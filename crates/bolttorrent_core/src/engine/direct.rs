@@ -134,7 +134,7 @@ impl Directs {
         self.get(id).map(|d| d.added_unix)
     }
 
-    fn get(&self, id: &str) -> Option<Direct> {
+    pub(super) fn get(&self, id: &str) -> Option<Direct> {
         self.list.lock().iter().find(|d| d.id == id).cloned()
     }
 

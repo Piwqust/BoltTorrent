@@ -23,6 +23,7 @@ pub(crate) mod queue;
 pub(crate) mod queue_drag;
 pub(crate) mod menu;
 mod row;
+mod shelf;
 pub(crate) mod viewport;
 pub(crate) mod sort;
 mod table;
@@ -315,6 +316,8 @@ pub struct ListView {
     shown: Vec<Shown>,
     /// When the torrents were taken last, and what the downloads got by the minute.
     lately: lately::Lately,
+    /// The pictures of the torrents, taken from their files.
+    shelf: shelf::Shelf,
     /// The letters of a name being typed.
     typed: jump::Typed,
     /// What the rows of the last frame were filtered by.
@@ -406,6 +409,7 @@ impl ListView {
             travel: None,
             shown: Vec::new(),
             lately: lately::Lately::default(),
+            shelf: shelf::Shelf::default(),
             held: Held::default(),
             shown_for: (Filter::All, Cat::All, String::new()),
             gathered: None,
@@ -498,6 +502,7 @@ impl ListView {
         (self.popup, self.popup_gone, self.menu_of, self.closed_by) = (None, None, None, None);
         (self.hovered, self.gathered) = (None, None);
         (self.came, self.travel) = (None, None);
+        self.shelf = shelf::Shelf::default();
         self.shown = Vec::new();
     }
 

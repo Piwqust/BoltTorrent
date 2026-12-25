@@ -92,6 +92,20 @@ impl Engine {
             .collect())
     }
 
+    /// Where the largest chosen file of a torrent lies, for who shows what is in it. None as long as not all of it is
+    /// here.
+    pub fn main_path(&self, hash: &str) -> Option<PathBuf> {
+        let files = self.files(hash).ok()?;
+        let file = files.into_iter().filter(|f| f.included && !f.deleted).max_by_key(|f| f.length)?;
+        let (own, folder) = match self.shared.seed(hash) {
+            // Air gives away what is here, also while nothing of it is open.
+            Ok(seed) => (seed.kind == Kind::Air, seed.folder),
+            Err(_) => (false, self.shared.directs.get(hash)?.folder),
+        };
+        let folder = file.folder.unwrap_or(folder);
+        (own || file.have_bytes >= file.length).then(|| folder.join(file.path.iter().collect::<PathBuf>()))
+    }
+
     pub fn haves(&self, hash: &str) -> anyhow::Result<(Vec<u8>, u32)> {
         let session = self.shared.require_session(self.shared.seed(hash)?.kind)?;
         torrent_handle(Some(&session), hash)

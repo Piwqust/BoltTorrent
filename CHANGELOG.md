@@ -31,6 +31,9 @@ items into the signed update file. -->
 - **Rows** are a table you read at a glance. Under a name stand its size and its labels, and beside it four columns with headings: the copies
   given away, or how much is here, over a thin bar; the last 24 hours; the total; and the speed, or when somebody took it last. Press a heading
   to sort by it, press it again to turn the order round.
+- A row shows what is in the torrent: the icon of a program, a frame of a film, a photo, the cover of an album, taken from the file itself. A
+  `.dmg` has none on Windows and borrows the icon of the same program for Windows if that is in the list. Where there is no picture stands
+  the kind of the file, ISO or ZIP.
 - Downloads and seeds in one list are told apart by their colour: a download is blue with an arrow down, a seed is white with your accent and
   an arrow up. What is paused or waits is paler.
 - Pause, play and the folder come up under the pointer, and “⋯” is always there. The trees, the flags and the dots of the peers have left the

@@ -166,6 +166,9 @@ impl ListView {
         // One plan for every row, so the figures stand in columns.
         self.plan = self.plan_rows(f, &told, window, cx);
         let plan = self.plan;
+        if let Some(side) = plan.pic {
+            self.ask_pictures(&f.rows[shown.clone()], side, window, cx);
+        }
         let look = Look { p, tips: !self.menu_open(), come: self.come(window, cx), holds: f.holds };
         let travel = self.travel(shown.start, &f.rows[shown.clone()], window, cx);
         self.shown.clear();
@@ -392,7 +395,7 @@ impl ListView {
                 s.child(line.bg(p.line.opacity(0.75)))
             })
             // The name stands where its plan says, with the picture before it or without.
-            .children(plan.pic.map(|side| face::picture(t, side, p).mr(px(plan.name_x() - plan::PAD_L - side))))
+            .children(plan.pic.map(|side| face::picture(t, side, self.shelf.art(t), p).mr(px(plan.name_x() - plan::PAD_L - side))))
             .child(self.words(t, marks, amount, told, plan.name, look, window, cx).w(px(plan.name)))
             .child(self.way(t, told, plan, look, nth, window))
             .children(plan.day.map(|w| self.day(t, told, w, look, nth).ml(px(plan.day_gap()))))
@@ -773,11 +776,11 @@ impl ListView {
         }
         window.request_animation_frame();
         let left = 1. - motion::ease_out(gone);
-        let far = self.scroll.bounds().size.height.as_f32();
         let from = |(k, row): (usize, &&Torrent)| {
             let was = t.was.iter().find(|w| w.0 == row.info_hash)?.1;
-            let away = (was as f32 - (first + k) as f32) * self.steps.row;
-            Some(away.clamp(-far, far) * left)
+            // One from far away comes the last of its way: all of it left the top of a long list empty meanwhile.
+            let away = (was as f32 - (first + k) as f32).clamp(-Travel::FAR, Travel::FAR);
+            Some(away * self.steps.row * left)
         };
         rows.iter().enumerate().map(|x| from(x).unwrap_or(0.)).collect()
     }
@@ -856,6 +859,8 @@ pub(super) struct Travel {
 
 impl Travel {
     const TAKES: Duration = Duration::from_millis(260);
+    /// So many rows at the most.
+    const FAR: f32 = 2.;
 }
 
 /// The letters: of a name, of a figure over its bar and of its sign, of a word and of a speed at the right end, of
