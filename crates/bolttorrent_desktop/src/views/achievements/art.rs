@@ -4,7 +4,8 @@
 //!
 //! It is drawn in up to three acts, three seconds each: how it comes (`<key>_in.tgs`), a calm loop in
 //! which it lives after that (`<key>.tgs`), and what it does when it is touched (`<key>_play.tgs`,
-//! round 44). `play` says which of them is on when, `stage` who plays and why. A trophy at rest
+//! round 44; `_play2`, `_play3`, … where it knows more than one thing to do, round 46). `play` says which of
+//! them is on when, `stage` who plays and why. A trophy at rest
 //! stands on the first frame of the calm loop, the very picture its entrance ends with and its play
 //! begins and ends with; with reduced motion it never moves. One not earned yet is the same thing
 //! without its colours; a secret one stays under its cloth.
@@ -150,9 +151,10 @@ impl Frame {
     }
 }
 
-/// Whether it has an act of its own for being touched.
-pub fn plays(award: Award, shown: Shown) -> bool {
-    !file(key(award, shown), Act::Play).is_empty()
+/// How many things it can do when it is touched.
+pub fn plays(award: Award, shown: Shown) -> u8 {
+    let key = key(award, shown);
+    (0..).take_while(|n| !file(key, Act::Play(*n)).is_empty()).count() as u8
 }
 
 /// A trophy at rest, `w` px wide and high.
@@ -263,7 +265,8 @@ fn layer(
         .child(picture)
 }
 
-fn key(award: Award, shown: Shown) -> &'static str {
+/// The trophy that stands there: all the secrets share one.
+pub fn key(award: Award, shown: Shown) -> &'static str {
     match shown {
         Shown::Hidden => COVERED,
         Shown::Earned | Shown::Locked => award.rule().key,
@@ -445,7 +448,8 @@ fn file(key: &'static str, act: Act) -> &'static str {
     let named = |end: &str| find(&format!("{key}{end}")).map_or("", |(name, _)| *name);
     match act {
         Act::Enter => named("_in"),
-        Act::Play => named("_play"),
+        Act::Play(0) => named("_play"),
+        Act::Play(n) => named(&format!("_play{}", n + 1)),
         Act::Calm => key,
     }
 }
@@ -605,13 +609,14 @@ fn run(
         Some(f) => f.soon().map(|t| (t, f.play.pose(t))).collect(),
         None => vec![(tick, Pose::REST)],
     };
-    // The act that is on and the calm that follows are both read as it begins: no wait between them. A
-    // calm loop that is on its tape whole needs no file.
+    // The act that is on and those that follow are read as it begins: no wait between them. A calm loop that
+    // is on its tape whole needs no file.
     let mut acts: Vec<Act> = wanted.iter().map(|(_, pose)| pose.act).collect();
-    if frame.is_some() {
+    if let Some(f) = frame {
         acts.push(Act::Calm);
+        acts.extend(f.play.follows());
     }
-    acts.sort_unstable_by_key(|a| *a as u8);
+    acts.sort_unstable();
     acts.dedup();
     acts.retain(|a| *a != Act::Calm || !r.tape.full());
     r.files = acts.iter().map(|a| file(key, *a)).collect();
@@ -871,14 +876,18 @@ mod tests {
         keys.sort_unstable();
         let (comes, rest): (Vec<&str>, Vec<&str>) =
             (TROPHIES.iter().map(|(k, _)| *k)).partition(|k| k.ends_with("_in"));
-        let (plays, bundled): (Vec<&str>, Vec<&str>) = rest.into_iter().partition(|k| k.ends_with("_play"));
+        let (plays, bundled): (Vec<&str>, Vec<&str>) = rest.into_iter().partition(|k| played(k).is_some());
         assert_eq!(bundled, keys);
         assert_eq!(comes.len(), keys.len());
         for key in &keys {
             assert!(comes.contains(&file(key, Act::Enter)), "{key}: how does it come?");
         }
         for play in plays {
-            assert!(keys.iter().any(|k| play == file(k, Act::Play)), "{play}: whose is it?");
+            let (key, which) = played(play).unwrap();
+            assert!(keys.contains(&key), "{play}: whose is it?");
+            // The numbers go up by one from the first, or nobody would ever see it.
+            assert!((0..=which).all(|n| !file(key, Act::Play(n)).is_empty()), "{play}: one before it is missing");
+            assert_eq!(file(key, Act::Play(which)), play);
         }
         for key in keys {
             let t = read(key).unwrap_or_else(|| panic!("{key}: not read"));
@@ -892,6 +901,12 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Whose play a file is, and which of its plays.
+    fn played(name: &'static str) -> Option<(&'static str, u8)> {
+        let (key, n) = name.rsplit_once("_play")?;
+        Some((key, if n.is_empty() { 0 } else { n.parse::<u8>().ok()?.checked_sub(1)? }))
     }
 
     /// How far two pictures are apart, 0 to 255 for each byte; the colour of what nobody sees
@@ -963,9 +978,9 @@ mod tests {
             for (name, tgs) in TROPHIES {
                 s.spawn(move || {
                     let t = Lottie::read(tgs).unwrap();
-                    match (name.strip_suffix("_in"), name.strip_suffix("_play")) {
+                    match (name.strip_suffix("_in"), played(name)) {
                         (Some(key), _) => comes(key, &t),
-                        (_, Some(key)) => plays(key, &t),
+                        (_, Some((key, _))) => plays(key, &t),
                         _ => round(name, &t),
                     }
                 });
@@ -1050,23 +1065,21 @@ mod tests {
         assert_eq!(left, [Place::Panel, latest()].into());
     }
 
-    /// A trophy that plays when it is touched, whichever has that act.
-    fn playful() -> Option<&'static str> {
-        TROPHIES.iter().find_map(|(name, _)| name.strip_suffix("_play"))
+    /// A trophy that knows two things to do when it is touched, whichever does.
+    fn playful() -> &'static str {
+        TROPHIES.iter().find_map(|(name, _)| name.strip_suffix("_play2")).expect("one with two plays")
     }
 
     /// A card is touched: from the picture that stands there straight into the play, into the loop, and
     /// to rest; touched again it begins from the first picture again. The place is never empty.
     #[gpui_kit::test]
     fn a_touch_goes_from_rest_into_the_play_and_back(cx: &mut gpui_kit::TestAppContext) {
-        let Some(key) = playful() else {
-            return;
-        };
+        let key = playful();
         let place = Place::Card(Award::Hush);
         let rest = (0..3).find_map(|_| shown((place, None), key, cx));
         assert!(rest == drawn(key, Pose::REST));
         for again in 0..2 {
-            let mut play = Play::touched(Instant::now());
+            let mut play = Play::touched(Instant::now(), again);
             // It stands there until its first picture is drawn: that is what its clock waits for.
             let mut waits = 0;
             while !cx.update(|cx| begun(place, &play, cx)) {
@@ -1091,24 +1104,44 @@ mod tests {
     /// shown any more, and no moment is without a picture.
     #[gpui_kit::test]
     fn a_touch_in_the_loop_changes_what_comes_next(cx: &mut gpui_kit::TestAppContext) {
-        let Some(key) = playful() else {
-            return;
-        };
-        for place in [Place::Panel, latest()] {
+        let key = playful();
+        for place in [Place::Panel, latest(), Place::Card(Award::Hush)] {
             let since = Instant::now();
             let mut play = Play::calm(since);
             for _ in 0..3 {
                 shown((place, at(play, ACT + 60)), key, cx);
             }
             let then = since + std::time::Duration::from_secs_f32(60.5 / 60.);
-            play.touch(then);
-            let begins = (ACT + 60..).find(|t| play.pose(*t).act == Act::Play).unwrap();
+            play.touch(then, || 1);
+            let begins = (ACT + 60..).find(|t| play.pose(*t).act == Act::Play(1)).unwrap();
             for tick in ACT + 61..begins + 6 {
                 let now = shown((place, at(play, tick)), key, cx);
                 assert!(now.is_some(), "{place:?}: gone at {tick}");
                 assert!(tick < ACT + 63 || now == drawn(key, play.pose(tick)), "{place:?} at {tick}");
             }
         }
+    }
+
+    /// Touched while a play settles, another one is to follow: its file is read before it begins, and it follows
+    /// without a gap.
+    #[gpui_kit::test]
+    fn one_play_follows_another(cx: &mut gpui_kit::TestAppContext) {
+        let (key, place) = (playful(), Place::Card(Award::Hush));
+        let since = Instant::now();
+        let mut play = Play::touched(since, 1);
+        for _ in 0..3 {
+            shown((place, at(play, ACT + 120)), key, cx);
+        }
+        let one = |cx: &mut gpui_kit::TestAppContext| cx.update(|cx| read_now(cx).contains(&file(key, Act::Play(0))));
+        assert!(!one(cx), "nobody asked for it yet");
+        play.touch(since + super::super::play::length().mul_f32(0.68), || 0);
+        shown((place, at(play, ACT + 124)), key, cx);
+        assert!(one(cx), "it is read long before it is on");
+        for tick in ACT * 2 - 5..ACT * 2 + 8 {
+            let now = shown((place, at(play, tick)), key, cx);
+            assert!(tick < ACT * 2 - 3 || now == drawn(key, play.pose(tick)), "at {tick}");
+        }
+        assert_eq!(play.pose(ACT * 2 + 7), Pose { act: Act::Play(0), at: 7 });
     }
 
     /// The large one of Statistics lives on: from its second loop on its frames are unpacked,

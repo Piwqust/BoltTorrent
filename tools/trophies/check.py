@@ -52,17 +52,17 @@ def acts(key, out):
     if not CALM[0] <= m["move"] <= CALM[1]:
         bad.append(f"move {m['move']:.2f} is not between {CALM[0]} and {CALM[1]}")
     yield key, len(calm.tgs()), paints(calm), m, bad
-    if "play" in art.files(key).values():
-        yield play(key, m, shots(b, (0, 1, 179)))
+    for act in art.played(key):
+        yield play(key, act, m, (rest, after, last))
     if out:
         for act in art.files(key).values():
             act = act or "calm"
             sheet.film(os.path.join(out, f"{key}_{act}.png"), key, act=act)
 
 
-def play(key, calm, seams):
+def play(key, act, calm, seams):
     """The play beside the calm act it leaves and comes back to."""
-    t = art.build(key, "play")
+    t = art.build(key, act)
     data = t.data()
     n = measure.look(data)
     first, second, last = shots(data, (0, 1, 179))
@@ -76,7 +76,7 @@ def play(key, calm, seams):
         bad.append("it starts with a jerk")
     if not PLAY[0] <= n["move"] <= PLAY[1] or n["move"] < calm["move"] * 1.5:
         bad.append(f"move {n['move']:.2f} is not between {PLAY[0]} and {PLAY[1]}, or too near the calm {calm['move']:.2f}")
-    return key + "_play", len(t.tgs()), paints(t), n, bad
+    return f"{key}_{act}", len(t.tgs()), paints(t), n, bad
 
 
 def paints(t):

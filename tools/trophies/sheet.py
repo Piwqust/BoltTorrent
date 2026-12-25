@@ -4,7 +4,7 @@
     py -3.12 sheet.py --grid OUT.png                 the first frame of all, large and at the window's size
     py -3.12 sheet.py --film OUT.png key [@a @b]     one trophy: 24 frames in reading order, from the resting one
                                                      (or the frames from a to b, to look at one move closely)
-                                                     key:in is how it comes, key:play what it does under the pointer
+                                                     key:in is how it comes, key:play and key:play2 what it does under the pointer
 """
 import os
 import sys
