@@ -25,6 +25,7 @@ items into the signed update file. -->
 - The wolf of **Full moon** has a second play: it takes a bite out of the moon.
 - The cup of **Fiftyfold** has a second play: a ray of light goes into its diamond and comes out as a rainbow.
 - The winged cup of **Hundredfold** has a second play: somebody lives in its fire.
+- The whale of **Whale** has a second play: its fountain brings up a rubber duck.
 
 ## 2.8.2 — 2026-12-25
 
