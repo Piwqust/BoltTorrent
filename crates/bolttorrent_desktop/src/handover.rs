@@ -55,6 +55,7 @@ pub enum How {
     Away,
 }
 
+#[cfg(windows)]
 impl How {
     /// There is something of it to see.
     pub fn seen(self) -> bool {
