@@ -84,6 +84,7 @@ mod session;
 mod session_persistence;
 pub mod session_stats;
 mod size_text;
+mod spare_buffers;
 pub mod spawn_utils;
 
 pub mod storage;

@@ -33,6 +33,7 @@ use tracing::{Instrument, debug, trace, trace_span};
 
 use crate::{
     read_buf::ReadBuf,
+    spare_buffers::SpareBuffers,
     spawn_utils::{BlockingSpawner, DiskJob},
     stream_connect::StreamConnector,
     type_aliases::{BoxAsyncReadVectored, BoxAsyncWrite},
@@ -198,11 +199,13 @@ pub(crate) async fn with_timeout<T>(
     fut.await
 }
 
+/// BoltTorrent: what a message is written from; taken for each one.
+static WRITE_BUFFERS: SpareBuffers<MAX_MSG_LEN> = SpareBuffers::new();
+
 struct OutgoingHandshake {
     read: BoxAsyncReadVectored,
     write: BoxAsyncWrite,
     read_buf: ReadBuf,
-    write_buf: Box<[u8; MAX_MSG_LEN]>,
     handshake: Handshake,
     encrypted: bool,
 }
@@ -210,7 +213,6 @@ struct OutgoingHandshake {
 struct ManagePeerArgs {
     handshake_supports_extended: bool,
     read_buf: ReadBuf,
-    write_buf: Box<[u8; MAX_MSG_LEN]>,
     read: BoxAsyncReadVectored,
     write: BoxAsyncWrite,
     outgoing_chan: tokio::sync::mpsc::UnboundedReceiver<WriterRequest>,
@@ -299,9 +301,9 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             try_decode_peer_id(incoming.handshake.peer_id)
         );
 
-        let mut write_buf = Box::new([0u8; MAX_MSG_LEN]);
+        let mut write_buf = WRITE_BUFFERS.take();
         let my_handshake = Handshake::new(their_hash, self.peer_id);
-        let hlen = my_handshake.serialize_unchecked_len(&mut *write_buf);
+        let hlen = my_handshake.serialize_unchecked_len(&mut write_buf);
         with_timeout(
             "writing handshake",
             rwtimeout,
@@ -311,6 +313,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                 .map_err(Error::WriteHandshake),
         )
         .await?;
+        drop(write_buf);
 
         // What the peer supports is in the peer's handshake, not in ours.
         let handshake_supports_extended = incoming.handshake.supports_extended();
@@ -322,7 +325,6 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         self.manage_peer(ManagePeerArgs {
             handshake_supports_extended,
             read_buf: incoming.read_buf,
-            write_buf,
             read: incoming.reader,
             write: incoming.writer,
             outgoing_chan,
@@ -383,7 +385,6 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                     read,
                     write,
                     read_buf,
-                    write_buf,
                     handshake: h,
                     encrypted,
                 } = est;
@@ -409,7 +410,6 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                 self.manage_peer(ManagePeerArgs {
                     handshake_supports_extended,
                     read_buf,
-                    write_buf,
                     read,
                     write,
                     outgoing_chan,
@@ -433,9 +433,9 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
     ) -> Result<OutgoingHandshake> {
         use tokio::io::AsyncWriteExt;
 
-        let mut write_buf = Box::new([0u8; MAX_MSG_LEN]);
+        let mut write_buf = WRITE_BUFFERS.take();
         let handshake = Handshake::new(self.info_hash, self.peer_id);
-        let hsz = handshake.serialize_unchecked_len(&mut *write_buf);
+        let hsz = handshake.serialize_unchecked_len(&mut write_buf);
         let encrypted = match attempt {
             OutgoingAttempt::Plain => {
                 with_timeout(
@@ -463,13 +463,14 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             }
         };
 
+        drop(write_buf);
+
         let mut read_buf = ReadBuf::new();
         let h = read_buf.read_handshake(&mut read, rwtimeout).await?;
         Ok(OutgoingHandshake {
             read,
             write,
             read_buf,
-            write_buf,
             handshake: h,
             encrypted,
         })
@@ -496,7 +497,6 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         let ManagePeerArgs {
             handshake_supports_extended,
             mut read_buf,
-            mut write_buf,
             mut read,
             mut write,
             mut outgoing_chan,
@@ -516,7 +516,8 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         let supports_extended = handshake_supports_extended;
 
         if supports_extended {
-            let esz = self.serialize_my_extended_handshake(&mut *write_buf)?;
+            let mut write_buf = WRITE_BUFFERS.take();
+            let esz = self.serialize_my_extended_handshake(&mut write_buf)?;
             with_timeout(
                 "writing extended handshake",
                 rwtimeout,
@@ -534,6 +535,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             if self.handler.should_send_bitfield() {
                 // BoltTorrent: that of a torrent with over 147,000 pieces does not fit the
                 // buffer, and every connection ended here.
+                let mut write_buf = WRITE_BUFFERS.take();
                 let mut long = Vec::new();
                 let needed = 5 + self.handler.bitfield_len();
                 let buf = if needed > write_buf.len() {
@@ -562,7 +564,8 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             }
 
             if self.handler.unchoke_at_start() {
-                let len = Message::Unchoke.serialize(&mut *write_buf, &Default::default)?;
+                let mut write_buf = WRITE_BUFFERS.take();
+                let len = Message::Unchoke.serialize(&mut write_buf, &Default::default)?;
                 with_timeout(
                     "writing",
                     rwtimeout,
@@ -630,15 +633,16 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                         .unwrap_or_default()
                 };
 
+                let mut write_buf = WRITE_BUFFERS.take();
                 let len = match req {
-                    WriterRequest::Message(msg) => msg.serialize(&mut *write_buf, ext_msg_ids)?,
+                    WriterRequest::Message(msg) => msg.serialize(&mut write_buf, ext_msg_ids)?,
                     WriterRequest::UtMetadata(utm) => {
                         Message::Extended(ExtendedMessage::UtMetadata(utm.as_borrowed()))
-                            .serialize(&mut *write_buf, ext_msg_ids)?
+                            .serialize(&mut write_buf, ext_msg_ids)?
                     }
                     WriterRequest::UtPex(ut_pex) => {
                         Message::Extended(ExtendedMessage::UtPex(ut_pex.as_borrowed()))
-                            .serialize(&mut *write_buf, ext_msg_ids)?
+                            .serialize(&mut write_buf, ext_msg_ids)?
                     }
                     WriterRequest::ReadChunkRequest(chunk, epoch) => {
                         // BoltTorrent: we choked the peer since it asked: the request is void.
@@ -679,7 +683,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                         }
 
                         // this whole section is an optimization
-                        let preamble_len = serialize_piece_preamble(&chunk, &mut *write_buf);
+                        let preamble_len = serialize_piece_preamble(&chunk, &mut write_buf);
                         let full_len = preamble_len + chunk.size as usize;
                         let block = &mut write_buf[preamble_len..full_len];
                         if !skip_reading_for_e2e_tests
@@ -723,7 +727,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                         if !supports_extended {
                             continue;
                         }
-                        self.serialize_my_extended_handshake(&mut *write_buf)?
+                        self.serialize_my_extended_handshake(&mut write_buf)?
                     }
                     WriterRequest::Disconnect(res) => {
                         trace!("disconnect requested, closing writer");
@@ -881,7 +885,6 @@ mod tests {
             let args = ManagePeerArgs {
                 handshake_supports_extended: false,
                 read_buf: ReadBuf::new(),
-                write_buf: Box::new([0u8; MAX_MSG_LEN]),
                 read: Box::new(r.into_vectored_compat()),
                 write: Box::new(w),
                 outgoing_chan: rx,

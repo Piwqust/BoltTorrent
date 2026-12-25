@@ -1703,8 +1703,6 @@ impl TorrentStateLive {
         // As per BEP 11 recommended interval is min 60 seconds
         const PEX_MESSAGE_INTERVAL: Duration = Duration::from_secs(60);
 
-        let mut connected = Vec::with_capacity(MAX_SENT_PEERS);
-        let mut dropped = Vec::with_capacity(MAX_SENT_PEERS);
         let mut peer_view_of_live_peers = HashSet::new();
 
         let peer_ip_non_local = match this_peer_addr.ip() {
@@ -1731,26 +1729,16 @@ impl TorrentStateLive {
                 return Ok(());
             }
 
-            {
+            let (connected, dropped): (Vec<SocketAddr>, Vec<SocketAddr>) = {
                 let live_peers = self.peers.live_outgoing_peers.read();
-                connected.clear();
-                dropped.clear();
-
-                connected.extend(
-                    live_peers
-                        .difference(&peer_view_of_live_peers)
-                        // BoltTorrent: I2P peers go only into I2P PEX.
-                        .filter(|a| !crate::i2p::is_i2p_addr(a) && filter(a))
-                        .take(MAX_SENT_PEERS)
-                        .copied(),
-                );
-                dropped.extend(
-                    peer_view_of_live_peers
-                        .difference(&live_peers)
-                        .take(MAX_SENT_PEERS)
-                        .copied(),
-                );
-            }
+                let connected = live_peers
+                    .difference(&peer_view_of_live_peers)
+                    // BoltTorrent: I2P peers go only into I2P PEX.
+                    .filter(|a| !crate::i2p::is_i2p_addr(a) && filter(a))
+                    .take(MAX_SENT_PEERS);
+                let dropped = peer_view_of_live_peers.difference(&live_peers).take(MAX_SENT_PEERS);
+                (connected.copied().collect(), dropped.copied().collect())
+            };
 
             trace!(connected_len = connected.len(), dropped_len = dropped.len());
 

@@ -1,9 +1,11 @@
-use std::{io::IoSliceMut, time::Duration};
+use std::{future::poll_fn, io::IoSliceMut, pin::Pin, time::Duration};
 
 use crate::{Error, Result};
 use crate::{
-    peer_connection::with_timeout, type_aliases::BoxAsyncReadVectored,
-    vectored_traits::AsyncReadVectoredExt,
+    peer_connection::with_timeout,
+    spare_buffers::{Buffer, SpareBuffers},
+    type_aliases::BoxAsyncReadVectored,
+    vectored_traits::AsyncReadVectored,
 };
 use futures::TryFutureExt;
 use peer_binary_protocol::{Handshake, MSGID_BITFIELD, Message, MessageDeserializeError};
@@ -11,6 +13,8 @@ use tokio::io::AsyncReadExt;
 
 // This should be greater than MAX_MSG_LEN
 const BUFLEN: usize = 0x8000; // 32kb
+
+static SPARE: SpareBuffers<BUFLEN> = SpareBuffers::new();
 
 /// BoltTorrent: runs `fut` until it ends or until it has run longer than `timeout` says at
 /// that moment, given how long it has run. `timeout` is asked again when the deadline it gave
@@ -53,7 +57,8 @@ async fn with_changing_timeout<T>(
 /// A ringbuffer for reading bittorrent messages from socket.
 /// Messages may thus span 2 slices (notably, Piece message and UtMetadata messages), which is reflected in their contents.
 pub struct ReadBuf {
-    buf: Box<[u8; BUFLEN]>,
+    /// BoltTorrent: none while the peer is silent (`spare_buffers.rs`).
+    buf: Option<Buffer>,
     start: usize,
     len: usize,
     /// BoltTorrent: the longest bitfield to take, and the message when it is longer than `buf`
@@ -76,14 +81,17 @@ macro_rules! advance {
 macro_rules! as_slices {
     ($self:expr) => {{
         let (first, second) = $self.as_slice_ranges();
-        (&$self.buf[first], &$self.buf[second])
+        match &$self.buf {
+            Some(buf) => (&buf[first], &buf[second]),
+            None => (&[][..], &[][..]),
+        }
     }};
 }
 
 impl ReadBuf {
     pub fn new() -> Self {
         Self {
-            buf: Box::new([0u8; BUFLEN]),
+            buf: None,
             start: 0,
             len: 0,
             max_bitfield: 0,
@@ -99,7 +107,8 @@ impl ReadBuf {
     /// The whole length of the message at the start of the buffer if it is a bitfield to take
     /// that does not fit the buffer.
     fn long_bitfield_len(&self) -> Option<usize> {
-        let at = |i: usize| self.buf[(self.start + i) % BUFLEN];
+        let buf = self.buf.as_ref()?;
+        let at = |i: usize| buf[(self.start + i) % BUFLEN];
         if self.len < 5 || at(4) != MSGID_BITFIELD {
             return None;
         }
@@ -122,15 +131,11 @@ impl ReadBuf {
         self.len = 0;
         with_timeout("reading", timeout, async {
             loop {
-                let n = conn
-                    .read(&mut self.buf[self.len..])
-                    .await
-                    .map_err(Error::ReadHandshake)?;
+                let n = self.read_more(conn).await.map_err(Error::ReadHandshake)?;
                 if n == 0 {
                     return Err(Error::PeerDisconnectedReadingHandshake);
                 }
-                self.len += n;
-                match Handshake::deserialize(&self.buf[..self.len]) {
+                match Handshake::deserialize(as_slices!(self).0) {
                     Ok((h, size)) => {
                         self.advance(size);
                         return Ok(h);
@@ -165,11 +170,11 @@ impl ReadBuf {
         // This should be so rare that it's not worth writing complex in-place code.
         // See the source in VecDequeue::make_contiguous to see how involved it would be
         // otherwise.
-        let mut new = [0u8; BUFLEN];
+        let mut new = SPARE.take();
         let (first, second) = as_slices!(self);
         new[..first.len()].copy_from_slice(first);
         new[first.len()..first.len() + second.len()].copy_from_slice(second);
-        *self.buf = new;
+        self.buf = Some(new);
         self.start = 0;
         Ok(())
     }
@@ -201,7 +206,8 @@ impl ReadBuf {
         let first_len = (BUFLEN.saturating_sub(write_start)).min(available_len);
         let second_len = available_len.saturating_sub(first_len);
 
-        let (second, first) = self.buf.split_at_mut(write_start);
+        let buf = self.buf.get_or_insert_with(|| SPARE.take());
+        let (second, first) = buf.split_at_mut(write_start);
 
         let first_len = first_len.min(first.len());
         let second_len = second_len.min(second.len());
@@ -209,6 +215,24 @@ impl ReadBuf {
             IoSliceMut::new(&mut first[..first_len]),
             IoSliceMut::new(&mut second[..second_len]),
         ]
+    }
+
+    /// Waits for more bytes and reads what is there; how many, none when the peer hung up.
+    /// BoltTorrent: a wait with nothing read yet has no buffer.
+    async fn read_more(&mut self, conn: &mut BoxAsyncReadVectored) -> std::io::Result<usize> {
+        if self.len == 0 {
+            self.start = 0;
+        }
+        let read = poll_fn(|cx| {
+            let read = Pin::new(&mut *conn).poll_read_vectored(cx, &mut self.unfilled_ioslices());
+            if read.is_pending() && self.len == 0 {
+                self.buf = None;
+            }
+            read
+        })
+        .await?;
+        self.len += read;
+        Ok(read)
     }
 
     /// Read a message into the buffer, try to deserialize it and call the callback on it.
@@ -304,14 +328,12 @@ impl ReadBuf {
                             "reading",
                             timeout,
                             recheck,
-                            conn.read_vectored(&mut self.unfilled_ioslices())
-                                .map_err(Error::Write),
+                            self.read_more(conn).map_err(Error::Write),
                         )
                         .await?;
                         if size == 0 {
                             return Err(Error::PeerDisconnected);
                         }
-                        self.len += size;
                         need_additional_bytes = need_additional_bytes.saturating_sub(size)
                     }
                 }
@@ -343,7 +365,7 @@ mod tests {
         vectored_traits::AsyncReadVectored,
     };
 
-    use super::{BUFLEN, ReadBuf};
+    use super::{BUFLEN, ReadBuf, SPARE};
 
     #[test]
     fn test_ringbuf_ranges() {
@@ -396,17 +418,18 @@ mod tests {
             }
         }
 
-        fill(&mut b.buf[BUFLEN - 100..], 42);
-        fill(&mut b.buf[..200], 43);
+        let buf = b.buf.insert(SPARE.take());
+        fill(&mut buf[BUFLEN - 100..], 42);
+        fill(&mut buf[..200], 43);
         b.start = BUFLEN - 100;
         b.len = 300;
         assert!(!b.is_contiguous());
         assert!(b.make_contiguous().is_ok());
         assert_eq!(b.len, 300);
         assert_eq!(b.start, 0);
-        assert_eq!(&b.buf[..100], &[42u8; 100]);
-        assert_eq!(&b.buf[100..300], &[43u8; 200]);
-        assert_eq!(&b.buf[300..], &[0u8; BUFLEN - 300]);
+        let buf = b.buf.unwrap();
+        assert_eq!(&buf[..100], &[42u8; 100]);
+        assert_eq!(&buf[100..300], &[43u8; 200]);
     }
 
     #[test]
@@ -417,7 +440,7 @@ mod tests {
             if len == 0 {
                 return 0..0;
             }
-            let offset = unsafe { s.byte_offset_from(buf.buf.as_ptr()) } as usize;
+            let offset = unsafe { s.byte_offset_from(buf.buf.as_ref().unwrap().as_ptr()) } as usize;
             offset..offset + len
         }
 
@@ -727,13 +750,14 @@ mod tests {
         }
 
         let mut rb = ReadBuf::new();
-        rb.start = BUFLEN - 15;
-
         let mut src = {
             let mut buf = vec![0u8; 64];
             let piece = Message::Piece(Piece::from_data(42, 43, b"hello"));
             let len = piece.serialize(&mut buf, &|| Default::default()).unwrap();
             buf.truncate(len);
+            // Its first byte is here, so near the end that the message lies in two parts.
+            (rb.start, rb.len) = (BUFLEN - 15, 1);
+            rb.buf.insert(SPARE.take())[BUFLEN - 15] = buf.remove(0);
             Box::new(BufWrap(buf.into_iter())) as BoxAsyncReadVectored
         };
 

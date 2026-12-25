@@ -165,8 +165,8 @@ pub trait TorrentStorage: Send + Sync {
         let mut offset = offset;
         let mut size = 0;
 
-        for ioslice in bufs {
-            self.pwrite_all(file_id, offset, &ioslice)?;
+        for ioslice in bufs.iter().filter(|part| !part.is_empty()) {
+            self.pwrite_all(file_id, offset, ioslice)?;
             offset += ioslice.len() as u64;
             size += ioslice.len();
         }
