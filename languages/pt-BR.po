@@ -34773,6 +34773,48 @@ msgstr "Nome de usuário ou senha incorretos"
 #~ msgid "Couldn't change"
 #~ msgstr "Não foi possível alterar"
 
+#. Russian: Включённые
+#: crates/bolttorrent_desktop/src/views/search.rs
+msgid "Only enabled"
+msgstr "Só ativados"
+
+#. Russian: Все плагины
+#: crates/bolttorrent_desktop/src/views/search.rs
+msgid "All plugins"
+msgstr "Todos os plugins"
+
+#. Russian: {shown} и ещё {left}
+#: crates/bolttorrent_desktop/src/views/search/draw.rs
+#, python-brace-format
+msgid "{shown} and {left} more"
+msgstr "{shown} e mais {left}"
+
+#. Russian: напр. ubuntu 24.04
+#: crates/bolttorrent_desktop/src/views/search.rs
+msgid "e.g. ubuntu 24.04"
+msgstr "ex.: ubuntu 24.04"
+
+#. Russian: и ещё 1 ошибка
+#: crates/bolttorrent_desktop/src/views/search/draw.rs
+msgid "and 1 more error"
+msgstr "e mais 1 erro"
+
+#. Russian: и ещё ошибок: {left}
+#: crates/bolttorrent_desktop/src/views/search/draw.rs
+#, python-brace-format
+msgid "and {left} more errors"
+msgstr "e mais {left} erros"
+
+#. Russian: Нужен Python
+#: crates/bolttorrent_desktop/src/views/search/draw.rs
+msgid "Python is needed"
+msgstr "Python é necessário"
+
+#. Russian: Этот плагин работает на Python. Установите его с python.org и повторите поиск.
+#: crates/bolttorrent_desktop/src/views/search/draw.rs
+msgid "This search plugin runs on Python. Install it from python.org, then search again."
+msgstr "Este plugin de busca usa Python. Instale em python.org e busque novamente."
+
 #~ msgid "now:"
 #~ msgstr "agora:"
 
