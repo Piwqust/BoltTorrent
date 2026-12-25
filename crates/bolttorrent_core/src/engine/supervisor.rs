@@ -416,6 +416,7 @@ pub(super) async fn supervise(sh: Arc<Shared>) {
             sample.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut save = tokio::time::interval(Duration::from_secs(30));
             save.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut saves = 0;
             let mut trend = tokio::time::interval_at(now + TREND_EVERY, TREND_EVERY);
             trend.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
@@ -425,7 +426,17 @@ pub(super) async fn supervise(sh: Arc<Shared>) {
                         sh.publish()
                     },
                     _ = sample.tick() => sh.tick().await,
-                    _ = save.tick() => sh.save_logged().await,
+                    _ = save.tick() => {
+                        // For the counters alone, which run on every second (how much, how long): what anybody
+                        // changes is saved at once. The whole list goes to the disk each time, and its copy: every
+                        // half minute that was six gigabytes a day for a thousand torrents, which are saved every
+                        // five minutes so.
+                        let every = (1 + sh.store.lock().seeds.len() / 100).min(10);
+                        if saves % every == 0 {
+                            sh.save_logged().await;
+                        }
+                        saves += 1;
+                    }
                     _ = trend.tick() => {
                         let sh = sh.clone();
                         tokio::task::spawn_blocking(move || {

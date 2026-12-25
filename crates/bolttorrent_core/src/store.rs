@@ -1017,25 +1017,13 @@ impl Store {
         Ok(store)
     }
 
-    /// Writes through a temporary file so a crash cannot leave half a file.
-    fn write_direct(&self) -> anyhow::Result<()> {
-        #[cfg(test)]
-        if let Some((_, left)) = FAILING_SAVES.lock().iter_mut().find(|(p, _)| *p == self.path) {
-            anyhow::ensure!(*left > 0, "Could not save {}: a test said so", self.path.display());
-            *left -= 1;
-        }
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
+    fn text(&self) -> anyhow::Result<Vec<u8>> {
         // Avoid megabytes of indentation in the selected-file arrays of large libraries.
         // Both forms use the same schema and are accepted by every previous version.
-        let bytes = if self.seeds.len() >= 1_000 {
+        Ok(if self.seeds.len() >= 1_000 {
             serde_json::to_vec(self)?
         } else {
             serde_json::to_vec_pretty(self)?
-        };
-        reserve::with_reserve(&self.path, bytes.len() as u64, || {
-            write_generation::<Self>(&self.path, &bytes)
         })
     }
 
@@ -1070,6 +1058,19 @@ impl Store {
 #[cfg(test)]
 static FAILING_SAVES: parking_lot::Mutex<Vec<(PathBuf, usize)>> = parking_lot::Mutex::new(Vec::new());
 
+/// Writes through a temporary file so a crash cannot leave half a file.
+fn write_list(path: &Path, text: &[u8]) -> anyhow::Result<()> {
+    #[cfg(test)]
+    if let Some((_, left)) = FAILING_SAVES.lock().iter_mut().find(|(p, _)| p == path) {
+        anyhow::ensure!(*left > 0, "Could not save {}: a test said so", path.display());
+        *left -= 1;
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    reserve::with_reserve(path, text.len() as u64, || write_generation::<Store>(path, text))
+}
+
 /// Tests: the saves of the list at `list` fail once `good` more have gone well, until
 /// `saves_work_again`.
 #[cfg(test)]
@@ -1099,13 +1100,23 @@ pub fn save_json_with_backup<T: Serialize + serde::de::DeserializeOwned>(
 }
 
 fn write_generation<T: serde::de::DeserializeOwned>(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+    /// What this program wrote last at each path, as its hash: a document that reads back the same is whole, and
+    /// a long list is not taken apart at every save to find that out.
+    static WRITTEN: parking_lot::Mutex<BTreeMap<PathBuf, u64>> = parking_lot::Mutex::new(BTreeMap::new());
+    let hash = |bytes: &[u8]| {
+        use std::hash::Hasher as _;
+        let mut hasher = std::hash::DefaultHasher::new();
+        hasher.write(bytes);
+        hasher.finish()
+    };
     let backup = path.with_extension("json.bak");
     match std::fs::read(path) {
         Ok(old) => {
             if old == bytes && backup.is_file() {
                 return Ok(());
             }
-            if serde_json::from_slice::<T>(&old).is_ok()
+            let ours = WRITTEN.lock().get(path) == Some(&hash(&old));
+            if (ours || serde_json::from_slice::<T>(&old).is_ok())
                 && let Err(e) = write_atomic(&backup, &old)
             {
                 // A read-only backup must never block saving the running session.
@@ -1114,6 +1125,7 @@ fn write_generation<T: serde::de::DeserializeOwned>(path: &std::path::Path, byte
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             write_atomic(path, bytes)?;
+            WRITTEN.lock().insert(path.to_owned(), hash(bytes));
             if !backup.exists()
                 && let Err(e) = write_atomic(&backup, bytes)
             {
@@ -1123,7 +1135,9 @@ fn write_generation<T: serde::de::DeserializeOwned>(path: &std::path::Path, byte
         }
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     }
-    write_atomic(path, bytes)
+    write_atomic(path, bytes)?;
+    WRITTEN.lock().insert(path.to_owned(), hash(bytes));
+    Ok(())
 }
 
 /// Writes a complete document to a separate file before publishing its name.

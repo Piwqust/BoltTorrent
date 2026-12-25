@@ -1,14 +1,16 @@
 //! A single ordered writer for both timer snapshots and fallible commands. The writer
-//! owns immutable snapshots only; it never takes the engine lock, even on a failed write.
+//! has the text of the list only; it never takes the engine lock, even on a failed write.
 use super::Store;
 use anyhow::Context;
-use std::sync::mpsc;
+use std::{path::PathBuf, sync::mpsc};
 use tokio::sync::oneshot;
 
 type Result = anyhow::Result<()>;
 
 struct Write {
-    snapshot: Box<Store>,
+    path: PathBuf,
+    /// Made while the list is locked: a copy of a long list, and the text made of that, took three times the room.
+    text: Vec<u8>,
     reply: Box<dyn FnOnce(Result) + Send>,
 }
 
@@ -22,9 +24,9 @@ impl Store {
             .name("bolttorrent-list".into())
             .spawn(move || {
                 for write in rx {
-                    let result = write.snapshot.write_direct();
-                    // Release large vectors before the next snapshot is submitted.
-                    drop(write.snapshot);
+                    let result = super::write_list(&write.path, &write.text);
+                    // Gone before the next one is submitted.
+                    drop(write.text);
                     (write.reply)(result);
                 }
             })
@@ -38,10 +40,9 @@ impl Store {
             .writer
             .as_ref()
             .context("List writer was not started")?;
-        let mut snapshot = Box::new(self.clone());
-        snapshot.writer = None;
         tx.send(Write {
-            snapshot,
+            path: self.path.clone(),
+            text: self.text()?,
             reply: Box::new(reply),
         })
         .map_err(|_| anyhow::anyhow!("List writer stopped"))
@@ -60,7 +61,7 @@ impl Store {
     /// matching commit is acknowledged. They cannot overtake an earlier timer write.
     pub fn save(&self) -> Result {
         if self.writer.is_none() {
-            return self.write_direct();
+            return super::write_list(&self.path, &self.text()?);
         }
         let (tx, rx) = mpsc::sync_channel(1);
         self.submit(move |result| {
