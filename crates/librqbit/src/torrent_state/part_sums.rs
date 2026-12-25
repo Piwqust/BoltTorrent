@@ -14,7 +14,7 @@ use serde::Serializer;
 use sha1w::{ISha1, Sha1};
 
 use super::{ManagedTorrentShared, TorrentMetadata, check_progress::files_in};
-use crate::{file_ops::{FileOps, HashBuffer}, storage::TorrentStorage};
+use crate::{file_ops::{FileOps, HASH_BUFFERS}, storage::TorrentStorage};
 
 /// By piece and file: the SHA-1 of the bytes the file has in the piece.
 pub(crate) type PartSums = BTreeMap<u32, BTreeMap<usize, Id20>>;
@@ -58,7 +58,7 @@ pub(crate) fn matches(
 ) -> anyhow::Result<bool> {
     let (mut at, to) = bounds(meta, piece, index).context("the file is not in the piece")?;
     let mut hash = Sha1::new();
-    let mut buf = HashBuffer::take();
+    let mut buf = HASH_BUFFERS.take();
     while at < to {
         let n = usize::try_from((to - at).min(buf.len() as u64))?;
         files.pread_exact_aside(index, at, &mut buf[..n])?;

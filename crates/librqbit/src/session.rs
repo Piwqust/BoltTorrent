@@ -1423,6 +1423,7 @@ impl Session {
 
             session.start_speed_estimator_updater();
             session.start_measuring_torrents();
+            session.spawn(debug_span!(parent: session.rs(), "spare_buffers"), "spare_buffers", crate::spare_buffers::mind());
 
             Ok(session)
         }

@@ -1,5 +1,4 @@
 use std::{
-    ops::{Deref, DerefMut},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -13,13 +12,13 @@ use librqbit_core::{
     merkle,
     torrent_metainfo::ValidatedTorrentMetaV1Info,
 };
-use parking_lot::Mutex;
 use peer_binary_protocol::{DoubleBufHelper, Piece};
 use sha1w::{ISha1, Sha1};
 use tracing::{debug, trace, warn};
 
 use crate::{
     file_info::FileInfo,
+    spare_buffers::SpareBuffers,
     storage::{FileStamp, TorrentStorage},
     torrent_state::{TorrentFile, TorrentMetadata, check_progress::CheckProgress},
     type_aliases::{BF, FileInfos, PeerHandle},
@@ -32,50 +31,8 @@ const HASH_STEP: usize = 1 << 20;
 const _: () = assert!(HASH_STEP.is_multiple_of(merkle::BLOCK_SIZE as usize));
 
 /// What a piece is read into for its hash. The next one takes the same memory: made anew each time it
-/// cost a small piece as much as a part of its hash. When nobody hashes any more one is kept.
-pub(crate) struct HashBuffer(Vec<u8>);
-
-struct HashBuffers {
-    free: Vec<Vec<u8>>,
-    in_use: usize,
-}
-
-static HASH_BUFFERS: Mutex<HashBuffers> = Mutex::new(HashBuffers { free: Vec::new(), in_use: 0 });
-
-impl HashBuffer {
-    pub(crate) fn take() -> Self {
-        let mut buffers = HASH_BUFFERS.lock();
-        buffers.in_use += 1;
-        let free = buffers.free.pop();
-        drop(buffers);
-        Self(free.unwrap_or_else(|| vec![0; HASH_STEP]))
-    }
-}
-
-impl Drop for HashBuffer {
-    fn drop(&mut self) {
-        let mut buffers = HASH_BUFFERS.lock();
-        buffers.in_use -= 1;
-        buffers.free.push(std::mem::take(&mut self.0));
-        if buffers.in_use == 0 {
-            buffers.free.truncate(1);
-        }
-    }
-}
-
-impl Deref for HashBuffer {
-    type Target = [u8];
-
-    fn deref(&self) -> &[u8] {
-        &self.0
-    }
-}
-
-impl DerefMut for HashBuffer {
-    fn deref_mut(&mut self) -> &mut [u8] {
-        &mut self.0
-    }
-}
+/// cost a small piece as much as a part of its hash.
+pub(crate) static HASH_BUFFERS: SpareBuffers<HASH_STEP> = SpareBuffers::new();
 
 pub fn update_hash_from_file<Sha1: ISha1>(
     file_id: usize,
@@ -180,7 +137,7 @@ impl<'a> FileOps<'a> {
 
         let mut current_file = file_iterator.next().context("empty input file list")?;
 
-        let mut read_buffer = HashBuffer::take();
+        let mut read_buffer = HASH_BUFFERS.take();
 
         for piece_info in self.meta.lengths().iter_piece_infos() {
             if pause_requested.load(Ordering::Relaxed) {
@@ -296,7 +253,7 @@ impl<'a> FileOps<'a> {
         let total = (f.length - in_file).min(v2.piece_length as u64);
         let mut left = total;
         let mut pos = in_file;
-        let mut buf = HashBuffer::take();
+        let mut buf = HASH_BUFFERS.take();
         let mut leaves = Vec::with_capacity(merkle::blocks_per_piece(v2.piece_length) as usize);
         while left > 0 {
             #[allow(clippy::cast_possible_truncation)]
@@ -428,7 +385,7 @@ impl<'a> FileOps<'a> {
         let mut h = Sha1::new();
         let piece_length = self.meta.lengths().piece_length(piece_index);
         let mut absolute_offset = self.meta.lengths().piece_offset(piece_index);
-        let mut buf = HashBuffer::take();
+        let mut buf = HASH_BUFFERS.take();
 
         let mut piece_remaining_bytes = piece_length as usize;
 

@@ -14,7 +14,7 @@ use tokio::io::AsyncReadExt;
 // This should be greater than MAX_MSG_LEN
 const BUFLEN: usize = 0x8000; // 32kb
 
-static SPARE: SpareBuffers<BUFLEN> = SpareBuffers::new();
+pub(crate) static SPARE: SpareBuffers<BUFLEN> = SpareBuffers::new();
 
 /// BoltTorrent: runs `fut` until it ends or until it has run longer than `timeout` says at
 /// that moment, given how long it has run. `timeout` is asked again when the deadline it gave
