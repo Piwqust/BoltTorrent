@@ -440,6 +440,28 @@ async fn it_goes_through_the_adapter_and_keeps_the_limit() {
     engine.shutdown().await;
 }
 
+/// Issue #83: a name the adapter's own DNS does not answer for is asked of the system, when that is
+/// chosen, and the file still comes through the adapter.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_system_is_asked_for_names_when_that_is_chosen() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = noise(7, 60_000);
+    let server = Server::start(data.clone()).await;
+    let engine = start(dir.path()).await;
+    let folder = dir.path().join("in");
+    engine.set_intake_adapter(Some(loopback_adapter_name())).await.unwrap();
+    let mut net = engine.net_extras().settings;
+    net.system_dns = true;
+    engine.set_net_extras(net).await.unwrap();
+    wait_until("Intake is bound", 20, || engine.snapshot().intake_link.is_up()).await;
+    let url = server.url("a.bin").replace("127.0.0.1", "localhost");
+    assert!(url.contains("localhost"));
+    let id = engine.add_any(link(url, &folder)).await.unwrap();
+    done(&engine, &id).await;
+    assert_eq!(std::fs::read(folder.join("a.bin")).unwrap(), data);
+    engine.shutdown().await;
+}
+
 /// By hand, over the internet: `BT_LINK` downloads into `BT_FOLDER`, with a pause half way.
 /// `cargo test -p bolttorrent-core --test direct -- --ignored a_real_link`
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
