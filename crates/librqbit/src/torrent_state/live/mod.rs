@@ -468,7 +468,7 @@ impl TorrentStateLive {
 
     pub(crate) fn add_incoming_peer(
         self: &Arc<Self>,
-        checked_peer: CheckedIncomingConnection,
+        checked_peer: Box<CheckedIncomingConnection>,
     ) -> anyhow::Result<AddIncomingPeerResult> {
         use dashmap::mapref::entry::Entry;
         let (tx, rx) = crate::channel::channel();
@@ -625,7 +625,7 @@ impl TorrentStateLive {
 
     async fn task_manage_incoming_peer(
         self: Arc<Self>,
-        checked_peer: CheckedIncomingConnection,
+        checked_peer: Box<CheckedIncomingConnection>,
         counters: Arc<AtomicPeerCounters>,
         tx: PeerTx,
         rx: PeerRx,
@@ -1793,8 +1793,8 @@ impl PeerConnectionHandler for &'_ PeerHandler {
             Message::Choke => self.on_i_am_choked(),
             Message::Unchoke => self.on_i_am_unchoked(),
             Message::Interested => self.on_peer_interested(),
-            Message::Piece(piece) => self
-                .on_received_piece(piece)
+            // BoltTorrent: in a box, as the rare one below: most connections bring no pieces.
+            Message::Piece(piece) => Box::pin(self.on_received_piece(piece))
                 .await
                 .context("on_received_piece")?,
             Message::KeepAlive => {
@@ -1825,7 +1825,7 @@ impl PeerConnectionHandler for &'_ PeerHandler {
                         })?;
                 }
             }
-            Message::HashRequest(req) => self.on_hash_request(req).await.context("on_hash_request")?,
+            Message::HashRequest(req) => Box::pin(self.on_hash_request(req)).await.context("on_hash_request")?,
             Message::Hashes(_) | Message::HashReject(_) => {
                 trace!("BEP 52 hashes we did not ask for, ignoring")
             }

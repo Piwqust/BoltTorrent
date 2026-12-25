@@ -11,7 +11,7 @@ use crate::{
     stream_connect::ConnectionKind,
 };
 use buffers::{ByteBuf, ByteBufOwned};
-use futures::TryFutureExt;
+use futures::{FutureExt, TryFutureExt};
 use librqbit_core::{
     hash_id::Id20,
     lengths::{ChunkInfo, ValidPieceIndex},
@@ -185,16 +185,14 @@ pub(crate) struct PeerConnection<H> {
     alt_info_hash: Option<Id20>,
 }
 
+/// BoltTorrent: no `async fn`, which has room for `fut` twice: such futures are most of what a connection weighs.
 #[cfg(not(feature = "miri"))]
-pub(crate) async fn with_timeout<T>(
+pub(crate) fn with_timeout<T>(
     name: &'static str,
     timeout_value: Duration,
     fut: impl std::future::Future<Output = Result<T>>,
-) -> crate::Result<T> {
-    match timeout(timeout_value, fut).await {
-        Ok(v) => v,
-        Err(_) => Err(Error::Timeout(name)),
-    }
+) -> impl std::future::Future<Output = crate::Result<T>> {
+    timeout(timeout_value, fut).map(move |done| done.unwrap_or(Err(Error::Timeout(name))))
 }
 
 #[cfg(feature = "miri")]
@@ -207,7 +205,7 @@ pub(crate) async fn with_timeout<T>(
 }
 
 /// BoltTorrent: what a message is written from; taken for each one.
-static WRITE_BUFFERS: SpareBuffers<MAX_MSG_LEN> = SpareBuffers::new();
+pub(crate) static WRITE_BUFFERS: SpareBuffers<MAX_MSG_LEN> = SpareBuffers::new();
 
 struct OutgoingHandshake {
     read: BoxAsyncReadVectored,
@@ -224,6 +222,33 @@ struct ManagePeerArgs {
     write: BoxAsyncWrite,
     outgoing_chan: crate::channel::Receiver<WriterRequest>,
     have_broadcast: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
+}
+
+impl ManagePeerArgs {
+    /// The box is gone when this ends.
+    fn unboxed(self: Box<Self>) -> Self {
+        *self
+    }
+}
+
+impl CheckedIncomingConnection {
+    /// The connection after the handshakes. The box is gone when this ends.
+    fn into_args(
+        self: Box<Self>,
+        outgoing_chan: crate::channel::Receiver<WriterRequest>,
+        have_broadcast: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
+    ) -> (Handshake, Box<ManagePeerArgs>) {
+        let args = Box::new(ManagePeerArgs {
+            // What the peer supports is in the peer's handshake, not in ours.
+            handshake_supports_extended: self.handshake.supports_extended(),
+            read_buf: self.read_buf,
+            read: self.reader,
+            write: self.writer,
+            outgoing_chan,
+            have_broadcast,
+        });
+        (self.handshake, args)
+    }
 }
 
 impl<H: PeerConnectionHandler> PeerConnection<H> {
@@ -284,7 +309,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
     pub async fn manage_peer_incoming(
         &self,
         outgoing_chan: crate::channel::Receiver<WriterRequest>,
-        mut incoming: CheckedIncomingConnection,
+        mut incoming: Box<CheckedIncomingConnection>,
         have_broadcast: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
     ) -> Result<()> {
         use tokio::io::AsyncWriteExt;
@@ -322,33 +347,30 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         .await?;
         drop(write_buf);
 
-        // What the peer supports is in the peer's handshake, not in ours.
-        let handshake_supports_extended = incoming.handshake.supports_extended();
+        let (kind, encrypted) = (incoming.kind, incoming.encrypted);
+        let (handshake, args) = incoming.into_args(outgoing_chan, have_broadcast);
+        self.handler.on_handshake(handshake, kind, encrypted).map_err(Error::Anyhow)?;
+        self.manage_peer(args).await
+    }
 
-        self.handler
-            .on_handshake(incoming.handshake, incoming.kind, incoming.encrypted)
-            .map_err(Error::Anyhow)?;
-
-        self.manage_peer(ManagePeerArgs {
-            handshake_supports_extended,
-            read_buf: incoming.read_buf,
-            read: incoming.reader,
-            write: incoming.writer,
-            outgoing_chan,
-            have_broadcast,
-        })
-        .await
+    pub async fn manage_peer_outgoing(
+        &self,
+        outgoing_chan: crate::channel::Receiver<WriterRequest>,
+        have_broadcast: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
+    ) -> Result<()> {
+        // BoltTorrent: in a box of its own, gone before the first message: it is twice what the rest of the
+        // connection takes.
+        let (kind, opened) = Box::pin(self.open()).await?;
+        let span = trace_span!("", %kind);
+        let args = span.in_scope(|| self.opened(kind, opened, outgoing_chan, have_broadcast))?;
+        self.manage_peer(args).instrument(span).await
     }
 
     /// Connects and exchanges handshakes the ways the session's encryption mode allows, in
     /// its order: a handshake that fails on an open connection is retried the next way on a
     /// new connection (an encrypted one in plain or the other way round). A failed connect
     /// is not retried.
-    pub async fn manage_peer_outgoing(
-        &self,
-        outgoing_chan: crate::channel::Receiver<WriterRequest>,
-        have_broadcast: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
-    ) -> Result<()> {
+    async fn open(&self) -> Result<(ConnectionKind, OutgoingHandshake)> {
         let rwtimeout = self
             .options
             .read_write_timeout
@@ -375,59 +397,47 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             .await?;
             self.handler.on_connected(now.elapsed());
             let span = trace_span!("", kind=%ckind);
-            let est = match self
-                .handshake_outgoing(attempt, read, write, rwtimeout)
-                .instrument(span.clone())
-                .await
-            {
-                Ok(est) => est,
+            match self.handshake_outgoing(attempt, read, write, rwtimeout).instrument(span).await {
+                Ok(est) => return Ok((ckind, est)),
                 Err(e) if n + 1 < attempts.len() => {
                     debug!(addr=?self.addr, ?attempt, "handshake failed, trying the next way: {e:#}");
-                    continue;
                 }
                 Err(e) => return Err(e),
-            };
-            return async move {
-                let OutgoingHandshake {
-                    read,
-                    write,
-                    read_buf,
-                    handshake: h,
-                    encrypted,
-                } = est;
-                let handshake_supports_extended = h.supports_extended();
-                trace!(
-                    peer_id=?h.peer_id,
-                    decoded_id=?try_decode_peer_id(h.peer_id),
-                    encrypted,
-                    "connected",
-                );
-                if h.info_hash != self.info_hash {
-                    return Err(Error::WrongInfoHash);
-                }
-
-                if h.peer_id == self.peer_id {
-                    return Err(Error::ConnectingToOurselves);
-                }
-
-                self.handler
-                    .on_handshake(h, ckind, encrypted)
-                    .map_err(Error::Anyhow)?;
-
-                self.manage_peer(ManagePeerArgs {
-                    handshake_supports_extended,
-                    read_buf,
-                    read,
-                    write,
-                    outgoing_chan,
-                    have_broadcast,
-                })
-                .await
             }
-            .instrument(span)
-            .await;
         }
         Err(Error::ConnectDisabled)
+    }
+
+    fn opened(
+        &self,
+        kind: ConnectionKind,
+        opened: OutgoingHandshake,
+        outgoing_chan: crate::channel::Receiver<WriterRequest>,
+        have_broadcast: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
+    ) -> Result<Box<ManagePeerArgs>> {
+        let OutgoingHandshake { read, write, read_buf, handshake: h, encrypted } = opened;
+        let handshake_supports_extended = h.supports_extended();
+        trace!(
+            peer_id=?h.peer_id,
+            decoded_id=?try_decode_peer_id(h.peer_id),
+            encrypted,
+            "connected",
+        );
+        if h.info_hash != self.info_hash {
+            return Err(Error::WrongInfoHash);
+        }
+        if h.peer_id == self.peer_id {
+            return Err(Error::ConnectingToOurselves);
+        }
+        self.handler.on_handshake(h, kind, encrypted).map_err(Error::Anyhow)?;
+        Ok(Box::new(ManagePeerArgs {
+            handshake_supports_extended,
+            read_buf,
+            read,
+            write,
+            outgoing_chan,
+            have_broadcast,
+        }))
     }
 
     /// Sends our handshake and reads the peer's, encrypted or not.
@@ -500,7 +510,9 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         Ok(my_extended.serialize(buf, &Default::default)?)
     }
 
-    async fn manage_peer(&self, args: ManagePeerArgs) -> Result<()> {
+    /// BoltTorrent: the arguments are in a box, gone at once: a future has room for its arguments to its end, beside
+    /// what is made of them.
+    async fn manage_peer(&self, args: Box<ManagePeerArgs>) -> Result<()> {
         let ManagePeerArgs {
             handshake_supports_extended,
             mut read_buf,
@@ -508,7 +520,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             mut write,
             mut outgoing_chan,
             mut have_broadcast,
-        } = args;
+        } = args.unboxed();
 
         use tokio::io::AsyncWriteExt;
 
@@ -706,17 +718,17 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                                 .read_chunk_cached(&chunk, block)
                                 .map_err(Error::ReadChunk)?
                         {
-                            let job = self.spawner.job(u64::from(chunk.size));
-                            let to_read = self
-                                .handler
-                                .read_chunk_hashed(&chunk, block, job)
-                                .await
-                                .map_err(Error::ReadChunk)?;
-                            if let Some(job) = to_read {
-                                job.read(|| self.handler.read_chunk(&chunk, block))
-                                    .await
-                                    .map_err(Error::ReadChunk)?;
-                            }
+                            // BoltTorrent: in a box, not in the way of the connections that send nothing.
+                            Box::pin(async {
+                                let job = self.spawner.job(u64::from(chunk.size));
+                                let to_read = self.handler.read_chunk_hashed(&chunk, block, job).await?;
+                                match to_read {
+                                    Some(job) => job.read(|| self.handler.read_chunk(&chunk, block)).await,
+                                    None => Ok(()),
+                                }
+                            })
+                            .await
+                            .map_err(Error::ReadChunk)?;
                         }
 
                         uploaded_add = Some(chunk.size);
@@ -913,7 +925,7 @@ mod tests {
                 BlockingSpawner::new(1),
                 connector.clone(),
             );
-            async move { conn.manage_peer(args).await }
+            async move { conn.manage_peer(Box::new(args)).await }
         };
         let (a, b) = (peer(a), peer(b));
         let both = async {

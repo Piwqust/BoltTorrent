@@ -25,11 +25,10 @@ async fn with_changing_timeout<T>(
     name: &'static str,
     timeout: &impl Fn(Duration) -> Duration,
     recheck: Duration,
-    fut: impl std::future::Future<Output = Result<T>>,
+    mut fut: Pin<&mut impl std::future::Future<Output = Result<T>>>,
 ) -> Result<T> {
     let start = tokio::time::Instant::now();
     let recheck = recheck.max(Duration::from_millis(10));
-    let mut fut = std::pin::pin!(fut);
     loop {
         let now = tokio::time::Instant::now();
         let deadline = start + timeout(now - start);
@@ -49,7 +48,7 @@ async fn with_changing_timeout<T>(
     _name: &'static str,
     _timeout: &impl Fn(Duration) -> Duration,
     _recheck: Duration,
-    fut: impl std::future::Future<Output = Result<T>>,
+    fut: Pin<&mut impl std::future::Future<Output = Result<T>>>,
 ) -> Result<T> {
     fut.await
 }
@@ -272,7 +271,7 @@ impl ReadBuf {
                         "reading",
                         timeout,
                         recheck,
-                        conn.read(&mut whole[filled..]).map_err(Error::Write),
+                        std::pin::pin!(conn.read(&mut whole[filled..]).map_err(Error::Write)),
                     )
                     .await?;
                     if size == 0 {
@@ -328,7 +327,7 @@ impl ReadBuf {
                             "reading",
                             timeout,
                             recheck,
-                            self.read_more(conn).map_err(Error::Write),
+                            std::pin::pin!(self.read_more(conn).map_err(Error::Write)),
                         )
                         .await?;
                         if size == 0 {

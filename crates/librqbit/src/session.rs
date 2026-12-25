@@ -1435,7 +1435,7 @@ impl Session {
         kind: ConnectionKind,
         mut reader: BoxAsyncReadVectored,
         writer: BoxAsyncWrite,
-    ) -> anyhow::Result<(Arc<TorrentStateLive>, CheckedIncomingConnection)> {
+    ) -> anyhow::Result<(Arc<TorrentStateLive>, Box<CheckedIncomingConnection>)> {
         let rwtimeout = self
             .peer_opts
             .read_write_timeout
@@ -1527,7 +1527,7 @@ impl Session {
 
         Ok((
             live,
-            CheckedIncomingConnection {
+            Box::new(CheckedIncomingConnection {
                 addr,
                 reader,
                 writer,
@@ -1535,7 +1535,7 @@ impl Session {
                 handshake: h,
                 read_buf,
                 encrypted,
-            },
+            }),
         ))
     }
 

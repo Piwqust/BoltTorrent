@@ -34,6 +34,8 @@ use sha1w::ISha1;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::{
+    peer_connection::WRITE_BUFFERS,
+    spare_buffers::Buffer,
     type_aliases::{BoxAsyncReadVectored, BoxAsyncWrite},
     vectored_traits::AsyncReadVectored,
 };
@@ -153,10 +155,10 @@ pub(crate) enum OutgoingAttempt {
 ///
 /// The table's bytes stand in whole words: a byte just written is read again a step or two later, and a processor hands
 /// a word from the one to the other sooner. With that, and the two places held in locals, 1.0 GB/s instead of 0.7
-/// (i9-14900K). One table takes a kilobyte, and a connection has two.
+/// (i9-14900K). One table takes a kilobyte, and a connection has two: they are apart, for the others that have none.
 #[derive(Clone)]
 pub(crate) struct Rc4 {
-    s: [u32; 256],
+    s: Box<[u32; 256]>,
     i: u8,
     j: u8,
 }
@@ -172,7 +174,7 @@ impl Rc4 {
             j = j.wrapping_add(s[i]).wrapping_add(key[i % key.len()]);
             s.swap(i, usize::from(j));
         }
-        Self { s: s.map(u32::from), i: 0, j: 0 }
+        Self { s: Box::new(s.map(u32::from)), i: 0, j: 0 }
     }
 
     /// The MSE cipher: RC4 with the first 1024 bytes of keystream discarded.
@@ -186,7 +188,7 @@ impl Rc4 {
     #[allow(clippy::cast_possible_truncation)]
     pub(crate) fn apply(&mut self, data: &mut [u8]) {
         let (mut i, mut j) = (self.i, u32::from(self.j));
-        let s = &mut self.s;
+        let s = &mut *self.s;
         for b in data {
             i = i.wrapping_add(1);
             let x = s[usize::from(i)];
@@ -270,6 +272,15 @@ fn random_pad() -> Vec<u8> {
     pad
 }
 
+/// Reads what is there, a kilobyte at most, to the end of `buf`; how much, none when the peer hung up.
+async fn read_some(reader: &mut BoxAsyncReadVectored, buf: &mut Vec<u8>) -> std::io::Result<usize> {
+    let had = buf.len();
+    buf.resize(had + 1024, 0);
+    let read = reader.read(&mut buf[had..]).await;
+    buf.truncate(had + read.as_ref().map_or(0, |n| *n));
+    read
+}
+
 /// Bytes read from the peer during the handshake, consumed from the front.
 struct Incoming<'a> {
     reader: &'a mut BoxAsyncReadVectored,
@@ -292,17 +303,11 @@ impl<'a> Incoming<'a> {
 
     /// Reads until at least `n` bytes are buffered.
     async fn fill(&mut self, n: usize) -> anyhow::Result<()> {
-        let mut chunk = [0u8; 1024];
         while self.available() < n {
-            let got = self
-                .reader
-                .read(&mut chunk)
-                .await
-                .context("error reading encryption handshake")?;
+            let got = read_some(self.reader, &mut self.buf).await.context("error reading encryption handshake")?;
             if got == 0 {
                 bail!("peer closed the connection during the encryption handshake");
             }
-            self.buf.extend_from_slice(&chunk[..got]);
         }
         Ok(())
     }
@@ -568,15 +573,12 @@ pub(crate) async fn read_first_bytes(
     reader: &mut BoxAsyncReadVectored,
     timeout: Duration,
 ) -> anyhow::Result<Vec<u8>> {
-    let mut buf = Vec::with_capacity(1024);
-    let mut chunk = [0u8; 1024];
+    let mut buf = Vec::new();
     tokio::time::timeout(timeout, async {
         while buf.len() < 20 {
-            let n = reader.read(&mut chunk).await?;
-            if n == 0 {
+            if read_some(reader, &mut buf).await? == 0 {
                 bail!("peer disconnected before the handshake");
             }
-            buf.extend_from_slice(&chunk[..n]);
         }
         Ok(())
     })
@@ -612,6 +614,14 @@ impl CipherReader {
     fn prefix_left(&self) -> &[u8] {
         &self.prefix[self.prefix_pos..]
     }
+
+    /// The prefix is gone for the rest of the connection once it was read.
+    fn took(&mut self, bytes: usize) {
+        self.prefix_pos += bytes;
+        if self.prefix_pos == self.prefix.len() {
+            (self.prefix, self.prefix_pos) = (Vec::new(), 0);
+        }
+    }
 }
 
 impl AsyncRead for CipherReader {
@@ -625,7 +635,7 @@ impl AsyncRead for CipherReader {
         if !left.is_empty() {
             let n = left.len().min(buf.remaining());
             buf.put_slice(&left[..n]);
-            this.prefix_pos += n;
+            this.took(n);
             return Poll::Ready(Ok(()));
         }
         let before = buf.filled().len();
@@ -647,13 +657,13 @@ impl AsyncReadVectored for CipherReader {
         if !this.prefix_left().is_empty() {
             let mut copied = 0;
             for slice in vec.iter_mut() {
-                let left = &this.prefix[this.prefix_pos..];
+                let left = this.prefix_left();
                 if left.is_empty() {
                     break;
                 }
                 let n = left.len().min(slice.len());
                 slice[..n].copy_from_slice(&left[..n]);
-                this.prefix_pos += n;
+                this.took(n);
                 copied += n;
             }
             return Poll::Ready(Ok(copied));
@@ -676,14 +686,15 @@ impl AsyncReadVectored for CipherReader {
 
 /// Encrypts everything written with RC4.
 ///
-/// A write is encrypted once, buffered, and reported as written only when all of it has
-/// reached the inner writer. If that takes more than one poll, the caller must poll again
+/// A write, or as much of it as a buffer holds, is encrypted once, buffered, and reported as written only when
+/// that has reached the inner writer. If it takes more than one poll, the caller must poll again
 /// with the same buffer (as `write_all` does): the keystream has already moved on.
 pub(crate) struct CipherWriter {
     inner: BoxAsyncWrite,
     cipher: Rc4,
-    pending: Vec<u8>,
-    pending_pos: usize,
+    /// There while bytes wait in it (`spare_buffers.rs`): those from `written` to `accepted`.
+    pending: Option<Buffer>,
+    written: usize,
     accepted: usize,
 }
 
@@ -692,21 +703,23 @@ impl CipherWriter {
         Self {
             inner,
             cipher,
-            pending: Vec::new(),
-            pending_pos: 0,
+            pending: None,
+            written: 0,
             accepted: 0,
         }
     }
 
     fn poll_drain(&mut self, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        while self.pending_pos < self.pending.len() {
-            let n = std::task::ready!(
-                Pin::new(&mut self.inner).poll_write(cx, &self.pending[self.pending_pos..])
-            )?;
+        while let Some(pending) = &self.pending {
+            let left = &pending[self.written..self.accepted];
+            let n = std::task::ready!(Pin::new(&mut self.inner).poll_write(cx, left))?;
             if n == 0 {
                 return Poll::Ready(Err(std::io::ErrorKind::WriteZero.into()));
             }
-            self.pending_pos += n;
+            self.written += n;
+            if self.written == self.accepted {
+                self.pending = None;
+            }
         }
         Poll::Ready(Ok(()))
     }
@@ -719,15 +732,15 @@ impl AsyncWrite for CipherWriter {
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
         let this = self.get_mut();
-        if this.pending_pos == this.pending.len() {
+        if this.pending.is_none() {
             if buf.is_empty() {
                 return Poll::Ready(Ok(0));
             }
-            this.pending.clear();
-            this.pending.extend_from_slice(buf);
-            this.cipher.apply(&mut this.pending);
-            this.pending_pos = 0;
-            this.accepted = buf.len();
+            let mut pending = WRITE_BUFFERS.take();
+            let n = buf.len().min(pending.len());
+            pending[..n].copy_from_slice(&buf[..n]);
+            this.cipher.apply(&mut pending[..n]);
+            (this.pending, this.written, this.accepted) = (Some(pending), 0, n);
         }
         std::task::ready!(this.poll_drain(cx))?;
         Poll::Ready(Ok(this.accepted))
