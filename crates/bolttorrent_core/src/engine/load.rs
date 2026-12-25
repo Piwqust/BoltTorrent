@@ -242,6 +242,7 @@ impl Shared {
             "The download session took its list of {total} in {:.1} s",
             began.map_or(0.0, |b| b.elapsed().as_secs_f32())
         );
+        crate::memory::give_back();
     }
 
     /// The downloads of one drive, in this order.

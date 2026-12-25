@@ -17,6 +17,7 @@ mod file_found;
 pub mod flatpak;
 pub mod i2p;
 pub mod known_vpn;
+pub mod memory;
 pub mod miles;
 mod more_peers;
 #[cfg(target_os = "linux")]

@@ -442,6 +442,7 @@ pub(super) async fn supervise(sh: Arc<Shared>) {
                         tokio::task::spawn_blocking(move || {
                             sh.save_trend();
                             sh.save_peers(false);
+                            crate::memory::give_back();
                         });
                     }
                 }
