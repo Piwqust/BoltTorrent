@@ -10,12 +10,15 @@ use chrono::{DateTime, Local, NaiveDate};
 
 use crate::{
     miles::copy_milestones,
-    status::{Event, EventKind, History, Sample, WindowShare, largest_first, sanitize},
+    status::{Event, EventKind, History, Sample, WindowShare, sanitize},
     store::{AirHours, CopyMark, DayTotals, Kind, Seed, UpDown, save_json},
     trend::{
         ChartSpan, GivenDays, LastUploads, MonthGiven, Moved, Part, Received, Trend, UploadDays,
     },
 };
+
+mod half_hour;
+use half_hour::HalfHour;
 
 const EVENT_CAP: usize = 1000;
 /// What comes by the hundred (a list of dead trackers, the checks of every start) leaves a full
@@ -25,9 +28,6 @@ const ROUTINE_CAPS: [(EventKind, usize); 3] = [
     (EventKind::CheckDone, 100),
     (EventKind::Upload, 400),
 ];
-const HISTORY_MINUTES: usize = 30;
-const SECONDS_PER_MINUTE: usize = 60;
-const HISTORY_SECONDS: usize = HISTORY_MINUTES * SECONDS_PER_MINUTE;
 
 #[derive(Default)]
 pub(crate) struct Observation {
@@ -130,29 +130,6 @@ pub(crate) struct TickDetail {
     pub peers: u32,
 }
 
-struct Frame {
-    sample: Sample,
-    /// BoltTorrent ran in this second; false for the time it was closed or the computer slept.
-    ran: bool,
-    shares: HashMap<String, PendingTraffic>,
-}
-
-impl Frame {
-    fn empty(at_unix: u64, ran: bool) -> Self {
-        Self {
-            sample: Sample {
-                at_unix,
-                up: 0,
-                air_up: 0,
-                down: 0,
-                disk: 0,
-            },
-            ran,
-            shares: HashMap::new(),
-        }
-    }
-}
-
 struct UploadSpell {
     name: String,
     kind: Kind,
@@ -175,8 +152,7 @@ pub(crate) struct Telemetry {
     events: VecDeque<(u64, Event)>,
     events_rev: u64,
     dirty: bool,
-    /// The last half hour, a frame a second without holes.
-    history: VecDeque<Frame>,
+    half_hour: HalfHour,
     /// This run has counted a second: the ones before it are an earlier run's.
     counted: bool,
     /// What is remembered past the half hour; `trend_new`: nothing was kept before this start.
@@ -217,7 +193,7 @@ impl Telemetry {
             events_rev,
             events: (1..=events_rev).rev().zip(events).collect(),
             dirty: false,
-            history: VecDeque::new(),
+            half_hour: HalfHour::default(),
             counted: false,
             trend,
             trend_new: !kept,
@@ -235,42 +211,27 @@ impl Telemetry {
     /// second steps kept.
     fn resume(&mut self, now: u64) {
         for (at, secs, moved, shares) in self.trend.recent(now) {
-            self.pad(at, false);
+            self.half_hour.pad(at, false);
             // The whole of a step, the rest of the division in its first second.
             let of = |v: u64, i: u64| v / secs + if i == 0 { v % secs } else { 0 };
             for i in 0..secs {
-                let mut frame = Frame::empty(at + i, true);
-                frame.sample.up = of(moved.up, i);
-                frame.sample.air_up = of(moved.air_up, i);
-                frame.sample.down = of(moved.down, i);
-                frame.sample.disk = of(moved.disk, i);
-                frame.shares = shares
+                let sample = Sample {
+                    at_unix: at + i,
+                    up: of(moved.up, i),
+                    air_up: of(moved.air_up, i),
+                    down: of(moved.down, i),
+                    disk: of(moved.disk, i),
+                };
+                let part = |s: &'_ WindowShare| (of(s.up, i), of(s.down, i));
+                let parts: Vec<Part> = shares
                     .iter()
                     .map(|s| {
-                        let share = PendingTraffic {
-                            name: s.name.clone(),
-                            air: s.air,
-                            up: of(s.up, i),
-                            down: of(s.down, i),
-                            disk: 0,
-                            peers_max: s.peers_max,
-                        };
-                        (s.info_hash.clone(), share)
+                        let (up, down) = part(s);
+                        Part { info_hash: &s.info_hash, name: &s.name, air: s.air, up, down, peers: s.peers_max }
                     })
                     .collect();
-                self.push_frame(frame);
+                self.half_hour.push(sample, true, &parts);
             }
-        }
-    }
-
-    /// Frames for the seconds between the last one and `at_unix`, with nothing moved in them.
-    fn pad(&mut self, at_unix: u64, ran: bool) {
-        let Some(last) = self.history.back().map(|f| f.sample.at_unix) else {
-            return;
-        };
-        let start = (last + 1).max(at_unix.saturating_sub(HISTORY_SECONDS as u64 - 1));
-        for at_unix in start..at_unix {
-            self.push_frame(Frame::empty(at_unix, ran));
         }
     }
 
@@ -653,7 +614,7 @@ impl Telemetry {
             down: sample.down,
             disk: sample.disk,
         };
-        let parts = shares
+        let parts: Vec<Part> = shares
             .iter()
             .filter(|(_, s)| s.up > 0 || s.down > 0)
             .map(|(hash, s)| Part {
@@ -663,37 +624,20 @@ impl Telemetry {
                 up: s.up,
                 down: s.down,
                 peers: s.peers_max,
-            });
-        self.trend.add(at_unix, moved, parts);
+            })
+            .collect();
+        self.trend.add(at_unix, moved, parts.iter().copied());
         let first = !std::mem::replace(&mut self.counted, true);
-        if let Some(last) = self.history.back_mut()
-            && sample.at_unix <= last.sample.at_unix
-        {
-            sample.at_unix = last.sample.at_unix;
-            last.sample.up = last.sample.up.saturating_add(sample.up);
-            last.sample.air_up = last.sample.air_up.saturating_add(sample.air_up);
-            last.sample.down = last.sample.down.saturating_add(sample.down);
-            last.sample.disk = last.sample.disk.saturating_add(sample.disk);
-            last.ran = true;
-            for (hash, share) in shares {
-                let prev = last.shares.entry(hash).or_insert_with(|| PendingTraffic {
-                    name: share.name.clone(),
-                    air: share.air,
-                    ..Default::default()
-                });
-                prev.up = prev.up.saturating_add(share.up);
-                prev.down = prev.down.saturating_add(share.down);
-                prev.peers_max = prev.peers_max.max(share.peers_max);
-            }
+        let last = self.half_hour.last().map(|last| last.at_unix);
+        if let Some(last) = last.filter(|last| at_unix <= *last) {
+            sample.at_unix = last;
+            self.half_hour.add_to_last(sample, &parts);
         } else {
             // A look that came late still looked; after a minute the computer slept, and before
             // the first look BoltTorrent was closed.
-            let late = self
-                .history
-                .back()
-                .is_some_and(|f| at_unix - f.sample.at_unix <= LONGEST_STEP_SECS);
-            self.pad(at_unix, late && !first);
-            self.push_frame(Frame { sample, ran: true, shares });
+            let late = last.is_some_and(|last| at_unix - last <= LONGEST_STEP_SECS);
+            self.half_hour.pad(at_unix, late && !first);
+            self.half_hour.push(sample, true, &parts);
         }
         (sample, detail)
     }
@@ -702,16 +646,14 @@ impl Telemetry {
     /// what was recorded moves with it, so the graph goes on from here. Without this every
     /// second would be added to the last one until the clock is there again.
     fn follow_clock(&mut self, at_unix: u64) {
-        let Some(last) = self.history.back().map(|f| f.sample.at_unix) else {
+        let Some(last) = self.half_hour.last().map(|last| last.at_unix) else {
             return;
         };
         if at_unix.saturating_add(CLOCK_SLACK_SECS) >= last {
             return;
         }
         let back = last - at_unix + 1;
-        for frame in &mut self.history {
-            frame.sample.at_unix = frame.sample.at_unix.saturating_sub(back);
-        }
+        self.half_hour.set_back(back);
         for spell in self.spells.values_mut() {
             spell.start = spell.start.saturating_sub(back);
             spell.last = spell.last.saturating_sub(back);
@@ -720,34 +662,25 @@ impl Telemetry {
         self.trend.set_back(back);
     }
 
-    fn push_frame(&mut self, frame: Frame) {
-        if self.history.len() == HISTORY_SECONDS {
-            self.history.pop_front();
-        }
-        self.history.push_back(frame);
-    }
-
     /// The last second this run counted.
     pub fn sample(&self) -> Option<Sample> {
-        self.history
-            .back()
-            .filter(|_| self.counted)
-            .map(|frame| frame.sample)
+        self.half_hour.last().filter(|_| self.counted)
     }
 
     pub fn history(&self, span: ChartSpan) -> History {
-        let last = self.history.back().map(|f| f.sample.at_unix);
+        let last = self.half_hour.last().map(|last| last.at_unix);
         if span != ChartSpan::HalfHour {
             return self.trend.history(span, last.unwrap_or_else(unix_now));
         }
+        let all = |of: fn(Sample) -> u64| self.half_hour.seconds().map(|(s, _)| of(s)).collect();
         History {
             end_unix: last.unwrap_or(0),
             step: 1,
-            secs: self.history.iter().map(|f| u32::from(f.ran)).collect(),
-            up: self.history.iter().map(|f| f.sample.up).collect(),
-            air_up: self.history.iter().map(|f| f.sample.air_up).collect(),
-            down: self.history.iter().map(|f| f.sample.down).collect(),
-            disk: self.history.iter().map(|f| f.sample.disk).collect(),
+            secs: self.half_hour.seconds().map(|(_, ran)| u32::from(ran)).collect(),
+            up: all(|s| s.up),
+            air_up: all(|s| s.air_up),
+            down: all(|s| s.down),
+            disk: all(|s| s.disk),
             ..History::default()
         }
     }
@@ -755,42 +688,18 @@ impl Telemetry {
     /// What came down in the last `secs` seconds, bytes: in all, and by torrent (or file from a
     /// link). None until this run has counted that many in a row.
     pub fn down_of_late(&self, secs: u64) -> Option<(u64, HashMap<&str, u64>)> {
-        let secs = usize::try_from(secs).ok()?;
-        let late = || self.history.iter().rev().take(secs);
-        if late().filter(|f| f.ran).count() < secs {
-            return None;
-        }
-        let mut came: HashMap<&str, u64> = HashMap::new();
-        for (hash, share) in late().flat_map(|f| &f.shares) {
-            *came.entry(hash).or_default() += share.down;
-        }
-        Some((late().map(|f| f.sample.down).sum(), came))
+        self.half_hour.down_of_late(usize::try_from(secs).ok()?)
     }
 
     pub fn minutes(&self, hash: &str) -> Vec<u64> {
-        let mut buckets = vec![0u64; HISTORY_MINUTES];
-        for (age, frame) in self.history.iter().rev().enumerate() {
-            if let Some(share) = frame.shares.get(hash) {
-                let bucket = &mut buckets[HISTORY_MINUTES - 1 - age / SECONDS_PER_MINUTE];
-                *bucket = bucket.saturating_add(share.up);
-            }
-        }
-        buckets
+        let [up, _] = self.half_hour.minutes(hash, 0);
+        up
     }
 
     /// What the torrent received since `since`, when it was added.
     pub fn received(&self, hash: &str, since: u64) -> Received {
-        let mut minutes = vec![0u64; HISTORY_MINUTES];
-        for (age, frame) in self.history.iter().rev().enumerate() {
-            if frame.sample.at_unix < since {
-                break;
-            }
-            if let Some(share) = frame.shares.get(hash) {
-                let bucket = &mut minutes[HISTORY_MINUTES - 1 - age / SECONDS_PER_MINUTE];
-                *bucket = bucket.saturating_add(share.down);
-            }
-        }
-        let now = self.history.back().map_or_else(unix_now, |f| f.sample.at_unix);
+        let [_, minutes] = self.half_hour.minutes(hash, since);
+        let now = self.half_hour.last().map_or_else(unix_now, |last| last.at_unix);
         Received { minutes, ..self.trend.received(hash, since, now) }
     }
 
@@ -814,31 +723,7 @@ impl Telemetry {
         if span != ChartSpan::HalfHour {
             return self.trend.window(span, from_unix, to_unix);
         }
-        let mut totals: HashMap<&str, WindowShare> = HashMap::new();
-        for frame in &self.history {
-            if !(from_unix..=to_unix).contains(&frame.sample.at_unix) {
-                continue;
-            }
-            for (hash, share) in &frame.shares {
-                let total = totals.entry(hash).or_insert_with(|| WindowShare {
-                    info_hash: hash.clone(),
-                    name: share.name.clone(),
-                    air: share.air,
-                    up: 0,
-                    down: 0,
-                    peers_max: 0,
-                });
-                total.up = total.up.saturating_add(share.up);
-                total.down = total.down.saturating_add(share.down);
-                total.peers_max = total.peers_max.max(share.peers_max);
-            }
-        }
-        let mut shares: Vec<_> = totals
-            .into_values()
-            .filter(|s| s.up > 0 || s.down > 0)
-            .collect();
-        largest_first(&mut shares);
-        shares
+        self.half_hour.window(from_unix, to_unix)
     }
 }
 

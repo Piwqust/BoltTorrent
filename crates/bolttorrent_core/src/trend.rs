@@ -254,6 +254,8 @@ fn largest(mut all: Vec<Share>, who: &[Known]) -> Vec<Share> {
     take(&mut all, &|s| if air(s) { 0 } else { s.up }, UP_KEPT);
     all.retain(|s| keep.contains(&s.who));
     all.sort_unstable_by_key(|s| (std::cmp::Reverse(s.up.saturating_add(s.down)), s.who));
+    // A step is kept for up to a month: not with room for everybody who moved something in it.
+    all.shrink_to_fit();
     all
 }
 
