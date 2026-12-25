@@ -1,91 +1,91 @@
 {
-  "version": "2.8.1",
-  "released": "2026-12-24",
+  "version": "2.8.2",
+  "released": "2026-12-25",
   "files": [
     {
-      "name": "bolttorrent-2.8.1-windows-x64.zip",
-      "size": 50565142,
-      "sha256": "e0a54cc4e68c9fd549dee400d2450455068841adbce3e714be92c237876752fe"
+      "name": "bolttorrent-2.8.2-windows-x64.zip",
+      "size": 55141581,
+      "sha256": "35083916e93044255b3c56e7bd90abb42692105615ab91688864707a6372454b"
     },
     {
       "name": "bolttorrent-linux-arm64.AppImage",
-      "size": 40032776,
-      "sha256": "908314c45aaf923b823f2df5c40ee648b1f94b7ebbcee3cdc7bc4ec2a162a16b"
+      "size": 43620872,
+      "sha256": "576d345730cfc5dfe47026b44dee551c65a0bca003eca0040897ca45e36f2afd"
     },
     {
       "name": "bolttorrent-linux-arm64.deb",
-      "size": 30028748,
-      "sha256": "75fc2541988264319965e13ac3ef0608bd4e24a348aba6303d6d6bd46150e244"
+      "size": 33524676,
+      "sha256": "47dbd22b8c5954b70691bf2f5ba794663105e3d94565d4c6bc4876ef3748bd8c"
     },
     {
       "name": "bolttorrent-linux-arm64.flatpak",
-      "size": 30252048,
-      "sha256": "2d813e4cc25aca26700c049457d2057e46bfd28a9d96bd16935add5b0cfc598b"
+      "size": 33766600,
+      "sha256": "d5b33b43905fb73f9a1e7bab934bcbe4698f729868a30f3f1c80a62cb100b1b4"
     },
     {
       "name": "bolttorrent-linux-arm64.rpm",
-      "size": 30044329,
-      "sha256": "174435ea3afd1b0f15275933b58450f7316706724031d34660156affabd6fd78"
+      "size": 33548165,
+      "sha256": "40683fdb502b15be7e34a4e11d37e76e9bb2c2c0da1dc377864c711672024082"
     },
     {
       "name": "bolttorrent-linux-arm64.tar.gz",
-      "size": 48024446,
-      "sha256": "736ecd894175daa9c74eeda77568730918cf5abd18ac6edb863b13eb2c44a2b2"
+      "size": 51901793,
+      "sha256": "73ddd199dd32677a689d5161a96a782c20b93e284895f1a496a34212791e7316"
     },
     {
       "name": "bolttorrent-linux-x86_64.AppImage",
-      "size": 39795192,
-      "sha256": "26708790c13369a663d114fc6f78a4fffff7cf29be27007b176e2f61ce3a06e4"
+      "size": 43493880,
+      "sha256": "d0c96698992905b05d97b955504f60ce9712de831d73de82a15d0c222e231fcd"
     },
     {
       "name": "bolttorrent-linux-x86_64.deb",
-      "size": 31931100,
-      "sha256": "424b57eed14b3176e2a5b199d8d1397413d502e8feef4c26dbc0ef9a46a1b27a"
+      "size": 35498840,
+      "sha256": "c8d6973423173feddf13e4ab9f7ea382df866f8af8632eed361d2727afaa7fc6"
     },
     {
       "name": "bolttorrent-linux-x86_64.flatpak",
-      "size": 32204344,
-      "sha256": "8c6c5e36452c7e6937be78e96ed6c17cd6e351920ae3a89cea0bec8454b2eaa7"
+      "size": 35771856,
+      "sha256": "bcce58f090f18d232ae9066b8120dfa3862f5ffba557f24e635d9e458dbf1583"
     },
     {
       "name": "bolttorrent-linux-x86_64.rpm",
-      "size": 31936737,
-      "sha256": "afe3b68b379fd4351a967738c19ff7c3d81352888a0f5ea5791492040d3379ad"
+      "size": 35508901,
+      "sha256": "1c1e82bc54418e1a64e2af67c68024f3ae4c4052c84463ad45c45f0f24f389ef"
     },
     {
       "name": "bolttorrent-linux-x86_64.tar.gz",
-      "size": 46213491,
-      "sha256": "df2e1dc9d06cd3ae789aba4300a7892d33f007c7fa469e4a8e6bb5c6c8714d40"
+      "size": 50093421,
+      "sha256": "08f3296e6aada81dec1886d332f59be587f08b46a8d16a804d07c3b9e0f54c6a"
     },
     {
       "name": "bolttorrent-macos-arm64.dmg",
-      "size": 31658835,
-      "sha256": "c87e4d881168041dd7d23a567d3af13ea608320f0c7a521b0079a6656f9bfc95"
+      "size": 34880030,
+      "sha256": "aa5ecbb8782fd2eef27f75e9716a71a362059e7b1505cc7c24357500f930fb94"
     },
     {
       "name": "bolttorrent-macos-universal.dmg",
-      "size": 60953538,
-      "sha256": "ec9bf7bac45b71ee12ad26f8960e7264e22c1cd77019d1caff4aee29f5fc8c24"
+      "size": 68095140,
+      "sha256": "13b966fe5a7c91833c369b4c4b8ece6b7d8e6e132a87f1c6a39bc8b006658c90"
     },
     {
       "name": "bolttorrent-macos-x86_64.dmg",
-      "size": 34871884,
-      "sha256": "adea8ec0c81b6af4577a05ed19579d3a548b3554f7f7198500fb138d9b321b75"
+      "size": 38822258,
+      "sha256": "23e69525cde6e4df5a72d14be7f353870c333652cd4d888ddf9da2d1f5a110a7"
     },
     {
       "name": "bolttorrent-server-linux-arm64.tar.gz",
-      "size": 16721895,
-      "sha256": "0a28bebc003a91be48a0088a112fa387b24e93aa8c45f415d55ea3797342ecfa"
+      "size": 17482876,
+      "sha256": "50517362fb5db445f20ca7765b8667f630673aac2aca6a23c3ed576e2275cc4f"
     },
     {
       "name": "bolttorrent-server-linux-x86_64.tar.gz",
-      "size": 16337490,
-      "sha256": "a133141cc6f4fa6c21a851aef177b14c0fa3e8239337806829e6eb4d1e984a97"
+      "size": 17110154,
+      "sha256": "6d2d07f60bcbaa9af8af6a3c1c229f3e5fa9ec3570873ae5ceb93a0dcd2cca16"
     },
     {
       "name": "bolttorrent-setup.exe",
-      "size": 50711464,
-      "sha256": "bdf36e784200b4674e340eeb936fa15890057dbf0b9aa45e0b1b93b57fba66bf"
+      "size": 54689218,
+      "sha256": "3b485b10a7673be5e46cabc83e3715c49fa57a9ec716233efc8222ef01f8f8a4"
     }
   ]
 }

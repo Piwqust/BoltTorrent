@@ -1,5 +1,5 @@
 {
- "changes": 306,
+ "changes": 343,
  "versions": [
   {
    "v": "2.1.0",
@@ -1138,6 +1138,178 @@
      "w": 1600,
      "h": 533,
      "alt": "BoltTorrent 2.8.1: right where it left off"
+    }
+   }
+  },
+  {
+   "v": "2.8.2",
+   "date": "2026-12-25",
+   "intro": [],
+   "groups": [
+    {
+     "t": "The list",
+     "items": [
+      "The rows of the list say much more. Each torrent has a picture of what is in it, its size, what it gave, how much is left to the next step and who is connected now, as dots. Over its bar grow the last 24 hours, so you see at a glance whether anybody wanted it today, and at the end of the bar stands what it grows into next: a sprout, a tree, a grove.",
+      "Where a dash stood, a row says how it was lately: “taken 3 h ago”, “15 GB this week”. A download says when it will be here, how much is left, which tracker it comes from and how the last half hour went.",
+      "A long name in the rows is cut in the middle, so its end stays in sight.",
+      "The list no longer lags under the pointer: a move of the mouse draws the row’s light and buttons and leaves the list alone. The buttons come in softly and lie over the bar without a jump."
+     ]
+    },
+    {
+     "t": "The column beside the list",
+     "items": [
+      "The column beside the list, with no torrent selected, is worth a look now: what needs attention, what finishes next and at what time, what was downloaded lately (a press opens the folder), and the rules for new downloads, which you change right there: how many at a time, how long they seed, and the room on the disk.",
+      "The log in the column is short. The lines of one torrent stand together, and what happened again and again is said once: “4 times since 11:43”. “Show all” opens the whole log.",
+      "A line that does something on a press lights up softly under the pointer instead of jumping; the others stay still."
+     ]
+    },
+    {
+     "t": "Speed, menus and the window",
+     "items": [
+      "What you point at answers at once: a soft light under the pointer, deeper under a press, and an icon that makes one small move, as a folder that opens or an arrow that sets off. The light under Rows, Table and the other switches slides to what you chose. With animations off nothing moves.",
+      "BoltTorrent opens where you left it and as big as you left it, also when it starts minimised or in the tray: until now such a start came up at a size Windows chose, and that size was kept. The first time it opens at 1430 × 766 in the middle of the screen, less where the screen is smaller.",
+      "The card over a stretch chosen on the speed chart hangs over that stretch and points at it, however wide the window gets. It stays over its own tile, does not cover the label under the pointer, and goes when the stretch leaves the chart.",
+      "“Queue”, “Copy” and “More” in a torrent’s menu open beside their line, and the menu stays where it is. Move the pointer there straight, over the other lines: they do not take over while you are on the way. The lists in all other menus work the same way, in Search, RSS and Classic too. With the keys: → goes in, ← goes back.",
+      "The speed menu in the title has sliders: one for the download, one for the upload, with your own speeds as notches and “no limit” at the end. The speed you have now lies on the same scale, and what a limit would take off it turns amber while you drag. The limit holds once you let go. The wheel and the arrow keys go by a notch, the number can be typed, and the limit there was comes back with one press or Ctrl+Z. Quiet mode is a switch there. “Show as a list” brings the old menu, and it is remembered.",
+      "The right button opens a menu nearly everywhere: on every tile, on the network, the speed and Settings in the title, on each part of the status bar, the empty part of the list, a filter, the details with their folder, trackers and dates, a line of a log, a finished download, a day in Statistics, an award, a setting. What can be copied is copied there. The menu of a text box speaks your language."
+     ]
+    },
+    {
+     "t": "Statistics and awards",
+     "items": [
+      "Statistics: the chart answers the pointer smoothly. The card with the numbers glides from day to day, the day in light comes up and the others step back. Pull along the days to add them up; Esc or a press lets the sum go.",
+      "Statistics: a day many times bigger than the others no longer flattens the chart. Its column is cut, and the scale says where and how far it really goes. A star marks the best day, a small cup the day you earned an award: press it to open the award.",
+      "Statistics: beside each big number there is a small picture of how it came about: how the total grew against the period before, how the ratio went, which day had the record.",
+      "Awards: every trophy plays something of its own when you point at it: the coin runs round the cup, the phoenix sneezes a ball of fire. Press the big one to see it once more. It works in the row on the Statistics page too.",
+      "Awards: the window is new. The nearest awards stand on top. The steps of one thing, such as 10, 100 and 1000 copies, are one path with a line that fills up on the way to the next step. Secrets are a short list of hints. The big one tells which of your awards it was and what you sent that day, or when it comes if you go on like this. “Earned” goes by the day, “Ahead” by how near an award is."
+     ]
+    },
+    {
+     "t": "Classic",
+     "items": [
+      "The line with the filters, their crosses and “4 of 91” stands over the table with any filter on, a category or a tracker alone too.",
+      "Drag the columns of Peers and the name in Files to the width you like; it is kept, and a double click on the edge puts it back. In Files each file says its percent, and the other columns stand beside the names, not at the far end of the window. A long host name is read in full: the columns that matter least make room for the address."
+     ]
+    },
+    {
+     "t": "Your VPN",
+     "items": [
+      "Settings have a page <b>VPN</b>. It finds the VPN on your computer by itself, whatever its protocol: by its network adapter, or by the proxy that Hiddify, v2rayN, Throne, NekoBox, Clash, Happ and others open. Press “Use”, and your torrents go through it.",
+      "BoltTorrent connects WireGuard and AmneziaWG files by itself. Add the <code>.conf</code> file from your account at Proton, Mullvad, Surfshark, AirVPN and others, or drop it on the window. No other program, no driver and no administrator is needed, and the rest of your computer stays outside the VPN.",
+      "The page shows the way your torrents take, the address other people see and how fast the VPN answers. It compares that address with your usual one and warns you if the VPN does not hide it.",
+      "Programs like v2rayN can have a rule that lets torrents past the VPN. BoltTorrent learns it from the peers and tells you.",
+      "Turning the VPN off asks first when your usual address would be seen. “Undo” goes back to the VPN you had a moment before, and brings back one you removed.",
+      "When the VPN is gone, the torrents wait and go on by themselves when it is back. Nothing goes around it. The title, the list of what to mend, each torrent and a notification name the VPN they wait for.",
+      "A VPN that gives a port when it is asked, as Proton does, is asked for it, and BoltTorrent listens there.",
+      "The Web UI has the VPN in its settings too: what your torrents go through, which VPN to use, and adding a file.",
+      "A copy of the settings carries the VPNs you added. Their keys go into it only together with the passwords.",
+      "DHT and uTP work through a proxy chosen on this page, if the proxy carries UDP.",
+      "Your seeds in Air can go through a file or a proxy too, and Air and the downloads can share one VPN."
+     ]
+    },
+    {
+     "t": "On a home server",
+     "items": [
+      "A server needs no second container for a VPN any more: put the WireGuard or AmneziaWG file into the <code>config</code> folder and set <code>BOLTTORRENT_VPN</code>. Every torrent goes through it from the first moment, and waits while it is down."
+     ]
+    },
+    {
+     "t": "Languages",
+     "items": [
+      "BoltTorrent speaks Polish: Settings → General → Language."
+     ]
+    },
+    {
+     "t": "Fixed",
+     "items": [
+      "On some computers with Windows the program crashed unseen each time it was closed, after everything was saved. It closes cleanly now.",
+      "A router that refuses to forward the port with UPnP is asked again less and less often, at least once an hour, not every 30 seconds. The log says it once and names the reason the router gives.",
+      "BoltTorrent quits as soon as everything is saved and the trackers know: before, it always waited a whole second. On a Mac its windows go at once.",
+      "A .torrent file or a link that starts BoltTorrent gets the trackers of your list from the web too. The list is kept for the next start, and a download added before the first one came gets them when it comes."
+     ]
+    }
+   ],
+   "changes": 37,
+   "fixed": 4,
+   "story": {
+    "title": "Every torrent has a face",
+    "lead": "A row of the list now tells what is in a torrent and how its day went. Your torrents can go through a VPN from inside BoltTorrent, without another program. The speed menu, Statistics and the awards are new too, and the program speaks Polish.",
+    "features": [
+     {
+      "alt": "A plain row opens into its day: every hour leaves a column over the bar. At ten copies the tree at its end jumps to the name, and then every row has a face and its last 24 hours",
+      "t": "The rows tell their day",
+      "d": "A picture of what is inside, how much you sent and who is connected now. The columns over the bar are the last 24 hours, and at its end stands what the torrent grows into next. A quiet one says when it was last taken.",
+      "src": "/releases/2.8.2/rows.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.8.2/rows-film.webp",
+      "ms": 12000
+     },
+     {
+      "alt": "A WireGuard file is dropped on BoltTorrent and a tunnel opens for the torrents alone. When it breaks they wait, while the browser, mail, music and chat run on past it",
+      "t": "Your VPN, for torrents only",
+      "d": "<b>Settings → VPN</b> finds the VPN on your computer. Or drop a WireGuard or AmneziaWG file on the window: BoltTorrent connects it by itself, without a driver or administrator rights, and the rest of your computer stays outside. <a href=\"https://github.com/Piwqust/BoltTorrent/blob/main/docs/VPN.md\">How it works</a>",
+      "src": "/releases/2.8.2/vpn.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.8.2/vpn-film.webp",
+      "ms": 12000
+     },
+     {
+      "alt": "The speed slider is dragged from no limit to 2 MB/s. The 6.2 MB/s over it turn amber and fall off, and one press on “No limit” brings the speed back",
+      "t": "Drag your speed",
+      "d": "The speed menu has a slider for download and one for upload. The speed you have now lies on the same scale, and what a limit would take off it turns amber while you drag. One press brings the old limit back.",
+      "src": "/releases/2.8.2/speed.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.8.2/speed-film.webp",
+      "ms": 10000
+     },
+     {
+      "alt": "The pointer passes along a path of four trophies. A balloon bounces on a cloud, a rocket loops the loop, a planet twirls its ring and a galaxy swallows its arms, while the line of the path fills up to the next step",
+      "t": "Trophies that play",
+      "d": "Point at any of the 64 and it does something of its own: a rocket loops the loop, a planet twirls its ring. The steps of one thing are one path now, and the nearest awards stand on top.",
+      "src": "/releases/2.8.2/awards.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.8.2/awards-film.webp",
+      "ms": 12000
+     },
+     {
+      "alt": "One giant day presses the others flat. Its column folds down, the others grow to where they can be read, and the pointer pulls along three days to add them up",
+      "t": "One huge day hides nothing",
+      "d": "In Statistics its column is cut, and the scale says how far it really goes. Pull along the days to add them up. A star marks the best one, a small cup the day of an award.",
+      "src": "/releases/2.8.2/stats.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.8.2/stats-film.webp",
+      "ms": 11500
+     },
+     {
+      "alt": "Plus is pressed three times under “At a time”. Each time a waiting download starts, gets the time it will be here and leaps to its place in “What comes next”",
+      "t": "What comes next",
+      "d": "With no torrent selected, the column beside the list says what needs attention, what finishes next and at what time, and what is done. The rules for new downloads are changed right there.",
+      "src": "/releases/2.8.2/column.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.8.2/column-film.webp",
+      "ms": 8000
+     }
+    ],
+    "also": "BoltTorrent opens where you left it and as big as you left it, also when it starts in the tray. The list no longer lags under the pointer. The Web UI has the VPN in its settings. DHT and uTP work through a proxy that carries UDP. On some computers with Windows the program crashed unseen each time it was closed, after everything was saved: it closes cleanly now. It also quits sooner. A router that refuses to forward the port is asked less and less often, and the log names its reason once. A link or a file that starts BoltTorrent gets the trackers of your list from the web too.",
+    "people": [
+     "jasiek252",
+     "Aerglonus",
+     "Mumbis",
+     "brabrobri",
+     "rmn02110",
+     "UkrZilla"
+    ],
+    "cover": {
+     "src": "/releases/2.8.2/cover.webp",
+     "w": 1600,
+     "h": 556,
+     "alt": "BoltTorrent 2.8.2: every torrent has a face"
     }
    }
   }
