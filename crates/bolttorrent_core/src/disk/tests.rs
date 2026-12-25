@@ -237,7 +237,7 @@ fn names_follow_progress_and_the_option() {
             let path = dir.path().join(rel);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, b"0123456789").unwrap();
-            places[i].as_mut().unwrap().on_disk = Some(path);
+            places[i].as_mut().unwrap().found(Some(&path));
         }
     }
     assert!(layout.sync_names(&[10, 3]).is_empty());
@@ -322,7 +322,7 @@ fn the_length_on_the_disk_is_asked_under_both_names() {
     let other = tempfile::tempdir().unwrap();
     let m = meta(&["a.bin", "sub/b.bin", "c.bin", "d.bin"]);
     let layout = DiskLayout::new(home.path(), &m, false, true);
-    layout.places.lock()[3].as_mut().unwrap().folder = other.path().to_owned();
+    layout.places.lock()[3].as_mut().unwrap().move_to(other.path().into(), None);
     std::fs::write(home.path().join("a.bin"), b"0123456789").unwrap();
     std::fs::create_dir_all(home.path().join("sub")).unwrap();
     std::fs::write(home.path().join("sub/b.bin.!qB"), b"012").unwrap();
@@ -573,7 +573,7 @@ fn a_file_in_another_folder_stays_in_it() {
     let m = meta(&["a.bin", "sub/b.bin", "c.bin"]);
     let layout = DiskLayout::new(home.path(), &m, false, true);
     for i in [1, 2] {
-        layout.places.lock()[i].as_mut().unwrap().folder = other.path().to_owned();
+        layout.places.lock()[i].as_mut().unwrap().move_to(other.path().into(), None);
     }
     assert_eq!(layout.folders(), [home.path(), other.path()]);
     std::fs::write(other.path().join("c.bin"), b"0123456789").unwrap();
@@ -604,7 +604,7 @@ fn a_file_in_another_folder_stays_in_it() {
 
     // Not opened yet (a paused download after a restart): renamed where it is.
     let fresh = DiskLayout::new(home.path(), &m, false, true);
-    fresh.places.lock()[2].as_mut().unwrap().folder = other.path().to_owned();
+    fresh.places.lock()[2].as_mut().unwrap().move_to(other.path().into(), None);
     fresh.rename(2, Path::new("d.bin")).unwrap().unwrap();
     assert!(other.path().join("d.bin").exists() && !other.path().join("c.bin").exists());
     assert_eq!(std::fs::read(home.path().join("c.bin")).unwrap(), b"not ours");
@@ -654,9 +654,9 @@ fn files_not_opened_yet_are_renamed_on_disk() {
 
     // Nothing on disk yet: only the name in the list changes.
     assert_eq!(layout.rename(2, Path::new("d.bin")).unwrap(), None);
-    assert_eq!(layout.places.lock()[2].as_ref().unwrap().rel, Path::new("d.bin"));
+    assert_eq!(layout.places.lock()[2].as_ref().unwrap().rel(), Path::new("d.bin"));
     assert_eq!(
-        layout.places.lock()[0].as_ref().unwrap().rel,
+        layout.places.lock()[0].as_ref().unwrap().rel(),
         Path::new("A movie.bin")
     );
 }

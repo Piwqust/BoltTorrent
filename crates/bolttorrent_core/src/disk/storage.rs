@@ -136,7 +136,8 @@ impl TorrentStorage for DiskStorage {
                     .and_then(Option::as_mut)
                     .with_context(|| format!("bug: no place for file {index}"))?;
                 if !found {
-                    place.on_disk = self.layout.find(place)?;
+                    let there = self.layout.find(place)?;
+                    place.found(there.as_deref());
                 }
             }
         }
@@ -198,7 +199,7 @@ impl TorrentStorage for DiskStorage {
             .lock()
             .get(file_id)
             .and_then(Option::as_ref)
-            .and_then(|p| p.on_disk.clone())
+            .and_then(|p| p.on_disk().map(Cow::into_owned))
             .context("no such file")?;
         self.layout.mark_changed();
         Ok(std::fs::remove_file(path)?)
@@ -230,8 +231,8 @@ impl TorrentStorage for DiskStorage {
                 .context("no such file")?;
             place.preallocated = self.layout.preallocate;
             // A complete file, or one that got its size before: no need to open it for writing.
-            if let Some(path) = &place.on_disk
-                && std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == length)
+            if let Some(path) = place.on_disk()
+                && std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == length)
             {
                 return Ok(());
             }

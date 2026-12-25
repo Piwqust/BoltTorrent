@@ -20,6 +20,7 @@
 
 use std::{
     any::TypeId,
+    borrow::Cow,
     collections::{BTreeMap, HashSet},
     fs::{File, OpenOptions},
     io::IoSlice,
@@ -44,6 +45,8 @@ use crate::preflight::{DeletedFile, Metainfo, validate_component};
 
 /// The names of the files: their own, the ending while they are unfinished, renames.
 mod naming;
+/// Where a file belongs and where it is.
+mod place;
 /// Whether two paths lead to one place.
 mod identity;
 /// What the session reads and writes through.
@@ -52,54 +55,9 @@ mod storage;
 mod volume;
 pub(crate) use identity::*;
 pub use naming::*;
+use place::Place;
 pub(crate) use storage::*;
 pub use volume::*;
-
-/// A file of the torrent: where it belongs and where it is now.
-struct Place {
-    /// The folder its path starts from: the torrent's, or for a while another one
-    /// (`Seed::split`). Every name of the file is looked for, made and changed only there.
-    folder: PathBuf,
-    /// Its path inside that folder.
-    rel: PathBuf,
-    length: u64,
-    /// Deleted from the disk (issue #34): `rel` has only these ends of it. It has one name
-    /// whatever the option for unfinished files, and no pass over the files touches it.
-    kept: Option<KeptEnds>,
-    /// `kept`, for a file left out: its parts are in the folder for them (issue #55), and one that
-    /// is not there takes nothing from the others.
-    apart: bool,
-    /// Where the storage found or created it; None until then.
-    on_disk: Option<PathBuf>,
-    /// It got its full size on disk, so it must not become sparse.
-    preallocated: bool,
-}
-
-impl Place {
-    /// Its own name in its folder, without the `.!qB` ending.
-    fn full(&self) -> PathBuf {
-        self.folder.join(&self.rel)
-    }
-
-    /// `path` is `full()`, letter for letter. No path is put together for it: every file of every
-    /// download is asked each second.
-    fn is_full(&self, path: &Path) -> bool {
-        let of = |p: &Path| p.as_os_str().as_encoded_bytes().len();
-        let bytes = path.as_os_str().as_encoded_bytes();
-        let (folder, rel) = (self.folder.as_os_str(), self.rel.as_os_str());
-        bytes.len() == of(&self.folder) + 1 + of(&self.rel)
-            && bytes.starts_with(folder.as_encoded_bytes())
-            && bytes[folder.len()] == std::path::MAIN_SEPARATOR as u8
-            && bytes.ends_with(rel.as_encoded_bytes())
-    }
-
-    /// It lies in qBittorrent's folder `.unwanted` (issue #54), which may still look for it by the
-    /// name it has.
-    fn is_aside(&self) -> bool {
-        let folder = self.rel.parent().and_then(Path::file_name);
-        folder.is_some_and(|name| name == crate::unwanted::FOLDER)
-    }
-}
 
 /// The places of a download's files. Issue #63: a look over all of them that found nothing to do says so
 /// here, and whoever may change one of them takes that back: `DerefMut` does.
@@ -139,7 +97,7 @@ type Slots = Vec<RwLock<Slot>>;
 /// Where each file of one download is, shared by the engine and the download's storage.
 pub(crate) struct DiskLayout {
     /// The torrent's folder, where its files are unless a `Place` names another one.
-    folder: PathBuf,
+    folder: Arc<Path>,
     /// By torrent file index; None for padding files.
     places: Mutex<Places>,
     /// By torrent file index: written since its data was last sent to the drive.
@@ -190,30 +148,25 @@ impl DiskLayout {
         incomplete_ext: bool,
     ) -> Arc<Self> {
         let count = meta.files.iter().map(|f| f.index + 1).max().unwrap_or(0);
+        let folder: Arc<Path> = folder.into();
         let mut places: Vec<Option<Place>> = (0..count).map(|_| None).collect();
         let mut kept = BTreeMap::new();
         for file in &meta.files {
-            let mut place = Place {
-                folder: folder.to_owned(),
-                rel: file.path.iter().collect(),
-                length: file.length,
-                kept: meta.deleted.get(&file.index).map(|d| d.kept),
-                apart: false,
-                on_disk: None,
-                preallocated: false,
-            };
+            let rel: PathBuf = file.path.iter().collect();
+            let mut place = Place::new(folder.clone(), &rel, file.length);
+            place.kept = meta.deleted.get(&file.index).map(|d| d.kept);
             if place.kept.is_none()
                 && let Some((path, ends)) = part_of(file.index)
                 && let (Some(dir), Some(name)) = (path.parent(), path.file_name())
             {
-                (place.folder, place.rel) = (dir.to_owned(), name.into());
+                place.move_to(dir.into(), Some(name.as_ref()));
                 (place.kept, place.apart) = (Some(ends), true);
             }
             kept.extend(place.kept.map(|ends| (file.index, (ends, file.length))));
             places[file.index] = Some(place);
         }
         Arc::new(Self {
-            folder: folder.to_owned(),
+            folder,
             places: Mutex::new(Places { all: places, in_order: None }),
             unflushed: (0..count).map(|_| AtomicBool::new(false)).collect(),
             in_drive_cache: Mutex::new(false),
@@ -244,7 +197,7 @@ impl DiskLayout {
             if let Some(Some(place)) = places.get_mut(*index)
                 && !place.apart
             {
-                place.on_disk = on_disk.clone();
+                place.found(on_disk.as_deref());
             }
         }
         self.found.store(true, Ordering::SeqCst);
@@ -261,12 +214,13 @@ impl DiskLayout {
         let part_of = |index| seed.part_of(index);
         let layout = Self::with_parts(&seed.folder, meta, part_of, preallocate, incomplete_ext);
         if let Some(split) = &seed.split {
+            let folder: Arc<Path> = split.folder.as_path().into();
             for (index, place) in layout.places.lock().iter_mut().enumerate() {
                 if let Some(place) = place
                     && !place.apart
                     && split.files.contains(&index)
                 {
-                    place.folder = split.folder.clone();
+                    place.move_to(folder.clone(), None);
                 }
             }
         }
@@ -293,29 +247,29 @@ impl DiskLayout {
 
     /// Where file `index` is on disk now, if it was opened.
     pub(crate) fn on_disk(&self, index: usize) -> Option<PathBuf> {
-        self.places
-            .lock()
-            .get(index)?
-            .as_ref()?
-            .on_disk
-            .clone()
+        Some(self.places.lock().get(index)?.as_ref()?.on_disk()?.into_owned())
     }
 
     /// The torrent's folder, then every other folder one of its files is in.
     fn folders(&self) -> Vec<PathBuf> {
-        let mut folders = vec![self.folder.clone()];
+        let mut folders = vec![self.folder.to_path_buf()];
         for place in self.places.lock().iter().flatten().filter(|p| !p.apart) {
-            if !folders.contains(&place.folder) {
-                folders.push(place.folder.clone());
+            if !Arc::ptr_eq(place.folder(), &self.folder) && !folders.iter().any(|f| **f == **place.folder()) {
+                folders.push(place.folder().to_path_buf());
             }
         }
         folders
     }
 
+    /// `folder` to belong to: the torrent's own one is not written down again.
+    fn shared(&self, folder: &Path) -> Arc<Path> {
+        if folder.as_os_str() == self.folder.as_os_str() { self.folder.clone() } else { folder.into() }
+    }
+
     /// The folder file `index` is in now.
     #[cfg(test)]
     pub(crate) fn folder_of(&self, index: usize) -> Option<PathBuf> {
-        Some(self.places.lock().get(index)?.as_ref()?.folder.clone())
+        Some(self.places.lock().get(index)?.as_ref()?.folder().to_path_buf())
     }
 
     fn new_slots(&self, count: usize) -> Arc<Slots> {
@@ -373,24 +327,26 @@ impl DiskLayout {
             .and_then(Option::as_mut)
             .context("no such file")?;
         if let Some(kept) = place.kept.filter(|_| place.apart) {
-            place.on_disk = self.find(place)?;
-            let there = place.on_disk.as_ref().and_then(|p| std::fs::metadata(p).ok());
+            let found = self.find(place)?;
+            place.found(found.as_deref());
+            let there = found.and_then(|p| std::fs::metadata(p).ok());
             return Ok(there.map(|m| OnDisk {
                 length: kept.whole_length(place.length, m.len()),
                 stamp: Some(FileStamp::of_metadata(&m)),
             }));
         }
         ensure!(
-            volume_is_there(&volume_root(&place.folder)),
+            volume_is_there(&volume_root(place.folder())),
             "Could not open {}. Is its drive connected?",
-            place.folder.display()
+            place.folder().display()
         );
-        place.on_disk = self.find(place)?;
-        let Some(path) = &place.on_disk else {
+        let found = self.find(place)?;
+        place.found(found.as_deref());
+        let Some(path) = found else {
             ensure_reachable(&place.full())?;
             return Ok(None);
         };
-        let meta = std::fs::metadata(path)
+        let meta = std::fs::metadata(&path)
             .with_context(|| format!("Could not check {}", path.display()))?;
         ensure!(meta.is_file(), "{} is not a file", path.display());
         Ok(Some(OnDisk {
@@ -406,7 +362,7 @@ impl DiskLayout {
     fn place_number(&self, index: usize) -> u64 {
         let places = self.places.lock();
         let place = places.get(index).and_then(Option::as_ref);
-        place.map_or(0, |p| librqbit::storage::place_number(&p.folder, &p.rel))
+        place.map_or(0, |p| librqbit::storage::place_number(p.folder(), p.rel()))
     }
 
     fn open_for_reading(&self, index: usize) -> anyhow::Result<File> {
@@ -416,11 +372,12 @@ impl DiskLayout {
             .get_mut(index)
             .and_then(Option::as_mut)
             .context("no such file")?;
-        if place.on_disk.is_none() {
-            place.on_disk = self.find(place)?;
+        if !place.is_found() {
+            let found = self.find(place)?;
+            place.found(found.as_deref());
         }
-        let path = place.on_disk.as_ref().context("the file is not there yet")?;
-        File::open(path).with_context(|| format!("Could not open {}", path.display()))
+        let path = place.on_disk().context("the file is not there yet")?;
+        File::open(&path).with_context(|| format!("Could not open {}", path.display()))
     }
 
     /// Opens the file for writing. A file that was never there is created. One that was there
@@ -432,12 +389,13 @@ impl DiskLayout {
             .get_mut(index)
             .and_then(Option::as_mut)
             .context("no such file")?;
-        if place.on_disk.is_none() {
-            place.on_disk = self.find(place)?;
+        if !place.is_found() {
+            let found = self.find(place)?;
+            place.found(found.as_deref());
         }
-        let known = place.on_disk.is_some();
-        let path = match &place.on_disk {
-            Some(path) => path.clone(),
+        let known = place.is_found();
+        let path = match place.on_disk() {
+            Some(path) => path.into_owned(),
             None => {
                 // A new file gets the ending while the option is on.
                 let full = place.full();
@@ -477,15 +435,15 @@ impl DiskLayout {
             if file.metadata()?.len() < kept.stored() {
                 file.set_len(kept.stored())?;
             }
-            hide_kept_folder(&place.folder);
-            place.on_disk = Some(path);
+            hide_kept_folder(place.folder());
+            place.found(Some(&path));
             return Ok(file);
         }
         #[cfg(windows)]
         if !place.preallocated {
             librqbit::storage::filesystem::mark_file_sparse(&file);
         }
-        place.on_disk = Some(path);
+        place.found(Some(&path));
         Ok(file)
     }
 
@@ -561,11 +519,11 @@ impl DiskLayout {
         let Some(path) = places
             .get(index)
             .and_then(Option::as_ref)
-            .and_then(|p| p.on_disk.as_ref())
+            .and_then(Place::on_disk)
         else {
             return Ok(None);
         };
-        match OpenOptions::new().write(true).open(path) {
+        match OpenOptions::new().write(true).open(&path) {
             Ok(file) => Ok(Some(file)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e).with_context(|| format!("Could not open {}", path.display())),
@@ -650,17 +608,20 @@ impl DiskLayout {
             let Some(place) = place.as_mut().filter(|p| p.kept.is_none()) else {
                 continue;
             };
-            let Some(current) = &place.on_disk else {
+            if !place.is_found() {
                 continue;
-            };
+            }
             let Some(&have) = progress.get(index).filter(|_| !keep(index)) else {
                 kept_back = true;
                 continue;
             };
             let unfinished = ext && have < place.length;
-            if !unfinished && place.is_full(current) || place.is_aside() {
+            if !unfinished && place.has_its_name() || place.is_aside() {
                 continue;
             }
+            let Some(current) = place.on_disk() else {
+                continue;
+            };
             // In its own folder: a file kept elsewhere for now is never pulled back by a rename.
             let full = place.full();
             let wanted = if unfinished {
@@ -668,7 +629,7 @@ impl DiskLayout {
             } else {
                 full
             };
-            if *current == wanted {
+            if *current == *wanted {
                 continue;
             }
             if std::fs::symlink_metadata(&wanted).is_ok() {
@@ -679,9 +640,9 @@ impl DiskLayout {
                 ));
                 continue;
             }
-            match rename_noreplace(current, &wanted) {
+            match rename_noreplace(&current, &wanted) {
                 Ok(()) => {
-                    place.on_disk = Some(wanted);
+                    place.found(Some(&wanted));
                     self.mark_changed();
                 }
                 Err(e) => problems.push(format!(
@@ -714,22 +675,22 @@ impl DiskLayout {
             // What is kept of a deleted file is named by the torrent, not by the file.
             return Ok(None);
         }
-        let moved = match place.on_disk.clone() {
+        let moved = match place.on_disk().map(Cow::into_owned) {
             Some(current) => {
-                let full = place.folder.join(rel);
+                let full = place.folder().join(rel);
                 let target = match ending_of(&current, &place.full(), &endings) {
                     Some(ending) => with_incomplete_ext(&full, ending),
                     None => full,
                 };
                 rename_file(&current, &target)?;
-                place.on_disk = Some(target.clone());
+                place.found(Some(&target));
                 Some((current, target))
             }
             None => {
                 let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
                 for (from, to) in names_of(&place.full(), &endings)
                     .into_iter()
-                    .zip(names_of(&place.folder.join(rel), &endings))
+                    .zip(names_of(&place.folder().join(rel), &endings))
                 {
                     if std::fs::symlink_metadata(&from).is_err() {
                         continue;
@@ -745,7 +706,7 @@ impl DiskLayout {
                 moved.into_iter().next()
             }
         };
-        place.rel = rel.to_owned();
+        place.move_to(place.folder().clone(), Some(rel));
         self.mark_changed();
         Ok(moved)
     }
@@ -771,7 +732,7 @@ impl DiskLayout {
                 p.kept.is_none()
                     && !p.is_aside()
                     && *have < p.length
-                    && (!finished || p.on_disk.is_some())
+                    && (!finished || p.is_found())
             })
         })
     }
@@ -786,7 +747,7 @@ impl DiskLayout {
     pub(crate) fn in_the_way_of(&self, ending: &str) -> anyhow::Result<Option<PathBuf>> {
         for place in self.places.lock().iter().flatten().filter(|p| p.kept.is_none()) {
             let name = with_incomplete_ext(&place.full(), ending);
-            if place.on_disk.as_ref() == Some(&name) {
+            if place.on_disk().is_some_and(|p| *p == *name) {
                 continue;
             }
             match std::fs::symlink_metadata(&name) {
@@ -821,8 +782,8 @@ impl DiskLayout {
             let full = place.full();
             endings.before.iter().all(|e| {
                 let name = with_incomplete_ext(&full, e);
-                place.on_disk.as_ref() != Some(&name)
-                    && (place.on_disk.is_some()
+                place.on_disk().is_none_or(|p| *p != *name)
+                    && (place.is_found()
                         || std::fs::symlink_metadata(&name)
                             .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound))
             })
@@ -857,11 +818,11 @@ impl DiskLayout {
         let full = place.full();
         let ending = ending_of(src, &full, &endings);
         ensure!(
-            place.on_disk.as_deref().is_none_or(|p| p == src) && (src == full || ending.is_some()),
+            place.on_disk().is_none_or(|p| *p == *src) && (src == full || ending.is_some()),
             "{} is not where the download has it",
             src.display()
         );
-        let place_there = folder.join(&place.rel);
+        let place_there = folder.join(place.rel());
         ensure!(
             dst == match ending {
                 Some(ending) => with_incomplete_ext(&place_there, ending),
@@ -881,8 +842,8 @@ impl DiskLayout {
         }
         match rename_noreplace(src, dst) {
             Ok(()) => {
-                place.folder = folder.to_owned();
-                place.on_disk = Some(dst.to_owned());
+                place.move_to(self.shared(folder), None);
+                place.found(Some(dst));
                 self.mark_changed();
                 Ok(true)
             }
@@ -903,8 +864,8 @@ impl DiskLayout {
         {
             let mut places = self.places.lock();
             if let Some(place) = places.get_mut(index).and_then(Option::as_mut) {
-                place.folder = folder.to_owned();
-                place.on_disk = Some(dst.to_owned());
+                place.move_to(self.shared(folder), None);
+                place.found(Some(dst));
             }
         }
         if let Some(slots) = self.open.lock().upgrade()
@@ -932,9 +893,9 @@ impl DiskLayout {
                 let have = *progress.get(index)?;
                 (have >= place.length
                     && place.kept.is_none()
-                    && place.folder != home
-                    && place.on_disk.as_ref() == Some(&place.full()))
-                .then(|| (index, place.folder.clone()))
+                    && **place.folder() != *home
+                    && place.has_its_name())
+                .then(|| (index, place.folder().to_path_buf()))
             })
             .collect()
     }
@@ -943,25 +904,19 @@ impl DiskLayout {
     /// either place: then nothing changes. One whose place is `folder` already stays as it is.
     pub(crate) fn place_new(&self, files: &[usize], folder: &Path) -> anyhow::Result<()> {
         let mut places = self.places.lock();
+        let folder = self.shared(folder);
         for &index in files {
             let Some(place) = places.get(index).and_then(Option::as_ref) else {
                 continue;
             };
-            if place.folder == folder {
+            if **place.folder() == *folder {
                 continue;
             }
-            let there = Place {
-                folder: folder.to_owned(),
-                rel: place.rel.clone(),
-                length: place.length,
-                kept: place.kept,
-                apart: place.apart,
-                on_disk: None,
-                preallocated: false,
-            };
+            let mut there = Place::new(folder.clone(), place.rel(), place.length);
+            (there.kept, there.apart) = (place.kept, place.apart);
             for at in [place, &there] {
                 ensure!(
-                    place.on_disk.is_none() && self.find(at)?.is_none(),
+                    !place.is_found() && self.find(at)?.is_none(),
                     "{} is on the disk already",
                     at.full().display()
                 );
@@ -969,7 +924,7 @@ impl DiskLayout {
         }
         for &index in files {
             if let Some(place) = places.get_mut(index).and_then(Option::as_mut) {
-                place.folder = folder.to_owned();
+                place.move_to(folder.clone(), None);
             }
         }
         self.mark_changed();

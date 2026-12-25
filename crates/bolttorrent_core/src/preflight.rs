@@ -215,11 +215,13 @@ impl Metainfo {
             if fd.attrs().padding {
                 continue;
             }
-            let path: Vec<_> = fd
+            let mut path: Vec<_> = fd
                 .filename
                 .iter_components()
                 .map(|c| c.into_owned())
                 .collect();
+            // Kept as long as the torrent is, and most have one or two parts.
+            path.shrink_to_fit();
             for component in &path {
                 refuse_unsafe(component)?;
             }
@@ -231,6 +233,7 @@ impl Metainfo {
             });
         }
         anyhow::ensure!(!files.is_empty(), "The .torrent file contains no files");
+        files.shrink_to_fit();
 
         let mut name = info.name().map(|n| n.into_owned()).unwrap_or_default();
         if !name.is_empty() {
