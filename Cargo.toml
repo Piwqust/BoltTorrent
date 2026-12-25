@@ -101,6 +101,8 @@ schannel = { path = "vendor/schannel" }
 librqbit-utp = { path = "vendor/librqbit-utp" }
 # A window on which nothing moves lets the computer rest (see its Cargo.toml).
 gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
+# The video card's driver holds less, and nothing while there is no window (see its Cargo.toml).
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
 
 [workspace.dependencies]
 # Internal crates - keys are import names used in source code, package is the actual crate name
