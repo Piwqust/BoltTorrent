@@ -720,7 +720,7 @@ mod tests {
             |s| s.display_name = Some("Shown".into()),
             |s| s.category = Some("Films".into()),
             |s| s.tags = vec!["new".into()],
-            |s| s.folder = PathBuf::from("E:\\Moved\\Other"),
+            |s| s.folder = PathBuf::from("E:\\Moved").join("Other"),
             |s| s.final_folder = Some(PathBuf::from("E:\\There")),
             |s| s.up_hours.add(unix_now(), 5000),
             |s| s.copy_marks = vec![crate::store::CopyMark { copies: 1, at_unix: None }],
