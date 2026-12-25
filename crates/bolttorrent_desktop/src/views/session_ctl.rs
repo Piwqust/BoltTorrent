@@ -51,10 +51,17 @@ pub enum Leaving {
     /// As soon as no file is being moved or deleted.
     AfterMoves,
     Now,
+    /// The engine is closed, and the window stands until the next BoltTorrent's is there
+    /// (`crate::handover`).
+    Standing,
 }
 
 #[derive(Default)]
 pub struct WindowState {
+    /// It leaves for the next BoltTorrent, which is about to come: the window stays till then, where it can.
+    pub makes_way: bool,
+    /// It has been standing for longer than a moment: it says why.
+    pub stands_long: bool,
     /// The lock is on: the window shows only its password box.
     pub locked: bool,
     /// What waits for the password, in the order it came.
@@ -230,7 +237,13 @@ pub fn exit_needs_asking(m: &AppModel) -> bool {
 /// or in the tray, and quits when that is over: without its window it would look closed, and the
 /// next start would find it still there.
 pub fn leave(m: &mut AppModel, cx: &mut Context<AppModel>) {
+    if matches!(m.win.leaving, Leaving::Now | Leaving::Standing) {
+        return cx.quit();
+    }
     if !m.backend().moves_running() {
+        if m.win.makes_way && m.stand(cx) {
+            return;
+        }
         m.win.leaving = Leaving::Now;
         return cx.quit();
     }

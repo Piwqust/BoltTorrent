@@ -8,7 +8,7 @@
 //! `types` (tabs, filters, toasts as types), `tabs` (lists and what is selected in them), `details`,
 //! `dialogs` (what is open and what Esc closes), `look` (language, theme, layout), `settings` (changes on
 //! their way to the engine), `saved` (window.json), `journal`, `air`, `folders`, `start` (`--open` and the
-//! like). Beside it: `model_toasts`, `model_chart`, `model_undo`, `model_update`, `model_folders`.
+//! like), `handed` (what is open, for the next BoltTorrent after an update). Beside it: `model_toasts`, `model_chart`, `model_undo`, `model_update`, `model_folders`.
 
 mod types;
 mod start;
@@ -21,9 +21,10 @@ mod settings;
 mod journal;
 mod air;
 mod folders;
+mod handed;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -82,6 +83,8 @@ pub struct AppModel {
     journal_rev: u64,
     events_rev: Option<u64>,
     pub daily: Vec<DayTotal>,
+    /// It was read at least once.
+    daily_read: bool,
     pub daily_archive: bolttorrent_core::DailyArchive,
     /// What each torrent gave in the last days and by the month.
     pub given: Arc<crate::api::GivenBy>,
@@ -287,6 +290,12 @@ pub struct AppModel {
     journal_read: bool,
     /// The open tab's and torrent's save, waiting for the clicks to rest (`note_open`).
     last_save: Option<Task<()>>,
+    /// What the BoltTorrent before this one had open (`crate::handover`), until the first snapshot.
+    pub handed: Option<crate::handover::Open>,
+    /// How far each part of the window is scrolled, by the name the note has for it; and how far each is
+    /// to go once it is drawn.
+    scrolls: HashMap<&'static str, gpui_kit::ScrollHandle>,
+    scrolled: BTreeMap<String, [f32; 2]>,
     /// The torrent selected because it was at the last exit, until another one is.
     remembered: Option<String>,
     /// The free space of the download folder's disk, for the line over the empty Intake
@@ -324,6 +333,7 @@ impl AppModel {
             journal_rev: 0,
             events_rev: None,
             daily: Vec::new(),
+            daily_read: false,
             daily_archive: Default::default(),
             given: Default::default(),
             app: None,
@@ -438,6 +448,9 @@ impl AppModel {
             news: None,
             journal_read: false,
             last_save: None,
+            handed: None,
+            scrolls: HashMap::new(),
+            scrolled: BTreeMap::new(),
             remembered: None,
             free: None,
             add_folder_there: None,
@@ -447,13 +460,7 @@ impl AppModel {
         m.check_add_folder(cx);
         // A change still waiting for its save is written before the app goes.
         cx.on_app_quit(|m: &mut AppModel, cx| {
-            if m.layout_save.take().is_some() {
-                m.save_prefs(cx);
-            }
-            if m.last_save.take().is_some() {
-                m.save_last_open();
-            }
-            crate::later::finish();
+            m.save_what_waits(cx);
             std::future::ready(())
         })
         .detach();
@@ -526,6 +533,10 @@ impl AppModel {
     /// The toast of a failed call: "Couldn't …: reason." and, where the reason is known, what
     /// to do about it.
     pub fn failed(&mut self, what: &str, e: &anyhow::Error, cx: &mut Context<Self>) {
+        // Behind the picture there is no engine to answer any more.
+        if self.win.leaving == crate::views::session_ctl::Leaving::Standing {
+            return;
+        }
         self.toast(failed_text(what, e), ToastTone::Error, None, None, cx);
     }
 
@@ -633,13 +644,20 @@ impl AppModel {
             }
             if plain {
                 self.restore_selected();
-                self.reopen_after_update(cx);
+                match self.handed.take() {
+                    Some(open) => self.reopen(open, cx),
+                    None => self.reopen_after_update(cx),
+                }
             }
         }
         cx.notify();
     }
 
     pub(crate) fn on_event(&mut self, ev: BackendEvent, cx: &mut Context<Self>) {
+        // The engine closes behind the picture that this window is by now: it goes on showing what was.
+        if self.win.leaving == crate::views::session_ctl::Leaving::Standing {
+            return;
+        }
         match ev {
             BackendEvent::Snapshot(s) => {
                 self.tell_watched(cx);
@@ -976,6 +994,7 @@ impl AppModel {
 
     fn set_daily(&mut self, daily: DailyHistory, cx: &mut Context<Self>) {
         self.daily = daily.days;
+        self.daily_read = true;
         self.daily_archive = daily.archive;
         self.given = Arc::new(daily.given);
         cx.notify();

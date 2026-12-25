@@ -77,6 +77,8 @@ mod health;
 mod updates;
 /// The pill of a newer version, the window of its news (22 December 2026).
 mod polish_update;
+/// Round 46: the next BoltTorrent stands where the last one stood.
+mod handover;
 /// Round 21: the add dialogs' queue, "Add links" closed while it adds.
 mod dialogs;
 /// Round 25: tabs dragged into another order, hidden troubles, no box round what is picked.
@@ -236,6 +238,18 @@ fn open_on(
     prefs: Prefs,
     start: StartOptions,
 ) -> Win {
+    open_handed(cx, look, backend, prefs, start, None)
+}
+
+/// `open_on` after a BoltTorrent that left `handed` open (`crate::handover`).
+fn open_handed(
+    cx: &mut TestAppContext,
+    look: Look,
+    backend: Arc<dyn Backend>,
+    prefs: Prefs,
+    start: StartOptions,
+    handed: Option<crate::handover::Open>,
+) -> Win {
     // The demo engine answers some calls after a delay on a timer thread of its own.
     cx.executor().allow_parking();
     let boxes = Boxes::default();
@@ -262,7 +276,11 @@ fn open_on(
     };
     // Dialogs come and go at once: the test clock does not run their fades.
     prefs.appearance.motion = crate::appearance::MotionPref::Reduced;
-    let model = cx.new(|cx| AppModel::new_with_prefs(backend, prefs, None, start, cx));
+    let model = cx.new(|cx| {
+        let mut m = AppModel::new_with_prefs(backend, prefs, None, start, cx);
+        m.handed = handed;
+        m
+    });
     let m = model.clone();
     // The same window on every system: the checks below point at places in it.
     let (w, h) = (1200., 820.);

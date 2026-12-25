@@ -5,8 +5,25 @@ use std::path::Path;
 use crate::views::after::After as _;
 
 impl AppModel {
+    /// A change still waiting for its save is written now.
+    pub(crate) fn save_what_waits(&mut self, cx: &mut Context<Self>) {
+        if self.layout_save.take().is_some() {
+            self.save_prefs(cx);
+        }
+        if self.last_save.take().is_some() {
+            self.save_last_open();
+        }
+        crate::later::finish();
+    }
+
+    /// The data folder is the next BoltTorrent's from here on: this window writes nothing there any more.
+    #[cfg(windows)]
+    pub(crate) fn save_nothing_more(&mut self) {
+        self.prefs_path = None;
+    }
+
     pub(super) fn save_prefs(&mut self, cx: &mut Context<Self>) {
-        if self.is_demo() {
+        if self.is_demo() || self.win.leaving == crate::views::session_ctl::Leaving::Standing {
             return;
         }
         let saved = self.prefs.save_to(self.prefs_path.as_deref());

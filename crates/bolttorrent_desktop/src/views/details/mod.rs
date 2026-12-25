@@ -311,6 +311,8 @@ impl DetailsView {
             cx.notify();
         })
         .detach();
+        let scroll = ScrollHandle::new();
+        model.update(cx, |m, _| m.note_scroll("details", &scroll));
         Self {
             model,
             focus: cx.focus_handle(),
@@ -321,7 +323,7 @@ impl DetailsView {
             shown: crate::motion::Presence::default(),
             last: None,
             popup_gone: Cell::new(None),
-            scroll: ScrollHandle::new(),
+            scroll,
             journal: journal::Lit::default(),
             log: log::Log::new(cx.focus_handle()),
             poll: None,

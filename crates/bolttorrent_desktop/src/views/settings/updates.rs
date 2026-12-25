@@ -220,6 +220,10 @@ pub fn state_words(v: &UpdateView, say: &Say, now: u64) -> String {
             "Скачиваем версию {version}: {part} из {size}",
             part = percent(f64::from(*part)),
         ),
+        Say::Ready(_) if cfg!(windows) => Lf!(
+            "Version {version} is downloaded and checked. The window stays, torrents pause for a second or two.",
+            "Версия {version} скачана и\u{a0}проверена. Окно останется на\u{a0}месте, раздачи и\u{a0}загрузки прервутся на\u{a0}секунду-другую",
+        ),
         Say::Ready(_) => Lf!(
             "Version {version} is downloaded and checked. BoltTorrent closes for a few seconds, then downloads carry on.",
             "Версия {version} скачана и\u{a0}проверена. BoltTorrent закроется на\u{a0}несколько секунд, загрузки продолжатся",

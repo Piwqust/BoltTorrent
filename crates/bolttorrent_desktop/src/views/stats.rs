@@ -232,6 +232,8 @@ impl StatsView {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
         let stage = cx.new(|cx| Stage::new(model.clone(), Room::Stats, cx));
         let plot = cx.new(|_| plot::Plot::new(model.clone()));
+        let scroll = ScrollHandle::new();
+        model.update(cx, |m, _| m.note_scroll("stats", &scroll));
         Self {
             model,
             seen: None,
@@ -246,7 +248,7 @@ impl StatsView {
             focus: cx.focus_handle(),
             held_focus: false,
             focus_back: None,
-            scroll: ScrollHandle::new(),
+            scroll,
             docked: true,
             stage,
             plot,

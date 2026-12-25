@@ -59,7 +59,8 @@ pub enum ViewMode {
 }
 
 /// All, or one group of states.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Filter {
     #[default]
     All,
@@ -70,7 +71,8 @@ pub enum Filter {
 }
 
 /// The tabs of the details (`--tab 1..6`, in the order of `ALL`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum DetailsTab {
     #[default]
     Overview,

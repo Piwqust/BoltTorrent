@@ -47,7 +47,8 @@ pub struct Prefs {
     pub create_for_tracker: Option<bool>,
     /// The window was locked when BoltTorrent closed: it opens locked.
     pub locked: bool,
-    /// Statistics were open when BoltTorrent restarted for an update: it opens on them, this once.
+    /// Statistics were open when a BoltTorrent before 2.8.3 restarted for an update: it opens on them, this
+    /// once (`crate::handover` keeps it since).
     pub reopen_stats: bool,
     /// Seeding through a VPN adapter (Air), a feature for those who publish torrents: shown
     /// or not, as the user chose; `None` until then (`AppModel::air_on`).
@@ -276,14 +277,10 @@ pub fn save_hidden_fixes(path: &std::path::Path, hidden: &[String]) -> anyhow::R
     keep(path, "hidden_troubles", hidden)
 }
 
-/// Keeps in window.json that the next start opens on Statistics (`Prefs::reopen_stats`).
-pub fn save_reopen_stats(path: &std::path::Path, on: bool) -> anyhow::Result<()> {
+/// Takes out of window.json that the next start opens on Statistics (`Prefs::reopen_stats`): it did.
+pub fn forget_reopen_stats(path: &std::path::Path) -> anyhow::Result<()> {
     bolttorrent_services::update_window_json(path, |m| {
-        if on {
-            m.insert("reopen_stats".into(), true.into());
-        } else {
-            m.remove("reopen_stats");
-        }
+        m.remove("reopen_stats");
     })
 }
 
@@ -898,9 +895,10 @@ mod tests {
         assert_eq!(p.lang, Lang::Ru, "the other keys stay");
         assert!(text.contains("download_dir"));
         save_locked(&file, true).unwrap();
-        save_reopen_stats(&file, true).unwrap();
+        // As versions up to 2.8.2 left it before they restarted for an update.
+        keep(&file, "reopen_stats", true).unwrap();
         assert!(Prefs::load_from(Some(&file)).reopen_stats);
-        save_reopen_stats(&file, false).unwrap();
+        forget_reopen_stats(&file).unwrap();
         assert!(!Prefs::load_from(Some(&file)).reopen_stats);
         p = Prefs::from_json(&std::fs::read_to_string(&file).unwrap());
         assert!(p.locked && p.last == last);

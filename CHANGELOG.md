@@ -13,8 +13,11 @@ items into the signed update file. -->
 
 ### The window
 
-- A new version is unpacked as soon as it is downloaded, so the update itself begins at once, and one that waited for the next start of
-  BoltTorrent goes in sooner. This is for Windows too.
+- On Windows an update no longer takes the window away. It stays where it is while the files change, and the new version takes its place:
+  the same size, tab, torrent, filters, search and scroll, the same page of Settings. A window in the tray stays in the tray. You will see it
+  from the update after this one.
+- On Windows a new version is unpacked as soon as it is downloaded. The update itself then begins at once, and one that waited for the
+  next start goes in sooner.
 
 ## 2.8.2 — 2026-12-25
 

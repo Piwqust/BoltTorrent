@@ -32,7 +32,8 @@ mod imp {
         Foundation::{HWND, POINT, RECT},
         Graphics::{
             Dwm::{
-                DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+                DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_TRANSITIONS_FORCEDISABLED,
+                DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
                 DwmGetWindowAttribute, DwmSetWindowAttribute,
             },
             Gdi::{
@@ -46,11 +47,14 @@ mod imp {
         System::{
             Console::{ATTACH_PARENT_PROCESS, AttachConsole},
             Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
+            Threading::GetCurrentThreadId,
         },
         UI::{
             HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::ReleaseCapture,
             WindowsAndMessaging::{
+                AllowSetForegroundWindow, EnumThreadWindows, GetForegroundWindow, GetWindowThreadProcessId, HWND_TOP,
+                IsIconic, SetForegroundWindow, WS_MAXIMIZE,
                 GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetCursorPos, GetWindowLongPtrW,
                 GetWindowPlacement,
                 GetWindowRect, IsWindow, IsWindowVisible, IsZoomed, SW_HIDE, SW_SHOW, SW_SHOWMAXIMIZED,
@@ -151,6 +155,106 @@ mod imp {
     /// Shows a window that was hidden, as it was and without giving it the focus, or hides it.
     pub fn set_window_shown(target: WindowTarget, shown: bool) {
         unsafe { ShowWindow(target.hwnd(), if shown { SW_SHOWNA } else { SW_HIDE }) };
+    }
+
+    // ---- the window of the BoltTorrent before this one, and of the one after it (`crate::handover`) ----
+
+    use crate::handover::{How, Stood};
+
+    /// How a window of `pid` stands now; None when it is gone.
+    pub fn stands(hwnd: u64, pid: u32) -> Option<Stood> {
+        let window = hwnd as usize as HWND;
+        let (mut of, mut r) = (0, RECT::default());
+        let there = unsafe {
+            GetWindowThreadProcessId(window, &mut of) != 0 && of == pid && GetWindowRect(window, &mut r) != 0
+        };
+        there.then(|| Stood {
+            hwnd,
+            rect: [r.left, r.top, r.right, r.bottom],
+            how: unsafe {
+                if IsWindowVisible(window) == 0 {
+                    How::Away
+                } else if IsIconic(window) != 0 {
+                    How::Minimized
+                } else if IsZoomed(window) != 0 {
+                    How::Maximized
+                } else {
+                    How::Normal
+                }
+            },
+            front: unsafe { GetForegroundWindow() } == window,
+        })
+    }
+
+    /// The same of this program's main window; None off screen, where it stands nowhere.
+    pub fn main_stands() -> Option<Stood> {
+        let window = main_window()?;
+        let parked = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } & WS_EX_NOACTIVATE as isize != 0;
+        stands(window as usize as u64, std::process::id()).filter(|_| !parked)
+    }
+
+    /// The next BoltTorrent may take the keys from this one, which has them.
+    pub fn let_the_next_in_front() {
+        const ASFW_ANY: u32 = u32::MAX;
+        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    }
+
+    /// Hides every window of this thread, without the fading Windows does.
+    pub fn hide_every_window() {
+        unsafe extern "system" fn hide(hwnd: HWND, _: isize) -> i32 {
+            if unsafe { IsWindowVisible(hwnd) } != 0 {
+                no_fading(hwnd, true);
+                unsafe { ShowWindow(hwnd, SW_HIDE) };
+            }
+            1
+        }
+        unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(hide), 0) };
+    }
+
+    fn no_fading(hwnd: HWND, off: bool) {
+        let off = i32::from(off);
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+                (&raw const off).cast(),
+                std::mem::size_of::<i32>() as u32,
+            )
+        };
+    }
+
+    /// Shows a window that is still hidden where the one before it stands, as big as it, and right
+    /// behind it (`behind`: it is there); nobody loses the keys. Without it: over everything if that one
+    /// had the keys, else right behind the window that has them.
+    pub fn stand_like(target: WindowTarget, like: &Stood, behind: bool) {
+        let hwnd = target.hwnd();
+        let after = if behind {
+            like.hwnd as usize as HWND
+        } else if like.front {
+            HWND_TOP
+        } else {
+            unsafe { GetForegroundWindow() }
+        };
+        let [x, y, right, bottom] = like.rect;
+        no_fading(hwnd, true);
+        MAXIMIZED.store(false, Ordering::Relaxed);
+        unsafe {
+            if like.how == How::Maximized {
+                // `ShowWindow` would maximise it too, and take the keys and come over everything at once.
+                let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                SetWindowLongPtrW(hwnd, GWL_STYLE, style | WS_MAXIMIZE as isize);
+            }
+            let flags = SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW;
+            SetWindowPos(hwnd, after, x, y, right - x, bottom - y, flags);
+        }
+    }
+
+    /// The window stands for itself from now on; `front`: it takes the keys.
+    pub fn stand_alone(target: WindowTarget, front: bool) {
+        no_fading(target.hwnd(), false);
+        if front && unsafe { GetForegroundWindow() } != target.hwnd() {
+            unsafe { SetForegroundWindow(target.hwnd()) };
+        }
     }
 
     pub fn frame_mini(target: WindowTarget) {
