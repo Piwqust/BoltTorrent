@@ -17,7 +17,7 @@
 //!   side of the hand; gusts add up, and the trees of a wood take each one after another.
 //! * Only the hand starts it: no scroll under a resting pointer, no news, no keyboard. With reduced motion all stand.
 //!
-//! The moves were found on `docs\internal\round50-icons\icons.js`, a page that plays the same table.
+//! To see them side by side and large: `moves_for_a_page` below and `docs\internal\round50-icons\make.py`.
 
 use std::{borrow::Cow, cell::RefCell, f32::consts::PI, rc::Rc, time::Instant};
 
@@ -877,6 +877,37 @@ mod tests {
             let bends = icon.parts.iter().any(|p| matches!(p.line, Drawing::Bends(_)));
             assert!(bends || (0.9..4.6).contains(&most), "{} goes {most:.2} of the 24", icon.name);
         }
+    }
+
+    /// Writes the moves as they are here for a page that plays them (`docs\internal\round50-icons\make.py`):
+    /// `BT_MOVES=<file>.json` in the environment, `--ignored`.
+    #[test]
+    #[ignore = "writes a file for a page"]
+    fn moves_for_a_page() {
+        let part = |icon: &Alive, p: &Part, filled: bool| {
+            let way = |side: f32| {
+                let steps = (0..=icon.takes as usize / 16 + 1).map(|i| [Moment { t: i as f32 * 16., side, leaf: true }]);
+                let poses = steps.filter_map(|m| p.now(filled, &m, icon.wood()).map(|(_, q)| q));
+                poses.map(|q| [q.go.0, q.go.1, q.turn, q.scale.0, q.scale.1, q.ink]).collect::<Vec<_>>()
+            };
+            let mut files: Vec<String> = (0..=(icon.takes / FRAME) as usize)
+                .filter_map(|i| p.now(filled, &once(i as f32 * FRAME, 1.), icon.wood()).map(|(file, _)| file.into_owned()))
+                .collect();
+            if files.windows(2).all(|two| two[0] == two[1]) {
+                files.truncate(1);
+            }
+            serde_json::json!({ "about": p.about, "leaf": p.leaf.is_some(), "files": files, "ways": [way(1.), way(-1.)] })
+        };
+        let all = ALIVE.iter().map(|icon| {
+            let of = |filled: bool| -> Vec<serde_json::Value> {
+                let drawn = |p: &&Part| p.now(filled, &once(0., 1.), icon.wood()).is_some();
+                icon.parts.iter().filter(drawn).map(|p| part(icon, p, filled)).collect()
+            };
+            let about = serde_json::json!({ "takes": icon.takes, "wind": icon.wind(), "line": of(false), "solid": of(true) });
+            (icon.name.to_owned(), about)
+        });
+        let to = std::env::var("BT_MOVES").expect("BT_MOVES names a file");
+        std::fs::write(to, serde_json::Value::Object(all.collect()).to_string()).unwrap();
     }
 
     /// The wind takes the trees of a wood one after another, from the side of the hand.
