@@ -28,7 +28,9 @@ pub(crate) struct Peer {
     pub addr: SocketAddr,
     state: PeerState,
     pub stats: stats::atomic::PeerStats,
-    pub outgoing_address: Option<SocketAddr>,
+    /// Where it is called: at `addr`, at another address ([`Self::call_address`]), or nowhere.
+    called_here: bool,
+    called_at: Option<Box<SocketAddr>>,
     /// Where we learned of this peer outside the session's peer stream (PEX); the stream's
     /// sources are kept by the session (`Session::peer_sources`). A mask of `PEER_SOURCE_*`.
     pub sources: u8,
@@ -43,8 +45,13 @@ pub(crate) struct Peer {
     call_backs: u32,
     moved_before: u64,
     /// BoltTorrent (issue #51): the peer ID and the client of its last connection.
-    last_id: Option<Id20>,
-    pub last_client: Option<String>,
+    last: Option<Box<LastMet>>,
+}
+
+#[derive(Debug)]
+struct LastMet {
+    id: Id20,
+    client: Option<String>,
 }
 
 /// BoltTorrent: the least time before a peer that is named again is called back; it doubles each
@@ -72,26 +79,18 @@ impl Peer {
         for counter in [&counters.session_stats, &counters.stats] {
             counter.inc(&state);
         }
-        Self {
-            addr,
-            state,
-            stats: Default::default(),
-            outgoing_address: None,
-            sources: 0,
-            idle_since: None,
-            was_seed: false,
-            retrying: false,
-            call_backs: 0,
-            moved_before: 0,
-            last_id: None,
-            last_client: None,
-        }
+        Self { state, ..Self::known(addr, false) }
     }
 
     pub fn new_with_outgoing_address(addr: SocketAddr) -> Self {
+        Self::known(addr, true)
+    }
+
+    fn known(addr: SocketAddr, called_here: bool) -> Self {
         Self {
             addr,
-            outgoing_address: Some(addr),
+            called_here,
+            called_at: None,
             stats: Default::default(),
             state: Default::default(),
             sources: 0,
@@ -100,9 +99,18 @@ impl Peer {
             retrying: false,
             call_backs: 0,
             moved_before: 0,
-            last_id: None,
-            last_client: None,
+            last: None,
         }
+    }
+
+    /// The address we connect to it at. None: it came to us, and we do not know where it listens.
+    pub fn call_address(&self) -> Option<SocketAddr> {
+        self.called_at.as_deref().copied().or_else(|| self.called_here.then_some(self.addr))
+    }
+
+    pub fn call_at(&mut self, addr: SocketAddr) {
+        self.called_here = addr == self.addr;
+        self.called_at = (!self.called_here).then(|| Box::new(addr));
     }
 
     /// BoltTorrent: a tracker, the DHT or another peer names this peer again. Queues it, and
@@ -136,25 +144,25 @@ impl Peer {
         }
         self.call_backs += 1;
         self.moved_before = moved;
-        self.outgoing_address = Some(self.addr);
+        self.call_at(self.addr);
         self.set_state(PeerState::Queued, counters);
         true
     }
 
     /// BoltTorrent: the bytes of blocks that went between us, both ways.
     pub(crate) fn moved(&self) -> u64 {
-        let c = &self.stats.counters;
+        let c = self.stats.counted();
         c.uploaded_bytes.load(Ordering::Relaxed) + c.fetched_bytes.load(Ordering::Relaxed)
     }
 
     /// BoltTorrent: we have connected to it at its address.
     pub(crate) fn reached(&self) -> bool {
-        self.stats.counters.outgoing_connections.load(Ordering::Relaxed) > 0
+        self.stats.counted().outgoing_connections.load(Ordering::Relaxed) > 0
     }
 
     /// BoltTorrent: it has connected to us.
     pub(crate) fn came_by_itself(&self) -> bool {
-        self.stats.counters.incoming_connections.load(Ordering::Relaxed) > 0
+        self.stats.counted().incoming_connections.load(Ordering::Relaxed) > 0
     }
 
     /// BoltTorrent: we have been connected, whoever had connected to whom.
@@ -173,7 +181,11 @@ impl Peer {
     }
 
     pub(crate) fn last_id(&self) -> Option<Id20> {
-        self.last_id
+        Some(self.last.as_ref()?.id)
+    }
+
+    pub(crate) fn last_client(&self) -> Option<String> {
+        self.last.as_ref()?.client.clone()
     }
 
     /// BoltTorrent (issue #51): this peer, gone from the port it had come from, as it waits at the
@@ -182,7 +194,8 @@ impl Peer {
         Self {
             addr,
             state: PeerState::Dead,
-            outgoing_address: Some(addr),
+            called_here: true,
+            called_at: None,
             idle_since: Some(Instant::now()),
             retrying: false,
             ..self
@@ -195,7 +208,7 @@ impl Peer {
         if !self.is_idle() {
             return;
         }
-        let (all, more) = (&self.stats.counters, &gone.stats.counters);
+        let (all, more) = (self.stats.counters(), gone.stats.counted());
         for (all, more) in [
             (&all.uploaded_bytes, &more.uploaded_bytes),
             (&all.fetched_bytes, &more.fetched_bytes),
@@ -206,9 +219,8 @@ impl Peer {
         all.incoming_connections.fetch_add(came, Ordering::Relaxed);
         self.sources |= gone.sources;
         self.was_seed = gone.was_seed;
-        self.last_id = gone.last_id;
-        self.last_client = gone.last_client;
-        self.outgoing_address = Some(self.addr);
+        self.last = gone.last;
+        self.call_at(self.addr);
         self.set_state(PeerState::Dead, counters);
     }
 
@@ -223,7 +235,7 @@ impl Peer {
         if !self.is_idle() {
             return None;
         }
-        let connected = self.stats.counters.outgoing_connections.load(Ordering::Relaxed) > 0;
+        let connected = self.reached();
         let worth = match (connected, self.was_seed && matches!(self.state, PeerState::NotNeeded)) {
             // It never answered, or it came from a port nobody can connect to.
             (false, _) => 0,
@@ -238,7 +250,7 @@ impl Peer {
         counters: &PeerStates,
     ) -> Option<SocketAddr> {
         if let PeerState::NotNeeded = self.get_state() {
-            match self.outgoing_address {
+            match self.call_address() {
                 None => None,
                 Some(socket_addr) if self.addr == socket_addr => {
                     self.set_state(PeerState::Queued, counters);
@@ -318,7 +330,7 @@ impl Peer {
         for counter in [&counters.session_stats, &counters.stats] {
             counter.dec(&self.state);
         }
-        if let (Some(addr), PeerState::Live(..)) = (self.outgoing_address, &self.state) {
+        if let (Some(addr), PeerState::Live(..)) = (self.call_address(), &self.state) {
             counters.live_outgoing_peers.write().remove(&addr);
         }
     }
@@ -329,25 +341,17 @@ impl Peer {
         }
         if let PeerState::Live(l) = &self.state {
             self.was_seed = l.seeder;
-            self.last_id = Some(l.peer_id);
-            self.last_client = l.client();
+            self.last = Some(Box::new(LastMet { id: l.peer_id, client: l.client() }));
         }
         match &new {
             PeerState::Dead | PeerState::NotNeeded => self.idle_since = Some(Instant::now()),
             _ => self.retrying = false,
         }
-        if let Some(addr) = self.outgoing_address {
+        if let Some(addr) = self.call_address() {
             if matches!(&self.state, PeerState::Live(..)) {
                 counters.live_outgoing_peers.write().remove(&addr);
             }
-            if matches!(&new, PeerState::Live(..))
-                && self
-                    .stats
-                    .counters
-                    .outgoing_connections
-                    .load(Ordering::Relaxed)
-                    > 0
-            {
+            if matches!(&new, PeerState::Live(..)) && self.reached() {
                 counters.live_outgoing_peers.write().insert(addr);
             }
         }

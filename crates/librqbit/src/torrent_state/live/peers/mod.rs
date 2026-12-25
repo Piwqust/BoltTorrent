@@ -5,7 +5,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use dashmap::DashMap;
 use librqbit_core::lengths::ValidPieceIndex;
 use parking_lot::{Mutex, RwLock};
 
@@ -19,7 +18,10 @@ use self::stats::{AggregatePeerStats, AggregatePeerStatsAtomic};
 
 use super::peer::{LivePeerState, Peer, PeerRx, PeerState, PeerTx};
 
+mod known;
 pub mod stats;
+
+use known::KnownPeers;
 
 pub(crate) struct PeerStates {
     pub session_stats: Arc<AggregatePeerStatsAtomic>,
@@ -27,7 +29,7 @@ pub(crate) struct PeerStates {
     // This keeps track of live addresses we connected to, for PEX.
     pub live_outgoing_peers: RwLock<HashSet<PeerHandle>>,
     pub stats: AggregatePeerStatsAtomic,
-    pub states: DashMap<PeerHandle, Peer>,
+    pub states: KnownPeers,
     /// BoltTorrent: when [`Self::make_room`] last found nobody to forget.
     pub no_room_since: Mutex<Option<Instant>>,
 }
@@ -36,16 +38,9 @@ pub(crate) struct PeerStates {
 /// very many made-up addresses, and every incoming connection is an address of its own.
 pub(crate) const MAX_KNOWN_PEERS: usize = 4000;
 
-/// BoltTorrent: an empty map of a torrent's peers, in 16 parts. dashmap makes four for every processor, 128 on
-/// a computer of 32, and each look over the peers (four a second for every torrent) locks every part and asks
-/// the heap for it, peers or none. Computers of four processors have had 16 all along.
-pub(crate) fn no_peers_yet() -> DashMap<PeerHandle, Peer> {
-    DashMap::with_shard_amount(16)
-}
-
 impl Drop for PeerStates {
     fn drop(&mut self) {
-        for (_, p) in std::mem::take(&mut self.states).into_iter() {
+        for p in self.states.drain() {
             p.destroy(self);
         }
     }
@@ -75,7 +70,7 @@ impl PeerStates {
         idle.sort_unstable();
         // Many at once, not to go through the list for every new address.
         for (_, _, addr) in idle.iter().take(MAX_KNOWN_PEERS / 10) {
-            if let Some((_, peer)) = self.states.remove_if(addr, |_, p| p.is_idle()) {
+            if let Some(peer) = self.states.remove_if(addr, Peer::is_idle) {
                 peer.destroy(self);
             }
         }
@@ -92,7 +87,7 @@ impl PeerStates {
         match self.states.entry(addr) {
             Entry::Occupied(_) => None,
             Entry::Vacant(vac) => {
-                vac.insert(Peer::new_with_outgoing_address(addr));
+                vac.insert(Box::new(Peer::new_with_outgoing_address(addr)));
                 atomic_inc(&self.stats.queued);
                 atomic_inc(&self.session_stats.queued);
 
@@ -133,7 +128,7 @@ impl PeerStates {
     }
 
     pub fn drop_peer(&self, handle: PeerHandle) -> Option<Peer> {
-        let p = self.states.remove(&handle).map(|r| r.1)?;
+        let p = self.states.remove(&handle)?;
         let s = p.get_state();
         self.stats.dec(s);
         self.session_stats.dec(s);
@@ -215,11 +210,11 @@ impl PeerStates {
         to_peer: SocketAddr,
         stolen_idx: ValidPieceIndex,
     ) {
-        self.with_peer(to_peer, |p| {
-            atomic_inc(&p.stats.counters.times_i_stole);
+        self.with_peer_mut(to_peer, "stole", |p| {
+            atomic_inc(&p.stats.counters().times_i_stole);
         });
-        self.with_peer(from_peer, |p| {
-            atomic_inc(&p.stats.counters.times_stolen_from_me);
+        self.with_peer_mut(from_peer, "stolen from", |p| {
+            atomic_inc(&p.stats.counters().times_stolen_from_me);
         });
         self.stats.inc_steals();
         self.session_stats.inc_steals();
@@ -252,7 +247,7 @@ mod tests {
             session_stats: Default::default(),
             live_outgoing_peers: Default::default(),
             stats: Default::default(),
-            states: no_peers_yet(),
+            states: Default::default(),
             no_room_since: Default::default(),
         }
     }
@@ -275,7 +270,7 @@ mod tests {
             peers.with_peer_mut(addr(i), "test", |p| {
                 p.set_state(PeerState::Dead, &peers);
                 if i == 1 {
-                    atomic_inc(&p.stats.counters.outgoing_connections);
+                    atomic_inc(&p.stats.counters().outgoing_connections);
                 }
             });
         }
@@ -293,7 +288,7 @@ mod tests {
             peers.with_peer_mut(addr(i), "test", |p| {
                 p.set_state(PeerState::NotNeeded, &peers);
                 if i < 100 {
-                    atomic_inc(&p.stats.counters.outgoing_connections);
+                    atomic_inc(&p.stats.counters().outgoing_connections);
                 }
             });
         }

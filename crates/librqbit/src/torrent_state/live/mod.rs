@@ -375,7 +375,7 @@ impl TorrentStateLive {
             peers: PeerStates {
                 session_stats: session_stats.peers.clone(),
                 stats: Default::default(),
-                states: peers::no_peers_yet(),
+                states: Default::default(),
                 live_outgoing_peers: Default::default(),
                 no_room_since: Default::default(),
             },
@@ -478,8 +478,8 @@ impl TorrentStateLive {
             },
             _ => {
                 debug!("limit of live peers reached, dropping incoming peer");
-                self.peers.with_peer(checked_peer.addr, |p| {
-                    atomic_inc(&p.stats.counters.incoming_connections);
+                self.peers.with_peer_mut(checked_peer.addr, "over the limit", |p| {
+                    atomic_inc(&p.stats.counters().incoming_connections);
                 });
                 return Ok(AddIncomingPeerResult::ConcurrencyLimitReached);
             }
@@ -507,19 +507,19 @@ impl TorrentStateLive {
                         }
                     }
                 }
-                peer.stats.counters.clone()
+                peer.stats.counters().clone()
             }
             Entry::Vacant(vac) => {
                 atomic_inc(&self.peers.stats.seen);
-                let peer = Peer::new_live_for_incoming_connection(
+                let mut peer = Peer::new_live_for_incoming_connection(
                     *vac.key(),
                     checked_peer.handshake.peer_id,
                     tx.clone(),
                     &self.peers,
                     checked_peer.kind,
                 );
-                let counters = peer.stats.counters.clone();
-                vac.insert(peer);
+                let counters = peer.stats.counters().clone();
+                vac.insert(Box::new(peer));
                 counters
             }
         };
@@ -695,7 +695,7 @@ impl TorrentStateLive {
         let (rx, tx) = state.peers.mark_peer_connecting(addr)?;
         let counters = state
             .peers
-            .with_peer(addr, |p| p.stats.counters.clone())
+            .with_peer_mut(addr, "counters", |p| p.stats.counters().clone())
             .ok_or(Error::BugPeerNotFound)?;
 
         let handler = PeerHandler {
@@ -1073,7 +1073,7 @@ impl TorrentStateLive {
                     {
                         let secs = wait.as_millis().div_ceil(1000).max(1);
                         stats.reconnect_in = Some(u32::try_from(secs).unwrap_or(u32::MAX));
-                        stats.client_name = e.value().last_client.clone();
+                        stats.client_name = e.value().last_client();
                     }
                     (e.key().to_string(), stats)
                 })
@@ -1103,7 +1103,7 @@ impl TorrentStateLive {
         let total = self.lengths.total_pieces() as usize;
         for entry in self.peers.states.iter() {
             if let Some(live) = entry.value().get_live() {
-                let sent = entry.value().stats.counters.uploaded_bytes.load(Ordering::Relaxed);
+                let sent = entry.value().stats.counted().uploaded_bytes.load(Ordering::Relaxed);
                 f(*entry.key(), live.progress(total), sent);
             }
         }
@@ -1284,7 +1284,7 @@ impl TorrentStateLive {
             .iter()
             .filter(|p| matches!(p.get_state(), PeerState::Live(_) | PeerState::Connecting(_)))
             .map(|p| {
-                let c = &p.stats.counters;
+                let c = p.stats.counted();
                 let moved = c.fetched_bytes.load(Ordering::Relaxed) + c.uploaded_bytes.load(Ordering::Relaxed);
                 (moved, *p.key())
             })
@@ -2130,7 +2130,7 @@ impl PeerConnectionHandler for &'_ PeerHandler {
             self.state
                 .peers
                 .with_peer_mut(self.addr, "update outgoing addr", |peer| {
-                    peer.outgoing_address = Some(outgoing_addr)
+                    peer.call_at(outgoing_addr)
                 });
             if outgoing_addr.ip() == self.addr.ip() && outgoing_addr != self.addr {
                 self.state.useful_peer_is_back(outgoing_addr);
@@ -3332,7 +3332,7 @@ mod tests {
                     )
                     .is_ok()
                 );
-                peer.stats.counters.clone()
+                peer.stats.counters().clone()
             })
             .unwrap();
         let handler = &PeerHandler {
@@ -3452,7 +3452,7 @@ mod tests {
                     )
                     .is_ok()
                 );
-                peer.stats.counters.clone()
+                peer.stats.counters().clone()
             })
             .unwrap();
         let handler = PeerHandler {

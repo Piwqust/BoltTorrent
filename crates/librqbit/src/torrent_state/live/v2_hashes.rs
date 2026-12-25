@@ -243,7 +243,7 @@ pub(super) mod tests {
                     )
                     .is_ok()
                 );
-                peer.stats.counters.clone()
+                peer.stats.counters().clone()
             })
             .unwrap();
         let handler = PeerHandler {

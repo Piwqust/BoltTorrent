@@ -54,11 +54,11 @@ impl TorrentStateLive {
     /// Where to call this peer: where we reached it, or the port it says it listens on, at the
     /// address it came from (never at another one it names: that may be anybody's).
     fn call_address(&self, session: &Session, peer: &Peer) -> Option<SocketAddr> {
-        let ours = || peer.outgoing_address == Some(peer.addr) && !peer.came_by_itself();
+        let ours = || peer.call_address() == Some(peer.addr) && !peer.came_by_itself();
         if peer.reached() || crate::i2p::is_i2p_addr(&peer.addr) || ours() {
             return Some(peer.addr);
         }
-        let at = peer.outgoing_address.filter(|a| a.ip() == peer.addr.ip() && a.port() != 0)?;
+        let at = peer.call_address().filter(|a| a.ip() == peer.addr.ip() && a.port() != 0)?;
         // Behind an adapter of its own (a VPN) the one who comes in from a local address is the
         // tunnel's end or a proxy, not the peer.
         (!session.bound_to_device() || !is_lan(at.ip())).then_some(at)
@@ -231,7 +231,7 @@ impl TorrentStateLive {
                 let peer = gone.waiting_at(at);
                 self.peers.stats.inc(peer.get_state());
                 self.peers.session_stats.inc(peer.get_state());
-                free.insert(peer);
+                free.insert(Box::new(peer));
             }
         }
     }
@@ -247,7 +247,7 @@ impl TorrentStateLive {
         let met: Vec<SocketAddr> =
             self.peers.states.iter().filter(|e| gone(e.value())).map(|e| *e.key()).collect();
         for addr in met {
-            if let Some((_, peer)) = self.peers.states.remove_if(&addr, |_, p| gone(p)) {
+            if let Some(peer) = self.peers.states.remove_if(&addr, gone) {
                 peer.destroy(&self.peers);
             }
         }
@@ -296,7 +296,7 @@ impl TorrentStateLive {
             .iter()
             .filter(|e| {
                 let p = e.value();
-                p.outgoing_address == Some(*e.key()) && p.may_yet_answer() && !self.useful.knows(*e.key())
+                p.call_address() == Some(*e.key()) && p.may_yet_answer() && !self.useful.knows(*e.key())
             })
             .filter_map(|e| Some((e.value().worth()?, *e.key())))
             .collect();
@@ -366,7 +366,9 @@ impl TorrentStateLive {
             if let Some(entry) = by_itself {
                 // It is called here the next time too.
                 self.peers.with_peer_mut(*entry, "listens_at", |p| {
-                    p.outgoing_address.get_or_insert(addr);
+                    if p.call_address().is_none() {
+                        p.call_at(addr);
+                    }
                 });
             }
             // Forgotten meanwhile, to make room in the table.

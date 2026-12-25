@@ -5194,7 +5194,6 @@ dependencies = [
  "async-compression",
  "async-trait",
  "axum",
- "backon",
  "bitvec",
  "bytes",
  "dashmap",

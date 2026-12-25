@@ -34,7 +34,7 @@ impl TorrentStateLive {
             .iter()
             .filter_map(|e| {
                 let live = e.value().get_live()?;
-                let counters = &e.value().stats.counters;
+                let counters = e.value().stats.counted();
                 Some(ChokeCandidate {
                     addr: *e.key(),
                     interested: live.interested_msg,

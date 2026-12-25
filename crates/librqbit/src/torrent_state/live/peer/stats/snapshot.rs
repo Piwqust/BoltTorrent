@@ -115,7 +115,7 @@ impl PeerStats {
             relevance: None,
             files: Vec::new(),
             reconnect_in: None,
-            counters: peer.stats.counters.as_ref().into(),
+            counters: peer.stats.counted().into(),
             state: state.name(),
             conn_kind: live.map(|l| l.connection_kind),
             encrypted: live.is_some_and(|l| l.encrypted),

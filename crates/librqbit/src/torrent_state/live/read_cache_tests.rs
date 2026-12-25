@@ -259,7 +259,7 @@ impl Fixture {
                     peer.incoming_connection(Id20::default(), tx.clone(), &state.peers, ConnectionKind::Tcp)
                         .is_ok()
                 );
-                peer.stats.counters.clone()
+                peer.stats.counters().clone()
             })
             .unwrap();
         PeerHandler {
