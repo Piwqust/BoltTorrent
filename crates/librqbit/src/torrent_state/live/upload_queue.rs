@@ -53,10 +53,6 @@ impl<T> UploadQueue<T> {
         }
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.peers.is_empty() && self.served.is_none()
-    }
-
     /// The next chunk, from the peer whose turn it is. The requests of a peer that is gone are
     /// dropped.
     pub(crate) fn pop(&mut self) -> Option<(Tx, T)> {
@@ -110,7 +106,7 @@ mod tests {
             .map(|(_, c)| c.piece_index.get())
             .collect();
         assert_eq!(rest, vec![1, 2, 3, 4, 5]);
-        assert!(q.is_empty());
+        assert!(q.pop().is_none());
     }
 
     #[test]

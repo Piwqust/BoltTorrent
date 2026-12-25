@@ -12,7 +12,6 @@
 //! sound without the file it shares the piece with.
 
 use std::{
-    collections::HashSet,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -43,26 +42,38 @@ struct Outcome {
 }
 
 impl TorrentStateLive {
-    pub(super) async fn task_border_reads(self: Arc<Self>) -> crate::Result<()> {
+    /// There may be a border piece to read now.
+    pub(super) fn on_border_news(&self) {
+        let has_some = self.lock_read("has_borders").get_chunks().is_ok_and(|c| c.has_borders());
+        let Some(session) = self.shared.session.upgrade().filter(|_| has_some) else { return };
+        if !session.seed_only && !self.shared.options.seed_only && self.reading_borders.call() {
+            self.start("border_reads", Self::task_border_reads);
+        }
+    }
+
+    /// The next piece to read, and what for. Those that only learn sums wait for the ones it lacks.
+    fn next_border_read(&self) -> Option<(ValidPieceIndex, ReadFor)> {
+        let g = self.lock_read("next_border_read");
+        let chunks = g.get_chunks().ok()?;
+        chunks.border_to_read().map(|p| (p, ReadFor::Lacked)).or_else(|| {
+            let unreadable = self.unreadable_borders.lock();
+            let piece = chunks.border_without_sums(|p| unreadable.contains(&p))?;
+            Some((piece, ReadFor::Sums))
+        })
+    }
+
+    /// Reads until there is nothing left to read.
+    async fn task_border_reads(self: Arc<Self>) -> crate::Result<()> {
         let session = self.shared.session.upgrade().ok_or(Error::SessionDestroyed)?;
         let turns = session.quiet_reads.clone();
         drop(session);
         let was_finished = self.is_finished();
-        let mut unreadable = HashSet::new();
         let mut unsaved = 0;
         let mut outcome = Outcome::default();
         // While it lacks one, those that only learn sums wait.
         let mut lacking = None;
         loop {
-            // Before the look: news that come during it are not missed.
-            let news = self.border_news.notified();
-            let next = self.lock_read("next_border_read").get_chunks().ok().and_then(|c| {
-                let lacked = c.border_to_read().map(|p| (p, ReadFor::Lacked));
-                lacked.or_else(|| {
-                    let known = |p| unreadable.contains(&p);
-                    c.border_without_sums(known).map(|p| (p, ReadFor::Sums))
-                })
-            });
+            let next = self.next_border_read();
             let is_lacked = next.is_some_and(|(_, what)| what == ReadFor::Lacked);
             if is_lacked && lacking.is_none() {
                 lacking = Some(turns.lacking());
@@ -74,7 +85,9 @@ impl TorrentStateLive {
                 unsaved = 0;
             }
             let Some((piece, what)) = next else {
-                news.await;
+                if self.reading_borders.rest() {
+                    return Ok(());
+                }
                 continue;
             };
             if is_lacked && !self.is_written(piece) {
@@ -104,7 +117,7 @@ impl TorrentStateLive {
                 ReadFor::Sums => match self.read_for_sums(piece).await {
                     Some(true) => unsaved += 1,
                     Some(false) => {}
-                    None => drop(unreadable.insert(piece.get())),
+                    None => drop(self.unreadable_borders.lock().insert(piece.get())),
                 },
             }
             tokio::time::sleep(QuietReads::rest_after(began.elapsed())).await;

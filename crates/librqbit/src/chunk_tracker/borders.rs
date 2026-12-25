@@ -155,6 +155,11 @@ impl ChunkTracker {
         self.borders.to_read.iter().filter_map(valid).find(|p| !self.is_unread(*p))
     }
 
+    /// Chosen files share pieces with files left out, or there are pieces to read first.
+    pub(crate) fn has_borders(&self) -> bool {
+        !(self.borders.shared.is_empty() && self.borders.to_read.is_empty())
+    }
+
     /// The pieces that are read first are all that is missing.
     pub(crate) fn lacks_only_unread_borders(&self) -> bool {
         let have = self.have.as_slice();

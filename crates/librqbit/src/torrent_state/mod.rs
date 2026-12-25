@@ -987,13 +987,11 @@ impl ManagedTorrent {
                         }
                     }
                     let paused = g.state.take().assert_paused();
-                    let (tx, rx) = tokio::sync::oneshot::channel();
-                    let live = TorrentStateLive::new(paused, tx, token.clone())?;
+                    let live = TorrentStateLive::new(paused, Arc::downgrade(t), token)?;
                     g.state = ManagedTorrentState::Live(live.clone());
                     t.state_change_notify.notify_waiters();
                     t.shared.journal(None, crate::JournalEvent::Started);
 
-                    spawn_fatal_errors_receiver(t, rx, token);
                     if let Some(peer_rx) = peer_rx {
                         spawn_peer_adder(&live, peer_rx);
                     }
@@ -1408,38 +1406,6 @@ fn newly_chosen(before: Option<&[usize]>, now: &HashSet<usize>) -> Vec<usize> {
 }
 
 pub type ManagedTorrentHandle = Arc<ManagedTorrent>;
-
-fn spawn_fatal_errors_receiver(
-    state: &Arc<ManagedTorrent>,
-    rx: tokio::sync::oneshot::Receiver<anyhow::Error>,
-    token: CancellationToken,
-) {
-    let span = state.shared.span.clone();
-    let id = state.shared.id;
-    let info_hash = state.shared.info_hash;
-    let state = Arc::downgrade(state);
-    spawn_with_cancel::<&'static str>(
-        debug_span!(parent: span, "fatal_errors_receiver"),
-        "fatal_errors_receiver",
-        token,
-        async move {
-            let e = match rx.await {
-                Ok(e) => e,
-                Err(_) => return Ok(()),
-            };
-            if let Some(state) = state.upgrade() {
-                state.stop_with_error(e);
-            } else {
-                warn!(
-                    ?id,
-                    ?info_hash,
-                    "tried to stop the torrent with error, but couldn't upgrade the arc"
-                );
-            }
-            Ok(())
-        },
-    );
-}
 
 fn spawn_peer_adder(live: &Arc<TorrentStateLive>, mut peer_rx: PeerStream) {
     live.spawn(

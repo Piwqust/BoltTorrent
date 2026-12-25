@@ -127,7 +127,7 @@ impl TorrentStateLive {
             }
             if self.peers.add_if_not_seen(peer.addr).is_some() {
                 self.peers.with_peer_mut(peer.addr, "remembered", |p| p.sources |= peer.from);
-                let _ = self.called_tx.send(peer.addr);
+                let _ = self.dial(peer.addr, true);
             }
         }
     }
@@ -210,6 +210,7 @@ impl TorrentStateLive {
             return AfterLoss::AsOthers;
         }
         if self.useful.plan(addr, since.is_some_and(|since| since.elapsed() >= STAYED)) {
+            self.mind_the_calls();
             AfterLoss::CalledAt(addr)
         } else {
             debug!(%addr, "a useful peer did not come back, giving it up");
@@ -287,6 +288,7 @@ impl TorrentStateLive {
     /// for longer each time ([`Peer::call_again`]), and for good after a day's worth of that.
     pub(crate) fn try_known_peers(&self, most: usize) {
         self.useful.call_out_of_turn(false);
+        self.mind_the_calls();
         let finished = self.is_finished_and_no_active_streams();
         let mut idle: Vec<_> = self
             .peers
@@ -309,7 +311,7 @@ impl TorrentStateLive {
             });
             if call.unwrap_or(false) {
                 left -= 1;
-                let _ = self.peer_queue_tx.send(addr);
+                let _ = self.dial(addr, false);
             }
         }
     }
@@ -371,23 +373,32 @@ impl TorrentStateLive {
             let call = call.unwrap_or_else(|| self.peers.add_if_not_seen(addr).is_some());
             if call {
                 debug!(%addr, "calling back a useful peer");
-                let _ = self.called_tx.send(addr);
+                let _ = self.dial(addr, true);
             }
         }
     }
 
-    pub(super) async fn task_call_back(self: Arc<Self>) -> crate::Result<()> {
+    /// A call was planned, or those put off may be made now.
+    pub(super) fn mind_the_calls(&self) {
+        if self.calling.call() {
+            self.start("call_back", Self::task_call_back);
+        } else {
+            self.useful.changed.notify_one();
+        }
+    }
+
+    /// Waits for the time of the calls that are planned. With none to make it ends.
+    async fn task_call_back(self: Arc<Self>) -> crate::Result<()> {
         loop {
             let changed = self.useful.changed.notified();
-            let next = self.useful.next_call().filter(|_| !self.calls_put_off());
-            let time_comes = async {
-                match next {
-                    Some(at) => tokio::time::sleep_until(at.into()).await,
-                    None => std::future::pending().await,
+            let Some(at) = self.useful.next_call().filter(|_| !self.calls_put_off()) else {
+                if self.calling.rest() {
+                    return Ok(());
                 }
+                continue;
             };
             tokio::select! {
-                () = time_comes => self.call_due(),
+                () = tokio::time::sleep_until(at.into()) => self.call_due(),
                 () = changed => {}
             }
         }
