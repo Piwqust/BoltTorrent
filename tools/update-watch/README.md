@@ -5,7 +5,9 @@ comes: windows (place, size, minimised, gone), processes with their exit codes, 
 what the tracker hears and every block a peer gets. It ends with two numbers: how long there was no window, and how long nothing was sent.
 
 Nothing of it reaches the screen: the programs live on a desktop of their own (`CreateDesktop`), where windows are drawn and can be
-photographed all the same. The registry and the shortcuts are the sandbox's, all traffic stays on 127.0.0.1. The windows of
+photographed all the same. The registry and the shortcuts are the sandbox's, all traffic stays on 127.0.0.1. Two things a start of
+BoltTorrent writes for the whole user, the icon of its notifications and the tasks of its button in the taskbar, are put back at the end:
+let a run end by itself (one that was killed leaves them until the installed BoltTorrent starts again). The windows of
 that desktop never get the keyboard, so whether the focus stays where it was cannot be seen here.
 
 `<out>\timeline.jsonl` has all of it, `<out>\says.txt` what the programs wrote. It takes the two packages that `tools\update-test.ps1` leaves in its `-Work` folder (run that first, `-Reuse` later):

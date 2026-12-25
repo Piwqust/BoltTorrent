@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import threading
 import time
+import winreg
 
 import desk
 import world
@@ -71,6 +72,38 @@ keep("window.json", {"lang": "en", "theme": "dark", "look": "tablo", "api_enable
 config = os.path.join(out, "config.toml")
 with open(config, "w", encoding="utf8") as f:
     f.write(f"interface = \"bolttorrent-update-test\"\ndata_dir = {json.dumps(data, ensure_ascii=False)}\n")
+
+
+# ---- what a start of it writes outside of any sandbox ----
+# Whose notifications these are, and the tasks of its button in the taskbar (the file's name is Windows' own hash of the
+# program's id). Both are the installed BoltTorrent's: they are put back as they were.
+SENDER = r"Software\Classes\AppUserModelId\dev.bolttorrent.app"
+TASKS = os.path.join(os.environ["APPDATA"], r"Microsoft\Windows\Recent\CustomDestinations\e49f2a36f0450d8c.customDestinations-ms")
+
+
+def shared():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, SENDER) as key:
+            icon = winreg.QueryValueEx(key, "IconUri")[0]
+    except OSError:
+        icon = None
+    try:
+        with open(TASKS, "rb") as f:
+            return icon, f.read()
+    except OSError:
+        return icon, None
+
+
+def put_back(icon, tasks):
+    if icon:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, SENDER) as key:
+            winreg.SetValueEx(key, "IconUri", 0, winreg.REG_SZ, icon)
+    if tasks:
+        with open(TASKS, "wb") as f:
+            f.write(tasks)
+
+
+theirs = shared()
 
 
 # ---- GitHub, the sandbox and the desktop ----
@@ -194,6 +227,8 @@ finally:
         if path.lower().startswith(out.lower() + os.sep):
             p = desk.k.OpenProcess(1, False, pid)
             desk.k.TerminateProcess(desk.W.HANDLE(p), 1)
+    time.sleep(0.5)
+    put_back(*theirs)
 
 # ---- what there was to see ----
 go = next(e["t"] for e in events if e["kind"] == "mark" and e["what"] == "go")
