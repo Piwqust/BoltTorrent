@@ -18,6 +18,8 @@ items into the signed update file. -->
   and it starts anew, without a jump.
 - The rocket of **Terabyte** has new scenes. It bursts out of a cloud. Under the pointer its nose opens like a lid and the pilot climbs out and
   throws parcels to everybody, or the engine dies and catches again at the last moment.
+- The planet of **Ten terabytes** has new scenes. Its moon draws the ring. Under the pointer the storm on it opens and is an eye, or the moon
+  jumps onto the ring and rides it like a roller coaster.
 
 ## 2.8.2 — 2026-12-25
 

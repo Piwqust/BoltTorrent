@@ -1,5 +1,5 @@
-"""Uploaded in all: 100 GB, 1 TB, 10 TB. Higher each time: a balloon that sags and is lit anew, a rocket that
-rolls about its own axis, a planet whose ring is knocked out of its plane by a passing moon."""
+"""Uploaded in all: 100 GB, 1 TB, 10 TB. Higher each time: a balloon that is lit from inside, a rocket with somebody at
+the wheel, a planet whose great storm is an eye and whose moon plays with its ring."""
 from space import *  # noqa: F403
 from art import trophy
 from art.air import Beat, Flex, blinks, bolts, eyes, mouth_of, trail
@@ -574,104 +574,216 @@ def bursts_out(t, bang):
 
 # ---- 10 TB -------------------------------------------------------------------------------------------
 
-@trophy("up_10t", acts=True, plays=True)
+@trophy("up_10t", acts=True, plays=2)
 def planet(t):
-    """A ring whirls up out of nothing, a planet swells in the middle of it, and a moon comes round from behind and stays.
-    Touched, the planet twirls its ring like a hula hoop: the ring reels round it, slips down, is caught and brought up again."""
+    """A planet comes rolling out of the distance, its moon flies round it and draws the ring behind it as it goes, and where
+    the ends meet it flashes and the stones light up. Touched, its great storm opens and is an eye: it looks left, looks right,
+    catches the moon staring, the moon hides behind the planet, and the eye winks at us and is a storm again. Or the moon jumps
+    down onto the ring, rides round it as on a roller coaster, the stones hopping out of its way, and leaps back to its place."""
     c, R = (256, 256), 142
+    paints, closed = 44, 92           # the moon begins to draw the ring; the ends meet
+    begins = 205                         # degrees round the ring: where it begins, behind on the left
     lull = t.live(sway(1))
-    # How far the pole leans to the eye: the ring is seen from above at first and lies down round the planet.
-    lean = add(come(t, (0, 62), (24, 58), (66, 11, "io"), (90, 19.5), (110, 17), (END, 17)), t.live(sway(4)))
-    roll = add(come(t, (0, 6), (66, -21), (92, -15.5), (112, -17), (END, -17)), t.live(sway(2.4, 1, 0.2)))
-    yaw = add(come(t, (0, -330, "go"), (118, 0), (END, 0)), t.live(sway(17)))
-    keys = Glide([*range(0, 72, 6), 72, 80, 90, 102, 116, 132, 148, 164], None, 60) if t.enters else swing()
-    wide = come(t, (0, 0.0, "out"), (46, 1.03), (62, 0.985), (78, 1), (END, 1))
-    big = come(t, (0, 0.0), (14, 0.0, "out"), (50, 1.05), (66, 0.98), (82, 1), (END, 1))
-    far_ = t.layer("halo", pivot=c, s=B(lambda f: (100 * big(f) + 3 * lull(f),) * 2, 5 if t.enters else swing()))
+    # How far the pole leans to the eye.
+    lean = add(come(t, (0, 17), (END, 17)), t.live(sway(4)))
+    roll = add(come(t, (0, -62), (46, -10, "out"), (66, -20), (88, -16), (END, -17)), t.live(sway(2.4, 1, 0.2)))
+    yaw = add(come(t, (0, -520, "go"), (118, 0), (END, 0)), t.live(sway(17)))
+    opens, shuts = 26, 124
+    if t.plays:
+        # The storm comes round to the middle, and a little farther with each look.
+        yaw = add(yaw, act(t, (0, 0), (6, -6), (opens, 34), (38, 34), (46, 22), (56, 22), (64, 45), (74, 45), (82, 39), (98, 39), (106, 33), (shuts, 34), (152, 0), (END, 0)))
+        # The ring stays where it is: only the head nods a little with the look.
+        roll = add(roll, act(t, (0, 0), (opens, 1.5), (46, 3.6), (56, 3.6), (66, -1.5), (82, -3.4), (98, -3.4), (110, 3), (shuts, 3), (150, 0), (END, 0)))
+    lands, leaves, home = 24, 112, 134            # the moon on the ring
+    if t.again:
+        # The weight that comes down and runs round tips the planet a little: the ring does not leave its plane.
+        roll = add(roll, anew(t, (0, 0), (lands, 0, "out"), (lands + 6, 1.8), (lands + 20, -0.6), (lands + 34, 0), (leaves, 0, "out"), (leaves + 7, -1.6), (leaves + 22, 0.6), (leaves + 36, 0), (END, 0)))
+    keys = Glide([*range(0, 72, 6), 72, 80, 90, 102, 116, 132, 148, 164], None, 60) if t.enters else [*range(0, 156, 4), *range(156, END, 6), END] if t.plays else swing()
+    fine = [*range(0, 152, 3), *range(156, END, 6), END]
+    big = come(t, (0, 0.0, "out"), (38, 1.06), (54, 0.98), (70, 1), (END, 1))
+    if t.plays:
+        big = act(t, (0, 1), (opens - 4, 0.985), (opens + 7, 1.035), (opens + 18, 1), (76, 1), (84, 1.02), (96, 1), (shuts - 4, 1), (shuts + 4, 0.985), (shuts + 18, 1), (END, 1))
+    if t.again:
+        big = anew(t, (0, 1), (lands, 1, "out"), (lands + 4, 0.985), (lands + 14, 1.006), (lands + 24, 1), (END, 1))
+    side = come(t, (0, -118, "out"), (38, 10), (56, -3), (72, 0), (END, 0))
+    far_ = t.layer("halo", pivot=c, s=B(lambda f: (100 * big(f) + 3 * lull(f),) * 2, 5 if t.enters else fine if t.plays or t.again else swing()))
     glow(far_, c, 246, "#ff9d3e", 0.42)
-    root = t.null("planet", pivot=c, d=B(lambda f: (0, 5 * t.live(sway(1, 1, 0.3))(f)), keys), r=B(roll, 3 if t.enters else swing()), s=(86, 86))
+    root = t.null("planet", pivot=c, d=B(lambda f: (side(f), -0.7 * side(f) + 5 * t.live(sway(1, 1, 0.3))(f)), 3 if t.enters else swing()), r=B(roll, 3 if t.enters else fine if t.plays or t.again else swing()), s=(86, 86))
     flat = (lambda f: sin(lean(f)))
-    hoop, hips = root, None
-    if t.plays:
-        # The ring's own plane goes round in a circle: it dips to the left, to us, to the right, away from us. The hips of the
-        # planet are always on the other side.
-        reel = keyed((0, 0), (10, -40, "in"), (24, 150, "lin"), (108, 1420, "out"), (150, 1800), (END, 1800))
-        much = act(t, (0, 0), (10, 0.25), (28, 1), (100, 1), (142, 0), (END, 0))
-        slips = act(t, (0, 0), (10, -5), (34, 0), (66, 50), (72, 50), (92, -14), (108, 5), (124, 0), (END, 0))
-        flat = (lambda f: sin(lean(f) + 8.5 * much(f) * cos(reel(f))))
-        pace_ = [*range(0, 153, 3), *range(156, END, 8), END]
-        drawn = act(t, (0, 1), (10, 1.02), (30, 0.93), (104, 0.93), (134, 1), (END, 1))
-        root.tr.update(s=B(lambda f: (86 * drawn(f),) * 2, 4))
-        hoop = t.null("hoop", root, pivot=c, d=B(lambda f: (13 * much(f) * sin(reel(f)), slips(f)), pace_), r=B(lambda f: 9.5 * much(f) * sin(reel(f)), pace_))
-        hips = t.null("hips", root, pivot=c, d=B(lambda f: (-15 * much(f) * sin(reel(f) - 25), -5 * much(f) * cos(reel(f) - 25) - 0.16 * slips(f)), pace_), r=B(lambda f: -7 * much(f) * sin(reel(f) - 25), pace_))
-    size = B(lambda f: (100 * wide(f), 100 * wide(f) * flat(f)), 3 if t.enters else pace_ if t.plays else swing())
+    size = B(lambda f: (100, 100 * flat(f)), keys)
     # Ten stones on ten places: a tenth of a turn, twice, closes the loop.
-    run = add(come(t, (0, -300, "go"), (130, 0), (END, 0)), lambda f: 72 * (f - (END if t.enters else 0)) / END)
+    run = lambda f: 72 * (f - (END if t.enters else 0)) / END
+
+    # ---- the moon goes round on an ellipse with the planet in its focus: it stands where it is farthest out
+    e_, half_axis = 0.25, 178
+    clock = t.live(sway(7, 1, 0.1))
+
+    def orbit(f):
+        m = a = math.radians(clock(f) + 180)
+        for _ in range(8):
+            a -= (a - e_ * math.sin(a) - m) / (1 - e_ * math.cos(a))
+        u, v = -half_axis * (math.cos(a) - e_), -half_axis * math.sqrt(1 - e_ * e_) * math.sin(a)
+        return c[0] + u * 0.74 + v * 0.60, c[1] - u * 0.68 + v * 0.62
+
+    def on_ring(f, a, r=241, up=0.0):
+        """A point over the ring, `a` degrees round it (90: nearest to us), on the canvas."""
+        x, y, q = 0.86 * r * cos(a), 0.86 * (r * flat(f) * sin(a) - up), roll(f)
+        dx, dy = side(f), -0.7 * side(f) + 5 * t.live(sway(1, 1, 0.3))(f)
+        return c[0] + dx + x * cos(q) - y * sin(q), c[1] + dy + x * sin(q) + y * cos(q)
+
+    def hop(f, a, b, p, q, high):
+        """From p to q between the frames a and b, over the top."""
+        k = clamp((f - a) / (b - a))
+        return lerp(p[0], q[0], k), lerp(p[1], q[1], k) - high * 4 * k * (1 - k)
+    small = come(t, (0, 0.0), (28, 0.0, "out"), (paints, 0.92), (closed, 1), (END, 1))
+    # What it is drawn in: behind the planet or before it.
+    moon_at, behind_at, rolls = orbit, (lambda f: False), None
+    pencil = keyed((0, begins), (paints, begins, "in"), (paints + 12, begins + 62, "lin"), (closed - 10, begins + 318, "out"), (closed, begins + 360), (END, begins + 360))
+    if t.enters:
+        def moon_at(f):
+            if f < paints:
+                return on_ring(f, begins + 0.9 * (f - paints), 236, 6)
+            if f <= closed:
+                return on_ring(f, pencil(f), 238, 6)
+            a, b = closed, closed + 34
+            k = keyed((a, 0, "out"), (b - 8, 1.05), (b + 8, 1), (END, 1))(f)
+            p, q = on_ring(f, begins + 360, 238, 6), orbit(f)
+            # Round behind the planet, over its top, to its place.
+            w = 95 * math.sin(math.pi * clamp(k))
+            return lerp(p[0], q[0], k), lerp(p[1], q[1], k) - w
+        behind_at = (lambda f: sin(pencil(f)) < 0 if f <= closed else f < closed + 17)
     if t.plays:
-        run = add(run, keyed((0, 0), (10, -10, "in"), (28, 40, "lin"), (104, 300, "out"), (144, 360), (END, 360)))
+        # Stared at, it jumps, steals away behind the planet, looks out from there, and comes back when the eye is shut.
+        jump = act(t, (0, 0), (78, 0, "out"), (82, -20, "in"), (87, 0), (END, 0))
+        gone = act(t, (0, 0), (89, 0), (101, 1), (107, 0.72), (118, 0.74), (shuts + 2, 0.72), (shuts + 20, -0.03), (shuts + 32, 0), (END, 0))
+        shy = (lambda f: 2.2 * during(f, 84, 92, 3) * math.sin(1.5 * f))
+
+        def moon_at(f):
+            x, y = orbit(f)
+            return lerp(x, 330, gone(f)) + shy(f), lerp(y, 176, gone(f)) + jump(f)
+        behind_at = (lambda f: 91 <= f < shuts + 9)
+    if t.again:
+        a_ = keyed((0, 322), (lands, 322, "in"), (lands + 11, 372, "lin"), (leaves - 10, 992, "lin"), (leaves, 1048), (END, 1048))
+
+        def moon_at(f):
+            if f < lands:
+                w = keyed((0, 0), (8, 9, "out"), (9, 9), (END, 9))
+                if f <= 8:
+                    x, y = orbit(f)
+                    return x, y + keyed((0, 0), (8, 8), (END, 8))(f)
+                x, y = orbit(8)
+                return hop(f, 8, lands, (x, y + 8), on_ring(lands, 322, 241, 26), 34)
+            if f <= leaves:
+                return on_ring(f, a_(f), 241, 26 + 6 * max(sin(a_(f)), 0) + abs(ring(f, lands, 9, 16, 0.12)))
+            x, y = orbit(f)
+            if f < home:
+                return hop(f, leaves, home, on_ring(leaves, a_(leaves), 241, 26), orbit(home), 46)
+            return x, y + ring(f, home, 9, 22, 0.09)
+        behind_at = (lambda f: lands <= f <= leaves and sin(a_(f)) < 0)
+        small = (lambda f: 1 + 0.26 * sin(a_(f)) * during(f, lands - 2, leaves + 10, 12))
+        rolls = keyed((0, 0), (lands, 60, "in"), (lands + 16, 230, "lin"), (leaves, 1500, "out"), (home + 14, 1800), (END, 1800))
+
+    def moon(name, back):
+        ons = [f for f in range(END + 1) if behind_at(f) == back]
+        if not ons or (back and not (t.enters or t.plays or t.again)):
+            return
+        busy = 2 if t.again else 2 if t.enters else [*range(0, 74, 6), *range(76, 160, 2), *range(160, END, 5), END] if t.plays else swing()
+        l = t.layer(name, pivot=(0, 0), ip=28 if t.enters else 0, d=B(lambda f: tuple(round(v, 1) for v in moon_at(f)), busy), s=B(lambda f: (100 * small(f),) * 2, 3 if t.enters or t.again else 60),
+                    o=100 if len(ons) > END else B(lambda f: 100 if behind_at(f) == back else 0, 1))
+        l.fill(ell(0, 0, 33), "#3a3f78")
+        l.fill(ell(0, 0, 26), rad((-7, -8), 34, (0, "#f4f6ff"), (0.5, "#b9c2ee"), (1, "#6d78c0")))
+        for az, h, r in ((-22, -9, 6.5), (24, -4, 5), (-4, 11, 7.5), (38, 11, 3.5), (-58, 6, 4), *(((150, -6, 7), (205, 9, 6)) if rolls or t.enters else ())):
+            q = math.sqrt(26 * 26 - h * h)
+
+            def turn(f, az=az):
+                own = 0 if t.enters else 1.3 * t.live(sway(17))(f)
+                return az + own + (rolls(f) if rolls else 0) + (1.6 * (pencil(f) - begins - 360) if t.enters else 0)
+            steps = 2 if rolls else 3 if t.enters else swing()
+            on = B(lambda f, turn=turn: 100 if cos(turn(f)) > 0.04 else 0, 1)
+            if not any(on.fn(f) for f in range(END + 1)):
+                continue
+            p = l.group(pivot=(0, h), d=B(lambda f, turn=turn, q=q: (q * sin(turn(f)), 0), steps), s=B(lambda f, turn=turn: (100 * max(cos(turn(f)), 0.1), 100), steps), o=on if rolls or t.enters else 100)
+            p.fill(ell(0, h, r), "#6d78bd")
+            p.stroke(arc(0, h, r - 0.6, r - 0.6, 20, 160, 3), "#ffffff", 2.2, o=80)
+        if t.plays and back is False:
+            # It sees that it is seen.
+            for q in (-1, 1):
+                e = l.group(pivot=(q * 9, 0), s=B(act(t, (0, 0), (72, 0, "out"), (78, 1.15), (84, 1), (100, 1), (104, 0), (END, 0)), 2).map(lambda v: (100 * v,) * 2))
+                e.fill(ell(q * 9.6, 0, 9, 11), "#ffffff")
+                e.fill(ell(q * 9.6 - 1.8, 1.6, 4.8, 6), "#23204e")
+        if t.plays and back:
+            for q in (-1, 1):
+                e = l.group(pivot=(q * 9, -8), s=B(act(t, (0, 0), (84, 0, "out"), (88, 1), (109, 1), (111, 0.1), (114, 1), (shuts, 1), (shuts + 6, 0), (END, 0)), 2).map(lambda v: (100 * min(3 * v, 1), 100 * v)))
+                e.fill(ell(q * 9.6, -8, 9, 11), "#ffffff")
+                e.fill(ell(q * 9.6 - 2, -5.4, 4.8, 6), "#23204e")
 
     def half(a0, r1, r2, lap=0):
         return join(arc(*c, r1, r1, a0 - lap, a0 + 180 + lap, 6), arc(*c, r2, r2, a0 + 180 + lap, a0 - lap, 6))
 
+    def drawn(a0, r1, r2, lap=0):
+        """As much of a half as the moon has drawn: from where it began, round to where it is. The half behind has two such
+        pieces, for it begins in the middle of it."""
+        if not t.enters:
+            return half(a0, r1, r2, lap)
+        out = []
+        for lo, hi in ((a0 - lap, a0 + 180 + lap), (a0 - lap + 360, a0 + 180 + lap + 360)):
+            lo, hi = max(lo, begins - (1.5 if lap else 0)), min(hi, begins + 360)
+            if hi <= lo:
+                continue
+
+            def now(f, lo=lo, hi=hi):
+                b = clamp(pencil(f), lo + 0.05, hi) if pencil(f) < hi else hi
+                return join(arc(*c, r1, r1, lo, b, 6), arc(*c, r2, r2, b, lo, 6))
+            seen = [f for f in range(END + 1) if lo < pencil(f)]
+            a, b = max(min(seen) - 1, 0), min([f for f in range(END + 1) if pencil(f) >= hi] or [END])
+            out.append(Morph(now, [a, *range(a + 2, b, 2), b]))
+        return out
+
     def ring_half(name, a0):
         # A circle seen at an angle is a circle made flat: one scale tips the whole ring. It is a plate with a side.
-        l = t.layer(name, hoop)
+        l = t.layer(name, root, ip=paints if t.enters else 0)
         lap = 0 if a0 else 2                 # the front half laps over the back one, or a hair of light shows between them
-        g = l.group(pivot=c, s=size, d=B(lambda f: (0, 9 * wide(f) * cos(lean(f))), keys))
-        g.fill(half(a0, 281, 199, lap), "#7a3a04")
+        g = l.group(pivot=c, s=size, d=B(lambda f: (0, 9 * cos(lean(f))), keys))
+        g.fill(drawn(a0, 281, 199, lap), "#7a3a04")
         g = l.group(pivot=c, s=size)
-        g.fill(half(a0, 280, 200, lap), GOLD.dark)
-        g.fill(half(a0, 270, 237, lap), lin((0, 100), (512, 420), "#fff2a0", "#f0ae3c", "#ffe68c", "#fff9cf", "#f3b845", "#d98b22", "#ffe17a"))
-        g.fill(half(a0, 254, 250), "#a85510", o=75)
-        g.fill(half(a0, 230, 210, lap), lin((0, 100), (512, 420), "#bff6ff", "#4fb4e6", "#d8fbff", "#7fd6f5", "#2f86cf", "#a6ecff"))
-        g.stroke(arc(*c, 266, 266, a0 + 4, a0 + 176, 8), "#fffbd8", 3.4, o=85)
+        g.fill(drawn(a0, 280, 200, lap), GOLD.dark)
+        g.fill(drawn(a0, 270, 237, lap), lin((0, 100), (512, 420), "#fff2a0", "#f0ae3c", "#ffe68c", "#fff9cf", "#f3b845", "#d98b22", "#ffe17a"))
+        g.fill(drawn(a0, 254, 250), "#a85510", o=75)
+        g.fill(drawn(a0, 230, 210, lap), lin((0, 100), (512, 420), "#bff6ff", "#4fb4e6", "#d8fbff", "#7fd6f5", "#2f86cf", "#a6ecff"))
+        shine_ = arc(*c, 266, 266, a0 + 4, a0 + 176, 8)
+        g.stroke(shine_, "#fffbd8", 3.4, o=B(lambda f: 85 * smooth((f - closed + 4) / 10), 3) if t.enters else 85)
 
     def rocks(name, front):
         for i in range(10):
             def ang(f, i=i):
                 return 36 * i + 20 + run(f)
-            here = B(lambda f, ang=ang: 100 if (sin(ang(f)) > 0) == front and wide(f) > 0.3 else 0, 1)
+            here = B(lambda f, ang=ang: 100 if (sin(ang(f)) > 0) == front else 0, 1)
             if not any(here.fn(f) for f in range(END + 1)):
                 continue
-            k = 0.98 if i % 2 else 0.8
-            pace = [*range(0, 90, 4), *range(90, END, 8)] if t.enters else [*range(0, 145, 4), *range(150, END, 9), END] if t.plays else 9
-            l = t.layer(name, hoop, pivot=(0, 0), d=B(frozen(lambda f, ang=ang: (c[0] + 253 * wide(f) * cos(ang(f)), c[1] - 4 + 253 * wide(f) * flat(f) * sin(ang(f))), lambda f, h=here: h.fn(f) > 0), pace),
-                        s=B(lambda f, ang=ang, k=k: (100 * k * min(wide(f), 1) * (1 + 0.2 * sin(ang(f))),) * 2, pace), o=here)
+            k, pace, up, pop = 0.98 if i % 2 else 0.8, 9, (lambda f: 0.0), (lambda f: 1.0)
+            if t.enters:
+                # It lights up when the moon has been there, one after another.
+                met = next((f for f in range(paints, closed + 1) if pencil(f) >= begins + (ang(f) - begins) % 360), closed) + 5
+                pop, pace = keyed((0, 0.0), (met, 0.0, "out"), (met + 7, 1.5), (met + 17, 0.9), (met + 27, 1), (END, 1)), [0, met, *range(met + 2, met + 28, 3), *range(met + 34, END, 9)]
+            if t.again:
+                # They hop out of its way.
+                hits = [f for f in range(lands, leaves) if ((a_(f) - ang(f) + 14) % 360) < ((a_(f + 1) - ang(f + 1) + 14) % 360) - 180 or ((a_(f) - ang(f) + 14) % 360) - 180 > ((a_(f + 1) - ang(f + 1) + 14) % 360)]
+                up = (lambda f, hits=hits: max([46 * 4 * q * (1 - q) for h in hits for q in [clamp((f - h + 3) / 20)]] or [0]))
+                pace = sorted({*range(0, END, 9), END, *[g for h in hits for g in range(h - 3, h + 19, 3) if 0 < g < END]})
+            l = t.layer(name, root, pivot=(0, 0), d=B(frozen(lambda f, ang=ang, up=up: (c[0] + 253 * cos(ang(f)), c[1] - 4 + 253 * flat(f) * sin(ang(f)) - up(f)), lambda f, h=here: h.fn(f) > 0), pace),
+                        s=B(lambda f, ang=ang, k=k, pop=pop: (100 * k * pop(f) * (1 + 0.2 * sin(ang(f))),) * 2, pace), o=here)
             col = ("#ff245c", "#54dcff")[i % 2]
             g = poly((-11, -4), (-4, -12), (6, -11), (12, -2), (5, 11), (-7, 9))
             l.stroke(g, GOLD.dark, 9)
             l.fill(g, lin((-10, -10), (10, 10), tone(col, 0.18, 0.6), col, tone(col, -0.2)))
             l.fill(poly((-11, -4), (-4, -12), (0, -2)), "#ffffff", o=70)
 
-    # The moon goes round on an ellipse with the planet in its focus: it stands where it is farthest out.
-    e_, half_axis = 0.25, 178
-    clock = add(come(t, (0, -196), (46, -196, "out"), (112, 9), (138, -2), (156, 0), (END, 0)), t.live(sway(7, 1, 0.1)))
-    small = come(t, (0, 0.0), (48, 0.0, "out"), (72, 1), (END, 1))
-
-    def moon_at(f):
-        m = a = math.radians(clock(f) + 180)
-        for _ in range(8):
-            a -= (a - e_ * math.sin(a) - m) / (1 - e_ * math.cos(a))
-        u, v = -half_axis * (math.cos(a) - e_), -half_axis * math.sqrt(1 - e_ * e_) * math.sin(a)
-        return u * 0.74 + v * 0.60, -u * 0.68 + v * 0.62
-
-    def moon(name, t0, t1):
-        l = t.layer(name, pivot=(0, 0), ip=t0, op=t1, d=B(lambda f: tuple(round(a + b, 1) for a, b in zip(c, moon_at(f))), 3 if t.enters else swing()), s=B(lambda f: (100 * small(f),) * 2, 3))
-        l.fill(ell(0, 0, 33), "#3a3f78")
-        l.fill(ell(0, 0, 26), rad((-7, -8), 34, (0, "#f4f6ff"), (0.5, "#b9c2ee"), (1, "#6d78c0")))
-        for az, h, r in ((-22, -9, 6.5), (24, -4, 5), (-4, 11, 7.5), (38, 11, 3.5), (-58, 6, 4)):
-            q = math.sqrt(26 * 26 - h * h)
-            turn = (lambda f, az=az: az + 1.3 * yaw(f) if not t.enters else az)
-            p = l.group(pivot=(0, h), d=B(lambda f, turn=turn, q=q: (q * sin(turn(f)), 0), swing()), s=B(lambda f, turn=turn: (100 * max(cos(turn(f)), 0.1), 100), swing()))
-            p.fill(ell(0, h, r), "#6d78bd")
-            p.stroke(arc(0, h, r - 0.6, r - 0.6, 20, 160, 3), "#ffffff", 2.2, o=80)
-    if t.enters:
-        moon("moon behind", 46, 108)
     ring_half("ring back", 180)
     rocks("rock back", False)
+    moon("moon behind", True)
 
     # ---- the ball: its pole leans to the eye as the ring does
-    hub = t.null("ball", hips or root, pivot=c, s=B(lambda f: (100 * big(f),) * 2, 3 if t.enters else 60))
+    hub = t.null("ball", root, pivot=c, s=B(lambda f: (100 * big(f),) * 2, 3 if t.enters or t.plays or t.again else 60))
     ball = t.layer("ball", hub)
     b = ell(*c, R)
     ball.stroke(b, "#7d2c12", 17)
@@ -691,7 +803,7 @@ def planet(t):
     def belt(h0, h1, col, o, amp, m, ph):
         def at(f):
             return Path([*spline(*lat(f, h0, amp, m, ph), closed=False).pts, *spline(*reversed(lat(f, h1, amp, m, ph + 60)), closed=False).pts])
-        skin.fill(Morph(at, keys), col, o=o)
+        skin.fill(Morph(at, keys if not t.plays else [*range(0, 156, 6), *range(156, END, 6), END]), col, o=o)
     belt(-131, -112, "#c94a2c", 80, 2, 3, 20)
     belt(-86, -68, "#fff2c0", 85, 3, 3, 110)
     belt(-54, -30, "#dd5b33", 78, 4, 2, 0)
@@ -708,19 +820,19 @@ def planet(t):
         if all(spot_at(f)[2] <= 0.05 for f in range(END + 1)):
             continue
         held = frozen(spot_at, lambda f, g=spot_at: g(f)[2] > 0.05)
-        s = skin.group(pivot=c, d=B(lambda f, g=held: g(f)[:2], keys), s=B(lambda f, g=held, a0=a0: (100 * max(abs(cos(a0 + yaw(f))), 0.08) if g(f)[2] > 0.05 else 8, 100), keys),
-                       o=B(lambda f, g=spot_at: 100 if g(f)[2] > 0.05 else 0, 1))
-        s.fill(ell(*c, r * 1.62, r * 0.98), rim, o=90)
-        s.fill(ell(*c, r * 1.34, r * 0.75), col)
-        s.stroke(arc(*c, r * 0.9, r * 0.42, 150, 380, 4), mix(col, "#ffffff", 0.55), 3.6, o=90)
-        s.fill(ell(*c, r * 0.42, r * 0.2), mix(col, "#7a1420", 0.55))
+        at_, wide_, on = B(lambda f, g=held: g(f)[:2], keys), (lambda f, g=held, a0=a0: 100 * max(abs(cos(a0 + yaw(f))), 0.08) if g(f)[2] > 0.05 else 8), B(lambda f, g=spot_at: 100 if g(f)[2] > 0.05 else 0, 1)
+        if t.plays and r == 26:
+            awake(t, skin.group(pivot=c, d=at_, s=B(lambda f, w=wide_: (w(f), 100), keys)), hub, held, wide_, keys, c, r, col, rim, opens, shuts)
+            continue
+        s = skin.group(pivot=c, d=at_, s=B(lambda f, w=wide_: (w(f), 100), keys), o=on)
+        storm(s, c, r, col, rim)
     # The light does not lean with the ball: it comes from the upper left.
     light = t.layer("light", hub).clip(b)
     light.fill(b, rad((200, 190), 240, (0, "#ffffff", 0.42), (0.28, "#ffffff", 0), (0.58, "#5a1430", 0), (1, "#3a0a34", 0.8)))
-    dim = t.layer("shadow of the ring", hips or root).clip(b)
+    dim = t.layer("shadow of the ring", root).clip(b)
     if t.enters:
-        dim.tr["o"] = B(lambda f: 100 * clamp((big(f) - 0.8) / 0.2), 4)
-    cast = dim.group(pivot=c, d=B(lambda f: (0, 26 + 0.7 * slips(f)), pace_) if t.plays else (0, 26), r=B(lambda f: 16 * much(f) * sin(reel(f)), pace_) if t.plays else 0, s=size)
+        dim.tr["o"] = B(lambda f: 100 * smooth((f - closed + 14) / 20), 4)
+    cast = dim.group(pivot=c, d=(0, 26), s=size)
     cast.fill(half(0, 262, 214), "#4a1030", o=34)
     light2 = t.layer("rim", hub).clip(b)
     light2.stroke(arc(*c, R - 8, R - 8, -8, 92), "#ff8a5c", 10, o=75)
@@ -729,11 +841,75 @@ def planet(t):
     t.layer("edge", hub).stroke(b, lin((150, 150), (360, 380), "#c9601a", "#a03c1c", "#5e1c2c"), 8)
     ring_half("ring front", 0)
     rocks("rock front", True)
-    moon("moon", 108 if t.enters else 0, END)
     if t.enters:
-        spark(t, 196, 168, 116, 44, parent=root, dur=40)
+        # What it draws with: a light that runs before it and goes out where the ends meet.
+        x, y = on_ring(closed, begins + 360, 238, 0)
+        spark(t, x, y, closed - 5, 74, dur=28, drift=(0, 0), tint="#ffd98a")
+    moon("moon", False)
+    if t.enters:
+        spark(t, 196, 168, 128, 44, parent=root, dur=40)
     elif t.plays:
-        spark(t, 196, 168, 126, 44, parent=root, dur=40)
+        spark(t, 196, 168, 138, 44, parent=root, dur=36)
+    elif t.again:
+        spark(t, 196, 168, 136, 44, parent=root, dur=38)
     else:
         spark(t, 196, 168, 22, 42, parent=root, dur=40)
         spark(t, 336, 316, 108, 38, parent=root, dur=40)
+
+
+def storm(s, c, r, col, rim):
+    """A storm on the face of the planet."""
+    s.fill(ell(*c, r * 1.62, r * 0.98), rim, o=90)
+    s.fill(ell(*c, r * 1.34, r * 0.75), col)
+    s.stroke(arc(*c, r * 0.9, r * 0.42, 150, 380, 4), mix(col, "#ffffff", 0.55), 3.6, o=90)
+    s.fill(ell(*c, r * 0.42, r * 0.2), mix(col, "#7a1420", 0.55))
+
+
+def awake(t, s, hub, at, wide, keys, c, r, col, rim, opens, shuts):
+    """The great storm, which is an eye: it grows, its lids open, and there is somebody. `s`: its place on the planet."""
+    grown = act(t, (0, 0), (8, 0), (opens, 1), (shuts + 4, 1), (shuts + 24, 0), (END, 0))
+    up = (lambda f: -26 * grown(f))
+    # How far the lids are apart: a crack, and then at once; a wink with the lower lid coming up.
+    open_ = act(t, (0, 0), (opens - 3, 0), (opens + 1, 0.10), (opens + 6, 0.10, "out"), (opens + 13, 1.12), (opens + 21, 1), (58, 1), (61, 0.05), (66, 1), (75, 1, "out"), (81, 1.2), (96, 1.12), (103, 0.95), (108, 0.95), (112, 0.0), (118, 0.0), (shuts - 3, 0.6), (shuts + 1, 0.5), (shuts + 7, 0), (END, 0))
+    lx = act(t, (0, 0), (opens + 12, 0), (40, 0), (45, -22), (55, -22), (63, 22), (73, 22), (80, 24), (98, 24), (105, 0), (END, 0))
+    ly = act(t, (0, 0), (45, 0), (55, 1), (63, 2), (73, 2), (79, -15), (98, -15), (105, 2), (END, 0))
+    glad = act(t, (0, 0), (100, 0), (110, 1), (118, 1), (shuts - 2, 0), (END, 0))
+    quick = [*range(0, 24, 4), *range(24, 150, 2), *range(152, END, 7), END]
+
+    def lids(f, grow=0.0):
+        """The slit between the lids round (0, 0): an almond."""
+        q, w = open_(f), 58 * lerp(0.42, 1, grown(f)) + grow
+        a, b, e = 42 * q + grow, 34 * q + grow, 24 * glad(f)
+        return Path([(-w, 0, -w * 0.86, b * 0.86 - 0.7 * e, -w * 0.86, -a * 0.86 - 0.7 * e), (0, -a - e, -w * 0.46, -a - e, w * 0.46, -a - e), (w, 0, w * 0.86, -a * 0.86 - 0.7 * e, w * 0.86, b * 0.86 - 0.7 * e), (0, b - e, w * 0.46, b - e, -w * 0.46, b - e)])
+
+    def placed(f):
+        x, y, _ = at(f)
+        return c[0] + x, c[1] + y + up(f), wide(f) / 100
+    # The storm grows into what lies round an eye.
+    g = s.group(pivot=c, d=B(lambda f: (0, up(f)), 3), s=B(lambda f: (100 * lerp(1, 1.86, grown(f)), 100 * lerp(1, 2.32, grown(f))), 3))
+    g.fill(ell(*c, r * 1.62, r * 0.98), rim, o=90)
+    g.fill(ell(*c, r * 1.34, r * 0.75), col)
+    h = g.group(o=B(lambda f: 100 * (1 - smooth(grown(f) * 2.2)), 3))
+    h.stroke(arc(*c, r * 0.9, r * 0.42, 150, 380, 4), mix(col, "#ffffff", 0.55), 3.6, o=90)
+    h.fill(ell(*c, r * 0.42, r * 0.2), mix(col, "#7a1420", 0.55))
+    a, b = opens - 6, shuts + 14
+
+    def lay(path):
+        """Onto the canvas of the ball."""
+        def now(f):
+            x, y, k = placed(f)
+            return path(f).map(lambda u, v: (x + u * k, y + v))
+        return Morph(now, quick, 0, END)
+    line = t.layer("lashes", hub, ip=a, op=b, o=K((a, 0), (a + 5, 100), (b - 7, 100), (b, 0)))
+    slit = lay(lids)
+    line.stroke(slit, "#6d1b16", 15)
+    eye = t.layer("eye", hub, ip=a, op=b).clip(slit)
+    ball_ = eye.group(d=B(lambda f: placed(f)[:2], quick))
+    ball_.fill(ell(0, 0, 80, 60), rad((-10, -14), 78, (0, "#ffffff"), (0.6, "#fdf6e6"), (1, "#e6c9b0")))
+    iris = ball_.group(d=B(lambda f: (lx(f), ly(f)), quick), s=B(act(t, (0, 100), (75, 100, "out"), (81, 84), (96, 88), (106, 112), (shuts, 112), (END, 100)), 3).map(lambda v: (v, v)))
+    iris.fill(ell(0, 0, 30), "#0b3f55")
+    iris.fill(ell(0, 0, 25.5), rad((0, 9), 30, (0, "#7ff0ee"), (0.5, "#1fb0c2"), (1, "#0f6c8e")))
+    iris.fill(ell(0, 0, 14), "#120c26")
+    iris.fill(ell(-9, -10, 7.5), "#ffffff")
+    iris.fill(ell(8, 9, 3.6), "#ffffff", o=85)
+    ball_.fill(ell(0, -44, 74, 26), "#5a1430", o=26)
