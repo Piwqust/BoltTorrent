@@ -227,6 +227,9 @@ pub struct Plot {
     card: f32,
     /// The card stands right of its column.
     right: bool,
+    /// How far the card is there again after it changed sides: it goes out on the one and comes up on the
+    /// other. On its way across it would lie over the columns, and a part of the way was one jump.
+    seen: f32,
     /// What the card tells, kept while it goes.
     told: Option<Span>,
     /// How tall the card is, and how tall what it tells makes it (`Plot::need`).
@@ -301,6 +304,7 @@ impl Plot {
             band: [0.; 2],
             card: 0.,
             right: true,
+            seen: 1.,
             told: None,
             tall: 0.,
             need: None,
@@ -357,6 +361,11 @@ impl Plot {
             sum: self.range.map(sorted),
             told: self.told,
         }
+    }
+
+    #[cfg(test)]
+    pub fn side(&self) -> (bool, f32) {
+        (self.right, self.seen)
     }
 
     /// The card's height, and the one it goes to.
@@ -449,10 +458,15 @@ impl Plot {
             let (right, left) = (to[1] - half + clear, to[0] + half - clear - card_w / w);
             let fits = |right: bool| if right { right_fits(on, slot, clear, card_w / w) } else { left >= 0. };
             if fresh {
-                self.right = true;
+                (self.right, self.seen) = (true, 1.);
             }
-            if !fits(self.right) && fits(!self.right) {
+            let turns = !fits(self.right) && fits(!self.right);
+            if turns {
                 self.right = !self.right;
+                self.seen = if fresh || still { 1. } else { 0. };
+            }
+            if self.seen < 1. {
+                self.seen = run(self.seen, 1., dt, LIGHT, 0.01);
             }
             let card = if fits(self.right) {
                 if self.right { right } else { left }
@@ -465,13 +479,13 @@ impl Plot {
             } else {
                 let near = 0.3 / w;
                 self.band = [0, 1].map(|i| run(self.band[i], to[i], dt, RUN, near));
-                self.card = run(self.card, card, dt, RUN, near);
+                self.card = if turns { card } else { run(self.card, card, dt, RUN, near) };
                 // However quick the hand, the card stays off the column it tells of.
                 let (over, past) = if self.right { (clear * 0.8, 3. * slot) } else { (3. * slot, clear * 0.8) };
                 self.card = self.card.clamp(card - over, card + past);
             }
             self.last = Some(now);
-            let there = self.band == to && self.card == card;
+            let there = self.band == to && self.card == card && self.seen == 1.;
             return !self.shine(Some(on), dt, still) || !there;
         }
         self.last = Some(now);
@@ -517,11 +531,11 @@ impl Plot {
         let now = Instant::now();
         // After a rest the first step is one of a usual frame.
         let dt = self.last.map_or(1. / 120., |last| (now - last).as_secs_f32()).min(0.05);
-        let fresh = self.lit <= 0.02;
+        let (fresh, side) = (self.lit <= 0.02, self.right);
         let mut moving = self.step(&sheet, card_w, w, now, dt, still);
         if let Some(told) = self.told {
             let need = self.need(&sheet, told, card_w, window, cx);
-            moving |= self.open(need, dt, fresh, still);
+            moving |= self.open(need, dt, fresh || self.right != side, still);
         }
         if moving || grow.is_some() {
             window.request_animation_frame();
@@ -537,7 +551,8 @@ impl Plot {
         let mask = ContentMask { bounds: sight };
         let room = size(AvailableSpace::Definite(at.size.width), AvailableSpace::Definite(at.size.height));
         let card = self.told.map(|told| {
-            let nudge = motion::DROP * (1. - self.lit) * if self.right { -1. } else { 1. };
+            let shown = self.lit * self.seen;
+            let nudge = motion::DROP * (1. - shown) * if self.right { -1. } else { 1. };
             let left = gutter + self.card * w + nudge;
             let skin = &sheet.skin;
             // The box has the height of this moment; what it tells is whole from the first, and what has no
@@ -547,7 +562,7 @@ impl Plot {
                 .top(px(4.))
                 .w(px(card_w))
                 .h(px(self.tall))
-                .opacity(self.lit)
+                .opacity(shown)
                 .child(div().size_full().overflow_hidden().child(card(&sheet, told).w(px(card_w - EDGES))));
             // An element of its own size, so that what is in it knows where it stands.
             div().relative().size_full().child(card).into_any_element()

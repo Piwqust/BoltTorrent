@@ -294,6 +294,12 @@ impl StatsView {
         self.plot.read(cx).height()
     }
 
+    /// Whether the card stands right of its day, and how far it has come up there.
+    #[cfg(test)]
+    pub fn card_side(&self, cx: &gpui_kit::App) -> (bool, f32) {
+        self.plot.read(cx).side()
+    }
+
     /// A window of the automatic checks, never in front.
     pub fn off_screen(&self, cx: &mut Context<Self>) {
         self.stage.update(cx, |s, _| s.offscreen = true);
