@@ -9,6 +9,18 @@
 обложки и ссылки на рассказ (docs/releases), дальше пункты под заголовками "###". bolttorrent-sign кладёт пункты
 в подписанный файл обновления. -->
 
+## Дальше
+
+### Search
+
+- Choose which source to search directly beside the category menu: only enabled sources, all plugins, the built-in Internet
+  Archive, or a single Torznab indexer or plugin. Long lists scroll inside a menu with a visible scrollbar.
+- The Search empty state stays clean with many sources installed (shows the first four names and how many more), keeps its
+  icon from being squished, and drops the duplicate recent-searches list from the middle of the card (the clock icon in the
+  search bar keeps your history).
+- The search tab bar stays visible even with a single search open, so you can always see which query the results belong to
+  and close it with `×`.
+
 ## 2.8.2 — 2026-12-25
 
 ![BoltTorrent 2.8.2: у каждой раздачи своё лицо](docs/media/releases/2.8.2/cover.png)

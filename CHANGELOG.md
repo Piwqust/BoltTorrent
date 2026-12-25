@@ -9,6 +9,18 @@ commit that makes the change; tools/release.ps1 gives it the version and the dat
 its cover and a link to its story (docs/releases), then the items under "###" headings. bolttorrent-sign puts the
 items into the signed update file. -->
 
+## Next
+
+### Search
+
+- Choose which source to search directly beside the category menu: only enabled sources, all plugins, the built-in Internet
+  Archive, or a single Torznab indexer or plugin. Long lists scroll inside a menu with a visible scrollbar.
+- The Search empty state stays clean with many sources installed (shows the first four names and how many more), keeps its
+  icon from being squished, and drops the duplicate recent-searches list from the middle of the card (the clock icon in the
+  search bar keeps your history).
+- The search tab bar stays visible even with a single search open, so you can always see which query the results belong to
+  and close it with `×`.
+
 ## 2.8.2 — 2026-12-25
 
 ![BoltTorrent 2.8.2: every torrent has a face](docs/media/releases/2.8.2/cover.png)
