@@ -393,8 +393,10 @@ fn run_live(mut args: cli::Args) -> anyhow::Result<i32> {
             });
             let hold = hold.clone();
             let close = move || {
-                let hold = hold.lock().unwrap_or_else(|e| e.into_inner()).take();
-                if let Some(hold) = hold {
+                // Locked until all of it is closed: a window that goes meanwhile does not take the program
+                // with it before the list is saved.
+                let mut hold = hold.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(hold) = hold.take() {
                     hold.let_go();
                 }
             };

@@ -109,6 +109,12 @@ impl Note {
 #[cfg(windows)]
 pub use standing::*;
 
+/// Only Windows leaves a window standing.
+#[cfg(not(windows))]
+pub fn standing() -> bool {
+    false
+}
+
 /// The window that stays while everything behind it has gone.
 #[cfg(windows)]
 mod standing {
@@ -119,7 +125,7 @@ mod standing {
             Arc,
             atomic::{AtomicBool, Ordering},
         },
-        time::Duration,
+        time::{Duration, Instant},
     };
 
     use bolttorrent_services::handover;
@@ -142,10 +148,23 @@ mod standing {
     impl gpui_kit::Global for MakeWay {}
 
     static STANDING: AtomicBool = AtomicBool::new(false);
+    static CLOSED: AtomicBool = AtomicBool::new(false);
 
     /// The engine is closed or closing, and the window is only a picture.
     pub fn standing() -> bool {
         STANDING.load(Ordering::Relaxed)
+    }
+
+    /// Waits until everything behind the picture is saved and closed. False: not in this time.
+    pub fn closed_within(wait: Duration) -> bool {
+        let until = Instant::now() + wait;
+        while !CLOSED.load(Ordering::Acquire) {
+            if Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
     }
 
     impl MakeWay {
@@ -156,6 +175,7 @@ mod standing {
             let (done, ends) = async_channel::bounded(1);
             let work = move || {
                 (self.close)();
+                CLOSED.store(true, Ordering::Release);
                 handover::let_go();
                 if !handover::wait_taken_over(LONGEST) {
                     // Whoever wanted to change the files has gone, or could not: BoltTorrent does not stay closed.

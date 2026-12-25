@@ -1582,7 +1582,10 @@ pub fn run(backend: Arc<dyn Backend>, mut o: RunOptions) -> i32 {
                 cx.on_app_quit(move |_| {
                     #[cfg(windows)]
                     if crate::handover::standing() {
-                        // All of it is done, and there is nothing left to do it with.
+                        // It is being done already, on a thread that ends with the program.
+                        if shell::session_ending() {
+                            crate::handover::closed_within(Duration::from_secs(3));
+                        }
                         return std::future::ready(());
                     }
                     if shell::session_ending() {
