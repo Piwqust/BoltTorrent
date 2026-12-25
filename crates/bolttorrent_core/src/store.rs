@@ -366,14 +366,29 @@ pub struct CopyMark {
     pub at_unix: Option<u64>,
 }
 
+/// The same for a row that is apart from what it belongs to; None when all of it is 0.
+mod hour_row_apart {
+    use serde::{Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(row: &Option<Box<[u64; 24]>>, s: S) -> Result<S::Ok, S::Error> {
+        super::hour_row::serialize(row.as_deref().unwrap_or(&[0; 24]), s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Box<[u64; 24]>>, D::Error> {
+        let row = super::hour_row::deserialize(d)?;
+        Ok((row != [0; 24]).then(|| Box::new(row)))
+    }
+}
+
 /// A count (bytes, connections, seconds) by Unix clock hour, with the most recent recorded
 /// hour at the end.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HourRing {
     last_hour: Option<u64>,
-    #[serde(with = "hour_row")]
-    bytes: [u64; 24],
+    /// None while all of them are 0: the row is most of a record in the list, and most torrents send nothing all day.
+    #[serde(with = "hour_row_apart")]
+    bytes: Option<Box<[u64; 24]>>,
 }
 
 impl HourRing {
@@ -387,11 +402,12 @@ impl HourRing {
             && let Some(age) = last.checked_sub(hour)
             && age < 24
         {
-            let slot = &mut self.bytes[23 - age as usize];
+            let slot = &mut self.bytes.get_or_insert_default()[23 - age as usize];
             *slot = slot.saturating_add(bytes);
         } else {
-            self.bytes = self.aligned(at_unix);
-            self.bytes[23] = bytes;
+            let mut row = self.aligned(at_unix);
+            row[23] = bytes;
+            self.bytes = Some(Box::new(row));
             self.last_hour = Some(hour);
         }
     }
@@ -399,12 +415,12 @@ impl HourRing {
     pub(crate) fn aligned(&self, at_unix: u64) -> [u64; 24] {
         let hour = at_unix / 3600;
         let mut bytes = [0; 24];
-        if let Some(last) = self.last_hour {
+        if let (Some(last), Some(row)) = (self.last_hour, &self.bytes) {
             let shift = hour.abs_diff(last).min(24) as usize;
             if hour >= last {
-                bytes[..24 - shift].copy_from_slice(&self.bytes[shift..]);
+                bytes[..24 - shift].copy_from_slice(&row[shift..]);
             } else {
-                bytes[shift..].copy_from_slice(&self.bytes[..24 - shift]);
+                bytes[shift..].copy_from_slice(&row[..24 - shift]);
             }
         }
         bytes
@@ -923,7 +939,37 @@ pub struct Store {
     pub air_hours: AirHours,
 }
 
+/// Of a saved list: whether it has the upload limit, whatever it says.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Saved {
+    settings: SavedSettings,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SavedSettings {
+    #[serde(deserialize_with = "is_there")]
+    upload_limit_kib: bool,
+}
+
+fn is_there<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    serde::de::IgnoredAny::deserialize(d).map(|_| true)
+}
+
 impl Store {
+    /// Straight from the text: a tree of values of it first takes ten times its length.
+    fn read(text: &[u8]) -> serde_json::Result<Self> {
+        let mut store: Self = match serde_json::from_slice(text) {
+            Ok(store) => store,
+            // The tree forgives what the text does not, such as a name that stands there twice.
+            Err(_) => serde_json::from_value(serde_json::from_slice(text)?)?,
+        };
+        let saved: Saved = serde_json::from_slice(text).unwrap_or_default();
+        store.upload_limit_unset = !saved.settings.upload_limit_kib;
+        Ok(store)
+    }
+
     pub fn load(path: PathBuf) -> anyhow::Result<Self> {
         let damaged = || {
             let backup = path.with_extension("json.bak");
@@ -938,17 +984,7 @@ impl Store {
             }
         };
         let mut store = match std::fs::read(&path) {
-            Ok(text) => {
-                let value: serde_json::Value =
-                    serde_json::from_slice(&text).with_context(damaged)?;
-                let has_limit = value
-                    .get("settings")
-                    .and_then(|s| s.get("upload_limit_kib"))
-                    .is_some();
-                let mut store = serde_json::from_value::<Self>(value).with_context(damaged)?;
-                store.upload_limit_unset = !has_limit;
-                store
-            }
+            Ok(text) => Self::read(&text).with_context(damaged)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let backup = path.with_extension("json.bak");
                 anyhow::ensure!(
@@ -976,6 +1012,8 @@ impl Store {
             seed.paused_with_all = with_all;
         }
         store.trim_daily();
+        // It was read into a list that doubles when it is full, and a record is some hundred bytes.
+        store.seeds.shrink_to_fit();
         Ok(store)
     }
 
