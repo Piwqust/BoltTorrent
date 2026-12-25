@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use gpui_kit::RenderImage;
+use gpui_kit::{Hsla, RenderImage, Rgba};
 use image::{RgbaImage, imageops};
 
 use crate::api::{ContentHint, Torrent};
@@ -26,6 +26,8 @@ pub struct Art {
     pub image: Arc<RenderImage>,
     /// It covers the tile; an icon with air around it stands in the middle of one.
     pub covers: bool,
+    /// All its colours mixed: on a tile of the same it would be lost.
+    pub tone: Hsla,
 }
 
 /// So much of a tile an icon with air around it takes.
@@ -73,7 +75,8 @@ impl Taker {
         }
         async move {
             let small = got.recv().await.ok()??;
-            Some(Art { image: Arc::new(render(small.image)), covers: small.covers })
+            let tone = tone(&small.image);
+            Some(Art { image: Arc::new(render(small.image)), covers: small.covers, tone })
         }
     }
 }
@@ -97,6 +100,20 @@ fn of_file(path: &Path, side: u32) -> Option<Small> {
     let program = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
     let whole = if program { exe::icon(path, side)? } else { system::thumbnail(path, side)? };
     lay(&whole, side)
+}
+
+/// The colours of `p` mixed, each by how much of it is seen.
+fn tone(p: &RgbaImage) -> Hsla {
+    let mut sum = [0; 4];
+    for px in p.pixels() {
+        let [r, g, b, a] = px.0.map(u64::from);
+        for (sum, v) in sum.iter_mut().zip([r * a, g * a, b * a, a * 255]) {
+            *sum += v;
+        }
+    }
+    let [r, g, b, all] = sum.map(|v| v as f32);
+    let part = |v: f32| v / all.max(1.);
+    Rgba { r: part(r), g: part(g), b: part(b), a: 1. }.into()
 }
 
 /// GPUI wants blue first.
@@ -224,6 +241,8 @@ mod tests {
         assert_eq!(small.image.dimensions(), (34, 34), "the air is cut off");
         // Its edge has its own colour, not a darker one.
         assert!(small.image.pixels().filter(|p| p.0[3] > 20).all(|p| p.0[0] > 180), "no dark fringe");
+        let red = tone(&small.image).to_rgb();
+        assert!((red.r - 200. / 255.).abs() < 0.02 && (red.g - 40. / 255.).abs() < 0.02, "the air has no say: {red:?}");
         // A rounded square is a tile itself.
         let round = filled(256, 256, |x, y| {
             let far = |v: u32| (40. - (v as f32).min(255. - v as f32)).max(0.);

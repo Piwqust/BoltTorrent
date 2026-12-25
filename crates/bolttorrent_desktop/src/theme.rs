@@ -46,7 +46,7 @@ use presets::Tokens;
 pub use presets::{Preset, chosen, preset, presets, DARK, PRESETS, SWATCHES};
 pub use sizes::{Fit, size, ctl, density, fit, fs, grow, on_mac, pad, r, r_in, row_h};
 use palette::DARK_INK;
-pub use palette::{Palette, colors, ink_for, mix, over, TINT, TINT_HOVER};
+pub use palette::{Palette, colors, contrast, ink_for, mix, over, TINT, TINT_HOVER};
 pub use keys::{
     KeyStop, end_walk, field_edge, key_wash, list_wash, picked_bg, picked_over, tab_wash, walking,
     watch_tab,
@@ -69,7 +69,7 @@ pub use menu::{menu_hinted, menu_icon, menu_item, menu_keyed, menu_line, menu_ti
 pub use kit::{apply, init_kit};
 pub use words::Words;
 #[cfg(test)]
-pub use {keys::key_spot_take, palette::contrast, sizes::AS_MAC};
+pub use {keys::key_spot_take, sizes::AS_MAC};
 
 // ---- fonts and icons -------------------------------------------------------------------------
 

@@ -33,7 +33,7 @@ pub(super) fn picture(t: &Torrent, side: f32, art: Option<&Art>, p: &Palette) ->
         (true, ..) => (p.red.opacity(TINT), p.red),
         (_, true, _) => (p.text.opacity(0.045), p.text_3.opacity(0.8)),
         (_, _, true) => (p.down().opacity(0.13), p.down_text()),
-        _ => (p.text.opacity(0.075), p.text_2),
+        _ => (p.text.opacity(TILE), p.text_2),
     };
     let tile = div()
         .flex_shrink_0()
@@ -69,10 +69,22 @@ pub(super) fn nearer(t: &Torrent, side: f32, art: Option<&Art>, lit: f32, ground
     Some(tile.child(shown(art, side, 1. + NEARER * lit, false, p)))
 }
 
+/// How much of the colour of words is in the tile under an icon, and in the one for an icon that would be lost there.
+const TILE: f32 = 0.075;
+const OTHER_TILE: f32 = 0.82;
+
+/// An icon in the colour of its tile is not seen: a white one in a light theme, a black one in a dark, where the eye
+/// needs more between them.
+fn lost(tone: Hsla, p: &Palette) -> bool {
+    let least = if p.dark { 1.7 } else { 1.45 };
+    theme::contrast(tone, theme::over(p.text.opacity(TILE), p.bg_2)) < least
+}
+
 /// `art` on a tile, `zoom` times as large as it is; grey and faint where the torrent stands.
 fn shown(art: &Art, side: f32, zoom: f32, pale: bool, p: &Palette) -> Div {
     let (image, covers) = (art.image.clone(), art.covers);
-    let (ground, edge) = (p.text.opacity(0.075), p.text.opacity(0.08));
+    let ground = p.text.opacity(if lost(art.tone, p) { OTHER_TILE } else { TILE });
+    let edge = p.text.opacity(0.08);
     let tile = div().flex_shrink_0().size(px(side)).when(pale, |d| d.opacity(0.55));
     tile.rounded(theme::r(ROUND)).when(!covers, |d| d.bg(ground)).child(
         canvas(
@@ -108,6 +120,30 @@ fn letters(ending: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{api::Kind, appearance::Appearance, theme::PRESETS};
+
+    #[test]
+    fn an_icon_is_never_lost_on_its_tile() {
+        let grey = |l: f32| gpui_kit::hsla(0., 0., l, 1.);
+        for preset in &PRESETS {
+            let mut a = Appearance::default();
+            a.set_preset(preset.look, preset.dark, preset.key);
+            let p = Palette::themed(preset.dark, Kind::Air, false, preset.look, &a);
+            // White, middle and black. On the lighter grounds of some dark themes black is seen well enough.
+            let which = [1., 0.5, 0.].map(|l| lost(grey(l), &p));
+            match preset.key {
+                "night" => assert_eq!(which, [false, false, true]),
+                "paper" => assert_eq!(which, [true, false, false]),
+                _ => assert!(!which[1], "{}", preset.key),
+            }
+            for l in 0..=20 {
+                let icon = grey(l as f32 / 20.);
+                let tile = if lost(icon, &p) { OTHER_TILE } else { TILE };
+                let seen = theme::contrast(icon, theme::over(p.text.opacity(tile), p.bg_2));
+                assert!(seen >= 1.45, "{}: {l} of 20 stands {seen:.2} apart", preset.key);
+            }
+        }
+    }
 
     #[test]
     fn a_sheet_has_the_letters_of_a_short_ending() {
