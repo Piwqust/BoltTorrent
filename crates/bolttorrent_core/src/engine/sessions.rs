@@ -405,6 +405,7 @@ impl Shared {
             // Until the list is in (`tick`).
             hold_quiet_reads: true,
             dns_servers: binding.map_or_else(Vec::new, IntakeBinding::dns_servers),
+            system_dns: binding.is_some_and(|b| b.asks_system(settings.net.system_dns)),
             // an adapter without IPv6 (most Wi-Fi at home) can't take the dual-stack [::] sockets
             ipv4_only: binding.is_some_and(|b| b.adapter.ipv6.is_none()),
             fastresume: true,

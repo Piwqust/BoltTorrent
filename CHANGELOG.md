@@ -53,6 +53,12 @@ items into the signed update file. -->
 - When only your seeds go through a VPN and it is gone, **Settings → VPN** says that they wait for it. For a VPN whose name was never chosen by
   hand the page said that nothing goes through a VPN.
 
+### Network
+
+- Downloads tied to a network adapter can ask the system for the addresses of trackers: **Settings → Network → Ask the system for tracker
+  addresses**. It is for a proxy program such as Mihomo in TUN mode that lets no DNS out through your Ethernet or Wi-Fi, so trackers were never
+  found. Trackers and peers are still connected to through that adapter only. Off at first, never used with a VPN's adapter.
+
 ### Statistics and awards
 
 - The card over the chart opens and shuts softly when a day has more or less to tell, instead of jumping to another height.

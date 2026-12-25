@@ -26,7 +26,7 @@ const OPENS: [&str; 9] = ["open", "section", "tab", "pick", "mode", "rss", "q", 
 /// What no command line opens, only a press in a scene (`Glass::press_all`): a question over the
 /// files of a torrent, a dialog of the remote page. The presses go one after another: a name of
 /// `debug_selector`, or `=` and the English words (or the name) on screen; `^` is the right button.
-const PRESSED: [&str; 80] = [
+const PRESSED: [&str; 81] = [
     "mode=intake&press=speed-button",
     "mode=intake&press=speed-button+speed-down-number",
     "mode=intake&press=speed-button+speed-quiet",
@@ -83,6 +83,8 @@ const PRESSED: [&str; 80] = [
     "mode=intake&open=plugins&press=src-m-0",
     "open=settings&section=connections&press==Rarest downloads first",
     "open=settings&section=advanced&press==Read ahead",
+    // Downloads bound to Wi-Fi: who is asked for the names of trackers (issue #83).
+    "open=settings&section=network&press=set-intake-adapter-sel+set-intake-adapter-opt-2",
     // The VPN page in each of its states (issue #75), and what the window says of them.
     "open=settings&section=vpn&scenario=vpns",
     "open=settings&section=vpn&scenario=vpns&press=set-vpn-use-0",

@@ -60,6 +60,8 @@ pub(crate) struct IntakeBinding {
     pub dns: Option<Vec<SocketAddr>>,
     /// Every address on the adapter, not only the two in `adapter`.
     pub addresses: Vec<std::net::IpAddr>,
+    /// It is a VPN's.
+    pub vpn: bool,
 }
 
 impl IntakeBinding {
@@ -80,6 +82,12 @@ impl IntakeBinding {
             Some(servers) if !servers.is_empty() => servers.clone(),
             _ => vec![([1, 1, 1, 1], 53).into(), ([8, 8, 8, 8], 53).into()],
         }
+    }
+
+    /// Whether the system is asked for names instead, when that is `wanted` (`NetExtras::system_dns`).
+    /// Never through a VPN: the questions could leave beside it and tell which trackers are used.
+    pub fn asks_system(&self, wanted: bool) -> bool {
+        wanted && !self.vpn
     }
 }
 
@@ -179,7 +187,11 @@ pub(crate) fn intake_binding(name: &str) -> anyhow::Result<IntakeBinding> {
         if let Some(dns) = &mut dns {
             dns.retain(|server| !server.ip().is_unspecified() && (server.is_ipv4() || ipv6.is_some()));
         }
+        let vpn = adapter.of_ours || looks_like_vpn(&adapter.name, &adapter.description);
+        #[cfg(target_os = "linux")]
+        let vpn = vpn || adapter.is_tunnel();
         Ok(IntakeBinding {
+            vpn,
             adapter: AdapterInfo {
                 name: adapter.name,
                 index: adapter.index,
@@ -404,6 +416,7 @@ mod tests {
             adapter: adapter(ipv6),
             dns: Some(vec![([1, 1, 1, 1], 53).into()]),
             addresses: all.iter().flatten().map(|&ip| IpAddr::V6(ip)).collect(),
+            vpn: false,
         };
         let was = binding(v6(1), &[v6(1)]);
         assert!(was.still_holds(&binding(v6(2), &[v6(2), v6(1)])), "the old one is there too");
@@ -417,6 +430,20 @@ mod tests {
         assert!(was.still_holds(&other_dns));
         assert!(!other_dns.still_holds(&was));
         assert_eq!(other_dns.dns_servers().len(), 2);
+    }
+
+    /// Issue #83: only when asked for, and never beside a VPN.
+    #[test]
+    fn the_system_is_asked_for_names_only_past_an_ordinary_adapter() {
+        let of = |vpn| IntakeBinding {
+            adapter: AdapterInfo { name: "Ethernet".into(), index: 7, ipv4: None, ipv6: None },
+            dns: None,
+            addresses: Vec::new(),
+            vpn,
+        };
+        assert!(of(false).asks_system(true));
+        assert!(!of(false).asks_system(false));
+        assert!(!of(true).asks_system(true));
     }
 
     #[test]

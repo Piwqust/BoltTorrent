@@ -231,7 +231,8 @@ lead to: `ip route add default dev tun0 table 51820`.
 - In a container, the right `NET_RAW`, if the container's settings took it away
 - For downloads tied to an adapter, BoltTorrent asks systemd-resolved or NetworkManager for that adapter's DNS servers.
   Without them it takes from `/etc/resolv.conf` what is reached through the adapter, else 1.1.1.1 and 8.8.8.8, through the
-  adapter too. Air uses the `dns` line of the [configuration file](INSTALL.md#the-configuration-file)
+  adapter too. Air uses the `dns` line of the [configuration file](INSTALL.md#the-configuration-file). **Ask the system for
+  tracker addresses** in **Settings → Network** changes this for downloads on an ordinary adapter, never for a VPN's or for Air
 
 `tools/linux/leak-test.sh` in the source code checks all this with two small networks of its own, one behind a provider and
 one behind WireGuard: while the tunnel comes, changes, disappears and returns, the provider's side may see the tunnel's

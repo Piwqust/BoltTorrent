@@ -162,6 +162,7 @@ fn session_changes(a: &NetExtras, b: &NetExtras) -> bool {
         || a.stop_tracker_timeout_secs != b.stop_tracker_timeout_secs
         || a.validate_https_trackers != b.validate_https_trackers
         || a.system_proxy != b.system_proxy
+        || a.system_dns != b.system_dns
 }
 
 /// 20 random letters and digits: no client prefix a tracker or peer could read.
@@ -950,6 +951,7 @@ mod tests {
             },
             dns: None,
             addresses: Vec::new(),
+            vpn: false,
         });
         assert_eq!(tracker_binds(&binding, None), vec![lan[0]]);
     }
@@ -1028,5 +1030,6 @@ mod tests {
         assert!(!session_changes(&a, &b));
         b.anonymous = true;
         assert!(session_changes(&a, &b));
+        assert!(session_changes(&a, &NetExtras { system_dns: true, ..a.clone() }));
     }
 }

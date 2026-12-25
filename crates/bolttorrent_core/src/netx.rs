@@ -56,6 +56,10 @@ pub struct NetExtras {
     /// own go through the proxies of the environment, like other programs (`http_route`). Off,
     /// as in qBittorrent, which never reads them.
     pub system_proxy: bool,
+    /// Downloads bound to an ordinary adapter ask the system for the addresses of trackers, not
+    /// the adapter's DNS servers through it (issue #83). Their connections stay on the adapter.
+    /// Without an adapter the system is asked anyway; through a VPN it never is (`adapter.rs`).
+    pub system_dns: bool,
 }
 
 impl Default for NetExtras {
@@ -78,6 +82,7 @@ impl Default for NetExtras {
             reannounce_on_address_change: false,
             validate_https_trackers: true,
             system_proxy: false,
+            system_dns: false,
         }
     }
 }

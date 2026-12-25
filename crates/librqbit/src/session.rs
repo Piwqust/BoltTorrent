@@ -714,6 +714,9 @@ pub struct SessionOptions {
     /// DNS servers used for tracker hostnames when `bind_device_name` is set. The queries are
     /// sent through the bound adapter. Defaults to 1.1.1.1 when empty.
     pub dns_servers: Vec<std::net::SocketAddr>,
+    /// BoltTorrent (issue #83): with `bind_device_name`, names are asked of the system instead of
+    /// `dns_servers`, by whatever way it takes. Connections stay on the adapter.
+    pub system_dns: bool,
 
     /// Override the client name and version used in User-Agent headers and
     /// peer extended handshakes. Defaults to "rqbit X.Y.Z".
@@ -783,6 +786,7 @@ impl Default for SessionOptions {
             ipv4_only: false,
             seed_only: false,
             dns_servers: Vec::new(),
+            system_dns: false,
             client_name_and_version: None,
             encryption: Default::default(),
             tracker_options: Default::default(),
@@ -1097,9 +1101,14 @@ impl Session {
                 if dns.is_empty() {
                     dns.push(std::net::SocketAddr::from(([1, 1, 1, 1], 53)));
                 }
+                let names = if opts.system_dns {
+                    crate::bound_net::Names::System
+                } else {
+                    crate::bound_net::Names::Servers(dns)
+                };
                 crate::bound_net::BoundTrackerNet::new_with_tracker_tls(
                     bd.clone(),
-                    dns,
+                    names,
                     client_name_and_version.clone(),
                     proxy_config.clone(),
                     opts.accept_invalid_tracker_certs,
@@ -1116,8 +1125,7 @@ impl Session {
                     i2p: i2p.clone(),
                 });
 
-            // Bound to an adapter, the DHT resolves its bootstrap names through the adapter's
-            // DNS client too, never through the system resolver.
+            // Bound to an adapter, the DHT resolves its bootstrap names as the trackers' are.
             let dht_resolver = bound_net
                 .clone()
                 .map(|net| net as Arc<dyn dht::BootstrapResolver>);

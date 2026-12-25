@@ -915,6 +915,10 @@ impl SettingsView {
                     current.is_some() && !chosen_vpn && snap.through.is_none(),
                     cx.listener(move |this, _, _, cx| this.set_adapter(None, current.clone(), cx)),
                 );
+        // Without an adapter the system is asked anyway, through a VPN never. One that is not there now
+        // may be a VPN's: those take their adapters away.
+        let ordinary = adapters.iter().any(|a| !a.vpn && s.intake_adapter.as_ref() == Some(&a.name));
+        let system_dns = ordinary.then(|| self.system_dns_row(p, window, cx));
         // The port: the same row as Air's (a box and «Задать»).
         let title = L("Port for incoming peers", "Порт для входящих");
         let row = ui::Row::new("set-in-port-row", title)
@@ -952,7 +956,8 @@ impl SettingsView {
             .row(session)
             .row(intake_port)
             .rows(reach)
-            .row(intake_adapter);
+            .row(intake_adapter)
+            .rows(system_dns);
 
         // ---- peers --------------------------------------------------------------------------
         let net = net_of(s, Kind::Intake);

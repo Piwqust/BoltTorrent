@@ -116,6 +116,7 @@ const NAMES: &[(&str, &str, &str, As)] = &[
     ("net.max_http_announces", "Tracker requests at once", "Запросов к\u{a0}трекерам одновременно", Plain),
     ("net.reannounce_on_address_change", "Tell trackers a new IP or port", "Сообщать трекерам новый IP или порт", Plain),
     ("net.stop_tracker_timeout_secs", "Wait for trackers on stop", "Ждать трекеры при остановке", Secs),
+    ("net.system_dns", "Ask the system for tracker addresses", "Узнавать адреса трекеров у\u{a0}системы", Plain),
     ("net.system_proxy", "Use the system proxy (HTTP_PROXY, HTTPS_PROXY)", "Использовать системный прокси (HTTP_PROXY, HTTPS_PROXY)", Plain),
     ("net.tracker_enabled", "A tracker on this computer", "Свой трекер на этом компьютере", Plain),
     ("net.tracker_port", "Tracker port", "Порт трекера", Plain),

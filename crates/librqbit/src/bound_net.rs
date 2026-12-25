@@ -3,7 +3,9 @@
 //! The system resolver cannot be pinned to an adapter, nor `reqwest` on Windows, so for
 //! "bind to adapter" mode trackers get their own small HTTP client and DNS client built
 //! on sockets that are bound to the adapter (see `BindDevice`). Nothing here ever falls
-//! back to the default route: when the adapter is gone, connecting fails.
+//! back to the default route: when the adapter is gone, connecting fails. The one thing that
+//! may go another way, and only when asked for, is the question what a name's address is
+//! (`Names::System`); the connection to that address still goes through the adapter.
 
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -32,6 +34,7 @@ use crate::stream_connect::SocksProxyConfig;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const DNS_TIMEOUT: Duration = Duration::from_secs(3);
+const SYSTEM_DNS_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_BODY: usize = 4 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 3;
 /// How long a connection to a tracker is kept for the next announce there. A long list that starts
@@ -39,10 +42,20 @@ const MAX_REDIRECTS: usize = 3;
 /// those that come one by one afterwards have a connection each.
 const KEEP: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 
+/// Who is asked for the address of a name.
+#[derive(Debug, Clone)]
+pub(crate) enum Names {
+    /// These servers, through the adapter.
+    Servers(Vec<SocketAddr>),
+    /// The system, which asks whom and by which way it likes (issue #83): a TUN proxy with strict
+    /// routing lets no question out through the card.
+    System,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct BoundTrackerNet {
     device: BindDevice,
-    dns_servers: Vec<SocketAddr>,
+    names: Names,
     user_agent: String,
     proxy: Option<SocksProxyConfig>,
     /// Announces (`TrackerNet::http_get`) accept an HTTPS certificate that does not check out.
@@ -55,23 +68,23 @@ impl BoundTrackerNet {
     #[allow(dead_code)]
     pub fn new(
         device: BindDevice,
-        dns_servers: Vec<SocketAddr>,
+        names: Names,
         user_agent: String,
         proxy: Option<SocksProxyConfig>,
     ) -> Arc<Self> {
-        Self::new_with_tracker_tls(device, dns_servers, user_agent, proxy, false)
+        Self::new_with_tracker_tls(device, names, user_agent, proxy, false)
     }
 
     pub fn new_with_tracker_tls(
         device: BindDevice,
-        dns_servers: Vec<SocketAddr>,
+        names: Names,
         user_agent: String,
         proxy: Option<SocksProxyConfig>,
         insecure_tracker_tls: bool,
     ) -> Arc<Self> {
         Arc::new(Self {
             device,
-            dns_servers,
+            names,
             user_agent,
             proxy,
             insecure_tracker_tls,
@@ -107,7 +120,7 @@ impl BoundTrackerNet {
             .proxy
             .as_ref()
             .context("missing SOCKS proxy configuration")?;
-        let ips = resolve_host(&self.device, &self.dns_servers, &proxy.host).await?;
+        let ips = resolve_host(&self.device, &self.names, &proxy.host).await?;
         let stream = connect_any(&self.device, &ips, proxy.port).await?;
         let negotiate = async {
             if let Some((username, password)) = proxy.username_password.as_ref() {
@@ -239,7 +252,7 @@ impl BoundTrackerNet {
             self.connect_proxy((*name, port)).await?
         } else {
             let ips = match &host {
-                Host::Domain(name) => resolve_host(&self.device, &self.dns_servers, name).await?,
+                Host::Domain(name) => resolve_host(&self.device, &self.names, name).await?,
                 Host::Ipv4(ip) => vec![IpAddr::V4(*ip)],
                 Host::Ipv6(ip) => vec![IpAddr::V6(*ip)],
             };
@@ -490,12 +503,12 @@ impl TrackerNet for BoundTrackerNet {
 
     fn resolve(&self, host: String) -> BoxFuture<'static, anyhow::Result<Vec<IpAddr>>> {
         let device = self.device.clone();
-        let dns = self.dns_servers.clone();
-        Box::pin(async move { resolve_host(&device, &dns, &host).await })
+        let names = self.names.clone();
+        Box::pin(async move { resolve_host(&device, &names, &host).await })
     }
 }
 
-/// DHT bootstrap names are resolved by the same adapter-bound DNS client as tracker names.
+/// DHT bootstrap names are resolved the same way as tracker names.
 impl dht::BootstrapResolver for BoundTrackerNet {
     fn resolve(&self, host: String) -> BoxFuture<'static, anyhow::Result<Vec<IpAddr>>> {
         TrackerNet::resolve(self, host)
@@ -538,13 +551,21 @@ const QTYPE_AAAA: u16 = 28;
 
 async fn resolve_host(
     device: &BindDevice,
-    dns: &[SocketAddr],
+    names: &Names,
     host: &str,
 ) -> anyhow::Result<Vec<IpAddr>> {
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(vec![ip]);
     }
     let host = host.trim_end_matches('.');
+    let dns = match names {
+        Names::Servers(servers) => servers,
+        Names::System => {
+            return ask_system(device, host)
+                .await
+                .with_context(|| format!("could not resolve {host} with the system's DNS"));
+        }
+    };
     let mut ips = Vec::new();
     let mut last_err = None;
     let mut qtypes = Vec::new();
@@ -567,6 +588,40 @@ async fn resolve_host(
     }
     Err(last_err.unwrap_or_else(|| anyhow::anyhow!("no DNS server configured")))
         .with_context(|| format!("could not resolve {host} through the adapter"))
+}
+
+async fn ask_system(device: &BindDevice, host: &str) -> anyhow::Result<Vec<IpAddr>> {
+    let found = timeout(SYSTEM_DNS_TIMEOUT, tokio::net::lookup_host((host, 0)))
+        .await
+        .context("the system did not answer in time")??;
+    reachable(
+        found.map(|a| a.ip()).collect(),
+        device.ipv4().is_some(),
+        device.ipv6().is_some(),
+    )
+}
+
+/// The addresses the adapter can connect to, IPv4 first as `resolve_host` gives them.
+fn reachable(mut found: Vec<IpAddr>, ipv4: bool, ipv6: bool) -> anyhow::Result<Vec<IpAddr>> {
+    found.retain(|ip| if ip.is_ipv4() { ipv4 } else { ipv6 });
+    let any = !found.is_empty();
+    // Proxies in "fake-ip" mode answer with an address of their own, which leads somewhere only
+    // through their tunnel: from the adapter it would be a connection that times out.
+    found.retain(|ip| !matches!(ip, IpAddr::V4(v4) if made_up(*v4)));
+    if found.is_empty() {
+        if any {
+            bail!("the system gave a made-up address of a proxy (fake-ip mode), not the real one");
+        }
+        bail!("no address the adapter can connect to");
+    }
+    found.sort_by_key(IpAddr::is_ipv6);
+    Ok(found)
+}
+
+/// 198.18.0.0/15: set aside for measuring networks, nobody on the Internet has one.
+fn made_up(ip: Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    a == 198 && b & 0xFE == 18
 }
 
 fn build_query(id: u16, host: &str, qtype: u16) -> anyhow::Result<Vec<u8>> {
@@ -777,7 +832,7 @@ mod tests {
                 });
             }
         });
-        let net = BoundTrackerNet::new(loopback(), vec![], "test".to_owned(), None);
+        let net = BoundTrackerNet::new(loopback(), Names::Servers(vec![]), "test".to_owned(), None);
         let ask = async || TrackerNet::http_get(&*net, url.clone()).await.unwrap().body;
         for connections in [1, 1, 1, 2, 3, 3, 3] {
             assert_eq!(ask().await, b"de");
@@ -873,7 +928,7 @@ mod tests {
         for insecure in [false, true] {
             let net = BoundTrackerNet::new_with_tracker_tls(
                 device.clone(),
-                vec![],
+                Names::Servers(vec![]),
                 "test".to_owned(),
                 None,
                 insecure,
@@ -892,6 +947,42 @@ mod tests {
             assert_eq!(answer.is_ok(), insecure, "{:?}", answer.err());
         }
         assert_eq!(asked.load(Ordering::SeqCst), 0, "asked outside the adapter");
+    }
+
+    /// Issue #83: the name is asked of the system, the connection stays on the adapter.
+    #[tokio::test]
+    async fn the_system_can_be_asked_for_names() {
+        let tracker = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://localhost:{}/announce", tracker.local_addr().unwrap().port());
+        let url = Url::parse(&url).unwrap();
+        let from = tokio::spawn(async move {
+            let (mut s, from) = tracker.accept().await.unwrap();
+            let _ = s.read(&mut [0u8; 2048]).await;
+            let ok = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nde";
+            s.write_all(ok).await.unwrap();
+            from.ip()
+        });
+        let net = |names| BoundTrackerNet::new(loopback(), names, "test".to_owned(), None);
+
+        // Nobody to ask through the adapter: the system is not asked instead.
+        let refused = TrackerNet::http_get(&*net(Names::Servers(vec![])), url.clone()).await;
+        assert!(refused.is_err());
+
+        let answer = TrackerNet::http_get(&*net(Names::System), url).await.unwrap();
+        assert_eq!((answer.status, answer.body.as_slice()), (200, &b"de"[..]));
+        assert!(from.await.unwrap().is_loopback());
+    }
+
+    #[test]
+    fn an_address_of_the_systems_has_to_lead_somewhere_from_the_adapter() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let both = vec![ip("2001:db8::1"), ip("203.0.113.5")];
+        assert_eq!(reachable(both.clone(), true, true).unwrap(), [both[1], both[0]]);
+        assert_eq!(reachable(both.clone(), true, false).unwrap(), [both[1]]);
+        assert!(reachable(vec![both[0]], true, false).is_err());
+        let e = reachable(vec![ip("198.18.0.7"), ip("198.19.255.1")], true, true).unwrap_err();
+        assert!(e.to_string().contains("fake-ip"), "{e}");
+        assert!(reachable(vec![ip("198.20.0.1"), ip("198.17.0.1")], true, true).is_ok());
     }
 
     #[test]

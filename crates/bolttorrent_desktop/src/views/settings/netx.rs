@@ -669,6 +669,45 @@ impl SettingsView {
         .help(Term::Anonymous)
     }
 
+    /// Network, under the adapter the downloads are bound to: who is asked for the addresses of
+    /// trackers (issue #83).
+    pub(super) fn system_dns_row(
+        &mut self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ui::Row {
+        let Some(view) = self.net.form.view.clone() else {
+            if self.net.form.failed {
+                return self.retry_row(
+                    "set-net-sysdns-retry",
+                    L(
+                        "Couldn't read who is asked for tracker addresses",
+                        "Не удалось прочитать, у\u{a0}кого узнавать адреса трекеров",
+                    ),
+                    p,
+                    cx,
+                    |this, cx| this.load_net_extras(cx),
+                );
+            }
+            return Self::loading_row("set-net-sysdns-loading");
+        };
+        self.form_switch::<NetBox>(
+            "set-net-sysdns",
+            |s| &mut s.system_dns,
+            &view.settings,
+            L("Ask the system for tracker addresses", "Узнавать адреса трекеров у\u{a0}системы"),
+            L(
+                "For when a proxy program (TUN) lets no DNS out through this adapter and trackers don't answer. Trackers and peers are still connected to through the adapter only.",
+                "Если программа-прокси (TUN) не выпускает DNS через этот адаптер и трекеры не отвечают. Соединения с\u{a0}трекерами и\u{a0}пирами всё равно идут только через адаптер.",
+            ),
+            p,
+            window,
+            cx,
+        )
+        .keywords("dns resolver system tun strict route mihomo clash sing-box днс резолвер имена")
+    }
+
     /// Privacy, under the SOCKS5 proxy: the proxy the environment gives every program
     /// (HTTP_PROXY, HTTPS_PROXY), which BoltTorrent leaves alone unless this is on.
     pub(super) fn system_proxy_row(

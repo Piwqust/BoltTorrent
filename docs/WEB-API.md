@@ -184,6 +184,7 @@ and changes nothing.
 | --- | --- |
 | `bolttorrent_incomplete_files_ext` | the ending of unfinished files, such as `.part`; `incomplete_files_ext` turns it on and off |
 | `bolttorrent_use_system_proxy` | use the proxy of `HTTP_PROXY` and `HTTPS_PROXY` |
+| `bolttorrent_use_system_dns` | downloads tied to a network adapter ask the system for the addresses of trackers |
 | `bolttorrent_verify_on_upload` | seed at once and check each piece on its first upload |
 | `bolttorrent_read_mode` | the read cache: `off`, `asked`, `ahead` or `whole`. qBittorrent's `disk_cache` turns it on and sets its memory, 0 turns it off |
 | `bolttorrent_read_cache_mib` | its memory, 1 to 4096 MiB |

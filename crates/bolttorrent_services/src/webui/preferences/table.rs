@@ -448,6 +448,8 @@ pub(super) const NET: &[Pref<NetExtras>] = &[
     pref!("validate_https_tracker_certificate", validate_https_trackers),
     // BoltTorrent's own: "Use the system proxy (HTTP_PROXY, HTTPS_PROXY)".
     pref!("bolttorrent_use_system_proxy", system_proxy),
+    // Also its own: "Ask the system for tracker addresses", for downloads bound to an adapter.
+    pref!("bolttorrent_use_system_dns", system_dns),
 ];
 
 /// The Web UI's own settings. A new password (`web_ui_password`) is told nowhere.
