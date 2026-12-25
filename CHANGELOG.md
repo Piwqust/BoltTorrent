@@ -21,6 +21,7 @@ items into the signed update file. -->
 - The planet of **Ten terabytes** has new scenes. Its moon draws the ring. Under the pointer the storm on it opens and is an eye, or the moon
   jumps onto the ring and rides it like a roller coaster.
 - The balloon of **A hundred gigabytes** has a second play: a gull sits down on top of it, and it sinks.
+- The galaxy of **A hundred terabytes** has a second play: two jets of light shoot out of its core.
 
 ## 2.8.2 — 2026-12-25
 
