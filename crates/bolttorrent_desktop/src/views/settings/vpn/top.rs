@@ -354,7 +354,7 @@ impl SettingsView {
                 L("Only my seeds", "Только мои раздачи"),
                 // Who has Air on knows what it is.
                 if self.air_on(cx) {
-                    L("What you seed in Air. Downloads go as usual", "То, что вы раздаёте в\u{a0}Эфире. Загрузки как обычно")
+                    L("What you seed in Air. Downloads go as usual", "Ваши раздачи в\u{a0}Эфире. Загрузки как обычно")
                 } else {
                     L(
                         "What you seed in Air, the network for your own torrents. Downloads go as usual",

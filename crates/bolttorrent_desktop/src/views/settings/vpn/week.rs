@@ -326,13 +326,20 @@ impl SettingsView {
     }
 }
 
+/// The cells of a strip `w` wide, with a little air between them. The last one ends where the strip does: there is now.
+fn cells(w: f32) -> Vec<(f32, f32)> {
+    const AIR: f32 = 2.;
+    let n = [CELLS, CELLS / 2, CELLS / 3].into_iter().find(|n| w / *n as f32 >= 6.).unwrap_or(CELLS / 6);
+    let step = (w + AIR) / n as f32;
+    (0..n).map(|i| (step * i as f32, step * (i + 1) as f32 - AIR)).collect()
+}
+
 /// The parts over the ground, in cells of two hours: what is seen through is not known.
 fn draw(b: Bounds<Pixels>, parts: &[(Part, gpui_kit::Hsla)], ground: gpui_kit::Hsla, now: u64, window: &mut Window) {
     let snap = Snap::new(window);
     let (left, w) = (b.left().as_f32(), b.size.width.as_f32());
     let (top, bottom) = (b.top().as_f32(), b.bottom().as_f32());
-    let n = [CELLS, CELLS / 2, CELLS / 3].into_iter().find(|n| w / *n as f32 >= 6.).unwrap_or(CELLS / 6);
-    let cell = |i: usize| (w * i as f32 / n as f32, w * (i + 1) as f32 / n as f32 - 2.);
+    let cells = cells(w);
     let bad = |p: &Part| matches!(p.was, Was::Gone(_) | Was::Open);
     let losses: Vec<_> = parts.iter().filter(|(p, _)| bad(p)).map(|(p, ink)| (place(p, w, now), *ink)).collect();
     // What of a cell is not under a loss: a loss can be drawn wider than it was, with a little air at its sides.
@@ -351,11 +358,11 @@ fn draw(b: Bounds<Pixels>, parts: &[(Part, gpui_kit::Hsla)], ground: gpui_kit::H
         }
     };
     let quiet: Vec<_> = parts.iter().filter(|(p, _)| !bad(p)).map(|(p, ink)| (place(p, w, now), *ink)).collect();
-    for (x0, x1) in (0..n).map(cell) {
+    for &(x0, x1) in &cells {
         put(x0, x1, ground);
         for ((from, to), ink) in &quiet {
             // Of a long part no splinter is left in the next cell.
-            let least = if to - from < SPLINTER { 0. } else { SPLINTER };
+            let least = if to - from <= LEAST { 0. } else { SPLINTER };
             if to.min(x1) - from.max(x0) > least {
                 put(x0.max(*from), x1.min(*to), *ink);
             }
@@ -363,11 +370,11 @@ fn draw(b: Bounds<Pixels>, parts: &[(Part, gpui_kit::Hsla)], ground: gpui_kit::H
     }
     for ((from, to), ink) in losses {
         // Shorter than a cell it is one piece, wherever the air between two cells is.
-        if to - from <= w / n as f32 {
+        if to - from <= w / cells.len() as f32 {
             snap.rect(window, [left + from, top, left + to, bottom], [2.; 4], ink);
             continue;
         }
-        for (x0, x1) in (0..n).map(cell).filter(|(x0, x1)| to.min(*x1) - from.max(*x0) > SPLINTER) {
+        for (x0, x1) in cells.iter().filter(|(x0, x1)| to.min(*x1) - from.max(*x0) > SPLINTER) {
             snap.rect(window, [left + x0.max(from), top, left + x1.min(to), bottom], [2.; 4], ink);
         }
     }
@@ -428,6 +435,12 @@ mod tests {
         // One that began this second is at the very end, and no wider than the strip.
         let new = Part { from: now, to: now, was: Was::Gone(Whose::All), now: true };
         assert_eq!(place(&new, 840., now), (836., 840.));
+        // And so is one that was turned on a moment ago: the last cell ends with the strip.
+        assert_eq!(place(&Part { was: Was::On, ..new }, 840., now), (836., 840.));
+        for (w, n) in [(840., 84), (400., 42), (120., 14)] {
+            let cells = cells(w);
+            assert!(cells.len() == n && (cells.last().unwrap().1 - w).abs() < 0.01, "{w}: {}", cells.len());
+        }
     }
 
     #[test]
