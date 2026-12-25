@@ -1,7 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     num::NonZeroIsize,
     path::PathBuf,
     rc::{Rc, Weak},
@@ -100,7 +100,6 @@ pub(crate) struct WindowsWindowInner {
     platform: Weak<WindowsPlatformInner>,
     pub(crate) destroyed: Cell<bool>,
     pub(crate) dialog_owner: Rc<crate::dialog::DialogOwner>,
-    drop_target_helper: IDropTargetHelper,
     pub(crate) state: WindowsWindowState,
     system_settings: WindowsSystemSettings,
     pub(crate) handle: AnyWindowHandle,
@@ -298,7 +297,6 @@ impl WindowsWindowInner {
             platform: context.platform.clone(),
             destroyed: Cell::new(false),
             dialog_owner: crate::dialog::DialogOwner::new(hwnd),
-            drop_target_helper: context.drop_target_helper.clone(),
             state,
             handle: context.handle,
             hide_title_bar: context.hide_title_bar,
@@ -440,7 +438,6 @@ struct WindowCreateContext {
     executor: ForegroundExecutor,
     current_cursor: Option<HCURSOR>,
     cursor_visible: Arc<AtomicBool>,
-    drop_target_helper: IDropTargetHelper,
     validation_number: usize,
     main_receiver: PriorityQueueReceiver<RunnableVariant>,
     platform_window_handle: HWND,
@@ -470,7 +467,6 @@ impl WindowsWindow {
             executor,
             current_cursor,
             cursor_visible,
-            drop_target_helper,
             validation_number,
             main_receiver,
             platform_window_handle,
@@ -555,7 +551,6 @@ impl WindowsWindow {
             executor,
             current_cursor,
             cursor_visible,
-            drop_target_helper,
             validation_number,
             main_receiver,
             platform_window_handle,
@@ -1198,9 +1193,19 @@ impl accesskit::ActionHandler for A11yActionHandler {
 }
 
 #[implement(IDropTarget)]
-struct WindowsDragDropHandler(pub Rc<WindowsWindowInner>);
+struct WindowsDragDropHandler(
+    pub Rc<WindowsWindowInner>,
+    /// BoltTorrent: Explorer's own code, which draws what is dragged. It brings a dozen of Explorer's
+    /// libraries along, so it comes when something is dragged over the window.
+    OnceCell<Option<IDropTargetHelper>>,
+);
 
 impl WindowsDragDropHandler {
+    fn helper(&self) -> Option<&IDropTargetHelper> {
+        let make = || unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) };
+        self.1.get_or_init(|| make().log_err()).as_ref()
+    }
+
     fn handle_drag_drop(&self, input: PlatformInput) {
         if let Some(mut func) = self.0.state.callbacks.input.take() {
             func(input);
@@ -1261,10 +1266,11 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
             } else {
                 *pdweffect = DROPEFFECT_NONE;
             }
-            self.0
-                .drop_target_helper
-                .DragEnter(self.0.hwnd, idata_obj, &cursor_position, *pdweffect)
-                .log_err();
+            if let Some(helper) = self.helper() {
+                helper
+                    .DragEnter(self.0.hwnd, idata_obj, &cursor_position, *pdweffect)
+                    .log_err();
+            }
         }
         Ok(())
     }
@@ -1278,10 +1284,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         let mut cursor_position = POINT { x: pt.x, y: pt.y };
         unsafe {
             *pdweffect = DROPEFFECT_COPY;
-            self.0
-                .drop_target_helper
-                .DragOver(&cursor_position, *pdweffect)
-                .log_err();
+            if let Some(helper) = self.helper() {
+                helper.DragOver(&cursor_position, *pdweffect).log_err();
+            }
             ScreenToClient(self.0.hwnd, &mut cursor_position)
                 .ok()
                 .log_err();
@@ -1300,8 +1305,8 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
     }
 
     fn DragLeave(&self) -> windows::core::Result<()> {
-        unsafe {
-            self.0.drop_target_helper.DragLeave().log_err();
+        if let Some(helper) = self.helper() {
+            unsafe { helper.DragLeave() }.log_err();
         }
         let input = PlatformInput::FileDrop(FileDropEvent::Exited);
         self.handle_drag_drop(input);
@@ -1320,10 +1325,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         let mut cursor_position = POINT { x: pt.x, y: pt.y };
         unsafe {
             *pdweffect = DROPEFFECT_COPY;
-            self.0
-                .drop_target_helper
-                .Drop(idata_obj, &cursor_position, *pdweffect)
-                .log_err();
+            if let Some(helper) = self.helper() {
+                helper.Drop(idata_obj, &cursor_position, *pdweffect).log_err();
+            }
             ScreenToClient(self.0.hwnd, &mut cursor_position)
                 .ok()
                 .log_err();
@@ -1571,7 +1575,7 @@ fn get_module_handle() -> HMODULE {
 
 fn register_drag_drop(window: &Rc<WindowsWindowInner>) -> Result<()> {
     let window_handle = window.hwnd;
-    let handler = WindowsDragDropHandler(window.clone());
+    let handler = WindowsDragDropHandler(window.clone(), OnceCell::new());
     // The lifetime of `IDropTarget` is handled by Windows, it won't release until
     // we call `RevokeDragDrop`.
     // So, it's safe to drop it here.

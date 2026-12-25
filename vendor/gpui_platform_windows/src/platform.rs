@@ -1,5 +1,5 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     ffi::{OsStr, OsString},
     os::windows::ffi::{OsStrExt as _, OsStringExt as _},
     path::{Path, PathBuf},
@@ -62,11 +62,11 @@ pub struct WindowsPlatform {
     // The below members will never change throughout the entire lifecycle of the app.
     /// Created with `headless()`: never windowed, and without a real text system.
     headless: bool,
-    icon: HICON,
+    /// BoltTorrent: read with the first window. A program that starts in the tray may never open one.
+    icon: OnceCell<HICON>,
     background_executor: BackgroundExecutor,
     foreground_executor: ForegroundExecutor,
     text_system: Arc<dyn PlatformTextSystem>,
-    drop_target_helper: Option<IDropTargetHelper>,
     handle: HWND,
     suspend_resume_notification: RefCell<Option<HPOWERNOTIFY>>,
     power_saving_notification: RefCell<Option<HPOWERNOTIFY>>,
@@ -270,27 +270,13 @@ impl WindowsPlatform {
         let foreground_executor = ForegroundExecutor::new(dispatcher);
         let system_notifications = SystemNotificationState::new(&foreground_executor);
 
-        let drop_target_helper: Option<IDropTargetHelper> = if !headless {
-            Some(unsafe {
-                CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER)
-                    .context("Error creating drop target helper.")?
-            })
-        } else {
-            None
-        };
-        let icon = if !headless {
-            load_icon().unwrap_or_default()
-        } else {
-            HICON::default()
-        };
-
         Ok(Self {
             inner,
             handle,
             raw_window_handles,
             initial_windowing: RefCell::new(None),
             headless,
-            icon,
+            icon: OnceCell::new(),
             background_executor,
             foreground_executor,
             text_system,
@@ -298,7 +284,6 @@ impl WindowsPlatform {
             power_saving_notification: RefCell::new(None),
             windows_build_number: windows_build_number(),
             has_package_identity: has_package_identity(),
-            drop_target_helper,
             app_identity: RefCell::new(None),
             system_notifications: RefCell::new(system_notifications),
         })
@@ -322,14 +307,10 @@ impl WindowsPlatform {
         let graphics = self.inner.state.graphics.borrow();
         let graphics = graphics.as_ref().context("cannot open windows while headless")?;
         Ok(WindowCreationInfo {
-            icon: self.icon,
+            icon: *self.icon.get_or_init(|| load_icon().unwrap_or_default()),
             executor: self.foreground_executor.clone(),
             current_cursor: self.inner.state.current_cursor.get(),
             cursor_visible: self.inner.state.cursor_visible.clone(),
-            drop_target_helper: self
-                .drop_target_helper
-                .clone()
-                .context("Windows drag-and-drop helper is unavailable")?,
             validation_number: self.inner.validation_number,
             main_receiver: self.inner.main_receiver.clone(),
             platform_window_handle: self.handle,
@@ -1586,7 +1567,6 @@ pub(crate) struct WindowCreationInfo {
     pub(crate) executor: ForegroundExecutor,
     pub(crate) current_cursor: Option<HCURSOR>,
     pub(crate) cursor_visible: Arc<AtomicBool>,
-    pub(crate) drop_target_helper: IDropTargetHelper,
     pub(crate) validation_number: usize,
     pub(crate) main_receiver: PriorityQueueReceiver<RunnableVariant>,
     pub(crate) platform_window_handle: HWND,
