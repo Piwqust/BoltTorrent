@@ -226,6 +226,7 @@ struct ManagePeerArgs {
 
 impl ManagePeerArgs {
     /// The box is gone when this ends.
+    #[allow(clippy::boxed_local)] // it comes in one: a future has no room for it
     fn unboxed(self: Box<Self>) -> Self {
         *self
     }
@@ -233,6 +234,7 @@ impl ManagePeerArgs {
 
 impl CheckedIncomingConnection {
     /// The connection after the handshakes. The box is gone when this ends.
+    #[allow(clippy::boxed_local)]
     fn into_args(
         self: Box<Self>,
         outgoing_chan: crate::channel::Receiver<WriterRequest>,

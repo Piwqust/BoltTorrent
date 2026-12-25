@@ -824,14 +824,15 @@ impl TorrentStateLive {
             };
             // BoltTorrent: the wait for a place may have been long: it goes to a peer we call back
             // (issue #51), if there is one by now.
-            while !called {
-                let Some(first) = state.to_dial.lock().called.pop_front() else {
-                    break;
-                };
-                if state.may_dial(first)? {
-                    let later = std::mem::replace(&mut addr, first);
-                    state.to_dial.lock().others.push_front(later);
-                    break;
+            if !called {
+                loop {
+                    let first = state.to_dial.lock().called.pop_front();
+                    let Some(first) = first else { break };
+                    if state.may_dial(first)? {
+                        let later = std::mem::replace(&mut addr, first);
+                        state.to_dial.lock().others.push_front(later);
+                        break;
+                    }
                 }
             }
             // BoltTorrent: the last thing before the call; the wait for a place is over.

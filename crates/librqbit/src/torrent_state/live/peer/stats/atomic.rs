@@ -27,23 +27,21 @@ pub(crate) struct PeerCountersAtomic {
 
 impl PeerCountersAtomic {
     const fn new() -> Self {
-        const NONE: AtomicU32 = AtomicU32::new(0);
-        const NOTHING: AtomicU64 = AtomicU64::new(0);
         Self {
-            fetched_bytes: NOTHING,
-            uploaded_bytes: NOTHING,
-            total_time_connecting_ms: NOTHING,
-            incoming_connections: NONE,
-            outgoing_connection_attempts: NONE,
-            outgoing_connections: NONE,
-            errors: NONE,
-            fetched_chunks: NONE,
-            downloaded_and_checked_pieces: NONE,
-            downloaded_and_checked_bytes: NOTHING,
-            total_piece_download_ms: NOTHING,
-            times_stolen_from_me: NONE,
-            times_i_stole: NONE,
-            encrypted_connections: NONE,
+            fetched_bytes: AtomicU64::new(0),
+            uploaded_bytes: AtomicU64::new(0),
+            total_time_connecting_ms: AtomicU64::new(0),
+            incoming_connections: AtomicU32::new(0),
+            outgoing_connection_attempts: AtomicU32::new(0),
+            outgoing_connections: AtomicU32::new(0),
+            errors: AtomicU32::new(0),
+            fetched_chunks: AtomicU32::new(0),
+            downloaded_and_checked_pieces: AtomicU32::new(0),
+            downloaded_and_checked_bytes: AtomicU64::new(0),
+            total_piece_download_ms: AtomicU64::new(0),
+            times_stolen_from_me: AtomicU32::new(0),
+            times_i_stole: AtomicU32::new(0),
+            encrypted_connections: AtomicU32::new(0),
         }
     }
 
