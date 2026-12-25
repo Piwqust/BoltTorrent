@@ -25,11 +25,12 @@ def cloud(t, x, y, k, d=None, squash=None, colour="#dfe9f7", parent=None, o=100,
 ENVELOPE = ((0, 32), (84, 53), (138, 112), (145, 184), (100, 266), (38, 328))
 
 
-@trophy("up_100g", fit=(0.985, (256, 256)), acts=True, plays=True)
+@trophy("up_100g", fit=(0.985, (256, 256)), acts=True, plays=2)
 def balloon(t):
     """A balloon comes floating out of the distance, the burner roars and lights it up from inside, and it hangs
     there and slowly turns. Touched, it is off for a jump: a cloud hurries in under the basket, and the balloon bounces on it as
-    on a trampoline, three times and each time lower."""
+    on a trampoline, three times and each time lower. Or a fat gull comes down on its crown: the balloon sinks under it, the gull
+    looks at us, makes itself comfortable with one more hop, and when it flies off the balloon shoots up after it."""
     neck, tilt = 328, 15
     hits = (42, 76, 101)
     # Everything on it is there six times round, so a sixth of a turn closes the loop.
@@ -55,7 +56,17 @@ def balloon(t):
         side = act(t, (0, 0), (25, -6), (a, 0), (a + 22, 12), (b, 2), (b + 16, -8), (e, 0), (END, 0))
         sat = act(t, (0, 0), (a - 1, 0, "out"), (a + 5, 0.30), (a + 13, -0.13), (a + 22, 0.05), (b - 1, 0, "out"), (b + 4, 0.22), (b + 11, -0.09), (b + 19, 0.03), (e - 1, 0, "out"), (e + 5, 0.13), (e + 14, -0.05), (e + 24, 0), (END, 0))
         soft = act(t, (0, 0), (8, 0.03), (24, -0.02), (a - 2, -0.045, "out"), (a + 6, 0.085), (a + 16, -0.05), (a + 26, 0), (b - 2, -0.03, "out"), (b + 5, 0.06), (b + 14, -0.035), (e - 2, 0, "out"), (e + 6, 0.035), (e + 18, -0.012), (e + 32, 0), (END, 0))
-    root = pose(t, "float", None, (CX, 250), d=lambda f: (side(f), lift(f) + bob(f)), k=far, r=lambda f: -0.16 * side(f) + lull(f), squash=soft if t.plays else None, step=3 if t.enters else [*range(0, 157, 2), *range(160, END, 5)] if t.plays else swing())
+    sits, hops, again_, flies = 34, 62, 78, 98
+    if t.again:
+        # It gives way before the guest who comes from above, and there is room for him over it.
+        far = anew(t, (0, 1), (6, 1.01), (sits - 2, 0.82), (flies, 0.82), (flies + 20, 0.96), (flies + 40, 1.01), (flies + 54, 1), (END, 1))
+        lift = anew(t, (0, 0), (7, -5), (sits - 2, 34, "out"), (sits + 6, 74), (sits + 16, 52), (sits + 25, 63), (hops - 3, 66, "out"), (hops + 8, 68, "io"), (again_, 68, "out"), (again_ + 6, 84), (again_ + 13, 62), (flies - 5, 74), (flies, 80, "out"),
+                    (flies + 14, -12), (flies + 28, 7), (flies + 42, -2), (flies + 56, 0), (END, 0))
+        side = anew(t, (0, 0), (sits - 2, -4, "out"), (sits + 8, -11), (54, -5), (again_, -4, "out"), (again_ + 8, -10), (flies, -3, "out"), (flies + 14, 10), (flies + 32, -5), (flies + 50, 0), (END, 0))
+        soft = anew(t, (0, 0), (sits - 1, -0.015, "out"), (sits + 6, 0.13), (sits + 15, -0.02), (sits + 24, 0.05), (hops - 4, 0.09, "out"), (hops + 6, -0.03), (again_, 0.01, "out"), (again_ + 6, 0.12), (again_ + 14, 0.02), (flies - 5, 0.10), (flies, 0.11, "out"),
+                    (flies + 9, -0.09), (flies + 22, 0.04), (flies + 36, -0.015), (flies + 50, 0), (END, 0))
+    acts_ = t.plays or t.again
+    root = pose(t, "float", None, (CX, 250), d=lambda f: (side(f), lift(f) + bob(f)), k=far, r=lambda f: -0.16 * side(f) + lull(f), squash=soft if acts_ else None, step=3 if t.enters else [*range(0, 157, 2), *range(160, END, 5)] if acts_ else swing())
     puff = [come(t, (0, 0), (a, 0, "out"), (a + 18, 1.08), (a + 30, 1), (END, 1)) for a in (4, 10)]
     cloud(t, 82, 226, 0.78, lambda f: (come(t, (0, 60), (70, 0), (END, 0))(f) + t.live(sway(9))(f), 0), grow=puff[1])
     # The basket hangs from the bag and swings after it.
@@ -63,11 +74,16 @@ def balloon(t):
     lag = t.live(sway(1.6, 1, -0.12))
     if t.plays:
         lag = add(lag, lambda f: ring(f, a, 7, 30, 0.05) - ring(f, b, 5, 28, 0.05))
-    hang = B(lambda f: 0.62 * loose(f) + lag(f), 3 if t.enters else LIVELY if t.plays else swing())
+    if t.again:
+        lag = add(lag, lambda f: (ring(f, sits, 8, 30, 0.05) - ring(f, again_, 6, 28, 0.06) + ring(f, flies + 6, 9, 30, 0.06)) * (1 - smooth((f - 150) / 24)))
+    hang = B(lambda f: 0.62 * loose(f) + lag(f), 3 if t.enters else LIVELY if acts_ else swing())
     behind = t.layer("basket", root, pivot=(CX, neck), r=hang)
     roar = come(t, (0, 0.6), (50, 0.6, "out"), (60, 2.1), (76, 1.9), (94, 0.9), (112, 1), (END, 1))
     if t.plays:
         roar = act(t, (0, 1), (6, 1), (12, 1.7), (22, 1.0), (e + 8, 1.0, "out"), (e + 18, 1.8), (e + 34, 1.5), (e + 48, 1), (END, 1))
+    if t.again:
+        # Full fire under the weight.
+        roar = anew(t, (0, 1), (sits, 1), (sits + 12, 1.9), (hops - 4, 1.35), (again_ + 4, 1.4), (again_ + 14, 2.0), (flies, 1.7), (flies + 22, 1), (END, 1))
     wicker, sack = enamel("#a9672f"), enamel("#d9a45a")
     dry = Turned(yaw, lambda f: tilt, foot=392, step=keys)
 
@@ -94,7 +110,7 @@ def balloon(t):
     dry.bowl(behind, 392, 50, BRONZE, "#5a2408", 10)
     dry.metal(behind, [(15, 368, 0), (19, 390, 0)], SILVER, up=0, down=0.2, strips=False, dark=11)
     behind.paint(dry.ring(15, 368), "#33405c", (SILVER.hi, 90, 3))
-    jet = behind.group(pivot=(CX, 370), s=B(lambda f: (100 * roar(f) ** 0.45, 100 * roar(f)), 3 if t.enters else LIVELY if t.plays else 60))
+    jet = behind.group(pivot=(CX, 370), s=B(lambda f: (100 * roar(f) ** 0.45, 100 * roar(f)), 3 if t.enters else LIVELY if acts_ else 60))
     flame(jet, CX, 370, 30, 46, seed=0.2, line=5, halo=False, cycles=4, step=5)
     basket = [(48, 394, 0), (47, 420), (40, 456, 0)]
     dry.metal(behind, basket, wicker, up=0.2, down=0.45, strips=False)
@@ -161,7 +177,7 @@ def balloon(t):
         jewel(env.group(pivot=(CX, 260), d=B(lambda f, h=held: h(f)[:2], keys), s=B(lambda f, h=held: (round(100 * max(h(f)[2], 0.05)), 100), keys),
                         o=B(lambda f, g=gem_at: 100 if g(f)[2] > 0.2 else 0, 1)), CX, 260, 11, "#ff6539")
     # The fire seen through the cloth, light and shade.
-    env.fill(whole, rad((CX, neck), 270, (0, "#fff6b0", 0.95), (0.35, "#ffb52e", 0.62), (1, "#ff7a1e", 0)), o=B(lambda f: 12 + 5 * t.live(sway(1, 2))(f) + 72 * clamp((roar(f) - 1) / 1.1), 4 if t.enters else LIVELY if t.plays else 9))
+    env.fill(whole, rad((CX, neck), 270, (0, "#fff6b0", 0.95), (0.35, "#ffb52e", 0.62), (1, "#ff7a1e", 0)), o=B(lambda f: 12 + 5 * t.live(sway(1, 2))(f) + 72 * clamp((roar(f) - 1) / 1.1), 4 if t.enters else LIVELY if acts_ else 9))
     env.fill(whole, lin((120, 60), (400, 300), (0, "#ffffff", 0.42), (0.35, "#ffffff", 0), (0.55, "#7a2408", 0), (1, "#5a1406", 0.6)))
     env.fill(ell(190, 112, 28, 46, 28), rad((190, 112), 46, (0, "#ffffff", 0.95), (0.5, "#ffffff", 0.5), (1, "#ffffff", 0)))
     env = t.layer("line", root)
@@ -178,9 +194,73 @@ def balloon(t):
         spark(t, 168, 84, 120, 40, parent=root, dur=40)
     elif t.plays:
         spark(t, 176, 78, 134, 38, parent=root, dur=40)
+    elif t.again:
+        def crown(f):
+            """Where the top of the balloon is on the canvas."""
+            a = -0.16 * side(f) + lull(f)
+            v = -219 * far(f) / (1 + soft(f))
+            return 256 + side(f) - v * sin(a), 250 + lift(f) + bob(f) + v * cos(a)
+        gull(t, crown, sits, hops, again_, flies)
+        spark(t, 176, 78, 136, 38, parent=root, dur=38)
     else:
         spark(t, 176, 78, 24, 38, parent=root, dur=40)
         spark(t, 352, 214, 112, 36, parent=root, dur=40)
+
+
+def gull(t, crown, sits, hops, again_, flies):
+    """The guest of the balloon: a fat white bird. It comes from far on the right, sits on the crown, and is gone on the left."""
+    gone, plume = flies + 44, Mat(["#33416f", "#4d5d8f", "#33416f"], ["#ffffff", "#eef3ff", "#bccaea"], "#ffffff", "#8b9cc8")
+    grey = Mat(["#33416f"] * 3, ["#c3d0ec", "#92a5d0", "#6478ae"], "#eef3ff", "#4a5c92")
+    off = crown(flies)
+
+    def at(f):
+        if f < sits:
+            k = f / sits
+            x, y = crown(sits)
+            return lerp(478, x, 1 - (1 - k) ** 1.5), lerp(92, y, smooth(k)) - 44 * math.sin(math.pi * k) * k * 0.9 + 14 * (1 - k) * math.sin(0.5 * f)
+        if f <= flies:
+            x, y = crown(f)
+            k = clamp((f - hops) / (again_ - hops))
+            return x, y + 3 - 16 * 4 * k * (1 - k)
+        k = (f - flies) / (gone - flies)
+        return lerp(off[0], 34, k ** 0.72), lerp(off[1], 96, k) - 30 * math.sin(math.pi * k ** 0.8)
+    big = keyed((0, 0.0, "out"), (5, 0.34), (sits - 6, 0.80), (sits, 0.83), (flies, 0.83), (gone - 8, 0.40, "in"), (gone, 0), (END, 0))
+    bend = keyed((0, 0), (sits, -0.04, "out"), (sits + 5, 0.20), (sits + 13, -0.05), (sits + 21, 0.03), (hops - 6, 0.03), (hops - 1, 0.17, "out"), (hops + 5, -0.10), (again_ - 1, -0.06, "out"), (again_ + 5, 0.20), (again_ + 14, -0.03), (again_ + 20, 0.02), (flies - 4, 0.18, "out"), (flies + 5, -0.10), (flies + 16, 0), (END, 0))
+    air = (lambda f: f < sits or f > flies)
+    fly = lambda f: 1 - during(f, sits - 2, flies + 2, 6)
+
+    def beat(f):
+        """How far the wings are up, degrees: they beat in the air, spread for the hop, and are folded on the balloon."""
+        jump = during(f, hops - 3, again_ + 5, 5)
+        return fly(f) * (-14 + 46 * math.sin(0.62 * f)) + (1 - fly(f)) * (lerp(38, -6 + 24 * math.sin(0.62 * f), jump))
+    l = t.layer("gull", None, pivot=(0, 0), op=gone, d=B(at, 2, 0, gone), s=B(lambda f: (100 * big(f) * (1 + bend(f)), 100 * big(f) / (1 + bend(f))), 2, 0, gone), r=B(keyed((0, 14), (sits - 8, 10), (sits, 0), (flies, 0), (flies + 8, 16), (gone, 8), (END, 8)), 3, 0, gone))
+
+    def wing(g, x, mat, late_):
+        # Folded it lies along the back; opened it stands out from the shoulder.
+        w = g.group(pivot=(x, -54), r=B(lambda f: beat(f - late_), 2, 0, gone), s=B(lambda f: (100, 100 * lerp(0.82, 1.12, max(fly(f), during(f, hops - 3, again_ + 5, 5)))), 3, 0, gone))
+        p = spline((x - 12, -52), (x + 10, -72), (x + 48, -76), (x + 86, -58, 0), (x + 66, -44), (x + 74, -34, 0), (x + 48, -28), (x + 14, -32))
+        body(w, p, mat, w=6, edge=4)
+        w.stroke(spline((x + 20, -50), (x + 44, -54), (x + 64, -52), closed=False), mat.dark, 4, o=60)
+    wing(l, -8, grey, 1.5)
+    for x in (-10, 12):
+        foot = l.group(o=B(lambda f: 0 if air(f) else 100, 1))
+        foot.stroke(poly((x, -10), (x, -1), (x - 13, 1), closed=False), "#8a3a08", 11)
+        foot.stroke(poly((x, -10), (x, -1), (x - 13, 1), closed=False), "#ff9a2e", 5.5)
+    body(l, spline((40, -56), (78, -66, 0), (74, -44, 0), (46, -32)), plume, w=6, edge=4)
+    body(l, spline((-46, -50), (-28, -74), (14, -74), (50, -52), (38, -18), (0, -6), (-36, -16)), plume, w=7, edge=5)
+    turn = keyed((0, 0), (sits + 14, 0), (sits + 20, -13), (sits + 26, -13), (hops - 8, 6), (hops, 0), (again_ + 8, 0), (again_ + 13, 10), (flies - 6, 4), (flies, -8), (END, -8))
+    h = l.group(pivot=(-26, -66), r=B(turn, 3, 0, gone))
+    beak = spline((-50, -90), (-86, -78, 0), (-52, -68))
+    low = h.group(pivot=(-50, -76), r=B(lambda f: -17 * max(during(f, sits + 18, sits + 27, 3), during(f, again_ + 10, again_ + 17, 3)), 2, 0, gone))
+    low.stroke(poly((-48, -76), (-76, -74), (-50, -66)), "#8a3a08", 9)
+    low.fill(poly((-48, -76), (-76, -74), (-50, -66)), "#e8641a")
+    h.stroke(beak, "#8a3a08", 11)
+    h.fill(beak, lin((-50, -92), (-56, -68), "#ffd25a", "#ff8a1e"))
+    skull = ell(-30, -84, 27, 26)
+    body(h, skull, plume, w=7, edge=5)
+    eyes(h, (-40, -88), 0, 6.2, 8, lambda f: (0, 0), blinks(sits + 30, again_ + 22), wide=lambda f: 1 + 0.25 * during(f, sits - 2, sits + 12, 4), ink="#1b2345", step=3)
+    h.fill(ell(-24, -74, 7, 4.6), "#ff9db0", o=70)
+    wing(l, 0, grey, 0)
 
 
 # ---- 1 TB --------------------------------------------------------------------------------------------
