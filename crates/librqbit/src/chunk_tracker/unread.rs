@@ -149,9 +149,6 @@ impl ChunkTracker {
         let len = u64::from(self.lengths.piece_length(piece));
         self.hns.unread_bytes = self.hns.unread_bytes.saturating_sub(len);
         if there {
-            if let Some(chunks) = self.chunk_status.get_mut(self.lengths.chunk_range(piece)) {
-                chunks.fill(true);
-            }
             self.mark_piece_downloaded(piece);
             let start = self.lengths.piece_offset(piece);
             for (i, fi) in files_in(file_infos, start, start + len) {

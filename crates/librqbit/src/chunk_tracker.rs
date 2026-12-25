@@ -15,6 +15,7 @@ use crate::{
 mod asked;
 mod borders;
 mod unread;
+mod written;
 pub(crate) use asked::Found;
 pub(crate) use borders::Vouched;
 pub use unread::Unread;
@@ -31,9 +32,9 @@ pub struct ChunkTracker {
     // needed initial value = selected & !have
     queue_pieces: BF,
 
-    // This has a bit set per each chunk (block) that we have written to the output file.
-    // It doesn't mean it's valid yet. Used to track how much is left in each piece.
-    chunk_status: BF,
+    // The chunks (blocks) that we have written to the output file, of pieces we do not have.
+    // It doesn't mean they are valid yet. Used to track how much is left in each piece.
+    written: written::Written,
 
     // These are the pieces that we actually have, fully checked and downloaded.
     have: BoxBitV,
@@ -99,38 +100,6 @@ impl HaveNeededSelected {
     pub const fn finished(&self) -> bool {
         self.needed_bytes == 0 && self.unread_bytes == 0
     }
-}
-
-// Compute the have-status of chunks.
-//
-// Save as "have_pieces", but there's one bit per chunk (not per piece).
-fn compute_chunk_have_status(lengths: &Lengths, have_pieces: &BS) -> anyhow::Result<BF> {
-    if have_pieces.len() < lengths.total_pieces() as usize {
-        anyhow::bail!(
-            "bug: have_pieces.len() < lengths.total_pieces(); {} < {}",
-            have_pieces.len(),
-            lengths.total_pieces()
-        );
-    }
-
-    let required_size = lengths.chunk_bitfield_bytes();
-    let vec = vec![0u8; required_size];
-    let mut chunk_bf = BF::from_boxed_slice(vec.into_boxed_slice());
-
-    for piece in lengths.iter_piece_infos() {
-        let chunks = lengths.chunks_per_piece(piece.piece_index) as usize;
-        let offset = (lengths.default_chunks_per_piece() * piece.piece_index.get()) as usize;
-        let range = offset..(offset + chunks);
-        if have_pieces[piece.piece_index.get() as usize] {
-            chunk_bf
-                .get_mut(range.clone())
-                .with_context(|| {
-                    format!("bug in bitvec: error getting range {range:?} from chunk_bf")
-                })?
-                .fill(true);
-        }
-    }
-    Ok(chunk_bf)
 }
 
 fn compute_queued_pieces_unchecked(have_pieces: &BS, selected_pieces: &BS) -> BF {
@@ -202,8 +171,7 @@ impl ChunkTracker {
         // last needed piece for each file. But let's keep simple for now.
 
         let mut ct = Self {
-            chunk_status: compute_chunk_have_status(&lengths, have_pieces.as_slice())
-                .context("error computing chunk status")?,
+            written: Default::default(),
             queue_pieces: needed_pieces,
             selected: selected_pieces,
             lengths,
@@ -341,9 +309,7 @@ impl ChunkTracker {
         debug!("marking piece={} as broken", index);
         let is_barred = self.is_barred(index.get_usize());
         self.queue_pieces.set(index.get() as usize, !is_barred);
-        if let Some(s) = self.chunk_status.get_mut(self.lengths.chunk_range(index)) {
-            s.fill(false);
-        }
+        self.written.forget(index);
     }
 
     /// BoltTorrent (issue #21): a piece we had turns out damaged or unreadable. Unlike
@@ -359,9 +325,6 @@ impl ChunkTracker {
         self.have.as_slice_mut().set(id, false);
         let len = self.lengths.piece_length(index) as u64;
         self.hns.have_bytes = self.hns.have_bytes.saturating_sub(len);
-        if let Some(s) = self.chunk_status.get_mut(self.lengths.chunk_range(index)) {
-            s.fill(false);
-        }
         // Read by whoever found it out: not again at the next start.
         self.border_is_read(index, Some(false));
         if self.selected[id] {
@@ -406,6 +369,7 @@ impl ChunkTracker {
         if !self.have.as_slice()[id] {
             let needed = self.selected[id] && !self.is_border(id);
             self.have.as_slice_mut().set(id, true);
+            self.written.forget(idx);
             let len = self.lengths.piece_length(idx) as u64;
             self.hns.have_bytes += len;
             if needed {
@@ -429,17 +393,13 @@ impl ChunkTracker {
 
     /// BoltTorrent: the block is written already (its piece may be incomplete or unchecked).
     pub(crate) fn is_chunk_written(&self, chunk: &ChunkInfo) -> bool {
-        let range = self.lengths.chunk_range(chunk.piece_index);
-        self.chunk_status
-            .get(range.start + chunk.chunk_index as usize)
-            .is_some_and(|b| *b)
+        self.is_piece_have(chunk.piece_index)
+            || self.written.has(chunk.piece_index, chunk.chunk_index as usize)
     }
 
     /// BoltTorrent: some blocks of the piece are written.
     pub(crate) fn has_written_chunks(&self, piece: ValidPieceIndex) -> bool {
-        self.chunk_status
-            .get(self.lengths.chunk_range(piece))
-            .is_some_and(|b| b.any())
+        self.is_piece_have(piece) || self.written.any(piece)
     }
 
     // return true if the whole piece is marked downloaded
@@ -452,21 +412,16 @@ impl ChunkTracker {
             piece.begin,
             piece.len().try_into().unwrap(),
         )?;
-        let chunk_range = self.lengths.chunk_range(chunk_info.piece_index);
-        let chunk_range = self.chunk_status.get_mut(chunk_range).unwrap();
-        if chunk_range.all() {
+        if self.is_piece_have(chunk_info.piece_index) {
             return Some(ChunkMarkingResult::PreviouslyCompleted);
         }
-        chunk_range.set(chunk_info.chunk_index as usize, true);
-        trace!(
-            "piece={}, chunk_info={:?}, bits={:?}",
-            piece.index, chunk_info, chunk_range,
+        let marked = self.written.add(
+            chunk_info.piece_index,
+            chunk_info.chunk_index as usize,
+            self.lengths.chunks_per_piece(chunk_info.piece_index) as usize,
         );
-
-        if chunk_range.all() {
-            return Some(ChunkMarkingResult::Completed);
-        }
-        Some(ChunkMarkingResult::NotCompleted)
+        trace!("piece={}, chunk_info={:?}, {:?}", piece.index, chunk_info, marked);
+        Some(marked)
     }
 
     pub fn update_only_files(
@@ -557,104 +512,64 @@ mod tests {
         bitv::BitV, chunk_tracker::HaveNeededSelected, file_info::FileInfo, type_aliases::BF,
     };
 
-    use super::{ChunkTracker, compute_chunk_have_status};
+    use super::{ChunkMarkingResult, ChunkTracker, Piece};
 
     #[test]
-    fn test_compute_chunk_status() {
+    fn only_pieces_that_were_begun_are_remembered() {
         // Create the most obnoxious lengths, and ensure it doesn't break in that case.
         let piece_length = CHUNK_SIZE * 2 + 1;
         let l = Lengths::new(piece_length as u64 * 2 + 1, piece_length).unwrap();
+        assert_eq!((l.total_pieces(), l.default_chunks_per_piece(), l.total_chunks()), (3, 3, 7));
+        let files = vec![FileInfo {
+            relative_filename: "0".into(),
+            offset_in_torrent: 0,
+            piece_range: 0..3,
+            len: piece_length as u64 * 2 + 1,
+            attrs: Default::default(),
+        }];
+        let bits = |set: &[usize]| {
+            let mut b = BF::from_boxed_slice(vec![0u8; l.piece_bitfield_bytes()].into_boxed_slice());
+            set.iter().for_each(|i| b.set(*i, true));
+            b
+        };
+        let mut ct =
+            ChunkTracker::new(bits(&[1]).into_dyn(), bits(&[0, 1, 2]), l, &files).unwrap();
+        let piece = |i| l.validate_piece_index(i).unwrap();
+        let written = |ct: &ChunkTracker, i| -> Vec<bool> {
+            l.iter_chunk_infos(piece(i)).map(|c| ct.is_chunk_written(&c)).collect()
+        };
+        let data = vec![0u8; CHUNK_SIZE as usize];
+        let comes = |ct: &mut ChunkTracker, i: u32, block: u32| {
+            let info = l.iter_chunk_infos(piece(i)).nth(block as usize).unwrap();
+            let block = &data[..info.size as usize];
+            ct.mark_chunk_downloaded(&Piece::from_data(i, info.offset, block)).unwrap()
+        };
+        assert_eq!(written(&ct, 0), [false; 3]);
+        assert_eq!(written(&ct, 1), [true; 3], "a piece that is here has all of its blocks");
+        assert!(ct.has_written_chunks(piece(1)) && !ct.has_written_chunks(piece(0)));
+        assert!(matches!(comes(&mut ct, 1, 0), ChunkMarkingResult::PreviouslyCompleted));
 
-        assert_eq!(l.total_pieces(), 3);
-        assert_eq!(l.default_chunks_per_piece(), 3);
-        assert_eq!(l.total_chunks(), 7);
+        assert!(matches!(comes(&mut ct, 0, 2), ChunkMarkingResult::NotCompleted));
+        assert!(matches!(comes(&mut ct, 0, 0), ChunkMarkingResult::NotCompleted));
+        assert!(matches!(comes(&mut ct, 0, 0), ChunkMarkingResult::NotCompleted), "the same again");
+        assert_eq!(written(&ct, 0), [true, false, true]);
+        assert!(ct.has_written_chunks(piece(0)));
+        assert!(matches!(comes(&mut ct, 0, 1), ChunkMarkingResult::Completed));
+        assert!(matches!(comes(&mut ct, 0, 1), ChunkMarkingResult::PreviouslyCompleted));
+        // Its hash is wrong: all of it is wanted again.
+        ct.mark_piece_broken_if_not_have(piece(0));
+        assert_eq!(written(&ct, 0), [false; 3]);
 
-        {
-            let mut have_pieces =
-                BF::from_boxed_slice(vec![u8::MAX; l.piece_bitfield_bytes()].into_boxed_slice());
-            have_pieces.set(0, false);
-
-            let chunks = compute_chunk_have_status(&l, &have_pieces).unwrap();
-            assert!(!chunks[0]);
-            assert!(!chunks[1]);
-            assert!(!chunks[2]);
-            assert!(chunks[3]);
-            assert!(chunks[4]);
-            assert!(chunks[5]);
-            assert!(chunks[6]);
-        }
-
-        {
-            let mut have_pieces =
-                BF::from_boxed_slice(vec![u8::MAX; l.piece_bitfield_bytes()].into_boxed_slice());
-            have_pieces.set(1, false);
-
-            let chunks = compute_chunk_have_status(&l, &have_pieces).unwrap();
-            dbg!(&chunks);
-            assert!(chunks[0]);
-            assert!(chunks[1]);
-            assert!(chunks[2]);
-            assert!(!chunks[3]);
-            assert!(!chunks[4]);
-            assert!(!chunks[5]);
-            assert!(chunks[6]);
-        }
-
-        {
-            let mut have_pieces =
-                BF::from_boxed_slice(vec![u8::MAX; l.piece_bitfield_bytes()].into_boxed_slice());
-            have_pieces.set(2, false);
-
-            let chunks = compute_chunk_have_status(&l, &have_pieces).unwrap();
-            dbg!(&chunks);
-            assert!(chunks[0]);
-            assert!(chunks[1]);
-            assert!(chunks[2]);
-            assert!(chunks[3]);
-            assert!(chunks[4]);
-            assert!(chunks[5]);
-            assert!(!chunks[6]);
-        }
-
-        {
-            // A more reasonable case.
-            let piece_length = CHUNK_SIZE * 2;
-            let l = Lengths::new(piece_length as u64 * 2 + 1, piece_length).unwrap();
-
-            assert_eq!(l.total_pieces(), 3);
-            assert_eq!(l.default_chunks_per_piece(), 2);
-            assert_eq!(l.total_chunks(), 5);
-
-            {
-                let mut have_pieces = BF::from_boxed_slice(
-                    vec![u8::MAX; l.piece_bitfield_bytes()].into_boxed_slice(),
-                );
-                have_pieces.set(1, false);
-
-                let chunks = compute_chunk_have_status(&l, &have_pieces).unwrap();
-                dbg!(&chunks);
-                assert!(chunks[0]);
-                assert!(chunks[1]);
-                assert!(!chunks[2]);
-                assert!(!chunks[3]);
-                assert!(chunks[4]);
-            }
-
-            {
-                let mut have_pieces = BF::from_boxed_slice(
-                    vec![u8::MAX; l.piece_bitfield_bytes()].into_boxed_slice(),
-                );
-                have_pieces.set(2, false);
-
-                let chunks = compute_chunk_have_status(&l, &have_pieces).unwrap();
-                dbg!(&chunks);
-                assert!(chunks[0]);
-                assert!(chunks[1]);
-                assert!(chunks[2]);
-                assert!(chunks[3]);
-                assert!(!chunks[4]);
-            }
-        }
+        // The last piece is one byte.
+        assert_eq!(written(&ct, 2), [false]);
+        assert!(matches!(comes(&mut ct, 2, 0), ChunkMarkingResult::Completed));
+        ct.mark_piece_downloaded(piece(2));
+        assert_eq!(written(&ct, 2), [true]);
+        assert!(ct.written.is_empty(), "nothing is kept of a piece that is here");
+        // One we had turns out damaged.
+        assert!(ct.revoke_piece(piece(1), &files));
+        assert_eq!(written(&ct, 1), [false; 3]);
+        assert!(matches!(comes(&mut ct, 1, 1), ChunkMarkingResult::NotCompleted));
     }
 
     #[test]

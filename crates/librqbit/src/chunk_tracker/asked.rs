@@ -99,9 +99,6 @@ impl ChunkTracker {
             (false, true) => {
                 self.border_is_read(piece, Some(true));
                 self.unhold(piece);
-                if let Some(chunks) = self.chunk_status.get_mut(self.lengths.chunk_range(piece)) {
-                    chunks.fill(true);
-                }
                 self.mark_piece_downloaded(piece);
                 let start = self.lengths.piece_offset(piece);
                 let end = start + u64::from(self.lengths.piece_length(piece));
