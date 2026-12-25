@@ -75,6 +75,15 @@
 - У золотого кубка награды **Вдесятеро** вторая сцена: монеты взлетают, как попкорн.
 - У магнита награды **Десять загрузок** вторая сцена: полюса меняются местами, и кубики не могут на него сесть.
 - У бирок награды **Порядок** вторая сцена: значки соскакивают и путаются местами.
+### Search
+
+- Choose which source to search directly beside the category menu: only enabled sources, all plugins, the built-in Internet
+  Archive, or a single Torznab indexer or plugin. Long lists scroll inside a menu with a visible scrollbar.
+- The Search empty state stays clean with many sources installed (shows the first four names and how many more), keeps its
+  icon from being squished, and drops the duplicate recent-searches list from the middle of the card (the clock icon in the
+  search bar keeps your history).
+- The search tab bar stays visible even with a single search open, so you can always see which query the results belong to
+  and close it with `×`.
 
 ## 2.8.2 — 2026-12-25
 
