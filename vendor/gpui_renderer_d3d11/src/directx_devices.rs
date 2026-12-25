@@ -51,6 +51,29 @@ impl DirectXDevices {
             get_dxgi_factory(debug_layer_available).context("Creating DXGI factory")?;
         let (adapter, device, device_context, feature_level) =
             get_adapter(&dxgi_factory, debug_layer_available).context("Getting DXGI adapter")?;
+        Ok(Self::of(adapter, dxgi_factory, device, device_context, feature_level))
+    }
+
+    /// BoltTorrent: Windows' own renderer, which draws with the processor. It is there in a few
+    /// milliseconds, whatever the card, and holds next to nothing.
+    pub(crate) fn software() -> Result<Self> {
+        let dxgi_factory = get_dxgi_factory(false).context("Creating DXGI factory")?;
+        let adapter: IDXGIAdapter1 =
+            unsafe { dxgi_factory.EnumWarpAdapter() }.context("Getting the software adapter")?;
+        let mut context = None;
+        let mut feature_level = D3D_FEATURE_LEVEL::default();
+        let device = get_device(&adapter, Some(&mut context), Some(&mut feature_level), false)?;
+        let context = context.context("missing device context")?;
+        Ok(Self::of(adapter, dxgi_factory, device, context, feature_level))
+    }
+
+    fn of(
+        adapter: IDXGIAdapter1,
+        dxgi_factory: IDXGIFactory6,
+        device: ID3D11Device,
+        device_context: ID3D11DeviceContext,
+        feature_level: D3D_FEATURE_LEVEL,
+    ) -> Self {
         match feature_level {
             D3D_FEATURE_LEVEL_11_1 => {
                 log::info!("Created device with Direct3D 11.1 feature level.")
@@ -64,12 +87,12 @@ impl DirectXDevices {
             _ => unreachable!(),
         }
 
-        Ok(Self {
+        Self {
             adapter,
             dxgi_factory,
             device,
             device_context,
-        })
+        }
     }
 }
 

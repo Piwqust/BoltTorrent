@@ -34,7 +34,7 @@ use windows::{
     core::*,
 };
 
-use crate::graphics::{GraphicsSession, WINDOWING_REQUIRES_D3D11};
+use crate::graphics::{GraphicsSession, WINDOWING_REQUIRES_D3D11, finish_making};
 use crate::*;
 use gpui::*;
 use windows::Win32::Graphics::Gdi::{RDW_INVALIDATE, RedrawWindow};
@@ -432,7 +432,7 @@ impl WindowsPlatform {
         let graphics = GraphicsSession::new(self.disable_direct_composition)?;
         let platform_window: SafeHwnd = self.handle.into();
         let validation_number = WPARAM(self.inner.validation_number);
-        let device_monitor = graphics.device_monitor(move |recovered| {
+        let device_monitor = graphics.device_monitor(move |recovered, lost| {
             // The UI thread must finish installing this borrowed snapshot before the
             // monitor resumes. Posting the pointer instead would outlive the borrow.
             unsafe {
@@ -443,7 +443,10 @@ impl WindowsPlatform {
                     Some(LPARAM(std::ptr::from_ref(recovered) as isize)),
                 );
             }
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            // The card's devices only take over from the stand-in: nothing has to calm down.
+            if lost {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
             unsafe {
                 SendMessageW(
                     platform_window.as_raw(),
@@ -800,7 +803,9 @@ impl Platform for WindowsPlatform {
         handle: AnyWindowHandle,
         options: WindowParams,
     ) -> Result<Box<dyn PlatformWindow>> {
-        let window = WindowsWindow::new(handle, options, self.generate_creation_info()?)?;
+        let info = self.generate_creation_info()?;
+        let used = info.graphics.clone();
+        let window = WindowsWindow::new(handle, options, info)?;
         let handle = window.get_raw_handle();
         self.raw_window_handles.write().push(TrackedWindow {
             handle: handle.into(),
@@ -808,6 +813,12 @@ impl Platform for WindowsPlatform {
             frame_demand: window.state.frame_demand.clone(),
             presentable: AtomicBool::new(false),
         });
+        // Windows handles messages of other threads while it makes a window: the devices may have
+        // been replaced meanwhile, and nobody told this one.
+        let now = self.inner.state.graphics.borrow().clone();
+        if let Some(now) = now.filter(|now| !now.same_devices(&used)) {
+            window.adopt(&now);
+        }
 
         Ok(Box::new(window))
     }
@@ -1538,6 +1549,7 @@ impl Drop for WindowsPlatform {
         if let Some(stop) = self.vsync_stop.borrow_mut().take() {
             stop.store(true, Ordering::Release);
         }
+        finish_making();
         unsafe {
             if let Some(notification) = self.suspend_resume_notification.borrow_mut().take() {
                 // SAFETY: notification was returned by RegisterSuspendResumeNotification.

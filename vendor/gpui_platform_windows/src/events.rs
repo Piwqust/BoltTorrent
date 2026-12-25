@@ -17,7 +17,6 @@ use windows::{
     core::PCWSTR,
 };
 
-#[cfg(feature = "d3d11")]
 use crate::graphics::GraphicsSession;
 use crate::*;
 use gpui::*;
@@ -1353,7 +1352,13 @@ impl WindowsWindowInner {
         }
         let graphics = lparam.0 as *const GraphicsSession;
         // The sender keeps the graphics handle alive for the synchronous message.
-        let graphics = unsafe { &*graphics };
+        self.adopt(unsafe { &*graphics });
+        Some(0)
+    }
+
+    /// The window is drawn with the devices of this session from now on.
+    #[cfg(feature = "d3d11")]
+    pub(crate) fn adopt(&self, graphics: &GraphicsSession) {
         if let Err(err) = graphics.recover_renderer(&mut self.state.renderer.borrow_mut()) {
             panic!("Device lost: {err}");
         }
@@ -1362,7 +1367,11 @@ impl WindowsWindowInner {
         // between) is treated as a forced render so it both clears
         // `skip_draws` and bypasses the view cache.
         self.state.force_render_pending.set(true);
-        Some(0)
+    }
+
+    #[cfg(not(feature = "d3d11"))]
+    pub(crate) fn adopt(&self, graphics: &GraphicsSession) {
+        match *graphics {}
     }
 
     fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {

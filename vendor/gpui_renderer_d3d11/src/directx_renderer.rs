@@ -45,8 +45,8 @@ use windows::{
                 ID3D11Texture2D, ID3D11VertexShader, ID3DUserDefinedAnnotation,
             },
             DirectComposition::{
-                DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget,
-                IDCompositionVisual,
+                DCompositionCreateDevice2, IDCompositionDesktopDevice, IDCompositionTarget,
+                IDCompositionVisual2,
             },
             Dxgi::{
                 Common::{
@@ -80,8 +80,16 @@ pub struct D3D11Renderer {
     globals: DirectXGlobalElements,
     pipelines: DirectXRenderPipelines,
     direct_composition: Option<DirectComposition>,
+    /// BoltTorrent: the window shows its frames through DirectComposition, whether or not that is
+    /// there right now (`handle_device_lost`).
+    composed: bool,
     font_rendering_params: FontRenderingParams,
     invalidate_devices: Arc<AtomicBool>,
+    /// BoltTorrent: set with the first frame of any window (`D3D11Session::device_monitor`).
+    presented: Arc<AtomicBool>,
+    /// BoltTorrent: these devices have drawn nothing yet, and the window shows the last frame of
+    /// those before them.
+    unshown: bool,
 
     width: u32,
     height: u32,
@@ -101,7 +109,6 @@ pub(crate) struct DirectXRendererDevices {
     pub(crate) device: ID3D11Device,
     pub(crate) device_context: ID3D11DeviceContext,
     device_context1: Option<ID3D11DeviceContext1>,
-    dxgi_device: Option<IDXGIDevice>,
     annotation: Option<ID3DUserDefinedAnnotation>,
 }
 
@@ -152,27 +159,19 @@ impl Drop for Annotation<'_> {
 }
 
 struct DirectComposition {
-    comp_device: IDCompositionDevice,
+    comp_device: IDCompositionDesktopDevice,
     comp_target: IDCompositionTarget,
-    comp_visual: IDCompositionVisual,
+    comp_visual: IDCompositionVisual2,
 }
 
 impl DirectXRendererDevices {
-    pub(crate) fn new(
-        directx_devices: &DirectXDevices,
-        disable_direct_composition: bool,
-    ) -> Result<Self> {
+    pub(crate) fn new(directx_devices: &DirectXDevices) -> Result<Self> {
         let DirectXDevices {
             adapter,
             dxgi_factory,
             device,
             device_context,
         } = directx_devices;
-        let dxgi_device = if disable_direct_composition {
-            None
-        } else {
-            Some(device.cast().context("Creating DXGI device")?)
-        };
         let annotation = device_context.cast().ok();
         let device_context1 = device_context.cast().ok();
 
@@ -182,7 +181,6 @@ impl DirectXRendererDevices {
             device: device.clone(),
             device_context: device_context.clone(),
             device_context1,
-            dxgi_device,
             annotation,
         })
     }
@@ -195,13 +193,14 @@ impl D3D11Renderer {
         disable_direct_composition: bool,
         font_rendering_params: FontRenderingParams,
         invalidate_devices: Arc<AtomicBool>,
+        presented: Arc<AtomicBool>,
     ) -> Result<Self> {
         if disable_direct_composition {
             log::info!("Direct Composition is disabled.");
         }
 
-        let devices = DirectXRendererDevices::new(directx_devices, disable_direct_composition)
-            .context("Creating DirectX devices")?;
+        let devices =
+            DirectXRendererDevices::new(directx_devices).context("Creating DirectX devices")?;
         let atlas = Arc::new(DirectXAtlas::new(&devices.device, &devices.device_context));
 
         let resources = DirectXResources::new(&devices, 1, 1, hwnd, disable_direct_composition)
@@ -214,8 +213,8 @@ impl D3D11Renderer {
         let direct_composition = if disable_direct_composition {
             None
         } else {
-            let composition = DirectComposition::new(devices.dxgi_device.as_ref().unwrap(), hwnd)
-                .context("Creating DirectComposition")?;
+            let composition =
+                DirectComposition::new(hwnd).context("Creating DirectComposition")?;
             composition
                 .set_swap_chain(&resources.swap_chain)
                 .context("Setting swap chain for DirectComposition")?;
@@ -230,8 +229,11 @@ impl D3D11Renderer {
             globals,
             pipelines,
             direct_composition,
+            composed: !disable_direct_composition,
             font_rendering_params,
             invalidate_devices,
+            presented,
+            unshown: false,
             width: 1,
             height: 1,
             skip_draws: false,
@@ -317,7 +319,17 @@ impl D3D11Renderer {
                 .swap_chain
                 .Present(0, DXGI_PRESENT(0))
         };
-        result.ok().context("Presenting swap chain failed")
+        result.ok().context("Presenting swap chain failed")?;
+        self.presented.store(true, Ordering::Release);
+        if std::mem::take(&mut self.unshown)
+            && let Some(composition) = &self.direct_composition
+            && let Some(resources) = &self.resources
+        {
+            composition
+                .set_swap_chain(&resources.swap_chain)
+                .context("Showing the swap chain of new devices")?;
+        }
+        Ok(())
     }
 
     pub(crate) fn handle_device_lost(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
@@ -328,7 +340,11 @@ impl D3D11Renderer {
     }
 
     fn handle_device_lost_impl(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
-        let disable_direct_composition = self.direct_composition.is_none();
+        let disable_direct_composition = !self.composed;
+        // BoltTorrent: devices that were not lost leave their last frame in the window.
+        let alive = self.devices.as_ref().is_some_and(|devices| {
+            unsafe { devices.device.GetDeviceRemovedReason() }.is_ok()
+        });
 
         unsafe {
             #[cfg(debug_assertions)]
@@ -349,12 +365,14 @@ impl D3D11Renderer {
                     .log_err();
             }
 
-            self.direct_composition.take();
+            if !alive {
+                self.direct_composition.take();
+            }
             self.devices.take();
         }
 
-        let devices = DirectXRendererDevices::new(directx_devices, disable_direct_composition)
-            .context("Recreating DirectX devices")?;
+        let devices =
+            DirectXRendererDevices::new(directx_devices).context("Recreating DirectX devices")?;
         let resources = DirectXResources::new(
             &devices,
             self.width,
@@ -368,14 +386,12 @@ impl D3D11Renderer {
         let pipelines = DirectXRenderPipelines::new(&devices.device)
             .context("Creating DirectXRenderPipelines")?;
 
-        let direct_composition = if disable_direct_composition {
-            None
-        } else {
-            let composition =
-                DirectComposition::new(devices.dxgi_device.as_ref().unwrap(), self.hwnd)?;
+        if self.composed && self.direct_composition.is_none() {
+            let composition = DirectComposition::new(self.hwnd)?;
             composition.set_swap_chain(&resources.swap_chain)?;
-            Some(composition)
-        };
+            self.direct_composition = Some(composition);
+        }
+        self.unshown = self.composed && alive;
 
         self.atlas
             .handle_device_lost(&devices.device, &devices.device_context);
@@ -390,7 +406,6 @@ impl D3D11Renderer {
         self.resources = Some(resources);
         self.globals = globals;
         self.pipelines = pipelines;
-        self.direct_composition = direct_composition;
         self.skip_draws = true;
         Ok(())
     }
@@ -1009,6 +1024,11 @@ impl DirectXResources {
     }
 }
 
+/// BoltTorrent: the driver of these devices compiles all the shaders.
+pub(crate) fn warm_up(device: &ID3D11Device) -> Result<()> {
+    DirectXRenderPipelines::new(device).map(drop)
+}
+
 impl DirectXRenderPipelines {
     pub fn new(device: &ID3D11Device) -> Result<Self> {
         let shadow_pipeline = PipelineState::new(
@@ -1080,8 +1100,10 @@ impl DirectXRenderPipelines {
 }
 
 impl DirectComposition {
-    pub fn new(dxgi_device: &IDXGIDevice, hwnd: HWND) -> Result<Self> {
-        let comp_device = get_comp_device(dxgi_device)?;
+    /// BoltTorrent: with no device of ours. It makes no surfaces itself, and what the window shows
+    /// outlives the devices that drew it.
+    pub fn new(hwnd: HWND) -> Result<Self> {
+        let comp_device: IDCompositionDesktopDevice = unsafe { DCompositionCreateDevice2(None)? };
         let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, false) }?;
         let comp_visual = unsafe { comp_device.CreateVisual() }?;
 
@@ -1380,11 +1402,6 @@ impl Drop for D3D11Renderer {
             report_live_objects(&devices.device).ok();
         }
     }
-}
-
-#[inline]
-fn get_comp_device(dxgi_device: &IDXGIDevice) -> Result<IDCompositionDevice> {
-    Ok(unsafe { DCompositionCreateDevice(dxgi_device)? })
 }
 
 fn create_swap_chain_for_composition(

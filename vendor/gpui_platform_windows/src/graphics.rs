@@ -1,10 +1,10 @@
 #[cfg(feature = "d3d11")]
 pub(crate) use gpui_renderer_d3d11::{
-    D3D11Renderer as GraphicsRenderer, D3D11Session as GraphicsSession,
+    D3D11Renderer as GraphicsRenderer, D3D11Session as GraphicsSession, finish_making,
 };
 
 #[cfg(not(feature = "d3d11"))]
-pub(crate) use unavailable::{GraphicsRenderer, GraphicsSession};
+pub(crate) use unavailable::{GraphicsRenderer, GraphicsSession, finish_making};
 
 #[cfg(not(feature = "d3d11"))]
 mod unavailable {
@@ -17,6 +17,8 @@ mod unavailable {
     #[derive(Clone, Copy)]
     pub(crate) enum GraphicsSession {}
 
+    pub(crate) fn finish_making() {}
+
     impl GraphicsSession {
         pub(crate) fn new(_disable_direct_composition: bool) -> Result<Self> {
             anyhow::bail!(crate::graphics::WINDOWING_REQUIRES_D3D11)
@@ -24,8 +26,12 @@ mod unavailable {
 
         pub(crate) fn device_monitor(
             &self,
-            _on_recovered: impl Fn(&Self) + Send + 'static,
+            _on_recovered: impl Fn(&Self, bool) + Send + 'static,
         ) -> fn() -> Result<()> {
+            match *self {}
+        }
+
+        pub(crate) fn same_devices(&self, _other: &Self) -> bool {
             match *self {}
         }
 

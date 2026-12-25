@@ -1,6 +1,8 @@
 # gpui_renderer_d3d11 0.3.0 (https://crates.io/crates/gpui_renderer_d3d11, Apache-2.0, see LICENSE-APACHE)
 # with these changes (marked "BoltTorrent:" in it; `git log -- vendor/gpui_renderer_d3d11` shows each):
 #   - The video card's driver makes no threads of its own to build commands with (src/directx_devices.rs).
+#   - The first frames are drawn by the processor, through Windows' own Direct3D device: a card's takes the driver a
+#     third of a second here. It is made on a thread of its own and takes over under the picture (`D3D11Session`).
 # When GPUI does the same itself, take its release and delete this folder.
 
 [package]
