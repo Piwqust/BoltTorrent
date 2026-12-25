@@ -482,6 +482,12 @@ impl State {
             | Scenario::VpnLost
             | Scenario::VpnGone
             | Scenario::VpnPast
+            | Scenario::VpnUsed
+            | Scenario::VpnWait
+            | Scenario::VpnSame
+            | Scenario::VpnMute
+            | Scenario::VpnSystem
+            | Scenario::VpnProxy
             | Scenario::Waking
             | Scenario::Slow => {
                 self.link = Link::Waiting {

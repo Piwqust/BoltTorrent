@@ -18,12 +18,18 @@ And for people who publish torrents of their own, [seeding only through a VPN](#
 2. Open **Settings → VPN**. It is in the list. Press **Use**.
 
 BoltTorrent first looks whether anything comes through it. If nothing does, it says so and changes nothing. Once it is used, the top of the
-page shows the way your torrents take and the address other people see. It asks for your usual address too and compares them: if they are the
-same, the VPN hides nothing, and the page says that.
+page says whether your address is hidden and which one other people see. It asks for your usual address too and compares them: if they are the
+same, the VPN hides nothing, and the page says that, in red. What it could not find out it does not claim. If your downloads and
+your [seeds](#seeding-only-through-a-vpn) go through two VPNs, each has a line of its own.
 
-**Turn off** puts back what was chosen before. If that means that your torrents go straight, it asks first, for other people see your usual
-address at once. To change the VPN there is no need to turn the first one off. **Undo** goes back one step: to the VPN you had a moment
-before.
+Under that stand the VPN and how fast it answers, whether peers can get in, and what happens when it goes away.
+
+**The switch** beside it turns the VPN off, and what was chosen before is back. If that means that your torrents go straight, it asks first, for
+other people see your usual address at once. The next time it turns on the VPN you used last. While that one connects the switch stands
+half-way: it is not on until it answers. To change the VPN there is no need to turn the first one off. **Undo** goes back one step: to the VPN you
+had a moment before.
+
+There is no switch where only your seeds have a VPN and you gave it to them yourself: they go nowhere without one.
 
 If everything on your computer goes through the VPN anyway, your torrents do too, and the page says that. Pressing **Use** still
 changes something: without it they go straight as soon as the VPN drops, with it they wait.
@@ -66,6 +72,11 @@ proxy carries UDP; the page says when it does not.
 There is no switch for this, it is always on. Everything your torrents send belongs to the VPN: the adapter, the tunnel or the proxy. When
 it is gone they have no other way out. The window names the VPN they wait for, in the title and beside each torrent, a notification tells you when the
 window is hidden, and they go on by themselves when it is back.
+
+**The last 7 days** on the page show when the VPN was there and when it was gone and the torrents waited. A loss stands out from the strip, however
+short it was. Point at a part to see when it was and for how long. While BoltTorrent is closed or the computer sleeps nothing is known, and that part
+of the strip is empty. The times are kept in `vpn-week.json` in the [data folder](INSTALL.md#where-your-list-and-settings-are), without the name or
+the address of a VPN and without your torrents. They are sent nowhere, and nothing is written until you use a VPN.
 
 ## Programs that let torrents past
 

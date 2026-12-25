@@ -14,6 +14,7 @@ mod carry;
 mod find;
 #[cfg(test)]
 mod tests;
+mod week;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -40,6 +41,8 @@ use serde::{Deserialize, Serialize};
 use crate::state::AppState;
 pub(crate) use carry::{CarriedVpn, VpnKeys, VpnsCarried};
 use find::Found;
+pub use week::{Had, VpnSpan, WEEK_SECS};
+use week::{Look as Seen, Week};
 
 const FILE: &str = "vpn.json";
 /// The identifier of a way that config.toml names. It is not in `vpn.json`.
@@ -151,6 +154,13 @@ pub struct VpnView {
     pub can_leave: bool,
     /// Turned off, the downloads go straight at once, and others see the usual address.
     pub exposes: bool,
+    /// The one that was used last, or is in use, and what went through it. It can be one that is not in `ways`: its
+    /// program is off. For the window's switch; the Web UI has none.
+    #[serde(skip)]
+    pub last: Option<(String, VpnScope)>,
+    /// The last seven days, oldest first (`week.rs`).
+    #[serde(skip)]
+    pub week: Vec<VpnSpan>,
 }
 
 /// What is to go through the VPN.
@@ -193,6 +203,9 @@ struct Saved {
     /// gives the first back, unless somebody chose something else since.
     #[serde(skip_serializing_if = "Option::is_none")]
     before: Option<(Chosen, Chosen)>,
+    /// The way that was used last, and what went through it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last: Option<(String, VpnScope)>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -377,6 +390,7 @@ struct Look {
 
 pub struct Vpns {
     file: PathBuf,
+    week: Mutex<Week>,
     /// The system's adapter that the downloads were last seen bound to, and whether it is a VPN's.
     bound: Mutex<Option<(String, bool)>>,
     saved: Mutex<Saved>,
@@ -463,6 +477,7 @@ impl Vpns {
         saved.ways.retain(|w| !w.id.is_empty() && w.id != OF_CONFIG);
         Self {
             file,
+            week: Mutex::new(Week::load(data_dir)),
             bound: Mutex::default(),
             saved: Mutex::new(saved),
             of_config: config.vpn.as_deref().map(of_config),
@@ -601,10 +616,12 @@ impl Vpns {
             Some(name) if !is_of_ours(&name) && !self.is_vpn(&name, &adapters) => (None, Some(name)),
             bound => (bound, None),
         };
-        // The name config.toml has when nobody ever wrote another is no choice.
+        // The name config.toml has when nobody ever wrote another is no choice, unless something went out through it:
+        // then it is Air's also while it is gone, and its torrents wait for it.
         let air = snap.settings.air_adapter.clone().or_else(|| {
             let name = engine.air_adapter();
-            let chosen = name != Config::default().interface || adapters.iter().any(|a| a.air);
+            let gave = || snap.torrents.iter().any(|t| t.kind == Kind::Air && t.uploaded_bytes > 0);
+            let chosen = name != Config::default().interface || adapters.iter().any(|a| a.air) || gave();
             (chosen && !name.trim().is_empty()).then_some(name)
         });
         // The same of Air: the Network page warns of such an adapter, and this one does not call it a VPN.
@@ -752,7 +769,10 @@ impl Vpns {
         }
         ways.sort_by_key(|w| (!w.used(), w.state == WayState::Off));
         let now = Chosen::now(engine);
-        let ours = matches!(&self.saved.lock().before, Some((_, with)) if *with == now);
+        let (ours, last) = {
+            let saved = self.saved.lock();
+            (matches!(&saved.before, Some((_, with)) if *with == now), saved.last.clone())
+        };
         let straight = match self.without(&now).downloads {
             None => system.is_none(),
             Some(name) => ordinary(&name),
@@ -764,7 +784,31 @@ impl Vpns {
             direct: seen(plain.as_deref().unwrap_or("")).filter(|_| downloads.is_none()),
             plain,
             looked: look.looked,
+            last,
+            week: self.week.lock().spans(crate::files::now_unix()),
             ways,
+        }
+    }
+
+    /// Remembers how it is now, for the last seven days (`week.rs`).
+    fn note(&self, engine: &Engine) {
+        let ways = self.view(engine).ways;
+        let look = |goes: fn(&VpnWay) -> bool| {
+            let Some(way) = ways.iter().find(|w| goes(w)) else { return Seen::Is(Had::None) };
+            Seen::Is(match (&way.state, way.hides) {
+                (WayState::Connecting, _) => return Seen::Connects,
+                (WayState::On, Hides::No | Hides::Past) => Had::Open,
+                (WayState::On | WayState::Ready, _) => Had::On,
+                (WayState::Off | WayState::Lost(_) | WayState::Gone, _) => Had::Gone,
+            })
+        };
+        self.week.lock().note(crate::files::now_unix(), look(|w| w.downloads), look(|w| w.air));
+    }
+
+    /// Writes down what is new of the last seven days, if it is time. `closes`: BoltTorrent ends.
+    pub fn save_week(&self, closes: bool) {
+        if let Some(dir) = self.file.parent() {
+            week::write(&self.week, dir, closes);
         }
     }
 
@@ -988,6 +1032,7 @@ impl Vpns {
         }
         self.past.store(false, Ordering::Relaxed);
         self.keep(engine);
+        self.note(engine);
         self.change(|s| s.before = before)
     }
 
@@ -1042,8 +1087,13 @@ impl Vpns {
         self.put(engine, &next, had.clone()).await?;
         // What the engine calls it: config.toml's own adapter is kept as no choice.
         let next = Chosen::now(engine);
+        // Air that goes through it already goes on doing so.
+        let scope = if scope == VpnScope::Downloads && now.air.as_deref() == Some(way) { VpnScope::All } else { scope };
         *self.last.lock() = Some((Instant::now(), Was::Chosen { chosen: now, before: had, now: next.clone() }));
-        self.change(|s| s.before = Some((before, next)))
+        self.change(|s| {
+            s.before = Some((before, next));
+            s.last = Some((way.to_owned(), scope));
+        })
     }
 
     async fn wait_up(&self, engine: &Engine, id: &str) -> Result<()> {
@@ -1080,7 +1130,19 @@ impl Vpns {
     pub async fn leave(&self, engine: &Engine) -> Result<()> {
         let _turn = self.turn.lock().await;
         let (now, had) = (Chosen::now(engine), self.saved.lock().before.clone());
+        // It can have been chosen elsewhere: on the Network page, or before this was kept.
+        let ways = self.view(engine).ways;
+        let used = ways.iter().find(|w| w.downloads).or_else(|| ways.iter().find(|w| w.air));
+        let used = used.filter(|w| w.state != WayState::Gone).map(|w| {
+            let scope = match (w.downloads, w.air) {
+                (true, true) => VpnScope::All,
+                (true, false) => VpnScope::Downloads,
+                _ => VpnScope::Seeding,
+            };
+            (w.id.clone(), scope)
+        });
         self.put(engine, &self.without(&now), None).await?;
+        self.change(|s| s.last = used.or(s.last.take()))?;
         let was = Was::Chosen { chosen: now, before: had, now: Chosen::now(engine) };
         *self.last.lock() = Some((Instant::now(), was));
         Ok(())
@@ -1130,6 +1192,8 @@ pub fn start(state: &Arc<AppState>) {
         loop {
             tokio::time::sleep(Duration::from_secs(10)).await;
             st.vpns.watch(&st.engine).await;
+            st.vpns.note(&st.engine);
+            st.vpns.save_week(false);
         }
     });
 }

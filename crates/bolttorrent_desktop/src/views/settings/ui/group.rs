@@ -9,6 +9,7 @@ use super::pass::PASS;
 pub struct Group {
     pub(super) title: SharedString,
     scope: Option<(&'static str, SharedString)>,
+    side: Option<AnyElement>,
     pub(super) icon: Option<&'static str>,
     pub(super) about: Option<SharedString>,
     pub(super) rows: Vec<Row>,
@@ -21,6 +22,7 @@ impl Group {
         Group {
             title: title.into(),
             scope: None,
+            side: None,
             icon: None,
             about: None,
             rows: Vec::new(),
@@ -37,6 +39,12 @@ impl Group {
     /// words. The search finds it too (then the whole group answers).
     pub fn about(mut self, about: impl Into<SharedString>) -> Self {
         self.about = Some(said(&about.into()));
+        self
+    }
+
+    /// What stands at the other end of the heading's line: «Добавить», a sum.
+    pub fn side(mut self, side: impl IntoElement) -> Self {
+        self.side = Some(side.into_any_element());
         self
     }
 
@@ -100,7 +108,7 @@ impl Group {
         }
         let air = self.scope.as_ref().is_some_and(|(icon, _)| *icon == AIR_ICON);
         let rows = card(in_card(self.rows, p), p);
-        let frame = group_frame(self.icon, self.title.clone(), self.scope, self.about, rows, p);
+        let frame = group_frame_with(self.icon, self.title.clone(), self.scope, self.side, self.about, rows, p);
         part(self.title, air, frame, p).into_any_element()
     }
 }
@@ -121,11 +129,30 @@ pub fn group_frame(
     content: impl IntoElement,
     p: &Palette,
 ) -> Div {
+    group_frame_with(icon, title, scope, None, about, content, p)
+}
+
+/// [`group_frame`] with something at the other end of the heading's line ([`Group::side`]).
+pub fn group_frame_with(
+    icon: Option<&'static str>,
+    title: impl IntoElement,
+    scope: Option<(&'static str, SharedString)>,
+    side: Option<AnyElement>,
+    about: Option<SharedString>,
+    content: impl IntoElement,
+    p: &Palette,
+) -> Div {
     let iconed = icon.is_some();
+    let head = heading_with(icon, title, scope, p);
+    let head = match side {
+        // No higher than the heading alone, so the cards of all pages begin on one line.
+        Some(side) => div().row(16.).child(head.rest()).child(div().flex_shrink_0().my(px(-6.)).child(side)),
+        None => head,
+    };
     div()
         .pt(px(GROUP_GAP))
         .col()
-        .child(heading_with(icon, title, scope, p))
+        .child(head)
         .when_some(about, |d, a| d.child(about_line(a, iconed, p)))
         .child(div().mt(px(12.)).child(content))
 }

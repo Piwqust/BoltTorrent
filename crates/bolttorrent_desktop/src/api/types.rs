@@ -623,7 +623,7 @@ pub use bolttorrent_core::PartsGone;
 /// Whose Air's adapter is, where its name is given in turn.
 pub use bolttorrent_core::{KnownVpn, VpnQuestion};
 /// The VPN the torrents go through (Settings, VPN).
-pub use bolttorrent_services::{Hides, VpnScope, VpnView, VpnWay, WayKind, WayState};
+pub use bolttorrent_services::{Had, Hides, VpnScope, VpnSpan, VpnView, VpnWay, WEEK_SECS, WayKind, WayState};
 
 /// A start of the download session with its list, as the engine tells it.
 pub use bolttorrent_core::{Startup, StartupStep};

@@ -7,7 +7,7 @@ use gpui_kit::TestAppContext;
 
 use super::{Win, air_on, open_with};
 use crate::{
-    api::{Kind, demo::{ON_HOLD, Scenario}},
+    api::{Kind, demo::{DemoBackend, DemoOptions, ON_HOLD, Scenario}},
     i18n::{Lang, own_lang, set_lang},
     model::{SettingsSection, StartOptions},
     prefs::{Look, Prefs},
@@ -159,6 +159,143 @@ fn a_vpn_is_not_among_the_changes(cx: &mut TestAppContext) {
     assert!(w.drawn("set-in-adapter") && !w.drawn("set-in-adapter-reset"));
 }
 
+/// Each state has its own sentence, and none of them says more than is known.
+#[gpui_kit::test]
+fn every_state_has_its_own_sentence(cx: &mut TestAppContext) {
+    for (scenario, how) in [
+        (Scenario::Plain, "set-vpn-how-straight"),
+        (Scenario::VpnUsed, "set-vpn-how-straight"),
+        (Scenario::VpnSystem, "set-vpn-how-straight"),
+        (Scenario::VpnProxy, "set-vpn-how-straight"),
+        (Scenario::VpnOn, "set-vpn-how-hidden"),
+        (Scenario::VpnWait, "set-vpn-how-connects"),
+        (Scenario::VpnSame, "set-vpn-how-same"),
+        (Scenario::VpnMute, "set-vpn-how-unsaid"),
+        (Scenario::VpnSeeds, "set-vpn-how-seeds"),
+        (Scenario::VpnTwo, "set-vpn-how-hidden"),
+        // Air's own adapter is gone.
+        (Scenario::Lost, "set-vpn-how-lost"),
+    ] {
+        let mut w = page(cx, scenario, Prefs::default());
+        until(&mut w, how, |w| w.drawn(how));
+        let used = how != "set-vpn-how-straight";
+        assert_eq!(w.drawn("set-vpn-kill"), used, "{scenario:?}");
+        assert_eq!(w.drawn("set-vpn-on"), !used, "{scenario:?}");
+    }
+}
+
+/// The switch turns on the one that was used last, with what was chosen for it meanwhile, and is neither on nor off
+/// until that one answers.
+#[gpui_kit::test]
+fn the_switch_turns_on_the_last_one(cx: &mut TestAppContext) {
+    let mut w = page(cx, Scenario::VpnUsed, Prefs::default());
+    assert_eq!(through(&mut w), (None, None));
+    assert!(w.drawn("set-vpn-scope-1") && w.drawn("set-vpn-week-last"));
+    ON_HOLD.set(true);
+    w.click_at("set-vpn-on");
+    until(&mut w, "trying", |w| w.drawn("set-vpn-stop"));
+    assert!(w.drawn("set-vpn-how-tried") && !w.drawn("set-vpn-on") && !w.drawn("set-vpn-off"));
+    ON_HOLD.set(false);
+    until(&mut w, "through it", |w| through(w).0.as_deref() == Some("vpn:nl-ams") && w.drawn("set-vpn-off"));
+
+    // Only the seeds: chosen while none is on, and nothing is sent anywhere by the choice alone.
+    let mut w = page(cx, Scenario::VpnUsed, Prefs::default());
+    w.click_at("set-vpn-scope-1");
+    w.frames(3);
+    assert_eq!(through(&mut w), (None, None));
+    w.click_at("set-vpn-on");
+    until(&mut w, "the seeds", |w| through(w) == (None, Some("vpn:nl-ams".into())));
+    assert!(w.read(|m| m.air_on()));
+}
+
+/// With none to turn on it leads to where one is chosen, and says what is wrong with the last one.
+#[gpui_kit::test]
+fn a_switch_with_nothing_to_turn_on_leads_on(cx: &mut TestAppContext) {
+    let mut w = page(cx, Scenario::Vpns, Prefs::default());
+    w.click_at("set-vpn-on");
+    w.frames(3);
+    assert_eq!(through(&mut w), (None, None));
+    assert!(w.drawn("set-vpn-use-0") && !w.drawn("set-vpn-way-0-error"), "nobody chose one yet");
+
+    // The last one is a program that is off now.
+    w.update_model(|m, _| drop(m.backend().set_intake_adapter(Some("work".into()))));
+    until(&mut w, "through it, and it is off", |w| w.drawn("set-vpn-how-lost"));
+    w.click_at("set-vpn-off");
+    until(&mut w, "the question", |w| w.drawn("confirm-ok"));
+    w.click_at("confirm-ok");
+    until(&mut w, "off", |w| through(w).0.is_none() && w.drawn("set-vpn-on"));
+    w.click_at("set-vpn-on");
+    until(&mut w, "why not", |w| ["set-vpn-way-0-error", "set-vpn-way-1-error", "set-vpn-way-2-error"].iter().any(|e| w.drawn(e)));
+    assert_eq!(through(&mut w).0, None);
+    // «Добавить» leads to the file and the proxy.
+    press(&mut w, "set-vpn-add");
+    w.frames(3);
+    assert!(w.drawn("set-vpn-file-go"));
+}
+
+/// Air's adapter was given to it by hand: there is nothing to switch off, and no switch says so.
+#[gpui_kit::test]
+fn airs_own_way_has_no_switch(cx: &mut TestAppContext) {
+    let mut w = page(cx, Scenario::VpnSeeds, Prefs::default());
+    assert!(w.drawn("set-vpn-always") && !w.drawn("set-vpn-off") && !w.drawn("set-vpn-on"));
+    // The downloads through it too: that can be turned off again, and asks.
+    w.click_at("set-vpn-scope-0");
+    until(&mut w, "both", |w| through(w).0.as_deref() == Some("ProtonVPN") && w.drawn("set-vpn-off"));
+    assert!(!w.drawn("set-vpn-always"));
+}
+
+/// Air's VPN works, and it is another one than before: Air waits for the answer, and the page does not call it hidden.
+#[gpui_kit::test]
+fn another_vpn_under_airs_name_hides_nothing(cx: &mut TestAppContext) {
+    let demo = std::sync::Arc::new(DemoBackend::without_clock(DemoOptions { scenario: Scenario::VpnSeeds, ..Default::default() }));
+    let mut w = super::open_on(cx, Look::Tablo, demo.clone(), Prefs::default(), StartOptions::default());
+    w.section(SettingsSection::Vpn);
+    until(&mut w, "it works", |w| w.drawn("set-vpn-how-seeds"));
+    let vpn = |connection: &str| crate::api::KnownVpn {
+        name: "ProtonVPN".into(),
+        ipv4: None,
+        ipv6: None,
+        wireguard: false,
+        connection: Some(connection.into()),
+    };
+    demo.ask_about_vpn(crate::api::VpnQuestion { was: vpn("Mullvad"), now: vpn("Work") });
+    until(&mut w, "it waits", |w| w.drawn("set-vpn-how-lost"));
+}
+
+/// The downloads and Air each through their own: neither choice is what is so, and «все» brings them together.
+#[gpui_kit::test]
+fn two_ways_are_told_apart(cx: &mut TestAppContext) {
+    let mut w = page(cx, Scenario::VpnTwo, Prefs::default());
+    assert_eq!(through(&mut w), (Some("vpn:nl-ams".into()), Some("ProtonVPN".into())));
+    w.click_at("set-vpn-scope-0");
+    until(&mut w, "one for both", |w| through(w) == (Some("vpn:nl-ams".into()), Some("vpn:nl-ams".into())));
+}
+
+/// The strip says of what is under the pointer when it was and for how long. It is there once a VPN was used.
+#[gpui_kit::test]
+fn the_week_tells_what_is_pointed_at(cx: &mut TestAppContext) {
+    let mut w = page(cx, Scenario::VpnOn, Prefs::default());
+    w.scroll_to("set-vpn-week");
+    assert!(w.drawn("set-vpn-week-last") && !w.drawn("set-vpn-week-at"));
+    let b = w.cx.debug_bounds("set-vpn-week").unwrap();
+    w.cx.simulate_mouse_move(b.center(), None, gpui_kit::Modifiers::none());
+    w.frames(2);
+    let page_h = |w: &mut Win| w.cx.debug_bounds("set-vpn-use-1").map(|b| b.top());
+    let (at, below) = (w.drawn("set-vpn-week-at"), page_h(&mut w));
+    assert!(at);
+    w.cx.simulate_mouse_move(gpui_kit::point(b.left() + gpui_kit::px(4.), b.center().y), None, gpui_kit::Modifiers::none());
+    w.frames(2);
+    assert_eq!(page_h(&mut w), below, "what is under it stays where it is");
+    w.cx.simulate_mouse_move(gpui_kit::point(b.left(), b.top() - gpui_kit::px(60.)), None, gpui_kit::Modifiers::none());
+    w.frames(2);
+    assert!(!w.drawn("set-vpn-week-at"));
+
+    let mut w = page(cx, Scenario::Vpns, Prefs::default());
+    assert!(!w.drawn("set-vpn-week") && !w.drawn("set-vpn-scope-0"), "nobody used one yet");
+    w.click_at("set-vpn-use-0");
+    until(&mut w, "it begins", |w| w.drawn("set-vpn-week"));
+}
+
 /// Presses what can be below the window's edge.
 fn press(w: &mut Win, what: &'static str) {
     w.scroll_to(what);
@@ -202,10 +339,10 @@ fn with_air_on_it_goes_there_too(cx: &mut TestAppContext) {
     let way = Some("ProtonVPN".to_owned());
     until(&mut w, "both", |w| through(w) == (Some("ProtonVPN".into()), Some("ProtonVPN".into())));
     until(&mut w, "the choice", |w| w.drawn("set-vpn-scope-1"));
-    w.click_at("set-vpn-scope-1");
+    press(&mut w, "set-vpn-scope-1");
     until(&mut w, "the seeds alone", |w| through(w) == (None, Some("ProtonVPN".into())));
     until(&mut w, "the choice", |w| w.drawn("set-vpn-scope-0"));
-    w.click_at("set-vpn-scope-0");
+    press(&mut w, "set-vpn-scope-0");
     until(&mut w, "both again", |w| through(w) == (way.clone(), way.clone()));
 }
 
@@ -262,7 +399,9 @@ fn a_vpn_that_is_gone_is_told_of_by_name(cx: &mut TestAppContext) {
     let _g = own_lang();
     set_lang(Lang::Ru);
     let mut w = page(cx, Scenario::VpnLost, Prefs::default());
-    assert!(w.drawn("set-vpn-off") && !w.drawn("set-vpn-kill"));
+    assert!(w.drawn("set-vpn-how-lost") && w.drawn("set-vpn-off") && w.drawn("set-vpn-kill"));
+    assert!(!w.drawn("set-vpn-scope-1") && !w.drawn("set-vpn-port"), "nothing can be tried through it, nothing is known of its port");
+    assert!(w.drawn("set-vpn-week-last"));
     let words = w.read(title_bar::pill_words);
     assert!(words.iter().any(|x| x.contains("nl-ams не подключён")), "{words:?}");
     let list = w.read(fixes::of);

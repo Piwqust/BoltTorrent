@@ -18,7 +18,7 @@
 //! `make`, compared in `plan`, put in place in `apply`, its passwords in `Secrets`. Left out on
 //! purpose: `config.toml` (the program's own file, made for one computer), `events.json`, the
 //! history and achievements, `plugins`, `i2p.key` (this program's address in I2P), `dht.json`,
-//! `peers.json` (whom the torrents met from this computer).
+//! `peers.json` (whom the torrents met from this computer), `vpn-week.json` (when this computer's VPN was there).
 
 use std::{
     collections::{BTreeMap, BTreeSet},
