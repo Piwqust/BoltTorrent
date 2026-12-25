@@ -197,56 +197,67 @@ def rocket_flame(g, x, y, w, h, step=5):
     g.fill(Morph(lambda f: at(f, 0.32, 0.5), step), "#ffffff")
 
 
-@trophy("up_1t", acts=True, plays=True)
+@trophy("up_1t", acts=True, plays=2)
 def rocket(t):
-    """The rocket flies in from far away, rolls to face us, brakes with its nose up, and hovers on its flame. Touched,
-    it loops the loop, and the head of its pilot goes on turning when the rocket has long stopped."""
-    axis = 32
-    yaw = add(come(t, (0, -200, "go"), (64, 13), (92, -4), (116, 0), (END, 0)), t.live(sway(15)))
-    keys = grid(t, yaw, 64) if not t.plays else swing()
+    """A cloud puffs up out of nothing, glows from within, and the rocket bursts out of it, rolls to face us and hovers on its
+    flame. Touched, its nose opens like a lid: the pilot shoots up out of it, throws three parcels overboard to everybody, and
+    pulls the lid shut after him. Or the engine coughs and dies: the nose sinks in the silence, two dry clicks, and at the
+    third one it catches with a bang and throws the rocket back on its course."""
+    axis, bang = 32, 42
+    yaw = add(come(t, (0, -215), (bang, -215, "go"), (106, 9), (126, -3), (142, 0), (END, 0)), t.live(sway(15)))
+    keys = Glide([*range(bang - 2, 106, 5), 106, 116, 128, 142, 160], yaw, 92) if t.enters else swing()
     s = Turned(yaw, foot=404, step=keys)
     back = t.null("sky", pivot=(256, 256), r=axis)
+    fast = [*range(0, 151, 2), *range(154, END, 6), END]
     # Stars: some stand there, others pass by slowly.
-    for i, (x, y, r, a) in enumerate(((70, 150, 20, 60), (424, 330, 22, 66), (46, 232, 15, 72))):
+    for i, (x, y, r, a) in enumerate(((70, 150, 20, 88), (424, 330, 22, 96), (46, 232, 15, 104))):
         size = add(come(t, (0, 0), (a, 0, "out"), (a + 14, 1.15), (a + 26, 1), (END, 1)), t.live(sway(0.22, 2, i / 3)))
         l = t.layer("star", back, pivot=(x, y), s=B(lambda f, z=size: (100 * z(f),) * 2, 5))
         glow(l, (x, y), r * 1.4, "#ffe9a8", 0.6)
         l.fill(spark_path(r, 0.16).move(x, y), ("#ffe38a", "#ffffff", "#bfe6ff")[i])
-    if not t.enters:
+    if not t.enters and not t.again:
         for i, (x, y, r, a, dur) in enumerate(((432, 120, 17, 6, 90), (56, 296, 16, 56, 90), (446, 210, 14, 84, 88))):
             l = t.layer("star", back, pivot=(0, 0), ip=a, op=a + dur, d=K((a, (x, y), "lin"), (a + dur, (x, y + 92))),
                         s=K((a, (0, 0), "soft"), (a + dur // 2, (100, 100), "soft"), (a + dur, (0, 0))))
             l.fill(spark_path(r, 0.16), ("#ffffff", "#bfe6ff", "#ffe38a")[i])
-    far = come(t, (0, 0.0, "out"), (50, 1.03), (72, 0.985), (92, 1), (END, 1))
-    way = come(t, (0, 214, "out"), (50, -16), (76, 9), (100, -2), (118, 0), (END, 0))
-    nose = add(come(t, (0, 10), (34, 6), (62, -13), (88, 6), (112, -2), (132, 0), (END, 0)), t.live(sway(2.2, 1, 0.2)))
+
+    # ---- how all of it moves
+    far = come(t, (0, 0.30), (bang - 2, 0.30, "out"), (bang + 22, 1.03), (bang + 42, 0.985), (bang + 60, 1), (END, 1))
+    way = come(t, (0, 62), (bang - 2, 62, "out"), (bang + 24, -18), (bang + 48, 9), (bang + 70, -2), (bang + 86, 0), (END, 0))
+    nose = add(come(t, (0, 4), (bang, 4), (bang + 24, -7), (bang + 48, 5), (bang + 68, -2), (bang + 86, 0), (END, 0)), t.live(sway(2.2, 1, 0.2)))
     hover = t.live(sway(5.5))
-    blast = add(come(t, (0, 1.5), (34, 1.35), (56, 0.6), (74, 1.16), (96, 0.96), (112, 1), (END, 1)), t.live(sway(0.06, 2)))
-    round_, beside = (lambda f: 0.0), (lambda f: 0.0)
+    blast = add(come(t, (0, 0.0), (bang - 6, 0.2, "out"), (bang + 6, 1.08), (bang + 24, 1.16), (bang + 44, 0.82), (bang + 62, 1.06), (bang + 80, 1), (END, 1)), t.live(sway(0.06, 2)))
+    ducks, knocks, pops, shuts = 4, (15, 22), 30, 128
     if t.plays:
-        # It backs a little, shoots off, and flies a circle to the left about the middle of the picture, smaller while it does.
-        loop, beside = keyed((0, 0), (12, 7, "in"), (32, -78, "lin"), (72, -304, "out"), (100, -368), (116, -358), (130, -360), (END, -360)), act(t, (0, 0), (11, -8), (34, 112), (70, 112), (98, -5), (114, 0), (END, 0))
-        far = act(t, (0, 1), (11, 0.96), (33, 0.58), (70, 0.58), (98, 1.03), (113, 0.99), (126, 1), (END, 1))
-        way = act(t, (0, 0), (11, 15), (30, 0), (END, 0))
-        blast = add(blast, act(t, (0, 0), (8, -0.35, "out"), (18, 0.42), (68, 0.32), (92, -0.38), (106, -0.06), (122, 0), (END, 0)))
-        round_ = loop
-    busy_ = [*range(0, 133, 2), *range(136, END, 7), END]
-    ship = pose(t, "ship", back, (256, 280), d=lambda f: (beside(f) * cos(round_(f)), beside(f) * sin(round_(f)) + way(f) + hover(f) - 24 * (1 - far(f)) / 0.42), r=lambda f: nose(f) + round_(f), k=far, step=busy_) if t.plays else \
-        pose(t, "ship", back, (256, 280), d=lambda f: (0, way(f) + hover(f)), r=nose, k=far, step=3 if t.enters else swing())
-    if t.plays:
-        # Sparks stay behind where it flew.
-        for i in range(8):
-            f0 = 22 + 7 * i
-            a, k = nose(f0) + round_(f0), far(f0)
-            x, y = 256 + beside(f0) * cos(round_(f0)) - 150 * k * sin(a), 262 + beside(f0) * sin(round_(f0)) + 150 * k * cos(a)
-            l = mote(t, [(x, y), (x - 9 * sin(a), y + 9 * cos(a)), (x - 13 * sin(a), y + 13 * cos(a))], f0, f0 + 34, 9 - i % 3, ("#ffd23f", "#ff8a1e", "#fff3b8")[i % 3], parent=back)
-            t.layers.remove(l)
-            t.layers.insert(t.layers.index(ship), l)
-    fire = t.layer("fire", ship, pivot=(256, 392), s=B(lambda f: (100 * (0.72 + 0.28 * blast(f)), 100 * blast(f)), 3 if t.enters else LIVELY if t.plays else swing(2)))
+        # Every throw pushes it a little the other way; the lid that falls shut presses it down.
+        way = act(t, (0, 0), (ducks + 6, 9), (pops - 2, 12, "out"), (pops + 6, 40), (pops + 22, 31), (shuts - 3, 31, "out"), (shuts + 5, 25), (shuts + 17, -5), (shuts + 32, 0), (END, 0))
+        far = act(t, (0, 1), (pops - 6, 0.985, "out"), (pops + 6, 0.90), (shuts - 2, 0.90), (shuts + 13, 1.012), (shuts + 27, 1), (END, 1))
+        nose = add(nose, act(t, (0, 0), (pops, -2, "out"), (pops + 8, 4), (54, 4), (62, -3), (74, -4), (82, 4), (92, 3), (100, -3), (112, 0), (shuts, 0, "out"), (shuts + 6, 2.4), (shuts + 18, -1.4), (shuts + 32, 0), (END, 0)))
+        blast = add(blast, act(t, (0, 0), (pops, -0.16, "out"), (pops + 8, -0.30), (pops + 22, -0.16), (shuts - 14, -0.16), (shuts, 0, "out"), (shuts + 5, -0.26), (shuts + 18, 0.12), (shuts + 34, 0), (END, 0)))
+    dies, clicks, catches = 26, (62, 76), 92
+    if t.again:
+        # Two coughs, silence, two clicks, and the bang that swings it round again.
+        a, b = clicks
+        turn = anew(t, (0, 0), (7, -3), (12, 6), (18, -4), (24, 8), (dies + 3, 5, "in"), (50, 92, "out"), (57, 101), (a, 95, "out"), (a + 4, 87), (b, 96, "out"), (b + 4, 85), (catches, 98, "in"), (108, 10, "out"), (116, -15), (131, 7), (146, -2), (158, 0), (END, 0))
+        nose = add(nose, turn)
+        far = anew(t, (0, 1), (dies, 0.99), (52, 0.95), (catches, 0.95, "out"), (catches + 5, 0.90), (106, 0.91), (120, 1.02), (134, 0.99), (150, 1), (END, 1))
+        sinks = anew(t, (0, 0), (dies, 4, "in"), (54, 26), (a, 20, "out"), (a + 3, 13), (b, 22, "out"), (b + 3, 13), (catches, 26, "in"), (110, -10, "out"), (124, 8), (142, 0), (END, 0))
+        blast = add(blast, anew(t, (0, 0), (6, 0.13), (11, -0.70), (14, -0.62), (18, 0.10), (23, -0.80), (dies, -0.72), (dies + 3, -0.30), (dies + 8, -1.0), (a, -1.0, "out"), (a + 2, -0.45), (a + 7, -1.0), (b, -1.0, "out"), (b + 2, -0.25),
+                                (b + 7, -1.0), (catches, -1.0, "out"), (catches + 4, -0.02), (106, 0.02), (114, 0.10), (130, -0.12), (146, 0), (END, 0)))
+        # It is thrown forward by the blast, or its fire would leave the picture.
+        way = add(way, anew(t, (0, 0), (7, -7), (12, 9), (18, -7), (24, 10), (dies + 9, 0), (catches, 0, "out"), (catches + 6, 5), (112, -24), (134, 0), (END, 0)))
+        ship = pose(t, "ship", back, (256, 280), d=lambda f: (sinks(f) * sin(axis) + way(f) * -sin(turn(f)), sinks(f) * cos(axis) + way(f) * cos(turn(f)) + hover(f)), r=nose, k=far, step=fast)
+    else:
+        ship = pose(t, "ship", back, (256, 280), d=lambda f: (0, way(f) + hover(f)), r=nose, k=far, step=3 if t.enters else fast if t.plays else swing())
+
+    def fires(f):
+        return 100 * (0.72 + 0.28 * blast(f)) * clamp(blast(f) / 0.12), 100 * max(blast(f), 0)
+    fire = t.layer("fire", ship, pivot=(256, 392), s=B(fires, 3 if t.enters else LIVELY if t.plays else [*range(0, 38, 2), *range(60, 84, 1), *range(84, 150, 2), *range(150, END, 6)] if t.again else swing(2)))
     rocket_flame(fire, 256, 384, 76, 126)
     red = enamel("#e8313d")
     # Four fins a quarter of a turn apart: each a blade that is thick at its root and sharp outside.
     blade = ((58, 292), (122, 346), (150, 432), (98, 410), (46, 402))
+    first = bang - 2 if t.enters else 0
 
     def fin(g, az, near):
         def now(f, face):
@@ -255,18 +266,18 @@ def rocket(t):
             m = (x + face * 15 * z, y - face * 15 * sin(az + yaw(f)) * sin(PITCH))
             return spline((*pts[0], 0), pts[1], (*pts[2], 0), pts[3], (*pts[4], 0), m, k=0.5)
         shows = B(lambda f: 100 if (cos(az + yaw(f)) > 0.02) == near else 0, 1)
-        if not any(shows.fn(f) for f in range(END + 1)):
+        if not any(shows.fn(f) for f in range(first, END + 1)):
             return
-        for first in (1, -1):
+        for side in (1, -1):
             # The face that looks at the eye is drawn last.
-            o = B(lambda f, first=first: 100 if shows.fn(f) and (sin(az + yaw(f)) >= 0) == (first > 0) else 0, 1)
-            if not any(o.fn(f) for f in range(END + 1)):
+            o = B(lambda f, side=side: 100 if shows.fn(f) and (sin(az + yaw(f)) >= 0) == (side > 0) else 0, 1)
+            if not any(o.fn(f) for f in range(first, END + 1)):
                 continue
             h = g.group(o=o)
-            for face in (first, -first):
+            for face in (side, -side):
                 p = Morph(frozen(lambda f, face=face: now(f, face), lambda f, o=o: o.fn(f) > 0), keys)
                 h.stroke(p, red.dark, 15)
-            for face in (first, -first):
+            for face in (side, -side):
                 p = Morph(frozen(lambda f, face=face: now(f, face), lambda f, o=o: o.fn(f) > 0), keys)
                 h.paint(p, lin((106, 296), (406, 430), *(("#ff8d86", "#f0323e", "#d01f2e") if face < 0 else ("#f0323e", "#c21527", "#8d0a1a"))), ("#ff9d97" if face < 0 else "#e0404a", 60, 3))
     behind = t.layer("fins behind", ship)
@@ -274,16 +285,36 @@ def rocket(t):
         fin(behind, az, False)
     if t.enters:
         fin(behind, 0, False)
+
+    # ---- the hull; in the first play its nose is a lid on a hinge at the left
+    whole = spline((256, 26, 0), (318, 110), (340, 220), (322, 320), (300, 384, 0), (212, 384, 0), (190, 320), (172, 220), (194, 110))
+    foot = arc(256, 384, 44, 9, 0, 180, 4)
+    hull = join(Path(whole.pts[:5], False), foot, Path([whole.pts[5], *whole.pts[6:]], False))
+    seam = arc(256, 110, 62, 62 * sin(PITCH), 0, 180, 4)
+    lid = act(t, (0, 0), (knocks[0], 0, "out"), (knocks[0] + 3, -9), (knocks[0] + 6, 0), (knocks[1], 0, "out"), (knocks[1] + 3, -15), (knocks[1] + 6, 0), (pops - 2, 0, "out"), (pops + 9, -184), (pops + 21, -158), (pops + 34, -168), (shuts - 15, -165, "in"), (shuts, 0), (END, 0))
+    if t.plays:
+        inner = t.layer("mouth", ship)
+        inner.paint(ell(256, 110, 62, 62 * sin(PITCH)), (SILVER.dark, 100, 15), lin((194, 100), (318, 120), "#1a2140", "#39456e"))
+
+        def place(f, x, y):
+            # Through the ship and the sky to the canvas.
+            a, k = nose(f), far(f)
+            x, y = (x - 256) * k, (y - 280) * k
+            x, y = x * cos(a) - y * sin(a), 24 + way(f) + hover(f) + x * sin(a) + y * cos(a)
+            return 256 + x * cos(axis) - y * sin(axis), 256 + x * sin(axis) + y * cos(axis)
+        fly = pilot_out(t, ship, place, pops, shuts)
+        fly(False)
+        hull = join(Path(whole.pts[1:5], False), foot, Path(whole.pts[5:], False), seam.reverse())
     l = t.layer("rocket", ship)
     s.metal(l, [(43, 380, 0), (54, 404, 0)], enamel("#59657f"), up=0.1, down=0.4, strips=False)
-    hull = spline((256, 26, 0), (318, 110), (340, 220), (322, 320), (300, 384, 0), (212, 384, 0), (190, 320), (172, 220), (194, 110))
-    hull = join(Path(hull.pts[:5], False), arc(256, 384, 44, 9, 0, 180, 4), Path([hull.pts[5], *hull.pts[6:]], False))
     l.stroke(hull, SILVER.dark, 15)
     l.fill(hull, lin((170, 200), (342, 222), "#8392ad", "#dfe7f1", "#ffffff", "#e9eff6", "#b6c3d6", "#8b9ab4", "#66748f", "#8897b1"))
     skin = t.layer("paint", ship).clip(hull)
     cap = join(poly((120, 0), (392, 0), closed=False), arc(256, 116, 64, 64 * sin(PITCH), 0, 180, 4))
-    skin.fill(cap, lin((190, 60), (322, 74), "#b81526", "#ff5a5f", "#ff8f8c", "#f0323e", "#b3101f", "#8d0718"))
-    skin.stroke(arc(256, 116, 64, 64 * sin(PITCH), 0, 180, 4), SILVER.dark, 7)
+    reds = lin((190, 60), (322, 74), "#b81526", "#ff5a5f", "#ff8f8c", "#f0323e", "#b3101f", "#8d0718")
+    if not t.plays:
+        skin.fill(cap, reds)
+        skin.stroke(arc(256, 116, 64, 64 * sin(PITCH), 0, 180, 4), SILVER.dark, 7)
     skin.stroke(arc(256, 123, 67, 67 * sin(PITCH), 0, 180, 4), "#ffffff", 4, o=70)
 
     def belly(f, dy=0.0):
@@ -295,7 +326,9 @@ def rocket(t):
     ring_ = arc(256, 354, 62, 62 * sin(PITCH), 0, 180, 4)
     skin.stroke(ring_, red.dark, 14)
     skin.stroke(ring_, lin((180, 0), (332, 0), "#ff7a78", "#e8313d", "#9c0d1d"), 8)
-    skin.stroke(hull.inset(8), lin((170, 80), (300, 300), (0, "#ffffff", 1), (0.5, "#ffffff", 0.25), (1, "#ffffff", 0)), 6)
+    light = lin((170, 80), (300, 300), (0, "#ffffff", 1), (0.5, "#ffffff", 0.25), (1, "#ffffff", 0))
+    gleam = join(Path(whole.pts[:5], False), foot, Path([whole.pts[5], *whole.pts[6:]], False)).inset(8)
+    skin.stroke(gleam, light, 6)
     for i in range(8):
         j = s.spot(skin, 70, 144, 45 * i + 22)
         j.fill(ell(256, 144, 6), SILVER.dark)
@@ -312,40 +345,231 @@ def rocket(t):
     rim = skin.group(o=shown)
     for r in (70, 80):
         at = frozen(port_at(r), lambda f: cos(yaw(f)) > 0.12)
-        g = rim.group(pivot=c, d=B(lambda f, at=at: at(f)[:2], keys), s=B(lambda f, at=at: (128 * at(f)[2], 128), keys))
-        g.fill(ell(*c, 47 if r == 70 else 45), SILVER.dark if r == 70 else GOLD.dark)
-    port = g
+        port = rim.group(pivot=c, d=B(lambda f, at=at: at(f)[:2], keys), s=B(lambda f, at=at: (128 * at(f)[2], 128), keys))
+        port.fill(ell(*c, 47 if r == 70 else 45), SILVER.dark if r == 70 else GOLD.dark)
     port.fill(ell(*c, 41), lin((222, 172), (292, 244), *GOLD.fill[:7]))
     port.fill(ell(*c, 32), GOLD.dark)
     port.fill(ell(*c, 28), rad((248, 198), 46, (0, "#8fe6ff"), (0.4, "#2f8cf0"), (1, "#102a8c")))
+    if t.plays:
+        # He leaves the window downwards and comes back from there: what of him is not in the glass is cut off.
+        at = port_at(80)
+        inside = t.layer("inside", ship).clip(Morph(lambda f: ell(256 + at(f)[0], 210 + at(f)[1], 1.28 * 28 * at(f)[2], 1.28 * 28), keys))
+        port = inside.group(pivot=c, d=B(lambda f: at(f)[:2], keys), s=B(lambda f: (128 * at(f)[2], 128), keys))
+        port = port.group(d=B(act(t, (0, 0), (ducks, -5, "in"), (ducks + 9, 62), (shuts + 3, 62, "out"), (shuts + 14, -6), (shuts + 25, 0), (END, 0)), 2).map(lambda v: (0, v)))
     # Somebody is at the wheel. He sits deeper than the glass, so he moves less than the frame.
-    deep = B(lambda f: (-9 * sin(yaw(f)) + 0.10 * nose(f), 0), keys)
-    pilot = port.group(d=deep)
+    pilot = port.group(d=B(lambda f: (-9 * sin(yaw(f)) + 0.10 * clamp(nose(f), -20, 20), 0), keys if not t.again else fast))
     pilot.fill(Path([(233, 226, 233, 226, 238, 216), (279, 226, 274, 216, 268, 238), (256, 238, 264, 238, 244, 238)]), lin((236, 216), (276, 238), "#ffb35a", "#e8622c"))
-    pilot.fill(ell(256, 211, 21.5, 19.5), "#7a3a1c")
-    pilot.fill(ell(256, 211, 18.5, 16.5), lin((244, 196), (268, 228), "#fff4e2", "#ffcf9e"))
-    dizzy = B(keyed((0, 0), (12, 0), (40, 16), (78, 8, "go"), (128, -368), (142, -357), (154, -360), (END, -360)), 3) if t.plays else 0
-    face = pilot.group(pivot=(256, 211), r=dizzy).group(d=B(lambda f: (7 * sin(yaw(f)), 0), keys)) if t.plays else pilot.group(d=B(lambda f: (7 * sin(yaw(f)), 0), keys))
+    # When the rocket hangs head down he does not turn with it all the way: he holds on.
+    held = pilot.group(pivot=(256, 214), r=B(lambda f: -0.42 * (nose(f) - t.live(sway(2.2, 1, 0.2))(f)), fast)) if t.again else pilot
+    held.fill(ell(256, 211, 21.5, 19.5), "#7a3a1c")
+    held.fill(ell(256, 211, 18.5, 16.5), lin((244, 196), (268, 228), "#fff4e2", "#ffcf9e"))
+    face = held.group(d=B(lambda f: (7 * sin(yaw(f)), 0), keys))
     for q in (-1, 1):
         face.fill(ell(256 + q * 12.5, 216, 3.8, 2.6), "#ff8f8f", o=80)
-    thrill = come(t, (0, 1), (60, 1), (96, 0), (END, 0)) if not t.plays else act(t, (0, 0), (12, 0), (22, 1), (124, 1), (146, 0), (END, 0))
-    eyes(face, (256, 209), 7.2, 3.1, 4.5, lambda f: (0, 0), blinks(104) if t.enters else blinks(142) if t.plays else blinks(46, 128), wide=lambda f: 1 + 0.25 * thrill(f), ink="#2b1230", w=3)
-    mouth_of(face, 256, 216, 4.6, lambda f: 0.8 * thrill(f), ink="#2b1230", line=2.2, spans=((0, 12), (12, 5), (24, 40), (124, 6), (148, 40)) if t.plays else ((0, 60), (60, 8), (100, 80)))
-    port.stroke(arc(*c, 20.5, 20.5, 190, 258, 3), "#ffffff", 5, o=85)
-    if not t.enters:
-        shine(skin, hull, hull.bbox(), 70, 128, 0.5)
-    outline(t.layer("line", ship), hull, SILVER, 8, (172, 60, 340, 360))
+    thrill = come(t, (0, 1), (96, 1), (126, 0), (END, 0))
+    look, shut, wide, narrow = (lambda f: (0, 0)), blinks(130) if t.enters else blinks(46, 128), (lambda f: 1 + 0.25 * thrill(f)), None
+    spans = ((0, 60), (60, 8), (128, 60))
+    if t.plays:
+        thrill = act(t, (0, 0), (ducks, 0.7), (shuts, 1), (shuts + 26, 1), (shuts + 44, 0), (END, 0))
+        look, shut = B(act(t, (0, 0), (4, -4), (30, -4), (60, 0), (END, 0)), 4), blinks(shuts + 30)
+        look, spans = (lambda f, v=look: (0, v.fn(f))), ((0, 6), (30, 60), (shuts + 14, 7))
+    if t.again:
+        a, b = clicks
+        fear = anew(t, (0, 0), (8, 0.5), (dies + 4, 1), (catches, 1), (catches + 8, 0), (END, 0))
+        joy = anew(t, (0, 0), (catches, 0, "out"), (catches + 7, 1), (138, 1), (156, 0), (END, 0))
+        thrill = (lambda f: 0.75 * fear(f) * (0.75 + 0.25 * math.sin(0.5 * f)) + joy(f))
+        narrow = (lambda f: 0.8 * fear(f))
+        wide = (lambda f: 1 + 0.42 * fear(f) + 0.2 * joy(f))
+        shut = (lambda f, w=blinks(a - 2, b - 2, 160): w(f))
+        gaze = anew(t, (0, 0), (10, 0), (18, 3), (dies + 10, 4), (a - 6, 0), (END, 0))
+        look, spans = (lambda f: (0, gaze(f))), ((0, 5), (catches, 3), (catches + 9, 12), (138, 6), (160, 40))
+    eyes(face, (256, 209), 7.2, 3.1, 4.5, look, shut, wide=wide, ink="#2b1230", w=3)
+    mouth_of(face, 256, 216, 4.6, lambda f: 0.8 * thrill(f), narrow=narrow, ink="#2b1230", line=2.2, spans=spans)
+    port.stroke(arc(*c, 20.5, 20.5, 190, 258, 3), "#ffffff", 5, o=85) if not t.plays else None
+    if t.plays:
+        glass = t.layer("glass", ship).group(pivot=c, d=B(lambda f: at(f)[:2], keys), s=B(lambda f: (128 * at(f)[2], 128), keys))
+        glass.stroke(arc(*c, 20.5, 20.5, 190, 258, 3), "#ffffff", 5, o=85)
+    if not t.enters and not t.plays:
+        shine(skin, hull, hull.bbox(), 70, 128, 0.5) if not t.again else None
+    box_ = (172, 60, 340, 360)
+    if t.plays:
+        line = t.layer("line", ship)
+        outline(line, [Path(whole.pts[1:5], False), foot, Path(whole.pts[5:], False)], SILVER, 8, box_)
+        line.stroke(arc(256, 116, 64, 64 * sin(PITCH), 0, 180, 4), SILVER.dark, 7)
+        # The lid: the nose, hollow, and lined with red.
+        top = t.layer("lid", ship, pivot=(194, 112), r=B(lid, 1))
+        side = Path([*whole.pts[8:], *whole.pts[:2]], False)
+        shell = join(side, seam)
+        top.stroke(shell, SILVER.dark, 15)
+        top.fill(shell, reds)
+        under = top.group(o=B(lambda f: 100 if lid(f) < -1 else 0, 1))
+        under.paint(ell(256, 110, 62, 62 * sin(PITCH)), (SILVER.dark, 100, 8), lin((194, 110), (318, 110), "#5c0914", "#8d1020", "#4a0610"))
+        top = t.layer("lid light", ship, pivot=(194, 112), r=B(lid, 1)).clip(shell)
+        top.stroke(gleam, light, 6)
+        top = t.layer("lid line", ship, pivot=(194, 112), r=B(lid, 1))
+        outline(top, side, SILVER, 8, box_)
+    else:
+        outline(t.layer("line", ship), hull, SILVER, 8, box_)
     near = t.layer("fins", ship)
     for az in (90, 270, 180) if t.enters else (90, 270):
         fin(near, az, True)
     fin(near, 0, True)
+    if t.again:
+        # A dry click is a spark at the nozzle; when it catches, five of them fly.
+        for i, a in enumerate(clicks):
+            spark(t, 256, 402, a - 1, 46 + 14 * i, parent=ship, dur=11, turn=60, drift=(0, 14), tint="#ffb13d")
+        burst(t, ship, (256, 396), 5, catches, sparks_of(), power=150, up=0.7, spread_=100, dur=30, fall=0.0, seed=4, stagger=0.6, lead=90)
     if t.enters:
-        spark(t, 226, 92, 118, 42, parent=ship, dur=40)
+        for l in t.layers:
+            if l.parent is ship:
+                l.ip = first
+        bursts_out(t, bang)
+        spark(t, 226, 92, 132, 42, parent=ship, dur=40)
     elif t.plays:
-        spark(t, 222, 92, 126, 40, parent=ship, dur=40)
+        fly(True)
+        spark(t, 222, 92, 136, 40, parent=ship, dur=38)
+    elif t.again:
+        spark(t, 222, 92, 134, 40, parent=ship, dur=38)
     else:
         spark(t, 222, 92, 20, 40, parent=ship, dur=40)
         spark(t, 312, 250, 104, 34, parent=ship, dur=40)
+
+
+def sparks_of(r=9):
+    def draw(g, i):
+        colour = ("#ffd23f", "#ff8a1e", "#fff3b8")[i % 3]
+        glow(g, (0, 0), r * 2.6, colour, 0.55)
+        g.fill(ell(0, 0, r - i % 3), colour)
+    return draw
+
+
+def parcel(g, r, mat):
+    """A box with a ribbon round it, seen on its edge, round (0, 0)."""
+    h, w = r, r * 0.87
+    whole = poly((0, -h), (w, -h / 2), (w, h / 2), (0, h), (-w, h / 2), (-w, -h / 2), r=3)
+    g.stroke(whole, mat.dark, 10)
+    g.fill(poly((0, -h), (w, -h / 2), (0, 0), (-w, -h / 2)), mat.shade(0.88))
+    g.fill(poly((-w, -h / 2), (0, 0), (0, h), (-w, h / 2)), mat.shade(0.55))
+    g.fill(poly((w, -h / 2), (0, 0), (0, h), (w, h / 2)), mat.shade(0.3))
+    q = 0.17
+    for a, b, d in (((-w, -h / 2), (0, 0), (0, h)), ((w, -h / 2), (0, 0), (0, h))):
+        p0, p1 = [tuple(lerp(u, v, k) for u, v in zip(a, b)) for k in (0.5 - q, 0.5 + q)]
+        g.fill(poly(p0, p1, (p1[0], p1[1] + d[1]), (p0[0], p0[1] + d[1])), "#fff6dc", o=96 if a[0] < 0 else 78)
+        o = (-a[0], a[1])
+        g.fill(poly(p0, p1, *[(u + o[0], v - h / 2) for u, v in (p1, p0)]), "#ffffff", o=96)
+    g.stroke(whole, mat.dark, 3)
+
+
+def pilot_out(t, ship, place, pops, shuts):
+    """The pilot of the rocket out of its open nose, down to his belt, and the three parcels he throws. `place(f, x, y)`:
+    where a point of the rocket is on the canvas."""
+    a0, a1 = pops - 2, shuts - 3
+    up = act(t, (0, 74), (a0, 74, "out"), (pops + 9, -34), (pops + 21, -17), (pops + 32, -22), (shuts - 22, -20), (shuts - 16, -27, "in"), (shuts - 4, 74), (END, 74))
+    throws = ((53, -1, "#2f8cff"), (73, 1, "#ffb81f"), (92, -1, "#34c77b"))
+    lean = act(t, (0, 0), (pops + 8, 0), (49, 14), (56, -18), (64, -6), (69, -15), (76, 18), (84, 5), (88, 14), (95, -18), (107, 3), (115, 0), (END, 0))
+    man = t.layer("pilot out", ship, pivot=(256, 120), ip=a0, op=a1, d=B(lambda f: (0, up(f)), 2, a0, a1), r=B(lean, 2, a0, a1))
+    suit, skin = enamel("#ef6a2a"), "#7a3a1c"
+    y = 82                                          # the middle of his head
+    hands = {}
+    for q in (-1, 1):
+        # Up in the air when he comes. For each throw the hand goes down for a parcel, up over the head, and lets go.
+        ks = [(0, 150), (pops + 4, 160), (pops + 14, 132)]
+        for f0, way, _ in throws:
+            if way == q:
+                ks += [(f0 - 13, 8), (f0 - 3, 176, "in"), (f0 + 3, 74, "out"), (f0 + 13, 118)]
+        ks += [(shuts - 20, 150), (END, 150)]
+        reach = keyed(*ks)
+
+        def arm(f, q=q, reach=reach):
+            x0, y0, w = 256 + q * 26, y + 45, reach(f)
+            m = (x0 + q * 25 * sin(w * 0.86), y0 + 25 * cos(w * 0.86))
+            return Path([(x0, y0) * 3, (*m, *[lerp(u, v, 0.7) for u, v in zip((x0, y0), m)], m[0] + q * 6 * sin(w), m[1] + 6 * cos(w)), (m[0] + q * 27 * sin(w), m[1] + 27 * cos(w)) * 3], False)
+
+        def hand(f, arm=arm):
+            return arm(f).pts[-1][:2]
+        hands[q] = hand
+        p = Morph(arm, 2, a0, a1)
+        man.stroke(p, suit.dark, 28)
+        man.stroke(p, lin((200, y), (312, y + 60), *suit.fill), 16)
+        g = man.group(d=B(hand, 2, a0, a1))
+        g.stroke(ell(0, 0, 10), "#8d9ab3", 11)
+        g.fill(ell(0, 0, 11), "#ffffff")
+    chest = Path([(222, y + 120) * 3, (222, y + 48, 222, y + 60, 224, y + 32), (290, y + 48, 288, y + 32, 290, y + 60), (290, y + 120) * 3])
+    man.stroke(chest, suit.dark, 13)
+    man.fill(chest, lin((222, y + 30), (292, y + 90), *suit.fill))
+    man.stroke(arc(256, y + 34, 25, 7, 5, 175, 3), "#ffffff", 8)
+    man.fill(ell(256, y, 45), rad((244, y - 16), 60, (0, "#dff6ff", 0.55), (0.7, "#6fc4ff", 0.42), (1, "#2f7fe0", 0.8)))
+    head = man.group(pivot=(256, y + 30), r=B(lambda f: -0.35 * lean(f), 3, a0, a1))
+    head.fill(ell(256, y + 2, 36, 33), skin)
+    head.fill(ell(256, y + 2, 31, 28), lin((238, y - 22), (276, y + 28), "#fff4e2", "#ffcf9e"))
+    for q in (-1, 1):
+        head.fill(ell(256 + q * 21, y + 10, 5.5, 3.8), "#ff8f8f", o=85)
+    eyes(head, (256, y - 1), 12, 5.2, 7.8, lambda f: (0, 0), blinks(112), wide=lambda f: 1.12, ink="#2b1230", w=5, step=3)
+    mouth_of(head, 256, y + 9, 9, lambda f: 0.95, ink="#2b1230", line=3.4, spans=((0, 60),))
+    man.stroke(ell(256, y, 45), "#3b5ea8", 7)
+    man.stroke(ell(256, y, 44), "#d9f1ff", 3.4)
+    man.stroke(arc(256, y, 35, 35, 196, 262, 3), "#ffffff", 6, o=92)
+
+    def held(f, q):
+        """Where a parcel in his hand is on the canvas: a little beyond the hand."""
+        x, v = hands[q](f)
+        x0, v0 = 256 + q * 26, y + 45
+        k = 1 + 20 / max(math.dist((x, v), (x0, v0)), 1)
+        x, v = x0 + (x - x0) * k - 256, v0 + (v - v0) * k - 120
+        a = lean(f)
+        return place(f, 256 + x * cos(a) - v * sin(a), 120 + up(f) + x * sin(a) + v * cos(a))
+
+    def fly(after):
+        """In his hand they are behind the wall of the rocket, in the air before everything."""
+        for i, (f0, q, colour) in enumerate(throws):
+            dur, t0 = 46, f0 - 12
+            p0 = held(f0, q)
+            p1, high = (((64, 190), 104), ((470, 330), 66), ((130, 84), 26))[i]
+
+            def at(f, p0=p0, p1=p1, high=high, f0=f0, q=q):
+                if f <= f0:
+                    return held(f, q)
+                k = clamp((f - f0) / dur) ** 0.8
+                return lerp(p0[0], p1[0], k), lerp(p0[1], p1[1], k) - high * math.sin(math.pi * k) * 1.0
+
+            def big(f, f0=f0):
+                k = clamp((f - f0) / dur)
+                return (100 * (1.06 - 0.36 * k) * (1 - smooth((k - 0.74) / 0.26)),) * 2
+            a, b = (f0, f0 + dur) if after else (t0, f0)
+            l = t.layer("parcel", None, pivot=(0, 0), ip=a, op=b, d=B(at, 2, a, b), s=B(big, 3, a, b), r=B(lambda f, f0=f0, q=q: q * (10 + 5 * max(f - f0, 0)), 4, a, b))
+            parcel(l, 35, enamel(colour))
+    return fly
+
+
+def bursts_out(t, bang):
+    """The cloud the rocket comes out of: it swells, glows from within, and is torn to pieces."""
+    c, colour = (206, 322), "#dfe9f7"
+    puffs = ((-78, 24, 56), (-34, -34, 62), (36, -42, 66), (86, 14, 58), (30, 42, 62), (-30, 38, 58))
+    swells = keyed((0, 0.0, "out"), (16, 0.82), (24, 0.76), (30, 0.92, "in"), (36, 0.86), (bang, 1.10), (END, 1.10))
+    lit_ = keyed((0, 0), (16, 0), (27, 0.75), (32, 0.45), (bang, 1), (END, 1))
+    l = t.layer("cloud", None, pivot=c, op=bang, s=B(lambda f: (100 * swells(f) * (1 + 0.035 * math.sin(0.62 * f) * lit_(f)), 100 * swells(f) * (1 - 0.035 * math.sin(0.62 * f) * lit_(f))), 2, 0, bang))
+    glow(l, c, 214, "#ff9a3c", 0.5, B(lambda f: 100 * lit_(f), 3, 0, bang))
+    shapes = [ell(c[0] + x, c[1] + y, r) for x, y, r in puffs]
+    l.stroke(shapes, tone(colour, -0.32, 2.4), 15)
+    for p in shapes:
+        x0, y0, x1, y1 = p.bbox()
+        l.fill(p, lin((x0, y0), (x0 + 20, y1), "#ffffff", colour, tone(colour, -0.1, 1.6)))
+    l.fill(ell(*c, 78), rad(c, 118, (0, "#ffffff"), (0.4, colour), (1, colour, 0)))
+    l.fill(ell(*c, 132, 104), rad(c, 132, (0, "#fff2b0", 1), (0.4, "#ffb13d", 0.85), (1, "#ff7a1e", 0)), o=B(lambda f: 96 * lit_(f), 3, 0, bang))
+    for x, y in ((-34, -34), (36, -42)):
+        l.stroke(arc(c[0] + x, c[1] + y, 46, 46, 200, 290, 3), "#ffffff", 7, o=90)
+    # Its pieces fly away from where the rocket goes, and are gone in the end.
+    for i, (x, y, r) in enumerate(puffs):
+        a = math.degrees(math.atan2(y, x))
+        far = (58, 104, 74, 128, 66, 60)[i]
+        dur = 34 + 4 * (i % 3)
+        g = t.layer("rag", None, pivot=(0, 0), ip=bang, op=bang + dur, d=K((bang, (c[0] + x * 1.1, c[1] + y * 1.1), "out"), (bang + dur, (c[0] + x * 1.1 + far * cos(a), c[1] + y * 1.1 + far * sin(a) + 14))),
+                    s=K((bang, (110, 110), "out"), (bang + 8, (88, 88), "in"), (bang + dur, (0, 0))))
+        p = [ell(0, 0, r), ell(-0.62 * r, 0.42 * r, 0.52 * r), ell(0.66 * r, 0.34 * r, 0.5 * r)]
+        g.stroke(p, tone(colour, -0.32, 2.4), 13)
+        for q in p:
+            x0, y0, x1, y1 = q.bbox()
+            g.fill(q, lin((x0, y0), (x0 + 20, y1), "#ffffff", colour, tone(colour, -0.1, 1.6)))
 
 
 # ---- 10 TB -------------------------------------------------------------------------------------------

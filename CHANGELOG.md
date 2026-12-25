@@ -16,6 +16,8 @@ items into the signed update file. -->
 - Point at a trophy and you do not know what it will do: one that has more than one thing to show picks one of them, never the same twice
   in a row. That goes for the row in Statistics, the window of awards and the large one. Point at it again before it has come to rest
   and it starts anew, without a jump.
+- The rocket of **Terabyte** has new scenes. It bursts out of a cloud. Under the pointer its nose opens like a lid and the pilot climbs out and
+  throws parcels to everybody, or the engine dies and catches again at the last moment.
 
 ## 2.8.2 — 2026-12-25
 
