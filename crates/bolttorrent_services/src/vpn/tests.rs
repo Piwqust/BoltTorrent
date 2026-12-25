@@ -125,6 +125,47 @@ async fn undo_goes_back_one_step() {
     engine.shutdown().await;
 }
 
+/// The one that was used last is known once none is, with what went through it, and so are the seven days.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_one_used_last_and_the_week_are_remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, vpns) = world(dir.path(), None);
+    let (at, proxy) = testing::proxy(false, true).await;
+    let id = vpns.add_proxy(&at.to_string()).await.unwrap();
+    let v = vpns.view(&engine);
+    assert!(v.last.is_none() && v.week.is_empty(), "nobody used one yet");
+    vpns.take(&engine, &id, VpnScope::Seeding).await.unwrap();
+    vpns.take(&engine, &id, VpnScope::Downloads).await.unwrap();
+    let v = vpns.view(&engine);
+    let now = v.week.last().unwrap();
+    assert_eq!((now.to, now.downloads, now.air), (None, Had::On, Had::On), "at once, not at the next look");
+    vpns.leave(&engine).await.unwrap();
+    let v = vpns.view(&engine);
+    assert_eq!(v.last, Some((id.clone(), VpnScope::All)));
+    let now = v.week.last().unwrap();
+    assert_eq!((now.downloads, now.air), (Had::None, Had::Gone), "Air has the adapter of config.toml again, which is not there");
+
+    // Chosen on the Network page and gone since: the torrents wait, and it is the last one all the same.
+    engine.set_intake_adapter(Some("ProtonVPN".into())).await.unwrap();
+    vpns.keep(&engine);
+    vpns.note(&engine);
+    assert_eq!(vpns.view(&engine).week.last().map(|s| s.downloads), Some(Had::Gone));
+    vpns.leave(&engine).await.unwrap();
+    assert_eq!(vpns.view(&engine).last, Some(("ProtonVPN".into(), VpnScope::Downloads)));
+
+    vpns.save_week(false);
+    assert!(!dir.path().join(week::FILE).exists(), "the disk is left alone");
+    vpns.save_week(true);
+    let text = std::fs::read_to_string(dir.path().join(week::FILE)).unwrap();
+    assert!(text.contains("gone") && !text.contains(&at.to_string()) && !text.contains("Proton"), "times and nothing else: {text}");
+    let again = Vpns::load(dir.path(), engine.config());
+    let v = again.view(&engine);
+    assert_eq!(v.last, Some(("ProtonVPN".into(), VpnScope::Downloads)));
+    assert!(v.week.iter().all(|s| s.to.is_some()) && v.week.iter().any(|s| s.downloads == Had::Gone), "{:?}", v.week);
+    proxy.abort();
+    engine.shutdown().await;
+}
+
 /// A server that says nothing is not waited for longer than somebody wants.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_try_is_given_up() {
