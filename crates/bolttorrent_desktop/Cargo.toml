@@ -13,6 +13,8 @@ path = "src/main.rs"
 [features]
 # `--shot` on a Mac: the renderer gives the picture of a window that is never shown (tools/mac/shots.sh).
 pictures = ["gpui-kit/test-support"]
+# Who holds the memory (`src/heap.rs`, `tools/heap.py`): for work on it only.
+heap-profile = ["dep:backtrace"]
 
 [dependencies]
 gpui-kit = "1.0.0"
@@ -38,6 +40,7 @@ image = { version = "0.25", default-features = false }
 # Inter's letters for the picture of a month (`views::stats::picture`) and the layout check
 # (`input_tests/fit.rs`); GPUI brings it already.
 ttf-parser = "0.25"
+backtrace = { version = "0.3", optional = true }
 
 [dev-dependencies]
 # Headless windows for UI tests (clicks, keys, the test platform's clipboard).

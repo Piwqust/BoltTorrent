@@ -16,6 +16,8 @@ mod film;
 mod format;
 mod i18n;
 mod icons;
+#[cfg(feature = "heap-profile")]
+mod heap;
 mod health;
 mod keys;
 mod later;
@@ -67,6 +69,8 @@ use api::{
 use tray::WindowAction;
 
 fn main() {
+    #[cfg(feature = "heap-profile")]
+    heap::start();
     // An update's last steps are done by the program itself, once BoltTorrent has quit.
     #[cfg(target_os = "linux")]
     if let Some(code) = bolttorrent_services::update::linux::helper(std::env::args_os()) {

@@ -1045,6 +1045,7 @@ version = "2.8.2"
 dependencies = [
  "anyhow",
  "async-channel",
+ "backtrace",
  "bolttorrent-core",
  "bolttorrent-lang",
  "bolttorrent-services",
