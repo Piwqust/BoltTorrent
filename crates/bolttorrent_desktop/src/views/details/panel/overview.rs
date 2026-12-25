@@ -1,5 +1,6 @@
 //! «Обзор» of the panel: the road of copies, the facts, the pieces.
 
+use crate::motion::touch::Touch as _;
 use super::*;
 use crate::theme::Words as _;
 use crate::views::{popup::RightMenu as _, right};
@@ -320,6 +321,7 @@ impl DetailsView {
                     .cursor_pointer()
                     .key_stop()
                     .hover(move |s| s.text_color(hover))
+                    .feels()
                     .child(div().min_w_0().child(label))
                     .child(theme::svg_icon_inherit(
                         if open { "chevron-up" } else { "chevron-down" },

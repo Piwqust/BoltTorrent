@@ -9,6 +9,7 @@
 //! In the groups and rows of «Группы»; a list is a wide row, and every part shows the changed
 //! mark against the layout out of the box (`Layout::reset`).
 
+use crate::motion::touch::Touch as _;
 use gpui_kit::{
     Context, Div, DragMoveEvent, FontWeight, InteractiveElement as _, ParentElement as _,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -97,6 +98,7 @@ fn mini(
             d.cursor_pointer()
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                 .active(move |s| s.bg(press_bg).text_color(hover_fg))
+                .feels()
         })
         // The eye of what is shown is solid.
         .child(theme::svg_icon_inherit_as(icon, 16., icon == "eye"))

@@ -227,19 +227,17 @@ pub fn svg_icon(name: &str, size: f32, color: Hsla) -> gpui_kit::Div {
 /// [`svg_icon`], solid when `filled` (what is selected, on or at work: the open tab, a filter or
 /// a toggle that is on, a torrent that moves data), else a line.
 pub fn svg_icon_as(name: &str, size: f32, color: Hsla, filled: bool) -> gpui_kit::Div {
+    icon_box(name, size, filled, Some(color))
+}
+
+/// Every icon of the window is drawn by `motion::alive`: it moves a little under the pointer.
+fn icon_box(name: &str, size: f32, filled: bool, color: Option<Hsla>) -> gpui_kit::Div {
     use gpui_kit::{ParentElement as _, Styled as _};
-    let s = px(icon_size(size));
     gpui_kit::div()
         .flex_shrink_0()
-        .size(s)
+        .size(px(icon_size(size)))
         .middle()
-        .child(
-            gpui_kit::svg()
-                .path(icon_path(name, filled))
-                .size(s)
-                .flex_shrink_0()
-                .text_color(color),
-        )
+        .child(crate::motion::alive::icon(name, size, filled, color))
 }
 
 /// An icon of the set by its key as a line, in the parent's `text_color` (hover and active
@@ -250,17 +248,7 @@ pub fn svg_icon_inherit(name: &str, size: f32) -> gpui_kit::Div {
 
 /// [`svg_icon_inherit`], solid when `filled` (selected, on or at work), else a line.
 pub fn svg_icon_inherit_as(name: &str, size: f32, filled: bool) -> gpui_kit::Div {
-    use gpui_kit::{ParentElement as _, Styled as _};
-    let s = px(icon_size(size));
-    gpui_kit::div()
-        .flex_shrink_0()
-        .size(s)
-        .middle()
-        .child(
-            gpui_kit::component::Icon::empty()
-                .path(icon_path(name, filled))
-                .size(s),
-        )
+    icon_box(name, size, filled, None)
 }
 
 /// The icon of a glyph constant (`glyph::*`, [`glyph_key`]) as a line in a fixed colour; the

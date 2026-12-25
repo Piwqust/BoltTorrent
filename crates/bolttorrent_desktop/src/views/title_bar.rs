@@ -3,6 +3,7 @@
 //! buttons. Empty parts of the bar drag the window; the window buttons are Windows' own caption
 //! buttons (snap layouts included) through GPUI's window control areas.
 
+use crate::motion::touch::Touch as _;
 use crate::theme::KeyStop as _;
 use std::{cell::Cell, rc::Rc};
 
@@ -1197,6 +1198,7 @@ impl Render for TitleBarView {
                 .key_stop()
                 .hover(move |s| s.bg(hover))
                 .active(move |s| s.bg(press))
+                .feels()
                 .child(fixes_probe)
                 .child(theme::svg_icon_inherit_as("triangle-alert", 12., true))
                 .child(fixes_n.to_string())

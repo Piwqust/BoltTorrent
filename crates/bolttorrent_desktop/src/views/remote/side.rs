@@ -1,6 +1,7 @@
 //! Classic's column of filters beside the remote list: states, categories and tags of the
 //! server, each with how many torrents it has.
 
+use crate::motion::touch::Touch as _;
 use gpui_kit::{
     AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
@@ -140,7 +141,7 @@ impl RemoteScreen {
                 if on {
                     d.bg(p.k.opacity(0.16)).font_weight(FontWeight::MEDIUM)
                 } else {
-                    d.hover(move |s| s.bg(hover))
+                    d.hover(move |s| s.bg(hover)).feels()
                 }
             })
             .child(theme::svg_icon(icon, 16., color))

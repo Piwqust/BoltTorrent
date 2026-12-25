@@ -1,5 +1,6 @@
 //! What the panel is built from: its sections and rows, its buttons, and what the wide one at the foot does.
 
+use crate::motion::touch::Touch as _;
 use super::*;
 use crate::theme::Words as _;
 
@@ -157,6 +158,7 @@ pub(in crate::views::details) fn ib(id: String, icon: &str, tip: &str, p: &Palet
         .key_stop()
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
         .active(move |s| s.bg(press).text_color(hover_fg))
+        .feels()
         .child(theme::svg_icon_inherit(icon, 16.))
         .tooltip(ui::tip(tip.to_owned()))
 }
@@ -178,6 +180,7 @@ pub(in crate::views::details) fn round(id: String, g: char, p: &Palette) -> Stat
         .key_stop()
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
         .active(move |s| s.bg(press).text_color(hover_fg))
+        .feels()
         .child(theme::icon_inherit(g, 16.))
 }
 
@@ -239,6 +242,7 @@ pub(in crate::views::details) fn main_button(
         .key_spot()
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(press))
+        .feels()
         .child(match disc {
             Some((ground, ink)) => div()
                 .flex_shrink_0()

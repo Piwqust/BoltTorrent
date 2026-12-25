@@ -2,6 +2,7 @@
 //! torrents these are, the buttons and the search, the word that nobody answers, and the
 //! server's speeds and totals at the foot.
 
+use crate::motion::touch::Touch as _;
 use gpui_kit::component::input::Input;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Div, Focusable as _, FontWeight, Hsla,
@@ -65,6 +66,7 @@ impl RemoteScreen {
                 .key_stop()
                 .hover(move |s| s.bg(hover))
                 .active(move |s| s.bg(press))
+                .feels()
         };
         let back = face("rq-back")
             .child(theme::svg_icon("monitor", 16., p.text))

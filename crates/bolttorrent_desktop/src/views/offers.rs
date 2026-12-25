@@ -2,6 +2,7 @@
 //! walked with the arrow keys, with one quiet button that speaks up in the row under the pointer
 //! and in the chosen one, and that says when the thing is in the list already.
 
+use crate::motion::touch::Touch as _;
 use gpui_kit::{
     App, Div, ElementId, FocusHandle, FontWeight, InteractiveElement as _, Keystroke,
     ParentElement as _,
@@ -214,6 +215,7 @@ pub fn take(id: impl Into<SharedString>, what: Take, title: &str, lit: bool, p: 
                 .key_stop()
                 .hover(move |s| s.bg(hover).text_color(fg))
                 .active(move |s| s.bg(press))
+                .feels()
         })
 }
 

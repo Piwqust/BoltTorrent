@@ -5,6 +5,7 @@
 //! attempts, DHT nodes, the uptime) stands in the tooltips (round 25). The session numbers come from
 //! `session_stats()` every 2 s; the view asks for them itself.
 
+use crate::motion::touch::Touch as _;
 use crate::theme::KeyStop as _;
 use std::time::Duration;
 
@@ -179,6 +180,7 @@ fn part(id: &'static str, hint: String) -> gpui_kit::Stateful<gpui_kit::Div> {
         .flex_shrink_0()
         .items_center()
         .gap_1()
+        .feels()
         .tooltip(tip(hint))
 }
 
@@ -415,6 +417,7 @@ impl Render for StatusBarView {
                 .key_stop()
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                 .active(move |s| s.bg(press).text_color(hover_fg))
+                .feels()
                 .child(theme::icon_inherit(glyph::LOGS, 12.))
                 .child(L("Log", "Журнал"))
                 .debug_selector(|| "sb-log".into())

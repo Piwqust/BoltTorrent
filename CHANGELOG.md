@@ -14,6 +14,9 @@ items into the signed update file. -->
 ### The window
 
 - The signs of pause, play and fast forward are solid everywhere: the outlined pause was four thin lines.
+- Every small icon answers the hand now, also the ones that do nothing: point at one and the tree sways, the flag waves, the clock goes
+  round, the eye blinks. Under a press an icon gets a little smaller. Each moves once and stands still again; with animations off nothing
+  moves.
 
 ## 2.8.2 — 2026-12-25
 

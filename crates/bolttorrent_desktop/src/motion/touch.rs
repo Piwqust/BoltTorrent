@@ -10,9 +10,8 @@
 //!   ```
 //!
 //!   [`glow`] is the shade alone, for a control that is put together otherwise.
-//! * [`icon`], [`glyph`]: an icon of the set that moves once when the control around it comes under the
-//!   pointer: an arrow goes its way, a folder opens, a plus turns. What each does is in one table,
-//!   [`Gesture::of`]; an icon that is not there stands still.
+//! * [`Touch::feels`]: the same without a shade, for a thing that does nothing: only its icons move.
+//! * An icon in any of them moves once when the pointer comes, and once more after a press (`super::alive`).
 //! * [`plate`] and [`member`]: the ground of the chosen one among several (Rows or Table). The plate is
 //!   the first child of the group, a `member` the first child of every button in it, and the plate
 //!   slides from one to the other under their words.
@@ -21,8 +20,7 @@
 //! all in them: who uses those has nothing to do.
 //!
 //! The rules: the first frame under the hand is lit already ([`HEAD`]); it comes in 100 ms and goes in
-//! 160; an icon moves once, a quarter of a second, and ends as it began; nothing moves that the hand
-//! did not touch, and with reduced motion nothing moves at all. The state lives with the element, so
+//! 160; an icon moves once and ends as it began; nothing moves that the hand did not touch, and with reduced motion nothing moves at all. The state lives with the element, so
 //! a frame is asked for only while something is on its way, and only the view around it is drawn anew.
 
 use std::{
@@ -34,11 +32,11 @@ use std::{
 use gpui_kit::{
     App, BorderStyle, Bounds, BoxShadow, Canvas, Corners, DispatchPhase, Edges, ElementId, Hitbox,
     HitboxBehavior, Hsla, InteractiveElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Point, SharedString, Styled as _, TransformationMatrix, Window, canvas,
-    point, px, quad, radians, size,
+    ParentElement, Pixels, SharedString, Styled as _, Window, canvas,
+    point, px, quad, size,
 };
 
-use super::{Tween, d, ease_in_out, ease_out, ms};
+use super::{Tween, ease_out, ms};
 use crate::theme::{self, Words as _};
 
 /// The shade of a control coming under the pointer, and leaving it.
@@ -47,11 +45,11 @@ pub const UNLIT: Duration = ms(160);
 /// A press going in, and coming back.
 pub const PRESS: Duration = ms(50);
 pub const RELEASE: Duration = ms(140);
-/// An icon's one move.
-pub const GESTURE: Duration = ms(260);
 /// How far on its way the shade is in the first frame it is seen in: the hand gets its answer at
 /// once, not one frame later.
 pub const HEAD: Duration = ms(14);
+/// What is wider and higher than this is a card.
+const CARD: (Pixels, Pixels) = (px(190.), px(44.));
 /// The corners of what is round at its ends, however high.
 pub const ROUND: Pixels = px(999.);
 
@@ -63,15 +61,17 @@ pub(crate) struct Hand {
     down: bool,
     lit: Tween,
     pushed: Tween,
-    /// When the pointer came: an icon's move goes from there.
+    /// When the pointer came, or let go of the button: an icon's move goes from there.
     came: Option<Instant>,
+    /// It is a card rather than a button: the icons in it have moves of their own besides.
+    card: bool,
 }
 
 impl Hand {
     /// A control that appears under a resting pointer is lit already, and its icon stands.
     pub(crate) fn new(over: bool) -> Self {
         let v = if over { 1. } else { 0. };
-        Hand { over, down: false, lit: Tween::rest(v), pushed: Tween::rest(0.), came: None }
+        Hand { over, down: false, lit: Tween::rest(v), pushed: Tween::rest(0.), came: None, card: false }
     }
 
     /// The pointer is over it now, or not.
@@ -102,17 +102,40 @@ impl Hand {
         std::mem::replace(&mut self.down, down) != down
     }
 
-    fn gesture(&self) -> Option<f32> {
-        let t = self.came?.elapsed().as_secs_f32() / d(GESTURE).as_secs_f32();
-        (t < 1.).then_some(t)
+    pub(super) fn over(&self) -> bool {
+        self.over
+    }
+
+    /// The icons in it move with it, and not by themselves.
+    pub(super) fn holds(&self) -> bool {
+        self.over && !self.card
+    }
+
+    /// How long ago the move of its icons began.
+    pub(super) fn since(&self) -> Option<Duration> {
+        self.came.map(|at| at.elapsed())
+    }
+
+    /// The pointer came; its icons move from the beginning if `anew`.
+    pub(super) fn come(&mut self, anew: bool, still: bool) {
+        let was = self.came;
+        self.look(true, still);
+        if !anew {
+            self.came = was;
+        }
+    }
+
+    /// The button is let go: its icons move once more.
+    pub(super) fn again(&mut self, still: bool) {
+        self.came = (self.over && !still).then(Instant::now);
     }
 }
 
-type Shared = Rc<RefCell<Hand>>;
+pub(super) type Shared = Rc<RefCell<Hand>>;
 
 /// The state of the control being painted: the glow and the icons in it share it by the id around
 /// them.
-fn hand_of(window: &mut Window, over: bool) -> Shared {
+pub(super) fn hand_of(window: &mut Window, over: bool) -> Shared {
     hand_at("touch-hand".into(), window, over)
 }
 
@@ -131,6 +154,12 @@ pub trait Touch: InteractiveElement + ParentElement + Sized {
     /// corners of `r`. Before the control's other children: the shade lies under them.
     fn touch(self, hover: Hsla, ink: Hsla, r: Pixels) -> Self {
         self.hover(move |s| s.text_color(ink)).child(glow(hover, pressed(hover, ink), r))
+    }
+
+    /// It has no shade and does nothing, but its icons move when the pointer comes to any part of it.
+    fn feels(self) -> Self {
+        let none = gpui_kit::transparent_black();
+        self.child(glow(none, none, px(0.)))
     }
 }
 
@@ -175,9 +204,10 @@ fn shade(key: SharedString, hover: Hsla, press: Hsla, r: Pixels, x: f32, y: f32)
         move |b, hit, window, cx| {
             let over = hit.is_hovered(window) && !cx.has_active_drag();
             let hand = hand_at(key.clone(), window, over);
+            hand.borrow_mut().card = b.size.width > CARD.0 && b.size.height > CARD.1;
             hand.borrow_mut().look(over, cx.reduce_motion());
             let (lit, pushed, moving) = hand.borrow().now();
-            if lit > 0.002 {
+            if lit > 0.002 && hover.a > 0. {
                 let c = if pushed > 0.002 { between(hover, press, pushed) } else { hover };
                 window.paint_quad(quad(
                     b,
@@ -220,6 +250,7 @@ fn listen(hand: Shared, hit: Hitbox, window: &mut Window) {
     });
     window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
         if phase == DispatchPhase::Capture && hand.borrow_mut().press(false) {
+            hand.borrow_mut().again(cx.reduce_motion());
             cx.notify(view);
         }
     });
@@ -235,132 +266,19 @@ fn between(a: Hsla, b: Hsla, v: f32) -> Hsla {
 
 // ---- the icons ---------------------------------------------------------------------------------------
 
-/// The one move of an icon under the pointer. It ends as it began.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Gesture {
-    None,
-    /// So far that way, px, and back.
-    Go(f32, f32),
-    /// So many degrees round, to where it looks the same.
-    Turn(f32),
-    /// So many degrees to a side, and back.
-    Tilt(f32),
-    /// So much smaller or bigger, and back.
-    Swell(f32),
-    /// The other drawing first, then its own: a folder that opens.
-    From(&'static str),
-}
-
-impl Gesture {
-    /// What each icon of the set does.
-    pub fn of(name: &str) -> Gesture {
-        use Gesture::*;
-        match name {
-            "arrow-up" | "arrow-up-to-line" | "upload" | "circle-arrow-up" | "chevron-up" | "file-up"
-            | "chart-column" | "circle-chevron-up" => Go(0., -2.4),
-            "arrow-down" | "arrow-down-to-line" | "download" | "circle-arrow-down" | "chevron-down"
-            | "file-down" | "inbox" | "circle-chevron-down" | "save" => Go(0., 2.4),
-            "play" | "chevron-right" | "arrow-right" | "fast-forward" | "circle-play" | "log-out" => Go(2., 0.),
-            "chevron-left" => Go(-2., 0.),
-            "external-link" | "send" | "copy" | "rocket" => Go(1.7, -1.7),
-            "plus" | "x" | "close" | "command" | "circle-plus" => Turn(90.),
-            "refresh-cw" | "arrow-up-down" | "hourglass" => Turn(180.),
-            "settings" => Turn(60.),
-            "rotate-ccw" | "undo-2" => Tilt(-28.),
-            "search" | "telescope" | "clapperboard" | "tag" | "pencil" | "square-pen" => Tilt(-13.),
-            "gauge" | "wrench" | "key-round" | "magnet" | "bell" | "trash" | "feather"
-            | "satellite-dish" => Tilt(12.),
-            "pause" | "circle-pause" | "list-filter" | "rows" | "table-2" | "columns-3" | "folder"
-            | "file-check" | "file-plus" => Swell(-0.16),
-            "ellipsis" | "radio-tower" | "rss" | "check" | "star" | "trophy" | "users" => Swell(0.16),
-            "folder-open" => From("folder"),
-            _ => None,
-        }
-    }
-
-    /// The drawing at `t` of its way, how far it is moved, turned and scaled.
-    fn pose(self, t: f32) -> Pose {
-        // There and back, quicker to go than to come.
-        let bump = (std::f32::consts::PI * ease_out(t).powf(1.4)).sin();
-        let rest = Pose::default();
-        match self {
-            Gesture::None => rest,
-            Gesture::Go(x, y) => Pose { go: point(px(x * bump), px(y * bump)), ..rest },
-            Gesture::Turn(deg) => Pose { turn: deg * ease_in_out(t), ..rest },
-            Gesture::Tilt(deg) => Pose { turn: deg * bump, ..rest },
-            Gesture::Swell(by) => Pose { scale: 1. + by * bump, ..rest },
-            Gesture::From(other) if t < 0.36 => Pose { other: Some(other), ..rest },
-            // It opens with a little lift.
-            Gesture::From(_) => Pose { go: point(px(0.), px(-bump)), ..rest },
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Pose {
-    go: Point<Pixels>,
-    /// Degrees.
-    turn: f32,
-    scale: f32,
-    other: Option<&'static str>,
-}
-
-impl Default for Pose {
-    fn default() -> Self {
-        Pose { go: point(px(0.), px(0.)), turn: 0., scale: 1., other: None }
-    }
-}
-
-/// An icon of the set in the colour of the text around it, that moves when the control around it
-/// comes under the pointer.
-pub fn icon(name: &'static str, size: f32) -> Canvas<()> {
+/// An icon of the set in the colour of the text around it (`super::alive`).
+pub fn icon(name: &str, size: f32) -> Canvas<Option<Hitbox>> {
     icon_as(name, size, false)
 }
 
 /// [`icon`], solid when `filled`.
-pub fn icon_as(name: &'static str, side: f32, filled: bool) -> Canvas<()> {
-    let side = px(theme::icon_size(side));
-    canvas(
-        |_, _, _| {},
-        move |b: Bounds<Pixels>, (), window, cx| {
-            let gesture = Gesture::of(name);
-            let t = match gesture {
-                Gesture::None => None,
-                _ => hand_of(window, false).borrow().gesture(),
-            };
-            let pose = t.map_or_else(Pose::default, |t| gesture.pose(t));
-            let path = theme::icon_path(pose.other.unwrap_or(name), filled);
-            let color = window.text_style().color;
-            let matrix = matrix_of(&pose, b.center(), window.scale_factor());
-            // The set has every icon it is asked for (a test says so).
-            let _ = window.paint_svg(b, path, None, matrix, color, cx);
-            if t.is_some() {
-                window.request_animation_frame();
-            }
-        },
-    )
-    .size(side)
-    .flex_shrink_0()
+pub fn icon_as(name: &str, side: f32, filled: bool) -> Canvas<Option<Hitbox>> {
+    super::alive::icon(name, side, filled, None)
 }
 
-/// The icon of a glyph constant (`theme::glyph`) that moves.
-pub fn glyph(g: char, size: f32) -> gpui_kit::AnyElement {
-    use gpui_kit::IntoElement as _;
-    match theme::glyph_key(g) {
-        Some(name) => icon(name, size).into_any_element(),
-        None => theme::icon_inherit(g, size).into_any_element(),
-    }
-}
-
-fn matrix_of(pose: &Pose, center: Point<Pixels>, scale: f32) -> TransformationMatrix {
-    if *pose == Pose::default() {
-        return TransformationMatrix::unit();
-    }
-    TransformationMatrix::unit()
-        .translate(center.scale(scale) + pose.go.scale(scale))
-        .rotate(radians(pose.turn.to_radians()))
-        .scale(size(pose.scale, pose.scale))
-        .translate(center.scale(-scale))
+/// The icon of a glyph constant (`theme::glyph`).
+pub fn glyph(g: char, size: f32) -> gpui_kit::Div {
+    theme::icon_inherit(g, size)
 }
 
 // ---- the plate under the chosen one --------------------------------------------------------------------
@@ -500,15 +418,24 @@ mod tests {
         h.look(true, false);
         let (lit, _, moving) = h.now();
         assert!(lit > 0.2 && lit < 0.9 && moving, "{lit}");
-        assert!(h.gesture().is_some(), "its icon moves");
+        assert!(h.since().is_some(), "its icon moves");
         let mut h = Hand::new(false);
         h.look(true, true);
         assert_eq!(h.now(), (1., 0., false));
-        assert!(h.gesture().is_none());
+        assert!(h.since().is_none());
         // What appears under a resting pointer does not greet it.
         let mut h = Hand::new(true);
         h.look(true, false);
-        assert_eq!((h.now(), h.gesture()), ((1., 0., false), None));
+        assert_eq!((h.now(), h.since()), ((1., 0., false), None));
+        // Let go of after a press, its icons move once more.
+        h.press(true);
+        assert!(h.press(false));
+        h.again(false);
+        assert!(h.since().is_some());
+        // Left while it was held down, it has nobody to answer.
+        h.look(false, false);
+        h.again(false);
+        assert!(h.since().is_none());
     }
 
     #[test]
@@ -529,23 +456,5 @@ mod tests {
         assert_eq!(h.now().1, 1.);
         h.look(false, true);
         assert_eq!(h.now().1, 0., "dragged off it");
-    }
-
-    #[test]
-    fn every_move_ends_where_it_began() {
-        for (key, drawing) in crate::icons::FILES.iter().filter_map(|(path, _)| {
-            let name = path.strip_prefix("icons/")?.strip_suffix(".svg")?;
-            (!name.contains('/')).then(|| (name, Gesture::of(name)))
-        }) {
-            let end = drawing.pose(1.);
-            assert!(end.go.x.as_f32().abs() < 0.01 && end.go.y.as_f32().abs() < 0.01, "{key}");
-            assert!((end.scale - 1.).abs() < 0.01 && end.other.is_none(), "{key}");
-            if let Gesture::Tilt(_) = drawing {
-                assert!(end.turn.abs() < 0.1, "{key}");
-            }
-            if let Gesture::From(other) = drawing {
-                assert!(crate::icons::find(&format!("icons/{other}.svg")).is_some(), "{other}");
-            }
-        }
     }
 }

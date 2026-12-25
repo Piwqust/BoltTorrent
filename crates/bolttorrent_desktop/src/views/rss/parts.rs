@@ -1,5 +1,6 @@
 //! What the RSS window is drawn with: its buttons, tables, boxes and lines of trouble.
 
+use crate::motion::touch::Touch as _;
 use super::*;
 use crate::theme::Words as _;
 
@@ -30,6 +31,7 @@ pub(crate) fn ibtn(
                 this.cursor_pointer().key_stop()
                     .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                     .active(move |s| s.bg(press_bg).text_color(hover_fg))
+                    .feels()
             }
         })
 }

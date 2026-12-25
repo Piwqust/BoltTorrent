@@ -4,6 +4,7 @@
 //! `session_stats()` every 2 s, as Tablo's status bar gets them; the free space every 30 s and
 //! when «Освободить место» closes. Too little of it for what still downloads is told in amber.
 
+use crate::motion::touch::Touch as _;
 use crate::theme::{KeyStop as _, Words as _};
 use std::time::Duration;
 
@@ -152,6 +153,7 @@ fn part(id: &'static str) -> gpui_kit::Stateful<Div> {
         .flex_shrink_0()
         .items_center()
         .gap(px(4.))
+        .feels()
 }
 
 impl ClassicView {

@@ -1,6 +1,7 @@
 //! The tiles folded to one line: in a low window by themselves, with Ctrl+H by hand. The user's
 //! tiles in his order, each with its one answer; the chart takes the room that is left.
 
+use crate::motion::touch::Touch as _;
 use super::*;
 use crate::theme::Words as _;
 
@@ -238,6 +239,7 @@ impl HeroView {
             .key_stop()
             .hover(move |s| s.bg(hover).text_color(ink))
             .active(move |s| s.bg(press).text_color(ink))
+            .feels()
             .child(theme::svg_icon_inherit("chevrons-down", 16.))
             .tooltip(tip(L("Unfold the tiles (Ctrl+H)", "Развернуть плитки (Ctrl+H)")))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -321,6 +323,7 @@ impl HeroView {
             .cursor_pointer()
             .key_stop()
             .hover(move |s| s.text_color(hover))
+            .feels()
             .child(left)
             .children(then.map(|t| words(t, p.text).font_weight(FontWeight::SEMIBOLD)))
             .child(theme::svg_icon_inherit("chevron-down", 12.))
