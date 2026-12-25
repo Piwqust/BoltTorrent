@@ -172,7 +172,6 @@ pub(super) mod tests {
     use librqbit_core::hash_id::{Id20, Id32};
     use parking_lot::Mutex;
     use peer_binary_protocol::{HashRequest, Message};
-    use tokio::sync::mpsc::unbounded_channel;
 
     use super::super::{PeerFlowControl, PeerHandler};
     use super::*;
@@ -180,7 +179,7 @@ pub(super) mod tests {
         AddTorrentOptions, Session, SessionOptions, TorrentFormat, stream_connect::ConnectionKind,
     };
 
-    pub(in super::super) type Rx = tokio::sync::mpsc::UnboundedReceiver<WriterRequest>;
+    pub(in super::super) type Rx = crate::channel::Receiver<WriterRequest>;
 
     /// A session serving one file of 64 pieces of 16 KiB in `format`, and a peer handler for
     /// a peer of it whose writer is `Rx`.
@@ -230,7 +229,7 @@ pub(super) mod tests {
             .await
             .unwrap();
         let addr: SocketAddr = "127.0.0.1:1234".parse().unwrap();
-        let (tx, rx) = unbounded_channel();
+        let (tx, rx) = crate::channel::channel();
         state.peers.add_if_not_seen(addr).unwrap();
         let counters = state
             .peers

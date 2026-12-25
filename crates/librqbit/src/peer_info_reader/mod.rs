@@ -24,7 +24,6 @@ use peer_binary_protocol::{
     },
 };
 use sha1w::{ISha1, Sha1};
-use tokio::sync::mpsc::UnboundedSender;
 use tracing::trace;
 
 use crate::{
@@ -130,7 +129,7 @@ pub(crate) async fn read_metainfo_from_peer(
 ) -> anyhow::Result<TorrentAndInfoBytes> {
     let (result_tx, result_rx) =
         tokio::sync::oneshot::channel::<Result<TorrentAndInfoBytes, bencode::DeserializeError>>();
-    let (writer_tx, writer_rx) = tokio::sync::mpsc::unbounded_channel::<WriterRequest>();
+    let (writer_tx, writer_rx) = crate::channel::channel::<WriterRequest>();
     let handler = Handler {
         addr,
         info_hash,
@@ -381,7 +380,7 @@ impl LayerFetch {
 struct Handler {
     addr: SocketAddr,
     info_hash: Id20,
-    writer_tx: UnboundedSender<WriterRequest>,
+    writer_tx: crate::channel::Sender<WriterRequest>,
     result_tx: Mutex<
         Option<
             tokio::sync::oneshot::Sender<Result<TorrentAndInfoBytes, bencode::DeserializeError>>,

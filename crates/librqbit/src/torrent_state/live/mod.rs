@@ -97,7 +97,7 @@ use peer_binary_protocol::{
     },
 };
 use tokio::{
-    sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc::unbounded_channel},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore},
     time::timeout,
 };
 use tokio_util::sync::CancellationToken;
@@ -466,7 +466,7 @@ impl TorrentStateLive {
         checked_peer: CheckedIncomingConnection,
     ) -> anyhow::Result<AddIncomingPeerResult> {
         use dashmap::mapref::entry::Entry;
-        let (tx, rx) = unbounded_channel();
+        let (tx, rx) = crate::channel::channel();
         let session_cap = self.shared.session.upgrade().map(|s| s.peer_cap.clone());
         let permit = match (
             self.peer_semaphore.clone().try_acquire_owned(),
@@ -3318,7 +3318,7 @@ mod tests {
             .await
             .unwrap();
         let addr = "127.0.0.1:1234".parse().unwrap();
-        let (tx, _rx) = unbounded_channel();
+        let (tx, _rx) = crate::channel::channel();
         state.peers.add_if_not_seen(addr).unwrap();
         let counters = state
             .peers
@@ -3438,7 +3438,7 @@ mod tests {
         assert!(!state.is_finished());
 
         let addr: SocketAddr = "127.0.0.1:1234".parse().unwrap();
-        let (tx, mut rx) = unbounded_channel();
+        let (tx, mut rx) = crate::channel::channel();
         state.peers.add_if_not_seen(addr).unwrap();
         let counters = state
             .peers

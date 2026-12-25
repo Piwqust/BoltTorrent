@@ -1,4 +1,4 @@
-use std::{future::poll_fn, io::IoSliceMut, pin::Pin, task::Poll};
+use std::{io::IoSliceMut, pin::Pin, task::Poll};
 
 use tokio::io::AsyncRead;
 
@@ -30,13 +30,15 @@ impl<T: ?Sized + AsyncReadVectored> AsyncReadVectored for Box<T> {
     }
 }
 
+#[cfg(test)]
 pub trait AsyncReadVectoredExt {
     async fn read_vectored(&mut self, vec: &mut [IoSliceMut<'_>]) -> std::io::Result<usize>;
 }
 
+#[cfg(test)]
 impl<T: AsyncReadVectored> AsyncReadVectoredExt for T {
     async fn read_vectored(&mut self, vec: &mut [IoSliceMut<'_>]) -> std::io::Result<usize> {
-        poll_fn(|cx| Pin::new(&mut *self).poll_read_vectored(cx, vec)).await
+        std::future::poll_fn(|cx| Pin::new(&mut *self).poll_read_vectored(cx, vec)).await
     }
 }
 

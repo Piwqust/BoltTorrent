@@ -6,11 +6,10 @@
 use std::collections::VecDeque;
 
 use librqbit_core::lengths::ChunkInfo;
-use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{peer_connection::WriterRequest, type_aliases::PeerHandle};
 
-type Tx = UnboundedSender<WriterRequest>;
+type Tx = crate::channel::Sender<WriterRequest>;
 
 /// A chunk request waiting for the upload limit.
 #[derive(Clone, Copy, Debug)]
@@ -89,8 +88,8 @@ mod tests {
                 .next()
                 .unwrap()
         };
-        let (a, _ra) = tokio::sync::mpsc::unbounded_channel();
-        let (b, _rb) = tokio::sync::mpsc::unbounded_channel();
+        let (a, _ra) = crate::channel::channel();
+        let (b, _rb) = crate::channel::channel();
         let mut q = UploadQueue::<ChunkInfo>::default();
         for i in 0..6 {
             q.push(a.clone(), chunk(i));
@@ -116,8 +115,8 @@ mod tests {
             .iter_chunk_infos(lengths.validate_piece_index(0).unwrap())
             .next()
             .unwrap();
-        let (a, ra) = tokio::sync::mpsc::unbounded_channel();
-        let (b, _rb) = tokio::sync::mpsc::unbounded_channel();
+        let (a, ra) = crate::channel::channel();
+        let (b, _rb) = crate::channel::channel();
         let mut q = UploadQueue::<ChunkInfo>::default();
         q.push(a, c0);
         q.push(b.clone(), c0);

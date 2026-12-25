@@ -19,7 +19,6 @@ use librqbit_core::{
     lengths::{ChunkInfo, ValidPieceIndex},
 };
 use parking_lot::Mutex;
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::{PeerConnectionHandler, PeerFlowControl, PeerHandler, PieceTracker, TorrentStateLive};
 use crate::peer_connection::WriterRequest;
@@ -153,7 +152,7 @@ struct Fixture {
     probe: Arc<Probe>,
     data: Vec<u8>,
     // Kept alive: the peers' writer channels.
-    _rx: Vec<UnboundedReceiver<WriterRequest>>,
+    _rx: Vec<crate::channel::Receiver<WriterRequest>>,
 }
 
 impl Fixture {
@@ -250,7 +249,7 @@ impl Fixture {
 
     fn peer_at(&mut self, addr: SocketAddr) -> PeerHandler {
         let state = &self.state;
-        let (tx, rx) = unbounded_channel();
+        let (tx, rx) = crate::channel::channel();
         self._rx.push(rx);
         state.peers.add_if_not_seen(addr).unwrap();
         let counters = state

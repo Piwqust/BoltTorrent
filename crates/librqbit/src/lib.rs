@@ -45,6 +45,7 @@ pub mod api;
 mod api_error;
 mod bitv;
 mod bitv_factory;
+mod channel;
 mod choker;
 mod bound_net;
 #[cfg(any(target_os = "macos", target_os = "linux"))]

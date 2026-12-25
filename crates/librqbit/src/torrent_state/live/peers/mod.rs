@@ -308,7 +308,7 @@ mod tests {
     fn add_live_peer(peers: &PeerStates, addr: &str) -> (PeerHandle, PeerRx) {
         let addr: SocketAddr = addr.parse().unwrap();
         peers.add_if_not_seen(addr).unwrap();
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, rx) = crate::channel::channel();
         peers
             .with_peer_mut(addr, "test", |peer| {
                 peer.incoming_connection(Id20::default(), tx, peers, ConnectionKind::Tcp)

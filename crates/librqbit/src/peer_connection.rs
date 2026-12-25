@@ -215,7 +215,7 @@ struct ManagePeerArgs {
     read_buf: ReadBuf,
     read: BoxAsyncReadVectored,
     write: BoxAsyncWrite,
-    outgoing_chan: tokio::sync::mpsc::UnboundedReceiver<WriterRequest>,
+    outgoing_chan: crate::channel::Receiver<WriterRequest>,
     have_broadcast: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
 }
 
@@ -276,7 +276,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
     // read_buf should start with valuable data. The handshake should be removed from it.
     pub async fn manage_peer_incoming(
         &self,
-        outgoing_chan: tokio::sync::mpsc::UnboundedReceiver<WriterRequest>,
+        outgoing_chan: crate::channel::Receiver<WriterRequest>,
         mut incoming: CheckedIncomingConnection,
         have_broadcast: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
     ) -> Result<()> {
@@ -339,7 +339,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
     /// is not retried.
     pub async fn manage_peer_outgoing(
         &self,
-        outgoing_chan: tokio::sync::mpsc::UnboundedReceiver<WriterRequest>,
+        outgoing_chan: crate::channel::Receiver<WriterRequest>,
         have_broadcast: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
     ) -> Result<()> {
         let rwtimeout = self
@@ -880,7 +880,7 @@ mod tests {
         let mut queues = Vec::new();
         let mut peer = |stream: tokio::io::DuplexStream| {
             let (r, w) = tokio::io::split(stream);
-            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            let (tx, rx) = crate::channel::channel();
             queues.push(tx);
             let args = ManagePeerArgs {
                 handshake_supports_extended: false,

@@ -9,12 +9,10 @@ use librqbit_core::hash_id::Id20;
 use librqbit_core::lengths::{ChunkInfo, ValidPieceIndex};
 use peer_binary_protocol::{Message, Request};
 
-use tokio::sync::{
-    Notify,
-    mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
-};
+use tokio::sync::Notify;
 use tracing::debug;
 
+use crate::channel::{Receiver, Sender, channel};
 use crate::peer_connection::WriterRequest;
 use crate::stream_connect::ConnectionKind;
 use crate::type_aliases::BF;
@@ -22,8 +20,8 @@ use crate::type_aliases::BF;
 use super::PeerStates;
 
 pub(crate) type InflightRequest = ChunkInfo;
-pub(crate) type PeerRx = UnboundedReceiver<WriterRequest>;
-pub(crate) type PeerTx = UnboundedSender<WriterRequest>;
+pub(crate) type PeerRx = Receiver<WriterRequest>;
+pub(crate) type PeerTx = Sender<WriterRequest>;
 
 #[derive(Debug)]
 pub(crate) struct Peer {
@@ -374,7 +372,7 @@ impl Peer {
     pub fn idle_to_connecting(&mut self, counters: &PeerStates) -> Option<(PeerRx, PeerTx)> {
         match &self.state {
             PeerState::Queued | PeerState::NotNeeded => {
-                let (tx, rx) = unbounded_channel();
+                let (tx, rx) = channel();
                 let tx_2 = tx.clone();
                 self.set_state(PeerState::Connecting(tx), counters);
                 Some((rx, tx_2))
@@ -730,7 +728,7 @@ mod tests {
             let p = lengths.validate_piece_index(i).unwrap();
             lengths.iter_chunk_infos(p).next().unwrap()
         };
-        let (tx, mut rx) = unbounded_channel();
+        let (tx, mut rx) = channel();
         let mut live = LivePeerState::new(Id20::new([0; 20]), tx, false, ConnectionKind::Tcp);
         live.set_peer_choking(false);
         for i in 0..5 {
@@ -773,7 +771,7 @@ mod tests {
 
     #[test]
     fn peer_piece_count_requires_a_bitfield_and_ignores_padding() {
-        let (tx, _) = unbounded_channel();
+        let (tx, _) = channel();
         let mut live = LivePeerState::new(Id20::new([0; 20]), tx, false, ConnectionKind::Tcp);
         assert_eq!(live.pieces_have(10), None);
 
@@ -789,7 +787,7 @@ mod tests {
     /// whatever stands behind the last one.
     #[test]
     fn the_pieces_of_a_peer_are_counted_as_its_bits_say() {
-        let (tx, _) = unbounded_channel();
+        let (tx, _) = channel();
         let mut live = LivePeerState::new(Id20::new([0; 20]), tx, false, ConnectionKind::Tcp);
         let mut counts = vec![3; 5];
         live.count_pieces(&mut counts);
