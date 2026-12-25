@@ -260,6 +260,7 @@ pub(crate) fn empty_state(
         // Still: it shows up with its dialog or a tab, which are motion enough.
         .child(
             div()
+                .flex_shrink_0()
                 .size(px(60.))
                 .rounded(theme::r(16.))
                 .bg(p.k.opacity(0.08))
