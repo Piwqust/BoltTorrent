@@ -302,30 +302,20 @@ impl DirectWriteState {
         components: &DirectWriteComponents,
         fonts: Vec<Cow<'static, [u8]>>,
     ) -> Result<()> {
-        for font_data in fonts {
-            match font_data {
-                Cow::Borrowed(data) => unsafe {
-                    let font_file = components
-                        .in_memory_loader
-                        .CreateInMemoryFontFileReference(
-                            &components.factory,
-                            data.as_ptr().cast(),
-                            data.len() as _,
-                            None,
-                        )?;
-                    components.builder.AddFontFile(&font_file)?;
-                },
-                Cow::Owned(data) => unsafe {
-                    let font_file = components
-                        .in_memory_loader
-                        .CreateInMemoryFontFileReference(
-                            &components.factory,
-                            data.as_ptr().cast(),
-                            data.len() as _,
-                            None,
-                        )?;
-                    components.builder.AddFontFile(&font_file)?;
-                },
+        for data in fonts {
+            // They stay where they are when the owner takes them.
+            let (at, len) = (data.as_ptr(), data.len());
+            let owner: IUnknown = FontBytes(data).into();
+            unsafe {
+                let font_file = components
+                    .in_memory_loader
+                    .CreateInMemoryFontFileReference(
+                        &components.factory,
+                        at.cast(),
+                        len as _,
+                        &owner,
+                    )?;
+                components.builder.AddFontFile(&font_file)?;
             }
         }
         let set = unsafe { components.builder.CreateFontSet()? };
@@ -1254,6 +1244,11 @@ fn apply_alpha_correction(alpha: f32, brightness: f32, gamma_ratios: [f32; 4]) -
         brightness_adjustment * alpha + (gamma_ratios[2] * brightness + gamma_ratios[3]);
     alpha + alpha * (1.0 - alpha) * correction
 }
+
+/// The bytes of an added font, for DirectWrite to hold while it reads them where they lie. Without
+/// an owner it makes a copy: of the fonts in our own exe too, whose pages every process shares.
+#[implement]
+struct FontBytes(#[allow(dead_code)] Cow<'static, [u8]>);
 
 struct TextRendererWrapper(IDWriteTextRenderer);
 
@@ -2283,6 +2278,28 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// DirectWrite reads an added font where it lies, and lets go of it with the text system.
+    #[test]
+    fn added_fonts_are_not_copied() -> Result<()> {
+        let bytes = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf")?;
+        let (at, len) = (bytes.as_ptr().addr(), bytes.len());
+        let system = DirectWriteTextSystem::new()?;
+        system.add_fonts(vec![bytes.into()])?;
+        let read = unsafe {
+            let set = system.state.read().custom_font_collection.GetFontSet()?;
+            let file = set.GetFontFaceReference(0)?.GetFontFile()?;
+            let (mut key, mut size) = (std::ptr::null_mut(), 0);
+            file.GetReferenceKey(&mut key, &mut size)?;
+            let stream = file.GetLoader()?.CreateStreamFromKey(key, size)?;
+            let (mut start, mut context) = (std::ptr::null_mut(), std::ptr::null_mut());
+            stream.ReadFileFragment(&mut start, 0, len as u64, &mut context)?;
+            stream.ReleaseFileFragment(context);
+            start.addr()
+        };
+        assert_eq!(read, at);
         Ok(())
     }
 
