@@ -616,10 +616,12 @@ impl Vpns {
             Some(name) if !is_of_ours(&name) && !self.is_vpn(&name, &adapters) => (None, Some(name)),
             bound => (bound, None),
         };
-        // The name config.toml has when nobody ever wrote another is no choice.
+        // The name config.toml has when nobody ever wrote another is no choice, unless something went out through it:
+        // then it is Air's also while it is gone, and its torrents wait for it.
         let air = snap.settings.air_adapter.clone().or_else(|| {
             let name = engine.air_adapter();
-            let chosen = name != Config::default().interface || adapters.iter().any(|a| a.air);
+            let gave = || snap.torrents.iter().any(|t| t.kind == Kind::Air && t.uploaded_bytes > 0);
+            let chosen = name != Config::default().interface || adapters.iter().any(|a| a.air) || gave();
             (chosen && !name.trim().is_empty()).then_some(name)
         });
         // The same of Air: the Network page warns of such an adapter, and this one does not call it a VPN.

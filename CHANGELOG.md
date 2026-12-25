@@ -23,6 +23,11 @@ items into the signed update file. -->
 - On Windows a new version is unpacked as soon as it is downloaded. The update itself then begins at once, and one that waited for the
   next start goes in sooner.
 
+### VPN
+
+- When only your seeds go through a VPN and it is gone, **Settings → VPN** says that they wait for it. For a VPN whose name was never chosen by
+  hand the page said that nothing goes through a VPN.
+
 ### Statistics and awards
 
 - The card over the chart opens and shuts softly when a day has more or less to tell, instead of jumping to another height.
