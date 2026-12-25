@@ -20,22 +20,34 @@ pub fn switch_at(
     // Its knob slides when it is pressed; under the pointer its track lights up a little.
     let (hover, press) = (p.text.opacity(0.1), p.text.opacity(0.18));
     let glow = touch::glow_at(format!("{key}-glow"), hover, press, touch::ROUND);
-    switch_with_t(t, p, Some(glow.into_any_element()))
+    switch_drawn(1., t, (p.k, p.k_ink), Some(glow.into_any_element()), p)
 }
 
-/// `.c-sw`: a 38×22 track with a 16 px knob; off, a hairline ring inside the track (a shadow,
-/// so it takes no room), on, the tab colour.
-fn switch_with_t(t: f32, p: &Palette, glow: Option<AnyElement>) -> Div {
+/// The one large switch of a page (52×30, VPN), with its knob at `t`: 0 is off, 1 is on, and half-way it is
+/// neither, while something connects. `on`: the track and the knob of one that is on, which can be a warning.
+/// `glow`: it can be pressed.
+pub fn large_switch(t: f32, on: (Hsla, Hsla), glow: bool, p: &Palette) -> Div {
+    let glow = glow.then(|| {
+        let (hover, press) = (p.text.opacity(0.1), p.text.opacity(0.18));
+        touch::glow_at("sw-large-glow", hover, press, touch::ROUND).into_any_element()
+    });
+    switch_drawn(1.37, t, on, glow, p)
+}
+
+/// `.c-sw`: a 38×22 track with a 16 px knob, `k` times as large; off, a hairline ring inside the track (a
+/// shadow, so it takes no room), on, the colours of `on`.
+fn switch_drawn(k: f32, t: f32, on: (Hsla, Hsla), glow: Option<AnyElement>, p: &Palette) -> Div {
     let t = t.clamp(0., 1.);
+    let of = |v: f32| px((v * k).round());
     let off_knob = if p.dark { p.text_2 } else { gpui_kit::white() };
     let off_track = if p.dark { p.raise_3 } else { p.line_2 };
-    let knob = theme::mix(p.k_ink, off_knob, t);
-    let track = theme::mix(p.k, off_track, t);
+    let knob = theme::mix(on.1, off_knob, t);
+    let track = theme::mix(on.0, off_track, t);
     div()
         .flex_shrink_0()
-        .w(px(38.))
-        .h(px(22.))
-        .p(px(3.))
+        .w(of(38.))
+        .h(of(22.))
+        .p(of(3.))
         .rounded_full()
         .bg(track)
         .shadow(vec![gpui_kit::BoxShadow {
@@ -50,8 +62,8 @@ fn switch_with_t(t: f32, p: &Palette, glow: Option<AnyElement>) -> Div {
         .children(glow)
         .child(
             div()
-                .ml(px(t * 16.))
-                .size(px(16.))
+                .ml(px(t * f32::from(of(38.) - of(3.) * 2. - of(16.))))
+                .size(of(16.))
                 .rounded_full()
                 .bg(knob)
                 .shadow(vec![gpui_kit::BoxShadow {

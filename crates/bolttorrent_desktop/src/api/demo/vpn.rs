@@ -1,6 +1,7 @@
-//! `--scenario vpns`, `vpnon`, `vpnlost`, `vpngone`, `vpnpast` (issue #75): a computer with two VPN programs, one of
-//! them with an adapter and one with a proxy, and a WireGuard file kept in BoltTorrent. In the other scenarios
-//! the same page has the demo's one adapter.
+//! `--scenario vpns` and the others that begin so (issue #75, `Scenario`): a computer with two VPN programs, one of them
+//! with an adapter and one with a proxy, and a WireGuard file kept in BoltTorrent. In the other scenarios the same
+//! page has the demo's one adapter. Those where a VPN is used have a week behind them, with nights when the program
+//! was closed and a VPN that was gone twice.
 //!
 //! What a file is called says how it is: `wrong` is no WireGuard file, `silent` never answers, `same` has the
 //! usual address at its other end, `mute` is one nobody can say the address of.
@@ -10,11 +11,25 @@ use std::path::Path;
 use anyhow::{bail, ensure};
 
 use super::{DEMO_ADAPTER, Scenario, State, demo_adapters};
-use crate::api::types::{Hides, IntakeLink, VpnScope, VpnView, VpnWay, WayKind, WayState};
+use crate::api::types::{Had, Hides, IntakeLink, Link, VpnScope, VpnSpan, VpnView, VpnWay, WayKind, WayState};
 
 const FILE: &str = "vpn:nl-ams";
 const PROXY: &str = "found:12334";
+const PROTON: &str = "ProtonVPN";
 const USUAL: [u8; 4] = [91, 10, 20, 30];
+
+/// The week of one who uses a VPN: from and to so many minutes ago, and whether it was there.
+const WEEK: [(u64, u64, Had); 9] = [
+    (9000, 7860, Had::On),
+    (7560, 6420, Had::On),
+    (6420, 6168, Had::Gone),
+    (6168, 4980, Had::On),
+    (4680, 3270, Had::On),
+    (3270, 3258, Had::Gone),
+    (3258, 2100, Had::On),
+    (1800, 700, Had::On),
+    (420, 60, Had::On),
+];
 
 /// What the downloads and Air are bound to.
 type Chosen = (Option<String>, Option<String>);
@@ -43,6 +58,10 @@ pub struct DemoVpns {
     /// What the downloads and Air had before a VPN was turned on.
     before: Option<Chosen>,
     last: Option<Was>,
+    /// The one in use has not answered yet.
+    waits: bool,
+    used_last: Option<(String, VpnScope)>,
+    week: Vec<VpnSpan>,
     made: u32,
 }
 
@@ -60,31 +79,98 @@ fn many(s: &State) -> bool {
 
 pub(super) fn set(s: &mut State) {
     if !many(s) {
+        // Air's adapter has gone a while ago.
+        if let Some(lost) = s.lost_since {
+            let span = |from, to, air| VpnSpan { from, to, downloads: Had::None, air };
+            s.vpn.week = vec![span(s.now - 9000 * 60, Some(lost), Had::On), span(lost, None, Had::Gone)];
+        }
         return;
     }
-    if s.opts.scenario == Scenario::VpnPast {
-        (s.vpn.looked, s.vpn.past) = (true, true);
-        s.settings.intake_adapter = Some(keep(s, "v2rayN", WayKind::Proxy, "127.0.0.1:10808"));
-    } else if s.opts.scenario == Scenario::VpnGone {
-        s.vpn.looked = true;
-        s.settings.intake_adapter = Some("vpn:gone".into());
-        s.intake_link = IntakeLink::Error { reason: "The VPN is not connected".into() };
-    } else if s.opts.scenario != Scenario::Vpns {
-        s.vpn.looked = true;
-        let file = Kept { id: FILE.into(), name: "nl-ams".into(), kind: WayKind::WireGuard, place: "185.65.134.66:51820".into() };
-        s.vpn.kept.push(file);
+    let scenario = s.opts.scenario;
+    let down = || IntakeLink::Error { reason: "The VPN is not connected".into() };
+    s.vpn.looked = scenario != Scenario::Vpns;
+    if !matches!(scenario, Scenario::Vpns | Scenario::VpnGone | Scenario::VpnPast | Scenario::VpnSystem | Scenario::VpnProxy) {
+        let name = match scenario {
+            Scenario::VpnSame => "same",
+            Scenario::VpnMute => "mute",
+            _ => "nl-ams",
+        };
+        s.vpn.kept.push(Kept { id: FILE.into(), name: name.into(), kind: WayKind::WireGuard, place: "185.65.134.66:51820".into() });
         s.settings.intake_adapter = Some(FILE.into());
     }
-    if s.opts.scenario == Scenario::VpnLost {
-        s.vpn.lost = true;
-        s.intake_link = IntakeLink::Error { reason: "The VPN is not connected".into() };
+    match scenario {
+        Scenario::Vpns | Scenario::VpnSystem => return,
+        Scenario::VpnProxy => {
+            s.settings.intake_proxy = Some("socks5://127.0.0.1:1080".into());
+            return;
+        }
+        Scenario::VpnPast => {
+            s.vpn.past = true;
+            s.settings.intake_adapter = Some(keep(s, "v2rayN", WayKind::Proxy, "127.0.0.1:10808"));
+        }
+        Scenario::VpnGone => {
+            s.settings.intake_adapter = Some("vpn:gone".into());
+            s.intake_link = down();
+        }
+        Scenario::VpnLost => {
+            s.vpn.lost = true;
+            s.intake_link = down();
+        }
+        Scenario::VpnWait => {
+            s.vpn.waits = true;
+            s.intake_link = IntakeLink::Starting { reason: "Starting session…".into() };
+        }
+        Scenario::VpnUsed => {
+            s.settings.intake_adapter = None;
+            s.vpn.used_last = Some((FILE.into(), VpnScope::Downloads));
+        }
+        _ => {}
     }
+    if scenario.vpns_air() {
+        s.settings.air_adapter = Some(PROTON.into());
+        if let Link::Up { adapter, .. } = &mut s.link {
+            *adapter = PROTON.into();
+        }
+        if scenario == Scenario::VpnSeeds {
+            s.settings.intake_adapter = None;
+        }
+    }
+    let had = |had: Had| {
+        let of = |uses: bool| if uses { had } else { Had::None };
+        (of(scenario != Scenario::VpnSeeds), of(scenario.vpns_air()))
+    };
+    let ago = |minutes: u64| s.now - minutes * 60;
+    s.vpn.week = WEEK
+        .iter()
+        .map(|&(from, to, was)| (from, Some(ago(to)), had(was)))
+        .chain([(60, None, match scenario {
+            Scenario::VpnUsed => (Had::None, Had::None),
+            Scenario::VpnLost | Scenario::VpnGone => (Had::Gone, Had::None),
+            Scenario::VpnPast | Scenario::VpnSame => (Had::Open, Had::None),
+            _ => had(Had::On),
+        })])
+        .map(|(from, to, (downloads, air))| VpnSpan { from: ago(from), to, downloads, air })
+        .collect();
+}
+
+/// The week goes on with what is chosen now.
+fn note(s: &mut State) {
+    let had = |chosen: &Option<String>| if chosen.is_some() { Had::On } else { Had::None };
+    let (downloads, air) = (had(&s.settings.intake_adapter), had(&s.settings.air_adapter));
+    if s.vpn.week.is_empty() && (downloads, air) == (Had::None, Had::None) {
+        return;
+    }
+    if let Some(last) = s.vpn.week.last_mut() {
+        last.to = Some(s.now);
+    }
+    s.vpn.week.push(VpnSpan { from: s.now, to: None, downloads, air });
 }
 
 pub(super) fn view(s: &State) -> VpnView {
     let air = s.settings.air_adapter.clone().or_else(|| {
-        let there = s.link.is_up() && !many(s);
-        there.then(|| DEMO_ADAPTER.to_owned())
+        // Gone, it is Air's all the same.
+        let there = s.link.is_up() || s.lost_since.is_some();
+        (there && !many(s)).then(|| DEMO_ADAPTER.to_owned())
     });
     let mut ways: Vec<VpnWay> = Vec::new();
     let mut put = |id: &str, name: &str, kind, place: &str, on: bool, kept| {
@@ -93,12 +179,15 @@ pub(super) fn view(s: &State) -> VpnView {
         let used = downloads || in_air;
         let state = match kind {
             _ if used && s.vpn.lost => WayState::Lost("The VPN server does not answer".into()),
+            _ if used && s.vpn.waits => WayState::Connecting,
             WayKind::WireGuard | WayKind::AmneziaWg if !used => WayState::Ready,
-            _ if on || used => WayState::On,
+            _ if on => WayState::On,
+            _ if used => WayState::Lost(String::new()),
             _ => WayState::Off,
         };
         let up = used && state == WayState::On;
-        let seen = up.then_some([185, 65, 134, 12]).filter(|_| !name.contains("mute"));
+        let own = if id == PROTON { [203, 0, 113, 24] } else { [185, 65, 134, 12] };
+        let seen = up.then_some(own).filter(|_| !name.contains("mute"));
         let seen = if name.contains("same") { seen.map(|_| USUAL) } else { seen };
         ways.push(VpnWay {
             id: id.into(),
@@ -126,7 +215,7 @@ pub(super) fn view(s: &State) -> VpnView {
         put(&k.id, &k.name, k.kind, &k.place, true, true);
     }
     if many(s) {
-        put("ProtonVPN", "Proton VPN", WayKind::Adapter, "ProtonVPN, 10.2.0.2", true, false);
+        put(PROTON, "Proton VPN", WayKind::Adapter, "ProtonVPN, 10.2.0.2", true, false);
         put("work", "work", WayKind::Adapter, "work", false, false);
         if s.vpn.looked && !s.vpn.kept.iter().any(|k| k.name == "Hiddify") {
             put(PROXY, "Hiddify", WayKind::Proxy, "127.0.0.1:12334", true, false);
@@ -159,13 +248,21 @@ pub(super) fn view(s: &State) -> VpnView {
     ways.sort_by_key(|w| (!w.used(), w.state == WayState::Off));
     let plain = s.settings.intake_adapter.clone().filter(|a| ["Wi-Fi", "Ethernet"].contains(&a.as_str()));
     let free = s.settings.intake_adapter.is_none() || plain.is_some();
+    let system = match s.opts.scenario {
+        Scenario::VpnSystem => Some("Proton VPN".to_owned()),
+        _ => (!many(s) && s.link.is_up()).then(|| DEMO_ADAPTER.to_owned()),
+    };
+    let system = system.filter(|_| free && plain.is_none());
     VpnView {
-        system: (free && plain.is_none() && !many(s) && s.link.is_up()).then(|| DEMO_ADAPTER.to_owned()),
-        direct: (free && s.vpn.looked).then_some(USUAL.into()),
+        // Where everything goes through a VPN nobody knows the usual one.
+        direct: (free && s.vpn.looked && system.is_none()).then_some(USUAL.into()),
+        system,
         plain,
         looked: s.vpn.looked,
         can_leave: !free || s.vpn.before.is_some(),
         exposes: !free && (many(s) || !s.link.is_up()),
+        last: s.vpn.used_last.clone(),
+        week: s.vpn.week.clone(),
         ways,
     }
 }
@@ -205,10 +302,12 @@ pub(super) fn take(s: &mut State, way: &str, scope: VpnScope) -> anyhow::Result<
     let before = s.vpn.before.get_or_insert(now).clone();
     s.settings.intake_adapter = if scope == VpnScope::Seeding { before.0.filter(|d| *d != way) } else { Some(way.clone()) };
     if scope != VpnScope::Downloads {
-        s.settings.air_adapter = Some(way);
+        s.settings.air_adapter = Some(way.clone());
     }
-    (s.vpn.lost, s.vpn.past) = (false, false);
+    s.vpn.used_last = Some((way, scope));
+    (s.vpn.lost, s.vpn.past, s.vpn.waits) = (false, false, false);
     s.intake_link = IntakeLink::Up { listen_port: Some(51820) };
+    note(s);
     s.emit();
     Ok(())
 }
@@ -216,14 +315,21 @@ pub(super) fn take(s: &mut State, way: &str, scope: VpnScope) -> anyhow::Result<
 pub(super) fn leave(s: &mut State) {
     let now = (s.settings.intake_adapter.clone(), s.settings.air_adapter.clone());
     let before = s.vpn.before.take();
+    if let Some(way) = now.0.clone().filter(|w| *w != "vpn:gone") {
+        let scope = if now.1.as_ref() == Some(&way) { VpnScope::All } else { VpnScope::Downloads };
+        s.vpn.used_last = Some((way, scope));
+    } else if let Some(way) = now.1.clone() {
+        s.vpn.used_last = Some((way, VpnScope::Seeding));
+    }
     s.vpn.last = Some(Was::Chosen(now, before.clone()));
     bind(s, before.unwrap_or_default());
 }
 
 fn bind(s: &mut State, to: Chosen) {
     (s.settings.intake_adapter, s.settings.air_adapter) = to;
-    (s.vpn.lost, s.vpn.past) = (false, false);
+    (s.vpn.lost, s.vpn.past, s.vpn.waits) = (false, false, false);
     s.intake_link = IntakeLink::Up { listen_port: Some(6881) };
+    note(s);
     s.emit();
 }
 

@@ -109,6 +109,17 @@ fn an_ordinary_client_says_nothing_of_air(cx: &mut TestAppContext) {
     }
 }
 
+/// What the VPN page shows in blocks of its own is found as rows all the same.
+#[gpui_kit::test]
+fn a_search_finds_what_the_vpn_page_shows(cx: &mut TestAppContext) {
+    let mut w = open_with(cx, Look::Tablo, Scenario::VpnOn, Prefs::default(), StartOptions::default());
+    w.settle();
+    for (word, row) in [("kill", "set-vpn-kill"), ("forward", "set-vpn-port"), ("socks", "set-vpn-proxy")] {
+        let rows = settings_rows(&mut w, word);
+        assert!(rows.iter().any(|r| r == row), "{word}: {rows:?}");
+    }
+}
+
 #[gpui_kit::test]
 fn settings_without_it_have_the_switch_alone(cx: &mut TestAppContext) {
     let mut w = plain(cx, Look::Tablo, Prefs::default());
