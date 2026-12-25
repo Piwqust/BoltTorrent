@@ -578,6 +578,15 @@ impl Render for PluginsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let open = self.model.read(cx).plugins_open;
         let opened = self.focus.sync(open, window, cx);
+        if !open && self.shown {
+            self.shown = false;
+            self.pending = None;
+            self.link_open = false;
+            self.refused.clear();
+        }
+        let Some(at) = self.presence.tick_open(open, window, cx) else {
+            return div().into_any_element();
+        };
         if self.link.is_none() {
             let s = cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -609,15 +618,6 @@ impl Render for PluginsDialog {
                 window.defer(cx, move |window, cx| window.focus(&h, cx));
             }
         }
-        if !open && self.shown {
-            self.shown = false;
-            self.pending = None;
-            self.link_open = false;
-            self.refused.clear();
-        }
-        let Some(at) = self.presence.tick_open(open, window, cx) else {
-            return div().into_any_element();
-        };
         if open && (opened || !self.shown) {
             self.shown = true;
             self.load(false, cx);

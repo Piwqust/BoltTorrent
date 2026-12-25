@@ -1092,7 +1092,9 @@ impl Render for GateView {
         let covered = !self.apart && self.model.read(cx).gate_covered();
         let has_keys = gate.is_some() && (self.focus.open || !covered);
         let opened = self.focus.sync(has_keys, window, cx);
-        self.ensure_inputs(window, cx);
+        if gate.is_some() {
+            self.ensure_inputs(window, cx);
+        }
         let fresh = self.follow(window, cx) || opened;
         self.after_space(cx);
         self.names_for_pictures(window, cx);

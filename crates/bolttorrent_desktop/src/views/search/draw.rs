@@ -39,8 +39,6 @@ impl Render for SearchView {
         }
         self.plugins_was_open = plugins_open;
         let opened = self.focus.sync(open, window, cx);
-        let query = self.ensure_query(window, cx);
-        self.ensure_boxes(window, cx);
         if !open && self.shown {
             self.shown = false;
             self.era += 1;
@@ -51,6 +49,8 @@ impl Render for SearchView {
             self.have = Have::default();
             return div().into_any_element();
         };
+        let query = self.ensure_query(window, cx);
+        self.ensure_boxes(window, cx);
         if open && (opened || !self.shown) {
             self.shown = true;
             self.failed = false;

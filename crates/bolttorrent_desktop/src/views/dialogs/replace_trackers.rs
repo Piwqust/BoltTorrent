@@ -221,10 +221,10 @@ impl Render for ReplaceTrackersView {
         let targets = targets.filter(|t| !t.is_empty());
         let open = targets.is_some();
         let opened = self.focus.sync(open, window, cx);
-        let (from, to) = self.ensure_boxes(window, cx);
         if open && (opened || hashes != self.for_hashes) {
             self.for_hashes = hashes;
             self.error = None;
+            let (from, to) = self.ensure_boxes(window, cx);
             from.update(cx, |s, cx| s.set_value("", window, cx));
             to.update(cx, |s, cx| s.set_value("", window, cx));
             super::focus_later(from.focus_handle(cx), window, cx);
@@ -233,6 +233,7 @@ impl Render for ReplaceTrackersView {
             self.for_hashes = None;
             return div().into_any_element();
         };
+        let (from, to) = self.ensure_boxes(window, cx);
         let boxed = |s: &Entity<InputState>, bad: bool, window: &Window, cx: &Context<Self>| {
             let focused = s.focus_handle(cx).is_focused(window);
             input_frame(focused, bad, &p).font_family(theme::font_mono()).child(

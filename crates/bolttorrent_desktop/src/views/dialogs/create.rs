@@ -684,7 +684,9 @@ impl Render for CreateView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let open = self.model.read(cx).create_open;
         let opened = self.focus.sync(open, window, cx);
-        self.ensure_inputs(window, cx);
+        if open {
+            self.ensure_inputs(window, cx);
+        }
         if opened {
             self.reset(window, cx);
         }

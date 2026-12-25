@@ -179,10 +179,10 @@ impl Render for AddPeersView {
         let t = hash.as_deref().and_then(|h| m.torrent(h)).cloned();
         let open = t.is_some();
         let opened = self.focus.sync(open, window, cx);
-        let text = self.ensure_text(window, cx);
         if open && (opened || hash != self.for_hash) {
             self.for_hash = hash;
             self.error = None;
+            let text = self.ensure_text(window, cx);
             text.update(cx, |s, cx| s.set_value("", window, cx));
             // The cursor waits in the box: an address can be typed or pasted at once.
             super::focus_later(text.focus_handle(cx), window, cx);
@@ -192,6 +192,7 @@ impl Render for AddPeersView {
             self.for_hash = None;
             return div().into_any_element();
         };
+        let text = self.ensure_text(window, cx);
         let focused = text.focus_handle(cx).contains_focused(window, cx);
         let bad = self.error.is_some();
         let area = input_frame(focused, bad, &p)

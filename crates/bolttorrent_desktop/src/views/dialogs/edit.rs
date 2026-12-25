@@ -944,7 +944,9 @@ impl Render for EditView {
             .unwrap_or_default();
         let open = hashes.is_some() && !targets.is_empty();
         let opened = self.focus.sync(open, window, cx);
-        self.ensure_boxes(window, cx);
+        if open {
+            self.ensure_boxes(window, cx);
+        }
         if opened && let Some(b) = &self.boxes {
             // The cursor waits in the box of a new tag, or in the first of the limits it is for.
             let first = if limits { &b.up } else { &b.tag };

@@ -24,7 +24,6 @@ impl Render for RssView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let open = self.model.read(cx).rss_open;
         let opened = self.focus.sync(open, window, cx);
-        self.ensure_inputs(window, cx);
         if !open && self.shown {
             self.shown = false;
             self.from_search = false;
@@ -38,6 +37,7 @@ impl Render for RssView {
             self.have = Have::default();
             return div().into_any_element();
         };
+        self.ensure_inputs(window, cx);
         let rev = self.model.read(cx).rss_rev;
         if open && (opened || !self.shown) {
             self.shown = true;

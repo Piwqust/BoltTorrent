@@ -226,7 +226,11 @@ impl LogsView {
         if let Some(q) = &self.query {
             return q.clone();
         }
-        let q = cx.new(|cx| InputState::new(window, cx).placeholder(L("Search", "Найти")));
+        let q = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(L("Search", "Найти"))
+                .default_value(self.q.clone())
+        });
         self._sub = Some(cx.subscribe(&q, |this, q, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
                 this.q = q.read(cx).value().to_string();
@@ -461,12 +465,12 @@ impl Render for LogsView {
         let p = theme::colors(cx);
         let open = self.model.read(cx).logs_open;
         let opened = self.focus.sync(open, window, cx);
-        let query = self.ensure_query(window, cx);
         // A paused stream stays paused until the dialog has gone.
         let Some(at) = self.presence.tick_open(open, window, cx) else {
             self.frozen = None;
             return div().into_any_element();
         };
+        let query = self.ensure_query(window, cx);
         if opened {
             self.at_bottom = true;
             self.shown = 0;

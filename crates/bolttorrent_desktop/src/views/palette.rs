@@ -227,8 +227,8 @@ impl PaletteView {
 impl gpui_kit::Render for PaletteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let open = self.model.read(cx).palette_open;
-        let inp = self.ensure_input(window, cx);
         if open && !self.was_open {
+            let inp = self.ensure_input(window, cx);
             self.back = window.focused(cx);
             self.query.clear();
             self.selected = 0;
@@ -250,6 +250,7 @@ impl gpui_kit::Render for PaletteView {
         if !open {
             return div().into_any_element();
         }
+        let inp = self.ensure_input(window, cx);
 
         let p = theme::colors(cx);
         self.find_rows(window, cx);

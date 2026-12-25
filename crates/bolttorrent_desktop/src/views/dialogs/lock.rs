@@ -104,24 +104,15 @@ impl LockView {
 
 impl Render for LockView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let locked = self.model.read(cx).win.locked;
-        let input = self.ensure_input(window, cx);
-        if locked != self.was_locked {
-            self.was_locked = locked;
-            // Every lock starts with an empty box; the typed password never stays in it.
-            self.error = None;
-            input.update(cx, |s, cx| {
-                s.set_value("", window, cx);
-                // The box was made when the window opened: the language may be another by now.
-                s.set_placeholder(L("Password", "Пароль"), window, cx);
-            });
-            if locked {
-                let f = input.read(cx).focus_handle(cx);
-                window.defer(cx, move |window, cx| window.focus(&f, cx));
-            }
-        }
-        if !locked {
+        if !self.model.read(cx).win.locked {
+            // Every lock has a box of its own: the typed password never stays in one.
+            (self.input, self._sub, self.error, self.was_locked) = (None, None, None, false);
             return div().into_any_element();
+        }
+        let input = self.ensure_input(window, cx);
+        if !std::mem::replace(&mut self.was_locked, true) {
+            let f = input.read(cx).focus_handle(cx);
+            window.defer(cx, move |window, cx| window.focus(&f, cx));
         }
         // The keys belong to the password, whatever a view under the page made of the focus.
         if !input.read(cx).focus_handle(cx).is_focused(window)

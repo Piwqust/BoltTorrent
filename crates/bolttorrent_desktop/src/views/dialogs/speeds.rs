@@ -470,10 +470,10 @@ impl Render for SpeedsView {
             _ => None,
         };
         let opened = self.focus.sync(ask.is_some(), window, cx);
-        self.ensure_boxes(window, cx);
         if let Some(ask) = &ask
             && (opened || self.asked.as_ref() != Some(ask))
         {
+            self.ensure_boxes(window, cx);
             self.asked = Some(ask.clone());
             self.start(ask, window, cx);
         }
