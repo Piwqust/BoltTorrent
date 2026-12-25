@@ -11,6 +11,7 @@
 //! The windows go with the main one: into the tray, out of it, and out of sight under the lock
 //! (`sync`).
 
+use crate::motion::touch::Touch as _;
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::TitleBar;
@@ -379,6 +380,7 @@ pub fn button(id: &'static str, panel: Panel, p: &Palette) -> gpui_kit::Stateful
         .key_stop()
         .hover(move |s| s.bg(hover).text_color(lit))
         .active(move |s| s.bg(press))
+        .feels()
         .child(theme::svg_icon_inherit("external-link", 16.))
         .tooltip(tip(match panel {
             Panel::Stats => L(
@@ -590,6 +592,7 @@ impl PopView {
                         d.border_color(gpui_kit::transparent_black())
                             .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                             .active(move |s| s.bg(press_bg))
+                            .feels()
                     })
                     // The open tab's icon is filled.
                     .child(theme::svg_icon_inherit_as(icon, 16., on))
@@ -649,6 +652,7 @@ impl Render for PopView {
             .key_stop()
             .hover(move |s| s.bg(back_hover).text_color(back_lit))
             .active(move |s| s.bg(back_press))
+            .feels()
             .child(theme::svg_icon_inherit("log-in", 16.))
             .when(words, |d| d.child(L("Back into the window", "Вернуть в окно")))
             .tooltip(tip(L(

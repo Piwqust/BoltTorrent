@@ -374,6 +374,8 @@ impl ListView {
             }
         })
         .detach();
+        let scroll = ScrollHandle::new();
+        model.update(cx, |m, _| m.note_scroll("list", &scroll));
         Self {
             model,
             focus: cx.focus_handle().tab_stop(true).tab_index(0),
@@ -382,7 +384,7 @@ impl ListView {
             search_words: L("Find in the list", "Найти в списке"),
             subs: Vec::new(),
             asked: Vec::new(),
-            scroll: ScrollHandle::new(),
+            scroll,
             order: Vec::new(),
             order_for: None,
             cursor: None,

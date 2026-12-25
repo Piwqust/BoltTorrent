@@ -52,6 +52,10 @@ impl LiveBackend {
         T: Send + 'static,
         F: Future<Output = anyhow::Result<T>> + Send + 'static,
     {
+        // The window is a picture by now, but its keys still work: nothing they ask for goes to an engine that closes.
+        if crate::handover::standing() {
+            return ready(Err(anyhow::anyhow!("BoltTorrent is restarting")));
+        }
         let services = self.services.clone();
         let task = core::task::run_on(&self.rt, Box::pin(async move { f(services).await }));
         Box::pin(async move { task.await? })

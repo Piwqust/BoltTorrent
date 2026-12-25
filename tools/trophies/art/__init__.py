@@ -18,30 +18,35 @@ _DRAW = {}
 def trophy(key, fit=None, acts=False, plays=False):
     """`fit`: (k, point) draws all of it k times the size about the point, to keep it off the edges.
     `acts`: it is drawn in two acts, how it comes and how it lives after that (`Trophy.act`); `plays`: and a third,
-    what it does when the pointer comes to it."""
+    what it does when the pointer comes to it; 2: two different ones."""
     def keep(f):
         assert key in ORDER and key not in _DRAW, key
-        _DRAW[key] = f, fit, acts, plays
+        _DRAW[key] = f, fit, acts, int(plays)
         return f
     return keep
 
 
 def build(key, act=None):
-    """The trophy as it rests and loops; `act="in"`: how it comes, `act="play"`: what it does under the pointer, if
-    it has that."""
+    """The trophy as it rests and loops; `act="in"`: how it comes, `act="play"`, `"play2"`: what it does under the
+    pointer, if it has that."""
     draw, fit, acts, plays = _DRAW[key]
     assert acts or act is None, f"{key} is one scene"
-    assert plays or act != "play", f"{key} does not play"
+    assert not (act or "").startswith("play") or act in played(key), f"{key} has no {act}"
     t = Trophy(key, (act or "calm") if acts else None)
     t.fit = fit
     draw(t)
     return t
 
 
+def played(key):
+    """The acts in which it plays: "play", "play2"."""
+    return ["play" + (str(n + 1) if n else "") for n in range(_DRAW[key][3])]
+
+
 def files(key):
     """What is written for it: the name of each file and the act in it."""
-    _, _, acts, plays = _DRAW[key]
-    return {key: None} | ({key + "_in": "in"} if acts else {}) | ({key + "_play": "play"} if plays else {})
+    acts = (["in"] if _DRAW[key][2] else []) + played(key)
+    return {key: None} | {f"{key}_{act}": act for act in acts}
 
 
 for _m in pkgutil.iter_modules(__path__):

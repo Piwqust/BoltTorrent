@@ -1,6 +1,7 @@
 //! The small tiles: upload and queue for downloads, adapter and copies for Air, and today for both. Each
 //! reads its numbers first (`of`), so that its figures can borrow the app when it is drawn.
 
+use crate::motion::touch::Touch as _;
 use super::*;
 
 /// What every tile of one drawing shares.
@@ -173,6 +174,7 @@ impl QueueNow {
                     .key_stop()
                     .hover(|s| s.text_color(p.text))
                     .active(|s| s.text_color(p.text).opacity(0.7))
+                    .feels()
                     // The hint would cover the menu it opens.
                     .when(hints, |d| {
                         d.tooltip(tip(L(

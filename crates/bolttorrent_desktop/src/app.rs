@@ -32,6 +32,7 @@ use crate::{
     api::{Backend, Kind, Source, ThemePref},
     appearance::Appearance,
     chrome::{self, Corners as _},
+    handover::Note,
     i18n::L,
     keys,
     model::{AppModel, Gate, StartOptions, source_of},
@@ -1178,6 +1179,7 @@ impl Render for AppView {
                 .size_0(),
             )
             .children(menu)
+            .children(crate::views::update::veil::veil(self.model.read(cx), &p))
             .child(crate::smooth::layer())
     }
 }
@@ -1199,6 +1201,8 @@ pub struct RunOptions {
     /// Frames while a script plays (`--film`), then quit.
     pub film: Option<crate::film::Film>,
     pub live: Option<LiveRun>,
+    /// What the BoltTorrent before this one left for it, after an update.
+    pub note: Option<Note>,
 }
 
 pub struct LiveRun {
@@ -1207,6 +1211,9 @@ pub struct LiveRun {
     pub win_tx: async_channel::Sender<WindowAction>,
     pub win_rx: async_channel::Receiver<WindowAction>,
     pub starts_minimized: bool,
+    /// How it lets go of everything but its window.
+    #[cfg(windows)]
+    pub make_way: crate::handover::MakeWay,
     /// Takes the files and links macOS hands over.
     #[cfg(target_os = "macos")]
     pub open: std::rc::Rc<dyn Fn(Vec<String>)>,
@@ -1301,6 +1308,11 @@ impl MainWindow {
 #[cfg(not(target_os = "linux"))]
 fn asks_to_close(model: Entity<AppModel>, window: &mut Window, cx: &mut App) {
     chrome::on_close(window, cx, move |_, cx| {
+        // Nothing is left behind it: who closes the picture need not wait for the next one.
+        #[cfg(windows)]
+        if crate::handover::standing() {
+            return true;
+        }
         let tray_active = cx.try_global::<tray::Tray>().is_some_and(tray::Tray::active);
         if mini::keep_after_main_close(cx, tray_active) {
             cx.spawn(async |cx: &mut AsyncApp| {
@@ -1383,6 +1395,88 @@ pub fn open_main_again(minimized: bool, cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// The window opens on what the BoltTorrent before this one had open, and takes its place: that one
+/// goes only when this one is drawn as it is to be seen (`crate::handover`). `opened`, `target`: the main
+/// window, where there is one.
+async fn come_in(
+    note: Note,
+    model: &Entity<AppModel>,
+    opened: Option<gpui_kit::AnyWindowHandle>,
+    target: Option<sys::WindowTarget>,
+    cx: &mut AsyncApp,
+) {
+    /// An engine that takes longer has a long list: the window is there meanwhile and says so.
+    const ANSWER: Duration = Duration::from_secs(8);
+    /// The sessions come up in a moment as a rule, and the days are read; what a part of the window asks for
+    /// itself, once it is drawn, takes a few milliseconds.
+    const COMING: Duration = Duration::from_millis(700);
+    const PARTS: Duration = Duration::from_millis(80);
+    const LOOK: Duration = Duration::from_millis(10);
+    #[cfg(windows)]
+    let (like, there) = {
+        let now = note.window.and_then(|w| sys::stands(w.hwnd, note.pid));
+        // As it stands now: it may have been moved since the note was written.
+        (now.or(note.window), now.is_some())
+    };
+    #[cfg(windows)]
+    let seen = like.as_ref().zip(target).filter(|(like, _)| like.how.seen());
+    // Outside of an update of the app: Windows calls the window back at once.
+    #[cfg(windows)]
+    if let Some((like, target)) = seen {
+        sys::stand_like(target, like, there);
+    }
+    let mut waited = Duration::ZERO;
+    while waited < ANSWER && cx.update(|cx| model.read(cx).snap.is_none()) {
+        cx.background_executor().timer(LOOK).await;
+        waited += LOOK;
+    }
+    drawn(opened, cx).await;
+    model.update(cx, |m, cx| m.scroll_back(cx));
+    waited = Duration::ZERO;
+    while waited < PARTS || (waited < COMING && cx.update(|cx| model.read(cx).still_coming())) {
+        cx.background_executor().timer(LOOK).await;
+        waited += LOOK;
+    }
+    drawn(opened, cx).await;
+    drawn(opened, cx).await;
+    #[cfg(windows)]
+    {
+        use crate::handover::How;
+        if let Some((like, target)) = seen {
+            sys::stand_alone(target, like.front);
+        }
+        if like.is_some_and(|w| w.how == How::Minimized) {
+            tray::minimize_window();
+        }
+        bolttorrent_services::handover::taken_over(note.pid);
+        if let Some((like, target)) = seen.filter(|_| there) {
+            // The one that had the keys has gone: they are this one's, whether or not Windows gave them the
+            // first time.
+            cx.background_executor().timer(Duration::from_millis(60)).await;
+            sys::stand_alone(target, like.front);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (target, note);
+}
+
+/// Until the window has drawn one more frame. One that cannot be seen draws none: it is not waited for long.
+async fn drawn(window: Option<gpui_kit::AnyWindowHandle>, cx: &mut AsyncApp) {
+    const LONGEST: Duration = Duration::from_millis(250);
+    let Some(window) = window else { return };
+    let (done, wait) = futures::channel::oneshot::channel();
+    let asked = window.update(cx, |_, window, _| {
+        window.refresh();
+        window.on_next_frame(move |_, _| {
+            let _ = done.send(());
+        });
+    });
+    if asked.is_ok() {
+        let late = cx.background_executor().timer(LONGEST);
+        futures::future::select(wait, Box::pin(late)).await;
+    }
 }
 
 /// The tests' windows come back as the real one does.
@@ -1472,13 +1566,28 @@ pub fn run(backend: Arc<dyn Backend>, mut o: RunOptions) -> i32 {
             })
             .detach();
 
+            let note = o.note.take();
+            // The one before this has its icon in the tray still: this one's comes when it goes.
+            let follows = note.as_ref().is_some_and(|n| bolttorrent_services::handover::has_let_go(n.pid));
             if let Some(live) = &o.live {
                 cx.set_global(tray::Tray::default());
-                live.sync_tray(o.offscreen, cx);
+                #[cfg(windows)]
+                cx.set_global(live.make_way.clone());
+                if !follows {
+                    live.sync_tray(o.offscreen, cx);
+                }
                 // Windows ends the program at log-off before `main` can close the engine: the
                 // list is saved and the trackers are told here, in the few seconds it gives.
                 let (services, rt) = (live.services.clone(), live.rt.clone());
                 cx.on_app_quit(move |_| {
+                    #[cfg(windows)]
+                    if crate::handover::standing() {
+                        // It is being done already, on a thread that ends with the program.
+                        if shell::session_ending() {
+                            crate::handover::closed_within(Duration::from_secs(3));
+                        }
+                        return std::future::ready(());
+                    }
                     if shell::session_ending() {
                         rt.block_on(services.shutdown_within(Duration::from_secs(3)));
                     }
@@ -1491,6 +1600,16 @@ pub fn run(backend: Arc<dyn Backend>, mut o: RunOptions) -> i32 {
             #[cfg(target_os = "macos")]
             let starts_minimized = starts_minimized
                 || (o.live.is_some() && !o.offscreen && sys::opened_at_login());
+            // After an update the window comes back as it was, whatever Settings say of a start.
+            #[cfg(windows)]
+            let stood = note.as_ref().and_then(|n| n.window).filter(|_| !o.offscreen);
+            #[cfg(windows)]
+            let (placed, starts_minimized) = (stood.is_some(), stood.map_or(starts_minimized, |w| !w.how.seen()));
+            #[cfg(target_os = "macos")]
+            let placed = false;
+            #[cfg(windows)]
+            let show = !o.offscreen && !starts_minimized && stood.is_none();
+            #[cfg(not(windows))]
             let show = !o.offscreen && !starts_minimized;
             let open_mini = o.start.open.as_deref() == Some("mini");
             let restore_mini = !o.offscreen && o.prefs.mini.open;
@@ -1532,8 +1651,13 @@ pub fn run(backend: Arc<dyn Backend>, mut o: RunOptions) -> i32 {
             sys::opens_maximized(
                 !show && matches!(options.window_bounds, Some(WindowBounds::Maximized(_))),
             );
+            let was_open = note.as_ref().map(|n| n.open.clone());
             let make = move |cx: &mut App| {
-                cx.new(|cx| AppModel::new_with_prefs(backend, prefs, prefs_path, start, cx))
+                cx.new(|cx| {
+                    let mut m = AppModel::new_with_prefs(backend, prefs, prefs_path, start, cx);
+                    m.handed = was_open;
+                    m
+                })
             };
             // On Linux GPUI shows every window it makes: one that starts out of sight is not made.
             let without = cfg!(target_os = "linux") && starts_minimized;
@@ -1656,6 +1780,17 @@ pub fn run(backend: Arc<dyn Backend>, mut o: RunOptions) -> i32 {
                     }
                 };
 
+                if let Some(note) = note {
+                    // Off screen it is drawn only once it is parked.
+                    if let Some(target) = main_target.filter(|_| o.offscreen) {
+                        sys::park_window(target, o.size);
+                    }
+                    let window = opened.map(Into::into);
+                    come_in(note, &model, window, main_target, cx).await;
+                    if follows && let Some(live) = &o.live {
+                        cx.update(|cx| live.sync_tray(o.offscreen, cx));
+                    }
+                }
                 if let Some(live) = o.live {
                     let offscreen = o.offscreen;
                     if let Some(opened) = opened.filter(|_| !offscreen) {
@@ -1670,7 +1805,7 @@ pub fn run(backend: Arc<dyn Backend>, mut o: RunOptions) -> i32 {
                     }
                     #[cfg(not(target_os = "linux"))]
                     let minimize_to_taskbar =
-                        starts_minimized && !cx.update(|cx| cx.global::<tray::Tray>().active());
+                        starts_minimized && !placed && !cx.update(|cx| cx.global::<tray::Tray>().active());
                     cx.spawn(async move |cx: &mut AsyncApp| {
                         #[cfg(not(target_os = "linux"))]
                         if minimize_to_taskbar {
@@ -1749,6 +1884,12 @@ pub fn run(backend: Arc<dyn Backend>, mut o: RunOptions) -> i32 {
                                 }
                                 #[cfg(windows)]
                                 WindowAction::TaskbarCreated => cx.update(shell::taskbar_created),
+                                #[cfg(windows)]
+                                WindowAction::MakeWay => {
+                                    // The files are changed by who asks: a downloaded version waits.
+                                    live.services.hold_update();
+                                    model.update(cx, |m, cx| m.make_way(cx));
+                                }
                                 WindowAction::SettingsChanged => {
                                     cx.update(|cx| live.sync_tray(offscreen, cx));
                                     model.update(cx, |m, cx| m.refresh_app_settings(cx));

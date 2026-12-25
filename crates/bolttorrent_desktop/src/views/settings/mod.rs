@@ -299,6 +299,8 @@ pub struct SettingsView {
 impl SettingsView {
     pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
+        let scroll = ScrollHandle::new();
+        model.update(cx, |m, _| m.note_scroll("settings", &scroll));
         Self {
             model,
             focus: DialogFocus::new(cx),
@@ -309,7 +311,7 @@ impl SettingsView {
             fields: HashMap::new(),
             subs: Vec::new(),
             menus: Menus::default(),
-            scroll: ScrollHandle::new(),
+            scroll,
             nav_scroll: ScrollHandle::new(),
             shown: None,
             load_gen: 0,

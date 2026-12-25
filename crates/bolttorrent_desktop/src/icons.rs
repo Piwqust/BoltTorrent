@@ -1,7 +1,7 @@
 //! The window's icon set: «with icons» (MIT, `assets/icons/LICENSE.txt`), the owner's pick of
 //! round 16. Every icon is a **line** drawing; its **solid** twin marks what is selected, on or at
 //! work (the open tab, a filter that is on, a toggle that is on, a torrent that moves data). One
-//! set for both looks.
+//! set for both looks. The signs of a player (play, pause, fast forward) are solid everywhere.
 //!
 //! The files sit in `assets/icons/`: `icons/<key>.svg` is the line, `icons/fill/<key>.svg` the
 //! solid; every key has both. A key is named by its drawing, with the Lucide name where gpui-kit's
@@ -65,9 +65,13 @@ pub fn find(path: &str) -> Option<&'static [u8]> {
         .map(|i| FILES[i].1)
 }
 
+/// The signs of a player are always solid: the bars of a pause drawn as outlines were four thin lines
+/// (the owner, round 46: «я б хотел, чтобы она была solid»).
+const SOLID: [&str; 3] = ["pause", "play", "fast-forward"];
+
 /// The asset path of icon `key`: its solid twin when `filled`, else its line drawing.
 pub fn path(key: &str, filled: bool) -> SharedString {
-    let dir = if filled { "fill/" } else { "" };
+    let dir = if filled || SOLID.contains(&key) { "fill/" } else { "" };
     format!("icons/{dir}{key}.svg").into()
 }
 
@@ -205,10 +209,10 @@ mod tests {
     }
 
     /// What is selected, on or at work must not look like what is not: every solid differs from
-    /// its line (but the tick, which only ever says «on»).
+    /// its line (but the tick, which only ever says «on», and the signs of a player, which are always solid).
     #[test]
     fn a_solid_differs_from_its_line() {
-        for key in KEYS.iter().filter(|k| **k != "check") {
+        for key in KEYS.iter().filter(|k| **k != "check" && !SOLID.contains(k)) {
             assert_ne!(find(&path(key, false)), find(&path(key, true)), "{key}");
         }
     }

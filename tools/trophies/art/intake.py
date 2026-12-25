@@ -352,14 +352,22 @@ class Horseshoe:
             glow(l.group(pivot=(x, y), d=B(lambda f, s=s, p=(x, y): tuple(a - b for a, b in zip(self.at(f, s * self.r, self.top + 8), p)), self.step)), (x, y), 92, colour, 0.75,
                  opacity=B(lambda f: 100 * o(f), 4 if t.enters else swing(2)))
 
-    def cap(self, g, s, tip, over=5):
-        """A pole on the arm s (-1: the left one), with its sign."""
+    def cap(self, g, s, tip, over=5, flips=None):
+        """A pole on the arm s (-1: the left one), with its sign. flips(f): 1, as it is, to -1, turned into the other one."""
         x, a = s * self.r, self.w / 2 + over
         b = (x - a, self.top, -self.deep / 2 - over, x + a, -self.leg + 22, self.deep / 2 + over)
         lay = brick(g, self.view, b, tip, self.step, self.side, gloss_=0.3)
         y = (b[1] + b[4]) / 2
         sign = [poly((x - 17, y), (x + 17, y), closed=False)] + ([poly((x, y - 17), (x, y + 17), closed=False)] if s < 0 else [])
-        g.paint(lay(sign), (tip.dark, 100, 19), ("#ffffff", 100, 9))
+        if not flips:
+            g.paint(lay(sign), (tip.dark, 100, 19), ("#ffffff", 100, 9))
+            return
+        mid = self.at(0, x, y, b[5])
+        for own in (1, -1):
+            plus = (s < 0) == (own > 0)
+            q = [poly((x - 17, y), (x + 17, y), closed=False)] + ([poly((x, y - 17), (x, y + 17), closed=False)] if plus else [])
+            h = g.group(pivot=mid, s=B(lambda f, own=own: (100 * max(own * flips(f), 0.04), 100), 2), o=B(lambda f, own=own: 100 if own * flips(f) > 0 else 0, 1))
+            h.paint(lay(q), (tip.dark, 100, 19), ("#ffffff", 100, 9))
 
     def turn_of(self, g, wire, hot=None, behind=False, thick=20.0, over=4.0):
         """One turn of a coil round an arm, drawn about (0, 0): a round wire laid over the front and the side that is seen, or
@@ -472,7 +480,7 @@ def rocking(t, m, tilt, squash, fly=None):
     """The null a magnet stands on: it rolls on its round bend, and gives a little under a blow.
     `fly`: a null that it hangs on while it is in the air."""
     R, foot = m.r + m.w / 2, m.foot + m.deep / 2 * sin(PITCH_M)
-    at = 2 if t.enters or t.plays else swing()
+    at = 2 if t.enters or t.plays or t.again else swing()
     under = pose(t, "foot", fly, (CX, foot), squash=squash, step=at)
     cy = m.foot - R * cos(PITCH_M)
     return t.null("rock", under, pivot=(CX, cy), d=B(lambda f: (R * math.radians(tilt(f)), 0), at), r=B(tilt, at))
@@ -481,11 +489,14 @@ def rocking(t, m, tilt, squash, fly=None):
 PITCH_M = 18        # from how far above the magnets are seen
 
 
-@trophy("downloads_10", fit=(1.04, (256, 480)), acts=True, plays=True)
+@trophy("downloads_10", fit=(1.04, (256, 480)), acts=True, plays=2)
 def downloads_10(t):
     """Thrown like a horseshoe, it turns over in the air, lands on its bend and rocks; then three cubes come flying to its
     poles from far away and clap on, one, two, three. Under the pointer it is nudged, the gold cube slips off and falls into
-    the U, and the magnet pulls it out again and claps it back on its place."""
+    the U, and the magnet pulls it out again and claps it back on its place. Or its poles change, plus is minus and minus is
+    plus: the cubes are thrown off, come down and bounce on nothing at all, until the signs turn back and they slam home."""
+    turned_, bounce, back_ = 14, (52, 70), 88             # the signs have changed; the cubes fall on the field; the signs are right again
+    home = {(-1, 0): 97, (1, 0): 101, (1, 1): 106}
     land, slams = 34, (62, 74, 87)
     blows = tuple(zip(slams, (5.5, -6.5, 5.0)))         # when each cube hits, and how far it pushes the magnet over
 
@@ -500,6 +511,10 @@ def downloads_10(t):
     if t.plays:
         tilt = add(tilt, act(t, (0, 0), (8, 3), (24, -16), (43, 3.5), (61, -7), (77, 2), (sucked, -1.5), (clap - 1, -4, "out"), (clap + 6, 5), (clap + 18, -3.5), (clap + 31, 2), (clap + 44, 0), (END, 0)))
         squash = act(t, (0, 0), (8, 0.02), (20, 0), (falls, 0, "out"), (falls + 4, 0.045), (falls + 12, -0.015), (falls + 20, 0), (sucked - 12, 0.0), (sucked - 1, 0.055, "out"), (sucked + 7, -0.035), (clap, 0, "out"), (clap + 4, 0.05), (clap + 13, -0.018), (clap + 24, 0), (END, 0))
+    if t.again:
+        slam = (lambda f, a, k, period, decay: sum(ring(f, h, a * w, period, decay) for h, w in ((97, -1.0), (101, 0.8), (106, 1.3))) * k * (1 - smooth((f - 152) / 24)))
+        tilt = add(tilt, anew(t, (0, 0), (turned_ - 1, -1, "out"), (turned_ + 7, -5), (34, -2), (44, -6), (62, -3), (back_, -5), (96, 0), (END, 0)), lambda f: slam(f, 3.4, 1, 27, 0.075))
+        squash = add(anew(t, (0, 0), (8, -0.012), (turned_, 0.0, "out"), (turned_ + 5, 0.075), (turned_ + 18, 0.02), (back_, 0.02), (96, -0.02), (108, 0), (END, 0)), lambda f: sum(ring(f, b, 0.032, 18, 0.1) for b in bounce) + slam(f, 0.034, 1, 17, 0.12))
     m = Horseshoe(yaw, lambda f: PITCH_M, step, r=106, w=82, leg=92, deep=80, foot=464)
     size = come(t, (0, 0.0, "out"), (land, 1), (END, 1))
     flat_shadow(t, 484, 132, come(t, (0, 0), (12, 0.1), (land, 1), (END, 1)))
@@ -509,7 +524,19 @@ def downloads_10(t):
         q = 1 - clamp(f / land)
         return -140 * q ** 1.3, 60 * q - 150 * q * (1 - q)
     fly = t.null("fly", pivot=(CX, 300), d=B(thrown, 2), r=B(come(t, (0, -330, "lin"), (land, 0, "lin"), (END, 0)), 2), s=B(lambda f: (100 * size(f),) * 2, 2)) if t.enters else None
+    if t.again:
+        # It is pushed away itself: that is the room the cubes fly in.
+        size = anew(t, (0, 1), (turned_ - 1, 1, "out"), (turned_ + 9, 0.775), (back_ + 9, 0.775, "io"), (113, 0.99), (128, 1), (END, 1))
+        fly = t.null("fly", pivot=(CX, 480), s=B(lambda f: (100 * size(f),) * 2, 2))
     root = rocking(t, m, tilt, squash, fly)
+    if t.again:
+        # What they bounce on: the field over the poles, which shows for a moment under each blow.
+        for s in (-1, 1):
+            for b in (turned_, *bounce):
+                x, y = m.at(b, s * m.r, m.top - 26, 0)
+                f_ = t.layer("field", root, pivot=(x, y), ip=b - 1, op=b + 22, s=K((b - 1, (60, 16), "out"), (b + 5, (112, 40)), (b + 22, (124, 62))), o=K((b - 1, 0), (b + 3, 100), (b + 8, 85), (b + 22, 0)))
+                glow(f_, (x, y), 104, "#ff4d6a", 0.95)
+                glow(f_, (x, y), 62, "#ffe9a0", 1)
     m.pull(t, root, "#4fe3ff", add(come(t, (0, 0), (land + 8, 0), (land + 22, 1), (slams[2], 1, "out"), (slams[2] + 26, 0.3), (END, 0.3)), t.live(sway(0.2, 2)),
                                    act(t, (0, 0), (sucked - 18, 0), (sucked - 2, 0.8), (clap, 0.7), (clap + 30, 0), (END, 0))))
     l = t.layer("magnet", root)
@@ -520,7 +547,7 @@ def downloads_10(t):
             jewel(l.group(d=B(lambda f, s=s, y=y, p=(x, y0): tuple(a - b for a, b in zip(m.at(f, s * m.r, y, m.deep / 2), p)), m.step)), x, y0, 10, "#0eeeeb", BRONZE)
     m.plate(l, BRONZE, "10", "#096069", 52)
     for s in (-1, 1):
-        m.cap(l, s, enamel("#12b8bd"))
+        m.cap(l, s, enamel("#12b8bd"), flips=keyed((0, 1), (4, 1), (turned_ + 2, -1), (back_ - 7, -1), (back_ + 5, 1), (END, 1)) if t.again else None)
 
     # ---- the cubes: on which pole, on which floor, how each is turned on its place, where it comes from
     S = 33
@@ -534,10 +561,19 @@ def downloads_10(t):
             gy = keyed((0, 0), (slips, 0), (slips + 11, 3, "in"), (falls, 258, "out"), (falls + 5, 238, "in"), (falls + 10, 257), (sucked - 1, 259, "in"), (sucked + 9, 2, "out"), (sucked + 12, -4, "in"), (clap, 0), (END, 0))
             gr = keyed((0, 0), (slips, 0, "in"), (slips + 13, -62, "lin"), (falls, -360, "out"), (falls + 8, -349), (falls + 20, -371), (falls + 32, -355), (sucked, -360), (sucked + 4, -360, "out"), (clap, -720), (END, -720))
 
-        def seat(f, s=s, level=level):
+        if t.again:
+            # Up, down on the cushion of the field, up again, a little lower; and home at once when it lets them.
+            h, (b1, b2), e = home[s, level], bounce, 6 * level + 3 * (s > 0)
+            top_, low, gap = 114 + 26 * level, 36 + 20 * level, 34
+            lift = keyed((0, 0), (turned_, 0, "out"), (turned_ + 18 + e, top_, "in"), (b1 + e // 2, low, "out"), (b1 + 9 + e // 2, low + gap + 24 * level, "in"), (b2 + e // 2, low + 2, "out"), (b2 + 9 + e // 2, low + gap * 0.8 + 22 * level), (h - 9, low + gap * 0.7 + 20 * level, "in"), (h, 0), (END, 0))
+            aside = keyed((0, 0), (turned_, 0, "out"), (turned_ + 18, s * (6 - 22 * level)), (b1, s * (2 - 14 * level)), (b2, s * (9 - 26 * level)), (h - 9, s * (4 - 14 * level), "in"), (h, 0), (END, 0))
+
+        def seat(f, s=s, level=level, lift=lift if t.again else None, aside=aside if t.again else None):
             if t.plays and level:
                 return m.at(f, gx(f), m.top - S * 3 + gy(f), 0)
             x, y = m.at(f, s * m.r, m.top - S * (1 + 2 * level), 0)
+            if t.again:
+                return x + aside(f), y - lift(f)
             # The upper one is late after the magnet.
             return x + (1.3 * (tilt(max(0, f - 5)) - tilt(f)) if level and t.enters else 0), y
 
@@ -548,7 +584,7 @@ def downloads_10(t):
         if t.enters:
             x, y = seat(hit)
             burst(t, root, (x, y + S), 6, hit, lambda g, i: g.fill(spark_path(17 if i % 2 else 13, 0.2), ("#ffffff", "#8ffcff")[i % 2]), power=84, up=0.7, spread_=230, dur=20, fall=0.1, seed=i + 2, stagger=0.1)
-        frames = [b0, *range(b0 + 2, hit, 2), *range(hit, 120, 3), *range(120, END, 8)] if t.enters else [*range(0, clap + 20, 2), *range(clap + 20, END, 8), END] if t.plays else swing()
+        frames = [b0, *range(b0 + 2, hit, 2), *range(hit, 120, 3), *range(120, END, 8)] if t.enters else [*range(0, clap + 20, 2), *range(clap + 20, END, 8), END] if t.plays else [*range(0, 136, 2), *range(138, END, 8), END] if t.again else swing()
         near = come(t, (0, 0), (b0, 0, "out"), (b0 + 8, 0.42, "in"), (hit, 1), (END, 1))
         bump = come(t, (0, 0), (hit, 0, "out"), (hit + 3, 0.09), (hit + 9, -0.03), (hit + 16, 0), (END, 0))
         roll = add(come(t, (0, 0), (b0, 230 * (-1) ** i, "out"), (hit, 0), (END, 0)), t.live(sway(2.2, 1, 0.12)) if level else (lambda f: 0.0))
@@ -563,14 +599,21 @@ def downloads_10(t):
             else:
                 bump = act(t, (0, 0), (clap, 0, "out"), (clap + 4, 0.10 if s > 0 else 0.04), (clap + 13, -0.03), (clap + 22, 0), (END, 0))
                 roll = act(t, (0, 0), (14, 2), (30, -3), (falls, 0, "out"), (falls + 5, 3 * s), (falls + 16, -2 * s), (falls + 26, 0), (clap, 0, "out"), (clap + 5, -4 * s), (clap + 15, 2 * s), (clap + 26, 0), (END, 0))
+        if t.again:
+            # In the air each turns over once, and dances on the cushion.
+            whole_turn = (360, -360, 360)[i]
+            roll = add(roll, keyed((0, 0), (turned_, 0, "lin"), (turned_ + 18 + e, whole_turn * 0.55, "lin"), (b1 + e // 2, whole_turn, "out"), (b1 + 9, whole_turn - 11 * s), (b2, whole_turn + 9 * s), (b2 + 10, whole_turn - 7 * s), (h - 8, whole_turn + 5), (h, whole_turn), (END, whole_turn)))
+            bump = (lambda f, h=h, e=e: sum(ring(f, b + e // 2, 0.10, 15, 0.14) for b in bounce) - 0.07 * during(f, turned_, turned_ + 14, 5) + ring(f, h, 0.13, 17, 0.12) * (1 - smooth((f - 152) / 24)))
+            x, y = m.at(h, s * m.r, m.top - S * 2 * level, 0)
+            burst(t, root, (x, y), 5, h, lambda g, i: g.fill(spark_path(19 if i % 2 else 14, 0.2), ("#ffffff", "#8ffcff")[i % 2]), power=88, up=0.7, spread_=230, dur=22, fall=0.1, seed=i + 2, stagger=0.1)
         c = t.layer("cube", root, pivot=(0, 0), ip=b0 if t.enters else 0, d=B(way, frames), r=B(roll, frames), s=B(lambda f, g=near, b=bump: (100 * g(f) * (1 + b(f)), 100 * g(f) / (1 + b(f))), frames))
         brick(c, lambda f, own=own: View(yaw(f) + own, PITCH_M, 0, c=(0, 0)), (-S, -S, -S, S, S, S), enamel(colour), Glide([b0, *[f for f in step if f > hit]], yaw) if t.enters else step, 1, w=14, gloss_=0.25)
     if t.enters:
         spark(t, 398, 74, 112, 34, parent=root, dur=40)
     else:
-        if not t.plays:
+        if not t.plays and not t.again:
             spark(t, 398, 74, 34, 34, parent=root, dur=40)
-        spark(t, 150, 372, 104 if not t.plays else 134, 32, parent=root, dur=40)
+        spark(t, 150, 372, 104 if not t.plays and not t.again else 134, 32, parent=root, dur=40)
 
 
 @trophy("downloads_100", fit=(1.0, (256, 480)), acts=True, plays=True)

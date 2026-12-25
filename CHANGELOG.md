@@ -19,6 +19,39 @@ items into the signed update file. -->
   used to hear of the last of them after two minutes, and after much longer where the dead ones say nothing at all. Now it takes ten
   seconds. When a tracker comes back, all its torrents ask it again at once.
 - Downloads ask their trackers before finished torrents do, and the ones where you press “Announce now” go before all others.
+### The window
+
+- The signs of pause, play and fast forward are solid everywhere: the outlined pause was four thin lines.
+- Every small icon answers the hand now, also the ones that do nothing: point at one and the tree sways, the flag waves, the clock goes
+  round, the eye blinks. Under a press an icon gets a little smaller. Each moves once and stands still again; with animations off nothing
+  moves.
+- On Windows an update no longer takes the window away. It stays where it is while the files change, and the new version takes its place:
+  the same size, tab, torrent, filters, search and scroll, the same page of Settings. A window in the tray stays in the tray. You will see it
+  from the update after this one.
+- On Windows a new version is unpacked as soon as it is downloaded. The update itself then begins at once, and one that waited for the
+  next start goes in sooner.
+
+### Statistics and awards
+
+- The card over the chart opens and shuts softly when a day has more or less to tell, instead of jumping to another height.
+- Point at a trophy and you do not know what it will do: one that has more than one thing to show picks one of them, never the same twice
+  in a row. That goes for the row in Statistics, the window of awards and the large one. Point at it again before it has come to rest
+  and it starts anew, without a jump.
+- The rocket of **Terabyte** has new scenes. It bursts out of a cloud. Under the pointer its nose opens like a lid and the pilot climbs out and
+  throws parcels to everybody, or the engine dies and catches again at the last moment.
+- The planet of **Ten terabytes** has new scenes. Its moon draws the ring. Under the pointer the storm on it opens and is an eye, or the moon
+  jumps onto the ring and rides it like a roller coaster.
+- The balloon of **A hundred gigabytes** has a second play: a gull sits down on top of it, and it sinks.
+- The galaxy of **A hundred terabytes** has a second play: two jets of light shoot out of its core.
+- The wolf of **Full moon** has a second play: it takes a bite out of the moon.
+- The cup of **Fiftyfold** has a second play: a ray of light goes into its diamond and comes out as a rainbow.
+- The winged cup of **Hundredfold** has a second play: somebody lives in its fire.
+- The whale of **Whale** has a second play: its fountain brings up a rubber duck.
+- The medal of **A hundred copies** has a second play: it makes copies of itself.
+- The torch of **Marathon** has a second play: it is whirled and draws a wheel of fire.
+- The gold cup of **Tenfold** has a second play: its coins pop like popcorn.
+- The magnet of **Ten downloads** has a second play: its poles change, and the cubes cannot land on it.
+- The labels of **Tidy** have a second play: their signs jump off and get muddled.
 
 ## 2.8.2 — 2026-12-25
 

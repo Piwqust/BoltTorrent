@@ -859,13 +859,43 @@ def cub(t, parent, comes, sings, stops, ducks):
     gaze(g, -24, -8, 11.5, "#0d1120", shut, B(lambda f: (-2, -2 * smooth((f - comes - 8) / 6)), *step), iris="#ffd23f", ring_="#0d1120", slit=0.95, side=-1, step=2)
 
 
-@trophy("full_moon", fit=(0.96, (256, 440)), acts=True, plays=True)
+def bitten(c, r, a, size, k):
+    """A disc with a bite out of its edge at the angle `a`, `size` px round, three teeth wide. k(f): how much of the bite there is."""
+    o = (c[0] + r * cos(a), c[1] + r * sin(a))
+
+    def at(f):
+        q = max(size * k(f), 0.02)
+        w = 2 * math.degrees(math.asin(q / (2 * r)))
+        rest = arc(*c, r, r, a + w, a - w + 360, 8)
+        # Round the bite on its inner side, from the end of the rest to its beginning, in three hollows.
+        half = 90 - w / 2
+        tips = [(o[0] + q * cos(a + 180 + half * s), o[1] + q * sin(a + 180 + half * s)) for s in (1, 0.36, -0.36, -1)]
+        out = [tuple(p) for p in rest.pts]
+        out[-1] = (*out[-1][:4], *out[-1][:2])
+        out[0] = (*out[0][:2], *out[0][:2], *out[0][4:])
+        for i, (p, n) in enumerate(zip(tips, tips[1:])):
+            m = ((p[0] + n[0]) / 2 - o[0], (p[1] + n[1]) / 2 - o[1])
+            u = math.hypot(*m) or 1
+            deep = [v / u * q * 0.44 for v in m]
+            out[-1] = (*out[-1][:4], p[0] + deep[0] + 0.08 * (n[0] - p[0]), p[1] + deep[1] + 0.08 * (n[1] - p[1]))
+            back = (n[0] + deep[0] - 0.08 * (n[0] - p[0]), n[1] + deep[1] - 0.08 * (n[1] - p[1]))
+            if i < 2:
+                out.append((*n, *back, *n))
+            else:
+                out[0] = (*out[0][:2], *back, *out[0][4:])
+        return Path(out)
+    return at
+
+
+@trophy("full_moon", fit=(0.96, (256, 440)), acts=True, plays=2)
 def wolf(t):
     """The moon comes up behind the crag, the wolf leaps onto it and howls once; then it sits there and breathes.
-    Play: it howls, a cub pops up beside it and howls too, as loud as it can; it looks down, and there is nobody."""
+    Play: it howls, a cub pops up beside it and howls too, as loud as it can; it looks down, and there is nobody.
+    Or it takes a bite out of the moon, which is cheese: it chews, sees that we look, and the moon fills up again as if nothing had been."""
     thrift(t)
     leap, land, call, hush = 30, 52, 70, 106
-    voice = t.enters or t.plays
+    snap, gulp, heals = 33, 86, 112
+    voice = t.enters or t.plays or t.again
     if t.plays:
         call, hush = 24, 92
     yaw = add(come(t, (0, 58, "out"), (34, -16), (66, 4), (100, -5), (END, -5)), t.live(sway(13)))
@@ -884,6 +914,9 @@ def wolf(t):
         howl = act(t, (0, 0), (call, 0, "go"), (call + 8, 1), (hush, 1), (hush + 16, 0), (END, 0))
         inhale = add(inhale, act(t, (0, 0), (call - 3, 1), (call + 1, 1), (call + 9, 0), (END, 0)))
 
+    if t.again:
+        inhale = add(inhale, anew(t, (0, 0), (18, 0.8), (snap, 0.2), (gulp - 4, 0.3), (gulp + 4, 1.0), (gulp + 16, 0), (END, 0)))
+
     # ---- the moon: a ball far behind, that turns by itself
     M, R = (256, 208), 178
     rise = come(t, (0, 214), (8, 214, "io"), (40, -8), (54, 3), (66, 0), (END, 0))
@@ -891,18 +924,22 @@ def wolf(t):
     flare = come(t, (0, 0), (call + 2, 0), (call + 12, 1), (hush, 0.8), (hush + 28, 0), (END, 0))
     if t.plays:
         flare = act(t, (0, 0), (call + 2, 0), (call + 12, 0.8), (62, 0.9), (72, 1.25), (hush, 1), (hush + 28, 0), (END, 0))
+    if t.again:
+        flare = anew(t, (0, 0), (heals - 4, 0), (heals + 16, 1), (heals + 40, 0), (END, 0))
     far_ = (lambda f: -96 * sin(yaw(f)))
     where = B(lambda f: (far_(f), rise(f)), keys if not t.enters else 3)
     halo_ = t.layer("halo", pivot=M, d=where, s=B(lambda f: (100 * big(f) * (1 + 0.05 * flare(f)),) * 2, 4), o=B(add(lambda f: 62 + 34 * flare(f), t.live(sway(8))), 8))
     glow(halo_, M, 246, "#ffe9a8", 0.9)
     mo = t.layer("moon", pivot=M, d=where, s=B(lambda f: (100 * big(f),) * 2, 3) if t.enters else (100, 100))
-    moon = ell(*M, R)
+    moon = ell(*M, R) if not t.again else Morph(bitten(M, R, -44, 84, anew(t, (0, 0.0), (snap, 0.0, "lin"), (snap + 2, 1), (heals, 1), (heals + 17, 0.0), (END, 0.0))), [0, snap, snap + 2, *range(heals, heals + 18, 3), heals + 18, END])
     stone = Mat(["#8a7430", "#b39a4c", "#8a7430"], ["#fffbe4", "#ffefb0", "#e8c76a"], "#ffffff", "#b08a34")
     mo.stroke(moon, stone.dark, 16)
     mo.fill(moon, rad((198, 142), 296, (0, "#fffef2"), (0.45, "#ffefb4"), (0.8, "#eccb72"), (1, "#c7993c")))
     roll = add(come(t, (0, 76), (60, 4), (END, 0)), t.live(sway(11)))
     ball = Egg(lambda f: View(roll(f), 6, c=M), (R - 4,) * 3, step=keys)
-    pits = mo.group()
+    pits = mo.group() if not t.again else t.layer("pits", pivot=M, d=where).clip(moon)
+    if t.again:
+        mo = t.layer("moon light", pivot=M, d=where)
     for lon, lat, r in ((-46, -22, 12), (30, -34, 8.5), (-58, 14, 8), (48, -6, 11), (-10, -46, 6.5), (56, 30, 7), (-38, 44, 9), (-20, 8, 5)):
         pits.fill(ball.lay(ell(lon, lat, r, r * 0.95), fine=False), "#d3b057", o=62)
         pits.stroke(ball.lay(arc(lon, lat, r, r * 0.95, 20, 170, 3), fine=False), "#fffbe0", 4, o=80)
@@ -968,10 +1005,15 @@ def wolf(t):
     size = come(t, (0, 0.0), (leap, 0.0, "out"), (leap + 12, 0.86), (land, 1), (END, 1))
     squash = add(come(t, (0, 0), (leap, -0.10), (land - 2, -0.08), (land + 4, 0.17), (land + 11, -0.03), (call - 5, 0.05), (call + 1, 0.12, "out"), (call + 7, -0.15), (call + 14, -0.10), (hush, -0.11), (hush + 14, 0.05), (hush + 26, -0.015), (hush + 38, 0), (END, 0)),
                  t.live(lambda f: -0.35 * sway(0.034)(f)))
+    if t.again:
+        # It creeps back, lunges, comes away with a jerk, and swallows.
+        squash = add(squash, anew(t, (0, 0), (20, 0.10), (snap - 8, 0.12, "out"), (snap, -0.13), (snap + 6, -0.10, "out"), (snap + 14, 0.08), (snap + 26, 0), (gulp - 3, 0), (gulp + 3, -0.05), (gulp + 12, 0.04), (gulp + 26, 0), (END, 0)))
     lean = come(t, (0, 0.16), (leap, 0.16), (land, -0.08), (land + 9, 0.03), (call - 4, -0.05), (call + 1, 0.05), (call + 9, -0.05), (hush, -0.03), (hush + 14, 0.04), (hush + 30, 0), (END, 0))
     if t.plays:
         squash = add(squash, act(t, (0, 0), (call - 5, 0.05), (call + 1, 0.12, "out"), (call + 7, -0.15), (call + 14, -0.10), (hush, -0.11), (hush + 14, 0.05), (hush + 26, -0.015), (hush + 38, 0), (END, 0)))
         lean = act(t, (0, 0), (call - 4, -0.05), (call + 1, 0.05), (call + 9, -0.05), (hush, -0.03), (hush + 14, 0.06), (hush + 26, 0.05), (hush + 48, 0), (END, 0))
+    if t.again:
+        lean = anew(t, (0, 0), (20, -0.13), (snap - 8, -0.14, "out"), (snap, 0.12), (snap + 5, 0.11, "out"), (snap + 15, -0.09), (snap + 28, 0), (gulp + 6, 0), (gulp + 18, -0.06), (heals + 24, -0.05), (heals + 44, 0), (END, 0))
     root = pose(t, "wolf", stand, (246, 400), d=lambda f: (way(f), high(f) + 4), k=size, lean=lean, squash=squash, step=3)
     turned = t.null("turned", root, pivot=(246, 400), s=B(lambda f: (100 * (0.80 + 0.22 * cos(yaw(f) + 12)), 100), keys))
     neck_at = add(come(t, (0, 0), (land, 0), (land + 5, 14), (call - 3, 12), (call + 1, 26), (call + 5, 12), (call + 13, 4), (hush, 4), (hush + 14, 14), (hush + 30, 0), (END, 0)), t.live(sway(-3.0)))
@@ -981,8 +1023,15 @@ def wolf(t):
         neck_at = add(neck_at, act(t, (0, 0), (call - 3, 12), (call + 1, 26), (call + 5, 12), (call + 13, 4), (hush, 4), (hush + 14, 20), (hush + 26, 17), (hush + 48, 0), (END, 0)))
         turn = add(turn, act(t, (0, 0), (8, -5), (call - 3, 12), (call + 1, 26, "go"), (call + 7, -62), (call + 15, -51), (call + 27, -56), (hush, -53), (hush + 15, 22), (hush + 27, 15), (hush + 32, 16), (hush + 50, -2), (hush + 64, 0), (END, 0)),
                    lambda f: 1.3 * math.sin(f * 0.8) * during(f, call + 12, hush, 10))
+    chews = (snap + 20, snap + 31, snap + 42)
+    if t.again:
+        # Up along the moon with the nose, back, and at it; it chews with its whole head, and then it plays the innocent.
+        neck_at = add(neck_at, anew(t, (0, 0), (9, -8), (22, 16), (snap - 8, 19, "out"), (snap, -10), (snap + 4, -9, "out"), (snap + 15, 9), (gulp - 5, 6), (gulp, -12), (gulp + 7, 13), (gulp + 18, 10), (heals + 24, 8), (heals + 42, 0), (END, 0)),
+                      lambda f: 3.4 * during(f, snap + 15, gulp - 4, 5) * math.sin(TAU * (f - snap - 15) / 11))
+        turn = add(turn, anew(t, (0, 0), (9, -20), (22, -9), (snap - 8, -4, "out"), (snap, -37), (snap + 5, -42, "out"), (snap + 15, 3), (gulp - 6, 4), (gulp, -19), (gulp + 9, 9), (gulp + 20, 12), (heals + 6, 10), (heals + 20, -15), (heals + 32, -11), (heals + 50, 0), (END, 0)),
+                   lambda f: 4.5 * during(f, snap + 15, gulp - 4, 5) * math.sin(TAU * (f - snap - 13) / 11))
     pace = (Pace((0, 60), (leap, 5), (call - 6, 3), (call + 16, 8), (hush, 3), (hush + 34, 12)) if t.enters else every(t, swing()))
-    wag = add(come(t, (0, 0), (land, 0), (land + 8, 12), (land + 20, -8), (land + 34, 0), (END, 0)), t.live(sway(8)), act(t, (0, 0), (hush + 12, 0), (hush + 20, 13), (hush + 30, -9), (hush + 40, 7), (hush + 54, 0), (END, 0)))
+    wag = add(come(t, (0, 0), (land, 0), (land + 8, 12), (land + 20, -8), (land + 34, 0), (END, 0)), t.live(sway(8)), act(t, (0, 0), (hush + 12, 0), (hush + 20, 13), (hush + 30, -9), (hush + 40, 7), (hush + 54, 0), (END, 0)), anew(t, (0, 0), (snap + 14, 0), (snap + 22, 13), (snap + 32, -9), (snap + 42, 13), (snap + 52, -9), (gulp + 6, 5), (gulp + 16, 0), (END, 0)))
 
     def bush(f):
         """The tail lies on the stone, its tip never quite still; the howl lifts it."""
@@ -1033,6 +1082,8 @@ def wolf(t):
     back = (lambda f: 24 * max(0, inhale(f)) * (1 if t.enters else 0.2) + 34 * howl(f))
     if t.plays:
         back = add(back, act(t, (0, 0), (7, -9), (call - 4, 6), (call + 4, 0), (hush, 0), (hush + 13, -12), (hush + 40, 0), (END, 0)))
+    if t.again:
+        back = add(back, anew(t, (0, 0), (9, -10), (snap - 6, 26, "out"), (snap, 34), (snap + 16, 0), (gulp + 8, 0), (gulp + 18, 38), (heals + 26, 34), (heals + 44, 0), (END, 0)))
     h0 = t.layer("far ear", hd, d=deep(-24))
     g = h0.group(pivot=(282, 142), r=B(lambda f: -back(f), tick))
     part(g, spline((262, 150, 0), (274, 90, 0), (304, 140, 0), k=0.2), Mat(fur.line, ["#55628e", "#3d486f", "#2a3254"], fur.hi, fur.lo), w=5, edge=4)
@@ -1040,6 +1091,9 @@ def wolf(t):
     gape = come(t, (0, 0), (call + 2, 0, "out"), (call + 8, 1), (hush - 2, 0.9), (hush + 10, 0), (END, 0))
     if t.plays:
         gape = act(t, (0, 0), (call + 2, 0, "out"), (call + 8, 1), (hush - 2, 0.9), (hush + 10, 0), (END, 0))
+    if t.again:
+        a, b, z_ = chews
+        gape = anew(t, (0, 0), (snap - 9, 0, "out"), (snap - 2, 1.15, "in"), (snap + 1, 0.30), (a - 5, 0.32), (a, 0.02), (a + 5, 0.42), (b, 0.02), (b + 5, 0.36), (z_, 0.02), (z_ + 5, 0.26), (gulp - 6, 0), (END, 0))
     open_ = B(lambda f: 100 if gape(f) > 0.15 else 0, 1)
     if voice:
         jaw = h.group(pivot=(308, 200), r=B(lambda f: 27 * gape(f), 2))
@@ -1050,6 +1104,16 @@ def wolf(t):
     if voice:
         jaw.fill(spline((306, 208), (346, 205), (366, 204), (344, 212), (312, 216)), "#ff7d9b", o=open_)
         jaw.fill(poly((360, 203), (366, 192), (371, 202)), "#ffffff", o=open_)
+    if t.again:
+        # What it has bitten off: a wedge with its rind, smaller after each bite.
+        a, b, z_ = chews
+        c_ = h.group(pivot=(380, 194), r=B(lambda f: 12 * gape(f), 2), o=B(lambda f: 100 if snap + 1 <= f < z_ else 0, 1),
+                     s=K((0, (100, 100), "hold"), (a, (100, 100), "hold"), (a + 1, (74, 74), "hold"), (b, (74, 74), "hold"), (b + 1, (46, 46), "hold"), (END, (46, 46))))
+        slice_ = spline((352, 190, 0), (366, 160), (404, 146, 0), (428, 168), (430, 204, 0), (402, 212), (366, 206))
+        c_.stroke(slice_, "#6e5a1e", 15)
+        c_.fill(slice_, lin((370, 150), (410, 212), "#fffbe0", "#ffe9a2", "#e8c266"))
+        c_.fill(ell(388, 184, 8, 7), "#d3b057")
+        c_.fill(ell(412, 170, 5.5, 5), "#d3b057")
     skull = spline((222, 194), (236, 152), (280, 132), (318, 144), (346, 166), (392, 172), (402, 187), (384, 201), (328, 207), (304, 226), (296, 254, 0), (276, 242), (262, 264, 0), (246, 246), (226, 256, 0), (222, 226))
     part(h, skull, fur, w=7, edge=7)
     h.fill(ell(396, 176, 12, 10), "#0d1120")
@@ -1061,7 +1125,11 @@ def wolf(t):
     near.fill(spline((334, 184), (384, 185), (376, 197), (326, 203), (300, 220), (293, 240, 0), (276, 228), (265, 246, 0), (260, 226), (286, 206)), lin((330, 180), (270, 250), *pale))
     near.stroke(spline((300, 152), (318, 150), (334, 160), closed=False), pale[1], 6, o=85)
     shut = (lambda f: max(during(f, call - 8, hush + 12, 5), during(f, 146, 153, 3))) if t.enters else (lambda f: max(during(f, call - 8, hush + 10, 5), during(f, hush + 30, hush + 38, 3))) if t.plays else (lambda f: max(during(f, 34, 41, 3), during(f, 112, 119, 3), during(f, 124, 131, 3)))
-    gaze(near, 316, 172, 13, "#0d1120", lambda f: 1 - 0.96 * shut(f), (1.5, 0), iris="#ffd23f", ring_="#0d1120", slit=0.72)
+    look = (1.5, 0)
+    if t.again:
+        shut = (lambda f: max(during(f, snap - 3, gulp - 3, 4), during(f, heals + 32, heals + 40, 3)) - 0.42 * during(f, gulp + 4, heals + 8, 6))
+        look = B(lambda f: (1.5 + 3 * during(f, 3, 22, 6) - 5.5 * during(f, gulp + 6, heals + 2, 6) + 3.5 * during(f, heals + 8, heals + 34, 8), -4 * during(f, 3, 22, 6) + 2.5 * during(f, gulp + 6, heals + 2, 6) - 4 * during(f, heals + 8, heals + 34, 8)), 3)
+    gaze(near, 316, 172, 13, "#0d1120", lambda f: 1 - 0.96 * shut(f), look, iris="#ffd23f", ring_="#0d1120", slit=0.72)
     e = t.layer("near ear", hd, d=deep(30))
     g = e.group(pivot=(248, 152), r=B(lambda f: -back(f) - flick(f), tick if t.enters else 3))
     part(g, spline((228, 164, 0), (222, 86, 0), (272, 138, 0), k=0.2), fur, w=6, edge=5)
@@ -1079,5 +1147,14 @@ def wolf(t):
                         o=B(lambda f, t0=t0: 90 * during(f, t0 + 2, t0 + 24, 6), 3, t0, t0 + 30))
             for w, col in ((13, "#8a7430"), (6, "#fffef2")):
                 l.stroke(arc(0, 26, 44, 40, 222, 318, 4), col, w)
-    for x, y, t0, s in ((62, 70, call + 14, 34), (452, 66, call + 22, 40), (470, 300, call + 32, 28)) if voice else ((62, 70, 20, 32), (452, 66, 78, 38), (470, 300, 128, 28)):
+    if t.again:
+        # Crumbs, and a glint where the moon is whole again.
+        for i, (f0, x) in enumerate(((snap + 6, 392), (chews[0], 396), (chews[0] + 2, 376), (chews[1], 390))):
+            crumb = t.layer("crumb", pivot=(0, 0), ip=f0, op=f0 + 26, d=K((f0, (x, 178 + 6 * i), "in"), (f0 + 26, (x + (16, 12, -14, 10)[i], 372))), r=K((f0, 0, "lin"), (f0 + 26, 200)), s=K((f0, (100, 100), "lin"), (f0 + 19, (92, 92)), (f0 + 26, (0, 0))))
+            q = poly((-9, -6), (6, -9), (10, 4), (-2, 9), r=2).scale((1, 0.8, 0.7, 0.8)[i], None, (0, 0))
+            crumb.stroke(q, stone.dark, 7)
+            crumb.fill(q, "#ffe9a2")
+        spark(t, 388, 84, heals + 10, 44, dur=40, tint="#ffe9a8")
+        spark(t, 62, 70, 142, 32, dur=36)
+    for x, y, t0, s in () if t.again else ((62, 70, call + 14, 34), (452, 66, call + 22, 40), (470, 300, call + 32, 28)) if voice else ((62, 70, 20, 32), (452, 66, 78, 38), (470, 300, 128, 28)):
         spark(t, x, y, t0, s, dur=40)

@@ -14,6 +14,7 @@ use crate::{
     format::{bytes, clock, speed},
     i18n::{L, Lf, count},
     miles::{self, Rank, mile},
+    motion::touch::Touch as _,
     present::{copies, place_in_line, rest_words, tracker_fact},
     theme::{self, Palette, Words as _},
     views::tablo::meters,
@@ -133,6 +134,7 @@ impl Fact {
             .flex_shrink_0()
             .row(INNER)
             .whitespace_nowrap()
+            .feels()
             .child(theme::svg_icon(self.icon, ICON, p.text_3))
             .child(self.text.clone())
             .when(tips, |d| d.tooltip(tip(self.hint.clone())))

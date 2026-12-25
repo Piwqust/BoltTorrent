@@ -459,21 +459,34 @@ pub fn stat_row(label: &str, value: String, note: String, skin: &Skin) -> Div {
 
 /// A small floating card over a chart: the hover's tooltip.
 pub fn bubble(skin: &Skin) -> Div {
-    let p = &skin.p;
+    grounded(told_in(skin), skin)
+}
+
+/// The lines of a [`bubble`], one under another, with the air around them.
+pub fn told_in(skin: &Skin) -> Div {
     div()
-        .absolute()
         .col()
         .gap(px(3.))
         .px(px(10.))
         .py(px(8.))
+        .text_size(theme::fs(11.5))
+        .text_color(skin.p.text_2)
+        .whitespace_nowrap()
+}
+
+/// The ground of a [`bubble`] without its lines, for one whose height is not theirs.
+pub fn shell(skin: &Skin) -> Div {
+    grounded(div(), skin)
+}
+
+fn grounded(d: Div, skin: &Skin) -> Div {
+    let p = &skin.p;
+    d.absolute()
         .rounded(theme::r(if skin.classic { 6. } else { 10. }))
         .bg(p.menu)
         .border_1()
         .border_color(p.line_2)
         .shadow(p.shadow_sm())
-        .text_size(theme::fs(11.5))
-        .text_color(p.text_2)
-        .whitespace_nowrap()
 }
 
 /// A line of a tooltip: a swatch (or none), a word and a value.

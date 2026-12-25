@@ -5,6 +5,7 @@
 //! only when the user presses the button; the installer calls the same functions, so a handler the
 //! installer turns off is handed back exactly as the app's own «off» does.
 
+pub mod handover;
 pub mod quit;
 pub mod reg;
 

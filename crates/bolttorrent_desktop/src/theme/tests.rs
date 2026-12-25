@@ -503,6 +503,7 @@ fn icon_paths_pick_the_solid_for_what_is_on() {
     assert_eq!(icon_path("folder", false).as_ref(), "icons/folder.svg");
     assert_eq!(icon_path("folder", true).as_ref(), "icons/fill/folder.svg");
     assert_eq!(icon_path("check", true).as_ref(), "icons/fill/check.svg");
+    assert_eq!(icon_path("pause", false).as_ref(), "icons/fill/pause.svg", "a player's signs are solid");
     assert_eq!(icon_size(13.), 16.);
     assert_eq!(icon_size(10.), 12.);
 }

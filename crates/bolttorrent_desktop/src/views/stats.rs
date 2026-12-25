@@ -32,6 +32,7 @@ mod ui;
 #[cfg(test)]
 pub use self::{chart::CHART_H, plot::gutter_w};
 
+use crate::motion::touch::Touch as _;
 use crate::theme::{KeyStop as _, Words as _};
 use std::{cell::Cell, rc::Rc};
 
@@ -232,6 +233,8 @@ impl StatsView {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
         let stage = cx.new(|cx| Stage::new(model.clone(), Room::Stats, cx));
         let plot = cx.new(|_| plot::Plot::new(model.clone()));
+        let scroll = ScrollHandle::new();
+        model.update(cx, |m, _| m.note_scroll("stats", &scroll));
         Self {
             model,
             seen: None,
@@ -246,7 +249,7 @@ impl StatsView {
             focus: cx.focus_handle(),
             held_focus: false,
             focus_back: None,
-            scroll: ScrollHandle::new(),
+            scroll,
             docked: true,
             stage,
             plot,
@@ -281,10 +284,28 @@ impl StatsView {
         self.stage.read(cx).playing()
     }
 
+    /// What those who move there do now.
+    #[cfg(test)]
+    pub fn acts(&self, cx: &gpui_kit::App) -> Vec<(super::achievements::art::Place, super::achievements::play::Act)> {
+        self.stage.read(cx).acts()
+    }
+
     /// The light or the card of the chart is on its way.
     #[cfg(test)]
     pub fn plot_moves(&self, cx: &gpui_kit::App) -> bool {
         self.plot.read(cx).moves()
+    }
+
+    /// How tall the card over the chart is, and how tall it is going to be.
+    #[cfg(test)]
+    pub fn card_height(&self, cx: &gpui_kit::App) -> (f32, f32) {
+        self.plot.read(cx).height()
+    }
+
+    /// Whether the card stands right of its day, and how far it has come up there.
+    #[cfg(test)]
+    pub fn card_side(&self, cx: &gpui_kit::App) -> (bool, f32) {
+        self.plot.read(cx).side()
     }
 
     /// A window of the automatic checks, never in front.
@@ -454,6 +475,7 @@ impl StatsView {
                     .key_stop()
                     .hover(move |s| s.bg(hover))
                     .active(move |s| s.bg(press))
+                    .feels()
                     .on_click(cx.listener(|this, _, _, cx| this.export(cx)))
             })
             .tooltip(crate::views::dialogs::tip(if words {
@@ -1142,6 +1164,7 @@ fn intro(skin: &Skin, model: &Entity<AppModel>, docked: bool) -> Div {
         .key_stop()
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(press))
+        .feels()
         .child(theme::svg_icon_inherit("plus", 16.))
         .child(L("Add a torrent", "Добавить торрент"))
         .child(div().ml(px(2.)).text_color(p.text_3).child(crate::keys::shown("Ctrl+O")))

@@ -10,9 +10,11 @@
 #
 # What is checked:
 #   quit     a downloaded version goes in when BoltTorrent quits
-#   button   «Restart and update»: BoltTorrent closes, the installer waits for it, puts the files in and
-#            starts it again with the same config; how long there was no BoltTorrent
-#   start    a version that waited (the computer was switched off, nobody quit) goes in at the next start
+#   button   «Restart and update»: BoltTorrent lets go of its engine and its folder, its window stands, the
+#            installer puts the files in and starts the next one with the same config; the window goes when
+#            that one's is there (crates\bolttorrent_desktop\src\handover.rs), and how long that took
+#   start    a version that waited (the computer was switched off, nobody quit) goes in at the next start,
+#            with the files that were unpacked while the old one ran
 #   locked   a file held by another program: everything is put back, the old version says why
 #   forged   an installer other than the signed one is refused
 #   pictures of the news come along and are the signed ones
@@ -47,10 +49,16 @@ $config = Join-Path $Work "config.toml"
 $shots = Join-Path $Work "shots"
 $app = Join-Path $box "Programs\BoltTorrent\bolttorrent.exe"
 
+# mbx where it is, as in deploy.ps1 (a cache of compiled work): cargo and mbx taking turns in one folder build it all again
+$builder = "cargo"
+if ((Get-Command mbx -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath "V:\mbx")) {
+    $builder = "mbx"
+    $env:MBX_CACHE_DIR = "V:\mbx"; $env:MBX_INCREMENTAL = "1"; $env:MBX_GC_MAX_TOTAL_SIZE = "35GiB"
+}
 function Invoke-Cargo([string[]]$arguments) {
     $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
     Push-Location $root
-    try { & cargo @arguments } finally { Pop-Location; $ErrorActionPreference = $prev }
+    try { & $builder @arguments } finally { Pop-Location; $ErrorActionPreference = $prev }
     if ($LASTEXITCODE) { throw "cargo $($arguments -join ' ') failed" }
 }
 function Invoke-Pack([string]$version, [string]$out) {
@@ -120,6 +128,13 @@ function Start-App([string]$line, [int]$timeoutSec = 90) {
 }
 function Get-AppHash { (Get-FileHash $app -Algorithm SHA256).Hash }
 function Get-Record { (Get-Content (Join-Path $box "Programs\BoltTorrent\install.json") -Raw | ConvertFrom-Json).version }
+# The new files, unpacked beside the installed ones while the old version runs
+function Get-Prepared { @(Get-ChildItem (Split-Path $app -Parent) -Filter "*.new" -ErrorAction SilentlyContinue) }
+function Wait-For([scriptblock]$there, [int]$timeoutSec) {
+    $till = (Get-Date).AddSeconds($timeoutSec)
+    while ((Get-Date) -lt $till) { if (& $there) { return $true }; Start-Sleep -Milliseconds 50 }
+    return $false
+}
 function Wait-Result([int]$timeoutSec = 120) {
     $file = Join-Path $data "updates\result"
     $till = (Get-Date).AddSeconds($timeoutSec)
@@ -158,20 +173,39 @@ try {
 
     Write-Host "== button: restart and update"
     Reset-Box
-    $t = Get-Date
-    Start-App "--open updates --film `"$Work\film`" --film-span 60000-60100 --act `"9000 update`"" 100
-    $end = Get-Date
-    $closed = ($end - $t).TotalSeconds
-    $r = Wait-Result
-    # From the moment the window is gone to the moment the new one is started.
-    $took = ((Get-Item (Join-Path $data "updates\result")).LastWriteTime - $end).TotalSeconds
-    Write-Host ("         {0:N1} s without BoltTorrent" -f $took)
-    Assert-That "BoltTorrent closed by itself" ($closed -lt 50) ("({0:N0} s)" -f $closed)
-    Assert-That "the installer ended well" ($r -eq "0") "(result: $r)"
-    Assert-That "the installed version is $To" ((Get-Record) -eq $To) "($(Get-Record))"
-    Start-Sleep -Seconds 1
-    $launch = Get-Content (Join-Path $box "launches.txt") -ErrorAction SilentlyContinue
-    Assert-That "it is started again with the same config" ("$launch" -eq "$app`t--shown --config `"$config`"") "($launch)"
+    $say = "--offscreen --config `"$config`" --lang $Lang --look tablo --layout default --theme dark"
+    $first = Start-Process -FilePath $app -ArgumentList "$say --open updates --film `"$Work\film`" --film-span 60000-60100 --act `"9000 update`"" -WindowStyle Hidden -PassThru
+    $null = $first.Handle
+    try {
+        $r = Wait-Result
+        Assert-That "the installer ended well" ($r -eq "0") "(result: $r)"
+        Assert-That "the installed version is $To" ((Get-Record) -eq $To) "($(Get-Record))"
+        $list = Join-Path $box "launches.txt"
+        $launch = Get-Content $list -ErrorAction SilentlyContinue
+        Assert-That "it is started again with the same config" ("$launch" -eq "$app`t--shown --config `"$config`"") "($launch)"
+        $note = Join-Path $data "handover.json"
+        Assert-That "what was open is written down for it" (Test-Path $note)
+        if ((Test-Path $note) -and (Test-Path $list)) {
+            # The note is the last thing written before the engine closes.
+            $took = ((Get-Item $list).LastWriteTime - (Get-Item $note).LastWriteTime).TotalSeconds
+            Write-Host ("         {0:N1} s from closing the engine to starting the new version" -f $took)
+        }
+        Assert-That "the old one's window stands until the new one is there" (-not $first.HasExited)
+        # The sandbox only writes down what it would start.
+        $second = Start-Process -FilePath $app -ArgumentList "$say --shown --shot `"$shots\6-back.png`" --shot-delay-ms 4000" -WindowStyle Hidden -PassThru
+        $null = $second.Handle
+        $t = Get-Date
+        $gone = $first.WaitForExit(20000)
+        Assert-That "then the old one goes" ($gone -and $first.ExitCode -eq 0) "(exit code: $($first.ExitCode))"
+        if ($gone) { Write-Host ("         {0:N1} s from the new one's start to the old one's end" -f ($first.ExitTime - $t).TotalSeconds) }
+        Assert-That "while the new one runs" (-not $second.HasExited)
+        Assert-That "the new one ends well" ($second.WaitForExit(60000) -and $second.ExitCode -eq 0) "(exit code: $($second.ExitCode))"
+        Assert-That "the note was for this start alone" (-not (Test-Path $note))
+        Assert-That "nothing unpacked is left over" ((Get-Prepared).Count -eq 0)
+        Assert-That "the list is untouched" ((Get-Content (Join-Path $data "seeds.json") -Raw) -match "intake_proxy")
+    } finally {
+        foreach ($p in $first, $second) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
+    }
 
     Write-Host "== start: a version that waited goes in at the next start"
     Reset-Box
@@ -180,6 +214,7 @@ try {
     $null = $open.Handle
     $till = (Get-Date).AddSeconds(60)
     while ((Get-Date) -lt $till -and -not (Test-Path (Join-Path $data "updates\bolttorrent-update.json"))) { Start-Sleep -Milliseconds 200 }
+    Assert-That "its files are unpacked while the old one runs" (Wait-For { (Get-Prepared).Count -ge 1 } 30)
     # Asked like this, as an installer asks, it leaves what is downloaded alone.
     $null = Start-Quiet $app "$line --do quit" 60
     if (-not $open.WaitForExit(30000)) { Stop-Process -Id $open.Id -Force }
@@ -188,13 +223,14 @@ try {
     $t = Get-Date
     $null = Start-Quiet $app $line 60
     $r = Wait-Result
-    $took = ((Get-Item (Join-Path $data "updates\result")).LastWriteTime - $t).TotalSeconds
-    Write-Host ("         {0:N1} s from the start to the new version's start" -f $took)
+    $list = Get-Item (Join-Path $box "launches.txt") -ErrorAction SilentlyContinue
+    if ($list) { Write-Host ("         {0:N1} s from the start to the new version's start" -f ($list.LastWriteTime - $t).TotalSeconds) }
     Assert-That "the installer ended well" ($r -eq "0") "(result: $r)"
     Assert-That "the installed version is $To" ((Get-Record) -eq $To) "($(Get-Record))"
     Start-Sleep -Seconds 1
     $launch = Get-Content (Join-Path $box "launches.txt") -ErrorAction SilentlyContinue
     Assert-That "it is started again as it was" ("$launch" -eq "$app`t--config `"$config`"") "($launch)"
+    Assert-That "nothing unpacked is left over" ((Get-Prepared).Count -eq 0)
 
     Write-Host "== locked: another program holds a file"
     Reset-Box
@@ -224,6 +260,7 @@ try {
     Start-Sleep -Seconds 2
     Assert-That "nothing was installed" ((Get-Record) -eq $from -and -not (Test-Path (Join-Path $data "updates\result")))
     Assert-That "the file was thrown away" (-not (Get-ChildItem (Join-Path $data "updates") -Filter "*.exe" -ErrorAction SilentlyContinue))
+    Assert-That "nothing of it was unpacked" ((Get-Prepared).Count -eq 0)
 } finally {
     Remove-Item Env:BOLTTORRENT_UPDATE_BASE -ErrorAction SilentlyContinue
     if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }

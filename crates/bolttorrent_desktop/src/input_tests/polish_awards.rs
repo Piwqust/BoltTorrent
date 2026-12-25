@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{Entity, Modifiers, TestAppContext};
+use gpui_kit::{App, Entity, Modifiers, TestAppContext};
 
 use super::{Win, open_on};
 use crate::{
@@ -23,6 +23,7 @@ use crate::{
         play::Act,
         stage::Stage,
     },
+    views::stats::StatsView,
 };
 
 /// The frames of one act: the calm loop begins there.
@@ -41,13 +42,17 @@ fn on(cx: &mut TestAppContext, look: Look, scenario: Scenario, awards: Option<De
     w
 }
 
-fn stage(w: &mut Win) -> Vec<(Place, u32)> {
+fn on_page<T>(w: &mut Win, ask: impl FnOnce(&StatsView, &App) -> T) -> T {
     w.cx.update(|window, cx| {
         let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
         let app = root.read(cx).view().clone().downcast::<AppView>().unwrap();
         let page = app.read(cx).stats_page();
-        page.read(cx).on_stage(cx)
+        ask(page.read(cx), cx)
     })
+}
+
+fn stage(w: &mut Win) -> Vec<(Place, u32)> {
+    on_page(w, |page, cx| page.on_stage(cx))
 }
 
 /// The newest is large, and a press on any of them opens the gallery at it.
@@ -233,9 +238,12 @@ fn rests(w: &mut Win, place: Place) {
     panic!("{place:?} never came to rest");
 }
 
-/// The act a touch brings: the trophy's own, or its calm while it has none.
-fn touched(a: Award) -> Act {
-    if art::plays(a, Shown::Earned) { Act::Play } else { Act::Calm }
+/// Which of its plays an act is.
+fn play_of(act: Act) -> u8 {
+    match act {
+        Act::Play(which) => which,
+        act => panic!("{act:?} is no play"),
+    }
 }
 
 /// The owner's «когда я навожу, там запускается анимация»: a card plays at once when the pointer rests
@@ -254,7 +262,7 @@ fn a_card_plays_under_the_pointer(cx: &mut TestAppContext) {
     }
     let now = acts(&mut w);
     assert!(!now.contains_key(&place(Award::FirstCopy)) && !now.contains_key(&place(Award::Ratio2)), "{now:?}");
-    assert_eq!(first_act(&mut w, place(Award::Ratio10)), touched(Award::Ratio10));
+    let first = play_of(first_act(&mut w, place(Award::Ratio10)));
     let (stage, _) = gallery(&mut w);
     let frame = |w: &mut Win| {
         w.cx.update(|_, cx| stage.update(cx, |_, cx| cx.notify()));
@@ -270,6 +278,86 @@ fn a_card_plays_under_the_pointer(cx: &mut TestAppContext) {
     // The pointer goes: it plays to the end, and rests.
     point_at(&mut w, "ach-f-all");
     rests(&mut w, place(Award::Ratio10));
+    // Back again: something else.
+    assert!(art::plays(Award::Ratio10, Shown::Earned) > 1);
+    point_at(&mut w, "ach-ratio_10");
+    assert_ne!(play_of(first_act(&mut w, place(Award::Ratio10))), first, "the same one twice in a row");
+}
+
+/// What comes is a surprise: each time the pointer comes back the trophy does something else than the last time,
+/// wherever it stands, also while it still lives from the time before.
+#[gpui_kit::test]
+fn it_never_does_the_same_twice_in_a_row(cx: &mut TestAppContext) {
+    let mut w = on(cx, Look::Tablo, Scenario::Few, None);
+    full_motion(&mut w);
+    let (a, card, step) = (Award::Ratio50, Place::Card(Award::Ratio50), Place::Step(Award::Ratio50));
+    assert!(art::plays(a, Shown::Earned) > 1);
+    w.update_model(|m, cx| m.open_achievements(true, Some(Award::Ratio2), cx));
+    pass(&mut w, 400);
+    let mut last = None;
+    let mut new = |now: Act, how: &str| assert_ne!(last.replace(now), Some(now), "{how}");
+    // Asked at once: what it stands ready with is what it plays.
+    point_at(&mut w, "ach-ratio_50");
+    let (stage, _) = gallery(&mut w);
+    let ready = w.cx.update(|_, cx| stage.read(cx).ready_with(card)).expect("it gets ready while the pointer rests");
+    let now = first_act(&mut w, card);
+    assert_eq!(now, ready, "the pictures drawn ahead are those of another play");
+    new(now, "the first");
+    // Into its calm, away and back before the loop is over: it does not wait for its rest.
+    let until = |w: &mut Win, calm: bool| {
+        for _ in 0..400 {
+            pass(w, 20);
+            match acts(w).get(&card) {
+                Some(act) if (*act == Act::Calm) == calm => return *act,
+                Some(_) => {}
+                None => panic!("it rests already"),
+            }
+        }
+        panic!("never");
+    };
+    until(&mut w, true);
+    point_at(&mut w, "ach-f-all");
+    point_at(&mut w, "ach-ratio_50");
+    new(until(&mut w, false), "back in its loop");
+    // The same trophy in another place knows what it did here.
+    point_at(&mut w, "ach-step-ratio_50");
+    new(first_act(&mut w, step), "as a step");
+}
+
+/// The row of Statistics: there too it is another one each time.
+#[gpui_kit::test]
+fn the_row_of_statistics_surprises(cx: &mut TestAppContext) {
+    let mut w = on(cx, Look::Tablo, Scenario::Plain, None);
+    full_motion(&mut w);
+    w.update_model(|m, cx| m.open_stats(cx));
+    pass(&mut w, 100);
+    let row: Vec<(&'static str, Award)> = Award::all()
+        .filter(|a| art::plays(*a, Shown::Earned) > 1)
+        .map(|a| (&*Box::leak(format!("stats-ach-{}", a.rule().key).into_boxed_str()), a))
+        .filter(|(id, _)| w.cx.debug_bounds(id).is_some())
+        .collect();
+    let (id, a) = *row.first().expect("one with two plays stands in the row");
+    w.scroll_to(id);
+    let does = |w: &mut Win| {
+        point_at(w, id);
+        for _ in 0..300 {
+            pass(w, 20);
+            let now = on_page(w, |page, cx| page.acts(cx)).into_iter().find(|(p, _)| *p == Place::Shelf(a));
+            if let Some((_, act)) = now {
+                return play_of(act);
+            }
+        }
+        panic!("{id} never moved");
+    };
+    let first = does(&mut w);
+    w.cx.simulate_mouse_move(gpui_kit::point(gpui_kit::px(4.), gpui_kit::px(4.)), None, Modifiers::none());
+    for _ in 0..400 {
+        pass(&mut w, 20);
+        if !stage(&mut w).iter().any(|(p, _)| *p == Place::Shelf(a)) {
+            break;
+        }
+    }
+    assert_ne!(does(&mut w), first, "{id}");
 }
 
 /// A press on the big one, and Enter, play it, in the middle of its loop too; a step under it plays
@@ -278,12 +366,16 @@ fn a_card_plays_under_the_pointer(cx: &mut TestAppContext) {
 fn the_big_one_plays_when_pressed(cx: &mut TestAppContext) {
     let mut w = on(cx, Look::Tablo, Scenario::Few, None);
     full_motion(&mut w);
-    w.update_model(|m, cx| m.open_achievements(true, Some(Award::Ratio2), cx));
+    w.update_model(|m, cx| m.open_achievements(true, Some(Award::Ratio10), cx));
+    // The act that was on before it, too: on a busy computer the pointer that came with the press may ask for one more
+    // play when the first is as good as over.
     let until = |w: &mut Win, act: Act| {
+        let mut before = None;
         for _ in 0..400 {
             pass(w, 20);
-            if acts(w).get(&Place::Panel) == Some(&act) {
-                return;
+            match acts(w).get(&Place::Panel) {
+                Some(now) if *now == act => return before,
+                now => before = now.copied().or(before),
             }
         }
         panic!("the big one: never {act:?}");
@@ -294,14 +386,16 @@ fn the_big_one_plays_when_pressed(cx: &mut TestAppContext) {
         let (stage, _) = gallery(w);
         w.cx.update(|_, cx| stage.read(cx).next_act())
     };
-    w.click_at("ach-picked-ratio_2");
-    assert_eq!(next(&mut w), Some(touched(Award::Ratio2)), "a press");
-    until(&mut w, Act::Calm);
-    // The press gave it the keyboard.
+    w.click_at("ach-picked-ratio_10");
+    let first = next(&mut w).unwrap();
+    // The way into the play is a piece of the loop: first the play, then the calm after it.
+    until(&mut w, first);
+    let last = until(&mut w, Act::Calm).unwrap_or(first);
+    // The press gave it the keyboard. It does the other thing it knows.
     w.press("enter");
-    assert_eq!(next(&mut w), Some(touched(Award::Ratio2)), "Enter");
+    assert_ne!(play_of(next(&mut w).unwrap()), play_of(last), "Enter");
     point_at(&mut w, "ach-step-ratio_5");
-    assert_eq!(first_act(&mut w, Place::Step(Award::Ratio5)), touched(Award::Ratio5));
+    play_of(first_act(&mut w, Place::Step(Award::Ratio5)));
 }
 
 /// With reduced motion nothing plays, pointed at or pressed.

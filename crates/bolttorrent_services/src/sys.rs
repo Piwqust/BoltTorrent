@@ -116,6 +116,8 @@ mod imp {
     }
 
     pub struct InstanceLock(HANDLE);
+    // SAFETY: the lock is that the handle is there; nobody waits on it, and any thread may close it.
+    unsafe impl Send for InstanceLock {}
 
     impl Drop for InstanceLock {
         fn drop(&mut self) {

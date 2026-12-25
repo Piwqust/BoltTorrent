@@ -78,6 +78,9 @@ struct Run<'a> {
     out: Outcome,
     /// The files to unpack (decided once: CheckSpace and StageFiles both need it).
     to_stage: Option<(Vec<FileEntry>, bool)>,
+    /// Of these, what `prepare` has unpacked already and is still as it should be; the setup's own copy
+    /// under its name.
+    ready: Vec<String>,
     /// Unpacked files and where they wait: (name, staged path).
     staged: Vec<(String, PathBuf)>,
     stage_dir: Option<PathBuf>,
@@ -91,6 +94,28 @@ struct Run<'a> {
 pub fn execute(
     sys: &System,
     plan: &Plan,
+    payload: Option<&Payload>,
+    req: &Request,
+    on: &mut dyn FnMut(Event),
+) -> Result<Outcome, SetupError> {
+    run(sys, plan, &plan.steps, payload, req, on)
+}
+
+/// Only unpacks: the new files wait beside the old ones (`<name>.new`) for the update that puts them in.
+pub fn prepare(
+    sys: &System,
+    plan: &Plan,
+    payload: Option<&Payload>,
+    req: &Request,
+    on: &mut dyn FnMut(Event),
+) -> Result<Outcome, SetupError> {
+    run(sys, plan, &[Step::CheckSpace, Step::StageFiles], payload, req, on)
+}
+
+fn run(
+    sys: &System,
+    plan: &Plan,
+    steps: &[Step],
     payload: Option<&Payload>,
     req: &Request,
     on: &mut dyn FnMut(Event),
@@ -114,6 +139,7 @@ pub fn execute(
             ..Outcome::default()
         },
         to_stage: None,
+        ready: Vec::new(),
         staged: Vec::new(),
         stage_dir: None,
         olds: Vec::new(),
@@ -121,9 +147,9 @@ pub fn execute(
         shell_changed: false,
     };
     (r.on)(Event::Begin {
-        total: plan.steps.len(),
+        total: steps.len(),
     });
-    for (index, step) in plan.steps.iter().enumerate() {
+    for (index, step) in steps.iter().enumerate() {
         if req.cancelled() {
             (r.on)(Event::Undoing);
             r.undo_all();
@@ -308,7 +334,7 @@ impl Run<'_> {
         let wait_all = |left: &mut Vec<Proc>, time: Duration| {
             let until = Instant::now() + time;
             left.retain(|p| {
-                !procs.wait_exit(p.pid, until.saturating_duration_since(Instant::now()))
+                !procs.wait_left(p.pid, until.saturating_duration_since(Instant::now()))
             });
         };
         let mut left = open_copies(sys, dir);
@@ -402,19 +428,31 @@ impl Run<'_> {
             .collect();
         let setup = &self.sys.paths.setup_exe;
         let target = dir.join(SETUP_EXE);
+        let own = (!self.plan.fresh && setup != &target)
+            .then(|| fs.open(setup).ok().and_then(|r| sha256_of(r).ok()).map(|(h, _)| h));
         let setup_copy = self.plan.fresh
-            || (setup != &target && {
-                let own = fs.open(setup).ok().and_then(|r| sha256_of(r).ok());
-                own.is_none_or(|(h, _)| !same(&target, &h))
-            });
+            || own.as_ref().is_some_and(|h| h.as_ref().is_none_or(|h| !same(&target, h)));
+        // Whoever unpacked it, and whenever: it goes in only as this setup's own list has it.
+        if !self.plan.fresh {
+            let waits = |name: &str, sha: &str| same(&with_suffix(&dir.join(name), ".new"), sha);
+            self.ready = files.iter().filter(|e| waits(&e.name, &e.sha256)).map(|e| e.name.clone()).collect();
+            if setup_copy && own.flatten().is_some_and(|h| waits(SETUP_EXE, &h)) {
+                self.ready.push(SETUP_EXE.to_owned());
+            }
+        }
         self.to_stage = Some((files.clone(), setup_copy));
         Ok((files, setup_copy))
     }
 
+    fn is_ready(&self, name: &str) -> bool {
+        self.ready.iter().any(|n| n == name)
+    }
+
     fn check_space(&mut self) -> Result<(), SetupError> {
-        let (files, setup_copy) = self.files_to_stage()?;
+        let (mut files, setup_copy) = self.files_to_stage()?;
+        files.retain(|f| !self.ready.contains(&f.name));
         let fs = &*self.sys.fs;
-        let setup = if setup_copy {
+        let setup = if setup_copy && !self.is_ready(SETUP_EXE) {
             fs.len(&self.sys.paths.setup_exe).unwrap_or(0)
         } else {
             0
@@ -454,16 +492,18 @@ impl Run<'_> {
             let d = dir.clone();
             Box::new(move |name| with_suffix(&d.join(name), ".new"))
         };
-        let wanted: Vec<String> = files.iter().map(|f| f.name.to_lowercase()).collect();
+        let missing: Vec<&FileEntry> = files.iter().filter(|f| !self.ready.contains(&f.name)).collect();
+        let wanted: Vec<String> = missing.iter().map(|f| f.name.to_lowercase()).collect();
         if !self.plan.fresh {
             for f in &files {
                 self.undo.push(Undo::RemoveFile(dest(&f.name)));
             }
         }
         let total = p.manifest.total();
+        let setup_ready = self.is_ready(SETUP_EXE);
         let on = &mut *self.on;
         let req = self.req;
-        if !files.is_empty() {
+        if !wanted.is_empty() {
             p.extract(
                 fs,
                 &|e| {
@@ -486,8 +526,10 @@ impl Run<'_> {
             if !self.plan.fresh {
                 self.undo.push(Undo::RemoveFile(to.clone()));
             }
-            fs.copy(&sys.paths.setup_exe, &to)
-                .map_err(|e| SetupError::io(&to, e))?;
+            if !setup_ready {
+                fs.copy(&sys.paths.setup_exe, &to)
+                    .map_err(|e| SetupError::io(&to, e))?;
+            }
             self.staged.push((SETUP_EXE.to_owned(), to));
         }
         Ok(())

@@ -12,6 +12,7 @@
 //! under slim headings with the sums of each state in the columns they belong to; the same sums
 //! of the whole list, or of what is picked, close the table.
 
+use crate::motion::touch::Touch as _;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -1510,6 +1511,7 @@ fn quiet(id: impl Into<SharedString>, name: &'static str, on: bool, p: &Palette)
         .key_stop()
         .hover(move |s| s.bg(hover).text_color(ink))
         .active(move |s| s.bg(press).text_color(ink))
+        .feels()
         .child(theme::svg_icon_inherit(name, 16.))
 }
 

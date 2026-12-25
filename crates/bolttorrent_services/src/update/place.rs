@@ -98,6 +98,38 @@ fn of_with(exe: &Path, entry: Option<&str>) -> Place {
 /// Starts the installer on its own: it outlives this process.
 #[cfg(windows)]
 pub fn start(setup: &Path, args: &[String]) -> std::io::Result<Child> {
+    run(setup, args, 0)
+}
+
+/// The same behind everything else the computer does: nobody waits for it.
+#[cfg(windows)]
+pub fn start_in_the_background(setup: &Path, args: &[String]) -> std::io::Result<Child> {
+    const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+    run(setup, args, BELOW_NORMAL_PRIORITY_CLASS)
+}
+
+/// The files of a new version that wait beside the installed ones (`bolttorrent-setup --prepare`) go.
+#[cfg(windows)]
+pub fn clear_prepared() {
+    let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_owned)) else {
+        return;
+    };
+    clear_prepared_in(&dir);
+}
+
+/// Only what stands beside the file it is the new one of.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn clear_prepared_in(dir: &Path) {
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = f.path();
+        if path.extension().is_some_and(|e| e == "new") && path.with_extension("").is_file() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn run(setup: &Path, args: &[String], priority: u32) -> std::io::Result<Child> {
     use std::{
         os::windows::process::CommandExt as _,
         process::{Command, Stdio},
@@ -105,6 +137,7 @@ pub fn start(setup: &Path, args: &[String]) -> std::io::Result<Child> {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
     let run = |flags: u32| {
+        let flags = flags | priority;
         let mut cmd = Command::new(setup);
         cmd.args(args)
             .stdin(Stdio::null())
@@ -146,6 +179,14 @@ mod tests {
         // The installed folder copied to a stick: the record is there, the entry names another.
         std::fs::write(dir.join(RECORD), r#"{"version":"2.1.0","files":[]}"#).unwrap();
         assert_eq!(of_with(&exe, Some("C:\\elsewhere")), Place::Loose);
+        // What was unpacked for an update that is not wanted any more goes, and nothing else.
+        std::fs::write(&exe, "MZ").unwrap();
+        std::fs::write(dir.join("bolttorrent.exe.new"), "MZ").unwrap();
+        std::fs::write(dir.join("mine.new"), "a file of the user's own").unwrap();
+        clear_prepared_in(&dir);
+        assert!(exe.exists() && dir.join("mine.new").exists() && dir.join(RECORD).exists());
+        assert!(!dir.join("bolttorrent.exe.new").exists());
+
         // A sandboxed install says which sandbox it is in.
         std::fs::write(dir.join(RECORD), r#"{"version":"2.1.0","sandbox":"D:\\sb"}"#).unwrap();
         assert_eq!(

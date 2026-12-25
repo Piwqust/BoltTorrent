@@ -75,9 +75,12 @@ pub(super) fn bar(t: &Torrent, h: f32, p: &Palette) -> Canvas<()> {
 /// What a torrent has grown into, after its name. None before its first copy is out.
 pub(super) fn rank_mark(id: impl Into<SharedString>, t: &Torrent, tips: bool, p: &Palette) -> Option<Stateful<Div>> {
     let rank = Rank::of(copies(t)).filter(|_| whole(t))?;
+    let id: SharedString = id.into();
+    let name = id.to_string();
     Some(
         div()
-            .id(id.into())
+            .id(id)
+            .debug_selector(move || name)
             .flex_shrink_0()
             .font_weight(FontWeight::NORMAL)
             .child(meters::rank_mark(rank, true, p.text_2))

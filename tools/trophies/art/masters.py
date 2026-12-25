@@ -872,11 +872,13 @@ class Hung(View):
         return super().turn(x * a + z * b, y, -x * b + z * a + self.z)
 
 
-@trophy("order", fit=(0.95, (256, 250)), acts=True, plays=True)
+@trophy("order", fit=(0.95, (256, 250)), acts=True, plays=2)
 def order(t):
     """Three labels on one ring: they swing in as one stack, open like a fan, and the last one gets its tick.
     Under the pointer they are a Newton's cradle: the blue one swings against the gold one, the red one flies off on the other
-    side and comes back, to and fro, until they hang in a fan again."""
+    side and comes back, to and fro, until they hang in a fan again.
+    Or the signs get muddled: the tick, the star and the heart jump off and land each on somebody else's label; the labels will not have
+    it and shake their heads, and all three jump home, the tick last, with a stamp."""
     HOOK = (256, 100)
     fan_, tick = 36, 66
     # From the back: the red one to the right, the blue one to the left, the gold one before them.
@@ -891,6 +893,17 @@ def order(t):
     swings = {"star": act(t, (0, 0), (13, 9.5, "in"), (26, -21), (54, -21, "out"), (67, 11.5, "in"), (80, -21), (103, -21, "out"), (117, 5), (131, -3), (144, 1), (156, 0), (END, 0)),
               "heart": act(t, (0, 0), (9, -4), (20, 19, "in"), (24, 21), (26, 21, "out"), (40, -16, "in"), (54, 21), (80, 21, "out"), (92, -8, "in"), (103, 20, "out"), (119, -1.5), (133, 3), (146, -1), (158, 0), (END, 0)),
               "check": (lambda f: sum(3.6 * k * way * ring(f, a, 1, 17, 0.11) for a, k, way in knocks) * (1 - smooth((f - 150) / 24)))}
+    # Who jumps when and where to, and when back; so long is each in the air.
+    muddle, air = {"check": (9, "heart", 97), "star": (15, "check", 85), "heart": (21, "star", 91)}, 22
+    lands_ = {"heart": 9 + air, "check": 15 + air, "star": 21 + air}
+    if t.again:
+        no_ = lambda f, a, b, amp, ph=0.0: amp * during(f, a, b, 7) * math.sin(0.55 * (f - a) + ph)
+        for q, (off, _, home_) in muddle.items():
+            way_ = {"star": 1, "heart": -1, "check": 0.6}[q]
+            swings[q] = (lambda f, q=q, off=off, home_=home_, w=way_: (ring(f, off, 4.6 * w, 22, 0.1) + ring(f, lands_[q], -6.5 * w, 24, 0.085) + no_(f, 50 + 3 * abs(w), 82, 5.2, w) + ring(f, home_ + air, 6.0 * w, 24, 0.09)) * (1 - smooth((f - 150) / 26)))
+        hang = add(hang, anew(t, (0, 0), (9, 1.4), (24, -1.6), (44, 0.8), (84, -1.2), (112, 1.4), (119, 1, "out"), (126, -2.2), (142, 0.8), (158, 0), (END, 0)))
+        drop_ = anew(t, (0, 0), (8, 7, "out"), (20, -4), (36, 3), (50, 0), (84, 5, "out"), (96, -4), (118, -2, "out"), (124, 11), (136, -3), (150, 0), (END, 0))
+        size = anew(t, (0, 1), (10, 0.965), (118, 0.965, "out"), (125, 0.99), (140, 1), (END, 1))
     if t.plays:
         # The ring gives a little to each side after the label that is out.
         hang = add(hang, act(t, (0, 0), (12, 1.2), (26, -1), (40, -3.4), (54, 1), (67, 3), (80, -0.5), (92, -2), (106, 0.8), (122, -0.8), (138, 0), (END, 0)))
@@ -907,6 +920,8 @@ def order(t):
     def within(d):
         return poly((-34 + d * 0.45, 62 + d, 9), (34 - d * 0.45, 62 + d, 9), (74 - d, 114 + d * 0.4, 12), (74 - d, 344 - d, 22 - d * 0.5), (-74 + d, 344 - d, 22 - d * 0.5), (-74 + d, 114 + d * 0.4, 12))
 
+    seats = {}
+
     def tag(i, side, colour, sign, t0, z):
         mat = enamel(colour)
         way = 1 if side > 0 else -1
@@ -915,7 +930,9 @@ def order(t):
 
         def view(f):
             return Hung(twist(f), fan(f), z, yaw(f), 5, HOOK)
-        g = t.layer(sign, root) if not t.plays else t.layer(sign, root, pivot=HOOK, r=B(swings[sign], 2))
+        g = t.layer(sign, root) if not (t.plays or t.again) else t.layer(sign, root, pivot=HOOK, r=B(swings[sign], 2))
+        seats[sign] = view, mat, colour
+        gone = B(lambda f: 0 if muddle[sign][0] <= f < muddle[sign][2] + air else 100, 1) if t.again else 100
         own = late(keys, t0 - 2) if t.enters and side else keys       # until then it is behind the gold one
         lay = slab3(g, p, thick, view, Mat(mat.line, mat.fill, mat.hi, mat.lo, side=[mix(mat.lo, mat.dark, k) for k in (0.0, 0.35, 0.6)]), step=keys, n=3 if t.enters else 4, w=14)
 
@@ -943,8 +960,9 @@ def order(t):
         if sign == "check":
             s = poly((-41, cy + 4), (-11, cy + 34), (45, cy - 32), closed=False)
             trim = (0, B(come(t, (0, 0), (tick - 3, 0, "io"), (tick + 11, 100), (END, 100)), 2)) if t.enters else None
-            on = B(lambda f: 100 if f >= tick - 2 else 0, 1) if t.enters else 100
-            g.stroke(lay(s, top)[0], mat.dark, 34, o=30)
+            on = B(lambda f: 100 if f >= tick - 2 else 0, 1) if t.enters else gone
+            shade_ = g.group(o=gone) if t.again else g
+            shade_.stroke(lay(s, top)[0], mat.dark, 34, o=30)
             h = g.group(o=on)
             for q in (6,) if t.enters else (3, 8):
                 h.stroke(lay(s, top + q)[0], mat.dark, 34, trim=trim)
@@ -962,11 +980,12 @@ def order(t):
                     k = jump(f)
                     return s.map(lambda x, y, v=base(f): v.at(x * k, cy + (y - cy) * k, top + q))
                 return Morph(now, own)
+            here = g.group(o=gone) if t.again else g
             for q in (5,) if t.enters else (2, 7):
-                g.stroke(raised(q), mat.dark, 13)
+                here.stroke(raised(q), mat.dark, 13)
             u = raised(12)
             b = u.bbox()
-            g.paint(u, lin(b[:2], b[2:], "#ffffff", "#f6f8ff", mix(colour, "#ffffff", 0.66)), (mat.dark, 60, 2.5))
+            here.paint(u, lin(b[:2], b[2:], "#ffffff", "#f6f8ff", mix(colour, "#ffffff", 0.66)), (mat.dark, 60, 2.5))
         # The cord goes in at the hole and up to the ring.
 
         def cord(f):
@@ -977,6 +996,56 @@ def order(t):
         g.paint(c, ("#6d4a24", 100, 15), ("#f1dcae", 100, 7))
     for i, row in enumerate(data):
         tag(i, *row)
+    if t.again:
+        def seat(f, q):
+            """The middle of a label on the canvas, and how it is turned."""
+            v, a = seats[q][0](f), swings[q](f)
+            p, u = (v.at(0, y, thick / 2 + 12) for y in (cy, cy + 60))
+            d = math.degrees(math.atan2(u[1] - p[1], u[0] - p[0])) - 90 + a
+            x, y = p[0] - HOOK[0], p[1] - HOOK[1]
+            return HOOK[0] + x * cos(a) - y * sin(a), HOOK[1] + x * sin(a) + y * cos(a), d
+        for q, (off, other, back) in sorted(muddle.items(), key=lambda m: m[0] != "check"):
+            _, mat, colour = seats[q]
+            high, way_ = {"check": (150, 1), "star": (118, 1), "heart": (-128, -1)}[q]
+
+            def flight(f, q=q, off=off, other=other, back=back):
+                """How far it is on its way, from which label to which."""
+                return ((f - off) / air, q, other) if f < off + air else (1.0, q, other) if f < back else ((f - back) / air, other, q)
+
+            def at(f, flight=flight, high=high):
+                k, a, b = flight(f)
+                k = clamp(k)
+                p, n, e = seat(f, a), seat(f, b), smooth(k)
+                return lerp(p[0], n[0], e), lerp(p[1], n[1], e) - high * 4 * k * (1 - k)
+
+            def turn_(f, flight=flight, way_=way_, off=off, back=back):
+                k, a, b = flight(f)
+                e = smooth(k)
+                lies = 13 * way_ * (e if f < back else 1 - e)              # it does not lie quite straight on what is not its own
+                return lerp(seat(f, a)[2], seat(f, b)[2], e) + 360 * way_ * e + lies
+
+            def big(f, flight=flight, off=off, back=back):
+                k = clamp(flight(f)[0])
+                hit = off + air if f < back else back + air
+                q_ = 1 + 0.55 * math.sin(math.pi * k) + 0.16 * ring(f, off + air, 1, 16, 0.12)
+                return 100 * q_ * cos(yaw(f)), 100 * q_
+            l = t.layer("sign " + q, root, pivot=(0, 0), ip=off, op=back + air, d=B(at, 2, off, back + air), r=B(turn_, 2, off, back + air), s=B(big, 2, off, back + air))
+            if q == "check":
+                s = poly((-41, 4), (-11, 34), (45, -32), closed=False)
+                l.stroke(s, mat.dark, 34)
+                l.stroke(s, "#ffffff", 20)
+            else:
+                s = star(0, 4, 54, 27, 5, round_out=9, round_in=4) if q == "star" else \
+                    Path([(0, 49, -12, 37, 12, 37), (53, -12, 53, 12, 53, -49), (0, -23, 10, -47, -10, -47), (-53, -12, -53, -49, -53, 12)])
+                b = s.bbox()
+                l.stroke(s, mat.dark, 15)
+                l.paint(s, lin(b[:2], b[2:], "#ffffff", "#f6f8ff", mix(colour, "#ffffff", 0.66)), (mat.dark, 60, 2.5))
+        x, y, _ = seat(119, "check")
+        stamp = t.layer("stamp", root, pivot=(0, 0), ip=118, op=138, d=(x, y), r=K((118, -10, "out"), (138, 22)), s=K((118, (20, 20), "out"), (124, (100, 100)), (138, (0, 0))))
+        glow(stamp, (0, 0), 92, "#ffe08a", 0.7)
+        stamp.fill([spark_path(84, 0.14), spark_path(52, 0.18).rot(45, (0, 0))], "#fffbe6")
+        t.layers.remove(stamp)
+        t.layers.insert(t.layers.index(next(m for m in t.layers if m.name == "sign check")), stamp)
 
     # ---- the ring: a round bar, turned a little more than the labels
     spin = (lambda f: 24 + 1.25 * yaw(f))
@@ -1003,6 +1072,6 @@ def order(t):
                 l = t.layer("knock", root, pivot=(0, 0), ip=a - 1, op=a + 14, d=(x, y), r=K((a - 1, -15, "out"), (a + 14, 25)), s=K((a - 1, (10, 10), "out"), (a + 3, (100 * k, 100 * k)), (a + 14, (0, 0))))
                 glow(l, (0, 0), 56, "#ffe08a", 0.75)
                 l.fill([spark_path(46, 0.18), spark_path(28, 0.22).rot(45, (0, 0))], "#fffbe6")
-        else:
+        elif not t.again:
             spark(t, 232, 36, 16, 36, parent=root, dur=40)
-        spark(t, 324, 176, 126, 40, parent=root, dur=40)
+        spark(t, 324, 176, 126 if not t.again else 138, 40, parent=root, dur=40)

@@ -49,6 +49,9 @@ impl LiveRemote {
         T: Send + 'static,
         F: Future<Output = Result<T, RemoteFault>> + Send + 'static,
     {
+        if crate::handover::standing() {
+            return Box::pin(std::future::ready(Err(RemoteFault::NotConnected)));
+        }
         let services = self.services.clone();
         let task = bolttorrent_core::task::run_on(&self.rt, Box::pin(async move { f(services).await }));
         Box::pin(async move { task.await.unwrap_or(Err(RemoteFault::NotConnected)) })

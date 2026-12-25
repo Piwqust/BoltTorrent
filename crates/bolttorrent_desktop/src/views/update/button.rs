@@ -6,6 +6,7 @@
 //! then stands still: the ring is live data, set and not eased. In both bars nothing stands to the
 //! left of it but the empty stretch, so its coming, its going and its other word move nothing.
 
+use crate::motion::touch::Touch as _;
 use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement as _,
     ParentElement as _, PathBuilder, Pixels, StatefulInteractiveElement as _, Styled as _, Window,
@@ -137,6 +138,7 @@ fn pill(
                 .key_stop()
                 .hover(move |s| s.bg(hover))
                 .active(move |s| s.bg(press))
+                .feels()
                 .tooltip(tip(say.hint()))
         })
 }

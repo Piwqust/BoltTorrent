@@ -585,6 +585,14 @@ impl Procs for RealProcs {
         }
     }
 
+    fn wait_left(&self, pid: u32, timeout: Duration) -> bool {
+        bolttorrent_winint::handover::wait_left(pid, timeout)
+    }
+
+    fn has_let_go(&self, pid: u32) -> bool {
+        bolttorrent_winint::handover::has_let_go(pid)
+    }
+
     fn kill(&self, pid: u32) -> io::Result<()> {
         unsafe {
             let h = OpenProcess(PROCESS_TERMINATE, 0, pid);

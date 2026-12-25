@@ -16,7 +16,7 @@ PITCH = 11.5        # sin = 0.2: the ellipses of the cups
 
 def grid(t, yaw, busy=60):
     """The frames of a thing that turns by `yaw`: close together while it comes or plays, few in the calm."""
-    if t.plays:
+    if t.plays or t.again:
         return Glide([*range(0, END, 5)], yaw, END)
     if not t.enters:
         return swing()

@@ -15,6 +15,7 @@
 //! `--slow <x>` stretches every duration here by `x`, for frame-by-frame pictures
 //! (`tools/gpui-film.ps1`).
 
+pub mod alive;
 pub mod touch;
 
 use crate::theme::Words as _;

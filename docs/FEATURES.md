@@ -263,7 +263,7 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
 - Drag across the speed chart to see how much moved in that time and which torrents moved it. The chart shows from 30
   minutes to a month
 - 64 awards, 19 of them secret, counted from what the client really did, each with a trophy of its own that plays under the
-  pointer. The nearest stand on top, and the steps of one thing, such as 10, 100 and 1000 copies, are one path
+  pointer; one that can do several things never does the same twice in a row. The nearest stand on top, and the steps of one thing, such as 10, 100 and 1000 copies, are one path
 
 ## Moving from qBittorrent
 

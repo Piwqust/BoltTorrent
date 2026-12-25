@@ -1,6 +1,7 @@
 //! The card of Settings: the menu of sections on the left, the header, the page that scrolls, what stands
 //! beside it, and the toast of the last change.
 
+use crate::motion::touch::Touch as _;
 use super::*;
 use crate::theme::Words as _;
 
@@ -164,6 +165,7 @@ impl SettingsView {
                         this.text_color(if dim { p.text_3 } else { p.text_2 })
                             .hover(move |st| st.bg(hover_bg).text_color(hover_fg))
                             .active(move |st| st.bg(press_bg).text_color(hover_fg))
+                            .feels()
                     }
                 })
                 .when(on, |d| {
@@ -325,6 +327,7 @@ impl SettingsView {
                         this.text_color(p.text_2)
                             .hover(move |st| st.bg(hover_bg).text_color(hover_fg))
                             .active(move |st| st.bg(press_bg).text_color(hover_fg))
+                            .feels()
                     }
                 })
                 .when(on, |d| {

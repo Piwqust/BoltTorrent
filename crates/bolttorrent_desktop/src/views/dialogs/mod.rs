@@ -30,6 +30,7 @@ pub mod thumb;
 pub mod again;
 pub mod use_folder;
 
+use crate::motion::touch::Touch as _;
 use crate::theme::KeyStop as _;
 use std::{cell::Cell, collections::HashSet, path::PathBuf, rc::Rc};
 
@@ -394,6 +395,7 @@ pub fn chip_sign(id: String, icon: &'static str, words: &'static str, p: &Palett
         .text_color(p.text_3)
         .hover(move |s| s.bg(over).text_color(ink))
         .active(move |s| s.bg(press).text_color(ink))
+        .feels()
         .child(theme::svg_icon_inherit(icon, 12.))
         .tooltip(tip(words))
 }
@@ -992,6 +994,7 @@ fn btn_with(
                     .key_spot()
                     .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                     .active(move |s| s.bg(press_bg).text_color(hover_fg))
+                    .feels()
             }
         })
         .children(icon)
@@ -1392,6 +1395,7 @@ fn select_box(
         .on_key_down(keys)
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(press_bg))
+        .feels()
         .child(
             canvas(move |b, _, _| seen.set(Some(b)), |_, _, _, _| {})
                 .absolute()

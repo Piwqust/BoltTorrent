@@ -5,8 +5,15 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{Modifiers, TestAppContext, point, px};
 
-use super::{Win, list::populate, open};
-use crate::{appearance::MotionPref, model::ViewMode, prefs::Look, views::list::DRAWN};
+use super::{Win, list::populate, open, open_with};
+use crate::{
+    api::demo::Scenario,
+    appearance::MotionPref,
+    model::{StartOptions, ViewMode},
+    motion::alive,
+    prefs::{Look, Prefs},
+    views::list::DRAWN,
+};
 
 /// The motion as most people have it: the tests' windows are opened without any.
 fn moving(w: &mut Win) {
@@ -83,6 +90,53 @@ fn a_pointer_over_the_rows_draws_none_of_them_anew(cx: &mut TestAppContext) {
         rest(&mut w);
         assert!(w.at(format!("{button}-{}", hash(3))).is_none());
     }
+}
+
+/// «Чтобы я наводил на вот такие очень маленькие иконки, и они хоть немного анимировались»: the tree beside a
+/// name does nothing, and answers. It moves once, by the hand alone, and then the window rests.
+#[gpui_kit::test]
+fn an_icon_that_does_nothing_answers_the_hand_too(cx: &mut TestAppContext) {
+    let mut w = open_with(cx, Look::Tablo, Scenario::Few, Prefs::default(), StartOptions::default());
+    w.update_model(|m, cx| m.set_view(ViewMode::Rows, cx));
+    moving(&mut w);
+    let hashes = w.read(|m| m.snap.as_ref().unwrap().torrents.iter().map(|t| t.info_hash.clone()).collect::<Vec<_>>());
+    let (hash, tree) = hashes.iter().find_map(|h| Some((h.clone(), w.at(format!("row-rank-{h}"))?))).expect("one that has grown");
+    let tree = (tree.center().x.as_f32(), tree.center().y.as_f32());
+    w.hand_at(tree.0 + 90., 4.);
+    rest(&mut w);
+    assert!(alive::moving().is_empty(), "nobody pointed at one");
+    w.hand_at(tree.0, tree.1);
+    assert_eq!(alive::moving().len(), 1, "{:?}", alive::moving());
+    assert!(rest(&mut w) > 3, "it is seen moving");
+    // The pointer stays, and so does the icon.
+    w.hand_at(tree.0 + 1., tree.1);
+    assert_eq!(rest(&mut w), 0);
+    // Away and back: once more. A press moves it as well.
+    w.hand_at(tree.0 + 90., 4.);
+    rest(&mut w);
+    std::thread::sleep(Duration::from_millis(650));
+    w.hand_at(tree.0, tree.1);
+    assert_eq!(alive::moving().len(), 1);
+    rest(&mut w);
+    // The facts under the name feel the hand on their words too.
+    let fact = w.at(format!("row-Way-{hash}")).expect("the way to its next step");
+    w.hand_at(tree.0 + 90., 4.);
+    rest(&mut w);
+    let before = DRAWN.get();
+    w.hand_at(fact.right().as_f32() - 3., fact.center().y.as_f32());
+    assert!(rest(&mut w) > 3 && DRAWN.get() > before, "its flag waves");
+}
+
+/// With motion off no icon moves.
+#[gpui_kit::test]
+fn with_reduced_motion_the_icons_stand(cx: &mut TestAppContext) {
+    let mut w = open_with(cx, Look::Tablo, Scenario::Few, Prefs::default(), StartOptions::default());
+    w.update_model(|m, cx| m.set_view(ViewMode::Rows, cx));
+    w.frames(2);
+    let hashes = w.read(|m| m.snap.as_ref().unwrap().torrents.iter().map(|t| t.info_hash.clone()).collect::<Vec<_>>());
+    let tree = hashes.iter().find_map(|h| w.at(format!("row-rank-{h}"))).expect("one that has grown").center();
+    w.hand_at(tree.x.as_f32(), tree.y.as_f32());
+    assert!(alive::moving().is_empty());
 }
 
 /// The shade follows the rows and not the glass: a wheel under a resting pointer.

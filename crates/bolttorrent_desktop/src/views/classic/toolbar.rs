@@ -4,6 +4,7 @@
 //! header. The buttons that act on torrents wake up with the selection. Where the words do not fit
 //! the buttons keep their icons, and those that still do not fit wait under «⋯».
 
+use crate::motion::touch::Touch as _;
 use crate::theme::{KeyStop as _, Words as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
@@ -786,6 +787,7 @@ impl ClassicView {
             .middle()
             .cursor_pointer()
             .hover(move |s| s.bg(chip_hover).text_color(chip_ink))
+            .feels()
             .child(probe(self.probes.clone(), FIND_PROBE))
             .child(theme::svg_icon_inherit("list-filter", 16.))
             .when(!self.menu_is(pop::FIND), |d| {
@@ -811,6 +813,7 @@ impl ClassicView {
             .middle()
             .cursor_pointer()
             .hover(move |s| s.bg(chip_hover).text_color(chip_ink))
+            .feels()
             .child(theme::svg_icon_inherit("x", 12.))
             .tooltip(tip(L("Clear (Esc)", "Очистить (Esc)")))
             .on_mouse_down(MouseButton::Left, |_, window, cx| {
@@ -903,7 +906,7 @@ impl ClassicView {
             .cursor_pointer()
             .key_stop()
             .when(open, |d| d.bg(press_bg))
-            .when(!open, |d| d.hover(move |s| s.bg(hover_bg)))
+            .when(!open, |d| d.hover(move |s| s.bg(hover_bg)).feels())
             .active(move |s| s.bg(press_bg))
             .child(self.speed.probe())
             .child(
