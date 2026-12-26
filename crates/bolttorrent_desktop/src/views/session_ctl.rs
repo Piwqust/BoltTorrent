@@ -74,6 +74,8 @@ pub struct WindowState {
     pub snap_at: Option<Instant>,
     /// Quitting, see `leave`.
     pub leaving: Leaving,
+    /// The old version is wiped away.
+    pub wipe: crate::views::update::wipe::Wipe,
     /// The log opens on its Peers page, once (`--open logpeers`).
     pub logs_peers: bool,
 }

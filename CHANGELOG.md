@@ -53,6 +53,8 @@ items into the signed update file. -->
 - On Windows an update no longer takes the window away. It stays where it is while the files change, and the new version takes its place:
   the same size, tab, torrent, filters, search and scroll, the same page of Settings. A window in the tray stays in the tray. You will see it
   from the update after this one.
+- An update shows that it is in: a wave of lime light rises from the foot of the window, takes the old version with it and leaves the new
+  one behind. It takes a second and a half and holds nothing up. With animations off the new window is simply there.
 - On Windows a new version is unpacked as soon as it is downloaded. The update itself then begins at once, and one that waited for the
   next start goes in sooner.
 - On Windows BoltTorrent takes 40 MB less on the disk. Its very first window, a second program nobody opens any more, came along with every

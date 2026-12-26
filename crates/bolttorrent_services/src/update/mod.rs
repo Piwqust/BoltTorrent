@@ -357,6 +357,8 @@ pub struct Updates {
     held: AtomicBool,
     /// This BoltTorrent is a check off screen.
     unseen: AtomicBool,
+    /// This is the first start of a version that an update has put in.
+    first_start: bool,
 }
 
 impl Updates {
@@ -385,6 +387,9 @@ impl Updates {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        let first_start = memo.pending.as_ref().is_some_and(|p| {
+            Version::parse(&p.to).zip(Version::parse(&src.current)).is_some_and(|(to, now)| now >= to)
+        });
         let (agent, local) = (format!("BoltTorrent/{}", src.current), src.local);
         let route = if local { Default::default() } else { route };
         let http = crate::route::Client::new(route, move |way| {
@@ -426,6 +431,7 @@ impl Updates {
             stopped: Notify::new(),
             held: AtomicBool::new(false),
             unseen: AtomicBool::new(false),
+            first_start,
             src,
         }
     }
@@ -1345,6 +1351,11 @@ pub(crate) fn watch_as_a_server(state: &Arc<AppState>) {
 impl crate::Services {
     pub fn update_view(&self) -> UpdateView {
         self.state.updates.view()
+    }
+
+    /// An update has put this version in, and this is its first start.
+    pub fn first_start_after_update(&self) -> bool {
+        self.state.updates.first_start
     }
 
     /// «Check now»: the answer comes as `ServiceEvent::Update`.

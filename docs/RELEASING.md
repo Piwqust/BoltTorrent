@@ -158,6 +158,12 @@ more, `taken-over` says that the window may go. `tools\deploy.ps1` asks the same
 the lock on the data folder first. If nobody comes in 40 seconds, the old one starts the program again itself, and 15 seconds later it goes.
 A version up to 2.8.2 knows nothing of this and quits as before.
 
+*The light* (`views/update/wipe.rs`, `light.rs`): once the new window is drawn, it takes a picture of the old one, puts that over itself, lets
+the old one go, and a light rises from the foot of the window and wipes the picture away. The same comes after `tools\deploy.ps1`. Where no old
+window stands (a Mac, Linux, a version up to 2.8.2) the light comes over the bare ground at the first start of a new version, and in the tray it waits
+until somebody opens the window. GPUI has no shaders of our own, so the light is painted on the processor, half a million points a frame, about 6 ms in all.
+To look at it: `tools\gpui-film.ps1 -Name light -Act "1000 cover; 1200 open stats; 1800 rise" -Span 1700-3600`.
+
 **On a Mac** the file is `bolttorrent-update-macos-arm64.tar.xz` or `…-x86_64.tar.xz`, by the Mac's processor and not by the app's:
 an Intel copy on Apple silicon becomes a native one. It is unpacked beside the old app's place, on the same volume, and
 its identifier, version, processor and signature are checked, all while BoltTorrent runs. When it has quit, the program

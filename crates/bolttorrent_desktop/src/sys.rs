@@ -27,6 +27,7 @@ mod imp {
     use anyhow::{Context as _, bail};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use super::Grow;
+    use crate::views::update::light::Picture;
     use windows_sys::Win32::{
         Foundation::{HWND, POINT, RECT},
         Graphics::{
@@ -37,7 +38,7 @@ mod imp {
             },
             Gdi::{
                 BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
-                DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW,
+                ClientToScreen, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW,
                 MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
                 MonitorFromWindow, ReleaseDC, SelectObject,
             },
@@ -91,6 +92,11 @@ mod imp {
     impl WindowTarget {
         fn hwnd(self) -> HWND {
             self.0 as HWND
+        }
+
+        /// The window of the BoltTorrent before this one.
+        pub fn of(like: &crate::handover::Stood) -> Self {
+            Self(like.hwnd as usize)
         }
     }
 
@@ -465,9 +471,8 @@ mod imp {
         Ok((w, h))
     }
 
-    /// The window as it looks, RGB rows top to bottom, without its invisible borders.
-    pub fn grab_window(target: Option<WindowTarget>) -> anyhow::Result<(u32, u32, Vec<u8>)> {
-        let hwnd = target.context("the window was not found")?.hwnd();
+    /// A window with its invisible borders, as it looks: blue, green, red and nothing for each pixel, and where it is.
+    fn print(hwnd: HWND) -> anyhow::Result<(Vec<u8>, RECT)> {
         let mut r: RECT = unsafe { std::mem::zeroed() };
         unsafe { GetWindowRect(hwnd, &mut r) };
         let (w, h) = (r.right - r.left, r.bottom - r.top);
@@ -515,6 +520,36 @@ mod imp {
         if !ok {
             bail!("PrintWindow failed");
         }
+        Ok((pixels, r))
+    }
+
+    /// What is inside a window's frame, as it looks: blue first, as GPUI wants a picture. Also of the window of the
+    /// BoltTorrent before this one, whose thread has to answer.
+    pub fn picture_of(target: WindowTarget) -> Option<Picture> {
+        let hwnd = target.hwnd();
+        let (pixels, whole) = print(hwnd).ok()?;
+        let (mut inner, mut at) = (RECT::default(), POINT::default());
+        if unsafe { GetClientRect(hwnd, &mut inner) == 0 || ClientToScreen(hwnd, &mut at) == 0 } {
+            return None;
+        }
+        let (wide, high) = ((whole.right - whole.left) as usize, (whole.bottom - whole.top) as usize);
+        let x = usize::try_from(at.x - whole.left).ok()?;
+        let y = usize::try_from(at.y - whole.top).ok()?;
+        let (w, h) = ((inner.right as usize).min(wide.checked_sub(x)?), (inner.bottom as usize).min(high.checked_sub(y)?));
+        let mut px = Vec::with_capacity(w * h * 4);
+        for row in y..y + h {
+            px.extend_from_slice(&pixels[(row * wide + x) * 4..(row * wide + x + w) * 4]);
+        }
+        // Windows leaves the fourth byte as it likes.
+        px.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
+        (w > 1 && h > 1).then_some(Picture { px, w, h })
+    }
+
+    /// The window as it looks, RGB rows top to bottom, without its invisible borders.
+    pub fn grab_window(target: Option<WindowTarget>) -> anyhow::Result<(u32, u32, Vec<u8>)> {
+        let hwnd = target.context("the window was not found")?.hwnd();
+        let (pixels, r) = print(hwnd)?;
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
         // The window rectangle includes the invisible resize borders (left, right, bottom);
         // DWM's frame bounds are the window as it looks. Keep only those.
         let mut frame: RECT = unsafe { std::mem::zeroed() };

@@ -100,6 +100,11 @@ impl AppModel {
         }
     }
 
+    /// Nothing worth looking at is in the window yet.
+    pub(crate) fn still_empty(&self) -> bool {
+        self.snap.is_none() || self.still_coming()
+    }
+
     /// Something is about to change by itself in a moment: the days are being read, or the sessions are coming,
     /// and for now every torrent says that it is starting. One without an adapter waits for it, and is as it
     /// will be.
