@@ -66,7 +66,7 @@ fn the_palette_understands_whole_sentences(cx: &mut TestAppContext) {
         w.frames(6);
         let at = w.read(|m| {
             let settings = m.dialogs.settings_open.then_some(m.dialogs.settings_section);
-            (settings, m.dialogs.create_open, m.gate.is_some())
+            (settings, m.dialogs.create_open, m.adding.gate.is_some())
         });
         w.update_model(|m, cx| m.close_all_dialogs(cx));
         w.frames(2);
@@ -135,7 +135,7 @@ fn a_web_page_is_not_a_torrent(cx: &mut TestAppContext) {
     // Pressed at once: nothing is downloaded from it.
     w.keys("enter");
     w.click_at("g-start");
-    assert!(w.read(|m| m.gate.is_some()), "the dialog waits for what the address gives");
+    assert!(w.read(|m| m.adding.gate.is_some()), "the dialog waits for what the address gives");
     w.tick_until("the page is told", |w| w.drawn("g-error"));
     assert!(!w.drawn("g-retry"));
     w.click_at("g-open-page");
@@ -159,7 +159,7 @@ fn a_web_page_is_not_a_torrent(cx: &mut TestAppContext) {
     });
     w.frames(2);
     w.keys("enter");
-    w.wait(|m| m.gate.is_none());
+    w.wait(|m| m.adding.gate.is_none());
 }
 
 /// «Не показывать окно добавления»: the note about a page leads to it too.
@@ -242,7 +242,7 @@ fn one_door_for_files_and_links(cx: &mut TestAppContext) {
     for keys in ["ctrl-o", "ctrl-shift-o"] {
         w.keys(keys);
         w.frames(3);
-        assert!(w.read(|m| m.gate.as_ref().is_some_and(|g| g.source.is_none())), "{keys}");
+        assert!(w.read(|m| m.adding.gate.as_ref().is_some_and(|g| g.source.is_none())), "{keys}");
         w.type_text("magnet");
         let typed: Vec<String> =
             w.boxes_on_screen().into_iter().map(|(b, _)| b).map(|b| b.value(&mut w.cx)).collect();
@@ -337,7 +337,7 @@ fn an_article_knows_its_torrent(cx: &mut TestAppContext) {
     w.tick_until("it is in the list", |w| new(w).is_some());
     let hash = new(&mut w).unwrap();
     // As after a new start: the window has forgotten which link gave what.
-    w.update_model(|m, _| m.added_links.clear());
+    w.update_model(|m, _| m.adding.added_links.clear());
     let now = futures::executor::block_on(rss.items(None)).unwrap();
     let now = now.into_iter().find(|i| i.id == x.id).unwrap();
     assert!(now.downloaded);

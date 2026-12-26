@@ -99,7 +99,7 @@ fn the_add_dialog_leads_to_ones_own_files(cx: &mut TestAppContext) {
         let mut w = open(cx, look);
         w.update_model(|m, cx| m.open_gate(Some(Gate { kind: m.mode, source: None }), cx));
         w.click_at("g-own");
-        assert!(w.read(|m| m.gate.is_none() && m.dialogs.create_open), "{look:?}");
+        assert!(w.read(|m| m.adding.gate.is_none() && m.dialogs.create_open), "{look:?}");
         // With a torrent in it the dialog is about that torrent.
         w.update_model(|m, cx| m.open_create(false, cx));
         w.update_model(|m, cx| m.receive(vec![Source::File("D:\\a.torrent".into())], cx));
@@ -118,7 +118,7 @@ fn a_magnet_is_downloaded_before_its_files_are_found(cx: &mut TestAppContext) {
     assert!(!w.drawn("g-all"), "the files are not known yet");
     w.click_at("g-start");
     // The dialog does not keep one waiting for the files.
-    w.wait(|m| m.gate.is_none());
+    w.wait(|m| m.adding.gate.is_none());
     w.wait(move |m| count(m) == had + 1);
     // A link whose files nobody has comes back.
     w.update_model(|m, cx| m.receive(link("nobody"), cx));
@@ -131,7 +131,7 @@ fn a_magnet_is_downloaded_before_its_files_are_found(cx: &mut TestAppContext) {
         let back = failed(m).and_then(|t| t.action).unwrap();
         (back.run)(m, cx)
     });
-    let source = w.read(|m| m.gate.clone().and_then(|g| g.source));
+    let source = w.read(|m| m.adding.gate.clone().and_then(|g| g.source));
     assert_eq!(source, link("nobody").pop());
 }
 

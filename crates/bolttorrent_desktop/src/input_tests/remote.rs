@@ -386,7 +386,7 @@ fn links_and_files_go_to_the_server(cx: &mut TestAppContext) {
         w.frames(3);
     };
     drop(&mut w, "D:\\new\\dropped.torrent");
-    assert!(w.read(|m| m.gate.is_none() && m.inbox.is_empty()));
+    assert!(w.read(|m| m.adding.gate.is_none() && m.adding.inbox.is_empty()));
     // A folder of the server, tags, paused.
     w.fill(&["The server's own folder"], "/srv/other");
     w.fill(&["e.g. linux, iso"], "new, iso");

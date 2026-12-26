@@ -452,7 +452,7 @@ impl AppModel {
     /// Every dialog closes at once (the lock comes over the window).
     pub fn close_all_dialogs(&mut self, cx: &mut Context<Self>) {
         self.fixes.open = false;
-        self.gate = None;
+        self.adding.gate = None;
         self.dialogs.close_all();
         self.win.confirm = None;
         cx.notify();

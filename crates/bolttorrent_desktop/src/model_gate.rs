@@ -24,7 +24,7 @@ impl EventEmitter<RaiseGate> for AppModel {}
 impl AppModel {
     /// The add dialog lies over the main window.
     pub fn gate_here(&self) -> bool {
-        self.gate.is_some() && !self.gate_apart
+        self.adding.gate.is_some() && !self.adding.apart
     }
 
     /// The main window is in the tray and need not come up for an add dialog. It has to when it is
@@ -41,9 +41,9 @@ impl AppModel {
     pub(crate) fn place_gate(&mut self, fresh: bool, cx: &mut Context<Self>) {
         let away = self.main_away(cx);
         if fresh || away {
-            self.gate_apart = away;
+            self.adding.apart = away;
         }
-        if self.gate_apart {
+        if self.adding.apart {
             cx.emit(RaiseGate);
         }
     }

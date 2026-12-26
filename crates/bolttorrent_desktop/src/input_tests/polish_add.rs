@@ -39,7 +39,7 @@ fn enter_downloads(cx: &mut TestAppContext) {
         let mut w = open(cx, look);
         w.add_dialog(Kind::Intake, dir.film(), "g-file-1");
         w.keys("enter");
-        w.wait(|m| m.gate.is_none());
+        w.wait(|m| m.adding.gate.is_none());
         assert!(w.has("Film.2026"), "{look:?}");
 
         let mut w = open(cx, look);
@@ -47,11 +47,11 @@ fn enter_downloads(cx: &mut TestAppContext) {
         // The name's box: its Enter is not the dialog's.
         w.click_on("g-ren-1");
         w.keys("enter");
-        assert!(w.read(|m| m.gate.is_some()), "{look:?}");
+        assert!(w.read(|m| m.adding.gate.is_some()), "{look:?}");
         // The tick has the focus after the click, and Enter does not press it again.
         w.click_on("g-file-2");
         w.keys("enter");
-        w.wait(|m| m.gate.is_none());
+        w.wait(|m| m.adding.gate.is_none());
         let hash = w.read(|m| m.list.selected.get(Kind::Intake).clone()).expect("the added one");
         let files = futures::executor::block_on(w.read(|m| m.backend()).files().rows(&hash)).unwrap();
         let taken: Vec<u32> = files.iter().filter(|f| f.included).map(|f| f.index).collect();
@@ -62,7 +62,7 @@ fn enter_downloads(cx: &mut TestAppContext) {
         w.add_dialog(Kind::Intake, dir.film(), "g-file-1");
         w.keys("tab enter");
         w.frames(2);
-        assert!(w.read(|m| m.gate.is_some()) && !w.has("Film.2026"), "{look:?}");
+        assert!(w.read(|m| m.adding.gate.is_some()) && !w.has("Film.2026"), "{look:?}");
     }
 }
 
@@ -79,7 +79,7 @@ fn a_held_enter_starts_nothing(cx: &mut TestAppContext) {
         prefer_character_input: false,
     });
     w.frames(3);
-    assert!(w.read(|m| m.gate.is_some()));
+    assert!(w.read(|m| m.adding.gate.is_some()));
 }
 
 /// A link nobody answers.
@@ -105,7 +105,7 @@ fn a_dead_link_is_corrected(cx: &mut TestAppContext) {
     w.keys("enter");
     w.tick_until("the files are found", |w| w.drawn("g-file-0"));
     w.keys("enter");
-    w.wait(|m| m.gate.is_none());
+    w.wait(|m| m.adding.gate.is_none());
 
     let broken = dir.0.join("page.torrent");
     std::fs::write(&broken, "<html>404</html>").unwrap();
@@ -134,7 +134,7 @@ fn the_folder_says_whether_the_ticked_files_fit(cx: &mut TestAppContext) {
     start_in(&mut w, "C:\\Users\\you\\Films");
     assert!(w.drawn("g-short"), "50 GB do not fit");
     w.click_at("g-space");
-    assert!(w.read(|m| m.dialogs.space_open && m.dialogs.space_disk.as_deref() == Some("C:") && m.gate.is_some()));
+    assert!(w.read(|m| m.dialogs.space_open && m.dialogs.space_disk.as_deref() == Some("C:") && m.adding.gate.is_some()));
     w.update_model(|m, cx| m.close_space(cx));
     w.frames(2);
     w.click_on("g-file-1");
@@ -147,11 +147,11 @@ fn the_folder_says_whether_the_ticked_files_fit(cx: &mut TestAppContext) {
         w.click_at("g-start");
         w.keys("enter");
         w.frames(3);
-        assert!(w.read(|m| m.gate.is_some()), "{refuses}: nothing starts there");
+        assert!(w.read(|m| m.adding.gate.is_some()), "{refuses}: nothing starts there");
     }
     start_in(&mut w, "C:\\Users\\you\\Films");
     w.click_at("g-start");
-    w.wait(|m| m.gate.is_none());
+    w.wait(|m| m.adding.gate.is_none());
     assert!(w.has("Big"));
 }
 
@@ -184,11 +184,11 @@ fn the_last_folders_are_offered(cx: &mut TestAppContext) {
     // Esc closes the menu and leaves the dialog.
     w.keys("escape");
     w.frames(2);
-    assert!(w.read(|m| m.gate.is_some()));
+    assert!(w.read(|m| m.adding.gate.is_some()));
     w.click_at("g-folder");
     w.click_on(&format!("fm-{}", before[1]));
     w.click_at("g-start");
-    w.wait(|m| m.gate.is_none());
+    w.wait(|m| m.adding.gate.is_none());
     assert!(place(&mut w, "One").0.starts_with(&before[1]));
     let now = recent(&mut w);
     assert_eq!(now.len(), 4, "once each: {now:?}");
@@ -199,7 +199,7 @@ fn the_last_folders_are_offered(cx: &mut TestAppContext) {
     w.click_at("g-folder");
     w.click_on("fm-D:\\Downloads\\Linux");
     w.click_at("g-start");
-    w.wait(|m| m.gate.is_none());
+    w.wait(|m| m.adding.gate.is_none());
     let (folder, category) = place(&mut w, "Two");
     assert!(folder.starts_with("D:\\Downloads\\Linux"), "{folder}");
     assert_eq!(category.as_deref(), Some("Linux"));
@@ -242,7 +242,7 @@ fn the_category_comes_first_and_gives_the_folder(cx: &mut TestAppContext) {
         w.keys("enter");
         w.frames(2);
         w.click_at("g-start");
-        w.wait(|m| m.gate.is_none());
+        w.wait(|m| m.adding.gate.is_none());
         let got = w.read(|m| {
             let all = &m.snap.as_ref().unwrap().torrents;
             let t = all.iter().find(|t| t.original_name == "One").expect("it was added");
@@ -283,7 +283,7 @@ fn seasons_are_ticked_and_episodes_found(cx: &mut TestAppContext) {
     w.frames(2);
     assert!(w.here("g-dir-Season 3") && !w.here("g-file-2"), "closed again");
     w.click_at("g-start");
-    w.wait(|m| m.gate.is_none());
+    w.wait(|m| m.adding.gate.is_none());
     let hash = w.read(|m| m.list.selected.get(Kind::Intake).clone()).expect("the added one");
     let files = futures::executor::block_on(w.read(|m| m.backend()).files().rows(&hash)).unwrap();
     let taken = files.iter().filter(|f| f.included).count();
@@ -307,14 +307,14 @@ fn a_torrent_of_the_list_is_shown_there(cx: &mut TestAppContext) {
         w.add_dialog(Kind::Intake, magnet(""), "g-twin");
         assert!(!w.drawn("g-folder") && !w.drawn("g-dir-root"), "{look:?}: nothing to choose");
         w.click_at("g-trackers");
-        w.wait(|m| m.gate.is_none());
+        w.wait(|m| m.adding.gate.is_none());
         assert_eq!(w.in_list().len(), count, "{look:?}");
         assert!(w.read(|m| m.toasts.iter().any(|t| t.action.is_some())), "{look:?}");
         // The demo's one is known now: only the way to it is left, and Enter takes it.
         w.add_dialog(Kind::Intake, magnet("&dn=x"), "g-twin");
         assert!(!w.drawn("g-trackers"), "{look:?}");
         w.keys("enter");
-        w.wait(|m| m.gate.is_none());
+        w.wait(|m| m.adding.gate.is_none());
         assert_eq!(w.read(|m| m.list.selected.get(Kind::Intake).clone()), Some(hash), "{look:?}");
     }
 }
@@ -350,7 +350,7 @@ fn several_torrents_are_one_list(cx: &mut TestAppContext) {
         w.click_on("g-file-2");
         w.keys("escape");
         w.frames(2);
-        assert!(w.read(|m| m.gate.is_some()) && w.here("g-one-0"), "{look:?}");
+        assert!(w.read(|m| m.adding.gate.is_some()) && w.here("g-one-0"), "{look:?}");
         w.keys("enter");
         w.tick_until("what can go has gone", |w| w.in_list().len() == had + 2);
         w.frames(3);
@@ -367,7 +367,7 @@ fn several_torrents_are_one_list(cx: &mut TestAppContext) {
         assert!(w.drawn("g-error"), "{look:?}");
         w.keys("escape");
         w.frames(2);
-        assert!(w.read(|m| m.gate.is_none() && m.inbox.is_empty()), "{look:?}");
+        assert!(w.read(|m| m.adding.gate.is_none() && m.adding.inbox.is_empty()), "{look:?}");
     }
 }
 
@@ -385,7 +385,7 @@ fn links_go_on_after_the_window(cx: &mut TestAppContext) {
         w.update_model(|m, cx| m.receive_as(Kind::Intake, (1..10).map(link).collect(), cx));
         w.frames(1);
         w.click_at("g-start");
-        assert!(w.read(|m| m.gate.is_none()), "nobody is kept waiting");
+        assert!(w.read(|m| m.adding.gate.is_none()), "nobody is kept waiting");
         assert_eq!(w.read(notes), 1);
         if called_off {
             w.update_model(|m, cx| {
@@ -440,7 +440,7 @@ fn a_list_outlives_the_lock(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.receive_as(Kind::Intake, (1..4).map(link).collect(), cx));
     w.frames(2);
     w.update_model(|m, cx| crate::views::session_ctl::set_locked(m, true, cx));
-    assert!(w.read(|m| m.gate.is_none()));
+    assert!(w.read(|m| m.adding.gate.is_none()));
     w.update_model(|m, cx| crate::views::session_ctl::set_locked(m, false, cx));
     w.frames(2);
     assert!(w.here("g-one-0") && w.here("g-one-2"));
@@ -469,7 +469,7 @@ fn a_list_goes_by_the_categories(cx: &mut TestAppContext) {
         w.update_model(|m, cx| m.receive_as(Kind::Intake, all, cx));
         w.tick_until("both are read", |w| w.here("g-one-open-0") && w.here("g-one-open-1"));
         w.click_at("g-start");
-        w.wait(|m| m.gate.is_none());
+        w.wait(|m| m.adding.gate.is_none());
         assert_eq!(place(&mut w, name), (format!("E:\\Video\\{name}"), video.clone()));
     }
     let (folder, category) = place(&mut w, "Notes");

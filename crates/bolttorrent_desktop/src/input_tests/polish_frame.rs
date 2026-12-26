@@ -192,12 +192,12 @@ fn the_add_dialog_is_never_behind_it(cx: &mut TestAppContext) {
         source: Some(Source::File("D:\\a.torrent".into())),
     };
     w.update_model(|m, cx| m.open_gate(Some(gate(m)), cx));
-    assert!(w.read(|m| m.gate.is_some() && !m.dialogs.space_open));
+    assert!(w.read(|m| m.adding.gate.is_some() && !m.dialogs.space_open));
     w.update_model(|m, cx| m.open_space(Some("F:".into()), cx));
     w.tick_until("the disk asked about is there, empty", |w| w.drawn("space-disk-2"));
     assert!(!w.drawn("space-row-0"));
     w.keys("escape");
-    assert!(w.read(|m| m.gate.is_some() && !m.dialogs.space_open), "Esc comes back to the add dialog");
+    assert!(w.read(|m| m.adding.gate.is_some() && !m.dialogs.space_open), "Esc comes back to the add dialog");
 }
 
 /// Thousands of finished downloads: the rows in sight are drawn, and one of the list's end comes

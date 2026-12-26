@@ -30,8 +30,8 @@ impl AppModel {
     /// What the next one opens on.
     pub(crate) fn open_now(&self) -> Open {
         let words = |(kind, s): (Kind, &Source)| (kind == Kind::Air, s.key().to_owned());
-        let first = self.gate.as_ref().and_then(|g| Some((g.kind, g.source.as_ref()?)));
-        let adding = first.into_iter().chain(self.inbox.iter().map(|(k, s)| (*k, s)));
+        let first = self.adding.gate.as_ref().and_then(|g| Some((g.kind, g.source.as_ref()?)));
+        let adding = first.into_iter().chain(self.adding.inbox.iter().map(|(k, s)| (*k, s)));
         Open {
             stats: self.stats_open,
             search: self.list.search.clone(),

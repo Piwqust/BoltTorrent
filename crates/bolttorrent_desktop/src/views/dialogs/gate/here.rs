@@ -86,7 +86,7 @@ impl GateView {
         self.model.update(cx, |m, cx| {
             // What else was opened with it stays.
             m.leave_gate(&done, cx);
-            if m.gate.is_none() {
+            if m.adding.gate.is_none() {
                 have::show(m, hash, cx);
                 if apart {
                     cx.defer(crate::views::mini::show_main);

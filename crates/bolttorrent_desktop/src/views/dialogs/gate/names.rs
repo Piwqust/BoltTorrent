@@ -713,7 +713,7 @@ impl GateView {
     /// is another one than before.
     pub(super) fn look_there(&mut self, cx: &mut Context<Self>) {
         // On its way out the dialog stays as it was.
-        if self.model.read(cx).gate.is_none() {
+        if self.model.read(cx).adding.gate.is_none() {
             return;
         }
         let wanted = self.can_rename() && !self.one.loading && !self.folder.is_empty();

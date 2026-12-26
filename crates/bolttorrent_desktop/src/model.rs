@@ -22,6 +22,7 @@ mod journal;
 mod air;
 mod folders;
 mod handed;
+mod adding;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -60,6 +61,7 @@ pub use types::{
 };
 pub use start::{OpensWith, StartOptions};
 pub use settings::{Lane, Saving};
+use adding::Adding;
 use details::DetailsPanes;
 use dialogs::{Dialogs, FixesList};
 use handed::Resume;
@@ -87,22 +89,11 @@ pub struct AppModel {
     pub stats_open: bool,
     pub list: ListState,
     pub panes: DetailsPanes,
-    pub gate: Option<Gate>,
-    /// It has a window of its own (`model_gate.rs`).
-    pub gate_apart: bool,
-    /// Dropped or passed files waiting for the add dialog, one after another, with the network
-    /// each was meant for.
-    pub inbox: Vec<(Kind, Source)>,
-    /// Which of the things added together the add dialog shows ("2 of 20"), from 1.
-    pub gate_at: usize,
+    pub adding: Adding,
     pub prefs_file: PrefsFile,
     pub dialogs: Dialogs,
     /// A remote server is saved: Tablo's bar shows the way to it.
     pub remote_saved: bool,
-    /// Links added in this run and the torrents they gave (`views::have`).
-    pub added_links: HashMap<String, String>,
-    /// What a search plugin fetched and the link it was offered under.
-    pub fetched_links: HashMap<String, String>,
     pub fixes: FixesList,
     /// The window is low (`theme::size::low_window`): Tablo's tiles fold.
     pub low: bool,
@@ -174,15 +165,10 @@ impl AppModel {
             stats_open: false,
             list: ListState { view: start.view.unwrap_or(prefs.layout.tablo.view), ..Default::default() },
             panes: DetailsPanes { pane_tab: prefs.layout.classic.pane_tab, ..Default::default() },
-            gate: None,
-            gate_apart: false,
-            inbox: Vec::new(),
-            gate_at: 1,
+            adding: Default::default(),
             prefs_file: PrefsFile::at(prefs_path),
             dialogs: Default::default(),
             remote_saved,
-            added_links: HashMap::new(),
-            fetched_links: HashMap::new(),
             fixes: Default::default(),
             low: false,
             toasts: Vec::new(),
@@ -631,7 +617,7 @@ impl AppModel {
             return;
         }
         // What comes while the dialog is open joins what is in it.
-        let kind = self.gate.as_ref().map_or(self.mode, |g| g.kind);
+        let kind = self.adding.gate.as_ref().map_or(self.mode, |g| g.kind);
         self.receive_as(kind, sources, cx);
     }
 
@@ -644,7 +630,7 @@ impl AppModel {
     pub fn receive_as(&mut self, kind: Kind, sources: Vec<Source>, cx: &mut Context<Self>) {
         let kind = self.open_kind(kind);
         // The dialog opened by hand asks for a torrent: this is it.
-        let asked = self.gate.as_ref().is_some_and(|g| g.source.is_none());
+        let asked = self.adding.gate.as_ref().is_some_and(|g| g.source.is_none());
         if !asked && crate::views::dialogs::quick::skips_dialog(self, kind) {
             // "Show the add dialog" is off: straight to the list with the defaults.
             crate::views::dialogs::quick::add_now(self, sources, cx);
@@ -658,7 +644,7 @@ impl AppModel {
     /// of its own to show.
     pub fn ask_about(&mut self, kind: Kind, sources: Vec<Source>, cx: &mut Context<Self>) {
         let kind = self.open_kind(kind);
-        let fresh = self.gate.is_none();
+        let fresh = self.adding.gate.is_none();
         self.place_gate(fresh, cx);
         if fresh {
             self.uncover_gate();
@@ -671,15 +657,15 @@ impl AppModel {
                 kind,
                 source: Some(source.clone()),
             };
-            if self.gate.as_ref() == Some(&next) || self.inbox.contains(&(kind, source.clone())) {
+            if self.adding.gate.as_ref() == Some(&next) || self.adding.inbox.contains(&(kind, source.clone())) {
                 continue;
             }
-            match &mut self.gate {
+            match &mut self.adding.gate {
                 Some(g) if g.source.is_none() => *g = next,
-                Some(_) => self.inbox.push((kind, source)),
+                Some(_) => self.adding.inbox.push((kind, source)),
                 None => {
-                    self.gate_at = 1;
-                    self.gate = Some(next);
+                    self.adding.at = 1;
+                    self.adding.gate = Some(next);
                 }
             }
         }
@@ -689,17 +675,17 @@ impl AppModel {
     /// The torrents the add dialog is about: a download and the ones that came with it or after
     /// it, or one for Air.
     pub fn gate_sources(&self) -> impl Iterator<Item = &Source> {
-        let downloads = self.gate.as_ref().is_some_and(|g| g.kind == Kind::Intake);
-        let first = self.gate.as_ref().and_then(|g| g.source.as_ref());
-        let rest = self.inbox.iter().filter(move |(k, _)| downloads && *k == Kind::Intake);
+        let downloads = self.adding.gate.as_ref().is_some_and(|g| g.kind == Kind::Intake);
+        let first = self.adding.gate.as_ref().and_then(|g| g.source.as_ref());
+        let rest = self.adding.inbox.iter().filter(move |(k, _)| downloads && *k == Kind::Intake);
         first.into_iter().chain(rest.map(|(_, s)| s))
     }
 
     /// These torrents of the add dialog are dealt with: the rest stays in it (what came while they
     /// were being added too), and with none left it goes. For Air the next one's turn comes.
     pub fn leave_gate(&mut self, done: &[Source], cx: &mut Context<Self>) {
-        self.inbox.retain(|(k, s)| *k != Kind::Intake || !done.contains(s));
-        let Some(gate) = self.gate.as_mut() else {
+        self.adding.inbox.retain(|(k, s)| *k != Kind::Intake || !done.contains(s));
+        let Some(gate) = self.adding.gate.as_mut() else {
             return;
         };
         if gate.kind != Kind::Intake {
@@ -709,9 +695,9 @@ impl AppModel {
             return;
         }
         if gate.source.as_ref().is_some_and(|s| done.contains(s)) {
-            let next = self.inbox.iter().position(|(k, _)| *k == Kind::Intake);
+            let next = self.adding.inbox.iter().position(|(k, _)| *k == Kind::Intake);
             match next {
-                Some(i) => gate.source = Some(self.inbox.remove(i).1),
+                Some(i) => gate.source = Some(self.adding.inbox.remove(i).1),
                 None => return self.open_gate(None, cx),
             }
         }
@@ -720,7 +706,7 @@ impl AppModel {
 
     /// The dialog goes back to its first page: the link in it was wrong.
     pub fn ask_again(&mut self, cx: &mut Context<Self>) {
-        if let Some(gate) = &mut self.gate {
+        if let Some(gate) = &mut self.adding.gate {
             gate.source = None;
             cx.notify();
         }
@@ -728,7 +714,7 @@ impl AppModel {
 
     /// Closes the add dialog and forgets what waits behind it.
     pub fn cancel_all_gates(&mut self, cx: &mut Context<Self>) {
-        self.inbox.clear();
+        self.adding.inbox.clear();
         self.open_gate(None, cx);
     }
 
@@ -759,8 +745,8 @@ impl AppModel {
     /// Opens or closes the add dialog. The downloads in it go with it; what waits for its turn
     /// behind it (Air's come one by one) opens then.
     pub fn open_gate(&mut self, gate: Option<Gate>, cx: &mut Context<Self>) {
-        if self.gate_apart
-            && self.gate.is_some()
+        if self.adding.apart
+            && self.adding.gate.is_some()
             && let Some(g) = &gate
         {
             // At work in a window of its own: what is asked for in this one joins it there.
@@ -769,28 +755,28 @@ impl AppModel {
                 None => self.place_gate(false, cx),
             };
         }
-        let fresh = gate.is_some() || self.gate.is_none();
-        if self.gate.as_ref().is_some_and(|g| g.kind == Kind::Intake) {
-            self.inbox.retain(|(k, _)| *k != Kind::Intake);
+        let fresh = gate.is_some() || self.adding.gate.is_none();
+        if self.adding.gate.as_ref().is_some_and(|g| g.kind == Kind::Intake) {
+            self.adding.inbox.retain(|(k, _)| *k != Kind::Intake);
         }
-        self.gate = match gate {
-            None if !self.inbox.is_empty() => {
-                let (kind, source) = self.inbox.remove(0);
-                self.gate_at += 1;
+        self.adding.gate = match gate {
+            None if !self.adding.inbox.is_empty() => {
+                let (kind, source) = self.adding.inbox.remove(0);
+                self.adding.at += 1;
                 Some(Gate {
                     kind,
                     source: Some(source),
                 })
             }
             g => {
-                self.gate_at = 1;
+                self.adding.at = 1;
                 g.map(|g| Gate {
                     kind: self.open_kind(g.kind),
                     ..g
                 })
             }
         };
-        if self.gate.is_some() {
+        if self.adding.gate.is_some() {
             if fresh {
                 self.place_gate(true, cx);
             }
@@ -804,7 +790,7 @@ impl AppModel {
     /// a darker window that has the keys, where Enter starts a download nobody sees. What is asked
     /// from the dialog itself («Освободить место») comes after it, and stays over it.
     fn uncover_gate(&mut self) {
-        if self.gate_apart {
+        if self.adding.apart {
             return;
         }
         self.dialogs.space_open = false;

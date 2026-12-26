@@ -154,12 +154,12 @@ fn a_torrent_opened_while_another_is_added_is_not_lost(cx: &mut TestAppContext) 
             w.read(|m| m.snap.as_ref().unwrap().torrents.iter().any(|t| t.original_name == "Film.2026"))
         });
         w.frames(5);
-        let asked = w.read(|m| (m.gate.as_ref().and_then(|g| g.source.clone()), m.inbox.len()));
+        let asked = w.read(|m| (m.adding.gate.as_ref().and_then(|g| g.source.clone()), m.adding.inbox.len()));
         assert_eq!(asked, (Some(same), 0), "{look:?}");
         until(&mut w, "its files", |w| w.drawn("g-go") || w.drawn("g-file-0"));
         w.keys("escape");
         w.frames(2);
-        assert!(w.read(|m| m.gate.is_none()));
+        assert!(w.read(|m| m.adding.gate.is_none()));
     }
 }
 

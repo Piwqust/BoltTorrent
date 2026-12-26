@@ -251,7 +251,7 @@ impl GateView {
 
     /// What the dialog is open for, if this is the one that is.
     fn gate<'m>(&self, m: &'m AppModel) -> Option<&'m Gate> {
-        m.gate.as_ref().filter(|_| m.gate_apart == self.apart)
+        m.adding.gate.as_ref().filter(|_| m.adding.apart == self.apart)
     }
 
     /// By how much its window is too low for the dialog, or, below zero, too high. None before it
@@ -443,13 +443,13 @@ impl GateView {
         if self.kind == kind {
             return;
         }
-        if self.model.read(cx).inbox.iter().any(|(k, _)| *k == self.kind) {
+        if self.model.read(cx).adding.inbox.iter().any(|(k, _)| *k == self.kind) {
             // Those that came with it go the same way: a list, or one after another.
             return self.send_all(kind, cx);
         }
         self.kind = kind;
         self.model.update(cx, |m, cx| {
-            if let Some(gate) = &mut m.gate {
+            if let Some(gate) = &mut m.adding.gate {
                 gate.kind = kind;
             }
             cx.notify();
@@ -1257,7 +1257,7 @@ impl Render for GateView {
         // Air's others wait for their turn.
         let (at_now, waiting) = {
             let m = self.model.read(cx);
-            (m.gate_at, if air { m.inbox.len() } else { 0 })
+            (m.adding.at, if air { m.adding.inbox.len() } else { 0 })
         };
         let (title, sub) = if self.on_list() {
             self.list_head()

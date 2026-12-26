@@ -2303,7 +2303,7 @@ pub(crate) fn apply_shell_task(task: Task, m: &mut AppModel, cx: &mut Context<Ap
         Task::Add | Task::Magnet => {
             if let Some(source) = magnet.as_deref().and_then(source_of) {
                 m.receive(vec![source], cx);
-            } else if m.gate.is_none() {
+            } else if m.adding.gate.is_none() {
                 m.open_gate(
                     Some(Gate {
                         kind: m.mode,

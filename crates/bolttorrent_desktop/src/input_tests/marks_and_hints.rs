@@ -335,7 +335,7 @@ fn the_empty_classic_pane_offers_the_ways_to_add_a_torrent(cx: &mut TestAppConte
         );
     }
     w.click_at("cl-way-link-go");
-    assert!(w.read(|m| m.gate.as_ref().is_some_and(|g| g.source.is_none())), "«Добавить по ссылке…»");
+    assert!(w.read(|m| m.adding.gate.as_ref().is_some_and(|g| g.source.is_none())), "«Добавить по ссылке…»");
     w.update_model(|m, cx| m.open_links(None, cx));
     w.click_at("cl-way-search-go");
     assert!(w.read(|m| m.dialogs.search_open), "«Открыть Поиск»");

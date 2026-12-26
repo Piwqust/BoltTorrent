@@ -70,10 +70,10 @@ fn an_incoming_torrent_is_asked_about_in_sight(cx: &mut TestAppContext) {
             w.update_model(|m, cx| m.take_incoming(&[MAGNET.to_owned()], cx));
             w.frames(3);
             assert!(w.drawn("g-start"), "{what}");
-            assert!(w.read(|m| m.gate.is_some() && !m.gate_covered() && !m.dialogs.keys_open), "{what}");
+            assert!(w.read(|m| m.adding.gate.is_some() && !m.gate_covered() && !m.dialogs.keys_open), "{what}");
             w.keys("escape");
             w.frames(3);
-            assert!(w.read(|m| m.gate.is_none()), "{what}: Esc is the add dialog's");
+            assert!(w.read(|m| m.adding.gate.is_none()), "{what}: Esc is the add dialog's");
             // Whatever is under it goes by Esc too, and the arrows are the list's again.
             for _ in 0..3 {
                 if w.read(|m| m.modal_open() || m.fixes.open) {
@@ -104,10 +104,10 @@ fn a_question_is_answered_before_an_incoming_torrent(cx: &mut TestAppContext) {
     w.frames(3);
     w.keys("enter");
     w.frames(3);
-    assert!(w.read(|m| m.win.confirm.is_none() && m.list.search == "answered" && m.gate.is_some()));
+    assert!(w.read(|m| m.win.confirm.is_none() && m.list.search == "answered" && m.adding.gate.is_some()));
     assert_eq!(w.read(|m| m.snap.as_ref().unwrap().torrents.len()), n);
     w.keys("escape");
-    assert!(w.read(|m| m.gate.is_none()), "then the keys are the add dialog's");
+    assert!(w.read(|m| m.adding.gate.is_none()), "then the keys are the add dialog's");
 }
 
 // ---- Classic's table under the hand --------------------------------------------------------------

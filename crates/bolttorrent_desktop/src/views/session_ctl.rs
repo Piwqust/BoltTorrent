@@ -182,8 +182,8 @@ pub fn set_locked(m: &mut AppModel, locked: bool, cx: &mut Context<AppModel>) {
     m.win.locked = locked;
     if locked {
         // The torrent in the add dialog goes back to those that wait: it comes again first.
-        if let Some(Gate { kind, source: Some(s) }) = m.gate.take() {
-            m.inbox.insert(0, (kind, s));
+        if let Some(Gate { kind, source: Some(s) }) = m.adding.gate.take() {
+            m.adding.inbox.insert(0, (kind, s));
         }
         // Nothing of the window shows over the lock.
         m.close_all_dialogs(cx);
@@ -194,7 +194,7 @@ pub fn set_locked(m: &mut AppModel, locked: bool, cx: &mut Context<AppModel>) {
     }
     if !locked {
         let held = std::mem::take(&mut m.win.held);
-        if m.gate.is_none() && !m.inbox.is_empty() {
+        if m.adding.gate.is_none() && !m.adding.inbox.is_empty() {
             m.open_gate(None, cx);
         }
         for h in &held {

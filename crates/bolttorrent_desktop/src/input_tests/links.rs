@@ -48,11 +48,11 @@ fn a_pasted_link_to_a_file_is_downloaded(cx: &mut TestAppContext) {
         w.keys("ctrl-v");
         w.frames(2);
         w.keys("enter");
-        assert!(w.read(|m| m.gate.is_some()), "nothing goes before the address has answered");
+        assert!(w.read(|m| m.adding.gate.is_some()), "nothing goes before the address has answered");
         w.tick_until("the folder can be chosen", |w| w.drawn("g-more"));
         w.tick_until("it is known", |w| {
             w.keys("enter");
-            w.read(|m| m.gate.is_none())
+            w.read(|m| m.adding.gate.is_none())
         });
         w.tick_until("it is in the list", |w| {
             w.read(|m| m.snap.as_ref().unwrap().torrents.iter().any(|t| t.name.contains("setup.zip")))
@@ -63,7 +63,7 @@ fn a_pasted_link_to_a_file_is_downloaded(cx: &mut TestAppContext) {
         w.keys("ctrl-v");
         w.tick_until("the dialog leads to it", |w| {
             w.keys("enter");
-            w.read(|m| m.gate.is_none())
+            w.read(|m| m.adding.gate.is_none())
         });
         let same = w.read(|m| m.snap.as_ref().unwrap().torrents.iter().filter(|t| t.name.contains("setup.zip")).count());
         assert_eq!(same, 1);

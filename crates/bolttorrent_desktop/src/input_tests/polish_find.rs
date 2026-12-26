@@ -121,10 +121,10 @@ fn the_results_are_walked_with_the_keys(cx: &mut TestAppContext) {
     w.keys("up");
     assert!(in_box(&mut w), "up from the first row");
     w.keys("down enter");
-    assert!(w.read(|m| m.gate.is_some() && m.dialogs.search_open), "the add dialog opens over the results");
+    assert!(w.read(|m| m.adding.gate.is_some() && m.dialogs.search_open), "the add dialog opens over the results");
     w.keys("escape");
     w.frames(2);
-    assert!(w.read(|m| m.gate.is_none() && m.dialogs.search_open), "Cancel gives the results back");
+    assert!(w.read(|m| m.adding.gate.is_none() && m.dialogs.search_open), "Cancel gives the results back");
     assert!(w.drawn("sx-r-0"));
     // The menu of the row from the keyboard; Esc closes it alone.
     // The second one is in the demo's list, the third is not.
@@ -154,14 +154,14 @@ fn a_result_taken_at_once_is_in_the_list(cx: &mut TestAppContext) {
         w.read(|m| m.snap.as_ref().map_or(0, |s| s.torrents.len()) > before)
     });
     w.frames(2);
-    assert!(w.read(|m| m.dialogs.search_open && m.gate.is_none()));
-    assert!(w.read(|m| !m.added_links.is_empty()), "known by its link");
+    assert!(w.read(|m| m.dialogs.search_open && m.adding.gate.is_none()));
+    assert!(w.read(|m| !m.adding.added_links.is_empty()), "known by its link");
     // Enter on it now shows it in the list instead of adding it again.
     w.keys("enter");
     w.frames(2);
     let (open, picked) = w.read(|m| (m.dialogs.search_open, m.list.selected.get(m.mode).clone()));
     assert!(!open, "the window gives way to the list");
-    let hash = w.read(|m| m.added_links.values().next().cloned());
+    let hash = w.read(|m| m.adding.added_links.values().next().cloned());
     assert_eq!(picked.map(|h| h.to_ascii_lowercase()), hash);
 }
 
@@ -219,10 +219,10 @@ fn the_articles_are_found_and_walked_with_the_keys(cx: &mut TestAppContext) {
     assert!(w.drawn("rss-it-1") && !w.drawn("rss-it-2"), "two items have these words");
     w.keys("down enter");
     w.frames(2);
-    assert!(w.read(|m| m.gate.is_some() && m.dialogs.rss_open));
+    assert!(w.read(|m| m.adding.gate.is_some() && m.dialogs.rss_open));
     w.keys("escape");
     w.frames(2);
-    assert!(w.read(|m| m.gate.is_none() && m.dialogs.rss_open), "the feeds are still there");
+    assert!(w.read(|m| m.adding.gate.is_none() && m.dialogs.rss_open), "the feeds are still there");
     w.keys("shift-f10");
     w.frames(3);
     assert!(w.drawn("rss-m-get-now"));
@@ -468,12 +468,12 @@ fn plugins_dropped_on_where_to_search_go_in(cx: &mut TestAppContext) {
     for id in ["one_site", "two_site"] {
         assert!(there.iter().any(|p| p.id == id), "{id}");
     }
-    assert!(w.read(|m| m.gate.is_none() && m.dialogs.plugins_open));
+    assert!(w.read(|m| m.adding.gate.is_none() && m.dialogs.plugins_open));
     w.click_at("src-refused-x");
     w.frames(2);
     assert!(!w.drawn("src-refused"));
     assert!(!let_go(&mut w, &["D:\\new\\ubuntu.torrent"]), "that is no plugin");
-    assert!(w.read(|m| m.gate.is_some()), "the add dialog comes over it");
+    assert!(w.read(|m| m.adding.gate.is_some()), "the add dialog comes over it");
 }
 
 /// From the keyboard alone: an item, its menu, the page, Enter. And a rule that would take

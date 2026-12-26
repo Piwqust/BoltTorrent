@@ -412,9 +412,9 @@ impl GateView {
     pub(super) fn send_all(&mut self, kind: Kind, cx: &mut Context<Self>) {
         self.leave_page(cx);
         self.model.update(cx, |m, cx| {
-            let from = m.gate.as_ref().map(|g| g.kind);
-            m.gate = m.gate.take().map(|g| Gate { kind, ..g });
-            for (k, _) in m.inbox.iter_mut().filter(|(k, _)| Some(*k) == from) {
+            let from = m.adding.gate.as_ref().map(|g| g.kind);
+            m.adding.gate = m.adding.gate.take().map(|g| Gate { kind, ..g });
+            for (k, _) in m.adding.inbox.iter_mut().filter(|(k, _)| Some(*k) == from) {
                 *k = kind;
             }
             cx.notify();

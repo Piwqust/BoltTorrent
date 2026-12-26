@@ -131,7 +131,7 @@ impl AppModel {
                 self.opens.gate_folder_name = o.folder_name.clone();
                 self.opens.gate_folder = o.folder.clone();
                 self.opens.gate_names = o.rename.clone();
-                self.gate = Some(Gate {
+                self.adding.gate = Some(Gate {
                     kind: self.mode,
                     source: (!o.src_none).then(|| {
                         let file = "C:\\Users\\you\\Downloads\\Fedora-Workstation-Live-43.torrent";
@@ -254,7 +254,7 @@ impl AppModel {
             _ => {}
         }
         if own.is_some() {
-            self.gate_apart = true;
+            self.adding.apart = true;
         }
         if let Some(v) = o.view {
             self.list.view = v;

@@ -639,7 +639,7 @@ fn ctrl_v_pastes_into_the_list_search_tablo(cx: &mut TestAppContext) {
     w.keys("ctrl-v");
     assert_eq!(search.value(&mut w.cx), MAGNET);
     assert!(
-        w.read(|m| m.gate.is_none()),
+        w.read(|m| m.adding.gate.is_none()),
         "Ctrl+V in a text box opens nothing"
     );
 }
@@ -650,7 +650,7 @@ fn ctrl_v_outside_a_text_box_still_adds_the_link(cx: &mut TestAppContext) {
     w.clip(MAGNET);
     w.keys("ctrl-v");
     assert!(
-        w.read(|m| m.gate.is_some()),
+        w.read(|m| m.adding.gate.is_some()),
         "a magnet pasted on the window opens the add dialog"
     );
 }
@@ -687,7 +687,7 @@ fn ctrl_v_on_the_focused_list_adds_the_link_in_both_looks(cx: &mut TestAppContex
         w.clip(MAGNET);
         w.keys("ctrl-v");
         assert!(
-            w.read(|m| m.gate.is_some()),
+            w.read(|m| m.adding.gate.is_some()),
             "{look:?}: a magnet pasted on the list opens the add dialog"
         );
     }
@@ -782,7 +782,7 @@ fn shortcuts_work_again_after_a_dialog_with_a_focused_box_closes(cx: &mut TestAp
     w.click(&link);
     w.keys("escape");
     assert!(
-        w.read(|m| m.gate.is_none()),
+        w.read(|m| m.adding.gate.is_none()),
         "Esc in the box closes the dialog"
     );
     // The dialog has gone with the focused box: the window keeps the keys.
@@ -2256,7 +2256,7 @@ fn what_windows_hands_over_comes_before_the_remembered_torrent(cx: &mut TestAppC
     let opened = || crate::api::BackendEvent::Opened(vec![magnet.to_owned()]);
     let mut w = start(cx, Look::Tablo, last(Kind::Intake, old), StartOptions::default());
     w.update_model(|m, cx| m.on_event(opened(), cx));
-    assert!(w.read(|m| m.gate.as_ref().is_some_and(|g| g.source.is_some())));
+    assert!(w.read(|m| m.adding.gate.as_ref().is_some_and(|g| g.source.is_some())));
     // "Show the add dialog" off: straight in.
     for picked in [false, true] {
         let mut w = start(cx, Look::Tablo, last(Kind::Intake, old), StartOptions::default());
@@ -2328,7 +2328,7 @@ fn the_open_torrent_is_saved_when_the_clicks_rest(cx: &mut TestAppContext) {
 fn the_trays_add_opens_the_add_dialog(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Classic);
     w.update_model(|m, cx| crate::app::apply_shell_task(crate::shell::Task::Add, m, cx));
-    assert!(w.read(|m| m.gate.as_ref().is_some_and(|g| g.source.is_none())));
+    assert!(w.read(|m| m.adding.gate.as_ref().is_some_and(|g| g.source.is_none())));
 }
 
 /// "Ask before quitting" counts what works in both networks, not only in the open tab.
@@ -2423,7 +2423,7 @@ fn what_comes_under_the_lock_waits_for_the_password(cx: &mut TestAppContext) {
         w.update_model(|m, cx| crate::app::apply_shell_task(crate::shell::Task::Rss, m, cx));
         w.update_model(crate::views::session_ctl::ask_exit);
         assert!(
-            w.read(|m| m.gate.is_none() && !m.dialogs.rss_open && m.win.confirm.is_none()),
+            w.read(|m| m.adding.gate.is_none() && !m.dialogs.rss_open && m.win.confirm.is_none()),
             "{look:?}: nothing opens under the lock"
         );
         let pass = w.find(&["Password", "Пароль"]);
@@ -2435,7 +2435,7 @@ fn what_comes_under_the_lock_waits_for_the_password(cx: &mut TestAppContext) {
         w.type_text(PASS);
         w.keys("enter");
         assert!(w.read(|m| !m.win.locked), "{look:?}");
-        assert!(w.read(|m| m.win.held.is_empty() && m.gate.is_some() && m.dialogs.rss_open));
+        assert!(w.read(|m| m.win.held.is_empty() && m.adding.gate.is_some() && m.dialogs.rss_open));
         assert!(w.read(|m| m.win.confirm.is_some()), "{look:?}: now it asks about quitting");
     }
 }
@@ -2450,10 +2450,10 @@ fn the_lock_keeps_the_torrents_waiting_to_be_added(cx: &mut TestAppContext) {
     let all = links.clone();
     w.update_model(|m, cx| m.receive_as(Kind::Intake, all, cx));
     lock(&mut w);
-    assert!(w.read(|m| m.gate.is_none()));
+    assert!(w.read(|m| m.adding.gate.is_none()));
     w.update_model(|m, cx| crate::views::session_ctl::set_locked(m, false, cx));
-    assert_eq!(w.read(|m| m.gate.as_ref().and_then(|g| g.source.clone())), Some(links[0].clone()));
-    assert_eq!(w.read(|m| m.inbox.len()), 1, "once each");
+    assert_eq!(w.read(|m| m.adding.gate.as_ref().and_then(|g| g.source.clone())), Some(links[0].clone()));
+    assert_eq!(w.read(|m| m.adding.inbox.len()), 1, "once each");
 }
 
 /// Locked at the last exit: the window opens locked, before anything of the list is drawn, and
@@ -2592,8 +2592,8 @@ fn a_torrent_for_air_waits_behind_the_downloads(cx: &mut TestAppContext) {
         } else {
             w.click_at("g-cancel");
         }
-        let gate = |w: &mut Win| w.read(|m| m.gate.clone().map(|g| (g.kind, g.source.unwrap())));
+        let gate = |w: &mut Win| w.read(|m| m.adding.gate.clone().map(|g| (g.kind, g.source.unwrap())));
         assert_eq!(gate(&mut w), Some((Kind::Air, file(3))), "{esc}");
-        assert_eq!(w.read(|m| m.inbox.len()), 1);
+        assert_eq!(w.read(|m| m.adding.inbox.len()), 1);
     }
 }

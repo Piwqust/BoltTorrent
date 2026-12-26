@@ -239,7 +239,7 @@ fn a_torrent_goes_to_the_half_it_is_dropped_on(cx: &mut TestAppContext) {
             assert!(w.drawn("drop-left") && w.drawn("drop-right"), "{look:?}");
             w.let_go(at);
             assert!(!w.drawn("drop-left"), "{look:?}: gone once let go");
-            let gate = w.read(|m| m.gate.as_ref().map(|g| (g.kind, g.source.clone())));
+            let gate = w.read(|m| m.adding.gate.as_ref().map(|g| (g.kind, g.source.clone())));
             assert_eq!(
                 gate,
                 Some((kind, Some(Source::File(TORRENT.into())))),
@@ -260,7 +260,7 @@ fn a_folder_is_only_seeded(cx: &mut TestAppContext) {
         w.drag_in(dir, left());
         w.let_go(left());
         assert!(
-            w.read(|m| m.gate.is_none() && !m.dialogs.create_open),
+            w.read(|m| m.adding.gate.is_none() && !m.dialogs.create_open),
             "{look:?}: nothing opens"
         );
         assert_eq!(w.read(|m| m.toasts.len()), 1, "{look:?}: it says why");
@@ -269,7 +269,7 @@ fn a_folder_is_only_seeded(cx: &mut TestAppContext) {
         let mut w = open(cx, look);
         w.drag_in(dir, left());
         w.let_go(right());
-        assert!(w.read(|m| m.dialogs.create_open && m.gate.is_none()), "{look:?}");
+        assert!(w.read(|m| m.dialogs.create_open && m.adding.gate.is_none()), "{look:?}");
         // The folder is chosen and it is to be seeded: nothing more to fill in.
         w.click_at("cr-go");
         assert!(w.cx.did_prompt_for_new_path(), "{look:?}");
@@ -291,7 +291,7 @@ fn the_halves_go_when_the_files_leave(cx: &mut TestAppContext) {
     w.cx.simulate_event(FileDropEvent::Exited);
     w.settle();
     assert!(!w.drawn("drop-left"));
-    assert!(w.read(|m| m.gate.is_none()));
+    assert!(w.read(|m| m.adding.gate.is_none()));
 }
 
 /// The add dialog that waits for a .torrent takes the one dropped on it, and the next one joins it.
@@ -313,13 +313,13 @@ fn an_open_dialog_keeps_its_own_drop(cx: &mut TestAppContext) {
     w.let_go(right());
     assert!(!w.drawn("drop-whole"));
     assert_eq!(
-        w.read(|m| m.gate.as_ref().map(|g| g.kind)),
+        w.read(|m| m.adding.gate.as_ref().map(|g| g.kind)),
         Some(Kind::Intake)
     );
-    assert!(w.read(|m| m.inbox.is_empty()), "the dialog took it");
+    assert!(w.read(|m| m.adding.inbox.is_empty()), "the dialog took it");
     w.drag_in("D:\\second.torrent", right());
     w.let_go(right());
-    assert_eq!(w.read(|m| m.inbox.len()), 1, "the second joins it");
+    assert_eq!(w.read(|m| m.adding.inbox.len()), 1, "the second joins it");
 }
 
 /// «Создать .torrent» takes a folder dropped on it, the add dialog says it cannot, and a dialog
@@ -343,7 +343,7 @@ fn a_folder_dropped_on_a_dialog(cx: &mut TestAppContext) {
     w.drag_in(&dir, left());
     assert!(w.drawn("drop-whole"));
     w.let_go(left());
-    assert!(w.read(|m| !m.dialogs.create_open && m.gate.is_some() && m.toasts.len() == 1));
+    assert!(w.read(|m| !m.dialogs.create_open && m.adding.gate.is_some() && m.toasts.len() == 1));
 
     let mut w = open(cx, Look::Tablo);
     w.update_model(|m, cx| m.open_settings(true, None, cx));
