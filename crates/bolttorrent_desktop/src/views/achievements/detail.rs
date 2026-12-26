@@ -229,7 +229,7 @@ pub fn panel(
     }
     let state = {
         let today = crate::clock::local().date_naive();
-        state(of, &model.read(cx).daily, today, p)
+        state(of, &model.read(cx).charts.daily, today, p)
     };
     let steps = steps(of, stage, p, cx);
     let (on_hover, on_press) = (stage.clone(), stage.clone());

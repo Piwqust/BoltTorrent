@@ -113,7 +113,7 @@ fn a_try_is_stopped(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_removed_vpn_comes_back(cx: &mut TestAppContext) {
     let mut w = page(cx, Scenario::VpnOn, Prefs::default());
-    w.update_model(|m, _| drop(m.backend().add_vpn_file(PathBuf::from("/tmp/spare.conf"))));
+    w.update_model(|m, _| drop(m.backend().vpn().add_file(PathBuf::from("/tmp/spare.conf"))));
     until(&mut w, "the spare one", |w| w.drawn("set-vpn-del-1"));
     press(&mut w, "set-vpn-del-1");
     until(&mut w, "it is gone", |w| !w.drawn("set-vpn-del-1"));
@@ -218,7 +218,7 @@ fn a_switch_with_nothing_to_turn_on_leads_on(cx: &mut TestAppContext) {
     assert!(w.drawn("set-vpn-use-0") && !w.drawn("set-vpn-way-0-error"), "nobody chose one yet");
 
     // The last one is a program that is off now.
-    w.update_model(|m, _| drop(m.backend().set_intake_adapter(Some("work".into()))));
+    w.update_model(|m, _| drop(m.backend().network().set_intake_adapter(Some("work".into()))));
     until(&mut w, "through it, and it is off", |w| w.drawn("set-vpn-how-lost"));
     w.click_at("set-vpn-off");
     until(&mut w, "the question", |w| w.drawn("confirm-ok"));
@@ -353,7 +353,7 @@ fn a_file_is_used_at_once_and_a_wrong_one_is_told_of(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.open_settings(false, None, cx));
     w.update_model(|m, cx| m.take_vpn_file(PathBuf::from("/tmp/wrong.conf"), cx));
     until(&mut w, "what is wrong with it", |w| w.drawn("set-vpn-file-error"));
-    assert_eq!(w.read(|m| m.settings_section), SettingsSection::Vpn);
+    assert_eq!(w.read(|m| m.dialogs.settings_section), SettingsSection::Vpn);
     assert_eq!(through(&mut w), (None, None));
     w.update_model(|m, cx| m.take_vpn_file(PathBuf::from("/tmp/se-sto.conf"), cx));
     until(&mut w, "through it", |w| w.read(|m| m.snap.as_ref().unwrap().through.as_deref() == Some("se-sto")));
@@ -384,7 +384,7 @@ fn a_proxy_is_typed_in(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn downloads_over_wifi_are_not_called_hidden(cx: &mut TestAppContext) {
     let mut w = page(cx, Scenario::Vpns, Prefs::default());
-    w.update_model(|m, _| drop(m.backend().set_intake_adapter(Some("Wi-Fi".into()))));
+    w.update_model(|m, _| drop(m.backend().network().set_intake_adapter(Some("Wi-Fi".into()))));
     until(&mut w, "bound", |w| through(w).0.as_deref() == Some("Wi-Fi"));
     w.frames(3);
     assert!(!w.drawn("set-vpn-off") && !w.drawn("set-vpn-kill"));
@@ -401,16 +401,16 @@ fn the_system_can_be_asked_for_names_only_past_an_ordinary_adapter(cx: &mut Test
     w.section(SettingsSection::Network);
     until(&mut w, "the page", |w| w.drawn("set-intake-adapter-sel"));
     let system = |w: &mut Win| {
-        w.read(|m| futures::executor::block_on(m.backend().net_extras())).unwrap().settings.system_dns
+        w.read(|m| futures::executor::block_on(m.backend().network().net_extras())).unwrap().settings.system_dns
     };
     assert!(!w.drawn("set-net-sysdns") && !system(&mut w));
-    w.update_model(|m, _| drop(m.backend().set_intake_adapter(Some("Wi-Fi".into()))));
+    w.update_model(|m, _| drop(m.backend().network().set_intake_adapter(Some("Wi-Fi".into()))));
     until(&mut w, "the switch", |w| w.drawn("set-net-sysdns"));
     w.click_at("set-net-sysdns");
     until(&mut w, "the engine has it", system);
     // A VPN's adapter, and one that is not there now.
     for name in ["Tailscale", "Wi-Fi", "work"] {
-        w.update_model(|m, _| drop(m.backend().set_intake_adapter(Some(name.into()))));
+        w.update_model(|m, _| drop(m.backend().network().set_intake_adapter(Some(name.into()))));
         until(&mut w, name, |w| w.drawn("set-net-sysdns") == (name == "Wi-Fi"));
     }
 }
@@ -431,6 +431,6 @@ fn a_vpn_that_is_gone_is_told_of_by_name(cx: &mut TestAppContext) {
     assert!(f.net == Kind::Intake && f.title.contains("nl-ams"));
     w.update_model(|m, cx| m.open_settings(false, None, cx));
     w.update_model(|m, cx| m.open_connection(cx));
-    assert_eq!(w.read(|m| m.settings_section), SettingsSection::Vpn, "the title leads there");
+    assert_eq!(w.read(|m| m.dialogs.settings_section), SettingsSection::Vpn, "the title leads there");
     set_lang(Lang::En);
 }

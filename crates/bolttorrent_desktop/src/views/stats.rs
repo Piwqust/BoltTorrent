@@ -362,7 +362,7 @@ impl StatsView {
     fn export(&mut self, cx: &mut Context<Self>) {
         let m = self.model.read(cx);
         let flow = m.prefs.stats.flow;
-        let csv = data::csv(&m.daily, flow);
+        let csv = data::csv(&m.charts.daily, flow);
         let what = match flow {
             Flow::All => "daily",
             Flow::Up => "daily-sent",
@@ -837,7 +837,7 @@ impl Render for StatsView {
         self.guard_focus(window, cx);
 
         if !self.start_hover_taken
-            && let Some(hover) = self.model.read(cx).stats_hover.as_deref()
+            && let Some(hover) = self.model.read(cx).opens.stats_hover.as_deref()
         {
             let (column, hour) = start_hover(hover);
             self.hours_hover = hour;
@@ -849,9 +849,9 @@ impl Render for StatsView {
         let (daily, archive, given, snap, achievements, modal, prefs) = {
             let m = self.model.read(cx);
             (
-                m.daily.clone(),
-                m.daily_archive.clone(),
-                m.given.clone(),
+                m.charts.daily.clone(),
+                m.charts.daily_archive.clone(),
+                m.charts.given.clone(),
                 m.snap.clone(),
                 m.awards(),
                 m.modal_open(),

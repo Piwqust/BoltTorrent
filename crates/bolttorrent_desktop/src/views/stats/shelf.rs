@@ -24,7 +24,7 @@ impl Now {
         let local = crate::clock::local();
         let up_since = m.snap.as_deref().and_then(|s| s.air_reach.up_since_unix);
         Now {
-            streak: super::summarize(&m.daily, &m.daily_archive, local.date_naive()).1,
+            streak: super::summarize(&m.charts.daily, &m.charts.daily_archive, local.date_naive()).1,
             air: up_since.map_or(0, |since| (local.timestamp().max(0) as u64).saturating_sub(since)),
         }
     }

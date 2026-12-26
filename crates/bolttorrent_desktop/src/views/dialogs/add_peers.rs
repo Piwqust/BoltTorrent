@@ -120,7 +120,7 @@ impl AddPeersView {
         let air = model.read(cx).kind_of(&hash) == Some(Kind::Air);
         let total = lines.len();
         let task = model.update(cx, |m, cx| {
-            let call = m.backend().add_peers(&hash, lines);
+            let call = m.backend().swarm().add_peers(&hash, lines);
             m.act(
                 L("Couldn't add peers", "Не удалось добавить пиров"),
                 call,
@@ -175,7 +175,7 @@ impl Render for AddPeersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::colors(cx);
         let m = self.model.read(cx);
-        let hash = m.add_peers_for.clone();
+        let hash = m.dialogs.add_peers_for.clone();
         let t = hash.as_deref().and_then(|h| m.torrent(h)).cloned();
         let open = t.is_some();
         let opened = self.focus.sync(open, window, cx);

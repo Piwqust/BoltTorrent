@@ -280,7 +280,7 @@ fn open_handed(
     prefs.appearance.motion = crate::appearance::MotionPref::Reduced;
     let model = cx.new(|cx| {
         let mut m = AppModel::new_with_prefs(backend, prefs, None, start, cx);
-        m.handed = handed;
+        m.resume.handed = handed;
         m
     });
     let m = model.clone();
@@ -632,14 +632,14 @@ fn ctrl_v_pastes_into_the_list_search_tablo(cx: &mut TestAppContext) {
     w.clip("ubuntu");
     w.keys("ctrl-v");
     assert_eq!(search.value(&mut w.cx), "ubuntu");
-    assert_eq!(w.read(|m| m.search.clone()), "ubuntu");
+    assert_eq!(w.read(|m| m.list.search.clone()), "ubuntu");
     // A magnet link on the clipboard is still text in a text box: no add dialog.
     w.keys("ctrl-a");
     w.clip(MAGNET);
     w.keys("ctrl-v");
     assert_eq!(search.value(&mut w.cx), MAGNET);
     assert!(
-        w.read(|m| m.gate.is_none()),
+        w.read(|m| m.adding.gate.is_none()),
         "Ctrl+V in a text box opens nothing"
     );
 }
@@ -650,7 +650,7 @@ fn ctrl_v_outside_a_text_box_still_adds_the_link(cx: &mut TestAppContext) {
     w.clip(MAGNET);
     w.keys("ctrl-v");
     assert!(
-        w.read(|m| m.gate.is_some()),
+        w.read(|m| m.adding.gate.is_some()),
         "a magnet pasted on the window opens the add dialog"
     );
 }
@@ -687,7 +687,7 @@ fn ctrl_v_on_the_focused_list_adds_the_link_in_both_looks(cx: &mut TestAppContex
         w.clip(MAGNET);
         w.keys("ctrl-v");
         assert!(
-            w.read(|m| m.gate.is_some()),
+            w.read(|m| m.adding.gate.is_some()),
             "{look:?}: a magnet pasted on the list opens the add dialog"
         );
     }
@@ -712,7 +712,7 @@ fn ctrl_v_pastes_into_a_dialog_text_area(cx: &mut TestAppContext) {
     assert_eq!(area.value(&mut w.cx), "");
     w.keys("ctrl-z");
     assert_eq!(area.value(&mut w.cx), MAGNET);
-    assert!(w.read(|m| m.add_peers_for.is_some()), "the dialog stays open");
+    assert!(w.read(|m| m.dialogs.add_peers_for.is_some()), "the dialog stays open");
 }
 
 #[gpui_kit::test]
@@ -740,10 +740,10 @@ fn ctrl_v_pastes_into_the_classic_filter(cx: &mut TestAppContext) {
     assert!(find.focused(&mut w.cx));
     w.clip("fedora");
     w.keys("ctrl-v");
-    assert_eq!(w.read(|m| m.search.clone()), "fedora");
+    assert_eq!(w.read(|m| m.list.search.clone()), "fedora");
     // Esc empties it and goes back to the table.
     w.keys("escape");
-    assert_eq!(w.read(|m| m.search.clone()), "");
+    assert_eq!(w.read(|m| m.list.search.clone()), "");
     assert!(!find.focused(&mut w.cx));
 }
 
@@ -753,9 +753,9 @@ fn escape_in_the_list_search_empties_it(cx: &mut TestAppContext) {
     let search = w.find(&["Find in the list", "Найти в списке"]);
     w.click(&search);
     w.type_text("arch");
-    assert_eq!(w.read(|m| m.search.clone()), "arch");
+    assert_eq!(w.read(|m| m.list.search.clone()), "arch");
     w.keys("escape");
-    assert_eq!(w.read(|m| m.search.clone()), "");
+    assert_eq!(w.read(|m| m.list.search.clone()), "");
 }
 
 #[gpui_kit::test]
@@ -765,13 +765,13 @@ fn escape_closes_only_the_dialog_on_top(cx: &mut TestAppContext) {
     // Its "Plugins…" button opens the plugins dialog over it.
     w.update_model(|m, cx| m.open_plugins(true, cx));
     w.keys("escape");
-    let (plugins, search) = w.read(|m| (m.plugins_open, m.search_open));
+    let (plugins, search) = w.read(|m| (m.dialogs.plugins_open, m.dialogs.search_open));
     assert!(
         !plugins && search,
         "plugins open: {plugins}, search open: {search}"
     );
     w.keys("escape");
-    assert!(w.read(|m| !m.search_open));
+    assert!(w.read(|m| !m.dialogs.search_open));
 }
 
 #[gpui_kit::test]
@@ -782,13 +782,13 @@ fn shortcuts_work_again_after_a_dialog_with_a_focused_box_closes(cx: &mut TestAp
     w.click(&link);
     w.keys("escape");
     assert!(
-        w.read(|m| m.gate.is_none()),
+        w.read(|m| m.adding.gate.is_none()),
         "Esc in the box closes the dialog"
     );
     // The dialog has gone with the focused box: the window keeps the keys.
     w.keys("ctrl-k");
     assert!(
-        w.read(|m| m.search_open),
+        w.read(|m| m.dialogs.search_open),
         "Ctrl+K opens the search afterwards"
     );
 }
@@ -845,7 +845,7 @@ fn escape_closes_a_question_before_the_dialog_under_it(cx: &mut TestAppContext) 
     });
     w.keys("escape");
     assert!(
-        w.read(|m| m.win.confirm.is_none() && m.settings_open),
+        w.read(|m| m.win.confirm.is_none() && m.dialogs.settings_open),
         "Esc answers the question on top and leaves Settings open"
     );
     // With the focus nowhere in the question (the window's own), the same.
@@ -865,7 +865,7 @@ fn escape_closes_a_question_before_the_dialog_under_it(cx: &mut TestAppContext) 
     w.settle();
     w.keys("escape");
     assert!(
-        w.read(|m| m.win.confirm.is_none() && m.settings_open),
+        w.read(|m| m.win.confirm.is_none() && m.dialogs.settings_open),
         "Esc reaching the window answers the question first"
     );
 }
@@ -874,7 +874,7 @@ fn escape_closes_a_question_before_the_dialog_under_it(cx: &mut TestAppContext) 
 fn the_palette_runs_what_is_typed_and_pasted(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     w.keys("ctrl-p");
-    assert!(w.read(|m| m.palette_open));
+    assert!(w.read(|m| m.dialogs.palette_open));
     w.clip("RSS");
     w.keys("ctrl-v");
     let pal = w.find(&[
@@ -884,7 +884,7 @@ fn the_palette_runs_what_is_typed_and_pasted(cx: &mut TestAppContext) {
     assert_eq!(pal.value(&mut w.cx), "RSS");
     w.keys("enter");
     assert!(
-        w.read(|m| !m.palette_open && m.rss_open),
+        w.read(|m| !m.dialogs.palette_open && m.dialogs.rss_open),
         "Enter runs the first command found"
     );
 }
@@ -902,9 +902,9 @@ fn enter_starts_a_line_and_ctrl_enter_adds_the_peers(cx: &mut TestAppContext) {
     w.clip(second);
     w.keys("ctrl-v");
     assert_eq!(area.value(&mut w.cx), format!("{first}\n{second}"));
-    assert!(w.read(|m| m.add_peers_for.is_some()), "Enter only starts a new line");
+    assert!(w.read(|m| m.dialogs.add_peers_for.is_some()), "Enter only starts a new line");
     w.keys("ctrl-enter");
-    w.wait(|m| m.add_peers_for.is_none());
+    w.wait(|m| m.dialogs.add_peers_for.is_none());
 }
 
 #[gpui_kit::test]
@@ -925,9 +925,9 @@ fn tab_stays_in_the_lock_screen(cx: &mut TestAppContext) {
         }
     }
     // Keys of the list under it change nothing either.
-    let before = w.read(|m| m.search.clone());
+    let before = w.read(|m| m.list.search.clone());
     w.type_text("abc");
-    assert_eq!(w.read(|m| m.search.clone()), before);
+    assert_eq!(w.read(|m| m.list.search.clone()), before);
 }
 
 fn first_hash(w: &mut Win) -> String {
@@ -1082,7 +1082,7 @@ fn every_box_of_the_details_takes_text_in_both_looks(cx: &mut TestAppContext) {
             let h = hash.clone();
             w.update_model(|m, cx| {
                 m.select(Some(h), cx);
-                m.pane_tab = tab;
+                m.panes.pane_tab = tab;
                 cx.notify();
             });
             w.sweep(&format!("Classic pane → {tab:?}"), out);
@@ -1155,7 +1155,7 @@ fn settings_search_finds_rows_and_enter_opens_their_page(cx: &mut TestAppContext
     // Enter opens the page of the first result, the search emptied.
     w.keys("enter");
     assert_eq!(
-        w.read(|m| m.settings_section),
+        w.read(|m| m.dialogs.settings_section),
         crate::model::SettingsSection::Downloads
     );
     assert_eq!(find.value(&mut w.cx), "");
@@ -1198,7 +1198,7 @@ fn a_ratio_set_elsewhere_shows_as_its_own_segment(cx: &mut TestAppContext) {
         m.open_settings(true, Some(crate::model::SettingsSection::Connections), cx)
     });
     assert!(w.cx.debug_bounds("set-ratio-own").is_none(), "2.0× is one of the choices");
-    let call = w.read(|m| m.backend().set_default_ratio(Some(1.2)));
+    let call = w.read(|m| m.backend().settings().set_default_ratio(Some(1.2)));
     w.update_model(|m, cx| m.act("ratio", call, cx).detach());
     w.settle();
     assert!(w.cx.debug_bounds("set-ratio-own").is_some(), "1.2× shows as chosen");
@@ -1259,7 +1259,7 @@ impl Win {
     }
 
     fn settings_open(&mut self) -> bool {
-        self.read(|m| m.settings_open)
+        self.read(|m| m.dialogs.settings_open)
     }
 
     /// `n` frames drawn anew (what the window's animation frames do on screen).
@@ -1498,7 +1498,7 @@ fn the_torrents_of_qbittorrent_come_over_from_settings(cx: &mut TestAppContext) 
     w.click_at("set-qb-go");
     w.settle();
     assert!(!w.drawn("set-qb-go"), "one import at a time");
-    let said = |m: &AppModel| m.toasts.iter().any(|t| t.text.contains("Brought over: 86"));
+    let said = |m: &AppModel| m.toaster.toasts.iter().any(|t| t.text.contains("Brought over: 86"));
     w.tick_until("the toast says how it went", |w| w.read(said));
     assert!(!w.drawn("set-qb-go"), "nothing is left to bring over");
     assert!(w.drawn("set-qb-import"), "the row still says how it went");
@@ -1521,7 +1521,7 @@ fn the_empty_intake_offers_the_torrents_of_qbittorrent(cx: &mut TestAppContext) 
         w.update_model(|m, cx| m.set_mode(Kind::Intake, cx));
         w.tick_until("the answer came", |w| w.drawn(go));
         w.click_at(go);
-        assert!(w.read(|m| m.settings_open), "{look:?}");
+        assert!(w.read(|m| m.dialogs.settings_open), "{look:?}");
         w.tick_until("the row is there", |w| w.drawn("set-qb-go"));
     }
 }
@@ -1561,7 +1561,7 @@ fn countdown_keeps_a_live_cancel_button_even_among_action_toasts(cx: &mut TestAp
             },
             cx,
         );
-        let timer = m.toasts.iter_mut().find(|t| t.power.is_some()).unwrap();
+        let timer = m.toaster.toasts.iter_mut().find(|t| t.power.is_some()).unwrap();
         let id = timer.id;
         let action = timer.action.clone();
         timer.born -= std::time::Duration::from_secs(17);
@@ -1569,10 +1569,10 @@ fn countdown_keeps_a_live_cancel_button_even_among_action_toasts(cx: &mut TestAp
         for _ in 0..6 {
             m.toast("Another action", ToastTone::Info, None, action.clone(), cx);
         }
-        assert_eq!(m.toasts.len(), crate::model_toasts::MOST);
-        assert!(m.toasts.iter().any(|t| t.id == id && t.action.is_some()));
+        assert_eq!(m.toaster.toasts.len(), crate::model_toasts::MOST);
+        assert!(m.toaster.toasts.iter().any(|t| t.id == id && t.action.is_some()));
         m.on_event(BackendEvent::AfterDoneCancelled, cx);
-        assert!(!m.toasts.iter().any(|t| t.id == id));
+        assert!(!m.toaster.toasts.iter().any(|t| t.id == id));
     });
 }
 
@@ -1593,7 +1593,7 @@ fn a_used_or_cancelled_power_action_goes_back_to_nothing(cx: &mut TestAppContext
     w.update_model(|m, cx| m.on_event(count.clone(), cx));
     w.update_model(|m, cx| m.on_event(BackendEvent::AfterDoneOver, cx));
     assert_eq!(w.read(after_done), AfterDone::Nothing);
-    assert!(w.read(|m| !m.toasts.iter().any(|t| t.power.is_some())));
+    assert!(w.read(|m| !m.toaster.toasts.iter().any(|t| t.power.is_some())));
 }
 
 /// Issue #20: «Выйти из BoltTorrent» is the fourth choice of «когда всё ▾». It comes with
@@ -1618,13 +1618,13 @@ fn when_done_quit_closes_the_app_and_leaves_the_computer(cx: &mut TestAppContext
         seconds: 60,
     };
     w.update_model(|m, cx| m.on_event(count.clone(), cx));
-    let timer = w.read(|m| m.toasts.iter().find(|t| t.power.is_some()).map(|t| t.message()));
+    let timer = w.read(|m| m.toaster.toasts.iter().find(|t| t.power.is_some()).map(|t| t.message()));
     let timer = timer.expect("the countdown is on screen");
     assert!(timer.contains("BoltTorrent") && !computer(&timer), "{timer}");
     w.update_model(|m, cx| m.on_event(BackendEvent::AfterDoneCancelled, cx));
     let open_still = |t: &str| t.contains("stays open") || t.contains("останется открытым");
-    assert!(w.read(|m| m.toasts.iter().any(|t| open_still(&t.text))));
-    assert!(w.read(|m| !m.toasts.iter().any(|t| t.power.is_some())));
+    assert!(w.read(|m| m.toaster.toasts.iter().any(|t| open_still(&t.text))));
+    assert!(w.read(|m| !m.toaster.toasts.iter().any(|t| t.power.is_some())));
     // the countdown ran out: the service asks the window to leave and the choice is spent
     w.update_model(|m, cx| m.on_event(count, cx));
     w.update_model(|m, cx| m.on_event(BackendEvent::AfterDoneOver, cx));
@@ -1666,7 +1666,7 @@ fn when_done_is_a_menu_and_sleep_comes_with_undo(cx: &mut TestAppContext) {
     let id2 = w.read(|m| m.after_toast().map(|t| t.id)).unwrap();
     assert_ne!(id, id2);
     assert_eq!(
-        w.read(|m| m.toasts.iter().filter(|t| t.action.is_some()).count()),
+        w.read(|m| m.toaster.toasts.iter().filter(|t| t.action.is_some()).count()),
         1,
         "one toast at a time"
     );
@@ -1714,18 +1714,18 @@ fn enter_answers_a_question_and_tab_goes_through_its_buttons(cx: &mut TestAppCon
     });
     let h = hash.clone();
     w.update_model(|m, cx| m.ask_remove(Some(vec![h]), cx));
-    assert!(w.read(|m| m.removing.is_some()), "the question is open");
+    assert!(w.read(|m| m.dialogs.removing.is_some()), "the question is open");
     // Tab: the box «also delete the files»; Tab: «Cancel». Enter there cancels (a focused
     // control is pressed when the key comes up, as on Windows).
     w.keys("tab tab");
     w.press("enter");
-    assert!(w.read(|m| m.removing.is_none()), "Cancel took Enter");
+    assert!(w.read(|m| m.dialogs.removing.is_none()), "Cancel took Enter");
     assert!(w.read(|m| has(m, &hash)), "nothing was removed");
     // Opened again, the dialog has the focus: Enter is «Remove».
     let h = hash.clone();
     w.update_model(|m, cx| m.ask_remove(Some(vec![h]), cx));
     w.keys("enter");
-    assert!(w.read(|m| m.removing.is_none()), "Enter answered");
+    assert!(w.read(|m| m.dialogs.removing.is_none()), "Enter answered");
     w.wait(|m| !has(m, &hash));
 }
 fn state_of(m: &AppModel, hash: &str) -> Option<crate::api::StateName> {
@@ -1852,7 +1852,7 @@ fn the_words_of_the_details_explain_themselves(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.set_look(Look::Classic, cx));
     w.update_model(|m, cx| {
         m.select(Some(hash.clone()), cx);
-        m.pane_tab = crate::model::PaneTab::General;
+        m.panes.pane_tab = crate::model::PaneTab::General;
         cx.notify();
     });
     for q in [
@@ -1919,7 +1919,7 @@ fn the_toast_of_a_lost_adapter_goes_when_it_is_back(cx: &mut TestAppContext) {
         StartOptions::default(),
     );
     let up = w.read(|m| m.snap.as_deref().expect("a snapshot").link.clone());
-    let before = w.read(|m| m.toasts.len());
+    let before = w.read(|m| m.toaster.toasts.len());
     with_link(
         &mut w,
         crate::api::Link::Waiting {
@@ -1927,9 +1927,9 @@ fn the_toast_of_a_lost_adapter_goes_when_it_is_back(cx: &mut TestAppContext) {
             adapter: "TorrentVPN".into(),
         },
     );
-    assert_eq!(w.read(|m| m.toasts.len()), before + 1);
+    assert_eq!(w.read(|m| m.toaster.toasts.len()), before + 1);
     with_link(&mut w, up);
-    assert_eq!(w.read(|m| m.toasts.len()), before);
+    assert_eq!(w.read(|m| m.toaster.toasts.len()), before);
 }
 
 /// A first start without an adapter: the bar over Air's list in both looks, its button opens
@@ -1951,13 +1951,13 @@ fn a_first_start_without_an_adapter_shows_the_bar_until_one_is_chosen(cx: &mut T
         assert!(w.read(|m| m.needs_adapter()));
         assert!(w.cx.debug_bounds(pick).is_some(), "{look:?}: the bar is there");
         w.click_at(pick);
-        assert!(w.read(|m| m.settings_open), "{look:?}: Settings opened");
+        assert!(w.read(|m| m.dialogs.settings_open), "{look:?}: Settings opened");
         assert_eq!(
-            w.read(|m| m.settings_section),
+            w.read(|m| m.dialogs.settings_section),
             crate::model::SettingsSection::Network
         );
         assert!(
-            w.read(|m| m.settings_start.is_none()),
+            w.read(|m| m.opens.settings.is_none()),
             "{look:?}: Settings took the jump to the adapter's row"
         );
         w.update_model(|m, cx| m.open_settings(false, None, cx));
@@ -2006,7 +2006,7 @@ fn airs_adapter_is_picked_from_a_list(cx: &mut TestAppContext) {
     w.click_at("set-air-adapter-list-opt-2");
     assert_eq!(w.read(bound), "TorrentVPN", "asked first");
     let use_it = w
-        .read(|m| m.toasts.last().and_then(|t| t.action.clone()))
+        .read(|m| m.toaster.toasts.last().and_then(|t| t.action.clone()))
         .expect("the toast has a button");
     w.update_model(|m, cx| (use_it.run)(m, cx));
     w.wait(|m| m.snap.as_ref().unwrap().link.adapter() == "Wi-Fi");
@@ -2060,7 +2060,7 @@ fn an_adapter_counts_as_chosen_once_it_was_set_up(cx: &mut TestAppContext) {
     let mut w = first(cx, air_on());
     w.settle();
     w.update_model(|m, _| {
-        let mut e = m.events.first().cloned().unwrap_or(crate::api::EngineEvent {
+        let mut e = m.journal.events.first().cloned().unwrap_or(crate::api::EngineEvent {
             id: 1,
             at_unix: 1,
             kind: crate::api::EventKind::AdapterLost,
@@ -2153,7 +2153,7 @@ fn the_empty_intake_shows_the_download_folder_and_changes_it(cx: &mut TestAppCon
         w.settle();
         assert_eq!(dir(&mut w).as_deref(), Some("E:\\New"));
         let undo = w.read(|m| {
-            m.toasts
+            m.toaster.toasts
                 .iter()
                 .rev()
                 .find(|t| t.action.is_some())
@@ -2256,7 +2256,7 @@ fn what_windows_hands_over_comes_before_the_remembered_torrent(cx: &mut TestAppC
     let opened = || crate::api::BackendEvent::Opened(vec![magnet.to_owned()]);
     let mut w = start(cx, Look::Tablo, last(Kind::Intake, old), StartOptions::default());
     w.update_model(|m, cx| m.on_event(opened(), cx));
-    assert!(w.read(|m| m.gate.as_ref().is_some_and(|g| g.source.is_some())));
+    assert!(w.read(|m| m.adding.gate.as_ref().is_some_and(|g| g.source.is_some())));
     // "Show the add dialog" off: straight in.
     for picked in [false, true] {
         let mut w = start(cx, Look::Tablo, last(Kind::Intake, old), StartOptions::default());
@@ -2269,8 +2269,8 @@ fn what_windows_hands_over_comes_before_the_remembered_torrent(cx: &mut TestAppC
             }
         });
         w.update_model(|m, cx| m.on_event(opened(), cx));
-        w.wait(|m| !m.toasts.is_empty());
-        let now = w.read(|m| m.selected.get(Kind::Intake).clone()).unwrap();
+        w.wait(|m| !m.toaster.toasts.is_empty());
+        let now = w.read(|m| m.list.selected.get(Kind::Intake).clone()).unwrap();
         if picked {
             assert_eq!(now, intake[0], "the user's own choice stays");
         } else {
@@ -2328,7 +2328,7 @@ fn the_open_torrent_is_saved_when_the_clicks_rest(cx: &mut TestAppContext) {
 fn the_trays_add_opens_the_add_dialog(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Classic);
     w.update_model(|m, cx| crate::app::apply_shell_task(crate::shell::Task::Add, m, cx));
-    assert!(w.read(|m| m.gate.as_ref().is_some_and(|g| g.source.is_none())));
+    assert!(w.read(|m| m.adding.gate.as_ref().is_some_and(|g| g.source.is_none())));
 }
 
 /// "Ask before quitting" counts what works in both networks, not only in the open tab.
@@ -2364,7 +2364,7 @@ fn quitting_waits_in_sight_while_files_are_moved(cx: &mut TestAppContext) {
     assert!(question.text.contains("moved") || question.text.contains("переносятся"));
     w.update_model(|m, cx| (question.run)(m, cx));
     assert_eq!(w.read(|m| m.win.leaving), ctl::Leaving::AfterMoves);
-    assert!(w.read(|m| ctl::title_text(m) != "BoltTorrent" && !m.toasts.is_empty()));
+    assert!(w.read(|m| ctl::title_text(m) != "BoltTorrent" && !m.toaster.toasts.is_empty()));
     w.cx.executor().advance_clock(Duration::from_secs(60));
     w.settle();
     assert_eq!(w.read(|m| m.win.leaving), ctl::Leaving::AfterMoves);
@@ -2391,7 +2391,7 @@ fn files_left_by_a_removal_are_told_as_they_are(cx: &mut TestAppContext) {
         let ok = Some("Removed".to_owned());
         crate::views::list::actions::report_batch(m, "Couldn't remove", Ok(batch), ok, cx);
     });
-    let said = w.read(|m| m.toasts.iter().map(|t| t.text.clone()).collect::<Vec<_>>());
+    let said = w.read(|m| m.toaster.toasts.iter().map(|t| t.text.clone()).collect::<Vec<_>>());
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(!said[0].contains("Couldn't remove") && said[0].contains("a.mkv"), "{said:?}");
     assert!(said[0].ends_with(": 1."), "one more torrent: {said:?}");
@@ -2423,7 +2423,7 @@ fn what_comes_under_the_lock_waits_for_the_password(cx: &mut TestAppContext) {
         w.update_model(|m, cx| crate::app::apply_shell_task(crate::shell::Task::Rss, m, cx));
         w.update_model(crate::views::session_ctl::ask_exit);
         assert!(
-            w.read(|m| m.gate.is_none() && !m.rss_open && m.win.confirm.is_none()),
+            w.read(|m| m.adding.gate.is_none() && !m.dialogs.rss_open && m.win.confirm.is_none()),
             "{look:?}: nothing opens under the lock"
         );
         let pass = w.find(&["Password", "Пароль"]);
@@ -2435,7 +2435,7 @@ fn what_comes_under_the_lock_waits_for_the_password(cx: &mut TestAppContext) {
         w.type_text(PASS);
         w.keys("enter");
         assert!(w.read(|m| !m.win.locked), "{look:?}");
-        assert!(w.read(|m| m.win.held.is_empty() && m.gate.is_some() && m.rss_open));
+        assert!(w.read(|m| m.win.held.is_empty() && m.adding.gate.is_some() && m.dialogs.rss_open));
         assert!(w.read(|m| m.win.confirm.is_some()), "{look:?}: now it asks about quitting");
     }
 }
@@ -2450,10 +2450,10 @@ fn the_lock_keeps_the_torrents_waiting_to_be_added(cx: &mut TestAppContext) {
     let all = links.clone();
     w.update_model(|m, cx| m.receive_as(Kind::Intake, all, cx));
     lock(&mut w);
-    assert!(w.read(|m| m.gate.is_none()));
+    assert!(w.read(|m| m.adding.gate.is_none()));
     w.update_model(|m, cx| crate::views::session_ctl::set_locked(m, false, cx));
-    assert_eq!(w.read(|m| m.gate.as_ref().and_then(|g| g.source.clone())), Some(links[0].clone()));
-    assert_eq!(w.read(|m| m.inbox.len()), 1, "once each");
+    assert_eq!(w.read(|m| m.adding.gate.as_ref().and_then(|g| g.source.clone())), Some(links[0].clone()));
+    assert_eq!(w.read(|m| m.adding.inbox.len()), 1, "once each");
 }
 
 /// Locked at the last exit: the window opens locked, before anything of the list is drawn, and
@@ -2557,7 +2557,7 @@ fn folding_the_tiles_is_tablos_and_is_kept(cx: &mut TestAppContext) {
             w.keys("ctrl-p");
             w.type_text("collapse");
             w.keys("enter");
-            assert_eq!(w.read(|m| !m.palette_open && m.hero_compact()), there, "{look:?}");
+            assert_eq!(w.read(|m| !m.dialogs.palette_open && m.hero_compact()), there, "{look:?}");
         }
     });
 }
@@ -2592,8 +2592,8 @@ fn a_torrent_for_air_waits_behind_the_downloads(cx: &mut TestAppContext) {
         } else {
             w.click_at("g-cancel");
         }
-        let gate = |w: &mut Win| w.read(|m| m.gate.clone().map(|g| (g.kind, g.source.unwrap())));
+        let gate = |w: &mut Win| w.read(|m| m.adding.gate.clone().map(|g| (g.kind, g.source.unwrap())));
         assert_eq!(gate(&mut w), Some((Kind::Air, file(3))), "{esc}");
-        assert_eq!(w.read(|m| m.inbox.len()), 1);
+        assert_eq!(w.read(|m| m.adding.inbox.len()), 1);
     }
 }

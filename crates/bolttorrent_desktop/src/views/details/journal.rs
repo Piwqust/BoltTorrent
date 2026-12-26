@@ -67,7 +67,7 @@ pub(crate) fn shows(e: &Entry, t: &Torrent, cleared: Option<&JournalCleared>) ->
     !e.hidden && !cleared.is_some_and(|c| c.added == t.added_unix && c.hides(&e.key))
 }
 
-/// The event picked over the chart (`AppModel::journal_focus`, taken once): whose journal shows
+/// The event picked over the chart (`DetailsPanes::journal_focus`, taken once): whose journal shows
 /// it, and whether its entry still has to be scrolled into sight.
 #[derive(Default)]
 pub struct Lit {
@@ -279,7 +279,7 @@ impl DetailsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let model = self.model.read(cx);
-        let all = entries(t, &model.events);
+        let all = entries(t, &model.journal.events);
         let cleared = model.prefs.journal_cleared.get(&t.info_hash);
         let list: Vec<Entry> = all
             .iter()
@@ -290,11 +290,12 @@ impl DetailsView {
         let picked = self
             .model
             .read(cx)
+            .panes
             .journal_focus
             .clone()
             .filter(|(h, _)| *h == t.info_hash);
         if let Some(f) = picked {
-            self.model.update(cx, |m, _| m.journal_focus = None);
+            self.model.update(cx, |m, _| m.panes.journal_focus = None);
             self.journal.at = Some(f);
             self.journal.scroll.set(true);
         }

@@ -4,7 +4,7 @@
 //! its name and what it holds, then its groups of rows, all of them open). With room enough a
 //! column stands beside the page and does not scroll with it (`aside`): the table of contents
 //! «На этой странице» (`toc`, round 26), on Appearance the preview. The open section is
-//! `AppModel::settings_section`; `open_settings(true, Some(section), cx)` opens it at one.
+//! `Dialogs::settings_section`; `open_settings(true, Some(section), cx)` opens it at one.
 //! Language and theme are `AppModel::set_lang` / `set_theme` (saved in window.json, applied at
 //! once); the rest goes to the engine (`set_limits`, `set_engine_options`, …) or to the app's
 //! settings (`set_app_settings`), the moment it changes, and the toast «Сохранено: … ·
@@ -292,7 +292,7 @@ pub struct SettingsView {
     part_held: Option<(usize, Pixels)>,
     /// `--settings-show tall`: the card as high as the window, for a picture of a whole page.
     tall: bool,
-    /// `AppModel::imported` as this page last saw it.
+    /// `SettingsSaves::imported` as this page last saw it.
     imported: u64,
 }
 
@@ -642,8 +642,8 @@ impl Render for SettingsView {
         let (open, section, app, snap) = {
             let m = self.model.read(cx);
             (
-                m.settings_open,
-                m.settings_section,
+                m.dialogs.settings_open,
+                m.dialogs.settings_section,
                 m.app.clone(),
                 m.snap.clone(),
             )
@@ -680,7 +680,7 @@ impl Render for SettingsView {
         self.window_handle = Some(window.window_handle());
         // Settings came from a file: every page reads its own again, as on opening, and a change
         // made before is not offered to be taken back.
-        let imported = self.model.read(cx).imported;
+        let imported = self.model.read(cx).saves.imported;
         if ready && std::mem::replace(&mut self.imported, imported) != imported {
             self.shown = None;
             self.saved = None;
@@ -730,12 +730,12 @@ impl Render for SettingsView {
             });
         }
         // A file of a VPN was dropped on the window.
-        if ready && let Some(file) = self.model.update(cx, |m, _| m.vpn_file.take()) {
+        if ready && let Some(file) = self.model.update(cx, |m, _| m.opens.vpn_file.take()) {
             cx.defer_in(window, move |this, _, cx| this.add_vpn_file(file, cx));
         }
         // `--settings-show` (for pictures): «Изменено вами», a row's «?» card (the row brought
         // into sight first), a «Часто нужно» jump, or the whole page at once. Taken once.
-        if ready && let Some(show) = self.model.update(cx, |m, _| m.settings_start.take()) {
+        if ready && let Some(show) = self.model.update(cx, |m, _| m.opens.settings.take()) {
             if show == "changed" {
                 cx.defer_in(window, |this, window, cx| this.open_changed_view(window, cx));
             } else if let Some(id) = show.strip_prefix("help:") {

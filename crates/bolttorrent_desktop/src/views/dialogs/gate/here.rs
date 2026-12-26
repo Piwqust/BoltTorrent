@@ -86,7 +86,7 @@ impl GateView {
         self.model.update(cx, |m, cx| {
             // What else was opened with it stays.
             m.leave_gate(&done, cx);
-            if m.gate.is_none() {
+            if m.adding.gate.is_none() {
                 have::show(m, hash, cx);
                 if apart {
                     cx.defer(crate::views::mini::show_main);
@@ -106,7 +106,7 @@ impl GateView {
         self.busy = true;
         cx.notify();
         let model = self.model.clone();
-        let call = model.read(cx).backend().add(req);
+        let call = model.read(cx).backend().torrents().add(req);
         let what = L("Couldn't add the trackers", "Не удалось добавить трекеры");
         let task = self.act(what, call, cx);
         let apart = self.apart;

@@ -259,14 +259,14 @@ impl Glass {
         self.w.update_model(|m, cx| {
             m.close_all_dialogs(cx);
             m.close_stats(cx);
-            m.details = None;
-            m.picking_look = false;
+            m.panes.drawer = None;
+            m.dialogs.picking_look = false;
             m.win.locked = false;
             m.win.logs_peers = false;
-            m.logs_events = false;
-            m.toasts.clear();
-            m.panel_tab = DetailsTab::ALL[0];
-            m.pane_tab = PaneTab::ALL[0];
+            m.opens.logs_events = false;
+            m.toaster.toasts.clear();
+            m.panes.panel_tab = DetailsTab::ALL[0];
+            m.panes.pane_tab = PaneTab::ALL[0];
             m.mode = mode.unwrap_or(Kind::Intake);
         });
         self.w.frames(1);

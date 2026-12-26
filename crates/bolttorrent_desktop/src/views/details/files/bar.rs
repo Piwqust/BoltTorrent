@@ -227,7 +227,7 @@ impl DetailsView {
                     let h = h.clone();
                     this.fire(
                         L("Couldn't open the player", "Не удалось открыть плеер"),
-                        move |b| b.open_in_player(&h, None),
+                        move |b| b.files().open_in_player(&h, None),
                         cx,
                     );
                 })),
@@ -365,7 +365,7 @@ impl DetailsView {
                         "Couldn't change the file selection",
                         "Не удалось сменить выбор файлов",
                     ),
-                    move |b| b.set_files(&h, pick),
+                    move |b| b.files().set_files(&h, pick),
                     cx,
                 );
                 cx.spawn(

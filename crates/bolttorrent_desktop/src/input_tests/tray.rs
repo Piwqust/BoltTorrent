@@ -91,7 +91,7 @@ fn back_as_it_was(cx: &mut TestAppContext, look: Look) {
     w.type_text("li");
     w.keys("enter");
     w.keys("down");
-    let picked = w.read(|m| m.selected.get(m.mode).clone());
+    let picked = w.read(|m| m.list.selected.get(m.mode).clone());
     assert!(picked.is_some(), "{look:?}");
     let had = w.cx.update(|window, cx| window.focused(cx)).unwrap();
     let (view, first) = (w.view(), w.cx.update(|window, _| window.window_handle()));
@@ -99,19 +99,19 @@ fn back_as_it_was(cx: &mut TestAppContext, look: Look) {
     let mut w = w.through_the_tray();
     assert_ne!(w.cx.update(|window, _| window.window_handle()), first);
     assert_eq!(w.view(), view, "{look:?}: the same view in another window");
-    assert_eq!(w.read(|m| (m.search.clone(), m.shown)), ("li".into(), true));
+    assert_eq!(w.read(|m| (m.list.search.clone(), m.shown)), ("li".into(), true));
     let find = w.find(&names);
     assert_eq!(find.value(&mut w.cx), "li", "{look:?}");
-    assert_eq!(w.read(|m| m.selected.get(m.mode).clone()), picked);
+    assert_eq!(w.read(|m| m.list.selected.get(m.mode).clone()), picked);
     assert_eq!(w.cx.update(|window, cx| window.focused(cx)), Some(had), "{look:?}");
     w.keys("down");
-    assert_ne!(w.read(|m| m.selected.get(m.mode).clone()), picked, "{look:?}: the keys work");
+    assert_ne!(w.read(|m| m.list.selected.get(m.mode).clone()), picked, "{look:?}: the keys work");
     w.click(&find);
     w.keys("ctrl-a");
     w.type_text("a");
-    assert_eq!(w.read(|m| m.search.clone()), "a", "{look:?}: typing filters the list");
+    assert_eq!(w.read(|m| m.list.search.clone()), "a", "{look:?}: typing filters the list");
     w.keys("escape ctrl-k");
-    assert!(w.read(|m| m.search_open), "{look:?}: and the window has its shortcuts");
+    assert!(w.read(|m| m.dialogs.search_open), "{look:?}: and the window has its shortcuts");
     w.keys("escape");
 
     // Half a word as it goes there: the rest goes into the same box, where the caret was.
@@ -121,7 +121,7 @@ fn back_as_it_was(cx: &mut TestAppContext, look: Look) {
     w.keys("left");
     let mut w = w.through_the_tray();
     w.type_text("r");
-    assert_eq!(w.read(|m| m.search.clone()), "ra", "{look:?}");
+    assert_eq!(w.read(|m| m.list.search.clone()), "ra", "{look:?}");
 }
 
 /// So does an address half typed in the details.
@@ -246,5 +246,5 @@ fn what_is_asked_of_it_meanwhile_is_done_in_the_next(cx: &mut TestAppContext) {
     app.run_until_parked();
     let mut w = w.next();
     w.settle();
-    assert!(w.read(|m| m.settings_open));
+    assert!(w.read(|m| m.dialogs.settings_open));
 }

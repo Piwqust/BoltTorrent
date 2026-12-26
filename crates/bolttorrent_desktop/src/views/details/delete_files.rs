@@ -360,7 +360,7 @@ impl DetailsView {
             _ => None,
         };
         let h = hash.clone();
-        let look = self.call(failed(), move |b| b.file_deletion(&h, files), cx);
+        let look = self.call(failed(), move |b| b.files().file_deletion(&h, files), cx);
         let own_window = self.always_docked;
         cx.after_ok(look, move |this, d, cx| {
             let view = cx.entity().downgrade();
@@ -406,9 +406,9 @@ fn delete(
     view: WeakEntity<DetailsView>,
     cx: &mut Context<AppModel>,
 ) {
-    let b = m.backend();
+    let api = m.backend().files();
     let asked = files.to_vec();
-    let call = b.delete_files(&hash, asked.iter().map(|&i| i as u32).collect());
+    let call = api.delete_files(&hash, asked.iter().map(|&i| i as u32).collect());
     let task = m.act(failed(), call, cx);
     cx.spawn(async move |model: WeakEntity<AppModel>, cx: &mut AsyncApp| {
         if let Some(done) = task.await {
@@ -417,7 +417,7 @@ fn delete(
                 m.say(text, tone, cx)
             });
         }
-        let Ok(rows) = b.files(&hash).await else { return };
+        let Ok(rows) = api.rows(&hash).await else { return };
         let _ = view.update(cx, |this, cx| {
             if this.hash.as_deref() == Some(hash.as_str()) {
                 this.files_deleted(&asked, rows, cx);

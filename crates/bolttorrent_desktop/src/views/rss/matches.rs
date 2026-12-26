@@ -79,7 +79,7 @@ impl RssView {
                     cx.notify();
                     return None;
                 }
-                Some((d.rule.clone(), this.model.read(cx).backend().rss_test_rule(d.rule.clone())))
+                Some((d.rule.clone(), this.model.read(cx).backend().rss().test_rule(d.rule.clone())))
             });
             let Ok(Some((rule, call))) = call else { return };
             let ids = call.await;

@@ -54,7 +54,7 @@ impl KeysCard {
         // Before any shortcut or text box has the key.
         let (of, here) = (model.clone(), window.window_handle());
         let keys = cx.intercept_keystrokes(move |e: &KeystrokeEvent, window, cx| {
-            if window.window_handle() != here || !of.read(cx).keys_open {
+            if window.window_handle() != here || !of.read(cx).dialogs.keys_open {
                 return;
             }
             of.update(cx, |m, cx| m.open_keys(false, cx));
@@ -281,7 +281,7 @@ fn list(lines: Lines, p: &Palette) -> Div {
 
 impl Render for KeysCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.model.read(cx).keys_open {
+        if !self.model.read(cx).dialogs.keys_open {
             return div().into_any_element();
         }
         let p = theme::colors(cx);

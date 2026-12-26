@@ -29,7 +29,7 @@ use super::{
 
 /// Where the new version is taken by hand.
 pub fn release_page(m: &AppModel) -> String {
-    let v = m.update.found.as_ref().map_or(&m.update.current, |f| &f.version);
+    let v = m.updates.view.found.as_ref().map_or(&m.updates.view.current, |f| &f.version);
     bolttorrent_services::update::release_page(v)
 }
 
@@ -49,7 +49,7 @@ impl NewsView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let m = self.model.read(cx);
-        let (v, say) = (&m.update, m.update_say());
+        let (v, say) = (&m.updates.view, m.update_say());
         let Some(found) = &v.found else {
             return Vec::new();
         };

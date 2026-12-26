@@ -23,7 +23,7 @@ fn bring_over(w: &mut Win, press: bool) {
     }
     w.scroll_to("set-qb-go");
     w.click_at("set-qb-go");
-    let said = |m: &AppModel| m.toasts.iter().any(|t| t.text.contains("Brought over: 86"));
+    let said = |m: &AppModel| m.toaster.toasts.iter().any(|t| t.text.contains("Brought over: 86"));
     w.tick_until("they are here", |w| w.read(said));
 }
 
@@ -42,7 +42,7 @@ fn the_limits_of_qbittorrent_come_over_by_a_tick(cx: &mut TestAppContext) {
     let chosen = GlobalLimits { ratio: Some(3.), ..installed };
     for (press, after) in [(false, chosen), (true, theirs)] {
         let mut w = open(cx, Look::Classic);
-        w.update_model(|m, _| drop(m.backend().set_default_ratio(Some(3.))));
+        w.update_model(|m, _| drop(m.backend().settings().set_default_ratio(Some(3.))));
         w.tick_until("a ratio of our own", |w| globals(w) == chosen);
         bring_over(&mut w, press);
         assert_eq!(globals(&mut w), after, "pressed: {press}");
@@ -71,17 +71,17 @@ fn the_torrents_of_a_category_follow_it_again(cx: &mut TestAppContext) {
         let all = of_linux(&mut w);
         assert!(all.len() > 1, "the demo has some");
         for t in &all {
-            w.update_model(|m, _| drop(m.backend().set_share_limits(&t.info_hash, SeedLimits::default())));
+            w.update_model(|m, _| drop(m.backend().torrents().set_share_limits(&t.info_hash, SeedLimits::default())));
         }
         w.update_model(|m, cx| {
-            m.settings_start = Some("cat:Linux".into());
+            m.opens.settings = Some("cat:Linux".into());
             m.open_settings(true, Some(SettingsSection::Downloads), cx)
         });
         w.tick_until("the options of Linux", |w| w.drawn("set-catrule-ratio-row"));
         assert!(!w.drawn("set-catrule-own-row"), "they all follow it");
 
         for t in &all {
-            w.update_model(|m, _| drop(m.backend().set_share_limits(&t.info_hash, imported)));
+            w.update_model(|m, _| drop(m.backend().torrents().set_share_limits(&t.info_hash, imported)));
         }
         w.tick_until("it says so", |w| w.drawn("set-catrule-own-row"));
         w.scroll_to("set-catrule-follow");

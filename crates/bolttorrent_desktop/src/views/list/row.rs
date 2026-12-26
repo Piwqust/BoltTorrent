@@ -160,7 +160,7 @@ impl ListView {
         let (shown, above, below) = self.steps.part(&self.scroll, window);
         self.ask_lately(&f.rows[shown.clone()], cx);
         let told: Vec<Told> = {
-            let given = self.model.read(cx).given.clone();
+            let given = self.model.read(cx).charts.given.clone();
             f.rows[shown.clone()].iter().map(|t| self.tell(t, f, &given)).collect()
         };
         // One plan for every row, so the figures stand in columns.

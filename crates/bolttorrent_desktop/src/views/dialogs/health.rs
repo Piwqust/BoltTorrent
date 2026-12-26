@@ -50,7 +50,7 @@ impl HealthView {
     pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |this, m, cx| {
             // Closed, it has nothing to draw: the model changes every second.
-            if m.read(cx).health_open || this.polling {
+            if m.read(cx).dialogs.health_open || this.polling {
                 cx.notify();
             }
         })
@@ -69,9 +69,9 @@ impl HealthView {
     }
 
     fn ask(&mut self, cx: &mut Context<Self>) {
-        let backend = self.model.read(cx).backend();
+        let stats = self.model.read(cx).backend().stats();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            if let Ok(s) = backend.session_stats().await {
+            if let Ok(s) = stats.session_stats().await {
                 let _ = this.update(cx, |v, cx| v.take(s, cx));
             }
         })
@@ -91,12 +91,12 @@ impl HealthView {
             return;
         }
         self.polling = true;
-        let backend = self.model.read(cx).backend();
+        let stats = self.model.read(cx).backend().stats();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
-                let got = backend.session_stats().await.ok();
+                let got = stats.session_stats().await.ok();
                 let open = this.update(cx, |v, cx| {
-                    let open = v.model.read(cx).health_open;
+                    let open = v.model.read(cx).dialogs.health_open;
                     if let Some(s) = got {
                         v.take(s, cx);
                     }
@@ -619,7 +619,7 @@ fn story(lines: Vec<Line>, now: u64, p: &Palette) -> Div {
 impl Render for HealthView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::colors(cx);
-        let open = self.model.read(cx).health_open;
+        let open = self.model.read(cx).dialogs.health_open;
         self.focus.sync(open, window, cx);
         if open {
             self.poll(cx);
@@ -633,10 +633,10 @@ impl Render for HealthView {
         let health = m.snap.as_deref().map(|s| {
             Health::of(&Input {
                 s,
-                events: &m.events,
+                events: &m.journal.events,
                 stats: self.stats.as_ref(),
                 needs_adapter: m.needs_adapter(),
-                paused: m.backend().session_paused(Some(Kind::Air)),
+                paused: m.backend().torrents().session_paused(Some(Kind::Air)),
                 now,
             })
         });

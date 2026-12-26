@@ -4,7 +4,7 @@
 //! Files and Options are the drawer's tab bodies as they are; General, Peers and Speed are drawn
 //! here in Classic's own table language.
 //!
-//! ClassicView draws the tab strip; the open tab is `AppModel::pane_tab`.
+//! ClassicView draws the tab strip; the open tab is `DetailsPanes::pane_tab`.
 //!
 //! In `pane/`: `general`, `peer_table`, `speed`: the pages that are drawn otherwise than in the panel.
 
@@ -119,8 +119,9 @@ impl DetailsView {
     ) -> AnyElement {
         self.docked = true;
         let m = self.model.read(cx);
-        let tab = m.pane_tab;
+        let tab = m.panes.pane_tab;
         let t = m
+            .list
             .selected
             .get(m.mode)
             .as_deref()
@@ -161,7 +162,7 @@ impl DetailsView {
             let m = self.model.clone();
             let picked: Vec<Torrent> = {
                 let m = m.read(cx);
-                let of: std::collections::HashSet<&String> = m.picked.iter().collect();
+                let of: std::collections::HashSet<&String> = m.list.picked.iter().collect();
                 if of.len() > 1 {
                     let all = m.list_torrents().into_iter();
                     all.filter(|t| of.contains(&t.info_hash)).cloned().collect()

@@ -73,7 +73,7 @@ fn the_card_leads_into_the_gallery(cx: &mut TestAppContext) {
             assert!(w.drawn(id), "{look:?}: {id}");
             w.scroll_to(id);
             w.click_at(id);
-            assert!(w.read(|m| m.achievements_open), "{look:?}: {id}");
+            assert!(w.read(|m| m.dialogs.achievements_open), "{look:?}: {id}");
             assert!(w.drawn(picked), "{look:?}: {id} leads to {picked}");
             w.keys("escape");
             w.tick_until("closed", |w| !w.drawn(picked));

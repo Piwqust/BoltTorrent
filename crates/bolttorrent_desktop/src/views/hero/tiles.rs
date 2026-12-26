@@ -219,12 +219,13 @@ impl AdapterInfo {
                 reach,
             )) => {
                 let back = m
+                    .journal
                     .events
                     .iter()
                     .filter(|e| e.kind == EventKind::AdapterBack)
                     .max_by_key(|e| e.at_unix);
                 let loss = back.and_then(|b| {
-                    m.events
+                    m.journal.events
                         .iter()
                         .filter(|e| {
                             e.kind == EventKind::AdapterLost && e.at_unix <= b.at_unix
@@ -296,7 +297,7 @@ impl AdapterInfo {
                 // A loss it has not come back from (`health::losses`), not just the
                 // last one in the journal.
                 let gone = snap
-                    .and_then(|s| crate::health::losses(&m.events, s).pop())
+                    .and_then(|s| crate::health::losses(&m.journal.events, s).pop())
                     .filter(|l| l.gone)
                     .map(|l| duration(now.saturating_sub(l.at)));
                 AdapterInfo {
@@ -545,10 +546,10 @@ pub(super) struct Today {
 impl Today {
     pub(super) fn of(m: &AppModel) -> Self {
         let air = m.mode == Kind::Air;
-        let day = m.daily.iter().find(|d| d.date == today_key());
+        let day = m.charts.daily.iter().find(|d| d.date == today_key());
         Today {
             today: day.map_or(0, |d| if air { d.air_up() } else { d.down }),
-            week: glance::week(&m.daily, crate::clock::local().date_naive(), air),
+            week: glance::week(&m.charts.daily, crate::clock::local().date_naive(), air),
             air,
         }
     }

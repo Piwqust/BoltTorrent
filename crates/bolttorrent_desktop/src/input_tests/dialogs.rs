@@ -17,22 +17,22 @@ fn a_queue_of_torrents_counts_skips_twins_and_is_cancelled_at_once(cx: &mut Test
     let mut w = open_with(cx, Look::Tablo, Scenario::Normal, air_on(), StartOptions::default());
     let batch = vec![magnet(1), magnet(1), magnet(2), magnet(3)];
     w.update_model(|m, cx| m.receive_as(Kind::Air, batch, cx));
-    let gate = |w: &mut Win| w.read(|m| m.gate.clone().and_then(|g| g.source));
+    let gate = |w: &mut Win| w.read(|m| m.adding.gate.clone().and_then(|g| g.source));
     assert_eq!(gate(&mut w), Some(magnet(1)));
-    assert_eq!(w.read(|m| (m.gate_at, m.inbox.len())), (1, 2));
+    assert_eq!(w.read(|m| (m.adding.at, m.adding.inbox.len())), (1, 2));
     w.update_model(|m, cx| m.receive_as(Kind::Air, vec![magnet(1), magnet(3)], cx));
-    assert_eq!(w.read(|m| m.inbox.len()), 2, "both are here already");
+    assert_eq!(w.read(|m| m.adding.inbox.len()), 2, "both are here already");
     // «Отмена» goes to the next one.
     assert!(w.drawn("g-cancel-all"));
     w.click_at("g-cancel");
     assert_eq!(gate(&mut w), Some(magnet(2)));
-    assert_eq!(w.read(|m| (m.gate_at, m.inbox.len())), (2, 1), "2 of 3");
+    assert_eq!(w.read(|m| (m.adding.at, m.adding.inbox.len())), (2, 1), "2 of 3");
     w.click_at("g-cancel-all");
-    assert_eq!(w.read(|m| (m.gate.is_none(), m.inbox.len())), (true, 0));
+    assert_eq!(w.read(|m| (m.adding.gate.is_none(), m.adding.inbox.len())), (true, 0));
     // Alone, it has nobody to wait for it.
     w.update_model(|m, cx| m.receive_as(Kind::Air, vec![magnet(1)], cx));
     assert!(w.drawn("g-cancel") && !w.drawn("g-cancel-all"));
-    assert_eq!(w.read(|m| m.gate_at), 1);
+    assert_eq!(w.read(|m| m.adding.at), 1);
 }
 
 #[gpui_kit::test]
@@ -54,7 +54,7 @@ fn a_magnet_can_use_a_folder_once_without_remembering_it(cx: &mut TestAppContext
     w.click_at("fm-remember");
     assert!(w.read(|m| !m.prefs.remembers_download_folder() && m.prefs.last_download.is_none()));
     w.click_at("g-start");
-    w.wait(|m| m.gate.is_none());
+    w.wait(|m| m.adding.gate.is_none());
 
     // Re-enabling the shared setting must not let the earlier add record its folder.
     w.update_model(|m, cx| m.open_links(Some(magnet(8).key().to_owned()), cx));
@@ -93,7 +93,7 @@ fn the_add_dialogs_share_the_last_manual_destination(cx: &mut TestAppContext) {
     w.click_at("fm-pick");
     w.cx.simulate_path_prompt_response(|_| Some(vec![picked.clone()]));
     w.click_at("g-start");
-    w.wait(|m| m.gate.is_none());
+    w.wait(|m| m.adding.gate.is_none());
     assert_eq!(w.read(|m| m.add_folder(false)), folder);
     assert_eq!(w.read(|m| m.add_folder(true)), default);
 
@@ -110,7 +110,7 @@ fn the_add_dialogs_share_the_last_manual_destination(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.open_links(Some(magnet(9).key().to_owned()), cx));
     w.click_at("g-start");
     w.wait(|m| {
-        m.gate.is_none()
+        m.adding.gate.is_none()
             && m.snap.as_ref().is_some_and(|s| {
                 s.torrents
                     .iter()
@@ -125,7 +125,7 @@ fn an_unsaved_look_is_told_once(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     // The same said again is one toast that counts.
     let errors = |w: &mut Win| {
-        w.read(|m| (m.toasts.iter().filter(|t| t.tone == ToastTone::Error)).map(|t| t.times).sum::<u32>())
+        w.read(|m| (m.toaster.toasts.iter().filter(|t| t.tone == ToastTone::Error)).map(|t| t.times).sum::<u32>())
     };
     let save = |w: &mut Win, ok: bool| {
         let r = if ok { Ok(()) } else { Err(anyhow::anyhow!("The disk is full")) };
@@ -193,7 +193,7 @@ fn a_refused_value_is_told_when_settings_closes(cx: &mut TestAppContext) {
     let said = if en { "Not saved: Upload limit" } else { "Не сохранено: Предел отдачи" };
     // The same said again is one toast that counts.
     let told = |w: &mut Win| {
-        w.read(|m| (m.toasts.iter().filter(|t| t.text.starts_with(said))).map(|t| t.times).sum::<u32>())
+        w.read(|m| (m.toaster.toasts.iter().filter(|t| t.text.starts_with(said))).map(|t| t.times).sum::<u32>())
     };
     type_in(&mut w, "12x");
     w.update_model(|m, cx| m.open_settings(false, None, cx));
@@ -246,7 +246,7 @@ fn reset_all_is_finished_and_undone_after_settings_closed(cx: &mut TestAppContex
         (s.0, s.1) == (true, false)
     });
     let undo = w
-        .read(|m| m.toasts.iter().rev().find_map(|t| t.action.clone()))
+        .read(|m| m.toaster.toasts.iter().rev().find_map(|t| t.action.clone()))
         .expect("the window offers to take it back");
     w.update_model(|m, cx| (undo.run)(m, cx));
     w.tick_until("everything is as it was", |w| state(w) == changed);
@@ -294,7 +294,7 @@ fn the_folder_name_of_a_download_is_asked_and_checked(cx: &mut TestAppContext) {
         w.keys("enter");
         assert!(w.drawn("g-name-err"), "{look:?}");
         w.click_at("g-start");
-        assert!(w.read(|m| m.gate.is_some()), "{look:?}: «Download» waits for a good name");
+        assert!(w.read(|m| m.adding.gate.is_some()), "{look:?}: «Download» waits for a good name");
         // Another name: the download's folder is called so. The arrow gives back its own.
         for (name, back) in [("Не то", true), ("Мой сериал", false)] {
             if !w.drawn("g-name-box") {
@@ -313,7 +313,7 @@ fn the_folder_name_of_a_download_is_asked_and_checked(cx: &mut TestAppContext) {
             }
         }
         w.click_at("g-start");
-        w.wait(|m| m.gate.is_none());
+        w.wait(|m| m.adding.gate.is_none());
         w.wait(|m| {
             m.snap.as_ref().is_some_and(|s| {
                 s.torrents.iter().any(|t| {

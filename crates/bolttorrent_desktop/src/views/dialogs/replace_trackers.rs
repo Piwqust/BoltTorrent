@@ -179,7 +179,7 @@ impl ReplaceTrackersView {
         }
         let model = self.model.clone();
         let task = model.update(cx, |m, cx| {
-            let call = m.backend().replace_trackers(hashes, from.clone(), to);
+            let call = m.backend().swarm().replace_trackers(hashes, from.clone(), to);
             m.act(L("Couldn't replace the addresses", "Не удалось заменить адреса"), call, cx)
         });
         // One request at a time: a second Enter while the first is on its way sends nothing.
@@ -214,7 +214,7 @@ impl Render for ReplaceTrackersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::colors(cx);
         let m = self.model.read(cx);
-        let hashes = m.replacing_trackers.clone();
+        let hashes = m.dialogs.replacing_trackers.clone();
         let targets: Option<Vec<Torrent>> = hashes.as_ref().map(|hs| {
             hs.iter().filter_map(|h| m.torrent(h)).cloned().collect()
         });

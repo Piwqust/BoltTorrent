@@ -146,7 +146,7 @@ impl ClassicView {
         Table {
             l: m.prefs.layout.classic.clone(),
             density: m.prefs.appearance.density,
-            filtered: !self.filter_parts(&m.search).is_empty(),
+            filtered: !self.filter_parts(&m.list.search).is_empty(),
         }
     }
 

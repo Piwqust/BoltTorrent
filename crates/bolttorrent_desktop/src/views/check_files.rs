@@ -242,7 +242,7 @@ pub fn start(m: &mut AppModel, hash: String, files: Vec<Named>, cx: &mut Context
     if files.is_empty() {
         return;
     }
-    let call = m.backend().check_files(&hash, files.iter().map(|(i, _)| *i).collect());
+    let call = m.backend().files().check_files(&hash, files.iter().map(|(i, _)| *i).collect());
     let task = m.act(failed(), call, cx);
     cx.after_ok(task, move |m, done, cx| tell(m, &hash, &files, &done, cx));
 }
@@ -325,7 +325,7 @@ pub fn ask_cut(m: &mut AppModel, hash: String, files: Vec<Longer>, cx: &mut Cont
     let asked = files.clone();
     let run: ToastRun = Rc::new(move |m, cx| {
         let what = L("Couldn't cut the file", "Не удалось отрезать лишнее");
-        let call = m.backend().cut_extra(&hash, asked.iter().map(|(i, ..)| *i).collect());
+        let call = m.backend().files().cut_extra(&hash, asked.iter().map(|(i, ..)| *i).collect());
         let task = m.act(what, call, cx);
         cx.spawn(async move |this: WeakEntity<AppModel>, cx: &mut AsyncApp| {
             let Some(done) = task.await else { return };

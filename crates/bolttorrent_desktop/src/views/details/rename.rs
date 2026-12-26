@@ -116,6 +116,7 @@ impl DetailsView {
             .model
             .read(cx)
             .backend()
+            .files()
             .rename_path(&hash, path.clone(), name.clone());
         cx.after(call, move |this, result, cx| {
             let ours = this.hash.as_deref() == Some(hash.as_str());

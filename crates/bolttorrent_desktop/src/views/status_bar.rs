@@ -106,18 +106,18 @@ pub struct StatusBarView {
 impl StatusBarView {
     pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |this: &mut Self, model, cx| {
-            let open = model.read(cx).space_open;
+            let open = model.read(cx).dialogs.space_open;
             if std::mem::replace(&mut this.freeing, open) && !open {
                 this.ask_free(cx);
             }
             cx.notify();
         })
         .detach();
-        let backend = model.read(cx).backend();
+        let api = model.read(cx).backend().stats();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
                 // A failed call just leaves the last numbers (React: `() => {}`).
-                if let Ok(s) = backend.session_stats().await {
+                if let Ok(s) = api.session_stats().await {
                     let alive = this.update(cx, |v, cx| {
                         if v.stats.as_ref() != Some(&s) {
                             v.stats = Some(s);
@@ -152,7 +152,7 @@ impl StatusBarView {
         let Some(dir) = m.app.as_ref().map(|a| a.download_dir.clone()) else {
             return false;
         };
-        let call = m.backend().free_space(&dir);
+        let call = m.backend().disks().free_space(&dir);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             if let Ok(Some(free)) = call.await {
                 let now = Some((dir, free));

@@ -64,7 +64,8 @@ use crate::views::after::After as _;
 use crate::theme::Words as _;
 use crate::{
     api::{
-        Backend, Call, ChartSpan, FileRow, Haves, Kind, PeerDetail, StateName, Torrent,
+        Backend, Call, ChartSpan, FileRow, Haves, Kind, PeerDetail, StateName, StatsApi, SwarmApi, Torrent,
+        TorrentsApi,
         TorrentInfo, TrackerRow, UploadDays,
     },
     i18n::{L, Lc, Lf, Lang, lang},
@@ -423,14 +424,14 @@ impl DetailsView {
         what: &'static str,
         t: &Torrent,
         limits: crate::api::SeedLimits,
-        make: impl FnOnce(&Arc<dyn Backend>) -> Call<()> + 'static,
+        make: impl FnOnce(&dyn TorrentsApi) -> Call<()> + 'static,
         cx: &mut Context<Self>,
     ) {
         let next = vec![crate::views::removals::with_limits(t, limits)];
         let asked = self.model.update(cx, |m, cx| crate::views::removals::ask_for(m, next, cx));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             if asked.await {
-                let _ = this.update(cx, |this, cx| this.fire(what, make, cx));
+                let _ = this.update(cx, |this, cx| this.fire(what, |b| make(&*b.torrents()), cx));
             }
         })
         .detach();
@@ -440,11 +441,11 @@ impl DetailsView {
     fn fire_then_toast(
         &self,
         what: &str,
-        make: impl FnOnce(&Arc<dyn Backend>) -> Call<()>,
+        make: impl FnOnce(&dyn SwarmApi) -> Call<()>,
         ok: String,
         cx: &mut Context<Self>,
     ) {
-        let task = self.call(what, make, cx);
+        let task = self.call(what, |b| make(&*b.swarm()), cx);
         let model = self.model.clone();
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             if task.await.is_some() {
@@ -464,13 +465,13 @@ impl DetailsView {
         said: String,
         failed: &'static str,
         hash: String,
-        back: impl Fn(&Arc<dyn Backend>) -> Call<()> + 'static,
+        back: impl Fn(&Arc<dyn SwarmApi>) -> Call<()> + 'static,
         reload: fn(&mut Self, &mut Context<Self>),
         cx: &mut Context<Self>,
     ) {
         let weak = cx.entity().downgrade();
         let undo = ToastAction::new(L("Undo", "Вернуть"), move |m, cx| {
-            let call = back(&m.backend());
+            let call = back(&m.backend().swarm());
             let task = m.act(failed, call, cx);
             let (weak, hash) = (weak.clone(), hash.clone());
             cx.spawn(async move |_: WeakEntity<AppModel>, cx: &mut AsyncApp| {
@@ -577,8 +578,8 @@ impl Render for DetailsView {
             self.reset_for_torrent();
         }
         let m = self.model.read(cx);
-        let want = m.details.clone();
-        let want_tab = m.details_tab;
+        let want = m.panes.drawer.clone();
+        let want_tab = m.panes.drawer_tab;
         let live = m.details_torrent().cloned();
         if want != self.hash {
             self.follow(want, want_tab, window, cx);

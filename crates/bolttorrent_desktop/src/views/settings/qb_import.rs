@@ -225,8 +225,8 @@ impl SettingsView {
                 let call = this.update(cx, |this, cx| {
                     let open = this.load_gen == gen_
                         && this.shown == Some(SettingsSection::General)
-                        && this.model.read(cx).settings_open;
-                    open.then(|| this.model.read(cx).backend().qb_look())
+                        && this.model.read(cx).dialogs.settings_open;
+                    open.then(|| this.model.read(cx).backend().backup().qb_look())
                 });
                 let Ok(Some(call)) = call else { break };
                 // A list that cannot be read is no list: the row is not shown.
@@ -249,7 +249,7 @@ impl SettingsView {
         if self.qb.look.is_some() {
             return;
         }
-        let call = self.model.read(cx).backend().qb_look();
+        let call = self.model.read(cx).backend().backup().qb_look();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let look = call.await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
@@ -305,8 +305,8 @@ impl SettingsView {
         }
         self.qb.busy = true;
         self.qb.done = None;
-        let backend = self.model.read(cx).backend();
-        let call = backend.qb_import(take);
+        let backup = self.model.read(cx).backend().backup();
+        let call = backup.qb_import(take);
         let import = self.model.update(cx, |m, cx| {
             m.act(
                 L(
@@ -319,7 +319,7 @@ impl SettingsView {
         });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result = import.await;
-            let look = backend.qb_look().await.ok();
+            let look = backup.qb_look().await.ok();
             let _ = this.update(cx, |this, cx| {
                 this.qb.busy = false;
                 this.qb.progress = None;
@@ -342,7 +342,7 @@ impl SettingsView {
                 cx.background_executor().timer(PROGRESS_EVERY).await;
                 let busy = this.update(cx, |this, cx| {
                     if this.qb.busy {
-                        this.qb.progress = this.model.read(cx).backend().qb_progress();
+                        this.qb.progress = this.model.read(cx).backend().backup().qb_progress();
                         cx.notify();
                     }
                     this.qb.busy

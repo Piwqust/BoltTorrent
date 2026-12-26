@@ -37,7 +37,7 @@ fn soft(c: Hsla, p: &Palette) -> Hsla {
 
 /// Put in the badge (which is `relative`): remembers where it stands, for the list to hang from.
 pub fn badge_probe(m: &AppModel) -> impl IntoElement + use<> {
-    let at = m.fixes_at.clone();
+    let at = m.fixes.at.clone();
     canvas(
         move |b, window, _| {
             if at.get() != Some(b) {
@@ -53,13 +53,13 @@ pub fn badge_probe(m: &AppModel) -> impl IntoElement + use<> {
 /// A press on the badge: opens the list, or closes it.
 pub fn press_badge(m: &mut AppModel, e: &ClickEvent, cx: &mut Context<AppModel>) {
     // The same press, going down, has just closed the list (it was beside it).
-    let shut = m.fixes_shut_at.take();
+    let shut = m.fixes.shut_at.take();
     if let ClickEvent::Mouse(c) = e
         && shut == Some(c.down.position)
     {
         return;
     }
-    let open = !m.fixes_open;
+    let open = !m.fixes.open;
     m.open_fixes(open, cx);
 }
 
@@ -90,8 +90,8 @@ impl FixesView {
         cx.observe(&model, |_, model, cx| {
             // Everything mended, or a dialog over it (a button of its own opens Settings).
             let m = model.read(cx);
-            let empty = || of(m).is_empty() && !(m.fixes_hidden && !hidden(m).is_empty());
-            if m.fixes_open && (m.modal_open() || empty()) {
+            let empty = || of(m).is_empty() && !(m.fixes.hidden && !hidden(m).is_empty());
+            if m.fixes.open && (m.modal_open() || empty()) {
                 model.update(cx, |m, cx| m.open_fixes(false, cx));
             }
             cx.notify();
@@ -153,7 +153,7 @@ impl FixesView {
                     return;
                 };
                 for folder in folders {
-                    if let Ok(Some(free)) = b.free_space(&folder).await {
+                    if let Ok(Some(free)) = b.disks().free_space(&folder).await {
                         let _ = this.update(cx, |this, cx| {
                             if this.free.insert(folder, free) != Some(free) {
                                 cx.notify();
@@ -189,14 +189,14 @@ impl FixesView {
             }),
             Act::VpnSettings => model.update(cx, |m, cx| m.open_settings(true, Some(SettingsSection::Vpn), cx)),
             Act::GuardSettings => model.update(cx, |m, cx| {
-                m.settings_start = Some("jump:set-num-DiskGuardMinGb".into());
+                m.opens.settings = Some("jump:set-num-DiskGuardMinGb".into());
                 m.open_settings(true, Some(SettingsSection::Downloads), cx)
             }),
             Act::RestorePort(net) => {
                 model.update(cx, |m, cx| trouble::restore_port(m, net, cx));
             }
             Act::FreePort(air) => model.update(cx, |m, cx| {
-                let call = m.backend().set_ports(Some(air), None);
+                let call = m.backend().network().set_ports(Some(air), None);
                 m.act(
                     L("Couldn't change the port", "Не удалось сменить порт"),
                     call,
@@ -222,7 +222,7 @@ impl FixesView {
                 m.open_space(Some(disk), cx);
             }),
             Act::Check(hash) => model.update(cx, |m, cx| {
-                let call = m.backend().recheck(&hash);
+                let call = m.backend().torrents().recheck(&hash);
                 m.act(
                     L("Couldn't start the check", "Не удалось начать проверку"),
                     call,
@@ -232,7 +232,7 @@ impl FixesView {
             }),
             Act::Again(hash) => model.update(cx, |m, cx| again::ask(m, hash, cx)),
             Act::Reveal(folder) => model.update(cx, |m, cx| {
-                let call = m.backend().reveal(&folder);
+                let call = m.backend().disks().reveal(&folder);
                 m.act(
                     L("Couldn't open the folder", "Не удалось открыть папку"),
                     call,
@@ -447,7 +447,7 @@ impl FixesView {
         if list.is_empty() {
             return None;
         }
-        let open = self.model.read(cx).fixes_hidden;
+        let open = self.model.read(cx).fixes.hidden;
         let head = quiet_word(
             "fixes-hidden".to_owned(),
             if open { "chevron-down" } else { "chevron-right" },
@@ -458,7 +458,7 @@ impl FixesView {
         .on_click(cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
             this.model.update(cx, |m, cx| {
-                m.fixes_hidden = !m.fixes_hidden;
+                m.fixes.hidden = !m.fixes.hidden;
                 cx.notify();
             });
         }));
@@ -619,7 +619,7 @@ impl FixesView {
                     .on_mouse_down_out(cx.listener(|this, e: &gpui_kit::MouseDownEvent, _, cx| {
                         let at = e.position;
                         this.model.update(cx, |m, cx| {
-                            m.fixes_shut_at = Some(at);
+                            m.fixes.shut_at = Some(at);
                             m.open_fixes(false, cx);
                         });
                     }))
@@ -679,7 +679,7 @@ impl Render for FixesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (open, look, at) = {
             let m = self.model.read(cx);
-            (m.fixes_open, m.look(), m.fixes_at.get())
+            (m.fixes.open, m.look(), m.fixes.at.get())
         };
         self.sync(open, window, cx);
         let Some(v) = self

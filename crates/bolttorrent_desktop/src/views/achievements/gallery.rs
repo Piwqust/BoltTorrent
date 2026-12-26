@@ -145,8 +145,8 @@ impl AchievementsView {
         // The model speaks several times a second, nearly always of something else.
         cx.observe(&model, |this: &mut Self, model, cx| {
             let m = model.read(cx);
-            let open = m.achievements_open;
-            let now = (open, m.achievements_focus, if open { m.awards() } else { Vec::new() });
+            let open = m.dialogs.achievements_open;
+            let now = (open, m.dialogs.achievements_focus, if open { m.awards() } else { Vec::new() });
             if this.told != now {
                 this.told = now;
                 cx.notify();
@@ -716,7 +716,7 @@ impl Render for AchievementsView {
         let p = theme::colors(cx);
         let (open, asked) = {
             let m = self.model.read(cx);
-            (m.achievements_open, m.achievements_focus)
+            (m.dialogs.achievements_open, m.dialogs.achievements_focus)
         };
         let opened = self.focus.sync(open, window, cx);
         let Some(at) = self.presence.tick_open(open, window, cx) else {

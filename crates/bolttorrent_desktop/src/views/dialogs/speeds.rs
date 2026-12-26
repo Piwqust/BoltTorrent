@@ -456,7 +456,7 @@ impl Render for SpeedsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::colors(cx);
         let m = self.model.read(cx);
-        let ask = m.speeds.clone();
+        let ask = m.dialogs.speeds.clone();
         // Whose limit it is.
         let whose: Option<SharedString> = match &ask {
             Some(SpeedAsk::Once { torrents, .. }) if torrents.len() > 1 => {

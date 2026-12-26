@@ -52,7 +52,7 @@ impl Known {
             torrents
                 .iter()
                 .map(|t| t.name.as_str())
-                .chain(m.events.iter().filter_map(|e| e.name.as_deref())),
+                .chain(m.journal.events.iter().filter_map(|e| e.name.as_deref())),
             torrents.iter().flat_map(|t| &t.trackers).map(|t| &*t.host),
         )
     }

@@ -133,10 +133,10 @@ fn arrows_choose_in_classics_strip_and_sidebar(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.set_pane_tab(PaneTab::ALL[0], cx));
     w.tab_to("cl-strip");
     w.keys("right");
-    assert_eq!(w.read(|m| m.pane_tab), PaneTab::ALL[1], "→ turns the tab");
+    assert_eq!(w.read(|m| m.panes.pane_tab), PaneTab::ALL[1], "→ turns the tab");
     w.keys("left left");
     assert_eq!(
-        w.read(|m| m.pane_tab),
+        w.read(|m| m.panes.pane_tab),
         PaneTab::ALL[PaneTab::ALL.len() - 1],
         "← goes round"
     );
@@ -169,7 +169,7 @@ fn f2_renames_the_torrent_in_both_looks(cx: &mut TestAppContext) {
         w.keys("enter");
         w.wait(|m| name_of(m, &hash).as_deref() == Some("My lessons"));
         // The wish is spent: the next look at the options leaves the focus alone.
-        assert!(w.read(|m| m.rename_wanted.is_none()));
+        assert!(w.read(|m| m.panes.rename_wanted.is_none()));
     }
 }
 
@@ -183,7 +183,7 @@ fn f2_on_a_file_renames_the_file_and_tab_brings_its_controls(cx: &mut TestAppCon
     w.keys("f2");
     w.frames(2);
     assert_eq!(
-        w.read(|m| m.rename_wanted.clone()),
+        w.read(|m| m.panes.rename_wanted.clone()),
         None,
         "the file's F2, not the torrent's"
     );

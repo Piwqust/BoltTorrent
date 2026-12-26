@@ -70,13 +70,13 @@ fn an_incoming_torrent_is_asked_about_in_sight(cx: &mut TestAppContext) {
             w.update_model(|m, cx| m.take_incoming(&[MAGNET.to_owned()], cx));
             w.frames(3);
             assert!(w.drawn("g-start"), "{what}");
-            assert!(w.read(|m| m.gate.is_some() && !m.gate_covered() && !m.keys_open), "{what}");
+            assert!(w.read(|m| m.adding.gate.is_some() && !m.gate_covered() && !m.dialogs.keys_open), "{what}");
             w.keys("escape");
             w.frames(3);
-            assert!(w.read(|m| m.gate.is_none()), "{what}: Esc is the add dialog's");
+            assert!(w.read(|m| m.adding.gate.is_none()), "{what}: Esc is the add dialog's");
             // Whatever is under it goes by Esc too, and the arrows are the list's again.
             for _ in 0..3 {
-                if w.read(|m| m.modal_open() || m.fixes_open) {
+                if w.read(|m| m.modal_open() || m.fixes.open) {
                     w.keys("escape");
                     w.frames(2);
                 }
@@ -104,10 +104,10 @@ fn a_question_is_answered_before_an_incoming_torrent(cx: &mut TestAppContext) {
     w.frames(3);
     w.keys("enter");
     w.frames(3);
-    assert!(w.read(|m| m.win.confirm.is_none() && m.search == "answered" && m.gate.is_some()));
+    assert!(w.read(|m| m.win.confirm.is_none() && m.list.search == "answered" && m.adding.gate.is_some()));
     assert_eq!(w.read(|m| m.snap.as_ref().unwrap().torrents.len()), n);
     w.keys("escape");
-    assert!(w.read(|m| m.gate.is_none()), "then the keys are the add dialog's");
+    assert!(w.read(|m| m.adding.gate.is_none()), "then the keys are the add dialog's");
 }
 
 // ---- Classic's table under the hand --------------------------------------------------------------
@@ -142,7 +142,7 @@ fn del_goes_on_down_classics_table(cx: &mut TestAppContext) {
         for name in &names[1..=2] {
             let on = w.named(name);
             w.keys("delete");
-            assert_eq!(w.read(|m| m.removing.clone()), Some(vec![on.clone()]), "{group:?}");
+            assert_eq!(w.read(|m| m.dialogs.removing.clone()), Some(vec![on.clone()]), "{group:?}");
             w.keys("enter");
             w.wait(|m| m.torrent(&on).is_none());
             w.frames(2);
@@ -240,7 +240,7 @@ fn classics_downloads_are_dragged_in_the_queue(cx: &mut TestAppContext) {
     pull(&mut w, from, over);
     drop_at(&mut w, over);
     assert_eq!(queue(&mut w)[..5], ["Sintel", "Tears", "OpenStreetMap", "Cosmos", "Open"]);
-    assert_eq!(w.read(|m| m.picked.len()), 2, "they stay picked");
+    assert_eq!(w.read(|m| m.list.picked.len()), 2, "they stay picked");
 
     w.update_model(|m, cx| m.set_picked(Vec::new(), cx));
     let was = queue(&mut w);
@@ -273,7 +273,7 @@ fn classics_downloads_are_dragged_in_the_queue(cx: &mut TestAppContext) {
     assert!(!w.drawn("queue-landing"));
     drop_at(&mut w, to);
     assert_eq!(queue(&mut w), was);
-    assert!(w.read(|m| m.toasts.is_empty()));
+    assert!(w.read(|m| m.toaster.toasts.is_empty()));
 }
 
 /// Under headings: by status a waiting one goes over the running ones, though they stand under
@@ -331,7 +331,7 @@ fn in_another_order_classic_says_where_the_queue_is(cx: &mut TestAppContext) {
     assert!(!w.drawn("queue-landing"));
     drop_at(&mut w, to);
     assert_eq!(queue(&mut w), QUEUE);
-    let show = w.read(|m| m.toasts.iter().find_map(|t| t.action.clone())).expect("the way to the queue");
+    let show = w.read(|m| m.toaster.toasts.iter().find_map(|t| t.action.clone())).expect("the way to the queue");
     assert_eq!(show.label, "Show the queue");
     w.update_model(|m, cx| (show.run)(m, cx));
     w.frames(1);
@@ -449,7 +449,7 @@ fn the_question_about_thousands_draws_a_handful(cx: &mut TestAppContext) {
     w.frames(2);
     assert_eq!(drawn(&mut w, 0..5000), 3);
     w.keys("enter");
-    w.wait(|m| m.removing.is_none());
+    w.wait(|m| m.dialogs.removing.is_none());
 }
 
 /// Each picture of the month drawn anew lets the last one go, and the closed dialog its own.

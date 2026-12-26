@@ -143,7 +143,7 @@ fn an_error_leads_to_the_fix(cx: &mut TestAppContext) {
     let mut w = list(cx, Scenario::Troubles, ViewMode::Rows);
     let bad = w.named("Kdenlive");
     w.click_at(format!("row-fix-{bad}").leak());
-    assert!(w.read(|m| m.fixes_open));
+    assert!(w.read(|m| m.fixes.open));
     w.keys("escape");
     w.cx.simulate_resize(gpui_kit::size(px(960.), px(640.)));
     w.frames(2);
@@ -151,7 +151,7 @@ fn an_error_leads_to_the_fix(cx: &mut TestAppContext) {
     w.point_at(at);
     assert!(w.at(format!("row-pause-{bad}")).is_none() && w.at(format!("row-more-{bad}")).is_some());
     w.click_at(format!("row-fix-{bad}").leak());
-    assert!(w.read(|m| m.fixes_open));
+    assert!(w.read(|m| m.fixes.open));
 }
 
 /// A press on a heading of the rows sorts by it, another turns the order round: what one expects of a table.
@@ -387,7 +387,7 @@ fn a_download_is_dragged_to_another_place_in_the_queue(cx: &mut TestAppContext) 
         pull(&mut w, from, over);
         drop_at(&mut w, over);
         assert_eq!(queue(&mut w)[..5], ["Fedora", "Cosmos", "Open", "Sintel", "Freesound"], "{view:?}");
-        assert_eq!(w.read(|m| m.picked.len()), 2, "they stay picked");
+        assert_eq!(w.read(|m| m.list.picked.len()), 2, "they stay picked");
 
         // Let go where it was, and outside the list: nothing moves. The first is a click.
         w.update_model(|m, cx| m.set_picked(Vec::new(), cx));
@@ -447,7 +447,7 @@ fn in_another_order_the_list_says_where_the_queue_is(cx: &mut TestAppContext) {
     assert!(w.at("queue-landing".into()).is_none());
     drop_at(&mut w, to);
     assert_eq!(queue(&mut w), QUEUE);
-    let show = w.read(|m| m.toasts.iter().find_map(|t| t.action.clone())).expect("the way to the queue");
+    let show = w.read(|m| m.toaster.toasts.iter().find_map(|t| t.action.clone())).expect("the way to the queue");
     assert_eq!(show.label, "Show the queue");
     w.update_model(|m, cx| (show.run)(m, cx));
     assert_eq!(w.read(|m| m.cur_order().by), SortKey::State);
@@ -459,7 +459,7 @@ fn the_keys_move_the_picked_in_the_queue(cx: &mut TestAppContext) {
     let mut w = list(cx, Scenario::Queue, ViewMode::Table);
     // The paused one stands in the middle of the queue, and under another heading.
     let h = w.named("Project");
-    let call = w.read(|m| m.backend().move_in_queue(&h, 3));
+    let call = w.read(|m| m.backend().torrents().move_in_queue(&h, 3));
     w.update_model(|m, cx| m.act("", call, cx).detach());
     w.frames(2);
     assert_eq!(queue(&mut w)[2..5], ["Tears", "Project", "OpenStreetMap"]);
@@ -501,9 +501,9 @@ fn the_bar_of_the_picked_takes_the_headers_place(cx: &mut TestAppContext) {
     w.frames(1);
     assert!(w.drawn("menu-Check"));
     w.keys("escape");
-    assert_eq!(w.read(|m| m.picked.len()), 2, "Esc closed the menu, not the picked");
+    assert_eq!(w.read(|m| m.list.picked.len()), 2, "Esc closed the menu, not the picked");
     w.click_at("bulk-remove");
-    assert_eq!(w.read(|m| m.removing.clone().map(|v| v.len())), Some(2));
+    assert_eq!(w.read(|m| m.dialogs.removing.clone().map(|v| v.len())), Some(2));
     w.keys("escape escape");
     w.frames(2);
     assert!(w.drawn("list-add"));
@@ -522,7 +522,7 @@ fn the_view_is_switched_over_the_list(cx: &mut TestAppContext) {
         for (id, view) in [("list-table", ViewMode::Table), ("list-rows", ViewMode::Rows)] {
             w.click_at(id);
             w.frames(2);
-            assert_eq!(w.read(|m| m.view), view);
+            assert_eq!(w.read(|m| m.list.view), view);
             assert!(w.drawn("list-rows") && w.drawn("list-table"));
         }
     }
@@ -537,7 +537,7 @@ fn the_order_is_one_menu(cx: &mut TestAppContext) {
         w.click_at("list-sort");
         w.frames(1);
         let i = w.read(|m| {
-            crate::views::list::menu::order_menu(m.scope(), m.cur_order(), m.view, m.side_open)
+            crate::views::list::menu::order_menu(m.scope(), m.cur_order(), m.list.view, m.panes.side_open)
                 .iter()
                 .position(|e| e.item().is_some_and(|i| i.label == label))
                 .unwrap_or_else(|| panic!("no {label}"))
@@ -558,9 +558,9 @@ fn the_order_is_one_menu(cx: &mut TestAppContext) {
     assert_eq!(up, down);
     w.click_at("list-table");
     w.frames(2);
-    assert!(!w.read(|m| m.side_open));
+    assert!(!w.read(|m| m.panes.side_open));
     pick(&mut w, "Summary and queue beside it");
-    assert!(w.read(|m| m.side_open));
+    assert!(w.read(|m| m.panes.side_open));
 }
 
 /// Del, Enter, Del: the dialog gives the keys back to the rows, and the next one is on.
@@ -574,7 +574,7 @@ fn del_goes_on_down_the_list(cx: &mut TestAppContext) {
     for name in &names[1..=2] {
         let on = w.named(name);
         w.keys("delete");
-        assert_eq!(w.read(|m| m.removing.clone()), Some(vec![on.clone()]));
+        assert_eq!(w.read(|m| m.dialogs.removing.clone()), Some(vec![on.clone()]));
         w.keys("enter");
         w.wait(|m| m.torrent(&on).is_none());
         w.frames(2);
@@ -623,7 +623,7 @@ fn typing_goes_to_a_name_and_pages_by_the_screen(cx: &mut TestAppContext) {
         let (row, list) = (w.row(&format!("Archive {far:03}")), w.at("list-scroll".into()).unwrap());
         assert!(row.bottom() <= list.bottom() + px(1.));
         w.keys("shift-pagedown");
-        assert_eq!(w.read(|m| m.picked.len()), far + 1);
+        assert_eq!(w.read(|m| m.list.picked.len()), far + 1);
         w.keys("pageup pageup pageup");
         assert_eq!(on(&mut w), "Archive 000");
     }
@@ -638,11 +638,11 @@ fn a_name_that_is_not_in_the_list_goes_to_search(cx: &mut TestAppContext) {
     w.frames(1);
     assert!(w.names().is_empty());
     w.click_at("list-seek");
-    assert!(w.read(|m| m.search_open));
+    assert!(w.read(|m| m.dialogs.search_open));
     w.update_model(|m, cx| m.open_search(false, cx));
     w.frames(1);
     w.click_at("list-show-all");
-    assert!(w.read(|m| m.search.is_empty()));
+    assert!(w.read(|m| m.list.search.is_empty()));
     w.frames(1);
     assert!(!w.names().is_empty());
     // It is in the list, only not under this filter: no word of the internet, and the way to it.

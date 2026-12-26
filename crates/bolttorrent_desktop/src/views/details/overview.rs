@@ -122,7 +122,7 @@ impl DetailsView {
                 "Couldn't make the magnet link",
                 "Не удалось получить magnet-ссылку",
             ),
-            move |b| b.magnet_link(&h),
+            move |b| b.torrents().magnet_link(&h),
             cx,
         );
         cx.after_ok(task, move |this, link, cx| {

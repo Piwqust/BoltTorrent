@@ -2,7 +2,7 @@
 //! switches, "Run external program" on torrent added and finished with its parameters, e-mail
 //! on download completion with a test e-mail, and the RSS options (fetching, the interval,
 //! articles per feed, auto-download, the smart episode filter). The values come from
-//! `Backend::alerts` / `rss_options` when the section opens (or a search starts) and go back
+//! `AlertsApi::settings` / `RssApi::options` when the section opens (or a search starts) and go back
 //! whole with each change; the toast's «Отменить» puts the fields that changed back. Both pages
 //! are groups of rows (`ui`, «Группы»).
 //!
@@ -214,6 +214,7 @@ impl SettingsView {
             .model
             .read(cx)
             .backend()
+            .alerts()
             .send_test_mail(a.mail, password);
         cx.after(call, move |this, r, cx| {
             this.alerts.testing = false;

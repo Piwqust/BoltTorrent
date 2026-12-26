@@ -138,7 +138,7 @@ impl SettingsView {
                         this.call(
                             L("Couldn't open the folder", "Не удалось открыть папку"),
                             cx,
-                            move |b| b.reveal(&dir),
+                            move |b| b.disks().reveal(&dir),
                         );
                     }),
                 ),
@@ -514,7 +514,7 @@ impl SettingsView {
         let Some(folder) = crate::i18n::own_folder() else { return };
         let _ = std::fs::create_dir_all(folder);
         let folder = folder.to_string_lossy().into_owned();
-        self.call(L("Couldn't open the folder", "Не удалось открыть папку"), cx, move |b| b.reveal(&folder));
+        self.call(L("Couldn't open the folder", "Не удалось открыть папку"), cx, move |b| b.disks().reveal(&folder));
     }
 
     /// The window's language; «Отменить» brings the old one back.
@@ -536,7 +536,7 @@ impl SettingsView {
         }
         let gen_ = self.load_gen;
         let task = self.model.update(cx, |m, cx| {
-            let call = m.backend().associations();
+            let call = m.backend().settings().associations();
             m.act(
                 L(
                     "Couldn't read the file associations",
@@ -651,7 +651,7 @@ impl SettingsView {
         self.assoc = Some(Load::Ready(next));
         cx.notify();
         let task = self.model.update(cx, |m, cx| {
-            let call = m.backend().set_associations(next);
+            let call = m.backend().settings().set_associations(next);
             m.act(
                 L(
                     "Couldn't change the file associations",

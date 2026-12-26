@@ -29,7 +29,7 @@ impl SettingsView {
         self.idx_busy = false;
         let gen_ = self.load_gen;
         let task = self.model.update(cx, |m, cx| {
-            let call = m.backend().indexers();
+            let call = m.backend().search().indexers();
             m.act(
                 L(
                     "Couldn't read the addresses",
@@ -232,7 +232,7 @@ impl SettingsView {
         cx.notify();
         let send = next.clone();
         let task = self.model.update(cx, |m, cx| {
-            let call = m.backend().set_indexers(send);
+            let call = m.backend().search().set_indexers(send);
             m.act(
                 L(
                     "Couldn't save the addresses",

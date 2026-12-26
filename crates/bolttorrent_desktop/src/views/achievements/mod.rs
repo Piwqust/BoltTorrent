@@ -4,7 +4,7 @@
 //! plays and why). The window is `gallery`, with `paths` for the order in it and `detail` for its panel.
 //!
 //! The rules and the record of what was earned are in bolttorrent_services; the model keeps the list
-//! (`AppModel::achievements`) and greets unlocks it has not shown yet: one toast each, or one
+//! (`AppModel::awards`) and greets unlocks it has not shown yet: one toast each, or one
 //! summary for a batch or for the history counted on the first run.
 
 pub mod art;
@@ -18,7 +18,7 @@ pub mod stage;
 
 use crate::views::after::After as _;
 use crate::theme::Words as _;
-use std::time::Instant;
+use std::{collections::HashSet, time::Instant};
 
 use gpui_kit::{
     AnyElement, Context, Div, FontWeight, Hsla, ParentElement as _, SharedString, Styled as _, div,
@@ -46,6 +46,15 @@ const TOAST_MANY: f32 = 58.;
 const TOAST_STEP: f32 = 46.;
 
 // ---- the model's part -------------------------------------------------------------------------
+
+/// The achievements as the window has them.
+#[derive(Default)]
+pub struct AwardsState {
+    /// Every achievement and its progress.
+    pub states: Vec<AwardState>,
+    /// Unlocks whose toast was shown in this run.
+    pub told: HashSet<Award>,
+}
 
 /// How a batch of unlocks is greeted.
 #[derive(Debug, PartialEq, Eq)]
@@ -87,7 +96,7 @@ impl AppModel {
     /// The awards to show: without Air, not those of Air.
     pub fn awards(&self) -> Vec<AwardState> {
         let air = self.air_on();
-        (self.achievements.iter())
+        (self.awards.states.iter())
             .filter(|s| air || !of_air(s.award))
             .cloned()
             .collect()
@@ -95,16 +104,16 @@ impl AppModel {
 
     /// Asks the engine for the list once (at start); later lists come as events.
     pub fn load_achievements(&mut self, cx: &mut Context<Self>) {
-        let call = self.backend().achievements();
+        let call = self.backend().achievements().list();
         cx.after_ok(call, move |m, list, cx| m.set_achievements(list, cx));
     }
 
     /// Opens or closes the gallery, at `focus` or where it chooses.
     pub fn open_achievements(&mut self, open: bool, focus: Option<Award>, cx: &mut Context<Self>) {
-        self.achievements_open = open;
-        self.achievements_focus = focus;
+        self.dialogs.achievements_open = open;
+        self.dialogs.achievements_focus = focus;
         if open {
-            let call = self.backend().achievements_opened();
+            let call = self.backend().achievements().opened();
             let failed = L("Couldn't save the awards", "Не удалось сохранить награды");
             self.act(failed, call, cx).detach();
         }
@@ -116,7 +125,7 @@ impl AppModel {
     /// until the window is back (`set_shown`).
     pub fn set_achievements(&mut self, list: Vec<AwardState>, cx: &mut Context<Self>) {
         if !self.shown {
-            self.achievements = list;
+            self.awards.states = list;
             cx.notify();
             return;
         }
@@ -124,15 +133,15 @@ impl AppModel {
         let fresh: Vec<&AwardState> = list
             .iter()
             .filter(|s| air || !of_air(s.award))
-            .filter(|s| s.earned() && !s.seen && !self.achievements_shown.contains(&s.award))
+            .filter(|s| s.earned() && !s.seen && !self.awards.told.contains(&s.award))
             .collect();
         let greeting = greeting(&fresh);
         let ids: Vec<Award> = fresh.iter().map(|s| s.award).collect();
-        self.achievements = list;
+        self.awards.states = list;
         if let Some(g) = greeting {
-            self.achievements_shown.extend(ids.iter().copied());
+            self.awards.told.extend(ids.iter().copied());
             self.greet(g, cx);
-            let call = self.backend().achievements_seen(ids);
+            let call = self.backend().achievements().seen(ids);
             self.act(
                 L("Couldn't save the awards", "Не удалось сохранить награды"),
                 call,
@@ -167,7 +176,7 @@ impl AppModel {
     }
 
     fn badge_toast(&mut self, id: u64, awards: Vec<Award>) {
-        if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
+        if let Some(t) = self.toaster.get_mut(id) {
             t.awards = awards;
         }
     }
@@ -175,7 +184,7 @@ impl AppModel {
     /// `--toast achievement`: a fresh unlock and the summary of the first run, for pictures. The
     /// list is asked for first: at start it may not be here yet.
     pub fn demo_achievement_toasts(&mut self, cx: &mut Context<Self>) {
-        let call = self.backend().achievements();
+        let call = self.backend().achievements().list();
         cx.after_ok(call, move |m, list, cx| m.demo_greet(&list, cx));
     }
 

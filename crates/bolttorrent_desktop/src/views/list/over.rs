@@ -221,7 +221,7 @@ impl ListView {
         hand.look(row, motion::touch::still(cx));
         // Whoever walks with Tab sees the buttons of the selected row before coming to them; the
         // table's selected row keeps them while its whole name fits beside them.
-        let table = self.model.read(cx).view == ViewMode::Table;
+        let table = self.model.read(cx).list.view == ViewMode::Table;
         let keeps = self.shown.iter().find(|s| s.selected && (theme::walking() || table)).cloned();
         if hand.rows.is_empty() && keeps.is_none() {
             return None;
@@ -276,7 +276,7 @@ impl ListView {
         let shade = shade(p);
         let shade = theme::mix(pressed(shade, p.text), shade, push);
         let shade = shade.opacity(lit);
-        let table = self.model.read(cx).view == ViewMode::Table;
+        let table = self.model.read(cx).list.view == ViewMode::Table;
         // A line stays between two rows.
         let line = if shown.edge.1 { 0. } else { 1. };
         let ground = theme::over(shade, shown.ground);
@@ -323,7 +323,7 @@ impl ListView {
         let come = px(-COME * (1. - v));
         let cover = motion::lead(v);
         let buttons = ((v - 0.25) / 0.75).clamp(0., 1.);
-        if self.model.read(cx).view == ViewMode::Table {
+        if self.model.read(cx).list.view == ViewMode::Table {
             let (left, w) = self.table.tools_at();
             let veil = linear_gradient(
                 90.,

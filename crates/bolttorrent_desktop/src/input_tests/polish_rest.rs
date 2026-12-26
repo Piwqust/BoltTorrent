@@ -41,7 +41,7 @@ fn a_month_is_told_and_its_picture_copied(cx: &mut TestAppContext) {
         w.scroll_to("stats-month-picture");
         w.click_at("stats-month-picture");
         w.tick_until("the picture is there", |w| w.drawn("month-picture"));
-        let month = w.read(|m| m.month_picture).expect("the last month that is over");
+        let month = w.read(|m| m.dialogs.month_picture).expect("the last month that is over");
         assert!(month < first_of_month());
         // The name is a tick away, and off.
         assert!(w.drawn("month-named"));
@@ -50,7 +50,7 @@ fn a_month_is_told_and_its_picture_copied(cx: &mut TestAppContext) {
         assert_eq!(copied_picture(&mut w), Some((ImageFormat::Png, 1200, 630)), "{look:?}");
         w.keys("escape");
         w.frames(2);
-        assert!(w.read(|m| m.month_picture.is_none() && m.stats_open), "Esc closes the dialog alone");
+        assert!(w.read(|m| m.dialogs.month_picture.is_none() && m.stats_open), "Esc closes the dialog alone");
         // One direction tells of itself only.
         w.update_model(|m, cx| m.edit_stats(|s| s.flow = Flow::Up, cx));
         w.frames(2);
@@ -85,7 +85,7 @@ fn another_month_is_picked_from_the_menu(cx: &mut TestAppContext) {
     assert!(!w.drawn("stats-months"));
     w.click_at("stats-month-picture");
     w.frames(2);
-    assert!(w.read(|m| m.month_picture).is_some());
+    assert!(w.read(|m| m.dialogs.month_picture).is_some());
 }
 
 /// A torrent of the list of the best opens in the list; the categories have their own rows.
@@ -103,7 +103,7 @@ fn the_best_torrent_opens_from_statistics(cx: &mut TestAppContext) {
     w.frames(2);
     w.click_at("stats-best-0");
     w.frames(2);
-    assert!(w.read(|m| !m.stats_open && m.selected.get(m.mode).is_some()));
+    assert!(w.read(|m| !m.stats_open && m.list.selected.get(m.mode).is_some()));
 }
 
 // ---- the journal --------------------------------------------------------------------------------
@@ -111,7 +111,7 @@ fn the_best_torrent_opens_from_statistics(cx: &mut TestAppContext) {
 /// The journal's page over the window with troubles of every kind.
 fn journal(cx: &mut TestAppContext) -> Win {
     let mut w = on(cx, Look::Tablo, Scenario::Troubles);
-    w.wait(|m| m.events.len() > 1);
+    w.wait(|m| m.journal.events.len() > 1);
     w.update_model(|m, cx| m.open_events(cx));
     w.frames(3);
     w
@@ -139,11 +139,11 @@ const ROWS: [(&str, &str); 14] = [
 fn an_entry_of_the_journal_leads_to_its_torrent(cx: &mut TestAppContext) {
     let mut w = journal(cx);
     // The newest entry is about one torrent.
-    let hash = w.read(|m| m.events[0].info_hash.clone()).unwrap();
+    let hash = w.read(|m| m.journal.events[0].info_hash.clone()).unwrap();
     w.click_at("ev-0");
     w.frames(2);
-    assert!(w.read(|m| !m.logs_open), "the journal makes way");
-    assert_eq!(w.read(|m| m.selected.get(m.mode).clone()), Some(hash));
+    assert!(w.read(|m| !m.dialogs.logs_open), "the journal makes way");
+    assert_eq!(w.read(|m| m.list.selected.get(m.mode).clone()), Some(hash));
 }
 
 /// One tracker that failed for four torrents is one line; its number unfolds them, and each leads
@@ -151,7 +151,7 @@ fn an_entry_of_the_journal_leads_to_its_torrent(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_tracker_that_failed_for_many_is_one_line(cx: &mut TestAppContext) {
     let mut w = journal(cx);
-    let failed = w.read(|m| m.events.iter().filter(|e| e.kind == EventKind::TrackerError).count());
+    let failed = w.read(|m| m.journal.events.iter().filter(|e| e.kind == EventKind::TrackerError).count());
     assert!(failed > 5, "{failed}");
     w.click_at("es-bad");
     w.frames(2);
@@ -163,7 +163,7 @@ fn a_tracker_that_failed_for_many_is_one_line(cx: &mut TestAppContext) {
     w.frames(2);
     w.click_at(first);
     w.frames(2);
-    assert!(w.read(|m| !m.logs_open && m.selected.get(m.mode).is_some()));
+    assert!(w.read(|m| !m.dialogs.logs_open && m.list.selected.get(m.mode).is_some()));
 }
 
 /// Clearing under a filter takes what the filter shows and nothing else.
@@ -176,15 +176,15 @@ fn clearing_the_errors_leaves_the_rest(cx: &mut TestAppContext) {
     let bad = |k: EventKind| {
         matches!(k, EventKind::TrackerError | EventKind::TorrentError | EventKind::AdapterLost)
     };
-    w.wait(|m| m.events.iter().filter(|e| bad(e.kind)).all(|e| e.hidden));
-    assert!(w.read(|m| m.events.iter().any(|e| e.kind == EventKind::DownloadDone && !e.hidden)));
+    w.wait(|m| m.journal.events.iter().filter(|e| bad(e.kind)).all(|e| e.hidden));
+    assert!(w.read(|m| m.journal.events.iter().any(|e| e.kind == EventKind::DownloadDone && !e.hidden)));
 }
 
 /// The report has the version and the lines, and nobody's names, addresses or folders.
 #[gpui_kit::test]
 fn the_report_names_nobody(cx: &mut TestAppContext) {
     let mut w = on(cx, Look::Classic, Scenario::Normal);
-    w.wait(|m| !m.log_lines.is_empty());
+    w.wait(|m| !m.journal.log_lines.is_empty());
     w.update_model(|m, cx| m.open_logs(true, cx));
     w.frames(2);
     w.click_at("logs-report");
@@ -200,5 +200,5 @@ fn the_report_names_nobody(cx: &mut TestAppContext) {
     for own in names.iter().chain(&hosts).map(String::as_str).chain(["192.0.2.4", "10.8.0.6", "Users"]) {
         assert!(!text.contains(own), "{own} is in it:\n{text}");
     }
-    assert!(w.read(|m| m.toasts.iter().any(|t| t.action.is_some())), "the toast leads to GitHub");
+    assert!(w.read(|m| m.toaster.toasts.iter().any(|t| t.action.is_some())), "the toast leads to GitHub");
 }

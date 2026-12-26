@@ -1,4 +1,4 @@
-//! A folder looked at before anything is put into it (`Backend::look_at_dir`): is it there, does
+//! A folder looked at before anything is put into it (`DisksApi::look_at_dir`): is it there, does
 //! its drive answer, how much is free, can a file be made in it. Waits for the drive, so never on
 //! the window's thread.
 

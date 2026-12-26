@@ -228,12 +228,12 @@ impl SessionStatsView {
             return;
         }
         self.polling = true;
-        let backend = self.model.read(cx).backend();
+        let stats = self.model.read(cx).backend().stats();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
-                let got = backend.session_stats().await.ok();
+                let got = stats.session_stats().await.ok();
                 let open = this.update(cx, |v, cx| {
-                    let open = v.model.read(cx).session_stats_open;
+                    let open = v.model.read(cx).dialogs.session_stats_open;
                     if let Some(s) = got.filter(|s| v.stats.as_ref() != Some(s)) {
                         v.stats = Some(s);
                         cx.notify();
@@ -290,7 +290,7 @@ fn group(title: &str, rows: Vec<(&'static str, String)>, first: bool, p: &Palett
 impl Render for SessionStatsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::colors(cx);
-        let open = self.model.read(cx).session_stats_open;
+        let open = self.model.read(cx).dialogs.session_stats_open;
         self.focus.sync(open, window, cx);
         if open {
             self.poll(cx);

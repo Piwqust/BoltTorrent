@@ -369,7 +369,7 @@ impl HeroView {
         let snap = m.snap.as_deref();
         let link_up = snap.is_some_and(|s| s.link.is_up());
         let spans = if mode == Kind::Air {
-            lost_spans(&m.events, end, link_up)
+            lost_spans(&m.journal.events, end, link_up)
         } else {
             Vec::new()
         };
@@ -387,6 +387,7 @@ impl HeroView {
 
         let kind_of = |h: &str| m.kind_of(h);
         let marks: Vec<EngineEvent> = m
+            .journal
             .events
             .iter()
             .filter(|e| {
@@ -430,14 +431,14 @@ impl HeroView {
 
         // What the chart shows of the stretch: time carries it off to the left, and a drag goes past
         // the edges.
-        let band = match (self.drag, m.brush) {
+        let band = match (self.drag, m.charts.brush) {
             (Some((x0, x1)), _) => Some((x0.min(x1), x0.max(x1))),
             (None, Some(b)) => Some((axis.x_of(b.from), axis.x_of(b.to))),
             _ => None,
         }
         .filter(|&(a, b)| b >= 0. && a <= wc)
         .map(|(a, b)| (a.max(0.), b.min(wc)));
-        let bubble = match (m.brush, band, history, self.drag) {
+        let bubble = match (m.charts.brush, band, history, self.drag) {
             (Some(b), Some(band), Some(h), None) => {
                 // The window's edges, as the chart counts its own width.
                 let left = crate::chrome::inside(self.bounds.get().origin, window).x.as_f32();
@@ -452,7 +453,7 @@ impl HeroView {
                     &axis,
                     Counted { secs: &h.secs, series, disk },
                     mode,
-                    m.shares.as_deref(),
+                    m.charts.shares.as_deref(),
                     bubble_v,
                     window,
                     &p,

@@ -45,7 +45,7 @@ fn full_log(w: &mut Win) {
 }
 
 fn lines(b: &DemoBackend, hash: &str) -> Vec<JournalLine> {
-    block_on(b.torrent_log(hash, None, None)).unwrap()
+    block_on(b.journal().torrent_log(hash, None, None)).unwrap()
 }
 
 fn line(id: u64) -> &'static str {
@@ -192,10 +192,10 @@ fn lines_are_copied_as_they_read(cx: &mut TestAppContext) {
 fn a_peers_log(cx: &mut TestAppContext, look: Look, row: &'static str) {
     let (mut w, b, hash) = on_tab(cx, look, 12, DetailsTab::Peers);
     let tab = |m: &AppModel| match m.look() {
-        Look::Classic => m.pane_tab == PaneTab::Journal,
-        Look::Tablo => m.panel_tab == DetailsTab::Journal,
+        Look::Classic => m.panes.pane_tab == PaneTab::Journal,
+        Look::Tablo => m.panes.panel_tab == DetailsTab::Journal,
     };
-    let peers = block_on(b.peers(&hash)).unwrap();
+    let peers = block_on(b.swarm().peers(&hash)).unwrap();
     // The first one drawn.
     let addr = peers
         .iter()
@@ -329,7 +329,7 @@ fn a_dht_search_tells_what_it_found(cx: &mut TestAppContext) {
         w.frames(1);
         w.click_at("menu-SearchDht");
     };
-    let says = |w: &mut Win, text: &str| w.read(|m| m.toasts.iter().any(|t| t.text.contains(text)));
+    let says = |w: &mut Win, text: &str| w.read(|m| m.toaster.toasts.iter().any(|t| t.text.contains(text)));
     search(&mut w);
     assert!(says(&mut w, "Searching the DHT for peers"));
     w.tick_until("the search ends", |w| says(w, "DHT search finished: "));

@@ -1,8 +1,9 @@
 # The window: where things are
 
 BoltTorrent's window on GPUI. Two looks share one state: **Tablo** (tiles over the list, details in a column beside it) and
-**Classic** (menu bar, toolbar, side bar, table, pane below). The engine is behind the trait `api::Backend`: `api/live.rs` is the real
-one, `api/demo.rs` the made-up one of `--demo`, of the pictures and of the tests.
+**Classic** (menu bar, toolbar, side bar, table, pane below). The engine is behind the trait `api::Backend`, which hands out a trait for each
+domain, a file each in `api/`: `backend.torrents().recheck(hash)`, `backend.rss().feeds()`. `api/live.rs` with `api/live/` is the real one,
+`api/demo.rs` with `api/demo/backend/` the made-up one of `--demo`, of the pictures and of the tests.
 
 A file named `x.rs` keeps what its subject is and what the rest calls; its parts are in `x/`, and the head of `x.rs` says a line
 about each. A part begins with `use super::*;`: it sees what its parent imports.
@@ -30,10 +31,12 @@ Colours, sizes, fonts, icons: `theme.rs`. How long a thing moves: `motion.rs`.
 
 ## How a view gets its data
 
-* `AppModel` (`model.rs`) is the one state. A view holds `Entity<AppModel>`, draws again when it changes (`cx.observe`), and reads
+* `AppModel` (`model.rs`) is the one state, with a struct for each subject in the file of that subject: `m.list.selected`,
+  `m.dialogs.rss_open`, `m.charts.history`. A view holds `Entity<AppModel>`, draws again when it changes (`cx.observe`), and reads
   it in `render`: `let m = self.model.read(cx)`. Take what you need into locals first; figures and tweens borrow `cx` for themselves.
 * The engine sends a `Snapshot` a second. It arrives in `AppModel::on_event` (`model.rs`), and so do the log and the events.
-* What only one view needs (a torrent's files, its peers) that view asks of `model.backend()` itself: `details/loads.rs`.
+* What only one view needs (a torrent's files, its peers) that view asks of the domain itself, `model.backend().files()`:
+  `details/loads.rs`. A helper that needs one domain takes that trait, not the whole `Backend`.
 * A change goes through a method of the model: `model/` has a file for each subject. `m.act("Couldn't …", call, cx)` makes a toast of a
   failure; `cx.after(call, |this, answer, cx| …)` (`views/after.rs`) hands an answer to the view when it comes.
 * What the window keeps for itself is in `Prefs` (`prefs.rs`), written by `AppModel::keep` (`model/saved.rs`) and `edit_layout`.
@@ -55,8 +58,8 @@ The default is the real one (`settings/defaults.rs`). The head of `settings/ui.r
 **A dialog.** A view in `views/dialogs/` that draws nothing while its field of the model is empty; `add_peers.rs` is a short one to copy
 (`DialogFocus`, `Shown`, `Frame`, `dialog`). Then:
 
-1. the field in `AppModel` and a method that opens it, `model/dialogs.rs`;
-2. there too: `dialog_under_keys` (the shortcuts wait), `close_all_dialogs` (the lock), `close_top_dialog` (Esc, the top one first);
+1. the field in `Dialogs` and a method of `AppModel` that opens it, `model/dialogs.rs`;
+2. there too, in `Dialogs`: `any` (the shortcuts wait), `close_all` (the lock), `close_top` (Esc, the top one first);
 3. the view in `AppView`, drawn in the order they lie over one another (`app.rs`);
 4. a name for `--open` in `model/start.rs`, a line in `tools/gpui-shots.ps1`, and a scene in `input_tests/fit/scenes.rs`: its texts are
    measured in every language from then on.
@@ -65,6 +68,9 @@ The default is the real one (`settings/defaults.rs`). The head of `settings/ui.r
 `list/actions.rs`; both looks have it then. For the palette: a `command(…)` in `palette/commands.rs` (of the selected torrents:
 `palette/chosen.rs`) and its `PaletteAction` in `execute`. For Classic's menu bar: `classic/title.rs`; for a shortcut: `keys.rs` and the
 bindings in `app.rs` or `classic/mod.rs`.
+
+**A call of the engine.** The method in its domain's trait, `api/<domain>.rs`; what it does, in the file of the same name in `api/live/` and in
+`api/demo/backend/`.
 
 **A state to look at.** A `Scenario` of the demo: its word in `demo/scenario.rs`, its torrents in `demo/begin.rs`.
 

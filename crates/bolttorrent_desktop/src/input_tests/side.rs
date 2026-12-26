@@ -19,7 +19,7 @@ use crate::{
 fn on(cx: &mut TestAppContext, scenario: Scenario, mode: Kind) -> Win {
     let demo = DemoBackend::without_clock(DemoOptions { scenario, ..DemoOptions::default() });
     let mut w = open_on(cx, Look::Tablo, std::sync::Arc::new(demo), Prefs::default(), StartOptions::default());
-    w.wait(|m| m.snap.is_some() && !m.events.is_empty());
+    w.wait(|m| m.snap.is_some() && !m.journal.events.is_empty());
     w.update_model(|m, cx| {
         m.set_mode(mode, cx);
         m.select(None, cx);
@@ -45,7 +45,7 @@ impl Win {
 fn band_middle(w: &mut Win) -> f32 {
     let (b, end, span) = w.read(|m| {
         let span = m.chart_span();
-        (m.brush.expect("picked"), m.history_of(span).unwrap().end_unix, span)
+        (m.charts.brush.expect("picked"), m.history_of(span).unwrap().end_unix, span)
     });
     let chart = w.place_of("hero-chart");
     let start = (end / span.step() * span.step() + span.step()) as f32 - span.secs() as f32;
@@ -107,27 +107,27 @@ fn the_bubble_stays_over_its_stretch_at_every_width(cx: &mut TestAppContext) {
 fn a_stretch_that_left_the_chart_is_let_go(cx: &mut TestAppContext) {
     let demo = std::sync::Arc::new(DemoBackend::without_clock(DemoOptions::default()));
     let mut w = open_on(cx, Look::Tablo, demo.clone(), Prefs::default(), StartOptions::default());
-    w.wait(|m| m.history.is_some());
+    w.wait(|m| m.charts.history.is_some());
     w.sized(1430., 766.);
     w.drag_chart(0.004, 0.03);
-    let b = w.read(|m| m.brush).expect("picked");
-    let secs = w.read(|m| m.history.as_ref().unwrap().end_unix) - b.from;
+    let b = w.read(|m| m.charts.brush).expect("picked");
+    let secs = w.read(|m| m.charts.history.as_ref().unwrap().end_unix) - b.from;
     let left = 1800 - secs + (b.to - b.from);
     for _ in 0..left / 2 {
         demo.tick();
     }
-    w.wait(move |m| m.history.as_ref().unwrap().end_unix >= b.from + secs + left / 2);
+    w.wait(move |m| m.charts.history.as_ref().unwrap().end_unix >= b.from + secs + left / 2);
     w.frames(3);
-    if w.read(|m| m.brush.is_some()) {
+    if w.read(|m| m.charts.brush.is_some()) {
         let (bubble, chart) = (w.place_of("hero-bubble"), w.place_of("hero-chart"));
         assert!(bubble.left() >= chart.left() - px(10.), "{bubble:?}");
     }
     for _ in 0..left {
         demo.tick();
     }
-    w.wait(|m| m.brush.is_none());
+    w.wait(|m| m.charts.brush.is_none());
     w.frames(3);
-    assert!(!w.drawn("hero-bubble") && w.read(|m| m.shares.is_none()));
+    assert!(!w.drawn("hero-bubble") && w.read(|m| m.charts.shares.is_none()));
 }
 
 /// An open menu of a tile has a place of its own in the window: it does not stay there when the window
@@ -178,11 +178,11 @@ fn the_rules_are_in_sight_and_change_in_place(cx: &mut TestAppContext) {
     assert_eq!(rules(&mut w), (4, None));
     // The rest of them, and the disk.
     w.click_at("side-disk");
-    assert!(w.read(|m| m.space_open));
+    assert!(w.read(|m| m.dialogs.space_open));
     w.update_model(|m, cx| m.close_space(cx));
     w.frames(3);
     w.click_at("side-rules");
-    assert!(w.read(|m| m.settings_open));
+    assert!(w.read(|m| m.dialogs.settings_open));
 }
 
 /// A limit that would delete finished downloads at once is asked about here as in Settings.
@@ -192,7 +192,7 @@ fn a_limit_that_deletes_asks_first(cx: &mut TestAppContext) {
     w.update_model(|m, cx| {
         let mut share = m.snap.as_ref().unwrap().settings.share.clone();
         share.action = crate::api::ShareAction::RemoveWithFiles;
-        let call = m.backend().set_share_settings(share);
+        let call = m.backend().settings().set_share_settings(share);
         m.act("share", call, cx).detach();
     });
     w.wait(|m| m.snap.as_ref().unwrap().settings.share.action.removes());
@@ -215,7 +215,7 @@ fn a_limit_that_deletes_asks_first(cx: &mut TestAppContext) {
 fn the_log_is_short_and_leads_on(cx: &mut TestAppContext) {
     let mut w = on(cx, Scenario::Again, Kind::Intake);
     w.sized(1430., 766.);
-    assert!(w.read(|m| m.events.len()) > 50);
+    assert!(w.read(|m| m.journal.events.len()) > 50);
     // Two torrents: a story each, however often it was said.
     assert!(w.drawn("side-log-0") && w.drawn("side-log-1") && !w.drawn("side-log-2"));
     w.click_at("side-log-0");
@@ -228,7 +228,7 @@ fn the_log_is_short_and_leads_on(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.select(None, cx));
     w.frames(3);
     w.click_at("side-log-all");
-    assert!(w.read(|m| m.logs_open));
+    assert!(w.read(|m| m.dialogs.logs_open));
 }
 
 /// What comes, in its order; a press shows the torrent. What was finished opens its folder.
@@ -247,7 +247,7 @@ fn the_column_tells_what_comes_next(cx: &mut TestAppContext) {
     assert!(w.drawn("side-next-0") && w.drawn("speed-0") && w.drawn("side-trouble-0"));
     assert!(!w.drawn("side-rules"), "Air has no queue");
     w.click_at("side-trouble-0");
-    assert!(w.read(|m| m.fixes_open));
+    assert!(w.read(|m| m.fixes.open));
 }
 
 /// The plate under the pointer belongs to one line, and comes in rather than jumps. The column is not
@@ -259,7 +259,7 @@ fn a_quiet_snapshot_does_not_draw_the_column(cx: &mut TestAppContext) {
         ..DemoOptions::default()
     }));
     let mut w = open_on(cx, Look::Tablo, demo.clone(), Prefs::default(), StartOptions::default());
-    w.wait(|m| !m.events.is_empty());
+    w.wait(|m| !m.journal.events.is_empty());
     w.update_model(|m, cx| {
         m.set_mode(Kind::Intake, cx);
         m.select(None, cx);
@@ -273,13 +273,13 @@ fn a_quiet_snapshot_does_not_draw_the_column(cx: &mut TestAppContext) {
     let told = std::rc::Rc::new(std::cell::Cell::new(0));
     let count = told.clone();
     let _sub = w.cx.update(|_, cx| cx.observe(&side, move |_, _| count.set(count.get() + 1)));
-    let before = w.read(|m| m.history.as_ref().map(|h| h.end_unix));
+    let before = w.read(|m| m.charts.history.as_ref().map(|h| h.end_unix));
     for _ in 0..10 {
         demo.tick();
         w.settle();
         w.frames(1);
     }
-    assert!(w.read(|m| m.history.as_ref().map(|h| h.end_unix)) > before, "time went on");
+    assert!(w.read(|m| m.charts.history.as_ref().map(|h| h.end_unix)) > before, "time went on");
     assert!(told.get() <= 1, "drawn {} times in ten quiet seconds", told.get());
     // Over a line it is drawn for that line, and when the plate has come in no more.
     let at = w.place_of("side-done-0").center();

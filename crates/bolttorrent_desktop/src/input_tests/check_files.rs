@@ -31,7 +31,7 @@ fn files_of(w: &mut Win, look: Look, like: &'static str) -> String {
 }
 
 fn rows(w: &mut Win, hash: &str) -> Vec<FileRow> {
-    block_on(w.read(|m| m.backend()).files(hash)).unwrap()
+    block_on(w.read(|m| m.backend()).files().rows(hash)).unwrap()
 }
 
 fn verdict(w: &mut Win, hash: &str, file: usize) -> Option<FileVerdict> {
@@ -52,9 +52,9 @@ fn click(w: &mut Win, file: u32, button: MouseButton, keys: Modifiers) {
 
 fn said(w: &mut Win, part: &str) -> String {
     w.tick_until("the window says it", |w| {
-        w.read(|m| m.toasts.last().is_some_and(|t| t.text.replace('\u{a0}', " ").contains(part)))
+        w.read(|m| m.toaster.toasts.last().is_some_and(|t| t.text.replace('\u{a0}', " ").contains(part)))
     });
-    w.read(|m| m.toasts.last().unwrap().text.replace('\u{a0}', " "))
+    w.read(|m| m.toaster.toasts.last().unwrap().text.replace('\u{a0}', " "))
 }
 
 fn start(cx: &mut TestAppContext, look: Look) -> Win {
@@ -105,7 +105,7 @@ fn a_file_is_checked_from_its_menu_and_cut_after_a_question(cx: &mut TestAppCont
         assert_eq!(verdict(&mut w, &hash, 1), Some(extra), "{look:?}: not without a yes");
         // The sentence itself has the way there too.
         w.update_model(|m, cx| {
-            let run = m.toasts.iter().find_map(|t| t.action.as_ref()).unwrap().run.clone();
+            let run = m.toaster.toasts.iter().find_map(|t| t.action.as_ref()).unwrap().run.clone();
             run(m, cx)
         });
         w.tick_until("the window asks again", |w| w.drawn("confirm-ok"));
@@ -127,7 +127,7 @@ fn several_picked_files_are_checked_together(cx: &mut TestAppContext) {
         let all = |w: &mut Win| rows(w, &hash).iter().all(|r| r.included);
         let picked = |w: &mut Win| -> Vec<u32> {
             w.read(|m| {
-                let of = m.files_picked.as_ref().map(|(_, f)| f.iter().map(|(i, _)| *i).collect());
+                let of = m.panes.files_picked.as_ref().map(|(_, f)| f.iter().map(|(i, _)| *i).collect());
                 of.unwrap_or_default()
             })
         };

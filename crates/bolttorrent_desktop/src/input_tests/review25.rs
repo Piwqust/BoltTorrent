@@ -78,7 +78,7 @@ fn a_trouble_is_hidden_and_brought_back(cx: &mut TestAppContext) {
             Prefs::default(),
             StartOptions::default(),
         );
-        w.wait(|m| !m.events.is_empty());
+        w.wait(|m| !m.journal.events.is_empty());
         w.frames(2);
         let all = w.read(mutes);
         w.click_at("fix-badge");
@@ -124,12 +124,12 @@ fn details_asked_for_twice_answer(cx: &mut TestAppContext) {
     let hash = w.download("Kdenlive");
     let h = hash.clone();
     w.update_model(|m, cx| m.open_details(Some(h), None, cx));
-    assert_eq!(w.read(|m| m.details_called), 0, "they came: that is the answer");
+    assert_eq!(w.read(|m| m.panes.called), 0, "they came: that is the answer");
     let h = hash.clone();
     assert!(w.read(move |m| m.details_shown(&h)));
     let h = hash.clone();
     w.update_model(|m, cx| m.open_details(Some(h), None, cx));
-    assert_eq!(w.read(|m| m.details_called), 1, "the panel lights up");
+    assert_eq!(w.read(|m| m.panes.called), 1, "the panel lights up");
     // A double click on its row asks for what the first click brought: no flash.
     w.frames(1);
     let at = w.cx.debug_bounds(format!("torrent-row-{hash}").leak()).unwrap().center();
@@ -149,5 +149,5 @@ fn details_asked_for_twice_answer(cx: &mut TestAppContext) {
     }
     w.settle();
     assert!(w.read(|m| m.details_shown(&hash)));
-    assert_eq!(w.read(|m| m.details_called), 1);
+    assert_eq!(w.read(|m| m.panes.called), 1);
 }

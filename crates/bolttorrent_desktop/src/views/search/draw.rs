@@ -32,7 +32,7 @@ impl Render for SearchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (open, plugins_open) = {
             let m = self.model.read(cx);
-            (m.search_open, m.plugins_open)
+            (m.dialogs.search_open, m.dialogs.plugins_open)
         };
         if self.plugins_was_open && !plugins_open {
             self.load_plugins(cx);
@@ -60,8 +60,8 @@ impl Render for SearchView {
         if open
             && self.session_loaded
             && self.indexers.is_some()
-            && self.model.read(cx).search_words.is_some()
-            && let Some(words) = self.model.update(cx, |m, _| m.search_words.take())
+            && self.model.read(cx).opens.search_words.is_some()
+            && let Some(words) = self.model.update(cx, |m, _| m.opens.search_words.take())
         {
             self.pending_text = Some(words.clone());
             self.focus_query = true;

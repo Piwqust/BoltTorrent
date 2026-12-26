@@ -427,7 +427,7 @@ impl ClassicView {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&model, |this: &mut Self, model, cx| {
-            let open = model.read(cx).space_open;
+            let open = model.read(cx).dialogs.space_open;
             if std::mem::replace(&mut this.freeing, open) && !open {
                 this._polls[1] = status::poll_free(&model, cx);
             }
@@ -570,13 +570,13 @@ impl ClassicView {
 
     // ---- reading -----------------------------------------------------------------------------
 
-    /// A torrent shown from elsewhere (`AppModel::reveal_row`): the search and the sidebar's
+    /// A torrent shown from elsewhere (`ListState::reveal_row`): the search and the sidebar's
     /// filters that hide its row let go.
     fn let_through(&mut self, torrents: &[Torrent], cx: &mut Context<Self>) {
-        if self.model.read(cx).reveal_row.is_none() {
+        if self.model.read(cx).list.reveal_row.is_none() {
             return;
         }
-        let hash = self.model.update(cx, |m, _| m.reveal_row.take());
+        let hash = self.model.update(cx, |m, _| m.list.reveal_row.take());
         let m = self.model.read(cx);
         let Some(t) = torrents
             .iter()
@@ -584,7 +584,7 @@ impl ClassicView {
         else {
             return;
         };
-        let text = m.search.trim().to_lowercase();
+        let text = m.list.search.trim().to_lowercase();
         let searched = crate::views::list::find::Query::new(&text).matches(t);
         if self.net.is_some_and(|k| k != t.kind) {
             self.net = None;
@@ -662,9 +662,9 @@ impl ClassicView {
             groups: Vec::new(),
             lines: Vec::new(),
             bytes: 0,
-            selected: m.selected.get(mode).clone(),
-            picked: m.picked.clone(),
-            search: m.search.clone(),
+            selected: m.list.selected.get(mode).clone(),
+            picked: m.list.picked.clone(),
+            search: m.list.search.clone(),
             all,
         };
         // Worked out once for a snapshot and what is asked of it, not for every frame.
@@ -710,8 +710,8 @@ impl ClassicView {
         if f.rows.len() < f.all.len() || self.net.is_some() {
             self.model.update(cx, |m, cx| {
                 m.retain_visible(&self.rows, cx);
-                f.selected = m.selected.get(mode).clone();
-                f.picked = m.picked.clone();
+                f.selected = m.list.selected.get(mode).clone();
+                f.picked = m.list.picked.clone();
             });
         }
         self.note_frame(&f);
@@ -782,9 +782,9 @@ impl ClassicView {
         if m.stats_open {
             return Vec::new();
         }
-        if m.picked.is_empty() {
+        if m.list.picked.is_empty() {
             // One row, the usual case: no set of every row for it.
-            let Some(sel) = m.selected.get(m.mode).as_ref() else {
+            let Some(sel) = m.list.selected.get(m.mode).as_ref() else {
                 return Vec::new();
             };
             if !self.rows.contains(sel) {
@@ -792,7 +792,7 @@ impl ClassicView {
             }
             return m.torrent(sel).cloned().into_iter().collect();
         }
-        let picked: std::collections::HashSet<_> = m.picked.iter().collect();
+        let picked: std::collections::HashSet<_> = m.list.picked.iter().collect();
         let visible: std::collections::HashSet<_> =
             self.rows.iter().filter(|h| picked.contains(h)).collect();
         m.list_torrents()
@@ -808,7 +808,7 @@ impl ClassicView {
         if m.stats_open {
             return None;
         }
-        let sel = m.selected.get(m.mode).clone()?;
+        let sel = m.list.selected.get(m.mode).clone()?;
         m.torrent(&sel)
             .filter(|t| (m.merged() || t.kind == m.mode) && self.rows.contains(&t.info_hash))
             .cloned()
@@ -962,7 +962,7 @@ impl Render for ClassicView {
         self.speed_spare = Self::speed_spare(vp.height.as_f32());
         let main_h = vp.height.as_f32() - title_h() - tool_h() - status_h();
         let main_w = vp.width.as_f32() - Self::side_room(&l);
-        let folded = self.model.read(cx).pane_folded;
+        let folded = self.model.read(cx).panes.pane_folded;
         // The details in a window of their own leave the table the whole main area.
         let detached = popout::is_open(cx, Panel::Details);
         let pane_dock = if detached { PaneDock::Hidden } else { l.pane };

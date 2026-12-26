@@ -461,7 +461,7 @@ impl SettingsView {
         let title = self.titles.get(&key).cloned();
         ui::box_left(title, || self.commit_box(key, enter, window, cx));
         // Left by closing Settings: nobody sees the error under the box.
-        if !self.model.read(cx).settings_open {
+        if !self.model.read(cx).dialogs.settings_open {
             self.tell_refused(cx);
         }
     }
@@ -588,7 +588,7 @@ impl SettingsView {
                     what,
                     cx,
                     move |s| s.set_normal_limits(up, down),
-                    move |b| b.set_normal_limits(up, down),
+                    move |b| b.network().set_normal_limits(up, down),
                     move |this, cx| this.save_number(key, old, cx),
                 );
             }
@@ -643,7 +643,7 @@ impl SettingsView {
                         L("Couldn't change the queue", "Не удалось изменить очередь"),
                         cx,
                         move |s| s.max_active_downloads = n,
-                        move |b| b.set_max_active(n),
+                        move |b| b.settings().set_max_active(n),
                         move |this, cx| this.save_number(Key::Downloads, Some(old), cx),
                     );
                 }

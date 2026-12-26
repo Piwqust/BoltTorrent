@@ -31,7 +31,7 @@ fn plain(name: &str) -> String {
 impl SearchView {
     /// Reads which names the feeds have, away from the window's thread.
     pub(super) fn read_fed(&mut self, cx: &mut Context<Self>) {
-        let call = self.model.read(cx).backend().rss_items(None);
+        let call = self.model.read(cx).backend().rss().items(None);
         let task = cx.background_spawn(async move {
             let mut fed: HashMap<String, Vec<String>> = HashMap::new();
             for x in call.await.unwrap_or_default() {
@@ -84,7 +84,7 @@ impl SearchView {
         };
         self.save_session(cx);
         self.model.update(cx, |m, cx| {
-            m.rss_like = Some(LikeFrom { title: r.title, had, feeds, search });
+            m.opens.rss_like = Some(LikeFrom { title: r.title, had, feeds, search });
             m.open_search(false, cx);
             m.open_rss(true, cx);
         });

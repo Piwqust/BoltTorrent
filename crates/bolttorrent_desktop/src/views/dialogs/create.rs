@@ -544,10 +544,10 @@ impl CreateView {
         cx.notify();
         let (model, seed, way) = (self.model.clone(), req.seed, self.way);
         let private = req.private;
-        let backend = model.read(cx).backend();
+        let torrents = model.read(cx).backend().torrents();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             // Ask how far the hashing got while it runs.
-            let poll = backend.clone();
+            let poll = torrents.clone();
             cx.spawn({
                 let this = this.clone();
                 async move |cx: &mut AsyncApp| {
@@ -571,7 +571,7 @@ impl CreateView {
                 }
             })
             .detach();
-            let res = backend.create_torrent(req).await;
+            let res = torrents.create_torrent(req).await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 this.progress = None;
@@ -617,7 +617,7 @@ impl CreateView {
                             // The page of the dialog says what is wrong, while it is open.
                             if !refused {
                                 m.say(text, ToastTone::Ok, cx);
-                            } else if !m.create_open {
+                            } else if !m.dialogs.create_open {
                                 m.say(text, ToastTone::Error, cx);
                             }
                         });
@@ -634,7 +634,7 @@ impl CreateView {
                     Err(err) => {
                         let text = not_made(way, &format!("{err:#}"));
                         // Closed while it worked: nobody would see the note in the form.
-                        if !model.read(cx).create_open {
+                        if !model.read(cx).dialogs.create_open {
                             model.update(cx, |m, cx| {
                                 m.say(text.clone(), ToastTone::Error, cx)
                             });
@@ -688,7 +688,7 @@ fn not_seeded(done: &Created) -> String {
 
 impl Render for CreateView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let open = self.model.read(cx).create_open;
+        let open = self.model.read(cx).dialogs.create_open;
         let opened = self.focus.sync(open, window, cx);
         if open {
             self.ensure_inputs(window, cx);
@@ -698,7 +698,7 @@ impl Render for CreateView {
         }
         // Dropped on «Раздать свои файлы», or on this dialog: that folder or file, seeded at once.
         if open
-            && let Some(path) = self.model.update(cx, |m, _| m.create_path.take())
+            && let Some(path) = self.model.update(cx, |m, _| m.opens.create_path.take())
             && !self.busy
         {
             if self.done.is_some() {

@@ -166,13 +166,13 @@ pub async fn add_found(
     cx: &mut AsyncApp,
 ) -> bool {
     let link = req.source.clone();
-    let (b, merge) = model.read_with(cx, |m, _| (m.backend(), merges(m)));
+    let (torrents, merge) = model.read_with(cx, |m, _| (m.backend().torrents(), merges(m)));
     let result: anyhow::Result<(Preview, Option<String>)> = async {
         let p = found?;
         if p.already.is_some() && !merges_into(&p, merge) {
             return Ok((p, None));
         }
-        let hash = b.add(req).await?;
+        let hash = torrents.add(req).await?;
         Ok((p, Some(hash)))
     }
     .await;

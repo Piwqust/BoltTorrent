@@ -32,7 +32,7 @@ pub fn ask(m: &mut AppModel, next: ShareTry, quiet: bool, cx: &mut Context<AppMo
         "Couldn't change the share limits",
         "Не удалось сменить пределы раздачи",
     );
-    let call = m.backend().would_remove(next);
+    let call = m.backend().torrents().would_remove(next);
     let due = m.act(what, call, cx);
     cx.spawn(async move |this: WeakEntity<AppModel>, cx: &mut AsyncApp| {
         let Some(due) = due.await else { return false };
@@ -59,7 +59,7 @@ pub fn ask(m: &mut AppModel, next: ShareTry, quiet: bool, cx: &mut Context<AppMo
         }
         let hashes = due.into_iter().map(|(hash, _)| hash).collect();
         let Ok(kept) = this.update(cx, |m, cx| {
-            let call = m.backend().keep_at_limit(hashes);
+            let call = m.backend().torrents().keep_at_limit(hashes);
             m.act(what, call, cx)
         }) else {
             return false;
@@ -81,7 +81,7 @@ pub fn ask_for(m: &mut AppModel, next: Vec<TorrentTry>, cx: &mut Context<AppMode
         return Task::ready(true);
     }
     let what = L("Couldn't change the share limits", "Не удалось сменить пределы раздачи");
-    let call = m.backend().would_remove_these(next);
+    let call = m.backend().torrents().would_remove_these(next);
     let due = m.act(what, call, cx);
     cx.spawn(async move |this: WeakEntity<AppModel>, cx: &mut AsyncApp| {
         let Some(due) = due.await else { return false };

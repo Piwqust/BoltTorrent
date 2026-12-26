@@ -87,11 +87,11 @@ impl Record for WebBox {
     fn installed() -> WebUiSettings {
         WebUiSettings::default()
     }
-    fn read(b: &dyn Backend) -> Call<WebUiView> {
-        b.webui()
+    fn read(n: &dyn NetworkApi) -> Call<WebUiView> {
+        n.webui()
     }
-    fn write(b: &dyn Backend, s: WebUiSettings, password: Option<String>) -> Call<()> {
-        b.set_webui(s, password)
+    fn write(n: &dyn NetworkApi, s: WebUiSettings, password: Option<String>) -> Call<()> {
+        n.set_webui(s, password)
     }
     fn not_saved() -> &'static str {
         L("Couldn't save the Web UI settings", "Не удалось сохранить настройки веб-интерфейса")

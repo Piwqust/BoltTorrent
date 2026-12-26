@@ -72,7 +72,7 @@ impl LookPicker {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(wait).await;
             model.update(cx, |m, cx| {
-                m.picking_look = false;
+                m.dialogs.picking_look = false;
                 cx.notify();
             });
             let _ = this.update(cx, |this, cx| {
@@ -481,7 +481,7 @@ fn mini_classic(dark: bool) -> Div {
 
 impl Render for LookPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let open = self.model.read(cx).picking_look;
+        let open = self.model.read(cx).dialogs.picking_look;
         if !open {
             self.was_open = false;
             return div().into_any_element();

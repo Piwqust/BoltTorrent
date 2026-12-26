@@ -3,6 +3,27 @@
 use super::*;
 use crate::views::after::After as _;
 
+/// What is selected in the lists and what they are narrowed to.
+#[derive(Default)]
+pub struct ListState {
+    pub selected: PerKind<Option<String>>,
+    /// Rows picked with Ctrl/Shift for an action on several at once.
+    pub picked: Vec<String>,
+    /// Fixed end of a Shift range. A hash survives a reorder, a row number would not.
+    pub(super) anchor: Option<String>,
+    /// A torrent just shown from anywhere: its row must be in the list, so the list on screen
+    /// drops the search and the filters that hide it, at its next draw.
+    pub reveal_row: Option<String>,
+    pub search: String,
+    pub filter: PerKind<Filter>,
+    /// The merged tab's own filter (`cur_filter`).
+    pub merged_filter: Filter,
+    /// «Строки» or «Таблица»: the layout's, unless the command line asked for one.
+    pub view: ViewMode,
+    /// Torrents just removed from the list that can come back (`model_undo.rs`).
+    pub gone: Vec<crate::model_undo::Gone>,
+}
+
 impl AppModel {
     /// The tabs as they show: one list while there is one network (`air_on`).
     pub fn tabs(&self) -> Tabs {
@@ -59,9 +80,9 @@ impl AppModel {
     /// The list's filter: each tab keeps its own, the merged tab too.
     pub fn cur_filter(&self) -> Filter {
         if self.merged() {
-            self.merged_filter
+            self.list.merged_filter
         } else {
-            *self.filter.get(self.mode)
+            *self.list.filter.get(self.mode)
         }
     }
 
@@ -91,10 +112,10 @@ impl AppModel {
         }
         self.mode = m;
         self.stats_open = false;
-        self.details = None;
-        self.search.clear();
-        self.picked.clear();
-        self.range_anchor = None;
+        self.panes.drawer = None;
+        self.list.search.clear();
+        self.list.picked.clear();
+        self.list.anchor = None;
         cx.notify();
     }
 
@@ -153,28 +174,29 @@ impl AppModel {
     pub(super) fn relist(&mut self, was: bool) {
         let now = self.merged();
         if was != now {
-            self.range_anchor = None;
+            self.list.anchor = None;
         }
         if now && !was {
-            let sel = self.selected.get(self.mode).clone();
-            self.selected = PerKind {
+            let sel = self.list.selected.get(self.mode).clone();
+            self.list.selected = PerKind {
                 air: sel.clone(),
                 intake: sel,
             };
-            self.picked.clear();
+            self.list.picked.clear();
         } else if was && !now {
             for k in [Kind::Air, Kind::Intake] {
                 let keep = self
+                    .list
                     .selected
                     .get(k)
                     .as_deref()
                     .is_some_and(|h| self.kind_of(h) == Some(k));
                 if !keep {
-                    *self.selected.get_mut(k) = None;
+                    *self.list.selected.get_mut(k) = None;
                 }
             }
-            self.picked.clear();
-            self.search.clear();
+            self.list.picked.clear();
+            self.list.search.clear();
         }
     }
 
@@ -185,7 +207,7 @@ impl AppModel {
             return;
         }
         self.stats_open = true;
-        self.details = None;
+        self.panes.drawer = None;
         cx.notify();
     }
 
@@ -216,7 +238,7 @@ impl AppModel {
     /// Selects a torrent named elsewhere than in the list, and brings its row into the list
     /// whatever the list is narrowed to.
     pub fn show_in_list(&mut self, hash: String, cx: &mut Context<Self>) {
-        self.reveal_row = Some(hash.clone());
+        self.list.reveal_row = Some(hash.clone());
         self.select(Some(hash), cx);
     }
 
@@ -229,23 +251,23 @@ impl AppModel {
     /// tiles' switch between them keeps it.
     pub(super) fn set_selected(&mut self, hash: Option<String>) {
         // E.g. right-clicking outside the old selection must retarget Delete as well.
-        self.range_anchor = None;
-        if hash.as_ref().is_none_or(|h| !self.picked.contains(h)) {
-            self.picked.clear();
+        self.list.anchor = None;
+        if hash.as_ref().is_none_or(|h| !self.list.picked.contains(h)) {
+            self.list.picked.clear();
         }
         if self.merged() {
-            self.selected = PerKind {
+            self.list.selected = PerKind {
                 air: hash.clone(),
                 intake: hash,
             };
         } else {
-            *self.selected.get_mut(self.mode) = hash;
+            *self.list.selected.get_mut(self.mode) = hash;
         }
     }
 
     /// The selected torrent of the open tab, if it belongs to it (the merged tab has both).
     pub fn selected_torrent(&self) -> Option<&Torrent> {
-        self.selected
+        self.list.selected
             .get(self.mode)
             .as_deref()
             .and_then(|h| self.torrent(h))
@@ -253,37 +275,38 @@ impl AppModel {
     }
 
     pub fn set_search(&mut self, s: String, cx: &mut Context<Self>) {
-        self.search = s;
+        self.list.search = s;
         cx.notify();
     }
 
     /// Picks a stretch of the graph and asks the engine what moved in it.
     pub fn set_brush(&mut self, brush: Option<Brush>, cx: &mut Context<Self>) {
-        self.brush = brush;
-        self.shares = None;
+        self.charts.brush = brush;
+        self.charts.shares = None;
         cx.notify();
         let Some(b) = brush else { return };
-        let call = self.backend.window(self.chart_span(), b.from, b.to);
+        let call = self.backend.stats().window(self.chart_span(), b.from, b.to);
         cx.after_ok(call, move |m, shares, cx| {
             // Drop a late answer for a band that was moved meanwhile.
-            if m.brush == Some(b) {
-                m.shares = Some(shares);
+            if m.charts.brush == Some(b) {
+                m.charts.shares = Some(shares);
                 cx.notify();
             }
         });
     }
 
     pub fn set_picked(&mut self, hashes: Vec<String>, cx: &mut Context<Self>) {
-        self.range_anchor = None;
-        self.picked = hashes;
-        if !self.picked.is_empty()
+        self.list.anchor = None;
+        self.list.picked = hashes;
+        if !self.list.picked.is_empty()
             && self
+                .list
                 .selected
                 .get(self.mode)
                 .as_ref()
-                .is_none_or(|h| !self.picked.contains(h))
+                .is_none_or(|h| !self.list.picked.contains(h))
         {
-            self.set_selected(self.picked.first().cloned());
+            self.set_selected(self.list.picked.first().cloned());
         }
         cx.notify();
     }
@@ -291,18 +314,18 @@ impl AppModel {
     /// Both views know their final rows only after applying their own sidebar/chip filters.
     /// Drop hidden targets together, including the fallback used by window shortcuts.
     pub(crate) fn retain_visible(&mut self, rows: &[String], cx: &mut Context<Self>) {
-        let selected = self.selected.get(self.mode).as_ref();
+        let selected = self.list.selected.get(self.mode).as_ref();
         let hidden = selected.is_some_and(|h| !rows.contains(h) && self.torrent(h).is_some());
-        let before = self.picked.len();
+        let before = self.list.picked.len();
         if before > 0 {
             let visible: HashSet<_> = rows.iter().collect();
-            self.picked.retain(|h| visible.contains(h));
+            self.list.picked.retain(|h| visible.contains(h));
         }
         if hidden {
-            self.set_selected(self.picked.first().cloned());
+            self.set_selected(self.list.picked.first().cloned());
         }
-        if hidden || before != self.picked.len() {
-            self.range_anchor = None;
+        if hidden || before != self.list.picked.len() {
+            self.list.anchor = None;
             // A list asks for this while it is drawn, and GPUI drops what is told then: the
             // column of the torrent that has just left the list stood empty until the engine's
             // next second. Told after the frame, the window is drawn again at once.
@@ -322,46 +345,46 @@ impl AppModel {
         extend: bool,
         cx: &mut Context<Self>,
     ) {
-        let current = self.selected.get(self.mode).as_ref();
+        let current = self.list.selected.get(self.mode).as_ref();
         if toggle {
-            if self.picked.is_empty() {
-                self.picked
+            if self.list.picked.is_empty() {
+                self.list.picked
                     .extend(current.filter(|h| rows.contains(h)).cloned());
             }
-            let next = if let Some(i) = self.picked.iter().position(|h| h == hash) {
-                self.picked.remove(i);
+            let next = if let Some(i) = self.list.picked.iter().position(|h| h == hash) {
+                self.list.picked.remove(i);
                 current
-                    .filter(|h| self.picked.contains(h))
-                    .or(self.picked.last())
+                    .filter(|h| self.list.picked.contains(h))
+                    .or(self.list.picked.last())
                     .cloned()
             } else {
-                self.picked.push(hash.to_owned());
+                self.list.picked.push(hash.to_owned());
                 Some(hash.to_owned())
             };
             self.select(next, cx);
             return;
         }
         let index = |h: &String| rows.iter().position(|r| r == h);
-        let anchor = self.range_anchor.as_ref().or(current).and_then(index);
+        let anchor = self.list.anchor.as_ref().or(current).and_then(index);
         if extend
             && let Some(a) = anchor
             && let Some(b) = rows.iter().position(|h| h == hash)
         {
-            self.picked = rows[a.min(b)..=a.max(b)].to_vec();
+            self.list.picked = rows[a.min(b)..=a.max(b)].to_vec();
             self.set_selected(Some(hash.to_owned()));
-            self.range_anchor = Some(rows[a].clone());
+            self.list.anchor = Some(rows[a].clone());
         } else {
-            self.picked.clear();
+            self.list.picked.clear();
             self.set_selected(Some(hash.to_owned()));
         }
         cx.notify();
     }
 
     pub(crate) fn invert_picked(&mut self, rows: &[String], cx: &mut Context<Self>) {
-        let picked = if self.picked.is_empty() {
-            self.selected.get(self.mode).as_slice()
+        let picked = if self.list.picked.is_empty() {
+            self.list.selected.get(self.mode).as_slice()
         } else {
-            &self.picked
+            &self.list.picked
         };
         let next = crate::views::list::find::inverted(rows, picked);
         if next.is_empty() {
@@ -374,12 +397,12 @@ impl AppModel {
 
     pub fn set_filter(&mut self, f: Filter, cx: &mut Context<Self>) {
         if self.merged() {
-            self.merged_filter = f;
+            self.list.merged_filter = f;
         } else {
-            *self.filter.get_mut(self.mode) = f;
+            *self.list.filter.get_mut(self.mode) = f;
         }
-        self.picked.clear();
-        self.range_anchor = None;
+        self.list.picked.clear();
+        self.list.anchor = None;
         cx.notify();
     }
 
@@ -410,13 +433,13 @@ impl AppModel {
     }
 
     pub fn set_view(&mut self, v: ViewMode, cx: &mut Context<Self>) {
-        self.view = v;
+        self.list.view = v;
         self.edit_layout(|l| l.tablo.view = v, cx);
         cx.notify();
     }
 
     pub fn toggle_side(&mut self, cx: &mut Context<Self>) {
-        self.side_open = !self.side_open;
+        self.panes.side_open = !self.panes.side_open;
         cx.notify();
     }
 }

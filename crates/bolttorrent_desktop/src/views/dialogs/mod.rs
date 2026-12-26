@@ -1,6 +1,6 @@
 //! The dialogs of the window: add (gate), create, remove, add peers and the log. Each is a view
-//! that draws nothing while closed; the model's fields say which is open (`gate`, `create_open`,
-//! `removing`, `add_peers_for`, `logs_open`). Settings, RSS and search have modules of their own.
+//! that draws nothing while closed; the model says which is open (`AppModel::dialogs`; the add dialog
+//! is `AppModel::adding`). Settings, RSS and search have modules of their own.
 //!
 //! What they share is here, drawn the way Dialog.tsx, ui.tsx and app.css draw it: the frame
 //! (`.smoke` + `.dlg`: header with title, sub and close button, content, footer), `.btn`,
@@ -1705,9 +1705,9 @@ pub fn save_torrent_dialog<V: 'static>(
         };
         let task = model.update(cx, |m, cx| {
             let call = if cached {
-                m.backend().save_cached_torrent(&hash, to.clone())
+                m.backend().torrents().save_cached_torrent(&hash, to.clone())
             } else {
-                m.backend().save_torrent(&hash, to.clone())
+                m.backend().torrents().save_torrent(&hash, to.clone())
             };
             m.act(what, call, cx)
         });
@@ -1756,7 +1756,7 @@ pub fn move_storage_dialog<V: 'static>(
         let to = dir.to_string_lossy().into_owned();
         let _ = this.update(cx, |this, cx| on_moving(this, true, cx));
         let task = model.update(cx, |m, cx| {
-            let call = m.backend().move_storage(&hash, to.clone());
+            let call = m.backend().files().move_storage(&hash, to.clone());
             m.act(
                 L("Couldn't move the files", "Не удалось перенести файлы"),
                 call,
@@ -1824,7 +1824,7 @@ pub fn parts_folder_dialog(cx: &mut Context<AppModel>) {
             return;
         };
         model.update(cx, |m, cx| {
-            let call = m.backend().set_parts_folder(Some(dir));
+            let call = m.backend().settings().set_parts_folder(Some(dir));
             let what = L(
                 "Couldn't change the folder for parts of files",
                 "Не удалось сменить папку для частей файлов",
@@ -1864,7 +1864,7 @@ pub fn save_torrents_dialog<V: 'static>(
         return;
     }
     let rx = cx.prompt_for_paths(folder_prompt(None));
-    let b = model.read(cx).backend();
+    let api = model.read(cx).backend().torrents();
     cx.spawn(async move |_: WeakEntity<V>, cx: &mut AsyncApp| {
         let Some(dir) = picked_folder(rx, &model, cx).await else {
             return;
@@ -1873,8 +1873,7 @@ pub fn save_torrents_dialog<V: 'static>(
         let mut errors = Vec::new();
         for t in &torrents {
             let to = free_name(std::path::Path::new(&dir), &file_safe(&t.name), &mut taken);
-            if let Err(e) = b
-                .save_torrent(&t.info_hash, to.to_string_lossy().into_owned())
+            if let Err(e) = api.save_torrent(&t.info_hash, to.to_string_lossy().into_owned())
                 .await
             {
                 errors.push(e);
@@ -1910,14 +1909,14 @@ pub fn to_folder_dialog<V: 'static>(
         return;
     }
     let rx = cx.prompt_for_paths(folder_prompt(None));
-    let b = model.read(cx).backend();
+    let api = model.read(cx).backend().files();
     cx.spawn(async move |_: WeakEntity<V>, cx: &mut AsyncApp| {
         let Some(dir) = picked_folder(rx, &model, cx).await else {
             return;
         };
         let mut errors = Vec::new();
         for h in &hashes {
-            if let Err(e) = b.move_storage(h, dir.clone()).await {
+            if let Err(e) = api.move_storage(h, dir.clone()).await {
                 errors.push(e);
             }
         }

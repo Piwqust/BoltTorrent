@@ -46,14 +46,14 @@ impl SettingsView {
     fn is_there(
         &mut self,
         what: &str,
-        ask: impl FnOnce(&dyn crate::api::Backend) -> crate::api::Call<bool>,
+        ask: impl FnOnce(&dyn crate::api::DisksApi) -> crate::api::Call<bool>,
         cx: &mut Context<Self>,
     ) -> bool {
         let known = self.places.known.get(what).copied();
         if known.is_none_or(|(_, at)| at.elapsed() > FRESH) {
             let last = known.is_none_or(|(there, _)| there);
             self.places.known.insert(what.to_owned(), (last, Instant::now()));
-            let call = ask(self.model.read(cx).backend().as_ref());
+            let call = ask(&*self.model.read(cx).backend().disks());
             let what = what.to_owned();
             cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 // An error says nothing of the place.
@@ -76,8 +76,8 @@ impl SettingsView {
         let asked = folder.to_owned();
         let there = self.is_there(
             folder,
-            move |b| {
-                let free = b.free_space(&asked);
+            move |disks| {
+                let free = disks.free_space(&asked);
                 Box::pin(async move { free.await.map(|f| f.is_some()) })
             },
             cx,
@@ -94,7 +94,7 @@ impl SettingsView {
     /// What to say of a command line whose program is gone.
     pub(super) fn program_gone(&mut self, command: &str, cx: &mut Context<Self>) -> Option<String> {
         let asked = command.to_owned();
-        let there = self.is_there(command, move |b| b.program_there(&asked), cx);
+        let there = self.is_there(command, move |disks| disks.program_there(&asked), cx);
         (!there).then(|| {
             L(
                 "This program is not there any more. Choose it again.",

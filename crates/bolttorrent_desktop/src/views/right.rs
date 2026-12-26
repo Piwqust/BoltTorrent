@@ -82,7 +82,7 @@ fn pause_all(model: &Entity<AppModel>, cx: &App) -> [Line; 2] {
         };
         on(if pause { "r-pause-all" } else { "r-resume-all" }, g, label, model, move |m, cx| {
             let scope = m.scope();
-            actions::batch_in(m, actions::pause_what(pause), |b| b.pause_all(scope, pause), None, cx);
+            actions::batch_in(m, actions::pause_what(pause), |t| t.pause_all(scope, pause), None, cx);
         })
         .keys(keys)
         .off(!there)
@@ -353,7 +353,7 @@ pub fn bar_log(model: &Entity<AppModel>, _: &App) -> Vec<Line> {
             .keys("Ctrl+Shift+E")
             .into(),
         on("r-logs", glyph::LOGS, L("Open the technical log", "Открыть технический журнал"), model, |m, cx| {
-            m.logs_events = false;
+            m.opens.logs_events = false;
             m.open_logs(true, cx)
         })
         .keys("Ctrl+L")
@@ -373,7 +373,7 @@ pub fn bar_ground(model: &Entity<AppModel>, cx: &App) -> Vec<Line> {
 fn open_folder(dir: String, model: &Entity<AppModel>) -> Act {
     let none = dir.is_empty();
     on("r-folder", glyph::FOLDER_OPEN, L("Open folder", "Открыть папку"), model, move |m, cx| {
-        let call = m.backend().reveal(&dir);
+        let call = m.backend().disks().reveal(&dir);
         m.act(L("Couldn't open the folder", "Не удалось открыть папку"), call, cx).detach();
     })
     .off(none)
@@ -384,7 +384,7 @@ fn open_folder(dir: String, model: &Entity<AppModel>) -> Act {
 /// Where the list has no row, and where it is empty.
 pub fn list_ground(model: &Entity<AppModel>, cx: &App) -> Vec<Line> {
     let m = model.read(cx);
-    let (kind, view, some) = (m.mode, m.view, !m.list_torrents().is_empty());
+    let (kind, view, some) = (m.mode, m.list.view, !m.list_torrents().is_empty());
     let mut out: Vec<Line> = vec![
         on("r-add", glyph::ADD, L("Add torrent or link…", "Добавить торрент или ссылку…"), model, move |m, cx| {
             m.open_gate(Some(Gate { kind, source: None }), cx)
@@ -435,7 +435,7 @@ pub fn group(model: &Entity<AppModel>, cx: &App, has: impl Fn(Option<Kind>, &Tor
                 .filter(|h| m.torrent(h).is_some_and(if pause { pauses } else { starts }))
                 .cloned()
                 .collect();
-            actions::batch_in(m, actions::pause_what(pause), |b| b.set_paused(of, pause), None, cx);
+            actions::batch_in(m, actions::pause_what(pause), |t| t.set_paused(of, pause), None, cx);
         }
     };
     let picks = hashes.clone();
@@ -510,7 +510,7 @@ pub fn tracker(hash: &str, host: &str, address: Option<&str>, model: &Entity<App
     out.push(Line::Rule);
     out.push(
         on("r-announce", glyph::ANNOUNCE, L("Announce now", "Обновить трекеры"), model, move |m, cx| {
-            let call = m.backend().reannounce(&one);
+            let call = m.backend().swarm().reannounce(&one);
             m.act(L("Couldn't announce", "Не удалось обратиться к трекерам"), call, cx).detach();
         })
         .into(),

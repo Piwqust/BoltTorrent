@@ -31,7 +31,7 @@ fn words_from_elsewhere_are_searched_at_once(cx: &mut TestAppContext) {
     until_drawn(&mut w, "sx-r-4");
     let b = w.find(&["e.g. ubuntu 24.04"]);
     assert_eq!(b.value(&mut w.cx), "ubuntu");
-    assert!(w.read(|m| m.search_open && m.search_words.is_none()));
+    assert!(w.read(|m| m.dialogs.search_open && m.opens.search_words.is_none()));
     w.update_model(|m, cx| m.search_for("netinst".into(), cx));
     w.frames(2);
     assert_eq!(b.value(&mut w.cx), "netinst");
@@ -39,7 +39,7 @@ fn words_from_elsewhere_are_searched_at_once(cx: &mut TestAppContext) {
     // Nothing named: it only opens.
     w.update_model(|m, cx| m.open_search(false, cx));
     w.update_model(|m, cx| m.search_for(" ".into(), cx));
-    assert!(w.read(|m| m.search_open && m.search_words.is_none()));
+    assert!(w.read(|m| m.dialogs.search_open && m.opens.search_words.is_none()));
 }
 
 /// `views::have`: an offer is known by its hash, by the link it was added from, or by its name and
@@ -121,10 +121,10 @@ fn the_results_are_walked_with_the_keys(cx: &mut TestAppContext) {
     w.keys("up");
     assert!(in_box(&mut w), "up from the first row");
     w.keys("down enter");
-    assert!(w.read(|m| m.gate.is_some() && m.search_open), "the add dialog opens over the results");
+    assert!(w.read(|m| m.adding.gate.is_some() && m.dialogs.search_open), "the add dialog opens over the results");
     w.keys("escape");
     w.frames(2);
-    assert!(w.read(|m| m.gate.is_none() && m.search_open), "Cancel gives the results back");
+    assert!(w.read(|m| m.adding.gate.is_none() && m.dialogs.search_open), "Cancel gives the results back");
     assert!(w.drawn("sx-r-0"));
     // The menu of the row from the keyboard; Esc closes it alone.
     // The second one is in the demo's list, the third is not.
@@ -136,7 +136,7 @@ fn the_results_are_walked_with_the_keys(cx: &mut TestAppContext) {
     assert!(w.drawn("sx-m-get") && w.drawn("sx-m-now"));
     w.keys("escape");
     w.frames(2);
-    assert!(!w.drawn("popup") && w.read(|m| m.search_open));
+    assert!(!w.drawn("popup") && w.read(|m| m.dialogs.search_open));
     // A letter starts the next query; Ctrl+F goes back to it.
     w.keys("d");
     let b = w.find(&["e.g. ubuntu 24.04"]);
@@ -154,14 +154,14 @@ fn a_result_taken_at_once_is_in_the_list(cx: &mut TestAppContext) {
         w.read(|m| m.snap.as_ref().map_or(0, |s| s.torrents.len()) > before)
     });
     w.frames(2);
-    assert!(w.read(|m| m.search_open && m.gate.is_none()));
-    assert!(w.read(|m| !m.added_links.is_empty()), "known by its link");
+    assert!(w.read(|m| m.dialogs.search_open && m.adding.gate.is_none()));
+    assert!(w.read(|m| !m.adding.added_links.is_empty()), "known by its link");
     // Enter on it now shows it in the list instead of adding it again.
     w.keys("enter");
     w.frames(2);
-    let (open, picked) = w.read(|m| (m.search_open, m.selected.get(m.mode).clone()));
+    let (open, picked) = w.read(|m| (m.dialogs.search_open, m.list.selected.get(m.mode).clone()));
     assert!(!open, "the window gives way to the list");
-    let hash = w.read(|m| m.added_links.values().next().cloned());
+    let hash = w.read(|m| m.adding.added_links.values().next().cloned());
     assert_eq!(picked.map(|h| h.to_ascii_lowercase()), hash);
 }
 
@@ -177,8 +177,8 @@ fn a_result_in_the_list_shows_the_torrent(cx: &mut TestAppContext) {
     for i in 0..2 {
         w.click_at(format!("sx-dl-{i}").leak());
         w.frames(2);
-        if w.read(|m| !m.search_open) {
-            assert_eq!(w.read(|m| m.selected.get(m.mode).clone()), hash);
+        if w.read(|m| !m.dialogs.search_open) {
+            assert_eq!(w.read(|m| m.list.selected.get(m.mode).clone()), hash);
             return;
         }
         w.keys("escape");
@@ -219,15 +219,15 @@ fn the_articles_are_found_and_walked_with_the_keys(cx: &mut TestAppContext) {
     assert!(w.drawn("rss-it-1") && !w.drawn("rss-it-2"), "two items have these words");
     w.keys("down enter");
     w.frames(2);
-    assert!(w.read(|m| m.gate.is_some() && m.rss_open));
+    assert!(w.read(|m| m.adding.gate.is_some() && m.dialogs.rss_open));
     w.keys("escape");
     w.frames(2);
-    assert!(w.read(|m| m.gate.is_none() && m.rss_open), "the feeds are still there");
+    assert!(w.read(|m| m.adding.gate.is_none() && m.dialogs.rss_open), "the feeds are still there");
     w.keys("shift-f10");
     w.frames(3);
     assert!(w.drawn("rss-m-get-now"));
     w.keys("escape");
-    assert!(w.read(|m| m.rss_open));
+    assert!(w.read(|m| m.dialogs.rss_open));
 }
 
 /// What was under a feed all the time is in its menu: renaming with the keys, not checking it,
@@ -245,7 +245,7 @@ fn a_feed_has_a_menu(cx: &mut TestAppContext) {
     let b = w.box_in_focus().expect("the address is in a box");
     assert!(b.value(&mut w.cx).starts_with("https://distrowatch.com"));
     w.keys("escape");
-    assert!(w.read(|m| m.rss_open), "Esc gives up the address, not the window");
+    assert!(w.read(|m| m.dialogs.rss_open), "Esc gives up the address, not the window");
     right(&mut w, "rss-f-0");
     w.click_at("rss-m-del");
     w.frames(2);
@@ -268,14 +268,14 @@ fn a_copied_feed_address_is_in_the_box(cx: &mut TestAppContext) {
         assert_eq!(b.value(&mut w.cx), inside, "{copied}");
         w.keys("escape");
         w.frames(2);
-        assert!(w.drawn("rss-add-open") && w.read(|m| m.rss_open));
+        assert!(w.drawn("rss-add-open") && w.read(|m| m.dialogs.rss_open));
     }
 }
 
 /// The demo's rules as its engine has them.
 fn kept(w: &mut Win) -> Vec<crate::api::RssRule> {
-    let b = w.read(|m| m.backend());
-    futures::executor::block_on(b.rss_rules()).unwrap()
+    let rss = w.read(|m| m.backend().rss());
+    futures::executor::block_on(rss.rules()).unwrap()
 }
 
 /// Opens «Качать новые серии» for the first item whose title holds `words`.
@@ -328,10 +328,10 @@ fn the_parts_of_a_title_are_switched(cx: &mut TestAppContext) {
     assert!(w.drawn("rr-fit-1"), "any size: the next episode fits too");
     w.keys("escape");
     w.frames(2);
-    assert!(w.read(|m| m.rss_open), "Esc leaves the page, not the window");
+    assert!(w.read(|m| m.dialogs.rss_open), "Esc leaves the page, not the window");
     assert!(w.drawn("rss-it-0") && !w.drawn("rl-chip-0"));
     assert_eq!(kept(&mut w).len(), before);
-    assert!(w.read(|m| m.toasts.iter().any(|t| t.action.is_some())), "«Вернуть»");
+    assert!(w.read(|m| m.toaster.toasts.iter().any(|t| t.action.is_some())), "«Вернуть»");
 }
 
 /// The rules' list: the switch acts at once, a rule opens as a page, one without words from every
@@ -364,7 +364,7 @@ fn rules_are_switched_written_and_removed(cx: &mut TestAppContext) {
     w.click_at("rr-m-del");
     w.frames(3);
     assert_eq!(kept(&mut w).len(), 1);
-    let back = w.read(|m| m.toasts.iter().rev().find_map(|t| t.action.clone())).expect("«Вернуть»");
+    let back = w.read(|m| m.toaster.toasts.iter().rev().find_map(|t| t.action.clone())).expect("«Вернуть»");
     w.update_model(|m, cx| (back.run)(m, cx));
     w.frames(3);
     let rules = kept(&mut w);
@@ -376,18 +376,18 @@ fn rules_are_switched_written_and_removed(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_search_result_is_followed(cx: &mut TestAppContext) {
     let mut w = searched(cx, "s01e04 lighthouse", "sx-r-0");
-    let b = w.read(|m| m.backend());
-    let feeds = |b: &std::sync::Arc<dyn crate::api::Backend>| futures::executor::block_on(b.rss_feeds()).unwrap();
+    let b = w.read(|m| m.backend().rss());
+    let feeds = |b: &std::sync::Arc<dyn crate::api::RssApi>| futures::executor::block_on(b.feeds()).unwrap();
     let before = feeds(&b).len();
     right(&mut w, "sx-r-0");
     w.click_at("sx-m-follow");
     w.frames(4);
-    assert!(w.read(|m| m.rss_open && !m.search_open));
+    assert!(w.read(|m| m.dialogs.rss_open && !m.dialogs.search_open));
     until_drawn(&mut w, "rr-fit-0");
     // Left: nothing was made, and the results are back.
     w.keys("escape");
     w.frames(3);
-    assert!(w.read(|m| m.search_open && !m.rss_open));
+    assert!(w.read(|m| m.dialogs.search_open && !m.dialogs.rss_open));
     assert_eq!(feeds(&b).len(), before);
     right(&mut w, "sx-r-0");
     w.click_at("sx-m-follow");
@@ -399,7 +399,7 @@ fn a_search_result_is_followed(cx: &mut TestAppContext) {
     let made = all.iter().find(|f| f.url.contains("q=The+Lighthouse")).expect("the search is a feed");
     assert_eq!(kept(&mut w)[2].feeds, std::slice::from_ref(&made.id));
     w.frames(3);
-    assert!(w.read(|m| m.search_open), "one stays in the results");
+    assert!(w.read(|m| m.dialogs.search_open), "one stays in the results");
 }
 
 /// «Где искать»: everything that is asked in one list, a press turns it; the Archive steps back for
@@ -414,9 +414,9 @@ fn every_source_has_a_switch_in_one_window(cx: &mut TestAppContext) {
     for id in ["src-archive", "src-p-0", "src-i-0", "src-add", "src-indexers"] {
         assert!(w.drawn(id), "{id}");
     }
-    let b = w.read(|m| m.backend());
-    let archive = || futures::executor::block_on(b.search_plugins(false)).unwrap().settings.archive;
-    let indexer = || futures::executor::block_on(b.indexers()).unwrap()[0].enabled;
+    let search = w.read(|m| m.backend().search());
+    let archive = || futures::executor::block_on(search.plugins(false)).unwrap().settings.archive;
+    let indexer = || futures::executor::block_on(search.indexers()).unwrap()[0].enabled;
     assert_eq!(archive(), None);
     w.click_at("src-i-0");
     assert!(!indexer());
@@ -435,7 +435,7 @@ fn every_source_has_a_switch_in_one_window(cx: &mut TestAppContext) {
     assert!(links.focused(&mut w.cx));
     w.keys("escape escape");
     w.frames(2);
-    assert!(w.read(|m| !m.plugins_open && m.search_open), "back in Search");
+    assert!(w.read(|m| !m.dialogs.plugins_open && m.dialogs.search_open), "back in Search");
 }
 
 /// Issue #74: plugins let go over «Где искать» go in, all at once, and a file that is none is named with the reason. Any
@@ -463,17 +463,17 @@ fn plugins_dropped_on_where_to_search_go_in(cx: &mut TestAppContext) {
     };
     assert!(let_go(&mut w, &["D:\\plugins\\one_site.py", "D:\\plugins\\readme.txt", "D:\\plugins\\two_site.py"]));
     w.tick_until("they were gone through", |w| w.drawn("src-refused"));
-    let b = w.read(|m| m.backend());
-    let there = futures::executor::block_on(b.search_plugins(false)).unwrap().plugins;
+    let search = w.read(|m| m.backend().search());
+    let there = futures::executor::block_on(search.plugins(false)).unwrap().plugins;
     for id in ["one_site", "two_site"] {
         assert!(there.iter().any(|p| p.id == id), "{id}");
     }
-    assert!(w.read(|m| m.gate.is_none() && m.plugins_open));
+    assert!(w.read(|m| m.adding.gate.is_none() && m.dialogs.plugins_open));
     w.click_at("src-refused-x");
     w.frames(2);
     assert!(!w.drawn("src-refused"));
     assert!(!let_go(&mut w, &["D:\\new\\ubuntu.torrent"]), "that is no plugin");
-    assert!(w.read(|m| m.gate.is_some()), "the add dialog comes over it");
+    assert!(w.read(|m| m.adding.gate.is_some()), "the add dialog comes over it");
 }
 
 /// From the keyboard alone: an item, its menu, the page, Enter. And a rule that would take
@@ -493,12 +493,12 @@ fn a_rule_from_the_keyboard_and_one_too_wide(cx: &mut TestAppContext) {
     w.frames(3);
     assert_eq!(kept(&mut w).last().unwrap().name, "Paper Boats");
 
-    let b = w.read(|m| m.backend());
+    let api = w.read(|m| m.backend().rss());
     let mut rules = kept(&mut w);
     rules[0].enabled = false;
     rules[0].must_contain.clear();
     rules[0].feeds.clear();
-    futures::executor::block_on(b.rss_set_rules(rules)).unwrap();
+    futures::executor::block_on(api.set_rules(rules)).unwrap();
     w.update_model(|m, cx| m.open_rss(false, cx));
     w.update_model(|m, cx| m.open_rss(true, cx));
     w.frames(2);
@@ -514,9 +514,9 @@ fn a_rule_from_the_keyboard_and_one_too_wide(cx: &mut TestAppContext) {
 fn with_every_source_off_search_leads_to_them(cx: &mut TestAppContext) {
     let start = crate::model::StartOptions { indexers_none: true, ..Default::default() };
     let mut w = super::open_with(cx, Look::Tablo, crate::api::demo::Scenario::Normal, Default::default(), start);
-    let b = w.read(|m| m.backend());
+    let search = w.read(|m| m.backend().search());
     let s = crate::api::PluginSettings { archive: Some(false), ..Default::default() };
-    futures::executor::block_on(b.set_plugin_settings(s)).unwrap();
+    futures::executor::block_on(search.set_plugin_settings(s)).unwrap();
     w.update_model(|m, cx| m.open_search(true, cx));
     until_drawn(&mut w, "sx-start-none");
     w.click_at("sx-start-on");

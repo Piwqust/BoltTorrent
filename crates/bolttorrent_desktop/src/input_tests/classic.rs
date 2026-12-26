@@ -45,7 +45,7 @@ fn a_group_folds_under_its_heading_and_the_keys_skip_it(cx: &mut TestAppContext)
     }
     // Every row the keys can pick is one that shows.
     w.keys("ctrl-a");
-    let picked = w.read(|m| m.picked.clone());
+    let picked = w.read(|m| m.list.picked.clone());
     assert!(!picked.is_empty() && linux.iter().all(|h| !picked.contains(h)));
     w.click_at("cl-group-Linux");
     w.frames(2);
@@ -112,11 +112,11 @@ fn the_search_box_offers_its_conditions(cx: &mut TestAppContext) {
     assert!(w.drawn("row-menu"), "the list of conditions opens");
     w.keys("down enter");
     w.frames(4);
-    let q = w.read(|m| m.search.clone());
+    let q = w.read(|m| m.list.search.clone());
     assert!(q.contains(':') && q.ends_with(' '), "{q:?}");
     // More can be typed right after it.
     w.type_text("arch");
-    assert_eq!(w.read(|m| m.search.clone()), format!("{q}arch"));
+    assert_eq!(w.read(|m| m.list.search.clone()), format!("{q}arch"));
 }
 
 #[gpui_kit::test]
@@ -141,7 +141,7 @@ fn the_buttons_over_a_row_are_that_rows_alone(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Classic);
     let hash = w.download("Kdenlive");
     click_first_row(&mut w, Look::Classic);
-    let before = w.read(|m| m.selected.get(m.mode).clone());
+    let before = w.read(|m| m.list.selected.get(m.mode).clone());
     let p = at(&mut w, &row(&hash));
     w.cx.simulate_mouse_move(p, None, Modifiers::none());
     w.frames(2);
@@ -149,7 +149,7 @@ fn the_buttons_over_a_row_are_that_rows_alone(cx: &mut TestAppContext) {
     w.click_at("row-tool-go");
     let h = hash.clone();
     w.wait(move |m| m.torrent(&h).unwrap().state == StateName::Paused);
-    assert_eq!(w.read(|m| m.selected.get(m.mode).clone()), before, "the selection stays");
+    assert_eq!(w.read(|m| m.list.selected.get(m.mode).clone()), before, "the selection stays");
 }
 
 #[gpui_kit::test]

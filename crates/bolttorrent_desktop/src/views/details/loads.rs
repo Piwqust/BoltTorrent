@@ -22,11 +22,11 @@ pub(super) async fn wait_shown(this: &WeakEntity<DetailsView>, cx: &mut AsyncApp
 /// How the disk keeps up, asked only while a slow download shows (`why_plate.rs`).
 async fn ask_disk(
     this: &WeakEntity<DetailsView>,
-    b: &Arc<dyn Backend>,
+    stats: &dyn StatsApi,
     cx: &mut AsyncApp,
 ) -> Option<crate::api::SessionStats> {
     let wanted = this.update(cx, |this, cx| this.wants_disk(cx)).unwrap_or(false);
-    if wanted { b.session_stats().await.ok() } else { None }
+    if wanted { stats.session_stats().await.ok() } else { None }
 }
 
 /// What a torrent received, or gave away by the minute and, where it is asked for, by the quarter of
@@ -35,7 +35,7 @@ type Traffic = (Option<crate::api::Received>, Option<Vec<u64>>, Option<UploadDay
 
 async fn ask_traffic(
     this: &WeakEntity<DetailsView>,
-    b: &Arc<dyn Backend>,
+    stats: &dyn StatsApi,
     hash: &str,
     cx: &mut AsyncApp,
 ) -> Traffic {
@@ -44,10 +44,10 @@ async fn ask_traffic(
         (t.is_some_and(|t| t.kind == Kind::Intake && !t.finished), this.wants_days())
     });
     match asked {
-        Ok((true, _)) => (b.received(hash).await.ok(), None, None),
+        Ok((true, _)) => (stats.received(hash).await.ok(), None, None),
         Ok((_, long)) => {
-            let minutes = b.minutes(hash).await.ok();
-            (None, minutes, if long { b.upload_days(hash).await.ok() } else { None })
+            let minutes = stats.minutes(hash).await.ok();
+            (None, minutes, if long { stats.upload_days(hash).await.ok() } else { None })
         }
         Err(_) => (None, None, None),
     }
@@ -60,7 +60,7 @@ impl DetailsView {
         let m = self.model.read(cx);
         self.panel
             || !self.docked
-            || m.pane_tab == crate::model::PaneTab::Speed && !m.prefs.charts.pane_all
+            || m.panes.pane_tab == crate::model::PaneTab::Speed && !m.prefs.charts.pane_all
     }
 
     /// What did not come leaves what is there.
@@ -88,7 +88,7 @@ impl DetailsView {
         let m = self.model.read(cx);
         let covered = m.look() == crate::prefs::Look::Classic
             && (m.stats_open
-                || m.pane_folded
+                || m.panes.pane_folded
                 || m.prefs.layout.classic.pane == crate::layout::PaneDock::Hidden
                 || crate::views::popout::is_open(cx, crate::layout::Panel::Details));
         m.shown && !covered
@@ -179,6 +179,7 @@ impl DetailsView {
             return;
         };
         let b = self.model.read(cx).backend();
+        let (files, swarm, stats) = (b.files(), b.swarm(), b.stats());
         self.poll = match self.tab {
             // The panel's Overview, in its column or in the drawer: the upload by the minute, and
             // the piece map only while a download or a check changes it.
@@ -200,18 +201,18 @@ impl DetailsView {
                                     })
                             })
                             .unwrap_or(false);
-                        let traffic = ask_traffic(&this, &b, &hash, cx).await;
+                        let traffic = ask_traffic(&this, &*stats, &hash, cx).await;
                         let haves = if want_pieces && n.is_multiple_of(2) {
-                            Some(b.haves(&hash).await)
+                            Some(files.haves(&hash).await)
                         } else {
                             None
                         };
                         let avail = if haves.is_some() {
-                            b.piece_availability(&hash).await.ok()
+                            swarm.piece_availability(&hash).await.ok()
                         } else {
                             None
                         };
-                        let disk = ask_disk(&this, &b, cx).await;
+                        let disk = ask_disk(&this, &*stats, cx).await;
                         let ok = this.update(cx, |this, cx| {
                             this.got_disk(disk);
                             this.got_traffic(traffic);
@@ -243,12 +244,12 @@ impl DetailsView {
                     if !wait_shown(&this, cx).await {
                         break;
                     }
-                    let r = b.haves(&hash).await;
-                    let avail = b.piece_availability(&hash).await.ok();
-                    let disk = ask_disk(&this, &b, cx).await;
+                    let r = files.haves(&hash).await;
+                    let avail = swarm.piece_availability(&hash).await.ok();
+                    let disk = ask_disk(&this, &*stats, cx).await;
                     let wanted = this.update(cx, |this, cx| this.wants_traffic(cx));
                     let traffic = match wanted {
-                        Ok(true) => ask_traffic(&this, &b, &hash, cx).await,
+                        Ok(true) => ask_traffic(&this, &*stats, &hash, cx).await,
                         _ => Traffic::default(),
                     };
                     let every = this.update(cx, |this, cx| {
@@ -274,7 +275,7 @@ impl DetailsView {
                     if !wait_shown(&this, cx).await {
                         break;
                     }
-                    if let Ok(rows) = b.files(&hash).await
+                    if let Ok(rows) = files.rows(&hash).await
                         && this
                             .update(cx, |this, cx| this.got_files(rows, cx))
                             .is_err()
@@ -291,7 +292,7 @@ impl DetailsView {
                     if !wait_shown(&this, cx).await {
                         break;
                     }
-                    let rows = b.peers(&hash).await.unwrap_or_default();
+                    let rows = swarm.peers(&hash).await.unwrap_or_default();
                     let ok = this.update(cx, |this, cx| {
                         // The same peers draw nothing new.
                         if this.peers.as_ref() != Some(&rows) {
@@ -320,7 +321,7 @@ impl DetailsView {
                 self.reload_files(cx);
                 None
             }
-            DetailsTab::Journal => self.poll_log(hash, b, cx),
+            DetailsTab::Journal => self.poll_log(hash, b.journal(), cx),
         };
     }
 
@@ -366,7 +367,7 @@ impl DetailsView {
         let Some(hash) = self.hash.clone() else {
             return;
         };
-        let call = self.model.read(cx).backend().files(&hash);
+        let call = self.model.read(cx).backend().files().rows(&hash);
         cx.after_ok(call, move |this, rows, cx| {
             if this.hash.as_deref() == Some(hash.as_str()) {
                 this.got_files(rows, cx);
@@ -379,7 +380,7 @@ impl DetailsView {
         let Some(hash) = self.hash.clone() else {
             return;
         };
-        let call = self.model.read(cx).backend().trackers(&hash);
+        let call = self.model.read(cx).backend().swarm().trackers(&hash);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let rows = call.await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
@@ -397,7 +398,7 @@ impl DetailsView {
         let Some(hash) = self.hash.clone() else {
             return;
         };
-        let call = self.model.read(cx).backend().torrent_info(&hash);
+        let call = self.model.read(cx).backend().torrents().torrent_info(&hash);
         self.info_task = Some(
             cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 if let Ok(info) = call.await {

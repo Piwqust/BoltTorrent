@@ -111,7 +111,7 @@ impl Win {
     /// Adds what the dialog shows and gives the paths of its files in the list.
     pub(super) fn added(&mut self, name: &str) -> Vec<String> {
         self.click_at("g-start");
-        self.wait(|m| m.gate.is_none());
+        self.wait(|m| m.adding.gate.is_none());
         self.files_of(name)
     }
 
@@ -120,7 +120,7 @@ impl Win {
             let all = &m.snap.as_ref().unwrap().torrents;
             all.iter().find(|t| t.original_name == name).map(|t| t.info_hash.clone())
         });
-        let files = block_on(self.read(|m| m.backend()).files(&hash.expect("it was added")));
+        let files = block_on(self.read(|m| m.backend()).files().rows(&hash.expect("it was added")));
         files.unwrap().iter().map(|f| f.path.join("/")).collect()
     }
 }
@@ -140,7 +140,7 @@ fn files_and_folders_are_renamed_before_the_start(cx: &mut TestAppContext) {
         w.keys("enter");
         w.frames(2);
         assert!(!w.drawn("g-name-box") && w.here("g-back-1"), "{look:?}");
-        assert!(w.read(|m| m.gate.is_some()), "{look:?}: Enter takes the name, not the torrent");
+        assert!(w.read(|m| m.adding.gate.is_some()), "{look:?}: Enter takes the name, not the torrent");
 
         // The keys go on from the line: F2 again, and Esc leaves the name as it was.
         w.keys("f2");
@@ -149,8 +149,8 @@ fn files_and_folders_are_renamed_before_the_start(cx: &mut TestAppContext) {
         w.type_text("nothing");
         w.keys("escape");
         w.frames(2);
-        assert!(!w.drawn("g-name-box") && w.read(|m| m.gate.is_some()), "{look:?}");
-        assert!(w.read(|m| m.rename_wanted.is_none()), "{look:?}: not the torrent in the list");
+        assert!(!w.drawn("g-name-box") && w.read(|m| m.adding.gate.is_some()), "{look:?}");
+        assert!(w.read(|m| m.panes.rename_wanted.is_none()), "{look:?}: not the torrent in the list");
 
         // A folder's whole name is selected.
         w.right_click_on("g-dir-Sample");
@@ -193,7 +193,7 @@ fn a_changed_name_is_put_back(cx: &mut TestAppContext) {
     // Esc closes the menu, not the dialog.
     w.keys("escape");
     w.frames(2);
-    assert!(!w.drawn("g-menu-back") && w.read(|m| m.gate.is_some()));
+    assert!(!w.drawn("g-menu-back") && w.read(|m| m.adding.gate.is_some()));
     w.right_click_on("g-dir-Extras");
     w.click_at("g-menu-back");
     w.frames(2);
@@ -232,7 +232,7 @@ fn a_name_that_cannot_be_holds_the_start_back(cx: &mut TestAppContext) {
             assert!(w.drawn("g-name-err"), "{bad:?}");
             w.click_at("g-start");
             w.frames(1);
-            assert!(w.drawn("g-name-err") && w.read(|m| m.gate.is_some()), "{bad:?}");
+            assert!(w.drawn("g-name-err") && w.read(|m| m.adding.gate.is_some()), "{bad:?}");
             // The caret has left the box: a click brings it back to put the name right.
             w.click_on("g-name-box");
         }
@@ -280,11 +280,11 @@ fn a_click_elsewhere_takes_the_name_or_says_why_not(cx: &mut TestAppContext) {
     assert!(w.drawn("g-name-err"), "a click elsewhere takes the name, or says why not");
     w.keys("escape");
     w.frames(2);
-    assert!(!w.drawn("g-name-box") && w.read(|m| m.gate.is_some()));
+    assert!(!w.drawn("g-name-box") && w.read(|m| m.adding.gate.is_some()));
     assert!(!w.here("g-back-1"));
     w.keys("escape");
     w.frames(2);
-    assert!(w.read(|m| m.gate.is_none()));
+    assert!(w.read(|m| m.adding.gate.is_none()));
 }
 
 /// What is found goes by the names in the tree; what is ticked stays ticked through a rename.
@@ -308,7 +308,7 @@ fn the_finder_and_the_ticks_go_with_the_new_names(cx: &mut TestAppContext) {
     // Esc closes the box: every file is in sight again, and the dialog stays.
     w.keys("escape");
     w.frames(2);
-    assert!(w.here("g-file-1") && w.read(|m| m.gate.is_some()));
+    assert!(w.here("g-file-1") && w.read(|m| m.adding.gate.is_some()));
     w.click_on("g-ren-Sample");
     w.type_text("S");
     w.keys("enter");
@@ -317,8 +317,8 @@ fn the_finder_and_the_ticks_go_with_the_new_names(cx: &mut TestAppContext) {
     w.keys("enter");
     let added = w.added("Film.2026");
     assert_eq!(added[..3], ["S/s.mkv", "film.mkv", "notes.txt"]);
-    let hash = w.read(|m| m.selected.get(Kind::Intake).clone()).expect("the added one");
-    let files = block_on(w.read(|m| m.backend()).files(&hash)).unwrap();
+    let hash = w.read(|m| m.list.selected.get(Kind::Intake).clone()).expect("the added one");
+    let files = block_on(w.read(|m| m.backend()).files().rows(&hash)).unwrap();
     let taken: Vec<u32> = files.iter().filter(|f| f.included).map(|f| f.index).collect();
     assert_eq!(taken, [0, 2]);
 }
@@ -388,7 +388,7 @@ fn each_torrent_of_a_list_keeps_its_own_names(cx: &mut TestAppContext) {
         assert!(!w.here("g-file-0") && w.here("g-one-0"));
     }
     w.click_at("g-start");
-    w.wait(|m| m.gate.is_none());
+    w.wait(|m| m.adding.gate.is_none());
     assert_eq!(w.files_of("First"), ["one.bin", "b.bin"]);
     assert_eq!(w.files_of("Second"), ["two.bin", "b.bin"]);
 }

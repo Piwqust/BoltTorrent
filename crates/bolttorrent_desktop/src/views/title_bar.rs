@@ -764,7 +764,7 @@ impl Render for TitleBarView {
             (None, true) => Some([L("Quiet", "Тихо"); 2].map(str::to_owned)),
             (None, false) => None,
         };
-        let settings_open = m.settings_open;
+        let settings_open = m.dialogs.settings_open;
         let remote_saved = m.remote_saved;
         let pill = pill(&p, m);
         let (fixes_n, fixes_red) = self.mend.tally(m);

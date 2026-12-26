@@ -434,7 +434,7 @@ impl ListView {
         }
     }
 
-    /// The search box's state, and the wiring between it and `AppModel::search`; `words` is its
+    /// The search box's state, and the wiring between it and `ListState::search`; `words` is its
     /// placeholder.
     fn ensure_search(
         &mut self,
@@ -449,7 +449,7 @@ impl ListView {
             }
             return s.clone();
         }
-        let initial = self.model.read(cx).search.clone();
+        let initial = self.model.read(cx).list.search.clone();
         let state = cx.new(|cx| {
             let mut s = InputState::new(window, cx).placeholder(words);
             if !initial.is_empty() {
@@ -463,7 +463,7 @@ impl ListView {
                 if matches!(ev, InputEvent::Change) {
                     let v = state.read(cx).value().to_string();
                     this.model.update(cx, |m, cx| {
-                        if m.search != v {
+                        if m.list.search != v {
                             m.set_search(v, cx)
                         }
                     });
@@ -478,7 +478,7 @@ impl ListView {
                 let Some(state) = this.search.clone() else {
                     return;
                 };
-                let want = model.read(cx).search.clone();
+                let want = model.read(cx).list.search.clone();
                 state.update(cx, |s, cx| {
                     if s.value().as_ref() != want.as_str() {
                         s.set_value(want, window, cx);
@@ -548,13 +548,13 @@ impl ListView {
 
     // ---- reading -------------------------------------------------------------------------
 
-    /// A torrent shown from elsewhere (`AppModel::reveal_row`): the search and the filters that
+    /// A torrent shown from elsewhere (`ListState::reveal_row`): the search and the filters that
     /// hide its row let go.
     fn let_through(&mut self, torrents: &[Torrent], cx: &mut Context<Self>) {
-        if self.model.read(cx).reveal_row.is_none() {
+        if self.model.read(cx).list.reveal_row.is_none() {
             return;
         }
-        let hash = self.model.update(cx, |m, _| m.reveal_row.take());
+        let hash = self.model.update(cx, |m, _| m.list.reveal_row.take());
         let m = self.model.read(cx);
         let scope = m.scope();
         let Some(t) = torrents
@@ -566,7 +566,7 @@ impl ListView {
         if !self.cat.passes(t) {
             self.cat = Cat::All;
         }
-        let text = m.search.trim().to_lowercase();
+        let text = m.list.search.trim().to_lowercase();
         let searched = find::Query::new(&text).matches(t);
         let filtered = passes_in(scope, m.cur_filter(), t);
         let by = m.prefs.layout.tablo.table.group;
@@ -605,7 +605,7 @@ impl ListView {
         let order = m.cur_order();
         let filter = m.cur_filter();
         // The rows view has no headings.
-        let by = match m.view {
+        let by = match m.list.view {
             ViewMode::Table => m.prefs.layout.tablo.table.groups_by(order),
             ViewMode::Rows => GroupBy::None,
         };
@@ -622,14 +622,15 @@ impl ListView {
             mode,
             scope,
             air: m.air_on(),
-            view: m.view,
+            view: m.list.view,
             filter,
             order,
-            search: m.search.clone(),
-            selected: m.selected.get(mode).clone(),
-            picked: m.picked.clone(),
-            brush: m.brush.is_some(),
+            search: m.list.search.clone(),
+            selected: m.list.selected.get(mode).clone(),
+            picked: m.list.picked.clone(),
+            brush: m.charts.brush.is_some(),
             shares: m
+                .charts
                 .shares
                 .as_ref()
                 .map(|v| v.iter().map(|s| (s.info_hash.clone(), s.clone())).collect()),
@@ -702,8 +703,8 @@ impl ListView {
         if f.rows.len() < f.all.len() {
             self.model.update(cx, |m, cx| {
                 m.retain_visible(&self.rows, cx);
-                f.selected = m.selected.get(mode).clone();
-                f.picked = m.picked.clone();
+                f.selected = m.list.selected.get(mode).clone();
+                f.picked = m.list.picked.clone();
             });
         }
         f
@@ -868,7 +869,7 @@ impl ListView {
 
     fn selected(&self, cx: &App) -> Option<String> {
         let m = self.model.read(cx);
-        m.selected.get(m.mode).clone()
+        m.list.selected.get(m.mode).clone()
     }
 
     fn select(&self, hash: Option<String>, cx: &mut Context<Self>) {
@@ -965,7 +966,7 @@ impl ListView {
 
     /// The rows the keys remove: the picked ones, else the one the cursor is on.
     pub(crate) fn remove_rows(&mut self, cx: &mut Context<Self>) {
-        let picked = self.model.read(cx).picked.clone();
+        let picked = self.model.read(cx).list.picked.clone();
         let hashes = if !picked.is_empty() {
             picked
         } else if let Some(i) = self.cur_index(cx) {
@@ -994,7 +995,7 @@ impl ListView {
         };
         let m = self.model.read(cx);
         match &p.kind {
-            PopupKind::Sort => menu::order_menu(m.scope(), m.cur_order(), m.view, m.side_open),
+            PopupKind::Sort => menu::order_menu(m.scope(), m.cur_order(), m.list.view, m.panes.side_open),
             PopupKind::Columns { .. } => {
                 columns_menu(&m.prefs.layout.tablo.table, |c| self.column_note(c))
             }
@@ -1416,9 +1417,9 @@ impl ListView {
         let m = self.model.read(cx);
         let vw = crate::chrome::room(window).width.as_f32();
         let tl = &m.prefs.layout.tablo;
-        let side = match m.view {
+        let side = match m.list.view {
             ViewMode::Rows => tl.inspector != crate::layout::InspectorDock::Hidden,
-            ViewMode::Table => m.side_open,
+            ViewMode::Table => m.panes.side_open,
         };
         let side_w = if side {
             tl.inspector_width(vw, crate::layout::LIST_MIN) + 12.
@@ -2078,7 +2079,7 @@ impl Render for ListView {
                         cx.notify();
                         return;
                     }
-                    if this.model.read(cx).picked.is_empty() {
+                    if this.model.read(cx).list.picked.is_empty() {
                         cx.propagate();
                     } else {
                         this.set_picked(Vec::new(), cx);

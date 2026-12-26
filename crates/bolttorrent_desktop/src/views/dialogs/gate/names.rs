@@ -415,11 +415,11 @@ impl GateView {
     /// before the name leaves it in its box, "!" tries to take it from there.
     pub(super) fn names_for_pictures(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let m = self.model.read(cx);
-        if self.one.preview.is_none() || m.gate_names.is_none() && m.gate_folder_name.is_none() {
+        if self.one.preview.is_none() || m.opens.gate_names.is_none() && m.opens.gate_folder_name.is_none() {
             return;
         }
         let (given, folder) =
-            self.model.update(cx, |m, _| (m.gate_names.take(), m.gate_folder_name.take()));
+            self.model.update(cx, |m, _| (m.opens.gate_names.take(), m.opens.gate_folder_name.take()));
         // `--folder-name`: its own folder's, the line without a path.
         let folder = folder.map(|name| (String::new(), name));
         let given = given.unwrap_or_default();
@@ -713,7 +713,7 @@ impl GateView {
     /// is another one than before.
     pub(super) fn look_there(&mut self, cx: &mut Context<Self>) {
         // On its way out the dialog stays as it was.
-        if self.model.read(cx).gate.is_none() {
+        if self.model.read(cx).adding.gate.is_none() {
             return;
         }
         let wanted = self.can_rename() && !self.one.loading && !self.folder.is_empty();
@@ -734,7 +734,7 @@ impl GateView {
                 (this.one.id == id && this.one.names.question == question).then(|| {
                     let files = this.one.listed.files.iter().map(|f| (f.index, f.path.clone()));
                     let ending = this.ending(cx);
-                    this.model.read(cx).backend().already_there(folder, files.collect(), ending)
+                    this.model.read(cx).backend().disks().already_there(folder, files.collect(), ending)
                 })
             });
             let Ok(Some(call)) = call else { return };

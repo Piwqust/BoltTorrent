@@ -119,7 +119,7 @@ struct Inputs {
 pub struct GateView {
     model: Entity<AppModel>,
     /// This one is in a window of its own (`views::add_window`), and the main window has another:
-    /// `AppModel::gate_apart` says which of the two is open.
+    /// `Adding::apart` says which of the two is open.
     apart: bool,
     /// The user made that window as big as they want it: the files fill it.
     pub roomy: bool,
@@ -251,7 +251,7 @@ impl GateView {
 
     /// What the dialog is open for, if this is the one that is.
     fn gate<'m>(&self, m: &'m AppModel) -> Option<&'m Gate> {
-        m.gate.as_ref().filter(|_| m.gate_apart == self.apart)
+        m.adding.gate.as_ref().filter(|_| m.adding.apart == self.apart)
     }
 
     /// By how much its window is too low for the dialog, or, below zero, too high. None before it
@@ -391,7 +391,7 @@ impl GateView {
         self.link_len = 0;
         self.air_folder = None;
         // `--folder`: chosen already, for pictures.
-        let given = self.model.update(cx, |m, _| m.gate_folder.take());
+        let given = self.model.update(cx, |m, _| m.opens.gate_folder.take());
         self.by_hand = given.is_some();
         self.folder = given.unwrap_or(dir);
         self.category.clear();
@@ -443,13 +443,13 @@ impl GateView {
         if self.kind == kind {
             return;
         }
-        if self.model.read(cx).inbox.iter().any(|(k, _)| *k == self.kind) {
+        if self.model.read(cx).adding.inbox.iter().any(|(k, _)| *k == self.kind) {
             // Those that came with it go the same way: a list, or one after another.
             return self.send_all(kind, cx);
         }
         self.kind = kind;
         self.model.update(cx, |m, cx| {
-            if let Some(gate) = &mut m.gate {
+            if let Some(gate) = &mut m.adding.gate {
                 gate.kind = kind;
             }
             cx.notify();
@@ -684,7 +684,7 @@ impl GateView {
         self.busy = true;
         cx.notify();
         let model = self.model.clone();
-        let call = model.read(cx).backend().add(req);
+        let call = model.read(cx).backend().torrents().add(req);
         let task = self.act(L("Couldn't add the torrent", "Не удалось добавить"), call, cx);
         let apart = self.apart;
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -1257,7 +1257,7 @@ impl Render for GateView {
         // Air's others wait for their turn.
         let (at_now, waiting) = {
             let m = self.model.read(cx);
-            (m.gate_at, if air { m.inbox.len() } else { 0 })
+            (m.adding.at, if air { m.adding.inbox.len() } else { 0 })
         };
         let (title, sub) = if self.on_list() {
             self.list_head()

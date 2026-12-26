@@ -255,7 +255,7 @@ impl AppView {
     ) -> Self {
         // The first start asks for the look; checks off screen get Tablo without asking.
         if !offscreen && model.read(cx).prefs.look.is_none() {
-            model.update(cx, |m, _| m.picking_look = true);
+            model.update(cx, |m, _| m.dialogs.picking_look = true);
         }
         // Moved, and BoltTorrent quits before the place was saved.
         cx.on_app_quit(|this, cx| {
@@ -548,7 +548,7 @@ impl AppView {
         sync_motion(&self.model, cx);
         let m = self.model.read(cx);
         // The first-start choice of the look has Classic's bar too.
-        let bar_height = if m.picking_look {
+        let bar_height = if m.dialogs.picking_look {
             theme::Fit::DESIGN.classic_title
         } else if m.look() == Look::Classic {
             crate::views::classic::bar_h()
@@ -626,7 +626,7 @@ impl AppView {
             }
             _ => {}
         }
-        if m.win.locked || m.picking_look {
+        if m.win.locked || m.dialogs.picking_look {
             return;
         }
         if m.remote_on_top() {
@@ -887,7 +887,7 @@ impl Render for AppView {
         crate::views::session_ctl::sync_title(window, &model, cx);
         let (ready, look, stats_open, remote) = {
             let m = self.model.read(cx);
-            (m.snap.is_some(), m.look(), m.stats_open, m.remote_open)
+            (m.snap.is_some(), m.look(), m.stats_open, m.dialogs.remote_open)
         };
         // The lock hides what a menu says as well.
         let menu = if self.model.read(cx).win.locked {
@@ -1145,7 +1145,7 @@ impl Render for AppView {
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenPalette, _, cx| {
-                if this.free(cx) || this.model.read(cx).palette_open {
+                if this.free(cx) || this.model.read(cx).dialogs.palette_open {
                     this.model.update(cx, |m, cx| m.toggle_palette(cx));
                 }
             }))
@@ -1158,7 +1158,7 @@ impl Render for AppView {
                 // Under the lock and the first-start choice of the look Esc changes nothing
                 // that cannot be seen.
                 let m = this.model.read(cx);
-                if m.win.locked || m.picking_look {
+                if m.win.locked || m.dialogs.picking_look {
                     return;
                 }
                 this.model.update(cx, |m, cx| m.escape(cx));
@@ -1177,7 +1177,7 @@ impl Render for AppView {
             // A Mac's menu «Правка → Отменить» takes ⌘Z first and says it so.
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.bring_back(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleAdapter, _, cx| {
-                this.model.read(cx).backend().toggle_adapter();
+                this.model.read(cx).backend().network().toggle_adapter();
             }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.on_drop(paths, window, cx)
@@ -1794,7 +1794,7 @@ pub fn run(backend: Arc<dyn Backend>, mut o: RunOptions) -> i32 {
             let make = move |cx: &mut App| {
                 cx.new(|cx| {
                     let mut m = AppModel::new_with_prefs(backend, prefs, prefs_path, start, cx);
-                    m.handed = was_open;
+                    m.resume.handed = was_open;
                     m
                 })
             };
@@ -2303,7 +2303,7 @@ pub(crate) fn apply_shell_task(task: Task, m: &mut AppModel, cx: &mut Context<Ap
         Task::Add | Task::Magnet => {
             if let Some(source) = magnet.as_deref().and_then(source_of) {
                 m.receive(vec![source], cx);
-            } else if m.gate.is_none() {
+            } else if m.adding.gate.is_none() {
                 m.open_gate(
                     Some(Gate {
                         kind: m.mode,

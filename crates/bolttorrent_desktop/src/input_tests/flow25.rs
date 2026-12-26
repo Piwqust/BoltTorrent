@@ -22,7 +22,7 @@ fn the_palette_finds_the_rows_of_settings(cx: &mut TestAppContext) {
             w.frames(2);
             w.keys("enter");
             w.frames(8);
-            let at = w.read(|m| m.settings_open.then_some(m.settings_section));
+            let at = w.read(|m| m.dialogs.settings_open.then_some(m.dialogs.settings_section));
             let lit: Vec<bool> = ["set-in-port-row", "set-num-ShutdownSecs"]
                 .into_iter()
                 .map(|id| {
@@ -31,7 +31,7 @@ fn the_palette_finds_the_rows_of_settings(cx: &mut TestAppContext) {
                         .is_some_and(|b| b.top() > gpui_kit::px(0.) && b.bottom() < vh)
                 })
                 .collect();
-            let rss = w.read(|m| m.rss_open);
+            let rss = w.read(|m| m.dialogs.rss_open);
             w.update_model(|m, cx| {
                 m.open_settings(false, None, cx);
                 m.open_rss(false, cx);
@@ -99,7 +99,7 @@ fn the_add_dialog_leads_to_ones_own_files(cx: &mut TestAppContext) {
         let mut w = open(cx, look);
         w.update_model(|m, cx| m.open_gate(Some(Gate { kind: m.mode, source: None }), cx));
         w.click_at("g-own");
-        assert!(w.read(|m| m.gate.is_none() && m.create_open), "{look:?}");
+        assert!(w.read(|m| m.adding.gate.is_none() && m.dialogs.create_open), "{look:?}");
         // With a torrent in it the dialog is about that torrent.
         w.update_model(|m, cx| m.open_create(false, cx));
         w.update_model(|m, cx| m.receive(vec![Source::File("D:\\a.torrent".into())], cx));
@@ -118,20 +118,20 @@ fn a_magnet_is_downloaded_before_its_files_are_found(cx: &mut TestAppContext) {
     assert!(!w.drawn("g-all"), "the files are not known yet");
     w.click_at("g-start");
     // The dialog does not keep one waiting for the files.
-    w.wait(|m| m.gate.is_none());
+    w.wait(|m| m.adding.gate.is_none());
     w.wait(move |m| count(m) == had + 1);
     // A link whose files nobody has comes back.
     w.update_model(|m, cx| m.receive(link("nobody"), cx));
     w.click_at("g-start");
-    let failed = |m: &AppModel| m.toasts.iter().find(|t| t.tone == ToastTone::Error).cloned();
+    let failed = |m: &AppModel| m.toaster.toasts.iter().find(|t| t.tone == ToastTone::Error).cloned();
     w.wait(|m| failed(m).is_some());
-    let notes = |m: &AppModel| m.toasts.iter().filter(|t| t.tone == ToastTone::Info).count();
+    let notes = |m: &AppModel| m.toaster.toasts.iter().filter(|t| t.tone == ToastTone::Info).count();
     assert_eq!(w.read(notes), 0, "the note about the search has gone");
     w.update_model(|m, cx| {
         let back = failed(m).and_then(|t| t.action).unwrap();
         (back.run)(m, cx)
     });
-    let source = w.read(|m| m.gate.clone().and_then(|g| g.source));
+    let source = w.read(|m| m.adding.gate.clone().and_then(|g| g.source));
     assert_eq!(source, link("nobody").pop());
 }
 
@@ -139,7 +139,7 @@ fn a_magnet_is_downloaded_before_its_files_are_found(cx: &mut TestAppContext) {
 fn the_journals_button_opens_what_happened(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     w.click_at("sb-log");
-    assert!(w.read(|m| m.logs_open));
+    assert!(w.read(|m| m.dialogs.logs_open));
     // The levels and the pause belong to the technical page.
     assert!(w.drawn("pg-events") && !w.drawn("logs-pause"));
     w.click_at("pg-log");
@@ -198,20 +198,20 @@ fn category_and_limits_of_one_are_its_options(cx: &mut TestAppContext) {
         w.update_model(|m, cx| m.edit_layout(|l| l.classic.pane = PaneDock::Hidden, cx));
         click_first_row(&mut w, look);
         w.keys("alt-enter");
-        assert!(w.read(|m| m.editing.is_none()), "{look:?}: no dialog for one");
+        assert!(w.read(|m| m.dialogs.editing.is_none()), "{look:?}: no dialog for one");
         if look == Look::Tablo {
-            assert_eq!(w.read(|m| m.panel_tab), DetailsTab::Options);
+            assert_eq!(w.read(|m| m.panes.panel_tab), DetailsTab::Options);
             // Asked for again they are there already: the panel answers.
-            assert_eq!(w.read(|m| m.details_called), 0);
+            assert_eq!(w.read(|m| m.panes.called), 0);
             w.keys("alt-enter");
-            assert_eq!(w.read(|m| m.details_called), 1);
+            assert_eq!(w.read(|m| m.panes.called), 1);
         } else {
-            assert_eq!(w.read(|m| m.pane_tab), PaneTab::of(DetailsTab::Options));
+            assert_eq!(w.read(|m| m.panes.pane_tab), PaneTab::of(DetailsTab::Options));
             assert_eq!(w.read(|m| m.prefs.layout.classic.pane), PaneDock::Bottom);
         }
         // Several at once have the dialog.
         w.keys("ctrl-a alt-enter");
-        let n = w.read(|m| m.editing.as_ref().map_or(0, Vec::len));
+        let n = w.read(|m| m.dialogs.editing.as_ref().map_or(0, Vec::len));
         assert!(n > 1, "{look:?}: {n}");
     }
 }

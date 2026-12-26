@@ -3,7 +3,7 @@
 //! owner's Jackett and Prowlarr. Plugins are installed here from files or links, several at once (issue #74), removed and
 //! compared with the official ones. A plugin is a program of someone else's: the first install asks
 //! the owner to confirm that once. Opened from Search, Settings → Search and the palette
-//! (`AppModel::plugins_open`).
+//! (`Dialogs::plugins_open`).
 
 
 use std::path::{Path, PathBuf};
@@ -182,7 +182,7 @@ impl PluginsDialog {
             let call = this
                 .going
                 .take()
-                .map(|(plugin, _)| this.model.read(cx).backend().uninstall_plugin(&plugin.id));
+                .map(|(plugin, _)| this.model.read(cx).backend().search().uninstall_plugin(&plugin.id));
             async move {
                 if let Some(call) = call {
                     let _ = call.await;
@@ -230,9 +230,9 @@ impl PluginsDialog {
     }
 
     fn load(&mut self, fresh_python: bool, cx: &mut Context<Self>) {
-        let b = self.model.read(cx).backend();
+        let api = self.model.read(cx).backend().search();
         let call: Call<(PluginsView, Vec<Indexer>)> =
-            Box::pin(futures::future::try_join(b.search_plugins(fresh_python), b.indexers()));
+            Box::pin(futures::future::try_join(api.plugins(fresh_python), api.indexers()));
         let task = self.model.update(cx, |m, cx| {
             m.act(
                 L(
@@ -266,7 +266,7 @@ impl PluginsDialog {
         {
             p.enabled = on;
         }
-        let call = self.model.read(cx).backend().set_plugin_enabled(&id, on);
+        let call = self.model.read(cx).backend().search().set_plugin_enabled(&id, on);
         let task = self.model.update(cx, |m, cx| {
             m.act(
                 L("Couldn't change the plugin", "Не удалось изменить плагин"),
@@ -320,7 +320,7 @@ impl PluginsDialog {
     }
 
     fn uninstall(&mut self, plugin: SearchPlugin, cx: &mut Context<Self>) {
-        let call = self.model.read(cx).backend().uninstall_plugin(&plugin.id);
+        let call = self.model.read(cx).backend().search().uninstall_plugin(&plugin.id);
         let task = self.model.update(cx, |m, cx| {
             m.act(
                 L("Couldn't uninstall the plugin", "Не удалось удалить плагин"),
@@ -369,7 +369,7 @@ impl PluginsDialog {
         if let Some(v) = self.view.as_mut() {
             v.settings.warned = true;
             let s: PluginSettings = v.settings.clone();
-            let call = self.model.read(cx).backend().set_plugin_settings(s);
+            let call = self.model.read(cx).backend().search().set_plugin_settings(s);
             self.model
                 .update(cx, |m, cx| {
                     m.act(
@@ -442,7 +442,7 @@ impl PluginsDialog {
         self.busy = true;
         self.at = (1, sources.len());
         self.refused.clear();
-        let backend = self.model.read(cx).backend();
+        let search = self.model.read(cx).backend().search();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut results = Vec::new();
             for (i, source) in sources.into_iter().enumerate() {
@@ -453,7 +453,7 @@ impl PluginsDialog {
                 if here.is_err() {
                     return;
                 }
-                let got = backend.install_plugin(source.clone()).await;
+                let got = search.install_plugin(source.clone()).await;
                 results.push((source, got));
             }
             let _ = this.update(cx, |this, cx| this.installed(results, box_rest, cx));
@@ -528,7 +528,7 @@ impl PluginsDialog {
 
     fn check_updates(&mut self, cx: &mut Context<Self>) {
         self.busy = true;
-        let call = self.model.read(cx).backend().update_plugins();
+        let call = self.model.read(cx).backend().search().update_plugins();
         let task = self.model.update(cx, |m, cx| {
             m.act(
                 L(
@@ -574,7 +574,7 @@ impl PluginsDialog {
                         python_path: path,
                         ..v.settings.clone()
                     };
-                    let call = this.model.read(cx).backend().set_plugin_settings(s);
+                    let call = this.model.read(cx).backend().search().set_plugin_settings(s);
                     let task = this.model.update(cx, |m, cx| {
                         m.act(
                             L(
@@ -734,12 +734,12 @@ mod tests {
                 "Esc closed the link box"
             );
             assert!(
-                model.read_with(cx, |m, _| m.plugins_open),
+                model.read_with(cx, |m, _| m.dialogs.plugins_open),
                 "and only the box"
             );
             ui.press(cx, "escape");
             assert!(
-                !model.read_with(cx, |m, _| m.plugins_open),
+                !model.read_with(cx, |m, _| m.dialogs.plugins_open),
                 "the next Esc closes the window"
             );
         }
@@ -804,7 +804,7 @@ mod tests {
             let before = installed(cx);
             ui.act(cx, |_, cx| view.update(cx, |v, cx| v.remove(first.clone(), cx)));
             let toast = model
-                .read_with(cx, |m, _| m.toasts.last().filter(|t| t.action.is_some()).map(|t| t.id))
+                .read_with(cx, |m, _| m.toaster.toasts.last().filter(|t| t.action.is_some()).map(|t| t.id))
                 .expect("a toast with «Undo»");
             assert!(view.read_with(cx, |v, _| v.going.is_some()), "hidden from the list");
             ui.act(cx, |_, cx| model.update(cx, |m, cx| m.run_toast_action(toast, cx)));
@@ -850,9 +850,9 @@ mod tests {
             assert!(has(cx), "the new copy stays");
 
             ui.act(cx, |_, cx| view.update(cx, |v, cx| v.remove(first.clone(), cx)));
-            let backend = model.read_with(cx, |m, _| m.backend());
+            let search = model.read_with(cx, |m, _| m.backend().search());
             cx.quit();
-            let left = futures::executor::block_on(backend.search_plugins(false)).unwrap();
+            let left = futures::executor::block_on(search.plugins(false)).unwrap();
             assert!(left.plugins.iter().all(|p| p.id != first.id), "gone with the app");
         }
     }

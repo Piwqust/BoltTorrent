@@ -2,12 +2,12 @@
 //! turn. A toast says that the search runs, and another one what it found: the answer comes from
 //! the torrent's journal, seconds later.
 
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use gpui_kit::{AsyncApp, Context, Entity, WeakEntity};
 
 use crate::{
-    api::{Backend, DhtSearch, DhtSearchResult, JournalEvent, Kind, LogEvent, Torrent},
+    api::{DhtSearch, DhtSearchResult, JournalApi, JournalEvent, Kind, LogEvent, Torrent},
     i18n::{L, Lf, count},
     model::{AppModel, ToastTone},
 };
@@ -31,12 +31,13 @@ pub(super) fn run<V: 'static>(model: &Entity<AppModel>, hashes: Vec<String>, cx:
     }
     let model = model.clone();
     let b = model.read(cx).backend();
+    let (swarm, journal) = (b.swarm(), b.journal());
     cx.spawn(async move |_: WeakEntity<V>, cx: &mut AsyncApp| {
         let mut said = Vec::new();
         let mut running = Vec::new();
         let mut errors = Vec::new();
         for h in &hashes {
-            match b.search_dht(h).await {
+            match swarm.search_dht(h).await {
                 Ok(DhtSearch { result, line }) => {
                     said.push(result);
                     running.extend(line.map(|line| (h.clone(), line)));
@@ -55,7 +56,7 @@ pub(super) fn run<V: 'static>(model: &Entity<AppModel>, hashes: Vec<String>, cx:
         });
         let (mut found, mut new, mut ended) = (0, 0, 0);
         for (hash, line) in &running {
-            if let Some((f, n)) = end_of(&b, hash, *line, cx).await {
+            if let Some((f, n)) = end_of(&*journal, hash, *line, cx).await {
                 found += f;
                 new += n;
                 ended += 1;
@@ -73,13 +74,13 @@ pub(super) fn run<V: 'static>(model: &Entity<AppModel>, hashes: Vec<String>, cx:
 /// What the search that `line` of the journal began has found, and how many of them the torrent
 /// did not know. None: the torrent went away, or nothing was heard for long.
 async fn end_of(
-    b: &Arc<dyn Backend>,
+    journal: &dyn JournalApi,
     hash: &str,
     line: u64,
     cx: &mut AsyncApp,
 ) -> Option<(u64, u64)> {
     for _ in 0..ASK_TIMES {
-        let lines = b.torrent_log(hash, None, Some(line)).await.ok()?;
+        let lines = journal.torrent_log(hash, None, Some(line)).await.ok()?;
         let end = lines.iter().find_map(|l| match l.event {
             LogEvent::Session(JournalEvent::DhtSearchEnded { found, new }) => {
                 Some((u64::from(found), u64::from(new)))

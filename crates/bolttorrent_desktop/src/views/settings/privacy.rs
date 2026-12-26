@@ -569,7 +569,7 @@ impl SettingsView {
             ),
             cx,
             move |s| s.categories = shown.clone(),
-            move |b| b.set_categories(next),
+            move |b| b.settings().set_categories(next),
             move |this, cx| {
                 let Some(s) = this.engine(cx) else { return };
                 let back = categories_back(&s.categories, &new, &old);
@@ -581,7 +581,7 @@ impl SettingsView {
                     ),
                     cx,
                     move |s| s.categories = shown.clone(),
-                    move |b| b.restore_categories(next, filed),
+                    move |b| b.settings().restore_categories(next, filed),
                     |_, _| {},
                 );
             },
@@ -678,7 +678,7 @@ impl SettingsView {
                     }
                 }
             },
-            move |b| b.rename_category(&f, &t),
+            move |b| b.settings().rename_category(&f, &t),
             move |this, cx| this.rename_category(to, from, cx),
         );
     }
@@ -721,7 +721,7 @@ impl SettingsView {
                     "Не удалось сохранить категории",
                 ),
                 move |s| s.categories = shown.clone(),
-                move |b| b.set_categories(next),
+                move |b| b.settings().set_categories(next),
                 cx,
             )
         });

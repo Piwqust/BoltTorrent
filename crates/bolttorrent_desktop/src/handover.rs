@@ -90,7 +90,7 @@ pub struct Open {
     pub rss: bool,
     /// What the add dialog was asking about, and whether for Air.
     pub adding: Vec<(bool, String)>,
-    /// How far each part was scrolled (`AppModel::scrolls`).
+    /// How far each part was scrolled (`Resume::scrolls`).
     pub scrolls: BTreeMap<String, [f32; 2]>,
 }
 

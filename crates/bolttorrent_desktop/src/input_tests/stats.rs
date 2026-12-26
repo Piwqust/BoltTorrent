@@ -78,7 +78,7 @@ fn the_palette_opens_statistics_of_one_direction(cx: &mut TestAppContext) {
         w.keys("ctrl-p");
         w.type_text(words);
         w.keys("enter");
-        assert!(w.read(|m| m.stats_open && !m.palette_open), "{words}");
+        assert!(w.read(|m| m.stats_open && !m.dialogs.palette_open), "{words}");
         assert_eq!(flow(&mut w), want);
     }
 }
@@ -254,7 +254,7 @@ fn a_mark_opens_its_award(cx: &mut TestAppContext) {
     walk_to(&mut w, mark, false);
     w.cx.simulate_click(mark, Modifiers::none());
     w.settle();
-    assert_eq!(w.read(|m| (m.achievements_open, m.achievements_focus)), (true, Some::<Award>(award)));
+    assert_eq!(w.read(|m| (m.dialogs.achievements_open, m.dialogs.achievements_focus)), (true, Some::<Award>(award)));
 }
 
 /// With motion on the card is on its way for a moment and comes to rest: an idle page asks for

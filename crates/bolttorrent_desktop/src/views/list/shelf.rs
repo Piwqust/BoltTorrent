@@ -91,7 +91,7 @@ impl ListView {
         }
         self.shelf.of.insert(hash.to_owned(), Got::Asked);
         let (hash, side) = (hash.to_owned(), self.shelf.side);
-        let path = self.model.read(cx).backend().main_path(&hash);
+        let path = self.model.read(cx).backend().files().main_path(&hash);
         cx.spawn(async move |this, cx| {
             let path = path.await.ok().flatten();
             let taken = match path {

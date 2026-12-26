@@ -35,7 +35,7 @@ pub fn ask(m: &mut AppModel, hash: String, cx: &mut Context<AppModel>) {
         ok: label().to_owned(),
         danger: false,
         run: Rc::new(move |m, cx| {
-            let call = m.backend().download_again(&hash);
+            let call = m.backend().files().download_again(&hash);
             m.act(L("Couldn't download again", "Не удалось скачать заново"), call, cx).detach();
         }),
         other: None,

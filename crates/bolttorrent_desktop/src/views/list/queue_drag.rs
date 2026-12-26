@@ -246,7 +246,7 @@ pub(crate) trait QueueList: Sized + 'static {
         }
         // What was dragged is what one looks at now.
         model.update(cx, |m, cx| {
-            if !m.picked.iter().any(|h| h == hash) {
+            if !m.list.picked.iter().any(|h| h == hash) {
                 m.select(Some(hash.to_owned()), cx);
             }
         });
@@ -323,7 +323,7 @@ pub(crate) trait QueueList: Sized + 'static {
     fn step_in_queue(&self, up: bool, cx: &App) -> Option<Vec<(String, u32)>> {
         let m = self.queue_model().read(cx);
         let Laid { rows: names, lines, .. } = self.laid();
-        let hash = m.selected.get(m.mode).as_ref().filter(|h| names.contains(h))?;
+        let hash = m.list.selected.get(m.mode).as_ref().filter(|h| names.contains(h))?;
         if !m.torrent(hash).is_some_and(movable) {
             return None;
         }
@@ -463,10 +463,10 @@ fn taken(m: &AppModel, hash: &str) -> Vec<String> {
     if !m.torrent(hash).is_some_and(movable) {
         return Vec::new();
     }
-    if !m.picked.iter().any(|h| h == hash) {
+    if !m.list.picked.iter().any(|h| h == hash) {
         return vec![hash.to_owned()];
     }
-    let picked: HashSet<&str> = m.picked.iter().map(String::as_str).collect();
+    let picked: HashSet<&str> = m.list.picked.iter().map(String::as_str).collect();
     let can = m.list_torrents();
     can.into_iter()
         .filter(|t| movable(t) && picked.contains(t.info_hash.as_str()))

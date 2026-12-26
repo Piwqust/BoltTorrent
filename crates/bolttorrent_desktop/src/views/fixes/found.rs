@@ -787,9 +787,9 @@ pub(super) fn of_with(m: &AppModel, free: &HashMap<String, u64>) -> Vec<Fix> {
     };
     collect(&Facts {
         snap,
-        events: &m.events,
+        events: &m.journal.events,
         now: crate::model::unix_now(),
-        run: m.run_unix,
+        run: m.fixes.run_unix,
         needs_adapter: m.needs_adapter(),
         air: m.air_on(),
         guard_gb: m

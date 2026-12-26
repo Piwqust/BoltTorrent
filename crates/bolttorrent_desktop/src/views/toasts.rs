@@ -182,7 +182,7 @@ impl ToastsView {
         if s.x.is_some_and(|x| thrown(x, ms, left)) {
             self.model.update(cx, |m, cx| {
                 // A countdown is cancelled by its button, not brushed off.
-                if m.toasts.iter().any(|t| t.id == s.id && t.power.is_none()) {
+                if m.toaster.toasts.iter().any(|t| t.id == s.id && t.power.is_none()) {
                     m.dismiss(s.id, cx);
                 }
             });
@@ -422,7 +422,7 @@ fn corner(m: &AppModel, window: &Window, cx: &gpui_kit::App) -> Spot {
     match m.look() {
         Look::Classic => crate::views::classic::toast_room(
             &m.prefs.layout.classic,
-            m.pane_folded,
+            m.panes.pane_folded,
             crate::views::popout::is_open(cx, crate::layout::Panel::Details),
             m.stats_open,
             vh,
@@ -432,10 +432,10 @@ fn corner(m: &AppModel, window: &Window, cx: &gpui_kit::App) -> Spot {
         Look::Tablo => {
             let tl = &m.prefs.layout.tablo;
             // As `AppView::tablo_main` shows it.
-            let side = match m.view {
+            let side = match m.list.view {
                 crate::model::ViewMode::Rows => tl.inspector == InspectorDock::Right,
                 crate::model::ViewMode::Table => {
-                    m.side_open && tl.inspector != InspectorDock::Left
+                    m.panes.side_open && tl.inspector != InspectorDock::Left
                 }
             };
             if side {
@@ -452,7 +452,7 @@ impl Render for ToastsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _prof = crate::prof::probe("toasts");
         let p = theme::colors(cx);
-        let toasts = self.model.read(cx).toasts.clone();
+        let toasts = self.model.read(cx).toaster.toasts.clone();
         let still = cx.reduce_motion();
         self.merge(&toasts);
         // One that went from under the pointer says so itself: nothing is under it now.
@@ -472,7 +472,7 @@ impl Render for ToastsView {
                 .iter()
                 .filter(|t| t.ttl > 0 && (t.power.is_some() || t.action.is_some()))
                 .map(|t| {
-                    let spent = t.spent(&m.toast_clock, cx).as_secs_f32() / t.ttl as f32;
+                    let spent = t.spent(&m.toaster.clock, cx).as_secs_f32() / t.ttl as f32;
                     (t.id, (1. - spent).clamp(0., 1.))
                 })
                 .collect()

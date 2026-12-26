@@ -80,14 +80,14 @@ fn replacing_the_start_of_tracker_addresses_counts_what_changed(cx: &mut TestApp
     // Without a scheme it is no address: the dialog says so and keeps what was typed.
     w.type_text("bt.example.org");
     w.click_at("rt-go");
-    assert!(w.read(|m| m.replacing_trackers.is_some()));
+    assert!(w.read(|m| m.dialogs.replacing_trackers.is_some()));
     assert_eq!(to.value(&mut w.cx), "bt.example.org");
     w.click(&to);
     w.keys("ctrl-a");
     w.type_text("https://bt.example.org");
     w.keys("enter");
-    w.wait(|m| m.replacing_trackers.is_none());
-    let said: Vec<String> = w.read(|m| m.toasts.iter().map(|t| t.text.clone()).collect());
+    w.wait(|m| m.dialogs.replacing_trackers.is_none());
+    let said: Vec<String> = w.read(|m| m.toaster.toasts.iter().map(|t| t.text.clone()).collect());
     let n = private.len();
     assert!(
         said.iter().any(|t| t.contains(&format!("{n} torrents")) || t.contains(&format!("раздач: {n}"))),
@@ -103,9 +103,9 @@ fn replacing_the_start_of_tracker_addresses_counts_what_changed(cx: &mut TestApp
     w.type_text("udp://other.example");
     w.click_at("rt-go");
     w.settle();
-    assert!(w.read(|m| m.replacing_trackers.is_some()));
+    assert!(w.read(|m| m.dialogs.replacing_trackers.is_some()));
     w.keys("escape");
-    assert!(w.read(|m| m.replacing_trackers.is_none()));
+    assert!(w.read(|m| m.dialogs.replacing_trackers.is_none()));
 }
 
 /// «Add an HTTP source…» under the trackers opens the HTTP sources in both looks.
@@ -140,8 +140,8 @@ fn the_first_http_source_is_a_click_from_the_trackers(cx: &mut TestAppContext) {
         w.click_at("dt-first-source");
         assert!(
             w.read(|m| match look {
-                Look::Classic => m.pane_tab == PaneTab::Sources,
-                Look::Tablo => m.panel_tab == DetailsTab::Sources,
+                Look::Classic => m.panes.pane_tab == PaneTab::Sources,
+                Look::Tablo => m.panes.panel_tab == DetailsTab::Sources,
             }),
             "{look:?}"
         );

@@ -32,13 +32,13 @@ fn mark(w: &mut Win, reached: &[(&str, u32)]) {
 }
 
 fn notes(w: &mut Win) -> Vec<String> {
-    w.read(|m| m.toasts.iter().map(|t| t.text.replace('\u{a0}', " ")).collect())
+    w.read(|m| m.toaster.toasts.iter().map(|t| t.text.replace('\u{a0}', " ")).collect())
 }
 
 #[gpui_kit::test]
 fn a_new_rank_is_told_once_and_to_who_sees_it(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
-    w.update_model(|m, _| m.toasts.clear());
+    w.update_model(|m, _| m.toaster.toasts.clear());
 
     // The start is no news, however many copies there are; nor is a milestone within a rank.
     mark(&mut w, &[("Blender", 5)]);
@@ -56,7 +56,7 @@ fn a_new_rank_is_told_once_and_to_who_sees_it(cx: &mut TestAppContext) {
 
     // Nobody looks: it waits for the window.
     w.update_model(|m, cx| {
-        m.toasts.clear();
+        m.toaster.toasts.clear();
         m.set_shown(false, cx);
     });
     mark(&mut w, &[("Moby", 1)]);
@@ -69,12 +69,12 @@ fn a_new_rank_is_told_once_and_to_who_sees_it(cx: &mut TestAppContext) {
     );
 
     // Turned off in Settings → Notifications.
-    w.update_model(|m, _| m.toasts.clear());
-    let b = w.read(|m| m.backend());
-    let mut a = block_on(b.alerts()).unwrap();
+    w.update_model(|m, _| m.toaster.toasts.clear());
+    let alerts = w.read(|m| m.backend().alerts());
+    let mut a = block_on(alerts.settings()).unwrap();
     assert!(a.ranks, "on by itself");
     a.ranks = false;
-    block_on(b.set_alerts(a, None)).unwrap();
+    block_on(alerts.set_settings(a, None)).unwrap();
     mark(&mut w, &[("Moby", 10)]);
     assert!(notes(&mut w).is_empty());
 }

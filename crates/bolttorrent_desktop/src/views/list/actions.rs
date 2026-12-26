@@ -18,7 +18,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{AfterDone, Backend, Batch, Call, Kind, StartupStep, Torrent},
+    api::{AfterDone, Backend, Batch, Call, Kind, StartupStep, Torrent, TorrentsApi},
     i18n::{L, Lf},
     keys,
     model::{AppModel, Gate, SettingsSection, ToastAction, ToastTone},
@@ -190,6 +190,7 @@ pub fn wire<E: InteractiveElement, V: 'static>(
         SetLocation => |m: &Entity<AppModel>, cx: &mut Context<V>| {
             let air = m
                 .read(cx)
+                .list
                 .selected
                 .get(m.read(cx).mode)
                 .as_deref()
@@ -252,8 +253,8 @@ pub(crate) fn targets(m: &AppModel, hash: Option<&str>) -> Vec<Torrent> {
     }
     pick(
         m.list_torrents(),
-        &m.picked,
-        m.selected.get(m.mode).as_deref(),
+        &m.list.picked,
+        m.list.selected.get(m.mode).as_deref(),
         hash,
     )
 }
@@ -290,7 +291,7 @@ fn pick(
 fn anchor(m: &AppModel, hash: Option<&str>, all: &[Torrent]) -> Option<Torrent> {
     let want = hash
         .map(str::to_owned)
-        .or_else(|| m.selected.get(m.mode).clone());
+        .or_else(|| m.list.selected.get(m.mode).clone());
     want.and_then(|h| all.iter().find(|t| t.info_hash == h).cloned())
         .or_else(|| all.first().cloned())
 }
@@ -317,12 +318,12 @@ pub(crate) fn call<V: 'static, T: Send + 'static>(
 pub(crate) fn batch<V: 'static>(
     model: &Entity<AppModel>,
     what: &'static str,
-    make: impl FnOnce(&Arc<dyn Backend>) -> Call<Batch>,
+    make: impl FnOnce(&dyn TorrentsApi) -> Call<Batch>,
     ok: Option<String>,
     cx: &mut Context<V>,
 ) {
     let model = model.clone();
-    let call = make(&model.read(cx).backend());
+    let call = make(&*model.read(cx).backend().torrents());
     cx.spawn(async move |_: WeakEntity<V>, cx: &mut AsyncApp| {
         let result = answered(call, &model.downgrade(), cx).await;
         model.update(cx, |m, cx| report_batch(m, what, result, ok, cx));
@@ -381,11 +382,11 @@ fn taken_text(m: &AppModel) -> Option<String> {
 pub(crate) fn batch_in(
     m: &AppModel,
     what: &'static str,
-    make: impl FnOnce(&Arc<dyn Backend>) -> Call<Batch>,
+    make: impl FnOnce(&dyn TorrentsApi) -> Call<Batch>,
     ok: Option<String>,
     cx: &mut Context<AppModel>,
 ) {
-    let call = make(&m.backend());
+    let call = make(&*m.backend().torrents());
     cx.spawn(async move |this: WeakEntity<AppModel>, cx: &mut AsyncApp| {
         let result = answered(call, &this, cx).await;
         let _ = this.update(cx, |m, cx| report_batch(m, what, result, ok, cx));
@@ -426,7 +427,7 @@ pub(crate) fn report_batch(
                 label: L("Resume them too", "Продолжить и их").to_owned(),
                 run: Rc::new(move |m: &mut AppModel, cx: &mut Context<AppModel>| {
                     let hashes = hashes.clone();
-                    batch_in(m, pause_what(false), |b| b.set_paused(hashes, false), None, cx);
+                    batch_in(m, pause_what(false), |t| t.set_paused(hashes, false), None, cx);
                 }),
             };
             m.toast(text, ToastTone::Info, None, Some(too), cx)
@@ -545,7 +546,7 @@ pub(crate) fn bulk_in(
 /// removing" is off.
 pub(crate) fn remove_now(m: &AppModel, hashes: Vec<String>, cx: &mut Context<AppModel>) {
     let names = names_of(m, &hashes);
-    let call = m.backend().remove_many(hashes, false);
+    let call = m.backend().torrents().remove_many(hashes, false);
     cx.spawn(async move |this: WeakEntity<AppModel>, cx: &mut AsyncApp| {
         let result = call.await;
         let _ = this.update(cx, |m, cx| told_removed(m, result, names, cx));
@@ -630,7 +631,7 @@ pub(crate) fn set_paused<V: 'static>(
 ) {
     if !hashes.is_empty() {
         let what = pause_what(paused);
-        batch(model, what, |b| b.set_paused(hashes, paused), None, cx);
+        batch(model, what, |t| t.set_paused(hashes, paused), None, cx);
     }
 }
 
@@ -644,7 +645,7 @@ pub(crate) fn force<V: 'static>(
     cx: &mut Context<V>,
 ) {
     let started = hashes.len();
-    bulk(model, force_what(), hashes, move |b, h| b.set_forced(h, on), None, cx);
+    bulk(model, force_what(), hashes, move |b, h| b.torrents().set_forced(h, on), None, cx);
     model.update(cx, |m, cx| {
         crate::stops::ask(m, past, started, crate::stops::Go::Force, cx);
     });
@@ -667,7 +668,7 @@ pub(crate) fn reveal<V: 'static>(model: &Entity<AppModel>, t: &Torrent, cx: &mut
     call(
         model,
         L("Couldn't open the folder", "Не удалось открыть папку"),
-        move |b| b.reveal(&folder),
+        move |b| b.disks().reveal(&folder),
         cx,
     )
     .detach();
@@ -679,7 +680,7 @@ pub(crate) fn play<V: 'static>(model: &Entity<AppModel>, t: &Torrent, cx: &mut C
     call(
         model,
         L("Couldn't open the player", "Не удалось открыть плеер"),
-        move |b| b.open_in_player(&h, None),
+        move |b| b.files().open_in_player(&h, None),
         cx,
     )
     .detach();
@@ -695,12 +696,12 @@ pub(crate) fn move_in_line<V: 'static>(
         return;
     }
     let model = model.clone();
-    let b = model.read(cx).backend();
+    let torrents = model.read(cx).backend().torrents();
     cx.spawn(async move |_: WeakEntity<V>, cx: &mut AsyncApp| {
         let total = calls.len();
         let mut errors = Vec::new();
         for (h, to) in &calls {
-            if let Err(e) = b.move_in_queue(h, *to).await {
+            if let Err(e) = torrents.move_in_queue(h, *to).await {
                 errors.push(e);
             }
         }
@@ -743,7 +744,7 @@ pub(crate) fn add_from_clipboard<V: 'static>(model: &Entity<AppModel>, cx: &mut 
 /// paused, when none was).
 pub(crate) fn pause_all<V: 'static>(model: &Entity<AppModel>, pause: bool, cx: &mut Context<V>) {
     let scope = model.read(cx).scope();
-    batch(model, pause_what(pause), |b| b.pause_all(scope, pause), None, cx);
+    batch(model, pause_what(pause), |t| t.pause_all(scope, pause), None, cx);
 }
 
 /// What the computer does once every download is done (Tablo's side panel has the same).
@@ -841,7 +842,7 @@ pub(crate) fn run<V: 'static>(
             let list = hashes(&|x| x.in_check_line());
             if !list.is_empty() {
                 let what = L("Couldn't move the check up", "Не удалось поднять проверку");
-                call(model, what, |b| b.check_first(list), cx).detach();
+                call(model, what, |b| b.torrents().check_first(list), cx).detach();
             }
         }
         RowAct::Check => {
@@ -857,7 +858,7 @@ pub(crate) fn run<V: 'static>(
                 let n = list.len();
                 let go: crate::model::ToastRun = std::rc::Rc::new(move |m, cx| {
                     let list = list.clone();
-                    batch_in(m, what, |b| b.recheck_many(list), None, cx)
+                    batch_in(m, what, |t| t.recheck_many(list), None, cx)
                 });
                 model.update(cx, |m, cx| {
                     crate::views::session_ctl::ask(
@@ -867,7 +868,7 @@ pub(crate) fn run<V: 'static>(
                     )
                 });
             } else {
-                batch(model, what, |b| b.recheck_many(list), None, cx)
+                batch(model, what, |t| t.recheck_many(list), None, cx)
             }
         }
         RowAct::MarkComplete => {
@@ -878,7 +879,7 @@ pub(crate) fn run<V: 'static>(
             model,
             L("Couldn't announce", "Не удалось обратиться к трекерам"),
             hashes(&|_| true),
-            |b, h| b.reannounce(h),
+            |b, h| b.swarm().reannounce(h),
             Some(L("Asking the trackers now", "Спрашиваем трекеры сейчас").to_owned()),
             cx,
         ),
@@ -917,7 +918,7 @@ pub(crate) fn run<V: 'static>(
                     "Не удалось переключить суперсид",
                 ),
                 hashes(&|x| can_super_seed(x) && x.super_seeding != on),
-                move |b, h| b.set_super_seeding(h, on),
+                move |b, h| b.torrents().set_super_seeding(h, on),
                 None,
                 cx,
             );
@@ -933,7 +934,7 @@ pub(crate) fn run<V: 'static>(
                     "Не удалось сменить порядок загрузки",
                 ),
                 hashes(&|x| can_order(x) && x.sequential != on),
-                move |b, h| b.set_sequential(h, on),
+                move |b, h| b.torrents().set_sequential(h, on),
                 None,
                 cx,
             );
@@ -947,7 +948,7 @@ pub(crate) fn run<V: 'static>(
                     "Не удалось сменить порядок загрузки",
                 ),
                 hashes(&|x| can_order(x) && x.first_last_pieces != on),
-                move |b, h| b.set_first_last_pieces(h, on),
+                move |b, h| b.torrents().set_first_last_pieces(h, on),
                 None,
                 cx,
             );
@@ -1080,7 +1081,7 @@ pub(crate) fn run<V: 'static>(
                 model,
                 queue_what(),
                 list,
-                move |b, h| b.move_in_queue(h, to),
+                move |b, h| b.torrents().move_in_queue(h, to),
                 None,
                 cx,
             );
@@ -1107,13 +1108,13 @@ pub(crate) fn content_path(t: &Torrent) -> std::path::PathBuf {
 /// The comments of the targets' .torrent files, one per line; those without one are skipped.
 fn copy_comments<V: 'static>(model: &Entity<AppModel>, hashes: Vec<String>, cx: &mut Context<V>) {
     let model = model.clone();
-    let b = model.read(cx).backend();
+    let torrents = model.read(cx).backend().torrents();
     cx.spawn(async move |_: WeakEntity<V>, cx: &mut AsyncApp| {
         let total = hashes.len();
         let mut comments = Vec::new();
         let mut errors = Vec::new();
         for h in &hashes {
-            match b.torrent_info(h).await {
+            match torrents.torrent_info(h).await {
                 Ok(info) => comments.extend(info.comment.filter(|c| !c.trim().is_empty())),
                 Err(e) => errors.push(e),
             }
@@ -1160,13 +1161,13 @@ fn copy_comments<V: 'static>(model: &Entity<AppModel>, hashes: Vec<String>, cx: 
 /// The magnet links of the targets, one per line, on the clipboard.
 fn copy_magnets<V: 'static>(model: &Entity<AppModel>, hashes: Vec<String>, cx: &mut Context<V>) {
     let model = model.clone();
-    let b = model.read(cx).backend();
+    let torrents = model.read(cx).backend().torrents();
     cx.spawn(async move |_: WeakEntity<V>, cx: &mut AsyncApp| {
         let total = hashes.len();
         let mut links = Vec::new();
         let mut errors = Vec::new();
         for h in &hashes {
-            match b.magnet_link(h).await {
+            match torrents.magnet_link(h).await {
                 Ok(link) => links.push(link),
                 Err(e) => errors.push(e),
             }

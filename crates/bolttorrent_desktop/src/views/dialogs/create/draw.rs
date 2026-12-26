@@ -58,7 +58,7 @@ impl CreateView {
 
     /// The magnet link of a torrent that is in the list, for its button.
     pub(super) fn fetch_link(&mut self, hash: String, cx: &mut Context<Self>) {
-        let call = self.model.read(cx).backend().magnet_link(&hash);
+        let call = self.model.read(cx).backend().torrents().magnet_link(&hash);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let link = call.await.ok();
             let _ = this.update(cx, |this, cx| {
@@ -474,7 +474,7 @@ impl CreateView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let file = file.clone();
                     this.model.update(cx, |m, cx| {
-                        let call = m.backend().reveal(&file);
+                        let call = m.backend().disks().reveal(&file);
                         m.act(
                             L("Couldn't open the folder", "Не удалось открыть папку"),
                             call,
@@ -517,7 +517,7 @@ impl CreateView {
                     if busy {
                         // The hashing stops at its next block; `submit` sees "cancelled".
                         this.model.update(cx, |m, cx| {
-                            let call = m.backend().cancel_create();
+                            let call = m.backend().torrents().cancel_create();
                             m.act(
                                 L(
                                     "Couldn't stop the creation",

@@ -54,7 +54,7 @@ fn the_panel_speaks_of_all_the_picked_and_acts_on_them(cx: &mut TestAppContext) 
     });
     // A press of a name leaves that one alone.
     w.click_at(format!("many-{}", three[1]).leak());
-    assert_eq!(w.read(|m| (m.picked.len(), m.selected_torrent().map(|t| t.info_hash.clone()))),
+    assert_eq!(w.read(|m| (m.list.picked.len(), m.selected_torrent().map(|t| t.info_hash.clone()))),
         (0, Some(three[1].clone())));
     w.frames(1);
     assert!(!w.drawn("panel-many") && w.drawn("panel-tab-Peers"));
@@ -79,11 +79,11 @@ fn a_mixed_pick_offers_both_and_its_cross_lets_go(cx: &mut TestAppContext) {
     });
     // Taking them off asks first, about all of them.
     w.click_at("many-remove");
-    assert_eq!(w.read(|m| m.removing.as_ref().map(Vec::len)), Some(3));
+    assert_eq!(w.read(|m| m.dialogs.removing.as_ref().map(Vec::len)), Some(3));
     w.update_model(|m, cx| m.ask_remove(None, cx));
     w.frames(1);
     w.click_at("many-clear");
-    assert!(w.read(|m| m.picked.is_empty()));
+    assert!(w.read(|m| m.list.picked.is_empty()));
 }
 
 fn slow(cx: &mut TestAppContext, look: Look) -> Win {
@@ -127,7 +127,7 @@ fn the_reason_of_a_slow_download_has_the_button_that_helps(cx: &mut TestAppConte
         // Nobody has all of it: Search opens with its name.
         overview(&mut w, "Internet films");
         w.click_at("why-act");
-        assert!(w.read(|m| m.search_open), "{look:?}");
+        assert!(w.read(|m| m.dialogs.search_open), "{look:?}");
         w.update_model(|m, cx| m.open_search(false, cx));
         // A cause without a cure has no button.
         overview(&mut w, "LibreOffice");
@@ -171,7 +171,7 @@ fn the_overview_begins_with_what_it_is_opened_for(cx: &mut TestAppContext) {
     assert!(tops.is_sorted(), "{order:?}: {tops:?}");
     // The files are a press away.
     w.click_at("panel-to-files");
-    assert_eq!(w.read(|m| m.panel_tab), DetailsTab::Files);
+    assert_eq!(w.read(|m| m.panes.panel_tab), DetailsTab::Files);
     overview(&mut w, "Sintel");
     w.tick_until("the files are known", |w| w.drawn("panel-to-files") && w.drawn("panel-bar-0"));
     assert!(top(&mut w, "panel-to-files") < top(&mut w, "panel-bar-0"));
@@ -291,9 +291,9 @@ fn what_moves_the_files_waits_for_a_word(cx: &mut TestAppContext) {
     let b = w.read(|m| m.backend());
     let mut cats = w.read(|m| m.snap.as_ref().unwrap().settings.categories.clone());
     cats[1].folder = Some("E:\\Films".into());
-    futures::executor::block_on(b.set_categories(cats.clone())).unwrap();
+    futures::executor::block_on(b.settings().set_categories(cats.clone())).unwrap();
     let hash = options(&mut w, "Arch");
-    futures::executor::block_on(b.set_auto_tmm(&hash, true)).unwrap();
+    futures::executor::block_on(b.torrents().set_auto_tmm(&hash, true)).unwrap();
     let h = hash.clone();
     w.tick_until("the window knows of both", |w| {
         w.read(|m| {
@@ -395,7 +395,7 @@ fn a_narrow_panel_keeps_the_words_of_its_tabs(cx: &mut TestAppContext) {
     w.cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
     overview(&mut w, "Kdenlive");
     w.frames(3);
-    let tab = |w: &mut Win| w.read(|m| m.panel_tab);
+    let tab = |w: &mut Win| w.read(|m| m.panes.panel_tab);
     let name = |k: DetailsTab| -> &'static str { format!("panel-tab-{k:?}").leak() };
     assert!(w.drawn("panel-tab-more") && w.drawn("panel-tab-Overview") && w.drawn("panel-tab-Files"));
     let under: Vec<DetailsTab> = [DetailsTab::Peers, DetailsTab::Trackers, DetailsTab::Journal]
@@ -446,7 +446,7 @@ fn the_drawer_is_the_panel(cx: &mut TestAppContext) {
     assert_eq!(at_the_engine(&mut w, &h).state, StateName::Paused);
     w.click_at("panel-close");
     w.tick_until("the drawer has gone", |w| !w.drawn("drawer"));
-    assert!(w.read(|m| m.details.is_none()));
+    assert!(w.read(|m| m.panes.drawer.is_none()));
     // Options of the row's menu open on their tab, and what was typed there is kept.
     open(&mut w, Some(DetailsTab::Options));
     assert!(w.drawn("drawer") && !w.drawn("panel-peer-0"));

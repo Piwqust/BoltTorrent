@@ -105,7 +105,7 @@ fn a_link_brings_the_dialog_alone(cx: &mut TestAppContext) {
             assert!(w.read(|m| !m.modal_open()), "the main window has no dialog");
             small.keys("escape");
             w.tick_a_little();
-            assert!(w.others().is_empty() && w.read(|m| m.gate.is_none()), "{look:?}");
+            assert!(w.others().is_empty() && w.read(|m| m.adding.gate.is_none()), "{look:?}");
             assert_ne!(w.in_front(), Some(w.main()), "it stays in the tray");
             w.cx.update(|window, _| window.remove_window());
         }
@@ -130,7 +130,7 @@ fn another_link_joins_the_window(cx: &mut TestAppContext) {
     w.cx.update(|_, cx| add_window::cancel(cx));
     w.tick_a_little();
     assert!(w.others().is_empty());
-    assert!(w.read(|m| m.gate.is_none() && m.inbox.is_empty()));
+    assert!(w.read(|m| m.adding.gate.is_none() && m.adding.inbox.is_empty()));
 }
 
 /// With the main window on screen nothing is different: the dialog lies over it.
@@ -165,7 +165,7 @@ fn a_download_starts_from_the_small_window(cx: &mut TestAppContext) {
     w.tick_a_little();
     assert!(w.others().is_empty());
     assert_ne!(w.in_front(), Some(w.main()));
-    assert!(w.read(|m| m.toasts.is_empty()), "nobody was there to read it");
+    assert!(w.read(|m| m.toaster.toasts.is_empty()), "nobody was there to read it");
     assert_eq!(TOLD.take(), Vec::<String>::new(), "Settings say whether to tell of a new torrent");
 }
 
@@ -183,9 +183,9 @@ fn a_refusal_is_said_in_the_small_window(cx: &mut TestAppContext) {
     demo.refuse_next("The disk is full");
     small.keys("enter");
     small.tick_until("it says why", |s| s.here("g-trouble"));
-    assert!(w.read(|m| m.gate.is_some() && m.toasts.is_empty()));
+    assert!(w.read(|m| m.adding.gate.is_some() && m.toaster.toasts.is_empty()));
     small.cx.simulate_keystrokes("enter");
-    w.tick_until("the second time it goes", |w| w.read(|m| m.gate.is_none()));
+    w.tick_until("the second time it goes", |w| w.read(|m| m.adding.gate.is_none()));
 }
 
 /// Pressed before the files were found, the search goes on in the tray. That it failed is told in
@@ -229,7 +229,7 @@ fn a_locked_window_asks_for_its_password_first(cx: &mut TestAppContext) {
     let mut w = in_the_tray(cx, Look::Tablo);
     super::lock(&mut w);
     w.launched(&[&link(1)]);
-    assert!(w.others().is_empty() && w.read(|m| m.gate.is_none()));
+    assert!(w.others().is_empty() && w.read(|m| m.adding.gate.is_none()));
     assert_eq!(w.in_front(), Some(w.main()));
     // It comes over a small window that is open, too.
     w.update_model(|m, cx| session_ctl::set_locked(m, false, cx));
@@ -249,7 +249,7 @@ fn a_locked_window_asks_for_its_password_first(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_choice_of_the_look_comes_first(cx: &mut TestAppContext) {
     let mut w = in_the_tray(cx, Look::Tablo);
-    w.update_model(|m, _| m.picking_look = true);
+    w.update_model(|m, _| m.dialogs.picking_look = true);
     w.launched(&[&link(1)]);
     assert!(w.others().is_empty());
     assert_eq!(w.in_front(), Some(w.main()));
@@ -263,7 +263,7 @@ fn what_is_added_without_asking_opens_nothing(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.set_mode(Kind::Intake, cx));
     let mut adding = w.read(|m| m.snap.as_ref().unwrap().settings.adding.clone());
     adding.show_dialog = false;
-    let call = w.read(|m| m.backend().set_adding(adding));
+    let call = w.read(|m| m.backend().settings().set_adding(adding));
     w.update_model(|m, cx| m.act("", call, cx).detach());
     w.wait(|m| !m.snap.as_ref().unwrap().settings.adding.show_dialog);
     // The demo's Settings ask for a notification of every torrent: that one comes from the engine.
@@ -271,9 +271,9 @@ fn what_is_added_without_asking_opens_nothing(cx: &mut TestAppContext) {
     w.launched(&["C:\\Users\\you\\Downloads\\Debian 13.torrent"]);
     w.tick_until("it is added", |w| w.read(|m| m.snap.as_ref().unwrap().torrents.len()) == had + 1);
     assert_eq!(TOLD.take(), Vec::<String>::new());
-    let mut alerts = futures::executor::block_on(w.read(|m| m.backend().alerts())).unwrap();
+    let mut alerts = futures::executor::block_on(w.read(|m| m.backend().alerts().settings())).unwrap();
     alerts.added = false;
-    futures::executor::block_on(w.read(|m| m.backend().set_alerts(alerts, None))).unwrap();
+    futures::executor::block_on(w.read(|m| m.backend().alerts().set_settings(alerts, None))).unwrap();
     w.launched(&[FILE]);
     w.tick_until("a notification", |_| TOLD.with_borrow(|t| !t.is_empty()));
     let words = L("Added: Fedora-Workstation-Live-43", "Добавлено: Fedora-Workstation-Live-43");
@@ -297,7 +297,7 @@ fn the_trays_menu_opens_the_same_window(cx: &mut TestAppContext) {
     small.clip(&link(7));
     small.keys("ctrl-v");
     w.tick_a_little();
-    let source = w.read(|m| m.gate.clone().and_then(|g| g.source));
+    let source = w.read(|m| m.adding.gate.clone().and_then(|g| g.source));
     assert_eq!(source, Some(Source::Magnet(link(7))));
     w.small();
 }
@@ -313,14 +313,14 @@ fn the_main_window_beside_it_works(cx: &mut TestAppContext) {
     w.tick_a_little();
     assert_eq!(w.in_front(), Some(w.main()));
     w.keys("ctrl-,");
-    assert!(w.read(|m| m.settings_open), "its shortcuts work");
+    assert!(w.read(|m| m.dialogs.settings_open), "its shortcuts work");
     w.keys("escape");
-    assert!(w.read(|m| !m.settings_open && m.gate.is_some()), "Escape closes its own dialog");
+    assert!(w.read(|m| !m.dialogs.settings_open && m.adding.gate.is_some()), "Escape closes its own dialog");
     w.keys("ctrl-o");
     w.tick_a_little();
     let mut small = w.small();
     assert_eq!(w.in_front(), Some(small.main()));
-    assert!(w.read(|m| m.gate.as_ref().is_some_and(|g| g.source.is_some())), "it keeps its link");
+    assert!(w.read(|m| m.adding.gate.as_ref().is_some_and(|g| g.source.is_some())), "it keeps its link");
     w.clip(&link(2));
     w.keys("ctrl-v");
     w.tick_a_little();

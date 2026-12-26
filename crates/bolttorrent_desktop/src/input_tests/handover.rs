@@ -31,26 +31,26 @@ fn what_was_open_is_open_again(cx: &mut TestAppContext) {
     let hash = w.read(|m| m.list_torrents()[1].info_hash.clone());
     w.update_model(|m, cx| {
         m.open_details(Some(hash.clone()), Some(DetailsTab::Files), cx);
-        m.merged_filter = Filter::Active;
-        m.filter.intake = Filter::Done;
+        m.list.merged_filter = Filter::Active;
+        m.list.filter.intake = Filter::Done;
         m.set_search("a".into(), cx);
-        m.picked = vec![hash.clone(), "of a torrent that is gone".into()];
+        m.list.picked = vec![hash.clone(), "of a torrent that is gone".into()];
         m.open_settings(true, Some(SettingsSection::Vpn), cx);
     });
     let left = w.read(|m| m.open_now());
     let mut w = next(cx, Look::Tablo, Scenario::Normal, Prefs::default(), left);
-    let (filters, tab) = w.read(|m| ((m.merged_filter, m.filter.intake, m.filter.air), m.panel_tab));
+    let (filters, tab) = w.read(|m| ((m.list.merged_filter, m.list.filter.intake, m.list.filter.air), m.panes.panel_tab));
     assert_eq!(filters, (Filter::Active, Filter::Done, Filter::All));
-    assert_eq!((tab, w.read(|m| m.search.clone())), (DetailsTab::Files, "a".to_owned()));
-    assert_eq!(w.read(|m| m.picked.clone()), [hash]);
-    assert!(w.read(|m| m.settings_open && m.settings_section == SettingsSection::Vpn));
+    assert_eq!((tab, w.read(|m| m.list.search.clone())), (DetailsTab::Files, "a".to_owned()));
+    assert_eq!(w.read(|m| m.list.picked.clone()), [hash]);
+    assert!(w.read(|m| m.dialogs.settings_open && m.dialogs.settings_section == SettingsSection::Vpn));
     assert_eq!(w.find(&["Find in the list", "Найти в списке"]).value(&mut w.cx), "a", "the box says it too");
 
     // Under the lock nothing opens over the password.
     let left = Open { stats: true, settings: Some("vpn".into()), logs: true, ..Open::default() };
     let locked = Prefs { locked: true, ..Prefs::default() };
     let mut w = open_locked(cx, locked, left);
-    assert!(w.read(|m| m.win.locked && !m.settings_open && !m.logs_open));
+    assert!(w.read(|m| m.win.locked && !m.dialogs.settings_open && !m.dialogs.logs_open));
 }
 
 /// The demo has no password, so the lock goes with the first snapshot; here it is on before the note is read.
@@ -72,7 +72,7 @@ fn what_was_being_added_is_asked_about_again(cx: &mut TestAppContext) {
     let left = w.read(|m| m.open_now());
     assert_eq!(left.adding.len(), 2);
     let mut w = next(cx, Look::Classic, Scenario::Normal, Prefs::default(), left);
-    assert_eq!(w.read(|m| m.gate_sources().cloned().collect::<Vec<_>>()), [link(1), link(2)]);
+    assert_eq!(w.read(|m| m.adding.sources().cloned().collect::<Vec<_>>()), [link(1), link(2)]);
 }
 
 #[gpui_kit::test]
@@ -103,7 +103,7 @@ fn a_window_that_stands_shows_what_was(cx: &mut TestAppContext) {
         m.failed("Couldn't pause", &anyhow::anyhow!("no engine"), cx);
     });
     w.frames(2);
-    assert_eq!(w.read(|m| (m.snap.as_deref().unwrap().torrents.len(), m.toasts.len())), (was, 0));
+    assert_eq!(w.read(|m| (m.snap.as_deref().unwrap().torrents.len(), m.toaster.toasts.len())), (was, 0));
     assert!(w.cx.debug_bounds("veil").is_some(), "nothing under it answers");
     assert!(w.cx.debug_bounds("veil-line").is_none(), "a moment needs no words");
     w.update_model(|m, cx| {

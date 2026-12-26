@@ -1,6 +1,6 @@
 //! The add dialog in a small window of its own (issue #58): a link is clicked in the browser while
 //! BoltTorrent is in the tray, and only what it asks comes up, not the whole program. The dialog is
-//! the same `GateView` the main window has; `AppModel::gate_apart` says which of the two is open
+//! the same `GateView` the main window has; `Adding::apart` says which of the two is open
 //! (`model_gate.rs` decides), and `sync` makes this window and takes it away.
 //!
 //! It is as high as what it shows, within limits, and grows with it, until the user gives it
@@ -86,7 +86,7 @@ pub fn init(cx: &mut App, model: Entity<AppModel>, offscreen: bool) {
 pub fn catch_up(cx: &mut App) {
     let model = cx.global::<Own>().model.clone();
     model.update(cx, |m, cx| {
-        if m.gate.is_some() && m.main_away(cx) {
+        if m.adding.gate.is_some() && m.main_away(cx) {
             m.place_gate(false, cx);
             cx.notify();
         }
@@ -102,7 +102,7 @@ pub fn target(cx: &App) -> Option<sys::WindowTarget> {
 fn sync(cx: &mut App) {
     let own = cx.global::<Own>();
     let m = own.model.read(cx);
-    let wanted = m.gate.is_some() && m.gate_apart;
+    let wanted = m.adding.gate.is_some() && m.adding.apart;
     if wanted && own.open.is_none() && !own.opening {
         open(cx);
     } else if !wanted && let Some(open) = cx.global_mut::<Own>().open.take() {
@@ -139,8 +139,8 @@ fn to_front(window: AnyWindowHandle, cx: &mut App) {
 
 /// About how high it will be: Linux shows a window as soon as it is there.
 fn guess(m: &AppModel) -> f32 {
-    let n = m.gate_sources().count() as f32;
-    match m.gate.as_ref().and_then(|g| g.source.as_ref()) {
+    let n = m.adding.sources().count() as f32;
+    match m.adding.gate.as_ref().and_then(|g| g.source.as_ref()) {
         None => 372.,
         Some(_) if n > 1. => 290. + 46. * n,
         Some(Source::File(_)) => 480.,
@@ -261,7 +261,7 @@ fn in_the_main_one(cx: &mut App) {
     let own = cx.global_mut::<Own>();
     own.opening = false;
     own.model.clone().update(cx, |m, cx| {
-        m.gate_apart = false;
+        m.adding.apart = false;
         cx.notify();
     });
     mini::show_main(cx);
@@ -271,7 +271,7 @@ fn in_the_main_one(cx: &mut App) {
 pub fn cancel(cx: &mut App) {
     let model = cx.global::<Own>().model.clone();
     model.update(cx, |m, cx| {
-        if m.gate_apart {
+        if m.adding.apart {
             m.cancel_all_gates(cx);
         }
     });
@@ -488,7 +488,7 @@ impl Render for AddWindow {
             window.set_window_title(title());
         }
         chrome::sync(false, window, cx);
-        let kind = self.model.read(cx).gate.as_ref().map(|g| g.kind);
+        let kind = self.model.read(cx).adding.gate.as_ref().map(|g| g.kind);
         let accent = kind.map_or(p.k, |k| p.accent(k).0);
         let me = cx.weak_entity();
         div()

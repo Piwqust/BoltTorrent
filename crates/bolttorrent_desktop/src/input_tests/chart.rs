@@ -75,7 +75,7 @@ fn the_tiles_button_picks_how_much_time_the_chart_shows(cx: &mut TestAppContext)
     assert!(w.drawn("hero-menu"));
     w.keys("down enter");
     assert_eq!(w.span(), ChartSpan::HalfHour);
-    assert!(w.read(|m| m.trends.is_empty()), "nothing is kept for a chart nobody sees");
+    assert!(w.read(|m| m.charts.trends.is_empty()), "nothing is kept for a chart nobody sees");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -100,23 +100,23 @@ fn the_brush_tells_who_moved_the_most_on_every_span(cx: &mut TestAppContext) {
         w.update_model(|m, cx| m.set_chart(crate::model_chart::ChartAt::Tile, Some(span), cx));
         w.frames(2);
         assert_eq!(w.span(), span);
-        assert!(w.read(|m| m.brush.is_none()), "{span:?}: the last stretch went");
+        assert!(w.read(|m| m.charts.brush.is_none()), "{span:?}: the last stretch went");
         w.drag_chart(0.6, 0.9);
-        let b = w.read(|m| m.brush).unwrap_or_else(|| panic!("{span:?}: nothing picked"));
+        let b = w.read(|m| m.charts.brush).unwrap_or_else(|| panic!("{span:?}: nothing picked"));
         assert_eq!((b.from % span.step(), (b.to + 1) % span.step()), (0, 0), "{span:?}");
         let third = span.secs() * 3 / 10;
         assert!((b.to - b.from).abs_diff(third) < third / 5, "{span:?}: {b:?}");
-        let air = w.read(|m| m.shares.as_ref().unwrap().iter().filter(|s| s.air).count());
+        let air = w.read(|m| m.charts.shares.as_ref().unwrap().iter().filter(|s| s.air).count());
         assert!(air > 1, "{span:?}: {air}");
         assert!(w.drawn("hero-bubble"));
         w.keys("escape");
-        assert!(w.read(|m| m.brush.is_none()));
+        assert!(w.read(|m| m.charts.brush.is_none()));
         // A click picks nothing.
         w.drag_chart(0.5, 0.5);
-        assert!(w.read(|m| m.brush.is_none()));
+        assert!(w.read(|m| m.charts.brush.is_none()));
         // By the keys too: from now a sixth of the span back.
         w.keys("shift-pageup");
-        let b = w.read(|m| m.brush).expect("picked from the keyboard");
+        let b = w.read(|m| m.charts.brush).expect("picked from the keyboard");
         assert!((b.to - b.from).abs_diff(span.secs() / 6) <= 2 * span.step(), "{span:?}: {b:?}");
         w.keys("escape");
     }
@@ -171,7 +171,7 @@ fn the_commands_pick_a_span(cx: &mut TestAppContext) {
 fn the_speed_tab_of_classic_keeps_a_span_of_its_own(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Classic);
     w.update_model(|m, cx| {
-        m.pane_tab = PaneTab::Speed;
+        m.panes.pane_tab = PaneTab::Speed;
         cx.notify();
     });
     w.click_at("speed-all");
@@ -214,7 +214,7 @@ fn an_empty_history_draws_on_every_span(cx: &mut TestAppContext) {
         for span in [ChartSpan::HalfHour, ChartSpan::Month] {
             let start = StartOptions { chart: Some(span), ..StartOptions::default() };
             let mut w = open_with(cx, look, Scenario::Empty, Prefs::default(), start);
-            w.update_model(|m, _| m.pane_tab = PaneTab::Speed);
+            w.update_model(|m, _| m.panes.pane_tab = PaneTab::Speed);
             w.frames(2);
             if look == Look::Tablo {
                 assert!(w.drawn("hero-span") && w.drawn("hero-chart"));

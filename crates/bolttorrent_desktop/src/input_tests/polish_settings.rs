@@ -221,7 +221,7 @@ fn a_link_leads_to_its_row_wherever_it_stands_now(cx: &mut TestAppContext) {
             let vp = w.cx.update(|window, _| window.viewport_size());
             w.cx.debug_bounds(id).is_some_and(|b| b.top() > px(60.) && b.top() < vp.height - px(20.))
         });
-        assert_eq!(w.read(|m| m.settings_section), now, "{id}");
+        assert_eq!(w.read(|m| m.dialogs.settings_section), now, "{id}");
         w.update_model(|m, cx| m.open_settings(false, None, cx));
         w.frames(2);
     }
@@ -342,11 +342,11 @@ fn the_folder_for_parts_is_chosen_and_asked_for_when_it_is_gone(cx: &mut TestApp
         let gone = PartsGone { folder: "D:\\Parts".into(), torrents: 48, pieces: 210 };
         for _ in 0..2 {
             demo.lose_parts(Some(gone.clone()));
-            w.tick_until("the note", |w| w.read(|m| m.toasts.iter().any(|t| t.text.contains("48"))));
+            w.tick_until("the note", |w| w.read(|m| m.toaster.toasts.iter().any(|t| t.text.contains("48"))));
         }
         let notes = w.read(|m| {
             let about = |t: &&crate::model::Toast| t.text.contains("D:\\Parts");
-            m.toasts.iter().filter(about).map(|t| (t.id, t.ttl, t.text.clone())).collect::<Vec<_>>()
+            m.toaster.toasts.iter().filter(about).map(|t| (t.id, t.ttl, t.text.clone())).collect::<Vec<_>>()
         });
         let [(id, ttl, text)] = &notes[..] else { panic!("{notes:?}") };
         assert!(text.contains("48") && text.contains("210") && *ttl == 0, "{text}");
@@ -356,7 +356,7 @@ fn the_folder_for_parts_is_chosen_and_asked_for_when_it_is_gone(cx: &mut TestApp
         w.frames(3);
         assert_eq!(folder(&mut w).as_deref(), Some("E:\\Moved"), "{look:?}");
         w.tick_until("the note goes", |w| {
-            w.read(|m| m.toasts.iter().all(|t| !t.text.contains("D:\\Parts")))
+            w.read(|m| m.toaster.toasts.iter().all(|t| !t.text.contains("D:\\Parts")))
         });
     }
 }
@@ -368,7 +368,7 @@ fn a_proxy_says_once_what_it_turns_off(cx: &mut TestAppContext) {
     let call = w.read(|m| {
         let mut o = m.engine_options_now().expect("settings");
         o.intake_proxy = Some("socks5h://127.0.0.1:1080".into());
-        m.backend().set_engine_options(o)
+        m.backend().settings().set_engine_options(o)
     });
     w.update_model(|m, cx| m.act("proxy", call, cx).detach());
     w.section(SettingsSection::Network);
@@ -377,7 +377,7 @@ fn a_proxy_says_once_what_it_turns_off(cx: &mut TestAppContext) {
     w.scroll_to("set-in-proxied-go");
     w.click_at("set-in-proxied-go");
     w.frames(4);
-    assert_eq!(w.read(|m| m.settings_section), SettingsSection::Privacy);
+    assert_eq!(w.read(|m| m.dialogs.settings_section), SettingsSection::Privacy);
     assert!(w.drawn("set-proxy"));
 }
 
@@ -417,14 +417,14 @@ fn seeding_is_turned_off_and_taken_back(cx: &mut TestAppContext) {
 fn notifications_lose_their_sound(cx: &mut TestAppContext) {
     let mut w = open_with(cx, Look::Tablo, Scenario::Plain, Prefs::default(), StartOptions::default());
     w.section(SettingsSection::Notifications);
-    let backend = w.read(|m| m.backend());
-    let sound = |b: &Arc<dyn Backend>| futures::executor::block_on(b.alerts()).expect("alerts").sound;
+    let alerts = w.read(|m| m.backend().alerts());
+    let sound = |alerts: &Arc<dyn crate::api::AlertsApi>| futures::executor::block_on(alerts.settings()).expect("alerts").sound;
     w.tick_until("the page is read", |w| w.drawn("set-al-sound"));
-    assert!(sound(&backend), "as Windows does it");
+    assert!(sound(&alerts), "as Windows does it");
     w.click_at("set-al-sound");
-    let b = backend.clone();
-    w.tick_until("silent", move |_| !sound(&b));
-    w.undo_until("with a sound again", |_| sound(&backend));
+    let a = alerts.clone();
+    w.tick_until("silent", move |_| !sound(&a));
+    w.undo_until("with a sound again", |_| sound(&alerts));
 }
 
 /// × on the offer to move from qBittorrent takes it away for good, in both looks; the toast can
@@ -440,7 +440,7 @@ fn the_offer_of_qbittorrent_is_declined_once(cx: &mut TestAppContext) {
         assert!(w.read(|m| m.prefs.qb_declined));
         w.frames(3);
         assert!(!w.drawn(go));
-        let undo = w.read(|m| m.toasts.last().and_then(|t| t.action.clone())).expect("«Отменить»");
+        let undo = w.read(|m| m.toaster.toasts.last().and_then(|t| t.action.clone())).expect("«Отменить»");
         w.update_model(|m, cx| (undo.run)(m, cx));
         w.tick_until("it is back", |w| w.drawn(go));
     }
@@ -456,7 +456,7 @@ fn not_seeding_and_erasing_together_is_warned_of(cx: &mut TestAppContext) {
     let calls = w.read(|m| {
         let mut share = m.engine_now().expect("settings").share;
         share.action = ShareAction::RemoveWithFiles;
-        (m.backend().set_default_ratio(Some(0.)), m.backend().set_share_settings(share))
+        (m.backend().settings().set_default_ratio(Some(0.)), m.backend().settings().set_share_settings(share))
     });
     w.update_model(|m, cx| {
         m.act("ratio", calls.0, cx).detach();
@@ -476,8 +476,8 @@ fn not_seeding_and_erasing_together_is_warned_of(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_setting_is_changed_among_the_results(cx: &mut TestAppContext) {
     let mut w = open_with(cx, Look::Tablo, Scenario::Plain, Prefs::default(), StartOptions::default());
-    let sound = |b: &Arc<dyn Backend>| futures::executor::block_on(b.alerts()).expect("alerts").sound;
-    let backend = w.read(|m| m.backend());
+    let sound = |alerts: &Arc<dyn crate::api::AlertsApi>| futures::executor::block_on(alerts.settings()).expect("alerts").sound;
+    let alerts = w.read(|m| m.backend().alerts());
     w.section(SettingsSection::General);
     let find = w.find(&["Find a setting", "Найти настройку"]);
     w.click(&find);
@@ -485,16 +485,16 @@ fn a_setting_is_changed_among_the_results(cx: &mut TestAppContext) {
     w.tick_until("the row is found", |w| w.drawn("set-al-sound"));
     assert!(!w.drawn("set-lang-row") && !w.drawn("set-al-added"), "only what was asked for");
     w.click_at("set-al-sound");
-    let b = backend.clone();
-    w.tick_until("silent", move |_| !sound(&b));
+    let a = alerts.clone();
+    w.tick_until("silent", move |_| !sound(&a));
     assert!(w.drawn("set-al-sound") && !w.drawn("set-al-added"), "the results stay");
-    w.undo_until("with a sound again", |_| sound(&backend));
+    w.undo_until("with a sound again", |_| sound(&alerts));
 
     w.click(&find);
     w.keys("ctrl-a");
     w.type_text("repack");
     w.keys("enter");
-    w.tick_until("its page", |w| w.read(|m| m.settings_section) == SettingsSection::Rss);
+    w.tick_until("its page", |w| w.read(|m| m.dialogs.settings_section) == SettingsSection::Rss);
     w.tick_until("the row is in sight", |w| {
         let vp = w.cx.update(|window, _| window.viewport_size());
         w.cx.debug_bounds("set-rss-repack").is_some_and(|b| b.top() > px(60.) && b.bottom() < vp.height)

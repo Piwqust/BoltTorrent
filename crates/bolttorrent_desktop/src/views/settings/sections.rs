@@ -378,7 +378,7 @@ impl SettingsView {
                     .update(cx, |this, cx| {
                         let open = this.load_gen == gen_
                             && this.shown == Some(s)
-                            && this.model.read(cx).settings_open;
+                            && this.model.read(cx).dialogs.settings_open;
                         if open {
                             match s {
                                 SettingsSection::Network => {

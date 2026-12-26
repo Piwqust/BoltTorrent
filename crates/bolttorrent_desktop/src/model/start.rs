@@ -53,6 +53,37 @@ pub struct StartOptions {
     pub settings_show: Option<String>,
 }
 
+/// What a page or a dialog begins with when it next shows, left for it by the command line or by
+/// whoever led there. Each is taken by the one it is for, once.
+#[derive(Default)]
+pub struct OpensWith {
+    /// `--rss rules|test`: the RSS window.
+    pub rss: Option<String>,
+    /// A search result whose next episodes are wanted: the RSS window.
+    pub rss_like: Option<LikeFrom>,
+    /// `--stats-hover`: where Statistics is pointed at.
+    pub stats_hover: Option<String>,
+    /// `--folder-name`: what the add dialog's «Имя папки» says once its torrent is known.
+    pub gate_folder_name: Option<String>,
+    /// `--folder`: the folder the add dialog starts with.
+    pub gate_folder: Option<String>,
+    /// `--rename`: the names given in the add dialog's tree once its files are known.
+    pub gate_names: Option<String>,
+    /// `--settings-show`, or the row it was led to (`AppModel::open_settings_at`): Settings.
+    pub settings: Option<String>,
+    /// The file of a VPN that was dropped on the window: Settings takes it.
+    pub vpn_file: Option<PathBuf>,
+    /// Words Search opens with and looks for at once (`AppModel::search_for`).
+    pub search_words: Option<String>,
+    /// The file or folder the create dialog opens with (dropped on «Раздать свои файлы»).
+    pub create_path: Option<String>,
+    /// The log window opens on the engine's event journal.
+    pub logs_events: bool,
+    /// An event picked over the Air or Intake chart (`AppModel::show_event`): that journal lights and
+    /// scrolls to it. One with a torrent of its own goes to the torrent's (`DetailsPanes`).
+    pub events_focus: Option<EngineEvent>,
+}
+
 impl AppModel {
     /// What `--mode/--open/--pick/...` asked for, once the first snapshot is here.
     pub fn apply_start(&mut self, o: StartOptions, cx: &mut Context<Self>) {
@@ -88,8 +119,8 @@ impl AppModel {
         if let Some(flow) = o.stats_flow {
             self.prefs.stats.flow = flow;
         }
-        self.stats_hover = o.stats_hover.clone();
-        self.settings_start = o.settings_show.clone();
+        self.opens.stats_hover = o.stats_hover.clone();
+        self.opens.settings = o.settings_show.clone();
         // «gate-window» and the like: the add dialog in a window of its own, as from the tray.
         let own = o.open.as_deref().and_then(|name| name.strip_suffix("-window"));
         let own = own.filter(|name| matches!(*name, "gate" | "several" | "links"));
@@ -97,10 +128,10 @@ impl AppModel {
             Some("stats") => self.open_stats(cx),
             Some("details") if pick.is_some() => self.open_details(pick.clone(), tab, cx),
             Some("gate") => {
-                self.gate_folder_name = o.folder_name.clone();
-                self.gate_folder = o.folder.clone();
-                self.gate_names = o.rename.clone();
-                self.gate = Some(Gate {
+                self.opens.gate_folder_name = o.folder_name.clone();
+                self.opens.gate_folder = o.folder.clone();
+                self.opens.gate_names = o.rename.clone();
+                self.adding.gate = Some(Gate {
                     kind: self.mode,
                     source: (!o.src_none).then(|| {
                         let file = "C:\\Users\\you\\Downloads\\Fedora-Workstation-Live-43.torrent";
@@ -115,15 +146,15 @@ impl AppModel {
             }
             Some("news") => self.open_news(cx),
             Some("whatsnew") => self.open_whats_new(cx),
-            Some("logs") => self.logs_open = true,
+            Some("logs") => self.dialogs.logs_open = true,
             Some("rss") => {
-                self.rss_open = true;
+                self.dialogs.rss_open = true;
                 // The demo opens on its feeds, whatever page was open before.
-                self.rss_start = o.rss.clone().or_else(|| self.is_demo().then(|| "items".to_owned()));
+                self.opens.rss = o.rss.clone().or_else(|| self.is_demo().then(|| "items".to_owned()));
             }
             // The words are looked for in the demo only: a real search goes out on a press.
             Some("search") => self.search_for(o.q.clone().filter(|_| self.is_demo()).unwrap_or_default(), cx),
-            Some("create") => self.create_open = true,
+            Some("create") => self.dialogs.create_open = true,
             Some("share") => {
                 self.prefs.create_for_tracker = Some(false);
                 let own = if cfg!(target_os = "linux") {
@@ -133,29 +164,29 @@ impl AppModel {
                 };
                 self.open_create_from(o.folder.clone().unwrap_or_else(|| own.to_owned()), cx);
             }
-            Some("remote") => self.remote_open = true,
-            Some("plugins") => self.plugins_open = true,
+            Some("remote") => self.dialogs.remote_open = true,
+            Some("plugins") => self.dialogs.plugins_open = true,
             Some("fixes") => self.open_fixes(true, cx),
-            Some("addpeers") => self.add_peers_for = pick.clone(),
-            Some("replacetrackers") => self.replacing_trackers = pick.clone().map(|h| vec![h]),
-            Some("exportsettings") => self.settings_file = Some(SettingsFile::Export),
+            Some("addpeers") => self.dialogs.add_peers_for = pick.clone(),
+            Some("replacetrackers") => self.dialogs.replacing_trackers = pick.clone().map(|h| vec![h]),
+            Some("exportsettings") => self.dialogs.settings_file = Some(SettingsFile::Export),
             Some("importsettings") => {
                 let file = o.src.clone().unwrap_or_else(|| {
                     "C:\\Users\\you\\Documents\\BoltTorrent-settings-2026-12-18.json".into()
                 });
-                self.settings_file = Some(SettingsFile::Import(file.into()));
+                self.dialogs.settings_file = Some(SettingsFile::Import(file.into()));
             }
-            Some("sessionstats") => self.session_stats_open = true,
-            Some("space") => self.space_open = true,
+            Some("sessionstats") => self.dialogs.session_stats_open = true,
+            Some("space") => self.dialogs.space_open = true,
             // The last month that is over.
             Some("month") => {
                 let today = crate::clock::local().date_naive();
-                self.month_picture = chrono::Datelike::with_day(&today, 1)
+                self.dialogs.month_picture = chrono::Datelike::with_day(&today, 1)
                     .map(|first| first - chrono::Months::new(1));
             }
-            Some("health") => self.health_open = true,
-            Some("remove") if !bulk.is_empty() => self.removing = Some(bulk.clone()),
-            Some("remove") => self.removing = pick.clone().map(|h| vec![h]),
+            Some("health") => self.dialogs.health_open = true,
+            Some("remove") if !bulk.is_empty() => self.dialogs.removing = Some(bulk.clone()),
+            Some("remove") => self.dialogs.removing = pick.clone().map(|h| vec![h]),
             Some("links") => self.open_links(
                 Some(
                     "magnet:?xt=urn:btih:5a8062c076fa85e8056451c0d9aa04349ae27909&dn=Big+Buck+Bunny\n\
@@ -180,24 +211,24 @@ impl AppModel {
                 self.ask_about(self.mode, all, cx);
             }
             Some(what @ ("edit" | "limits")) => {
-                self.edit_limits = what == "limits";
-                self.editing = if bulk.is_empty() {
+                self.dialogs.edit_limits = what == "limits";
+                self.dialogs.editing = if bulk.is_empty() {
                     pick.clone().map(|h| vec![h])
                 } else {
                     Some(bulk.clone())
                 }
             }
-            Some("speeds") => self.speeds = Some(SpeedAsk::Lists(SpeedList::Down)),
+            Some("speeds") => self.dialogs.speeds = Some(SpeedAsk::Lists(SpeedList::Down)),
             Some("speed") => {
                 let torrents = pick.clone().into_iter().collect();
-                self.speeds = Some(SpeedAsk::Once { up: false, torrents });
+                self.dialogs.speeds = Some(SpeedAsk::Once { up: false, torrents });
             }
             Some("events") => {
-                self.logs_open = true;
-                self.logs_events = true;
+                self.dialogs.logs_open = true;
+                self.opens.logs_events = true;
             }
-            Some("keys") => self.keys_open = true,
-            Some("palette") => self.palette_open = true,
+            Some("keys") => self.dialogs.keys_open = true,
+            Some("palette") => self.dialogs.palette_open = true,
             Some("lock") => self.win.locked = true,
             Some("confirm") => {
                 let n = crate::views::session_ctl::active_now(self);
@@ -207,10 +238,10 @@ impl AppModel {
                 ));
             }
             Some("logpeers") => {
-                self.logs_open = true;
+                self.dialogs.logs_open = true;
                 self.win.logs_peers = true;
             }
-            Some("look") => self.picking_look = true,
+            Some("look") => self.dialogs.picking_look = true,
             Some("usefolder") => {
                 if let Some(h) = pick.clone() {
                     let name = self.torrent(&h).map(|t| t.name.clone()).unwrap_or_default();
@@ -218,18 +249,18 @@ impl AppModel {
                     crate::views::dialogs::use_folder::ask_about(cx.entity(), h, dir, cx);
                 }
             }
-            Some("achievements") => self.achievements_open = true,
+            Some("achievements") => self.dialogs.achievements_open = true,
             // "player": the in-window player is gone; Play opens the owner's player.
             _ => {}
         }
         if own.is_some() {
-            self.gate_apart = true;
+            self.adding.apart = true;
         }
         if let Some(v) = o.view {
-            self.view = v;
+            self.list.view = v;
         }
         if !bulk.is_empty() {
-            self.picked = bulk;
+            self.list.picked = bulk;
         }
         if o.chart.is_some() {
             self.prefs.charts.tile = o.chart.unwrap_or_default();
@@ -238,7 +269,7 @@ impl AppModel {
             self.prefs.charts.pane_all = true;
             self.load_trends(cx);
         }
-        if let (Some((a, b)), Some(h)) = (o.brush, &self.history) {
+        if let (Some((a, b)), Some(h)) = (o.brush, &self.charts.history) {
             let end = h.end_unix;
             let brush = Brush {
                 from: end.saturating_sub(a * 60),
@@ -253,10 +284,10 @@ impl AppModel {
             // Nothing is set up, as for a new person. The demo engine answers at once: the search
             // window reads the empty lists.
             for id in crate::api::demo::PLUGINS {
-                drop(self.backend.uninstall_plugin(id));
+                drop(self.backend.search().uninstall_plugin(id));
             }
-            drop(self.backend.set_search_session(Default::default()));
-            let call = self.backend.set_indexers(Vec::new());
+            drop(self.backend.search().set_session(Default::default()));
+            let call = self.backend.search().set_indexers(Vec::new());
             self.act(
                 L(
                     "Couldn't change where to search",

@@ -67,7 +67,7 @@ impl AppModel {
             ).to_owned(),
         };
         let pick = ToastAction::new(L("Choose adapter", "Выбрать адаптер"), |m, cx| m.pick_adapter(cx));
-        self.lost_toast = Some(self.toast(text, ToastTone::Error, Some(12), Some(pick), cx));
+        self.toaster.lost_toast = Some(self.toast(text, ToastTone::Error, Some(12), Some(pick), cx));
     }
 
     /// Air has an adapter the user set up: it is up now, or was up once (window.json, the
@@ -83,7 +83,7 @@ impl AppModel {
         if s.link.is_up()
             || s.settings.air_adapter.is_some()
             || self.prefs.air_worked
-            || !self.journal_read
+            || !self.journal.read
         {
             return true;
         }
@@ -120,7 +120,7 @@ impl AppModel {
 
     /// "Yes, use this VPN": the answer to `Snapshot::air_question`.
     pub fn allow_air_vpn(&mut self, vpn: crate::api::KnownVpn, cx: &mut Context<Self>) {
-        let call = self.backend().allow_air_vpn(vpn);
+        let call = self.backend().vpn().allow_air_vpn(vpn);
         self.act(L("Couldn't start Air", "Не удалось запустить Эфир"), call, cx).detach();
     }
 

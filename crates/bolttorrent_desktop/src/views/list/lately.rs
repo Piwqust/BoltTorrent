@@ -120,7 +120,7 @@ impl ListView {
         let old = |at: Instant, dur| now.duration_since(at) >= dur;
         if self.lately.asked.is_none_or(|at| old(at, LAST_FOR)) {
             self.lately.asked = Some(now);
-            let call = self.model.read(cx).backend().last_uploads();
+            let call = self.model.read(cx).backend().stats().last_uploads();
             cx.spawn(async move |this, cx| {
                 if let Ok(last) = call.await {
                     let _ = this.update(cx, |v, cx| {
@@ -143,7 +143,7 @@ impl ListView {
             let was = self.lately.came.remove(&t.info_hash).map(|m| m.1).unwrap_or_default();
             self.lately.came.insert(t.info_hash.clone(), (now, was));
             let hash = t.info_hash.clone();
-            let call = self.model.read(cx).backend().received(&hash);
+            let call = self.model.read(cx).backend().stats().received(&hash);
             cx.spawn(async move |this, cx| {
                 if let Ok(got) = call.await {
                     let _ = this.update(cx, |v, cx| {

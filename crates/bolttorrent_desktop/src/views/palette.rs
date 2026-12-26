@@ -226,7 +226,7 @@ impl PaletteView {
 
 impl gpui_kit::Render for PaletteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let open = self.model.read(cx).palette_open;
+        let open = self.model.read(cx).dialogs.palette_open;
         if open && !self.was_open {
             let inp = self.ensure_input(window, cx);
             self.back = window.focused(cx);

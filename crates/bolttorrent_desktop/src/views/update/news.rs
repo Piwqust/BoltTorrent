@@ -1,5 +1,5 @@
 //! The window of the news: what a newer version brings, and the button that puts it in; or what
-//! the version that runs brought («Что нового»). `AppModel::news` says which is open. It never
+//! the version that runs brought («Что нового»). `Dialogs::news` says which is open. It never
 //! opens by itself, and only its own button restarts BoltTorrent.
 
 use std::{
@@ -71,7 +71,7 @@ impl Shelved for NewsView {
     }
 
     fn fetch(&self, picture: &Picture, cx: &mut Context<Self>) -> Call<PathBuf> {
-        self.model.read(cx).backend().update_picture(picture)
+        self.model.read(cx).backend().updates().picture(picture)
     }
 }
 
@@ -80,11 +80,11 @@ impl NewsView {
         cx.observe(&model, |this: &mut Self, model, cx| {
             let m = model.read(cx);
             let same = match &this.seen {
-                Some((news, v)) => *news == m.news && (m.news.is_none() || *v == m.update),
-                None => m.news.is_none(),
+                Some((news, v)) => *news == m.dialogs.news && (m.dialogs.news.is_none() || *v == m.updates.view),
+                None => m.dialogs.news.is_none(),
             };
             if !same {
-                this.seen = Some((m.news, m.update.clone()));
+                this.seen = Some((m.dialogs.news, m.updates.view.clone()));
                 cx.notify();
             }
         })
@@ -112,7 +112,7 @@ impl NewsView {
 
     /// The news to show, the newest version first.
     fn told(&mut self, news: NewsOf, cx: &gpui_kit::App) -> Arc<News> {
-        let v = &self.model.read(cx).update;
+        let v = &self.model.read(cx).updates.view;
         let now = match news {
             NewsOf::Update => v.found.as_ref().map(|f| f.news.clone()).unwrap_or_default(),
             NewsOf::Current => v.news.get().clone(),
@@ -126,7 +126,7 @@ impl NewsView {
 
     /// The page moves with the keys at once, whatever in it has them.
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.viewer.is_open() || self.model.read(cx).news.is_none() {
+        if self.viewer.is_open() || self.model.read(cx).dialogs.news.is_none() {
             return;
         }
         let k = &e.keystroke;
@@ -173,7 +173,7 @@ impl NewsView {
 
 impl Render for NewsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let news = self.model.read(cx).news;
+        let news = self.model.read(cx).dialogs.news;
         if self.focus.sync(news.is_some(), window, cx) {
             self.scroll.set_offset(point(px(0.), px(0.)));
         }
@@ -200,9 +200,9 @@ impl Render for NewsView {
             })
             .collect();
         let m = self.model.read(cx);
-        let current = m.update.current.clone();
+        let current = m.updates.view.current.clone();
         let version = match news {
-            NewsOf::Update => m.update.found.as_ref().map(|f| f.version.clone()),
+            NewsOf::Update => m.updates.view.found.as_ref().map(|f| f.version.clone()),
             NewsOf::Current => None,
         }
         .unwrap_or_else(|| current.clone());

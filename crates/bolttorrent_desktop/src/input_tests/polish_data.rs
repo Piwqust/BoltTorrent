@@ -28,8 +28,8 @@ fn until(w: &mut Win, what: &str, mut done: impl FnMut(&mut Win) -> bool) {
 }
 
 fn rules(w: &mut Win) -> Vec<crate::api::RssRule> {
-    let b = w.read(|m| m.backend());
-    futures::executor::block_on(b.rss_rules()).unwrap()
+    let rss = w.read(|m| m.backend().rss());
+    futures::executor::block_on(rss.rules()).unwrap()
 }
 
 /// «Качать такие же» with the box of the name emptied: any series would fit, so nothing does, and
@@ -74,7 +74,7 @@ fn fitting(w: &mut Win) -> usize {
 fn the_page_of_a_search_result_counts_what_its_feed_has(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     w.update_model(|m, cx| {
-        m.rss_start = Some("found".into());
+        m.opens.rss = Some("found".into());
         m.open_rss(true, cx);
     });
     until(&mut w, "the page", |w| w.drawn("rr-looking"));
@@ -96,12 +96,12 @@ fn the_page_of_a_search_result_counts_what_its_feed_has(cx: &mut TestAppContext)
     w.click_at("rr-save");
     until(&mut w, "the rule is kept", |w| rules(w).len() == before + 1);
     let rule = rules(&mut w).pop().unwrap();
-    let b = w.read(|m| m.backend());
-    assert_eq!(futures::executor::block_on(b.rss_test_rule(rule)).unwrap().len(), 4);
+    let rss = w.read(|m| m.backend().rss());
+    assert_eq!(futures::executor::block_on(rss.test_rule(rule)).unwrap().len(), 4);
     // «Отменить» takes the feed along: nothing goes on asking the source.
-    let feeds = || futures::executor::block_on(b.rss_feeds()).unwrap().iter().filter(|f| f.url.contains("found")).count();
+    let feeds = || futures::executor::block_on(rss.feeds()).unwrap().iter().filter(|f| f.url.contains("found")).count();
     assert_eq!(feeds(), 1);
-    let undo = w.read(|m| m.toasts.iter().rev().find_map(|t| t.action.clone())).expect("«Отменить»");
+    let undo = w.read(|m| m.toaster.toasts.iter().rev().find_map(|t| t.action.clone())).expect("«Отменить»");
     w.update_model(|m, cx| (undo.run)(m, cx));
     until(&mut w, "the rule is gone", |w| rules(w).len() == before);
     until(&mut w, "its feed too", |_| feeds() == 0);
@@ -112,7 +112,7 @@ fn the_page_of_a_search_result_counts_what_its_feed_has(cx: &mut TestAppContext)
 fn a_silent_source_makes_no_rule(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     w.update_model(|m, cx| {
-        m.rss_start = Some("unanswered".into());
+        m.opens.rss = Some("unanswered".into());
         m.open_rss(true, cx);
     });
     until(&mut w, "it is silent", |w| w.drawn("rr-silent"));
@@ -154,12 +154,12 @@ fn a_torrent_opened_while_another_is_added_is_not_lost(cx: &mut TestAppContext) 
             w.read(|m| m.snap.as_ref().unwrap().torrents.iter().any(|t| t.original_name == "Film.2026"))
         });
         w.frames(5);
-        let asked = w.read(|m| (m.gate.as_ref().and_then(|g| g.source.clone()), m.inbox.len()));
+        let asked = w.read(|m| (m.adding.gate.as_ref().and_then(|g| g.source.clone()), m.adding.inbox.len()));
         assert_eq!(asked, (Some(same), 0), "{look:?}");
         until(&mut w, "its files", |w| w.drawn("g-go") || w.drawn("g-file-0"));
         w.keys("escape");
         w.frames(2);
-        assert!(w.read(|m| m.gate.is_none()));
+        assert!(w.read(|m| m.adding.gate.is_none()));
     }
 }
 
@@ -211,7 +211,7 @@ fn past_a_limit(cx: &mut TestAppContext, look: Look) -> (Win, Vec<String>, Strin
         share.action = ShareAction::RemoveWithFiles;
         share
     });
-    let call = w.read(|m| m.backend().set_share_settings(share));
+    let call = w.read(|m| m.backend().settings().set_share_settings(share));
     done(w, call);
     let of = |w: &mut Win, f: &dyn Fn(&crate::api::Torrent) -> bool| -> Vec<String> {
         w.read(|m| {
@@ -223,7 +223,7 @@ fn past_a_limit(cx: &mut TestAppContext, look: Look) -> (Win, Vec<String>, Strin
     let rest = of(w, &|t| !t.finished).remove(0);
     assert!(past.len() >= 2);
     for hash in past.iter().chain([&rest]) {
-        let call = w.read(|m| m.backend().set_ratio(hash, None));
+        let call = w.read(|m| m.backend().torrents().set_ratio(hash, None));
         done(w, call);
     }
     assert!(asked(w).is_none());
@@ -318,12 +318,12 @@ fn the_limits_of_many_that_delete_are_asked_about(cx: &mut TestAppContext) {
     assert!(text.contains(&crate::format::bytes(sum).replace('\u{a0}', " ")), "{text}");
     w.keys("escape");
     w.frames(2);
-    assert!(w.read(|m| m.editing.is_some()), "the dialog stays with what was chosen");
+    assert!(w.read(|m| m.dialogs.editing.is_some()), "the dialog stays with what was chosen");
     assert!(all.iter().all(|h| limit_of(&mut w, h).is_none_or(|r| (r - 1.).abs() > 1e-3)));
     w.click_at("ed-go");
     w.frames(3);
     w.click_at("confirm-ok");
-    until(&mut w, "it is saved", |w| w.read(|m| m.editing.is_none()));
+    until(&mut w, "it is saved", |w| w.read(|m| m.dialogs.editing.is_none()));
     assert!(all.iter().all(|h| limit_of(&mut w, h) == Some(1.)));
     // The one that is still downloading goes without a word.
     pick(&mut w, std::slice::from_ref(&rest), "ed-ratio-opt-0");
@@ -337,7 +337,7 @@ fn enter_does_not_delete_for_good(cx: &mut TestAppContext) {
     let call = w.read(|m| {
         let mut adding = m.engine_now().unwrap().adding;
         adding.remove_mode = crate::api::RemoveMode::Delete;
-        m.backend().set_adding(adding)
+        m.backend().settings().set_adding(adding)
     });
     w.update_model(|m, cx| m.act("set", call, cx).detach());
     w.frames(2);
@@ -394,7 +394,7 @@ fn a_held_enter_answers_no_question(cx: &mut TestAppContext) {
 fn bring_back_is_not_offered_past_its_time(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     let hash = w.read(|m| m.snap.as_ref().unwrap().torrents[0].info_hash.clone());
-    let offers = |w: &mut Win| w.read(|m| m.toasts.iter().filter(|t| t.action.is_some()).count());
+    let offers = |w: &mut Win| w.read(|m| m.toaster.toasts.iter().filter(|t| t.action.is_some()).count());
     let remove = |w: &mut Win, hash: &str| {
         let h = hash.to_owned();
         w.update_model(|m, cx| crate::views::list::actions::remove_now(m, vec![h], cx));

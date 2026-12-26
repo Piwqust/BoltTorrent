@@ -65,8 +65,8 @@ fn the_palette_understands_whole_sentences(cx: &mut TestAppContext) {
         w.keys("enter");
         w.frames(6);
         let at = w.read(|m| {
-            let settings = m.settings_open.then_some(m.settings_section);
-            (settings, m.create_open, m.gate.is_some())
+            let settings = m.dialogs.settings_open.then_some(m.dialogs.settings_section);
+            (settings, m.dialogs.create_open, m.adding.gate.is_some())
         });
         w.update_model(|m, cx| m.close_all_dialogs(cx));
         w.frames(2);
@@ -104,7 +104,7 @@ fn resume_all_leaves_what_was_paused_by_hand(cx: &mut TestAppContext) {
         // The one paused on purpose.
         let mine = states(&mut w).into_iter().find(|(_, s)| *s == StateName::Downloading).unwrap().0;
         let others = by_hand(&mut w);
-        let call = w.read(|m| m.backend().set_paused(vec![mine.clone()], true));
+        let call = w.read(|m| m.backend().torrents().set_paused(vec![mine.clone()], true));
         w.update_model(|m, cx| m.act("", call, cx).detach());
         w.wait(|m| m.torrent(&mine).unwrap().state == StateName::Paused);
         w.keys("ctrl-alt-p");
@@ -114,7 +114,7 @@ fn resume_all_leaves_what_was_paused_by_hand(cx: &mut TestAppContext) {
         w.keys("ctrl-alt-r");
         w.tick_until("the others go on", |w| by_hand(w) == others + 1);
         assert_eq!(w.read(|m| m.torrent(&mine).unwrap().state), StateName::Paused, "{look:?}");
-        let note = w.read(|m| m.toasts.iter().find(|t| t.action.is_some()).map(|t| t.text.clone()));
+        let note = w.read(|m| m.toaster.toasts.iter().find(|t| t.action.is_some()).map(|t| t.text.clone()));
         assert!(note.is_some_and(|t| t.ends_with(&format!(": {}", others + 1))), "{look:?}");
         // Pressed again there is nothing of «Приостановить все» left: those that wait are meant.
         w.keys("ctrl-alt-r");
@@ -135,7 +135,7 @@ fn a_web_page_is_not_a_torrent(cx: &mut TestAppContext) {
     // Pressed at once: nothing is downloaded from it.
     w.keys("enter");
     w.click_at("g-start");
-    assert!(w.read(|m| m.gate.is_some()), "the dialog waits for what the address gives");
+    assert!(w.read(|m| m.adding.gate.is_some()), "the dialog waits for what the address gives");
     w.tick_until("the page is told", |w| w.drawn("g-error"));
     assert!(!w.drawn("g-retry"));
     w.click_at("g-open-page");
@@ -149,7 +149,7 @@ fn a_web_page_is_not_a_torrent(cx: &mut TestAppContext) {
     w.frames(2);
     w.click_at("g-start");
     w.tick_until("both magnets are in the list", |w| states(w).len() == had + 2);
-    let left = w.read(|m| m.gate_sources().cloned().collect::<Vec<_>>());
+    let left = w.read(|m| m.adding.sources().cloned().collect::<Vec<_>>());
     assert_eq!(left, [Source::Url(PAGE.into())]);
     w.update_model(|m, cx| m.open_gate(None, cx));
 
@@ -159,7 +159,7 @@ fn a_web_page_is_not_a_torrent(cx: &mut TestAppContext) {
     });
     w.frames(2);
     w.keys("enter");
-    w.wait(|m| m.gate.is_none());
+    w.wait(|m| m.adding.gate.is_none());
 }
 
 /// «Не показывать окно добавления»: the note about a page leads to it too.
@@ -168,11 +168,11 @@ fn a_page_added_without_the_dialog_is_told(cx: &mut TestAppContext) {
     let mut w = plain(cx, Look::Tablo);
     let mut adding = w.read(|m| m.snap.as_ref().unwrap().settings.adding.clone());
     adding.show_dialog = false;
-    let call = w.read(|m| m.backend().set_adding(adding));
+    let call = w.read(|m| m.backend().settings().set_adding(adding));
     w.update_model(|m, cx| m.act("", call, cx).detach());
     w.wait(|m| !m.snap.as_ref().unwrap().settings.adding.show_dialog);
     w.update_model(|m, cx| m.receive(vec![Source::Url("https://example.org/a-page".into())], cx));
-    let told = |m: &AppModel| m.toasts.iter().find(|t| t.action.is_some()).cloned();
+    let told = |m: &AppModel| m.toaster.toasts.iter().find(|t| t.action.is_some()).cloned();
     w.tick_until("a note", |w| w.read(|m| told(m).is_some()));
     let note = w.read(told).unwrap();
     assert!(note.text.starts_with("This is a web page"), "{}", note.text);
@@ -204,7 +204,7 @@ fn enter_on_a_tick_presses_the_main_button(cx: &mut TestAppContext) {
     w.press("space");
     w.press("enter");
     w.frames(3);
-    assert!(w.read(|m| m.removing.is_some() && m.torrent(&hash).is_some()), "never for good");
+    assert!(w.read(|m| m.dialogs.removing.is_some() && m.torrent(&hash).is_some()), "never for good");
     w.press("space");
     w.press("enter");
     w.tick_until("it is removed", |w| w.read(|m| m.torrent(&hash).is_none()));
@@ -221,7 +221,7 @@ fn a_finished_one_on_pause_goes_on_from_the_panel(cx: &mut TestAppContext) {
         let t = all.iter().find(|t| t.finished && crate::views::list::menu::playable(t));
         t.expect("a finished film").info_hash.clone()
     });
-    let call = w.read(|m| m.backend().set_paused(vec![hash.clone()], true));
+    let call = w.read(|m| m.backend().torrents().set_paused(vec![hash.clone()], true));
     w.update_model(|m, cx| m.act("", call, cx).detach());
     w.wait(|m| m.torrent(&hash).unwrap().state == StateName::Paused);
     let h = hash.clone();
@@ -242,7 +242,7 @@ fn one_door_for_files_and_links(cx: &mut TestAppContext) {
     for keys in ["ctrl-o", "ctrl-shift-o"] {
         w.keys(keys);
         w.frames(3);
-        assert!(w.read(|m| m.gate.as_ref().is_some_and(|g| g.source.is_none())), "{keys}");
+        assert!(w.read(|m| m.adding.gate.as_ref().is_some_and(|g| g.source.is_none())), "{keys}");
         w.type_text("magnet");
         let typed: Vec<String> =
             w.boxes_on_screen().into_iter().map(|(b, _)| b).map(|b| b.value(&mut w.cx)).collect();
@@ -309,13 +309,13 @@ fn down_leaves_the_find_box(cx: &mut TestAppContext) {
         w.frames(2);
         w.keys("down");
         w.frames(2);
-        let first = w.read(|m| m.selected.get(m.mode).clone());
+        let first = w.read(|m| m.list.selected.get(m.mode).clone());
         assert!(first.is_some(), "{look:?}");
         w.keys("down");
         w.frames(2);
-        let second = w.read(|m| m.selected.get(m.mode).clone());
+        let second = w.read(|m| m.list.selected.get(m.mode).clone());
         assert!(second.is_some() && second != first, "{look:?}: the list has the keys");
-        assert_eq!(w.read(|m| m.search.clone()), "a", "{look:?}");
+        assert_eq!(w.read(|m| m.list.search.clone()), "a", "{look:?}");
     }
 }
 
@@ -325,8 +325,8 @@ fn down_leaves_the_find_box(cx: &mut TestAppContext) {
 fn an_article_knows_its_torrent(cx: &mut TestAppContext) {
     use crate::views::have::{Have, Offer};
     let mut w = plain(cx, Look::Tablo);
-    let b = w.read(|m| m.backend());
-    let items = futures::executor::block_on(b.rss_items(None)).unwrap();
+    let rss = w.read(|m| m.backend().rss());
+    let items = futures::executor::block_on(rss.items(None)).unwrap();
     let new = |x: &&crate::api::RssItem| !x.downloaded && x.link.ends_with(".torrent");
     let x = items.iter().find(new).expect("a new article").clone();
     let had: Vec<String> = states(&mut w).into_iter().map(|(h, _)| h).collect();
@@ -337,8 +337,8 @@ fn an_article_knows_its_torrent(cx: &mut TestAppContext) {
     w.tick_until("it is in the list", |w| new(w).is_some());
     let hash = new(&mut w).unwrap();
     // As after a new start: the window has forgotten which link gave what.
-    w.update_model(|m, _| m.added_links.clear());
-    let now = futures::executor::block_on(b.rss_items(None)).unwrap();
+    w.update_model(|m, _| m.adding.added_links.clear());
+    let now = futures::executor::block_on(rss.items(None)).unwrap();
     let now = now.into_iter().find(|i| i.id == x.id).unwrap();
     assert!(now.downloaded);
     let found = w.read(|m| {
@@ -390,6 +390,6 @@ fn a_full_disk_is_freed_by_moving(cx: &mut TestAppContext) {
             })
         });
         w.keys("escape");
-        assert!(!w.read(|m| m.space_open), "{look:?}");
+        assert!(!w.read(|m| m.dialogs.space_open), "{look:?}");
     }
 }

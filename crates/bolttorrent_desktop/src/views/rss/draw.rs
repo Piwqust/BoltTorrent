@@ -22,7 +22,7 @@ use crate::{
 
 impl Render for RssView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let open = self.model.read(cx).rss_open;
+        let open = self.model.read(cx).dialogs.rss_open;
         let opened = self.focus.sync(open, window, cx);
         if !open && self.shown {
             self.shown = false;
@@ -62,8 +62,8 @@ impl Render for RssView {
             self.like_first_item(cx);
         }
         // «Качать новые серии» of a search result.
-        if open && self.feeds.is_some() && self.rules.is_some() && self.model.read(cx).rss_like.is_some() {
-            let from = self.model.update(cx, |m, _| m.rss_like.take());
+        if open && self.feeds.is_some() && self.rules.is_some() && self.model.read(cx).opens.rss_like.is_some() {
+            let from = self.model.update(cx, |m, _| m.opens.rss_like.take());
             if let Some(f) = from {
                 self.greet = false;
                 self.from_search = true;

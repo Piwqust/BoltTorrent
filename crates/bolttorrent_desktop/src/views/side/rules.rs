@@ -46,7 +46,7 @@ fn set_ratio(m: &mut AppModel, limit: Option<f32>, cx: &mut Context<AppModel>) {
             Lane::Settings,
             L("Couldn't change the ratio limit", "Не удалось сменить предел раздачи"),
             move |s| s.default_ratio_limit = limit,
-            move |b| b.set_default_ratio(limit),
+            move |b| b.settings().set_default_ratio(limit),
             cx,
         );
     };
@@ -66,7 +66,7 @@ fn set_at_once(m: &mut AppModel, n: u32, cx: &mut Context<AppModel>) {
         Lane::Settings,
         L("Couldn't change the queue", "Не удалось изменить очередь"),
         move |s| s.max_active_downloads = n,
-        move |b| b.set_max_active(n),
+        move |b| b.settings().set_max_active(n),
         cx,
     );
 }

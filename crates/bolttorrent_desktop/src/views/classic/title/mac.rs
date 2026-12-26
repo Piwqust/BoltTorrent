@@ -238,7 +238,7 @@ pub fn wire<V: 'static>(
 /// What the menus show in Tablo, which has no table of Classic's to ask.
 pub fn now_in_tablo(m: &AppModel, cx: &gpui_kit::App) -> Now {
     let targets = targets(m, None);
-    let sel = m.selected.get(m.mode).clone();
+    let sel = m.list.selected.get(m.mode).clone();
     let cursor = targets
         .iter()
         .find(|t| Some(&t.info_hash) == sel.as_ref())

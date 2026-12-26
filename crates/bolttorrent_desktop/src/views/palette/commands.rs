@@ -262,14 +262,14 @@ impl PaletteView {
         self.model.update(cx, |m, cx| match action {
             PaletteAction::Row(_) | PaletteAction::AfterDone(_) => {}
             PaletteAction::CheckFiles => {
-                if let Some((hash, files)) = m.files_picked.clone() {
+                if let Some((hash, files)) = m.panes.files_picked.clone() {
                     crate::views::check_files::start(m, hash, files, cx);
                 }
             }
             PaletteAction::StopCheckFiles => {
                 if let Some(h) = m.selected_torrent().map(|t| t.info_hash.clone()) {
                     let what = L("Couldn't stop the check", "Не удалось остановить проверку");
-                    let call = m.backend().stop_file_check(&h);
+                    let call = m.backend().files().stop_file_check(&h);
                     m.act(what, call, cx).detach();
                 }
             }
@@ -310,7 +310,7 @@ impl PaletteView {
             PaletteAction::Chart(s) => m.set_chart(ChartAt::Tile, Some(s), cx),
             PaletteAction::ToggleMini => cx.defer(super::super::mini::toggle),
             PaletteAction::ToggleView => {
-                let next = match m.view {
+                let next = match m.list.view {
                     ViewMode::Rows => ViewMode::Table,
                     ViewMode::Table => ViewMode::Rows,
                 };
@@ -328,11 +328,11 @@ impl PaletteView {
             PaletteAction::PauseAll(k) | PaletteAction::ResumeAll(k) => {
                 let pause = matches!(action, PaletteAction::PauseAll(_));
                 let what = row_actions::pause_what(pause);
-                row_actions::batch_in(m, what, |b| b.pause_all(k, pause), None, cx);
+                row_actions::batch_in(m, what, |t| t.pause_all(k, pause), None, cx);
             }
             PaletteAction::OpenTorrent(k, hash) => {
                 m.set_mode(k, cx);
-                *m.selected.get_mut(k) = Some(hash.clone());
+                *m.list.selected.get_mut(k) = Some(hash.clone());
                 m.open_details(Some(hash), None, cx);
             }
             PaletteAction::SetLook(l) => m.set_look(l, cx),
@@ -406,7 +406,7 @@ fn window_commands(m: &AppModel, cx: &App) -> Vec<PaletteItem> {
         .is_some_and(|s| s.settings.speed_mode == SpeedMode::Quiet);
     let compact = m.hero_compact();
     let arrangement = &m.prefs.layout;
-    let table = m.view == ViewMode::Table;
+    let table = m.list.view == ViewMode::Table;
 
     // The tabs by the names the user gave them, with the key of their place in the bar.
     let tabs = m.tabs();
@@ -735,7 +735,7 @@ fn picked_files(m: &AppModel) -> Vec<PaletteItem> {
         return Vec::new();
     };
     let mut items = Vec::new();
-    let picked = m.files_picked.as_ref().filter(|(h, _)| *h == t.info_hash && !h.is_empty());
+    let picked = m.panes.files_picked.as_ref().filter(|(h, _)| *h == t.info_hash && !h.is_empty());
     if let Some((_, files)) = picked.filter(|_| can_check(t)) {
         let (title, of) = match files.as_slice() {
             [(_, name)] => (label(1, false), name),

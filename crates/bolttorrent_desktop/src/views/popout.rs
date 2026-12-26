@@ -4,7 +4,7 @@
 //! start; its × (or «Вернуть в окно») brings the panel back into the main window.
 //!
 //! Statistics hosts a `StatsView` of its own. The details host a `DetailsView` drawn as
-//! Classic's pane in either look: its tabs are `AppModel::pane_tab`, its torrent the one
+//! Classic's pane in either look: its tabs are `DetailsPanes::pane_tab`, its torrent the one
 //! selected in the main window. While a panel is out, the main window asks it to come forward
 //! instead of showing the panel itself (`model::RaisePanel`).
 //!
@@ -325,7 +325,7 @@ fn moved_out(cx: &mut App, panel: Panel, any: AnyWindowHandle) -> Option<sys::Wi
         match panel {
             Panel::Stats => m.close_stats(cx),
             Panel::Details => {
-                if m.details.is_some() {
+                if m.panes.drawer.is_some() {
                     m.open_details(None, None, cx);
                 }
                 m.fold_pane(false, cx);
@@ -559,7 +559,7 @@ impl PopView {
     /// peers, files, HTTP sources.
     fn tab_count(&self, tab: PaneTab, cx: &App) -> Option<usize> {
         let m = self.model.read(cx);
-        let t = m.selected.get(m.mode).as_deref().and_then(|h| m.torrent(h))?;
+        let t = m.list.selected.get(m.mode).as_deref().and_then(|h| m.torrent(h))?;
         match tab {
             PaneTab::Trackers => Some(t.trackers.len()),
             PaneTab::Peers => Some(t.peers_connected as usize),
@@ -575,7 +575,7 @@ impl PopView {
 
     /// Classic's pane tabs, for the details' window.
     fn tabs(&self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let open = self.model.read(cx).pane_tab;
+        let open = self.model.read(cx).panes.pane_tab;
         // A small window (or a longer language) can't hold every name: the tabs other than
         // the open one keep their icons alone, with the name as a tooltip.
         let counts: Vec<Option<usize>> = PaneTab::ALL.iter().map(|t| self.tab_count(*t, cx)).collect();
@@ -669,6 +669,7 @@ impl Render for PopView {
         let sub: Option<String> = match panel {
             Panel::Stats => None,
             Panel::Details => m
+                .list
                 .selected
                 .get(m.mode)
                 .as_deref()

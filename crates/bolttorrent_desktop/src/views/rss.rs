@@ -186,8 +186,8 @@ impl RssView {
         // A folder that only waits for its «Undo» to pass goes before the app does.
         cx.on_app_quit(|this, cx| {
             let call = this.folder_going.take().map(|(path, _)| {
-                let b = this.model.read(cx).backend();
-                b.rss_feed_op(FeedOp::RemoveFolder(path))
+                let rss = this.model.read(cx).backend().rss();
+                rss.feed_op(FeedOp::RemoveFolder(path))
             });
             async move {
                 if let Some(call) = call {

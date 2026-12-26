@@ -11,7 +11,7 @@ impl SettingsView {
         let gen_ = self.alerts.gen_;
         let b = self.model.read(cx).backend();
         let call: crate::api::Call<(Alerts, RssOptions)> =
-            Box::pin(futures::future::try_join(b.alerts(), b.rss_options()));
+            Box::pin(futures::future::try_join(b.alerts().settings(), b.rss().options()));
         cx.after(call, move |this, got, cx| {
             if this.alerts.gen_ == gen_ {
                 match got {
@@ -98,7 +98,7 @@ impl SettingsView {
 
     fn send_alerts(&mut self, (next, password): (Alerts, Option<String>), cx: &mut Context<Self>) {
         let task = self.model.update(cx, |m, cx| {
-            let call = m.backend().set_alerts(next, password);
+            let call = m.backend().alerts().set_settings(next, password);
             m.act(
                 L(
                     "Couldn't save the notification settings",
@@ -153,7 +153,7 @@ impl SettingsView {
 
     fn send_rss(&mut self, next: RssOptions, cx: &mut Context<Self>) {
         let task = self.model.update(cx, |m, cx| {
-            let call = m.backend().set_rss_options(next);
+            let call = m.backend().rss().set_options(next);
             m.act(
                 L(
                     "Couldn't save the RSS settings",

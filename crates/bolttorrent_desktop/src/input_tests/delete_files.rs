@@ -34,7 +34,7 @@ fn files_of(w: &mut Win, look: Look, like: impl Fn(&Torrent) -> bool) -> String 
 }
 
 fn rows(w: &mut Win, hash: &str) -> Vec<FileRow> {
-    block_on(w.read(|m| m.backend()).files(hash)).unwrap()
+    block_on(w.read(|m| m.backend()).files().rows(hash)).unwrap()
 }
 
 /// The files that are not chosen, and those of them that were deleted.
@@ -66,9 +66,9 @@ fn asked(w: &mut Win) -> String {
 
 fn said(w: &mut Win, tone: ToastTone) -> String {
     w.tick_until("the window says what was done", |w| {
-        w.read(|m| m.toasts.last().is_some_and(|t| t.tone == tone))
+        w.read(|m| m.toaster.toasts.last().is_some_and(|t| t.tone == tone))
     });
-    w.read(|m| m.toasts.last().unwrap().text.replace('\u{a0}', " "))
+    w.read(|m| m.toaster.toasts.last().unwrap().text.replace('\u{a0}', " "))
 }
 
 #[gpui_kit::test]
@@ -133,7 +133,7 @@ fn files_just_unticked_can_leave_the_disk(cx: &mut TestAppContext) {
         assert_eq!(skipped(&mut w, &hash), (vec![1], vec![1]), "{look:?}");
         assert!(w.drawn("dt-delete-files") && w.drawn("dt-apply"), "{look:?}: still asked");
 
-        w.update_model(|m, _| m.toasts.clear());
+        w.update_model(|m, _| m.toaster.toasts.clear());
         w.click_at("dt-delete-files");
         assert_eq!(asked(&mut w), "Delete 2 files from the disk?", "{look:?}");
         w.click_at("confirm-ok");
@@ -179,7 +179,7 @@ fn a_folder_goes_whole_but_never_the_last_file(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Classic);
     let hash = files_of(&mut w, Look::Classic, sintel);
     let all: Vec<u32> = rows(&mut w, &hash).iter().map(|r| r.index).collect();
-    let why = block_on(w.read(|m| m.backend()).delete_files(&hash, all)).unwrap_err();
+    let why = block_on(w.read(|m| m.backend()).files().delete_files(&hash, all)).unwrap_err();
     assert_eq!(
         crate::present::engine_text(&why.to_string()),
         "Хотя бы один файл должен остаться. Чтобы удалить все, уберите раздачу вместе с файлами"

@@ -47,7 +47,7 @@ pub(super) fn pane(w: &mut Win, tab: PaneTab, like: impl Fn(&Torrent) -> bool) -
     w.update_model(|m, cx| {
         m.set_mode(kind, cx);
         m.select(Some(h), cx);
-        m.pane_tab = tab;
+        m.panes.pane_tab = tab;
         cx.notify();
     });
     w.frames(2);
@@ -122,8 +122,8 @@ fn an_own_share_limit_waits_for_its_value(cx: &mut TestAppContext) {
         action: Some(ShareAction::RemoveWithFiles),
     };
     let set = |w: &mut Win, l: SeedLimits| {
-        let b = w.read(|m| m.backend());
-        block_on(b.set_share_limits(&h, l)).unwrap();
+        let torrents = w.read(|m| m.backend().torrents());
+        block_on(torrents.set_share_limits(&h, l)).unwrap();
         engine(w, &h);
     };
     set(&mut w, start);
@@ -193,8 +193,8 @@ fn the_boxes_of_options_follow_the_torrent(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Classic);
     let t = pane(&mut w, PaneTab::Options, seeded_download);
     let h = t.info_hash.clone();
-    let b = w.read(|m| m.backend());
-    block_on(b.set_torrent_meta(&h, None, None, vec!["one".into()])).unwrap();
+    let torrents = w.read(|m| m.backend().torrents());
+    block_on(torrents.set_torrent_meta(&h, None, None, vec!["one".into()])).unwrap();
     engine(&mut w, &h);
     let tags = w.find(&["e.g. linux, iso", "например, linux, iso"]);
     assert_eq!(tags.value(&mut w.cx), "one");
@@ -203,8 +203,8 @@ fn the_boxes_of_options_follow_the_torrent(cx: &mut TestAppContext) {
     w.click(&name);
     w.type_text("Mine");
     // The edit window, a rule or the Web UI changes the rest meanwhile.
-    block_on(b.set_torrent_meta(&h, None, None, vec!["one".into(), "two".into()])).unwrap();
-    block_on(b.set_torrent_limits(&h, Some(70), None, None)).unwrap();
+    block_on(torrents.set_torrent_meta(&h, None, None, vec!["one".into(), "two".into()])).unwrap();
+    block_on(torrents.set_torrent_limits(&h, Some(70), None, None)).unwrap();
     engine(&mut w, &h);
     assert_eq!(tags.value(&mut w.cx), "one, two");
     assert_eq!(name.value(&mut w.cx), "Mine", "what is being typed stays");
@@ -253,8 +253,8 @@ fn a_removed_tracker_comes_back(cx: &mut TestAppContext) {
     let hash = h.clone();
     w.update_model(|m, cx| m.open_details(Some(hash), Some(DetailsTab::Trackers), cx));
     w.frames(2);
-    let b = w.read(|m| m.backend());
-    let before = block_on(b.trackers(&h)).unwrap();
+    let swarm = w.read(|m| m.backend().swarm());
+    let before = block_on(swarm.trackers(&h)).unwrap();
     w.scroll_to("dt-url-rm-0");
     let at = w.cx.debug_bounds("dt-url-rm-0").unwrap().center();
     for n in [1, 2] {
@@ -273,15 +273,15 @@ fn a_removed_tracker_comes_back(cx: &mut TestAppContext) {
         });
         w.frames(2);
     }
-    assert_eq!(block_on(b.trackers(&h)).unwrap(), before[1..], "one went");
-    let undo = w.read(|m| m.toasts.iter().find(|t| t.action.is_some()).map(|t| t.id));
+    assert_eq!(block_on(swarm.trackers(&h)).unwrap(), before[1..], "one went");
+    let undo = w.read(|m| m.toaster.toasts.iter().find(|t| t.action.is_some()).map(|t| t.id));
     w.update_model(|m, cx| m.run_toast_action(undo.expect("a toast offers it back"), cx));
     w.frames(2);
-    assert_eq!(block_on(b.trackers(&h)).unwrap(), before, "in its place");
+    assert_eq!(block_on(swarm.trackers(&h)).unwrap(), before, "in its place");
     // From the list as it was drawn before: gone, and nothing else in its place.
-    block_on(b.remove_tracker(&h, before[0].id)).unwrap();
-    assert!(block_on(b.remove_tracker(&h, before[0].id)).is_err());
-    assert_eq!(block_on(b.trackers(&h)).unwrap(), before[1..]);
+    block_on(swarm.remove_tracker(&h, before[0].id)).unwrap();
+    assert!(block_on(swarm.remove_tracker(&h, before[0].id)).is_err());
+    assert_eq!(block_on(swarm.trackers(&h)).unwrap(), before[1..]);
     w.cx.simulate_mouse_move(point(px(5.), px(5.)), None, Modifiers::none());
 }
 
@@ -291,22 +291,22 @@ fn removed_http_sources_do_not_return_by_themselves(cx: &mut TestAppContext) {
     use crate::api::HttpSource;
     let mut w = open(cx, Look::Classic);
     let t = pane(&mut w, PaneTab::Sources, |t| t.kind == Kind::Intake);
-    let b = w.read(|m| m.backend());
+    let swarm = w.read(|m| m.backend().swarm());
     let all: Vec<HttpSource> = ["http://a.example/", "http://b.example/", "http://c.example/"]
         .map(HttpSource::web)
         .to_vec();
-    block_on(b.set_web_seeds(&t.info_hash, all.clone())).unwrap();
+    block_on(swarm.set_web_seeds(&t.info_hash, all.clone())).unwrap();
     pane(&mut w, PaneTab::Peers, |x| x.info_hash == t.info_hash);
     pane(&mut w, PaneTab::Sources, |x| x.info_hash == t.info_hash);
     w.click_at("dt-src-rm-0");
     w.frames(2);
     w.click_at("dt-src-rm-0");
     w.frames(2);
-    assert_eq!(block_on(b.web_seeds(&t.info_hash)).unwrap(), all[2..]);
-    let undo = w.read(|m| m.toasts.last().unwrap().id);
+    assert_eq!(block_on(swarm.web_seeds(&t.info_hash)).unwrap(), all[2..]);
+    let undo = w.read(|m| m.toaster.toasts.last().unwrap().id);
     w.update_model(|m, cx| m.run_toast_action(undo, cx));
     w.frames(2);
-    assert_eq!(block_on(b.web_seeds(&t.info_hash)).unwrap(), all[1..]);
+    assert_eq!(block_on(swarm.web_seeds(&t.info_hash)).unwrap(), all[1..]);
 }
 
 /// The addresses typed for one torrent are not offered to the next one.
@@ -333,10 +333,10 @@ fn the_tracker_box_empties_for_another_torrent(cx: &mut TestAppContext) {
 fn a_peer_that_dropped_off_says_when_it_is_called_back(cx: &mut TestAppContext) {
     for look in [Look::Classic, Look::Tablo] {
         let mut w = open(cx, look);
-        let b = w.read(|m| m.backend());
+        let swarm = w.read(|m| m.backend().swarm());
         // Few enough to be seen without scrolling.
         let waits = |t: &Torrent| {
-            let peers = block_on(b.peers(&t.info_hash)).unwrap_or_default();
+            let peers = block_on(swarm.peers(&t.info_hash)).unwrap_or_default();
             peers.len() < 9 && peers.iter().any(|p| p.reconnect_in.is_some())
         };
         let (all, call) = match look {
@@ -362,13 +362,13 @@ fn a_peer_that_dropped_off_says_when_it_is_called_back(cx: &mut TestAppContext) 
 /// Statistics, not with the window in the tray. Unfolded, they load at once.
 #[gpui_kit::test]
 fn unseen_details_ask_for_nothing(cx: &mut TestAppContext) {
-    use std::sync::{Arc, atomic::Ordering};
+    use std::sync::Arc;
     let demo = Arc::new(DemoBackend::without_clock(DemoOptions::default()));
     let (prefs, start) = (Prefs::default(), StartOptions::default());
     let mut w = open_on(cx, Look::Classic, demo.clone(), prefs, start);
     pane(&mut w, PaneTab::Peers, |t| t.peers_connected > 0);
     let asked = |w: &mut Win| {
-        let n = || demo.peers_asked.load(Ordering::Relaxed);
+        let n = || demo.peers_asked();
         let before = n();
         for _ in 0..5 {
             w.cx.executor().advance_clock(std::time::Duration::from_millis(1600));
@@ -387,10 +387,10 @@ fn unseen_details_ask_for_nothing(cx: &mut TestAppContext) {
         w.update_model(|m, cx| set(m, true, cx));
         w.frames(2);
         assert_eq!(asked(&mut w), 0, "{what}");
-        let n = demo.peers_asked.load(std::sync::atomic::Ordering::Relaxed);
+        let n = demo.peers_asked();
         w.update_model(|m, cx| set(m, false, cx));
         w.frames(2);
-        let now = demo.peers_asked.load(std::sync::atomic::Ordering::Relaxed);
+        let now = demo.peers_asked();
         assert!(now > n || what == "tray", "{what}: back at once");
         assert!(asked(&mut w) >= 4, "{what}: back");
     }
@@ -400,26 +400,26 @@ fn unseen_details_ask_for_nothing(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_award_waits_for_the_window(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
-    let list = block_on(w.read(|m| m.backend()).achievements()).unwrap();
+    let list = block_on(w.read(|m| m.backend()).achievements().list()).unwrap();
     let mut one = list.iter().find(|a| a.earned()).expect("an earned award").clone();
     (one.seen, one.past) = (false, false);
     w.update_model(|m, cx| {
-        m.achievements_shown.clear();
-        m.toasts.clear();
+        m.awards.told.clear();
+        m.toaster.toasts.clear();
         m.set_shown(false, cx);
         m.set_achievements(vec![one.clone()], cx);
     });
     w.frames(1);
-    assert_eq!(w.read(|m| m.toasts.len()), 0, "nobody would see it");
+    assert_eq!(w.read(|m| m.toaster.toasts.len()), 0, "nobody would see it");
     w.update_model(|m, cx| m.set_shown(true, cx));
     w.frames(1);
-    assert_eq!(w.read(|m| m.toasts.iter().filter(|t| t.awards == [one.award]).count()), 1);
+    assert_eq!(w.read(|m| m.toaster.toasts.iter().filter(|t| t.awards == [one.award]).count()), 1);
     // And only once.
     w.update_model(|m, cx| {
         m.set_shown(false, cx);
         m.set_shown(true, cx);
     });
-    assert_eq!(w.read(|m| m.toasts.iter().filter(|t| t.awards == [one.award]).count()), 1);
+    assert_eq!(w.read(|m| m.toaster.toasts.iter().filter(|t| t.awards == [one.award]).count()), 1);
 }
 
 /// The demo's private torrents carry a comment: the page of their release on the tracker.
@@ -589,14 +589,14 @@ fn checked_from_the_start(w: &mut Win) -> String {
         let s = m.snap.as_ref().unwrap();
         s.torrents.iter().find(|t| checking(t)).unwrap().info_hash.clone()
     });
-    block_on(w.read(|m| m.backend()).recheck(&hash)).unwrap();
+    block_on(w.read(|m| m.backend()).torrents().recheck(&hash)).unwrap();
     w.settle();
     hash
 }
 
 fn check_marks(w: &mut Win, hash: &str) -> (Vec<u32>, Vec<u32>) {
     use crate::api::FileCheck;
-    let rows = block_on(w.read(|m| m.backend()).files(hash)).unwrap();
+    let rows = block_on(w.read(|m| m.backend()).files().rows(hash)).unwrap();
     let reading: Vec<u32> = rows
         .iter()
         .filter(|r| matches!(r.check, Some(FileCheck::Reading { .. })))
@@ -680,7 +680,7 @@ fn tablo_keeps_the_name_of_the_file_being_read(cx: &mut TestAppContext) {
         let at = format!("{lang:?}, {width} wide");
         let mut w = checks(cx, Look::Tablo, lang, width);
         let t = column(&mut w, DetailsTab::Files, full_check);
-        let rows = block_on(w.read(|m| m.backend()).files(&t.info_hash)).unwrap();
+        let rows = block_on(w.read(|m| m.backend()).files().rows(&t.info_hash)).unwrap();
         let read = rows
             .iter()
             .find(|r| matches!(r.check, Some(FileCheck::Reading { .. })))
@@ -734,7 +734,7 @@ fn a_narrow_panel_gives_a_files_name_a_line_of_its_own(cx: &mut TestAppContext) 
         let at = format!("{lang:?}");
         let mut w = checks(cx, Look::Tablo, lang, 960.);
         let t = column(&mut w, DetailsTab::Files, full_check);
-        let rows = block_on(w.read(|m| m.backend()).files(&t.info_hash)).unwrap();
+        let rows = block_on(w.read(|m| m.backend()).files().rows(&t.info_hash)).unwrap();
         let read = rows
             .iter()
             .find(|r| matches!(r.check, Some(FileCheck::Reading { .. })))
@@ -822,7 +822,7 @@ fn a_download_shows_what_waits_for_its_check(cx: &mut TestAppContext) {
         assert_ne!(cell_text_of(&numbers, c, &t, "").0, "—", "{c:?}");
     }
     let checks_of = |w: &mut Win| -> Vec<Option<FileCheck>> {
-        let rows = block_on(w.read(|m| m.backend()).files(&t.info_hash)).unwrap();
+        let rows = block_on(w.read(|m| m.backend()).files().rows(&t.info_hash)).unwrap();
         rows.iter().map(|r| r.check).collect()
     };
     let files = checks_of(&mut w);
@@ -853,7 +853,7 @@ fn a_check_waiting_or_paused_promises_no_share(cx: &mut TestAppContext) {
     let mut w = checks(cx, Look::Tablo, Lang::En, 1480.);
     for like in [waits_for_check as fn(&Torrent) -> bool, check_paused] {
         let t = column(&mut w, DetailsTab::Files, like);
-        let rows = block_on(w.read(|m| m.backend()).files(&t.info_hash)).unwrap();
+        let rows = block_on(w.read(|m| m.backend()).files().rows(&t.info_hash)).unwrap();
         assert!(rows.iter().all(|r| !matches!(r.check, Some(FileCheck::Reading { .. }))));
         if t.check_waits() {
             assert!(rows.iter().all(|r| r.check == Some(FileCheck::Waiting)), "{}", t.name);
@@ -896,8 +896,8 @@ fn classic_says_where_each_check_stands(cx: &mut TestAppContext) {
         let (reading, drawn) = check_marks(w, &hash);
         reading.len() == 1 && drawn == reading
     });
-    let backend = w.read(|m| m.backend());
-    block_on(backend.set_paused(vec![hash.clone()], true)).unwrap();
+    let torrents = w.read(|m| m.backend().torrents());
+    block_on(torrents.set_paused(vec![hash.clone()], true)).unwrap();
     w.tick_until("the window has the check paused", |w| {
         w.read(|m| m.torrent(&hash).is_some_and(check_paused))
     });
@@ -907,7 +907,7 @@ fn classic_says_where_each_check_stands(cx: &mut TestAppContext) {
     });
     pane(&mut w, PaneTab::General, check_paused);
     w.tick_until("General says the check is paused", |w| w.drawn("pane-check-file"));
-    block_on(backend.set_paused(vec![hash.clone()], false)).unwrap();
+    block_on(torrents.set_paused(vec![hash.clone()], false)).unwrap();
     pane(&mut w, PaneTab::Files, |t| t.info_hash == hash);
     w.tick_until("the check starts over at the first file", |w| {
         let (reading, drawn) = check_marks(w, &hash);
@@ -923,7 +923,7 @@ fn tablos_files_follow_their_order_and_turn_round(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     let t = column(&mut w, DetailsTab::Files, lessons);
     w.tick_until("the files are drawn", |w| w.drawn("ft-order-way"));
-    let rows = block_on(w.read(|m| m.backend()).files(&t.info_hash)).unwrap();
+    let rows = block_on(w.read(|m| m.backend()).files().rows(&t.info_hash)).unwrap();
     // The sizes of the files drawn, from the top down.
     let sizes = |w: &mut Win| {
         let mut seen: Vec<(f32, u64)> = rows

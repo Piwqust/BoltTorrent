@@ -169,7 +169,7 @@ impl Mend {
     pub fn tally(&self, m: &AppModel) -> (usize, bool) {
         let Some(snap) = &m.snap else { return (0, false) };
         let of = (
-            m.events.len(),
+            m.journal.events.len(),
             m.prefs.hidden_fixes.len(),
             super::unix_now() / 60,
             m.needs_adapter(),

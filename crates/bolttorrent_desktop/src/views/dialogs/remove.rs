@@ -124,7 +124,7 @@ impl RemoveView {
         let list: Vec<(String, Kind)> = {
             let m = model.read(cx);
             recycles = to_bin(m);
-            let hashes: HashSet<&String> = m.removing.iter().flatten().collect();
+            let hashes: HashSet<&String> = m.dialogs.removing.iter().flatten().collect();
             m.snap
                 .as_deref()
                 .map(|s| {
@@ -146,11 +146,11 @@ impl RemoveView {
             .partition(|(_, kind)| *kind == Kind::Intake && with_files);
         let hashes = |l: Vec<(String, Kind)>| l.into_iter().map(|(h, _)| h).collect::<Vec<_>>();
         let (with, without) = (hashes(with), hashes(without));
-        let backend = model.read(cx).backend();
+        let torrents = model.read(cx).backend().torrents();
         let names = names_of(model.read(cx), &without);
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             if !with.is_empty() {
-                let result = backend.remove_many(with, true).await;
+                let result = torrents.remove_many(with, true).await;
                 // Those whose files stayed are told by `report_batch`.
                 let gone = result.as_ref().map_or(0, |b| b.done.len() - b.left.len());
                 model.update(cx, |m, cx| {
@@ -162,7 +162,7 @@ impl RemoveView {
             }
             // These can come back, so they are told of by themselves, with the way back.
             if !without.is_empty() {
-                let result = backend.remove_many(without, false).await;
+                let result = torrents.remove_many(without, false).await;
                 model.update(cx, |m, cx| told_removed(m, result, names, cx));
             }
         })
@@ -315,19 +315,19 @@ impl Render for RemoveView {
         let p = theme::colors(cx);
         let m = self.model.read(cx);
         let bin = to_bin(m);
-        let ticked = m.remove_ticked;
-        let other = m.removing != self.for_hashes;
+        let ticked = m.dialogs.remove_ticked;
+        let other = m.dialogs.removing != self.for_hashes;
         let same_list = match (&m.snap, &self.looked_in) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (a, b) => a.is_none() && b.is_none(),
         };
         // Looked for once for a list of the engine's and what is asked of it.
         let anew = other || !same_list || !self.focus.open;
-        let there = (m.removing.as_ref()).filter(|_| anew).map(|hashes| {
+        let there = (m.dialogs.removing.as_ref()).filter(|_| anew).map(|hashes| {
             Asked::there(hashes, m.snap.as_deref().map_or(&[][..], |s| &s.torrents))
         });
-        let hashes = other.then(|| m.removing.clone());
-        let open = m.removing.is_some() && there.as_ref().is_none_or(|a| !a.list.is_empty());
+        let hashes = other.then(|| m.dialogs.removing.clone());
+        let open = m.dialogs.removing.is_some() && there.as_ref().is_none_or(|a| !a.list.is_empty());
         let snap = m.snap.clone();
         let opened = self.focus.sync(open, window, cx);
         if open && let Some(there) = there {

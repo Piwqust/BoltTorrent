@@ -123,7 +123,7 @@ impl SettingsView {
                         s.alt.up_kib = up;
                         s.alt.down_kib = down;
                     },
-                    move |b| b.set_alt_limits(up, down),
+                    move |b| b.network().set_alt_limits(up, down),
                     move |this, cx| this.save_limit_number(key, old, cx),
                 );
             }
@@ -236,7 +236,7 @@ impl SettingsView {
             ),
             cx,
             move |s| s.share = shown.clone(),
-            move |b| b.set_share_settings(next),
+            move |b| b.settings().set_share_settings(next),
             move |this, cx| this.save_share(cx, move |x| *x = carry(x, &new, &old)),
         );
     }
@@ -262,7 +262,7 @@ impl SettingsView {
             ),
             cx,
             move |s| s.rules = shown.clone(),
-            move |b| b.set_peer_rules(next),
+            move |b| b.network().set_peer_rules(next),
             move |this, cx| this.save_rules(cx, move |r| *r = carry(r, &new, &old)),
         );
     }

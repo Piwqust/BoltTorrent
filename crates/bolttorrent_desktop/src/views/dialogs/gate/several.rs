@@ -2,8 +2,8 @@
 //! while the dialog was open. One list says of each what it is; one folder, one category and one
 //! press are for all of them. A line opens its torrent to pick files, and leads back.
 //!
-//! The list is the model's: the torrent in `AppModel::gate` and the downloads behind it in
-//! `AppModel::inbox`. What was found out and chosen of each is here (`one::One`). Air's come one
+//! The list is the model's: the torrent in `Adding::gate` and the downloads behind it in
+//! `Adding::inbox`. What was found out and chosen of each is here (`one::One`). Air's come one
 //! after another: each of them has a folder of its own to show.
 
 use std::collections::HashSet;
@@ -67,12 +67,12 @@ impl GateView {
         let known = |view: &Self| view.ones().filter_map(|one| one.source.clone()).collect::<Vec<_>>();
         let same = {
             let here = self.ones().filter_map(|one| one.source.as_ref());
-            here.eq(m.gate_sources())
+            here.eq(m.adding.sources())
         };
         if same && self.seen.is_some() && gate.kind == self.kind {
             return false;
         }
-        let wanted: Vec<Source> = m.gate_sources().cloned().collect();
+        let wanted: Vec<Source> = m.adding.sources().cloned().collect();
         let known = known(self);
         let another = self.seen.is_none()
             || gate.kind != self.kind
@@ -339,13 +339,13 @@ impl GateView {
         self.busy = true;
         cx.notify();
         let (model, gate_gen) = (self.model.clone(), self.gate_gen);
-        let backend = model.read(cx).backend();
+        let torrents = model.read(cx).backend().torrents();
         let apart = self.apart;
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut first = None;
             for (id, req, name, merges) in now {
                 let source = req.source.clone();
-                let answer = backend.add(req).await;
+                let answer = torrents.add(req).await;
                 match answer {
                     Ok(hash) => {
                         done.push(source.clone());
@@ -412,9 +412,9 @@ impl GateView {
     pub(super) fn send_all(&mut self, kind: Kind, cx: &mut Context<Self>) {
         self.leave_page(cx);
         self.model.update(cx, |m, cx| {
-            let from = m.gate.as_ref().map(|g| g.kind);
-            m.gate = m.gate.take().map(|g| Gate { kind, ..g });
-            for (k, _) in m.inbox.iter_mut().filter(|(k, _)| Some(*k) == from) {
+            let from = m.adding.gate.as_ref().map(|g| g.kind);
+            m.adding.gate = m.adding.gate.take().map(|g| Gate { kind, ..g });
+            for (k, _) in m.adding.inbox.iter_mut().filter(|(k, _)| Some(*k) == from) {
                 *k = kind;
             }
             cx.notify();

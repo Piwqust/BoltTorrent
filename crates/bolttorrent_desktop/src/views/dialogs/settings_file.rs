@@ -145,7 +145,7 @@ impl SettingsFileView {
         self.turn += 1;
         self.again = !first;
         let turn = self.turn;
-        let call = self.model.read(cx).backend().backup_look(file, self.folders.clone());
+        let call = self.model.read(cx).backend().backup().look(file, self.folders.clone());
         cx.after(call, move |this, got, cx| {
             if this.turn != turn {
                 return;
@@ -208,7 +208,7 @@ impl SettingsFileView {
             });
             let task = model.update(cx, |m, cx| {
                 m.save_layout_now(cx);
-                let call = m.backend().backup_export(to, parts, secrets);
+                let call = m.backend().backup().export(to, parts, secrets);
                 m.act(what, call, cx)
             });
             let made = task.await;
@@ -222,7 +222,7 @@ impl SettingsFileView {
             });
             let Some(made) = made else { return };
             model.update(cx, |m, cx| {
-                if ours.unwrap_or(false) && m.settings_file == Some(SettingsFile::Export) {
+                if ours.unwrap_or(false) && m.dialogs.settings_file == Some(SettingsFile::Export) {
                     m.open_settings_file(None, cx);
                 }
                 let tone = if made.torrents_left > 0 { ToastTone::Info } else { ToastTone::Ok };
@@ -296,7 +296,7 @@ impl SettingsFileView {
         let model = self.model.clone();
         // A change of the layout that waits for its save belongs to the settings kept before.
         model.update(cx, |m, cx| m.save_layout_now(cx));
-        let call = model.read(cx).backend().backup_import(file, look.fingerprint.clone(), take);
+        let call = model.read(cx).backend().backup().import(file, look.fingerprint.clone(), take);
         self.busy = true;
         self.turn += 1;
         let turn = self.turn;
@@ -304,7 +304,7 @@ impl SettingsFileView {
             let got = call.await;
             // Closed meanwhile, or open on another file: a toast tells how it went.
             let here = this.update(cx, |this, cx| {
-                this.turn == turn && this.model.read(cx).settings_file.is_some()
+                this.turn == turn && this.model.read(cx).dialogs.settings_file.is_some()
             });
             if here.unwrap_or(false) {
                 let _ = this.update(cx, |this, cx| {
@@ -735,7 +735,7 @@ fn line(warn: bool, text: String, p: &Palette) -> Div {
 
 fn show_file(file: String) -> ToastAction {
     ToastAction::new(L("Show in folder", "Показать в папке"), move |m, cx| {
-        let call = m.backend().reveal(&file);
+        let call = m.backend().disks().reveal(&file);
         m.act(L("Couldn't open the folder", "Не удалось открыть папку"), call, cx).detach();
     })
 }
@@ -745,7 +745,7 @@ impl Render for SettingsFileView {
         let p = theme::colors(cx);
         let (what, turn) = {
             let m = self.model.read(cx);
-            (m.settings_file.clone(), m.settings_file_turn)
+            (m.dialogs.settings_file.clone(), m.dialogs.settings_file_turn)
         };
         let open = what.is_some();
         self.focus.sync(open, window, cx);

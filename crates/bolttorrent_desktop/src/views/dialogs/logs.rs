@@ -1,8 +1,8 @@
 //! The app log (components/Logs.tsx): the engine's log lines as they come, with a level filter,
 //! a search, a pause of the stream and a copy of what is shown. The lines are in
-//! `AppModel::log_lines`; the list sticks to the bottom unless the reader scrolled up.
+//! `JournalState::log_lines`; the list sticks to the bottom unless the reader scrolled up.
 //!
-//! Its first page is the engine's event journal (`AppModel::events`: adapter drops, finished
+//! Its first page is the engine's event journal (`JournalState::events`: adapter drops, finished
 //! downloads, tracker errors, copies sent), what «Журнал» of the status bar opens: what happened,
 //! for anybody, by the day (`logs_events`). Then the log itself, for who looks for a cause
 //! (Ctrl+L), with a copy of it for an issue (`logs_report`), and the refused addresses, once there
@@ -44,7 +44,7 @@ use super::logs_events::{self, Day, Entry, Sort};
 /// (`EngineEvent::hidden`), and without Air's part while Air is off.
 fn journal(m: &AppModel) -> Vec<&EngineEvent> {
     let air = m.air_on();
-    m.events
+    m.journal.events
         .iter()
         .filter(|e| !e.hidden && (air || (e.scope != Some(Kind::Air) && !e.kind.is_adapter())))
         .collect()
@@ -163,7 +163,7 @@ pub struct LogsView {
     /// The event journal is on screen instead of the log.
     events: bool,
     events_scroll: ScrollHandle,
-    /// The event picked over the chart (`AppModel::events_focus`): its row is lit, and scrolled
+    /// The event picked over the chart (`OpensWith::events_focus`): its row is lit, and scrolled
     /// to once (`events_to`).
     events_mark: Option<EngineEvent>,
     events_to: bool,
@@ -254,7 +254,7 @@ impl LogsView {
         let text = {
             let m = self.model.read(cx);
             if self.peers {
-                let lines = self.frozen.as_deref().unwrap_or(&m.log_lines);
+                let lines = self.frozen.as_deref().unwrap_or(&m.journal.log_lines);
                 super::logs_peers::banned(lines, &self.q)
                     .iter()
                     .map(|b| format!("{} {} {}", time(b.at_ms), b.ip, b.why))
@@ -267,7 +267,7 @@ impl LogsView {
                     .collect::<Vec<_>>()
                     .join("\n")
             } else {
-                let lines = self.frozen.as_deref().unwrap_or(&m.log_lines);
+                let lines = self.frozen.as_deref().unwrap_or(&m.journal.log_lines);
                 filter(lines, self.min, &self.q)
                     .iter()
                     .map(|l| {
@@ -293,7 +293,7 @@ impl LogsView {
     fn copy_report(&mut self, cx: &mut Context<Self>) {
         let text = {
             let m = self.model.read(cx);
-            super::logs_report::report(m, self.frozen.as_deref().unwrap_or(&m.log_lines))
+            super::logs_report::report(m, self.frozen.as_deref().unwrap_or(&m.journal.log_lines))
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.model.update(cx, |m, cx| {
@@ -340,7 +340,7 @@ impl LogsView {
 fn lines_now<'a>(this: &'a LogsView, cx: &'a gpui_kit::App) -> &'a [LogLine] {
     this.frozen
         .as_deref()
-        .unwrap_or(&this.model.read(cx).log_lines)
+        .unwrap_or(&this.model.read(cx).journal.log_lines)
 }
 
 impl LogsView {
@@ -468,7 +468,7 @@ impl Render for LogsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _prof = crate::prof::probe("logs");
         let p = theme::colors(cx);
-        let open = self.model.read(cx).logs_open;
+        let open = self.model.read(cx).dialogs.logs_open;
         let opened = self.focus.sync(open, window, cx);
         // A paused stream stays paused until the dialog has gone.
         let Some(at) = self.presence.tick_open(open, window, cx) else {
@@ -488,14 +488,14 @@ impl Render for LogsView {
             self.events_mark = None;
         }
         // "Events" from a menu, the palette or Ctrl+Shift+E: the journal page, once.
-        if self.model.read(cx).logs_events {
-            self.model.update(cx, |m, _| m.logs_events = false);
+        if self.model.read(cx).opens.logs_events {
+            self.model.update(cx, |m, _| m.opens.logs_events = false);
             self.events = true;
             self.peers = false;
         }
         // A mark over the chart: the journal at its event, lit, with nothing filtered out.
-        if self.model.read(cx).events_focus.is_some() {
-            self.events_mark = self.model.update(cx, |m, _| m.events_focus.take());
+        if self.model.read(cx).opens.events_focus.is_some() {
+            self.events_mark = self.model.update(cx, |m, _| m.opens.events_focus.take());
             self.events = true;
             self.peers = false;
             self.events_to = true;
@@ -520,7 +520,7 @@ impl Render for LogsView {
             (Vec::new(), Vec::new())
         };
         let events_total = journal.len();
-        let lines = self.frozen.as_deref().unwrap_or(&m.log_lines);
+        let lines = self.frozen.as_deref().unwrap_or(&m.journal.log_lines);
         let total = lines.len();
         let shown = filter(lines, self.min, &self.q);
         let n = shown.len();

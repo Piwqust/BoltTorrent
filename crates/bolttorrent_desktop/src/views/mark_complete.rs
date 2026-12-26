@@ -1,6 +1,6 @@
 //! "Mark as complete…" (issue #29): downloads already in the list are taken as complete without a
 //! check, keeping their category, tags, statistics and the rest. The engine first says what it
-//! would claim (`Backend::completion_report`: the names and sizes of the files only). When a
+//! would claim (`TorrentsApi::completion_report`: the names and sizes of the files only). When a
 //! chosen file is missing or has another size, nothing is marked and the window names the files;
 //! otherwise it asks, saying what it means, and marks them on «Mark complete». Each piece is then
 //! checked before it is first uploaded, and a damaged one sends the torrent to a full check (issue
@@ -38,7 +38,7 @@ pub(crate) fn ask<V: 'static>(model: &Entity<AppModel>, hashes: Vec<String>, cx:
         return;
     }
     let what = L("Couldn't look at the files", "Не удалось посмотреть файлы");
-    let looked = call(model, what, move |b| b.completion_report(hashes), cx);
+    let looked = call(model, what, move |b| b.torrents().completion_report(hashes), cx);
     let model = model.clone();
     cx.spawn(async move |_: WeakEntity<V>, cx: &mut AsyncApp| {
         let Some(reports) = looked.await else { return };
@@ -62,7 +62,7 @@ fn answer(m: &mut AppModel, reports: &[CompleteReport], cx: &mut Context<AppMode
     let go: ToastRun = Rc::new(move |m, cx| {
         let list = hashes.clone();
         let what = L("Couldn't mark as complete", "Не удалось отметить завершённой");
-        batch_in(m, what, |b| b.mark_complete(list), None, cx)
+        batch_in(m, what, |t| t.mark_complete(list), None, cx)
     });
     session_ctl::ask(m, question(reports, go), cx);
 }
@@ -156,7 +156,7 @@ fn check_cut_mark(
     let b = m.backend();
     let indices: Vec<u32> = files.iter().map(|(i, _)| *i).collect();
     let what = L("Couldn't check the files", "Не удалось проверить файлы");
-    let read = m.act(what, b.check_files(&hash, indices), cx);
+    let read = m.act(what, b.files().check_files(&hash, indices), cx);
     cx.spawn(async move |this: WeakEntity<AppModel>, cx: &mut AsyncApp| {
         let Some(done) = read.await else { return };
         if !goes_on(&done, &files) {
@@ -168,7 +168,7 @@ fn check_cut_mark(
         if !longer.is_empty() {
             let what = L("Couldn't cut the file", "Не удалось отрезать лишнее");
             let cut = this.update(cx, |m, cx| {
-                let call = m.backend().cut_extra(&hash, longer);
+                let call = m.backend().files().cut_extra(&hash, longer);
                 m.act(what, call, cx)
             });
             let Ok(cut) = cut else { return };
@@ -182,7 +182,7 @@ fn check_cut_mark(
         let _ = this.update(cx, |m, cx| {
             let what = L("Couldn't mark as complete", "Не удалось отметить завершённой");
             let said = L("Marked as complete", "Отмечена завершённой").to_owned();
-            batch_in(m, what, |b| b.mark_complete(vec![hash.clone()]), Some(said), cx)
+            batch_in(m, what, |t| t.mark_complete(vec![hash.clone()]), Some(said), cx)
         });
     })
     .detach();

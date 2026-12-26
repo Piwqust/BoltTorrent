@@ -388,7 +388,7 @@ impl DetailsView {
                 "Couldn't change the share limits",
                 "Не удалось сменить пределы раздачи",
             ),
-            move |b| b.set_share_limits(&h, next),
+            move |b| b.torrents().set_share_limits(&h, next),
             cx,
         );
     }
@@ -401,7 +401,7 @@ impl DetailsView {
             L("Couldn't change the ratio limit", "Не удалось сменить предел раздачи"),
             t,
             SeedLimits { ratio, ..t.share },
-            move |b| b.set_ratio(&h, to),
+            move |t| t.set_ratio(&h, to),
             cx,
         );
     }
@@ -503,7 +503,7 @@ impl DetailsView {
                     let h = h.clone();
                     this.fire(
                         L("Couldn't switch super seeding", "Не удалось переключить суперсид"),
-                        move |b| b.set_super_seeding(&h, !on),
+                        move |b| b.torrents().set_super_seeding(&h, !on),
                         cx,
                     );
                 }))
@@ -624,7 +624,7 @@ impl DetailsView {
                         ),
                         &of,
                         next,
-                        move |b| b.set_share_limits(&h, next),
+                        move |t| t.set_share_limits(&h, next),
                         cx,
                     );
                 }));
@@ -781,7 +781,7 @@ impl DetailsView {
                 ),
                 &of,
                 next,
-                move |b| b.set_share_limits(&h, next),
+                move |t| t.set_share_limits(&h, next),
                 cx,
             );
         });

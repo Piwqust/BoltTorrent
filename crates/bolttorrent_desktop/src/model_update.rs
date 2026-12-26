@@ -37,9 +37,17 @@ const FAILED: &str = "update-failed";
 /// The note that BoltTorrent was updated.
 const UPDATED: &str = "updated";
 
+/// New versions of BoltTorrent.
+#[derive(Default)]
+pub struct UpdatesState {
+    /// How the services say it stands.
+    pub view: UpdateView,
+    watch: UpdateWatch,
+}
+
 /// What the window remembers about updates besides the services' view.
 #[derive(Default)]
-pub struct UpdateWatch {
+struct UpdateWatch {
     /// How things stood before the look that is going on.
     phase: UpdatePhase,
     /// The person asked whether there is a newer version and has no answer yet.
@@ -51,9 +59,9 @@ pub struct UpdateWatch {
 impl AppModel {
     /// What there is to say of a newer version now (`views::update::say`).
     pub fn update_say(&self) -> Say {
-        let v = &self.update;
+        let v = &self.updates.view;
         let phase = match &v.phase {
-            UpdatePhase::Checking if v.found.is_some() => &self.update_watch.phase,
+            UpdatePhase::Checking if v.found.is_some() => &self.updates.watch.phase,
             now => now,
         };
         say(v, phase, self.update_mode())
@@ -61,9 +69,9 @@ impl AppModel {
 
     /// The services' news about a version.
     pub(crate) fn take_update(&mut self, v: UpdateView, cx: &mut Context<Self>) {
-        let old = std::mem::replace(&mut self.update, v.clone());
+        let old = std::mem::replace(&mut self.updates.view, v.clone());
         if v.phase != UpdatePhase::Checking {
-            self.update_watch.phase = v.phase.clone();
+            self.updates.watch.phase = v.phase.clone();
         }
         if let Some(tray) = cx.try_global::<crate::tray::Tray>() {
             tray.set_update(match self.update_say() {
@@ -72,8 +80,8 @@ impl AppModel {
             });
         }
         // Installed (the demo goes on without a restart), or taken back: nothing to show there.
-        if v.found.is_none() && self.news == Some(NewsOf::Update) {
-            self.news = None;
+        if v.found.is_none() && self.dialogs.news == Some(NewsOf::Update) {
+            self.dialogs.news = None;
         }
         if v.updated_from.is_some() && old.updated_from.is_none() {
             let text = Lf!(
@@ -91,14 +99,14 @@ impl AppModel {
             let more = ToastAction::new(L("What to do", "Что делать"), |m, cx| m.open_news(cx));
             self.toast_instead(FAILED, text, ToastTone::Error, None, Some(more), cx);
         }
-        if self.update_watch.asked && v.phase != UpdatePhase::Checking {
+        if self.updates.watch.asked && v.phase != UpdatePhase::Checking {
             self.answer_check(&v, cx);
         }
     }
 
     /// What «Проверить обновления» found: the news, where nothing else is open, or a note.
     fn answer_check(&mut self, v: &UpdateView, cx: &mut Context<Self>) {
-        self.update_watch.asked = false;
+        self.updates.watch.asked = false;
         self.dismiss_topic(CHECK, cx);
         if let Some(fault) = &v.fault {
             let again = ToastAction::new(L("Try again", "Повторить"), |m, cx| {
@@ -134,7 +142,7 @@ impl AppModel {
     /// in. From the disk image there is something to do first.
     pub fn open_news(&mut self, cx: &mut Context<Self>) {
         match self.update_say() {
-            Say::Nothing => self.news = Some(NewsOf::Current),
+            Say::Nothing => self.dialogs.news = Some(NewsOf::Current),
             Say::Trouble(Trouble::Image { can_move }, _) => self.ask_move(can_move),
             _ => self.show_news(cx),
         }
@@ -145,7 +153,7 @@ impl AppModel {
     pub fn show_news(&mut self, cx: &mut Context<Self>) {
         // It says at its foot what the note said.
         self.dismiss_topic(FAILED, cx);
-        self.news = Some(NewsOf::Update);
+        self.dialogs.news = Some(NewsOf::Update);
         cx.notify();
     }
 
@@ -153,12 +161,12 @@ impl AppModel {
     pub fn open_whats_new(&mut self, cx: &mut Context<Self>) {
         // The note that leads here has done its work.
         self.dismiss_topic(UPDATED, cx);
-        self.news = Some(NewsOf::Current);
+        self.dialogs.news = Some(NewsOf::Current);
         cx.notify();
     }
 
     pub fn close_news(&mut self, cx: &mut Context<Self>) {
-        self.news = None;
+        self.dialogs.news = None;
         cx.notify();
     }
 
@@ -169,7 +177,7 @@ impl AppModel {
 
     /// Settings → General, brought to a row of «Обновления».
     pub fn show_updates(&mut self, row: &str, cx: &mut Context<Self>) {
-        self.settings_start = Some(format!("jump:{row}"));
+        self.opens.settings = Some(format!("jump:{row}"));
         self.open_settings(true, Some(SettingsSection::General), cx);
     }
 
@@ -214,7 +222,7 @@ impl AppModel {
 
     /// BoltTorrent copies itself into Applications and opens from there once this one has quit.
     pub fn move_to_applications(&mut self, cx: &mut Context<Self>) {
-        let call = self.backend().move_to_applications();
+        let call = self.backend().updates().move_to_applications();
         let what = L(
             "Couldn't move BoltTorrent",
             "Не удалось переместить BoltTorrent",
@@ -230,17 +238,17 @@ impl AppModel {
         if self.update_say() != Say::Nothing {
             return self.open_news(cx);
         }
-        self.update_watch.asked = true;
+        self.updates.watch.asked = true;
         self.dismiss_topic(CHECK, cx);
         let text = L("Looking for a newer version…", "Ищем новую версию…");
         self.toast_instead(CHECK, text, ToastTone::Info, Some(60), None, cx);
-        if self.update.phase != UpdatePhase::Checking {
+        if self.updates.view.phase != UpdatePhase::Checking {
             self.check_update(cx);
         }
     }
 
     pub fn check_update(&mut self, cx: &mut Context<Self>) {
-        let call = self.backend().check_update();
+        let call = self.backend().updates().check();
         self.act(
             L("Couldn't check for updates", "Не удалось проверить обновления"),
             call,
@@ -250,7 +258,7 @@ impl AppModel {
     }
 
     pub fn download_update(&mut self, cx: &mut Context<Self>) {
-        let call = self.backend().download_update();
+        let call = self.backend().updates().download();
         self.act(
             L("Couldn't download the update", "Не удалось скачать обновление"),
             call,
@@ -260,7 +268,7 @@ impl AppModel {
     }
 
     pub fn cancel_update(&mut self, cx: &mut Context<Self>) {
-        let call = self.backend().cancel_update();
+        let call = self.backend().updates().cancel();
         self.act(L("Couldn't cancel", "Не удалось отменить"), call, cx)
             .detach();
     }
@@ -268,10 +276,10 @@ impl AppModel {
     /// Starts the installer of the downloaded version and quits; it starts BoltTorrent again, in
     /// the tray if that is where it was.
     pub fn install_update(&mut self, cx: &mut Context<Self>) {
-        if self.update.phase != UpdatePhase::Ready {
+        if self.updates.view.phase != UpdatePhase::Ready {
             return;
         }
-        let call = self.backend().install_update(!self.shown);
+        let call = self.backend().updates().install(!self.shown);
         let what = L("Couldn't start the update", "Не удалось начать обновление");
         self.then_quit(what, call, cx);
     }
@@ -392,12 +400,12 @@ impl AppModel {
             && !self.win.panels_up
             && !self.win.locked;
         if !unseen {
-            self.update_watch.hidden = None;
+            self.updates.watch.hidden = None;
             return;
         }
-        let since = *self.update_watch.hidden.get_or_insert_with(Instant::now);
+        let since = *self.updates.watch.hidden.get_or_insert_with(Instant::now);
         if self.may_update_alone(since.elapsed()) {
-            self.update_watch.hidden = None;
+            self.updates.watch.hidden = None;
             self.install_update(cx);
         }
     }
@@ -406,13 +414,13 @@ impl AppModel {
     /// of Settings, what a search found, a question), things that wait for the password, words
     /// typed into the filter.
     fn half_done(&self) -> bool {
-        self.gate.is_some() || self.modal_open() || !self.win.held.is_empty() || !self.search.is_empty()
+        self.adding.gate.is_some() || self.modal_open() || !self.win.held.is_empty() || !self.list.search.is_empty()
     }
 
     /// Whether the window, out of sight for `unseen`, may restart to update: nothing comes in,
     /// nothing is being checked, moved or watched, and nothing is left half done.
     pub(crate) fn may_update_alone(&self, unseen: Duration) -> bool {
-        let v = &self.update;
+        let v = &self.updates.view;
         let waits = v.phase == UpdatePhase::Ready
             && v.installed()
             && v.alone

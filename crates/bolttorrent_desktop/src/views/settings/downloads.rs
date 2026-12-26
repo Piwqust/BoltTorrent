@@ -94,7 +94,7 @@ impl SettingsView {
             ),
             cx,
             move |s| s.adding = shown.clone(),
-            move |b| b.set_adding(next),
+            move |b| b.settings().set_adding(next),
             move |this, cx| this.save_adding(cx, move |a| *a = carry(a, &new, &old)),
         );
     }

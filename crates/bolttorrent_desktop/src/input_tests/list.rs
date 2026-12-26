@@ -11,7 +11,7 @@ use crate::{
 };
 
 fn picked(w: &mut Win) -> Vec<String> {
-    w.read(|m| m.picked.clone())
+    w.read(|m| m.list.picked.clone())
 }
 
 pub(super) fn populate(w: &mut Win, count: usize) {
@@ -222,17 +222,17 @@ fn filtering_keeps_commands_on_visible_rows_only(cx: &mut TestAppContext) {
         assert_eq!(picked(&mut w), rows[rows.len() - 1..], "{look:?}");
         w.keys("alt-enter");
         // The one in sight: its own Options, no dialog for the hidden ones.
-        assert!(w.read(|m| m.editing.is_none()), "{look:?}");
+        assert!(w.read(|m| m.dialogs.editing.is_none()), "{look:?}");
         assert_eq!(selected(&mut w), Some(keep.clone()));
         w.keys("ctrl-f");
         w.keys("enter");
         assert_eq!(selected(&mut w), Some(keep.clone()));
         w.keys("delete");
-        assert_eq!(w.read(|m| m.removing.clone()), Some(vec![keep]));
+        assert_eq!(w.read(|m| m.dialogs.removing.clone()), Some(vec![keep]));
         w.keys("escape");
         w.keys("ctrl-f");
         w.type_text("no such torrent here");
-        assert_eq!(w.read(|m| m.search.clone()), "no such torrent here");
+        assert_eq!(w.read(|m| m.list.search.clone()), "no such torrent here");
         assert!(picked(&mut w).is_empty());
         assert!(selected(&mut w).is_none());
         w.keys("alt-enter");
@@ -259,7 +259,7 @@ fn reversing_shift_shrinks_the_range_and_plain_navigation_ends_it(cx: &mut TestA
             assert!(picked(&mut w).is_empty(), "{look:?} {key}");
         }
         w.keys("delete");
-        assert_eq!(w.read(|m| m.removing.clone()), Some(vec![rows[0].clone()]));
+        assert_eq!(w.read(|m| m.dialogs.removing.clone()), Some(vec![rows[0].clone()]));
     }
 }
 
@@ -300,7 +300,7 @@ fn inverting_everything_leaves_nothing_for_delete(cx: &mut TestAppContext) {
         let mut w = open(cx, look);
         select_all(&mut w, look);
         w.keys("ctrl-shift-a delete");
-        assert!(w.read(|m| m.removing.is_none()), "{look:?}");
+        assert!(w.read(|m| m.dialogs.removing.is_none()), "{look:?}");
         assert!(picked(&mut w).is_empty());
         assert!(selected(&mut w).is_none());
         w.keys("ctrl-shift-a");
@@ -333,7 +333,7 @@ fn ctrl_click_drops_a_row_and_shift_click_uses_the_same_anchor_as_keys(cx: &mut 
         assert_eq!(selected(&mut w).as_ref(), Some(&rows[0]));
         click(&mut w, 0, true);
         w.keys("delete");
-        assert!(w.read(|m| m.removing.is_none()), "{look:?}");
+        assert!(w.read(|m| m.dialogs.removing.is_none()), "{look:?}");
     }
 }
 
@@ -352,7 +352,7 @@ fn search_in_a_short_list_selects_the_first_match_on_enter(cx: &mut TestAppConte
         w.keys("ctrl-f");
         w.type_text("no such torrent");
         w.keys("enter");
-        assert_eq!(w.read(|m| m.search.clone()), "no such torrent", "{look:?}");
+        assert_eq!(w.read(|m| m.list.search.clone()), "no such torrent", "{look:?}");
         w.keys("ctrl-a");
         w.type_text(&hashes[1]);
         w.keys("enter ctrl-c");
@@ -361,7 +361,7 @@ fn search_in_a_short_list_selects_the_first_match_on_enter(cx: &mut TestAppConte
         assert_eq!(w.clipboard(), Some(name));
         w.keys("ctrl-f");
         w.type_text(&hashes[0]);
-        assert_eq!(w.read(|m| m.search.clone()), hashes[0]);
+        assert_eq!(w.read(|m| m.list.search.clone()), hashes[0]);
     }
 }
 
@@ -370,9 +370,9 @@ fn a_dialog_losing_its_last_torrent_releases_the_window(cx: &mut TestAppContext)
     let mut w = open(cx, Look::Tablo);
     let rows = select_all(&mut w, Look::Tablo);
     w.keys("escape home shift-down delete");
-    assert!(w.read(|m| m.removing.is_some()));
+    assert!(w.read(|m| m.dialogs.removing.is_some()));
     shrink_to(&mut w, &rows[1..]);
-    assert_eq!(w.read(|m| m.removing.clone()), Some(vec![rows[1].clone()]));
+    assert_eq!(w.read(|m| m.dialogs.removing.clone()), Some(vec![rows[1].clone()]));
     shrink_to(&mut w, &rows[2..]);
     assert!(!w.read(|m| m.modal_open()));
     assert!(picked(&mut w).is_empty());
@@ -393,7 +393,7 @@ fn a_dialog_losing_its_last_torrent_releases_the_window(cx: &mut TestAppContext)
     assert!(!w.read(|m| m.modal_open()));
     w.keys("ctrl-f");
     w.type_text("back");
-    assert_eq!(w.read(|m| m.search.clone()), "back");
+    assert_eq!(w.read(|m| m.list.search.clone()), "back");
 }
 
 #[gpui_kit::test]
@@ -435,7 +435,7 @@ fn row_menu_outside_the_range_retargets_delete(cx: &mut TestAppContext) {
         assert!(picked(&mut w).is_empty());
         w.keys("delete");
         assert_eq!(
-            w.read(|m| m.removing.clone()),
+            w.read(|m| m.dialogs.removing.clone()),
             Some(vec![rows[2].clone()]),
             "{look:?} {view:?}"
         );
@@ -540,7 +540,7 @@ fn resume_all_keeps_the_limits_of_finished_downloads(cx: &mut TestAppContext) {
         assert_eq!(now[0], StateName::Done, "{look:?}");
         assert_ne!(now[1], StateName::Paused, "{look:?}");
         assert_eq!(limit(&mut w), before);
-        let toasts = |w: &mut Win| w.read(|m| m.toasts.iter().map(|t| t.text.clone()).collect::<Vec<_>>());
+        let toasts = |w: &mut Win| w.read(|m| m.toaster.toasts.iter().map(|t| t.text.clone()).collect::<Vec<_>>());
         assert!(toasts(&mut w).iter().all(|t| !t.contains("no limit")));
 
         assert_eq!(asked(&mut w), None, "nothing was asked for the ones at their limits");
@@ -640,8 +640,8 @@ fn the_question_leads_to_the_limit_itself(cx: &mut TestAppContext) {
         w.click_at("confirm-other");
         assert_eq!(asked(&mut w), None);
         let options = |m: &AppModel| match look {
-            Look::Tablo => m.details_shown(&done) && m.panel_tab == DetailsTab::Options,
-            Look::Classic => m.pane_tab == PaneTab::Options,
+            Look::Tablo => m.details_shown(&done) && m.panes.panel_tab == DetailsTab::Options,
+            Look::Classic => m.panes.pane_tab == PaneTab::Options,
         };
         assert!(w.read(options), "{look:?}");
         assert_eq!(states(&mut w, &[done]), [StateName::Done]);
@@ -700,7 +700,7 @@ fn a_download_says_that_its_files_are_moved(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     let done = downloads_in(&mut w, &[StateName::Done]).remove(0);
     w.update_model(|m, cx| {
-        let call = m.backend().move_storage(&done, "E:\\New".into());
+        let call = m.backend().files().move_storage(&done, "E:\\New".into());
         m.act("", call, cx).detach();
     });
     let row = w.read(|m| m.torrent(&done).unwrap().clone());
@@ -763,7 +763,7 @@ fn a_torrent_shown_from_elsewhere_gets_through_the_filters(cx: &mut TestAppConte
         let h = hash.clone();
         w.update_model(|m, cx| m.open_details(Some(h), None, cx));
         assert_eq!(selected(&mut w).as_ref(), Some(&hash), "{look:?}");
-        assert!(w.read(|m| m.search.is_empty() && m.reveal_row.is_none()));
+        assert!(w.read(|m| m.list.search.is_empty() && m.list.reveal_row.is_none()));
         row_center(&mut w, &hash);
         // A filter that does not hide it stays.
         let name = w.read(|m| m.torrent(&hash).unwrap().name.clone());
@@ -771,6 +771,6 @@ fn a_torrent_shown_from_elsewhere_gets_through_the_filters(cx: &mut TestAppConte
         w.update_model(|m, cx| m.set_search(n, cx));
         let h = hash.clone();
         w.update_model(|m, cx| m.show_in_list(h, cx));
-        assert_eq!(w.read(|m| m.search.clone()), name, "{look:?}");
+        assert_eq!(w.read(|m| m.list.search.clone()), name, "{look:?}");
     }
 }

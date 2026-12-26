@@ -10,6 +10,20 @@ const FREE_EVERY: Duration = Duration::from_secs(30);
 /// Settings → General's row that brings qBittorrent's torrents over (`AppModel::open_qb_import`).
 pub const QB_ROW: &str = "set-qb-import";
 
+/// What was last heard of the folders and of qBittorrent, and when it was asked.
+#[derive(Default)]
+pub struct FoldersSeen {
+    /// The free space of the download folder's disk, for the line over the empty Intake
+    /// (`free_space_of`): the folder asked about, the answer once it came, when it was asked.
+    free: Option<(String, Option<u64>, std::time::Instant)>,
+    /// The remembered folder of the add dialogs and whether it was there at the last look
+    /// (`check_add_folder`).
+    add_there: Option<(String, bool)>,
+    /// Torrents of qBittorrent on this computer that are not here yet, for the line over the
+    /// empty Intake (`qb_waiting`), and when it was asked.
+    qb_fresh: Option<(usize, std::time::Instant)>,
+}
+
 impl AppModel {
     /// The tray's finished download: its folder in Explorer, as the notification's «Открыть
     /// папку» does.
@@ -17,7 +31,7 @@ impl AppModel {
         let Some(folder) = self.torrent(hash).map(|t| t.folder.clone()) else {
             return;
         };
-        let call = self.backend.reveal(&folder);
+        let call = self.backend.disks().reveal(&folder);
         self.act(
             L("Couldn't open the folder", "Не удалось открыть папку"),
             call,
@@ -62,15 +76,15 @@ impl AppModel {
         if self.prefs.qb_declined {
             return 0;
         }
-        let (known, fresh) = match self.qb_fresh {
+        let (known, fresh) = match self.folders.qb_fresh {
             Some((n, at)) => (n, at.elapsed() < FREE_EVERY),
             None => (0, false),
         };
         if !fresh {
-            self.qb_fresh = Some((known, std::time::Instant::now()));
-            let call = self.backend.qb_look();
+            self.folders.qb_fresh = Some((known, std::time::Instant::now()));
+            let call = self.backend.backup().qb_look();
             cx.after_ok(call, move |m, look, cx| {
-                if let Some((n, _)) = m.qb_fresh.as_mut()
+                if let Some((n, _)) = m.folders.qb_fresh.as_mut()
                     && *n != look.fresh
                 {
                     *n = look.fresh;
@@ -99,23 +113,23 @@ impl AppModel {
 
     /// «Перенести…»: Settings → General, brought to the row that does it and lit.
     pub fn open_qb_import(&mut self, cx: &mut Context<Self>) {
-        self.settings_start = Some(format!("jump:{QB_ROW}"));
+        self.opens.settings = Some(format!("jump:{QB_ROW}"));
         self.open_settings(true, Some(SettingsSection::General), cx);
     }
 
     /// The free space on `folder`'s disk as last answered (`None` until the first answer);
     /// asked again when the folder changes or the answer is half a minute old.
     pub fn free_space_of(&mut self, folder: &str, cx: &mut Context<Self>) -> Option<u64> {
-        let (known, fresh) = match &self.free {
+        let (known, fresh) = match &self.folders.free {
             Some((f, v, at)) if f == folder => (*v, at.elapsed() < FREE_EVERY),
             _ => (None, false),
         };
         if !fresh {
-            self.free = Some((folder.to_owned(), known, std::time::Instant::now()));
-            let call = self.backend.free_space(folder);
+            self.folders.free = Some((folder.to_owned(), known, std::time::Instant::now()));
+            let call = self.backend.disks().free_space(folder);
             let asked = folder.to_owned();
             cx.after_ok(call, move |m, v, cx| {
-                if let Some((f, old, _)) = m.free.as_mut()
+                if let Some((f, old, _)) = m.folders.free.as_mut()
                     && *f == asked
                     && *old != v
                 {
@@ -132,7 +146,7 @@ impl AppModel {
     pub fn add_folder(&self, auto: bool) -> String {
         let default_dir = self.app.as_ref().map_or("", |a| a.download_dir.as_str());
         let there = |f: &str| {
-            self.add_folder_there
+            self.folders.add_there
                 .as_ref()
                 .is_some_and(|(seen, there)| seen == f && *there)
         };
@@ -148,7 +162,7 @@ impl AppModel {
         let path = if self.is_demo() {
             None
         } else {
-            self.prefs_path.as_deref()
+            self.prefs_file.path.as_deref()
         };
         let saved = self
             .prefs
@@ -156,7 +170,7 @@ impl AppModel {
         let ok = saved.is_ok();
         self.prefs_saved(saved, cx);
         if ok {
-            self.add_folder_there = None;
+            self.folders.add_there = None;
             self.check_add_folder(cx);
             cx.notify();
         }
@@ -181,7 +195,7 @@ impl AppModel {
                 .as_ref()
                 .is_some_and(|last| last.folder == folder)
             {
-                m.add_folder_there = Some((folder, there));
+                m.folders.add_there = Some((folder, there));
             }
         });
     }
@@ -198,7 +212,7 @@ impl AppModel {
         };
         self.keep(|path| last.save_to(path), cx);
         // A torrent was just added there: it is there.
-        self.add_folder_there = Some((last.folder.clone(), true));
+        self.folders.add_there = Some((last.folder.clone(), true));
         self.prefs.last_download = Some(last);
         self.note_folder(folder, cx);
         cx.notify();

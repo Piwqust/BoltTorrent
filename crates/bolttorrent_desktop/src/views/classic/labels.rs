@@ -127,7 +127,7 @@ impl ClassicView {
         row_actions::batch(
             &self.model,
             L("Couldn't save it", "Не удалось сохранить"),
-            |b| b.set_torrents_meta(edits),
+            |t| t.set_torrents_meta(edits),
             ok,
             cx,
         );
@@ -338,7 +338,7 @@ impl ClassicView {
                 if self.category.as_ref() == Some(&from) {
                     self.category = Some(text.clone());
                 }
-                let call = self.model.read(cx).backend().rename_category(&from, &text);
+                let call = self.model.read(cx).backend().settings().rename_category(&from, &text);
                 self.model.update(cx, |m, cx| {
                     m.act(
                         L("Couldn't rename the category", "Не удалось переименовать категорию")
@@ -385,7 +385,7 @@ impl ClassicView {
                 Lane::Settings,
                 L("Couldn't save the categories", "Не удалось сохранить категории"),
                 move |s| s.categories = shown.clone(),
-                move |b| b.set_categories(next),
+                move |b| b.settings().set_categories(next),
                 cx,
             );
         });
@@ -421,7 +421,7 @@ impl ClassicView {
             .collect();
         self.undo_toast(text, cx, move |m, cx| {
             let (old, filed) = (old.clone(), filed.clone());
-            let call = m.backend().restore_categories(old, filed);
+            let call = m.backend().settings().restore_categories(old, filed);
             m.act(
                 L("Couldn't bring it back", "Не удалось вернуть").to_owned(),
                 call,
@@ -455,7 +455,7 @@ impl ClassicView {
             row_actions::batch_in(
                 m,
                 L("Couldn't bring it back", "Не удалось вернуть"),
-                |b| b.set_torrents_meta(back),
+                |t| t.set_torrents_meta(back),
                 None,
                 cx,
             );

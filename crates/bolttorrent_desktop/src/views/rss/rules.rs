@@ -242,9 +242,9 @@ pub(super) fn rule_line(r: &RssRule) -> String {
 
 impl RssView {
     pub(super) fn load_rules(&mut self, cx: &mut Context<Self>) {
-        let start = self.model.update(cx, |m, _| m.rss_start.take());
-        let b = self.model.read(cx).backend();
-        let call = Box::pin(futures::future::try_join(b.rss_rules(), b.rss_options()));
+        let start = self.model.update(cx, |m, _| m.opens.rss.take());
+        let api = self.model.read(cx).backend().rss();
+        let call = Box::pin(futures::future::try_join(api.rules(), api.options()));
         let era = self.era;
         self.run(L("Couldn't read the rules", "Не удалось прочитать правила"), call, cx, move |this, r, cx| {
             let Some((rules, options)) = r else { return };
@@ -269,7 +269,7 @@ impl RssView {
                 }
                 (Some("more"), _) => this.like_first = true,
                 (Some(way @ ("found" | "unanswered")), _) => this.model.update(cx, |m, _| {
-                    m.rss_like = Some(LikeFrom {
+                    m.opens.rss_like = Some(LikeFrom {
                         title: "The Lighthouse S01E04 1080p WEB".into(),
                         search: Some(NewFeed {
                             url: format!("http://127.0.0.1:9117/{way}?t=search&q=The+Lighthouse"),
@@ -291,7 +291,7 @@ impl RssView {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
     ) {
-        let call = self.model.read(cx).backend().rss_set_rules(next.clone());
+        let call = self.model.read(cx).backend().rss().set_rules(next.clone());
         self.run(L("Couldn't save the rules", "Не удалось сохранить правила"), call, cx, move |this, ok, cx| {
             if ok.is_none() {
                 this.draft.iter_mut().for_each(|d| d.busy = false);
@@ -354,7 +354,7 @@ impl RssView {
         }
         s.look = Look::Asked;
         let url = s.feed.url.clone();
-        let call = self.model.read(cx).backend().rss_look(url.clone());
+        let call = self.model.read(cx).backend().rss().look(url.clone());
         cx.after(call, move |this, had, cx| {
             let search = this.draft.as_mut().and_then(|d| d.search.as_mut());
             let Some(s) = search.filter(|s| s.feed.url == url && matches!(s.look, Look::Asked)) else {
@@ -464,7 +464,7 @@ impl RssView {
         if let Some(f) = self.feeds.iter().flatten().find(|f| f.url == s.feed.url) {
             return self.keep_draft(RssRule { feeds: vec![f.id.clone()], ..rule }, None, cx);
         }
-        let call = self.model.read(cx).backend().rss_add_feed(s.feed.url.clone(), Some(s.feed.name.clone()));
+        let call = self.model.read(cx).backend().rss().add_feed(s.feed.url.clone(), Some(s.feed.name.clone()));
         self.run(L("Couldn't add the feed", "Не удалось добавить ленту"), call, cx, move |this, id, cx| match id {
             Some(id) => this.keep_draft(RssRule { feeds: vec![id.clone()], ..rule }, Some(id), cx),
             None => this.draft.iter_mut().for_each(|d| d.busy = false),
@@ -514,7 +514,7 @@ impl RssView {
                     let Some(feed) = made.filter(|f| !this.rules.iter().flatten().any(|r| r.feeds.contains(f))) else {
                         return;
                     };
-                    let call = this.model.read(cx).backend().rss_remove_feed(&feed);
+                    let call = this.model.read(cx).backend().rss().remove_feed(&feed);
                     this.run(L("Couldn't remove the feed", "Не удалось удалить ленту"), call, cx, |_, _, _| {});
                 });
             });
@@ -570,7 +570,7 @@ impl RssView {
                 _ => return,
             };
             let task = model.update(cx, |m, cx| {
-                let call = m.backend().rss_rules_to_qb(rules);
+                let call = m.backend().rss().rules_to_qb(rules);
                 m.act(what, call, cx)
             });
             let Some(text) = task.await else { return };
@@ -627,7 +627,7 @@ impl RssView {
                 }
             };
             let task = model.update(cx, |m, cx| {
-                let call = m.backend().rss_rules_from_qb(text);
+                let call = m.backend().rss().rules_from_qb(text);
                 m.act(what, call, cx)
             });
             let Some(rules) = task.await else { return };
@@ -652,7 +652,7 @@ impl RssView {
     }
 
     fn set_options(&mut self, next: RssOptions, cx: &mut Context<Self>) {
-        let call = self.model.read(cx).backend().set_rss_options(next.clone());
+        let call = self.model.read(cx).backend().rss().set_options(next.clone());
         self.options = Some(next);
         self.run(L("Couldn't save the settings", "Не удалось сохранить настройки"), call, cx, |this, ok, cx| {
             if ok.is_none() {
