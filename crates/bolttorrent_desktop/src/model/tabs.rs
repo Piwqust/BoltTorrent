@@ -259,15 +259,15 @@ impl AppModel {
 
     /// Picks a stretch of the graph and asks the engine what moved in it.
     pub fn set_brush(&mut self, brush: Option<Brush>, cx: &mut Context<Self>) {
-        self.brush = brush;
-        self.shares = None;
+        self.charts.brush = brush;
+        self.charts.shares = None;
         cx.notify();
         let Some(b) = brush else { return };
         let call = self.backend.stats().window(self.chart_span(), b.from, b.to);
         cx.after_ok(call, move |m, shares, cx| {
             // Drop a late answer for a band that was moved meanwhile.
-            if m.brush == Some(b) {
-                m.shares = Some(shares);
+            if m.charts.brush == Some(b) {
+                m.charts.shares = Some(shares);
                 cx.notify();
             }
         });

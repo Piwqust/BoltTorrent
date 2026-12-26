@@ -101,9 +101,9 @@ impl MonthPictureView {
         let m = self.model.read(cx);
         let now = crate::clock::local();
         let clock = f64::from(chrono::Timelike::num_seconds_from_midnight(&now)) / 3600.;
-        let h = History::new(&m.daily, &m.daily_archive, now.date_naive()).at(clock);
+        let h = History::new(&m.charts.daily, &m.charts.daily_archive, now.date_naive()).at(clock);
         let torrents = m.snap.as_deref().map_or(&[][..], |s| s.torrents.as_slice());
-        let facts = month::facts(&h, &m.given.months, torrents, wanted);
+        let facts = month::facts(&h, &m.charts.given.months, torrents, wanted);
         let name = facts.top.as_ref().ok().map(|t| t.name.as_str());
         self.unwritable = name.is_some_and(|name| picture::drawable(name).is_none());
         let named = (name.is_some() && !self.unwritable).then(|| Sheet::new(&facts, true));

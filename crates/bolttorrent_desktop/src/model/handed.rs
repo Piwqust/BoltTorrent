@@ -82,7 +82,7 @@ impl AppModel {
     /// and for now every torrent says that it is starting. One without an adapter waits for it, and is as it
     /// will be.
     pub(crate) fn still_coming(&self) -> bool {
-        !self.daily_read || self.snap.as_deref().is_some_and(|s| {
+        !self.charts.days_known() || self.snap.as_deref().is_some_and(|s| {
             let any = |kind| s.torrents.iter().any(|t| t.kind == kind);
             (any(Kind::Air) && matches!(s.link, Link::Starting { .. }))
                 || (any(Kind::Intake)

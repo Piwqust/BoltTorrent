@@ -512,7 +512,7 @@ impl Render for HeroView {
         // the keyboard it is simply there.
         let bubbled = {
             let m = self.model.read(cx);
-            m.brush.is_some() && m.history_of(m.chart_span()).is_some() && self.drag.is_none()
+            m.charts.brush.is_some() && m.history_of(m.chart_span()).is_some() && self.drag.is_none()
         };
         let bubble_v = motion::tween_unless(
             window,
@@ -598,7 +598,7 @@ impl Render for HeroView {
                 if this.close_menu(window, cx) {
                     return;
                 }
-                let brushed = this.model.read(cx).brush.is_some();
+                let brushed = this.model.read(cx).charts.brush.is_some();
                 if brushed || this.anchor.is_some() {
                     this.anchor = None;
                     this.model.update(cx, |m, cx| m.set_brush(None, cx));

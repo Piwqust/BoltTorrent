@@ -485,7 +485,7 @@ fn the_sidebars_graph_takes_another_time_and_height(cx: &mut TestAppContext) {
     assert!(w.read(|m| m.history_of(ChartSpan::Day).is_some()));
     assert_eq!(menu(&mut w, "down down enter"), Some(ChartSpan::HalfHour));
     assert_eq!(menu(&mut w, "down enter"), None);
-    assert!(w.read(|m| m.trends.is_empty()), "nothing is kept for a graph nobody sees");
+    assert!(w.read(|m| m.charts.trends.is_empty()), "nothing is kept for a graph nobody sees");
 
     let edge = gpui_kit::point(card.center().x, card.top());
     let none = Modifiers::none();

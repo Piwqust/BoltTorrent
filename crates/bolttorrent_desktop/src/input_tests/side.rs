@@ -45,7 +45,7 @@ impl Win {
 fn band_middle(w: &mut Win) -> f32 {
     let (b, end, span) = w.read(|m| {
         let span = m.chart_span();
-        (m.brush.expect("picked"), m.history_of(span).unwrap().end_unix, span)
+        (m.charts.brush.expect("picked"), m.history_of(span).unwrap().end_unix, span)
     });
     let chart = w.place_of("hero-chart");
     let start = (end / span.step() * span.step() + span.step()) as f32 - span.secs() as f32;
@@ -107,27 +107,27 @@ fn the_bubble_stays_over_its_stretch_at_every_width(cx: &mut TestAppContext) {
 fn a_stretch_that_left_the_chart_is_let_go(cx: &mut TestAppContext) {
     let demo = std::sync::Arc::new(DemoBackend::without_clock(DemoOptions::default()));
     let mut w = open_on(cx, Look::Tablo, demo.clone(), Prefs::default(), StartOptions::default());
-    w.wait(|m| m.history.is_some());
+    w.wait(|m| m.charts.history.is_some());
     w.sized(1430., 766.);
     w.drag_chart(0.004, 0.03);
-    let b = w.read(|m| m.brush).expect("picked");
-    let secs = w.read(|m| m.history.as_ref().unwrap().end_unix) - b.from;
+    let b = w.read(|m| m.charts.brush).expect("picked");
+    let secs = w.read(|m| m.charts.history.as_ref().unwrap().end_unix) - b.from;
     let left = 1800 - secs + (b.to - b.from);
     for _ in 0..left / 2 {
         demo.tick();
     }
-    w.wait(move |m| m.history.as_ref().unwrap().end_unix >= b.from + secs + left / 2);
+    w.wait(move |m| m.charts.history.as_ref().unwrap().end_unix >= b.from + secs + left / 2);
     w.frames(3);
-    if w.read(|m| m.brush.is_some()) {
+    if w.read(|m| m.charts.brush.is_some()) {
         let (bubble, chart) = (w.place_of("hero-bubble"), w.place_of("hero-chart"));
         assert!(bubble.left() >= chart.left() - px(10.), "{bubble:?}");
     }
     for _ in 0..left {
         demo.tick();
     }
-    w.wait(|m| m.brush.is_none());
+    w.wait(|m| m.charts.brush.is_none());
     w.frames(3);
-    assert!(!w.drawn("hero-bubble") && w.read(|m| m.shares.is_none()));
+    assert!(!w.drawn("hero-bubble") && w.read(|m| m.charts.shares.is_none()));
 }
 
 /// An open menu of a tile has a place of its own in the window: it does not stay there when the window
@@ -273,13 +273,13 @@ fn a_quiet_snapshot_does_not_draw_the_column(cx: &mut TestAppContext) {
     let told = std::rc::Rc::new(std::cell::Cell::new(0));
     let count = told.clone();
     let _sub = w.cx.update(|_, cx| cx.observe(&side, move |_, _| count.set(count.get() + 1)));
-    let before = w.read(|m| m.history.as_ref().map(|h| h.end_unix));
+    let before = w.read(|m| m.charts.history.as_ref().map(|h| h.end_unix));
     for _ in 0..10 {
         demo.tick();
         w.settle();
         w.frames(1);
     }
-    assert!(w.read(|m| m.history.as_ref().map(|h| h.end_unix)) > before, "time went on");
+    assert!(w.read(|m| m.charts.history.as_ref().map(|h| h.end_unix)) > before, "time went on");
     assert!(told.get() <= 1, "drawn {} times in ten quiet seconds", told.get());
     // Over a line it is drawn for that line, and when the plate has come in no more.
     let at = w.place_of("side-done-0").center();

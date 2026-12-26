@@ -60,7 +60,7 @@ impl HeroView {
         let list = m.torrents_of(mode);
         let queue = Queue::of(list.iter().copied());
         let copies = list.iter().fold((0u64, 0u64), |(a, b), t| (a + t.uploaded_bytes, b + t.total_bytes));
-        let day = m.daily.iter().find(|d| d.date == today_key());
+        let day = m.charts.daily.iter().find(|d| d.date == today_key());
         let today = day.map_or(0, |d| if mode == Kind::Air { d.air_up() } else { d.down });
         let after = m.app.as_ref().map_or(AfterDone::Nothing, |a| a.after_done);
         let mut with_chart = order.contains(&Tile::Speed);

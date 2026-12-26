@@ -238,7 +238,7 @@ impl AppModel {
             self.prefs.charts.pane_all = true;
             self.load_trends(cx);
         }
-        if let (Some((a, b)), Some(h)) = (o.brush, &self.history) {
+        if let (Some((a, b)), Some(h)) = (o.brush, &self.charts.history) {
             let end = h.end_unix;
             let brush = Brush {
                 from: end.saturating_sub(a * 60),

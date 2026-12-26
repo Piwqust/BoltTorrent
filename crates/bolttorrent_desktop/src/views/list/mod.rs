@@ -628,9 +628,9 @@ impl ListView {
             search: m.search.clone(),
             selected: m.selected.get(mode).clone(),
             picked: m.picked.clone(),
-            brush: m.brush.is_some(),
+            brush: m.charts.brush.is_some(),
             shares: m
-                .shares
+                .charts.shares
                 .as_ref()
                 .map(|v| v.iter().map(|s| (s.info_hash.clone(), s.clone())).collect()),
             all,

@@ -147,7 +147,7 @@ impl HeatmapView {
     /// What changes in the picture: the shade of each day, and the sums in words.
     fn shown(&self, cx: &Context<Self>) -> Shown {
         let m = self.model.read(cx);
-        let cells = cells(&m.daily, m.mode == Kind::Air, crate::clock::local().date_naive());
+        let cells = cells(&m.charts.daily, m.mode == Kind::Air, crate::clock::local().date_naive());
         let steps = steps(&cells);
         let sum = |v: u64| bytes(v);
         Shown {
@@ -179,7 +179,7 @@ impl Render for HeatmapView {
         }
         let m = self.model.read(cx);
         let up = m.mode == Kind::Air;
-        let cells = cells(&m.daily, up, crate::clock::local().date_naive());
+        let cells = cells(&m.charts.daily, up, crate::clock::local().date_naive());
         let steps = steps(&cells);
         let last = last_day(&cells);
         let total: u64 = cells.iter().filter_map(|c| c.v).sum();

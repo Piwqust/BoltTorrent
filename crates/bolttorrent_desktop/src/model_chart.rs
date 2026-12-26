@@ -1,14 +1,51 @@
-//! The long history behind the speed charts: what span each chart shows, and a copy of the
-//! engine's history for it that grows with every second the window hears of.
+//! What the charts and Statistics draw (`ChartsState`), and the long history behind the speed charts:
+//! what span each chart shows, and a copy of the engine's history for it that grows with every second
+//! the window hears of.
+
+use std::sync::Arc;
 
 use gpui_kit::Context;
 
 use crate::views::after::After as _;
 use crate::{
-    api::{ChartSpan, History, Sample, Snapshot},
+    api::{ChartSpan, DailyHistory, DayTotal, GivenBy, History, Sample, Snapshot, WindowShare},
     i18n::{L, Lf},
-    model::AppModel,
+    model::{AppModel, Brush},
 };
+
+/// The engine's histories as the window has them, and the stretch picked in one.
+#[derive(Default)]
+pub struct ChartsState {
+    /// The last half hour, second by second.
+    pub history: Option<History>,
+    /// The longer histories the charts show now, and how many times a chart was asked for another
+    /// one.
+    pub(crate) trends: Vec<(ChartSpan, History)>,
+    turn: u32,
+    pub brush: Option<Brush>,
+    /// What each torrent moved in that stretch.
+    pub shares: Option<Vec<WindowShare>>,
+    pub daily: Vec<DayTotal>,
+    /// It was read at least once.
+    daily_read: bool,
+    pub daily_archive: bolttorrent_core::DailyArchive,
+    /// What each torrent gave in the last days and by the month.
+    pub given: Arc<GivenBy>,
+}
+
+impl ChartsState {
+    pub(crate) fn take_daily(&mut self, daily: DailyHistory) {
+        self.daily = daily.days;
+        self.daily_read = true;
+        self.daily_archive = daily.archive;
+        self.given = Arc::new(daily.given);
+    }
+
+    /// The days came at least once: what they show is so, and not only empty.
+    pub(crate) fn days_known(&self) -> bool {
+        self.daily_read
+    }
+}
 
 /// A chart that keeps a span of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,9 +91,9 @@ impl AppModel {
     /// The history of a span; none until the engine gave it.
     pub fn history_of(&self, span: ChartSpan) -> Option<&History> {
         if span == ChartSpan::HalfHour {
-            return self.history.as_ref();
+            return self.charts.history.as_ref();
         }
-        self.trends.iter().find(|(s, _)| *s == span).map(|(_, h)| h)
+        self.charts.trends.iter().find(|(s, _)| *s == span).map(|(_, h)| h)
     }
 
     /// The spans past the half hour some chart shows.
@@ -74,19 +111,19 @@ impl AppModel {
     /// Shows another span in a chart, and keeps it for the next start. The chart changes once
     /// its history is here, so it never blinks empty in between.
     pub fn set_chart(&mut self, at: ChartAt, span: Option<ChartSpan>, cx: &mut Context<Self>) {
-        self.chart_turn += 1;
-        let turn = self.chart_turn;
+        self.charts.turn += 1;
+        let turn = self.charts.turn;
         let Some(long) = span.filter(|s| self.history_of(*s).is_none()) else {
             return self.show_chart(at, span, cx);
         };
         let call = self.backend().stats().history(long);
         cx.after(call, move |m, got, cx| {
-            if m.chart_turn != turn {
+            if m.charts.turn != turn {
                 return;
             }
             match got {
                 Ok(h) => {
-                    m.trends.push((long, h));
+                    m.charts.trends.push((long, h));
                     m.show_chart(at, span, cx);
                 }
                 Err(e) => m.failed(
@@ -103,7 +140,7 @@ impl AppModel {
         match at {
             ChartAt::Tile => {
                 let span = span.unwrap_or_default();
-                if charts.tile != span && self.brush.is_some() {
+                if charts.tile != span && self.charts.brush.is_some() {
                     // The stretch was picked on another scale.
                     self.set_brush(None, cx);
                 }
@@ -113,7 +150,7 @@ impl AppModel {
             ChartAt::Side => charts.side = span,
         }
         let wanted = self.long_spans();
-        self.trends.retain(|(s, _)| wanted.contains(s));
+        self.charts.trends.retain(|(s, _)| wanted.contains(s));
         self.keep_charts(cx);
     }
 
@@ -138,9 +175,9 @@ impl AppModel {
                 if !m.long_spans().contains(&span) {
                     return;
                 }
-                match m.trends.iter_mut().find(|(s, _)| *s == span) {
+                match m.charts.trends.iter_mut().find(|(s, _)| *s == span) {
                     Some((_, old)) => *old = h,
-                    None => m.trends.push((span, h)),
+                    None => m.charts.trends.push((span, h)),
                 }
                 cx.notify();
             });
@@ -153,13 +190,13 @@ impl AppModel {
         // The stretch picked has left the chart: the list lets go of it too.
         let span = self.chart_span();
         let start = (smp.at_unix / span.step() * span.step()).saturating_sub(span.secs() - span.step());
-        if self.brush.is_some_and(|b| b.to < start) {
+        if self.charts.brush.is_some_and(|b| b.to < start) {
             self.set_brush(None, cx);
         }
-        if self.trends.iter().any(|(_, h)| smp.at_unix + 5 < h.end_unix) {
+        if self.charts.trends.iter().any(|(_, h)| smp.at_unix + 5 < h.end_unix) {
             return self.load_trends(cx);
         }
-        for (_, h) in &mut self.trends {
+        for (_, h) in &mut self.charts.trends {
             add_second(h, &smp);
         }
     }

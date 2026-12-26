@@ -545,10 +545,10 @@ pub(super) struct Today {
 impl Today {
     pub(super) fn of(m: &AppModel) -> Self {
         let air = m.mode == Kind::Air;
-        let day = m.daily.iter().find(|d| d.date == today_key());
+        let day = m.charts.daily.iter().find(|d| d.date == today_key());
         Today {
             today: day.map_or(0, |d| if air { d.air_up() } else { d.down }),
-            week: glance::week(&m.daily, crate::clock::local().date_naive(), air),
+            week: glance::week(&m.charts.daily, crate::clock::local().date_naive(), air),
             air,
         }
     }

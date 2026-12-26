@@ -38,8 +38,8 @@ use crate::{
     api::{
         AfterDone, AppSettings, Award, AwardState, Backend, BackendEvent, Call, ChartSpan,
         DailyHistory,
-        DayTotal, EngineEvent, EngineOptions, EngineSettings, EventKind, History, Kind, Link,
-        LogLine, Snapshot, Source, SpeedMode, StateName, ThemePref, Torrent, WindowShare,
+        EngineEvent, EngineOptions, EngineSettings, EventKind, History, Kind, Link,
+        LogLine, Snapshot, Source, SpeedMode, StateName, ThemePref, Torrent,
     },
     appearance::Appearance,
     format::{duration, speed},
@@ -51,6 +51,7 @@ use crate::{
     views::update::news::NewsOf,
 };
 
+use crate::model_chart::ChartsState;
 use types::{PerKind, cleared_text, power_message};
 pub use types::{
     Brush, DetailsTab, Filter, Gate, LikeFrom, NewFeed, Order, PaneTab, RaisePanel, SettingsFile,
@@ -70,24 +71,13 @@ const LOG_LINES: usize = 2000;
 pub struct AppModel {
     backend: Arc<dyn Backend>,
     pub snap: Option<Arc<Snapshot>>,
-    /// The last half hour, second by second.
-    pub history: Option<History>,
-    /// The longer histories the charts show now (`model_chart.rs`), and how many times a chart
-    /// was asked for another one.
-    pub(crate) trends: Vec<(ChartSpan, History)>,
-    pub(crate) chart_turn: u32,
+    pub charts: ChartsState,
     /// The engine's journal, newest first, the rows the user cleared too (`EngineEvent::hidden`):
     /// the charts, Health, «Что починить» and the awards count them, only the lists skip them.
     pub events: Vec<EngineEvent>,
     /// The revision of `events`: a read that started before a newer one ended is dropped.
     journal_rev: u64,
     events_rev: Option<u64>,
-    pub daily: Vec<DayTotal>,
-    /// It was read at least once.
-    daily_read: bool,
-    pub daily_archive: bolttorrent_core::DailyArchive,
-    /// What each torrent gave in the last days and by the month.
-    pub given: Arc<crate::api::GivenBy>,
     pub app: Option<AppSettings>,
     confirmed_app: Option<AppSettings>,
     app_in_flight: bool,
@@ -136,8 +126,6 @@ pub struct AppModel {
     /// drops the search and the filters that hide it, at its next draw.
     pub reveal_row: Option<String>,
     pub search: String,
-    pub brush: Option<Brush>,
-    pub shares: Option<Vec<WindowShare>>,
     pub gate: Option<Gate>,
     /// It has a window of its own (`model_gate.rs`).
     pub gate_apart: bool,
@@ -328,14 +316,10 @@ impl AppModel {
         let mut m = AppModel {
             backend,
             snap: None,
-            history: None,
+            charts: Default::default(),
             events: Vec::new(),
             journal_rev: 0,
             events_rev: None,
-            daily: Vec::new(),
-            daily_read: false,
-            daily_archive: Default::default(),
-            given: Default::default(),
             app: None,
             confirmed_app: None,
             app_in_flight: false,
@@ -363,10 +347,6 @@ impl AppModel {
             details_tab: None,
             reveal_row: None,
             search: String::new(),
-            brush: None,
-            shares: None,
-            trends: Vec::new(),
-            chart_turn: 0,
             gate: None,
             gate_apart: false,
             inbox: Vec::new(),
@@ -606,7 +586,7 @@ impl AppModel {
         }
         self.snap = Some(Arc::new(snap));
         self.settle_mode();
-        self.history = Some(history);
+        self.charts.history = Some(history);
         self.load_trends(cx);
         crate::format::set_eta_seconds(app.eta_seconds);
         self.app = Some(app.clone());
@@ -684,12 +664,12 @@ impl AppModel {
                 if !news && !due {
                     self.settle_engine_edits();
                     self.note_trends(&s, cx);
-                    self.history = with_sample(self.history.take(), &s);
+                    self.charts.history = with_sample(self.charts.history.take(), &s);
                     return;
                 }
                 crate::format::set_eta_seconds(self.app.as_ref().is_some_and(|a| a.eta_seconds));
                 self.note_trends(&s, cx);
-                self.history = with_sample(self.history.take(), &s);
+                self.charts.history = with_sample(self.charts.history.take(), &s);
                 if let Some(tray) = cx.try_global::<crate::tray::Tray>() {
                     tray.set_speeds(s.down_bps, s.up_bps);
                     tray.set_snapshot(&s);
@@ -993,10 +973,7 @@ impl AppModel {
     // ---- UI state (store.ts setters) -----------------------------------------------------
 
     fn set_daily(&mut self, daily: DailyHistory, cx: &mut Context<Self>) {
-        self.daily = daily.days;
-        self.daily_read = true;
-        self.daily_archive = daily.archive;
-        self.given = Arc::new(daily.given);
+        self.charts.take_daily(daily);
         cx.notify();
     }
 
