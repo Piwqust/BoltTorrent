@@ -79,7 +79,7 @@ fn a_mixed_pick_offers_both_and_its_cross_lets_go(cx: &mut TestAppContext) {
     });
     // Taking them off asks first, about all of them.
     w.click_at("many-remove");
-    assert_eq!(w.read(|m| m.removing.as_ref().map(Vec::len)), Some(3));
+    assert_eq!(w.read(|m| m.dialogs.removing.as_ref().map(Vec::len)), Some(3));
     w.update_model(|m, cx| m.ask_remove(None, cx));
     w.frames(1);
     w.click_at("many-clear");
@@ -127,7 +127,7 @@ fn the_reason_of_a_slow_download_has_the_button_that_helps(cx: &mut TestAppConte
         // Nobody has all of it: Search opens with its name.
         overview(&mut w, "Internet films");
         w.click_at("why-act");
-        assert!(w.read(|m| m.search_open), "{look:?}");
+        assert!(w.read(|m| m.dialogs.search_open), "{look:?}");
         w.update_model(|m, cx| m.open_search(false, cx));
         // A cause without a cure has no button.
         overview(&mut w, "LibreOffice");

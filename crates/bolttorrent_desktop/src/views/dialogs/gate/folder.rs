@@ -81,7 +81,7 @@ impl GateView {
 
     /// Back from «Освободить место»: there may be room now.
     pub(super) fn after_space(&mut self, cx: &mut Context<Self>) {
-        let open = self.model.read(cx).space_open;
+        let open = self.model.read(cx).dialogs.space_open;
         if std::mem::replace(&mut self.place.clearing, open) && !open {
             self.look_at_folder(cx);
         }

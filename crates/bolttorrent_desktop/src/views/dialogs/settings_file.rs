@@ -222,7 +222,7 @@ impl SettingsFileView {
             });
             let Some(made) = made else { return };
             model.update(cx, |m, cx| {
-                if ours.unwrap_or(false) && m.settings_file == Some(SettingsFile::Export) {
+                if ours.unwrap_or(false) && m.dialogs.settings_file == Some(SettingsFile::Export) {
                     m.open_settings_file(None, cx);
                 }
                 let tone = if made.torrents_left > 0 { ToastTone::Info } else { ToastTone::Ok };
@@ -304,7 +304,7 @@ impl SettingsFileView {
             let got = call.await;
             // Closed meanwhile, or open on another file: a toast tells how it went.
             let here = this.update(cx, |this, cx| {
-                this.turn == turn && this.model.read(cx).settings_file.is_some()
+                this.turn == turn && this.model.read(cx).dialogs.settings_file.is_some()
             });
             if here.unwrap_or(false) {
                 let _ = this.update(cx, |this, cx| {
@@ -745,7 +745,7 @@ impl Render for SettingsFileView {
         let p = theme::colors(cx);
         let (what, turn) = {
             let m = self.model.read(cx);
-            (m.settings_file.clone(), m.settings_file_turn)
+            (m.dialogs.settings_file.clone(), m.dialogs.settings_file_turn)
         };
         let open = what.is_some();
         self.focus.sync(open, window, cx);

@@ -111,7 +111,7 @@ fn back_as_it_was(cx: &mut TestAppContext, look: Look) {
     w.type_text("a");
     assert_eq!(w.read(|m| m.search.clone()), "a", "{look:?}: typing filters the list");
     w.keys("escape ctrl-k");
-    assert!(w.read(|m| m.search_open), "{look:?}: and the window has its shortcuts");
+    assert!(w.read(|m| m.dialogs.search_open), "{look:?}: and the window has its shortcuts");
     w.keys("escape");
 
     // Half a word as it goes there: the rest goes into the same box, where the caret was.
@@ -246,5 +246,5 @@ fn what_is_asked_of_it_meanwhile_is_done_in_the_next(cx: &mut TestAppContext) {
     app.run_until_parked();
     let mut w = w.next();
     w.settle();
-    assert!(w.read(|m| m.settings_open));
+    assert!(w.read(|m| m.dialogs.settings_open));
 }

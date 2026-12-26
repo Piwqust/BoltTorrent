@@ -221,7 +221,7 @@ fn a_link_leads_to_its_row_wherever_it_stands_now(cx: &mut TestAppContext) {
             let vp = w.cx.update(|window, _| window.viewport_size());
             w.cx.debug_bounds(id).is_some_and(|b| b.top() > px(60.) && b.top() < vp.height - px(20.))
         });
-        assert_eq!(w.read(|m| m.settings_section), now, "{id}");
+        assert_eq!(w.read(|m| m.dialogs.settings_section), now, "{id}");
         w.update_model(|m, cx| m.open_settings(false, None, cx));
         w.frames(2);
     }
@@ -377,7 +377,7 @@ fn a_proxy_says_once_what_it_turns_off(cx: &mut TestAppContext) {
     w.scroll_to("set-in-proxied-go");
     w.click_at("set-in-proxied-go");
     w.frames(4);
-    assert_eq!(w.read(|m| m.settings_section), SettingsSection::Privacy);
+    assert_eq!(w.read(|m| m.dialogs.settings_section), SettingsSection::Privacy);
     assert!(w.drawn("set-proxy"));
 }
 
@@ -494,7 +494,7 @@ fn a_setting_is_changed_among_the_results(cx: &mut TestAppContext) {
     w.keys("ctrl-a");
     w.type_text("repack");
     w.keys("enter");
-    w.tick_until("its page", |w| w.read(|m| m.settings_section) == SettingsSection::Rss);
+    w.tick_until("its page", |w| w.read(|m| m.dialogs.settings_section) == SettingsSection::Rss);
     w.tick_until("the row is in sight", |w| {
         let vp = w.cx.update(|window, _| window.viewport_size());
         w.cx.debug_bounds("set-rss-repack").is_some_and(|b| b.top() > px(60.) && b.bottom() < vp.height)

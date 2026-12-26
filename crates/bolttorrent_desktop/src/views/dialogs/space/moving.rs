@@ -160,7 +160,7 @@ impl SpaceView {
                 let what = L("Couldn't move the files", "Не удалось перенести файлы");
                 report(m, what, n, &errors, None, cx);
                 // The window says it itself; closed, a toast does.
-                if moved > 0 && !m.space_open {
+                if moved > 0 && !m.dialogs.space_open {
                     let of = n - errors.len();
                     let text = Lf!(
                         "Moved {torrents} to {folder}",

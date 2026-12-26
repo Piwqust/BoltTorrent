@@ -309,16 +309,16 @@ fn enter_never_deletes_for_good(cx: &mut TestAppContext) {
         // Whatever has the focus, the box or the card.
         w.keys("enter");
         w.update_model(|m, cx| {
-            let again = m.removing.clone();
+            let again = m.dialogs.removing.clone();
             m.ask_remove(None, cx);
             m.ask_delete(again.unwrap_or_default(), cx);
         });
         w.keys("enter");
         w.run_ms(300);
         assert_eq!(n(&mut w), all, "Enter deletes nothing");
-        assert!(w.read(|m| m.removing.is_some()));
+        assert!(w.read(|m| m.dialogs.removing.is_some()));
         w.keys("escape");
-        assert!(w.read(|m| m.removing.is_none()));
+        assert!(w.read(|m| m.dialogs.removing.is_none()));
     }
     // Ticked last time: unticked now.
     w.update_model(|m, cx| m.ask_remove(Some(hashes[..1].to_vec()), cx));
@@ -358,7 +358,7 @@ fn the_bulk_edit_changes_what_was_touched(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.ask_edit(Some(hashes.clone()), cx));
     w.frames(2);
     // Nothing touched: Enter closes nothing and saves nothing.
-    assert!(w.read(|m| m.editing.is_some()));
+    assert!(w.read(|m| m.dialogs.editing.is_some()));
     // «old» goes from all, «iso» to all, and a new one is typed and left in the box.
     w.click_at("ed-tag-take-0");
     w.click_at("ed-tag-give-1");
@@ -369,7 +369,7 @@ fn the_bulk_edit_changes_what_was_touched(cx: &mut TestAppContext) {
     w.type_text("last");
     let before: Vec<_> = (0..3).map(|i| of(&mut w, i)).collect();
     w.click_at("ed-go");
-    w.tick_until("saved", |w| w.read(|m| m.editing.is_none()));
+    w.tick_until("saved", |w| w.read(|m| m.dialogs.editing.is_none()));
     for (i, was) in before.iter().enumerate() {
         let now = of(&mut w, i);
         assert_eq!(now.tags, ["iso", "new", "last"]);
@@ -469,7 +469,7 @@ fn the_palette_has_one_highlight(cx: &mut TestAppContext) {
     // Down to the end, round to the first line, and to the fifth again.
     w.keys("pagedown pagedown down down down down down");
     w.keys("enter");
-    assert!(w.read(|m| !m.palette_open));
+    assert!(w.read(|m| !m.dialogs.palette_open));
     let ran = w.read(|m| m.prefs.palette_recent.clone());
     // The same line with the pointer alone.
     w.update_model(|m, _| m.prefs.palette_recent.clear());
@@ -493,7 +493,7 @@ fn the_keys_at_hand_open_and_close_with_a_key(cx: &mut TestAppContext) {
             let model = w.model.clone();
             w.cx.update(|_, cx| groups(model.read(cx), cx))
         };
-        let open = |w: &mut Win| w.read(|m| m.keys_open);
+        let open = |w: &mut Win| w.read(|m| m.dialogs.keys_open);
         w.keys("f1");
         assert!(open(&mut w) && w.drawn("keys-card"));
         // Down would take the selection along: it only closes.
@@ -504,11 +504,11 @@ fn the_keys_at_hand_open_and_close_with_a_key(cx: &mut TestAppContext) {
         w.keys("shift-?");
         assert!(open(&mut w), "«?» in any layout");
         w.keys("ctrl-k");
-        assert!(!open(&mut w) && w.read(|m| m.search_open), "the one just read works");
+        assert!(!open(&mut w) && w.read(|m| m.dialogs.search_open), "the one just read works");
         w.keys("f1");
         assert_eq!(list(&mut w).len(), 1, "a dialog has keys of its own");
         w.keys("escape");
-        assert!(w.read(|m| m.search_open), "Esc closed the card alone");
+        assert!(w.read(|m| m.dialogs.search_open), "Esc closed the card alone");
         w.keys("escape");
         // Every line has its words, all of them in Settings' list.
         let all: Vec<&str> =

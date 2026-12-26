@@ -32,7 +32,7 @@ impl Render for SearchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (open, plugins_open) = {
             let m = self.model.read(cx);
-            (m.search_open, m.plugins_open)
+            (m.dialogs.search_open, m.dialogs.plugins_open)
         };
         if self.plugins_was_open && !plugins_open {
             self.load_plugins(cx);

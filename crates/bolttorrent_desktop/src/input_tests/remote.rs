@@ -125,7 +125,7 @@ fn the_page_of_another_computer_takes_the_window_and_gives_it_back(cx: &mut Test
         // One press goes back; the session waits, unasked.
         w.click_at("rq-back");
         w.frames(2);
-        assert!(!w.drawn("remote-page") && !w.read(|m| m.remote_open));
+        assert!(!w.drawn("remote-page") && !w.read(|m| m.dialogs.remote_open));
         let before = asked(&demo);
         w.pass(30);
         assert_eq!(asked(&demo), before, "{look:?}: a closed page asks nothing");

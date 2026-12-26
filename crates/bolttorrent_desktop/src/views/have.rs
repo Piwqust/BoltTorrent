@@ -155,7 +155,7 @@ pub fn fetched(m: &mut AppModel, source: &Source, link: &str) {
 /// stay open over the list.
 pub fn show_action(m: &AppModel, hash: &str) -> Option<ToastAction> {
     let hash = hash.to_owned();
-    (m.search_open || m.rss_open).then(|| ToastAction::new(L("Show", "Показать"), move |m, cx| show(m, hash.clone(), cx)))
+    (m.dialogs.search_open || m.dialogs.rss_open).then(|| ToastAction::new(L("Show", "Показать"), move |m, cx| show(m, hash.clone(), cx)))
 }
 
 /// Changes with what `follow` reads of the list.

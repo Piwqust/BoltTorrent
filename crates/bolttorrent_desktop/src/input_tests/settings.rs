@@ -131,7 +131,7 @@ fn a_row_is_found_linked_to_and_listed(cx: &mut TestAppContext) {
     assert!(w.drawn("set-rss-repack"), "the search shows it");
     w.keys("enter");
     w.frames(3);
-    assert_eq!(w.read(|m| m.settings_section), SettingsSection::Rss);
+    assert_eq!(w.read(|m| m.dialogs.settings_section), SettingsSection::Rss);
     assert!(w.drawn("set-rss-repack"), "the search leads to its page");
 
     // A link (a fix elsewhere in the window, «Часто нужно»).

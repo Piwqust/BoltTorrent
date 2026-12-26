@@ -617,7 +617,7 @@ impl CreateView {
                             // The page of the dialog says what is wrong, while it is open.
                             if !refused {
                                 m.say(text, ToastTone::Ok, cx);
-                            } else if !m.create_open {
+                            } else if !m.dialogs.create_open {
                                 m.say(text, ToastTone::Error, cx);
                             }
                         });
@@ -634,7 +634,7 @@ impl CreateView {
                     Err(err) => {
                         let text = not_made(way, &format!("{err:#}"));
                         // Closed while it worked: nobody would see the note in the form.
-                        if !model.read(cx).create_open {
+                        if !model.read(cx).dialogs.create_open {
                             model.update(cx, |m, cx| {
                                 m.say(text.clone(), ToastTone::Error, cx)
                             });
@@ -688,7 +688,7 @@ fn not_seeded(done: &Created) -> String {
 
 impl Render for CreateView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let open = self.model.read(cx).create_open;
+        let open = self.model.read(cx).dialogs.create_open;
         let opened = self.focus.sync(open, window, cx);
         if open {
             self.ensure_inputs(window, cx);

@@ -468,7 +468,7 @@ impl Render for LogsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _prof = crate::prof::probe("logs");
         let p = theme::colors(cx);
-        let open = self.model.read(cx).logs_open;
+        let open = self.model.read(cx).dialogs.logs_open;
         let opened = self.focus.sync(open, window, cx);
         // A paused stream stays paused until the dialog has gone.
         let Some(at) = self.presence.tick_open(open, window, cx) else {

@@ -62,7 +62,7 @@ fn nothing_goes_without_a_tick_and_an_answer(cx: &mut TestAppContext) {
         assert!(text.contains("1 of them is from a private tracker"), "{text}");
         assert!(w.read(|m| m.win.confirm.as_ref().unwrap().danger));
         w.keys("escape");
-        assert!(w.read(|m| m.space_open), "{look:?}: Esc takes the question first");
+        assert!(w.read(|m| m.dialogs.space_open), "{look:?}: Esc takes the question first");
         assert_eq!(names(&mut w), before, "{look:?}");
         w.click_at("space-go");
         w.click_at("confirm-ok");
@@ -77,10 +77,10 @@ fn nothing_goes_without_a_tick_and_an_answer(cx: &mut TestAppContext) {
                 t.error.is_none() && t.state != StateName::Error
             })
         });
-        assert!(w.read(|m| m.space_open), "{look:?}: it stays for more");
+        assert!(w.read(|m| m.dialogs.space_open), "{look:?}: it stays for more");
         assert!(w.read(|m| m.toasts.is_empty()), "{look:?}: the window tells what it gave");
         w.keys("escape");
-        assert!(!w.read(|m| m.space_open), "{look:?}");
+        assert!(!w.read(|m| m.dialogs.space_open), "{look:?}");
         // Opened again it begins anew.
         w.update_model(|m, cx| m.open_space(None, cx));
         listed(&mut w);
@@ -153,14 +153,14 @@ fn every_door_leads_to_it(cx: &mut TestAppContext) {
         let mut w = on(cx, look, Scenario::Full);
         w.tick_until("the free space is said", |w| w.drawn(part));
         w.click_at(part);
-        assert!(w.read(|m| m.space_open && m.space_disk.is_none()), "{look:?}");
+        assert!(w.read(|m| m.dialogs.space_open && m.dialogs.space_disk.is_none()), "{look:?}");
     }
     // The palette, by the words of the trouble.
     let mut w = on(cx, Look::Tablo, Scenario::Full);
     w.keys("ctrl-p");
     w.type_text("disk full");
     w.keys("enter");
-    assert!(w.read(|m| m.space_open && !m.palette_open));
+    assert!(w.read(|m| m.dialogs.space_open && !m.dialogs.palette_open));
     w.keys("escape");
     // «Что починить»: the download without room asks for its own disk.
     w.update_model(|m, cx| m.open_fixes(true, cx));
@@ -172,7 +172,7 @@ fn every_door_leads_to_it(cx: &mut TestAppContext) {
         })
     });
     w.click_at(at.expect("a way out of a full disk").leak());
-    assert!(w.read(|m| m.space_open && !m.fixes_open && m.space_disk.as_deref() == Some("D:")));
+    assert!(w.read(|m| m.dialogs.space_open && !m.fixes.open && m.dialogs.space_disk.as_deref() == Some("D:")));
     // The other disk is a press away, and has its own list.
     listed(&mut w);
     w.click_at("space-disk-1");
@@ -192,12 +192,12 @@ fn the_add_dialog_is_never_behind_it(cx: &mut TestAppContext) {
         source: Some(Source::File("D:\\a.torrent".into())),
     };
     w.update_model(|m, cx| m.open_gate(Some(gate(m)), cx));
-    assert!(w.read(|m| m.gate.is_some() && !m.space_open));
+    assert!(w.read(|m| m.gate.is_some() && !m.dialogs.space_open));
     w.update_model(|m, cx| m.open_space(Some("F:".into()), cx));
     w.tick_until("the disk asked about is there, empty", |w| w.drawn("space-disk-2"));
     assert!(!w.drawn("space-row-0"));
     w.keys("escape");
-    assert!(w.read(|m| m.gate.is_some() && !m.space_open), "Esc comes back to the add dialog");
+    assert!(w.read(|m| m.gate.is_some() && !m.dialogs.space_open), "Esc comes back to the add dialog");
 }
 
 /// Thousands of finished downloads: the rows in sight are drawn, and one of the list's end comes
@@ -244,7 +244,7 @@ fn the_column_does_not_repeat_the_tile_beside_it(cx: &mut TestAppContext) {
     w.cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(820.)));
     w.frames(3);
     w.click_at("side-rules");
-    assert!(w.read(|m| m.settings_open));
+    assert!(w.read(|m| m.dialogs.settings_open));
     w.tick_until("the row is in sight", |w| w.drawn("set-num-Downloads"));
 }
 

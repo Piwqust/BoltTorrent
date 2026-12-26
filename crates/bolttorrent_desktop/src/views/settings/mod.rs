@@ -642,8 +642,8 @@ impl Render for SettingsView {
         let (open, section, app, snap) = {
             let m = self.model.read(cx);
             (
-                m.settings_open,
-                m.settings_section,
+                m.dialogs.settings_open,
+                m.dialogs.settings_section,
                 m.app.clone(),
                 m.snap.clone(),
             )

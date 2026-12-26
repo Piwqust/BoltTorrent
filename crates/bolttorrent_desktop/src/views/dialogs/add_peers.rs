@@ -175,7 +175,7 @@ impl Render for AddPeersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::colors(cx);
         let m = self.model.read(cx);
-        let hash = m.add_peers_for.clone();
+        let hash = m.dialogs.add_peers_for.clone();
         let t = hash.as_deref().and_then(|h| m.torrent(h)).cloned();
         let open = t.is_some();
         let opened = self.focus.sync(open, window, cx);

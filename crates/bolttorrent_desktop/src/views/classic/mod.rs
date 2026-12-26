@@ -427,7 +427,7 @@ impl ClassicView {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&model, |this: &mut Self, model, cx| {
-            let open = model.read(cx).space_open;
+            let open = model.read(cx).dialogs.space_open;
             if std::mem::replace(&mut this.freeing, open) && !open {
                 this._polls[1] = status::poll_free(&model, cx);
             }

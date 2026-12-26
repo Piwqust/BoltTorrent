@@ -143,7 +143,7 @@ fn an_error_leads_to_the_fix(cx: &mut TestAppContext) {
     let mut w = list(cx, Scenario::Troubles, ViewMode::Rows);
     let bad = w.named("Kdenlive");
     w.click_at(format!("row-fix-{bad}").leak());
-    assert!(w.read(|m| m.fixes_open));
+    assert!(w.read(|m| m.fixes.open));
     w.keys("escape");
     w.cx.simulate_resize(gpui_kit::size(px(960.), px(640.)));
     w.frames(2);
@@ -151,7 +151,7 @@ fn an_error_leads_to_the_fix(cx: &mut TestAppContext) {
     w.point_at(at);
     assert!(w.at(format!("row-pause-{bad}")).is_none() && w.at(format!("row-more-{bad}")).is_some());
     w.click_at(format!("row-fix-{bad}").leak());
-    assert!(w.read(|m| m.fixes_open));
+    assert!(w.read(|m| m.fixes.open));
 }
 
 /// A press on a heading of the rows sorts by it, another turns the order round: what one expects of a table.
@@ -503,7 +503,7 @@ fn the_bar_of_the_picked_takes_the_headers_place(cx: &mut TestAppContext) {
     w.keys("escape");
     assert_eq!(w.read(|m| m.picked.len()), 2, "Esc closed the menu, not the picked");
     w.click_at("bulk-remove");
-    assert_eq!(w.read(|m| m.removing.clone().map(|v| v.len())), Some(2));
+    assert_eq!(w.read(|m| m.dialogs.removing.clone().map(|v| v.len())), Some(2));
     w.keys("escape escape");
     w.frames(2);
     assert!(w.drawn("list-add"));
@@ -574,7 +574,7 @@ fn del_goes_on_down_the_list(cx: &mut TestAppContext) {
     for name in &names[1..=2] {
         let on = w.named(name);
         w.keys("delete");
-        assert_eq!(w.read(|m| m.removing.clone()), Some(vec![on.clone()]));
+        assert_eq!(w.read(|m| m.dialogs.removing.clone()), Some(vec![on.clone()]));
         w.keys("enter");
         w.wait(|m| m.torrent(&on).is_none());
         w.frames(2);
@@ -638,7 +638,7 @@ fn a_name_that_is_not_in_the_list_goes_to_search(cx: &mut TestAppContext) {
     w.frames(1);
     assert!(w.names().is_empty());
     w.click_at("list-seek");
-    assert!(w.read(|m| m.search_open));
+    assert!(w.read(|m| m.dialogs.search_open));
     w.update_model(|m, cx| m.open_search(false, cx));
     w.frames(1);
     w.click_at("list-show-all");

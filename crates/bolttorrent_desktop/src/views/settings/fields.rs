@@ -461,7 +461,7 @@ impl SettingsView {
         let title = self.titles.get(&key).cloned();
         ui::box_left(title, || self.commit_box(key, enter, window, cx));
         // Left by closing Settings: nobody sees the error under the box.
-        if !self.model.read(cx).settings_open {
+        if !self.model.read(cx).dialogs.settings_open {
             self.tell_refused(cx);
         }
     }

@@ -262,12 +262,12 @@ fn shift_delete_asks_with_the_files_ticked(cx: &mut TestAppContext) {
     let hash = w.read(|m| m.selected.get(m.mode).clone()).unwrap();
     w.keys("shift-delete");
     w.frames(2);
-    assert_eq!(w.read(|m| (m.removing.clone(), m.remove_ticked)), (Some(vec![hash.clone()]), true));
+    assert_eq!(w.read(|m| (m.dialogs.removing.clone(), m.dialogs.remove_ticked)), (Some(vec![hash.clone()]), true));
     w.keys("escape");
     w.frames(2);
-    assert!(w.read(|m| m.removing.is_none() && m.torrent(&hash).is_some()), "nothing is deleted by itself");
+    assert!(w.read(|m| m.dialogs.removing.is_none() && m.torrent(&hash).is_some()), "nothing is deleted by itself");
     w.keys("delete");
-    assert_eq!(w.read(|m| (m.removing.is_some(), m.remove_ticked)), (true, false));
+    assert_eq!(w.read(|m| (m.dialogs.removing.is_some(), m.dialogs.remove_ticked)), (true, false));
     w.keys("escape");
     w.frames(2);
     w.update_model(|m, _| {
@@ -276,12 +276,12 @@ fn shift_delete_asks_with_the_files_ticked(cx: &mut TestAppContext) {
         }
     });
     w.keys("shift-delete");
-    assert!(w.read(|m| m.removing.is_some() && m.torrent(&hash).is_some()), "files are never taken unasked");
+    assert!(w.read(|m| m.dialogs.removing.is_some() && m.torrent(&hash).is_some()), "files are never taken unasked");
     w.keys("escape");
     w.frames(2);
     // In the search box it is a key of the text.
     w.keys("ctrl-f shift-delete");
-    assert!(w.read(|m| m.removing.is_none()));
+    assert!(w.read(|m| m.dialogs.removing.is_none()));
 }
 
 #[gpui_kit::test]
@@ -518,7 +518,7 @@ fn the_sidebars_graph_takes_another_time_and_height(cx: &mut TestAppContext) {
         w.frames(1);
     }
     assert_eq!(w.read(|m| m.prefs.layout.classic.speed_h), SPEED_H);
-    assert!(!w.read(|m| m.session_stats_open), "the edge is not the graph");
+    assert!(!w.read(|m| m.dialogs.session_stats_open), "the edge is not the graph");
     // In a low window it gives way to the filters.
     w.update_model(|m, cx| m.edit_layout(|l| l.classic.speed_h = 320., cx));
     w.cx.simulate_resize(gpui_kit::size(px(1200.), px(720.)));

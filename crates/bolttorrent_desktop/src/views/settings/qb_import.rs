@@ -225,7 +225,7 @@ impl SettingsView {
                 let call = this.update(cx, |this, cx| {
                     let open = this.load_gen == gen_
                         && this.shown == Some(SettingsSection::General)
-                        && this.model.read(cx).settings_open;
+                        && this.model.read(cx).dialogs.settings_open;
                     open.then(|| this.model.read(cx).backend().backup().qb_look())
                 });
                 let Ok(Some(call)) = call else { break };

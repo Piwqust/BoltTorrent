@@ -167,6 +167,6 @@ fn the_list_is_a_press_away_and_is_remembered(cx: &mut TestAppContext) {
         assert!(w.drawn("speed-panel") && w.read(|m| !m.prefs.speed_list));
         w.click_at("speed-edit");
         w.frames(3);
-        assert!(!w.drawn("speed-panel") && w.read(|m| matches!(m.speeds, Some(SpeedAsk::Lists(_)))));
+        assert!(!w.drawn("speed-panel") && w.read(|m| matches!(m.dialogs.speeds, Some(SpeedAsk::Lists(_)))));
     });
 }

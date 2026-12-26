@@ -437,7 +437,7 @@ impl EditView {
         }
         let targets: Vec<Torrent> = {
             let m = self.model.read(cx);
-            let Some(hashes) = m.editing.as_ref() else {
+            let Some(hashes) = m.dialogs.editing.as_ref() else {
                 return;
             };
             m.snap
@@ -919,7 +919,7 @@ impl Render for EditView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::colors(cx);
         let m = self.model.read(cx);
-        let (hashes, limits) = (m.editing.clone(), m.edit_limits);
+        let (hashes, limits) = (m.dialogs.editing.clone(), m.dialogs.edit_limits);
         let targets: Vec<Torrent> = m
             .snap
             .as_deref()

@@ -2,6 +2,154 @@
 
 use super::*;
 
+/// What is open over the lists. The add dialog is `AppModel::adding`, a question and the lock are in
+/// `AppModel::win`.
+#[derive(Default)]
+pub struct Dialogs {
+    pub settings_open: bool,
+    pub settings_section: SettingsSection,
+    pub palette_open: bool,
+    /// The card with the shortcuts that work now (`views::keys_card`).
+    pub keys_open: bool,
+    pub removing: Option<Vec<String>>,
+    /// That question opens with «Удалить и файлы» ticked (Shift+Del in Classic).
+    pub remove_ticked: bool,
+    pub logs_open: bool,
+    pub rss_open: bool,
+    pub search_open: bool,
+    /// «Remote qBittorrent» (`views::remote`, issue #16).
+    pub remote_open: bool,
+    pub create_open: bool,
+    /// The search plugins dialog (qBittorrent's "Search plugins…").
+    pub plugins_open: bool,
+    pub add_peers_for: Option<String>,
+    /// qBittorrent's Statistics: the session's numbers (`dialogs::session_stats`).
+    pub session_stats_open: bool,
+    /// «Освободить место» (`dialogs::space`), and the disk it was asked about.
+    pub space_open: bool,
+    pub space_disk: Option<String>,
+    /// «Поделиться итогами месяца» (`views::stats::month_dialog`), for the month of this first day.
+    pub month_picture: Option<chrono::NaiveDate>,
+    /// «Здоровье Эфира» (`dialogs::health`).
+    pub health_open: bool,
+    /// "Category, tags, limits" of these torrents.
+    pub editing: Option<Vec<String>>,
+    /// It opens for the limits: they are unfolded.
+    pub edit_limits: bool,
+    /// A speed that is typed once, or the speeds of the menus (issue #60).
+    pub speeds: Option<SpeedAsk>,
+    /// «Заменить адрес трекера» for these torrents (issue #28).
+    pub replacing_trackers: Option<Vec<String>>,
+    /// The settings go into a file, or come from one (issue #37).
+    pub settings_file: Option<SettingsFile>,
+    /// Which opening of it this is: the same file chosen again is read again.
+    pub settings_file_turn: u64,
+    /// The gallery of achievements is open; `achievements_focus` is the badge it opens at.
+    pub achievements_open: bool,
+    pub achievements_focus: Option<Award>,
+    /// The window of the news (`views::update::news`), and which news it shows.
+    pub news: Option<NewsOf>,
+    /// The full-window choice between the two looks is on screen.
+    pub picking_look: bool,
+}
+
+impl Dialogs {
+    /// One of them is open. The card with the shortcuts and the page of a remote server are asked
+    /// about apart from the rest.
+    fn any(&self) -> bool {
+        self.palette_open
+            || self.picking_look
+            || self.settings_open
+            || self.removing.is_some()
+            || self.logs_open
+            || self.rss_open
+            || self.search_open
+            || self.create_open
+            || self.add_peers_for.is_some()
+            || self.replacing_trackers.is_some()
+            || self.settings_file.is_some()
+            || self.session_stats_open
+            || self.space_open
+            || self.month_picture.is_some()
+            || self.news.is_some()
+            || self.health_open
+            || self.editing.is_some()
+            || self.speeds.is_some()
+            || self.achievements_open
+            || self.plugins_open
+    }
+
+    /// All of them close, but for the choice of the look: it has to be made.
+    fn close_all(&mut self) {
+        self.palette_open = false;
+        self.keys_open = false;
+        self.settings_open = false;
+        self.removing = None;
+        self.logs_open = false;
+        self.rss_open = false;
+        self.search_open = false;
+        self.remote_open = false;
+        self.create_open = false;
+        self.add_peers_for = None;
+        self.replacing_trackers = None;
+        self.settings_file = None;
+        self.session_stats_open = false;
+        self.space_open = false;
+        self.month_picture = None;
+        self.news = None;
+        self.health_open = false;
+        self.editing = None;
+        self.speeds = None;
+        self.achievements_open = false;
+        self.plugins_open = false;
+    }
+
+    /// Closes the one on top, in the order they are drawn, top first. False: none is open.
+    fn close_top(&mut self) -> bool {
+        std::mem::take(&mut self.palette_open)
+            || std::mem::take(&mut self.space_open)
+            || self.month_picture.take().is_some()
+            || self.news.take().is_some()
+            || self.removing.take().is_some()
+            || self.add_peers_for.take().is_some()
+            || self.replacing_trackers.take().is_some()
+            || std::mem::take(&mut self.session_stats_open)
+            || self.speeds.take().is_some()
+            || self.editing.take().is_some()
+            || std::mem::take(&mut self.plugins_open)
+            || std::mem::take(&mut self.search_open)
+            || std::mem::take(&mut self.remote_open)
+            || std::mem::take(&mut self.rss_open)
+            || std::mem::take(&mut self.logs_open)
+            || std::mem::take(&mut self.create_open)
+            || self.settings_file.take().is_some()
+            || std::mem::take(&mut self.settings_open)
+            || std::mem::take(&mut self.achievements_open)
+            || std::mem::take(&mut self.health_open)
+    }
+}
+
+/// The list «Что починить» (`views::fixes`), over whatever tab is.
+pub struct FixesList {
+    pub open: bool,
+    /// The hidden troubles are unfolded at the foot of that list.
+    pub hidden: bool,
+    /// Where its badge was drawn last (the title bar in Tablo, the status bar in Classic): the
+    /// list hangs from it.
+    pub at: Rc<std::cell::Cell<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>,
+    /// The press beside the list that closed it: the same press on the badge must not open it
+    /// again.
+    pub shut_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+    /// When the window started (unix): what the journal tells of earlier runs is not of now.
+    pub run_unix: u64,
+}
+
+impl Default for FixesList {
+    fn default() -> FixesList {
+        FixesList { open: false, hidden: false, at: Rc::default(), shut_at: None, run_unix: unix_now() }
+    }
+}
+
 impl AppModel {
     pub fn open_settings(
         &mut self,
@@ -9,9 +157,9 @@ impl AppModel {
         section: Option<SettingsSection>,
         cx: &mut Context<Self>,
     ) {
-        self.settings_open = open;
+        self.dialogs.settings_open = open;
         if let Some(s) = section {
-            self.settings_section = s;
+            self.dialogs.settings_section = s;
         }
         cx.notify();
     }
@@ -29,26 +177,26 @@ impl AppModel {
             crate::views::list::actions::remove_now(self, list.clone(), cx);
             return;
         }
-        self.removing = hashes;
-        self.remove_ticked = false;
+        self.dialogs.removing = hashes;
+        self.dialogs.remove_ticked = false;
         cx.notify();
     }
 
     /// `ask_remove` with the box for the files ticked: Shift+Del. It always asks: "Confirm when
     /// removing" off is about torrents that can be brought back.
     pub fn ask_delete(&mut self, hashes: Vec<String>, cx: &mut Context<Self>) {
-        self.removing = Some(hashes).filter(|h| !h.is_empty());
-        self.remove_ticked = true;
+        self.dialogs.removing = Some(hashes).filter(|h| !h.is_empty());
+        self.dialogs.remove_ticked = true;
         cx.notify();
     }
 
     pub fn open_logs(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.logs_open = open;
+        self.dialogs.logs_open = open;
         cx.notify();
     }
 
     pub fn open_rss(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.rss_open = open;
+        self.dialogs.rss_open = open;
         cx.notify();
     }
 
@@ -61,24 +209,24 @@ impl AppModel {
     }
 
     pub fn open_search(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.search_open = open;
+        self.dialogs.search_open = open;
         cx.notify();
     }
 
     /// The screen of a qBittorrent on another computer (`views::remote`).
     pub fn open_remote(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.remote_open = open;
+        self.dialogs.remote_open = open;
         cx.notify();
     }
 
     /// The search plugins dialog, over the search window or on its own.
     pub fn open_plugins(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.plugins_open = open;
+        self.dialogs.plugins_open = open;
         cx.notify();
     }
 
     pub fn open_create(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.create_open = open;
+        self.dialogs.create_open = open;
         cx.notify();
     }
 
@@ -91,27 +239,27 @@ impl AppModel {
     /// Opens or closes the list «Что починить»; with nothing to mend it does not open.
     pub fn open_fixes(&mut self, open: bool, cx: &mut Context<Self>) {
         let open = open && !crate::views::fixes::of(self).is_empty();
-        if self.fixes_open != open {
-            self.fixes_open = open;
-            self.fixes_hidden = false;
+        if self.fixes.open != open {
+            self.fixes.open = open;
+            self.fixes.hidden = false;
             cx.notify();
         }
     }
 
     pub fn ask_add_peers(&mut self, hash: Option<String>, cx: &mut Context<Self>) {
-        self.add_peers_for = hash;
+        self.dialogs.add_peers_for = hash;
         cx.notify();
     }
 
     /// Opens or closes the session's Statistics.
     pub fn open_session_stats(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.session_stats_open = open;
+        self.dialogs.session_stats_open = open;
         cx.notify();
     }
 
     /// Opens the picture of a month's summary, or closes it (None).
     pub fn open_month_picture(&mut self, month: Option<chrono::NaiveDate>, cx: &mut Context<Self>) {
-        self.month_picture = month;
+        self.dialogs.month_picture = month;
         cx.notify();
     }
 
@@ -119,13 +267,13 @@ impl AppModel {
     /// short of room there; None: the disk new downloads go to. It lies over the dialog it was
     /// asked from.
     pub fn open_space(&mut self, disk: Option<String>, cx: &mut Context<Self>) {
-        self.space_open = true;
-        self.space_disk = disk;
+        self.dialogs.space_open = true;
+        self.dialogs.space_disk = disk;
         cx.notify();
     }
 
     pub fn close_space(&mut self, cx: &mut Context<Self>) {
-        self.space_open = false;
+        self.dialogs.space_open = false;
         cx.notify();
     }
 
@@ -135,7 +283,7 @@ impl AppModel {
         if open && (self.needs_adapter() || !self.air_on()) {
             return self.pick_adapter(cx);
         }
-        self.health_open = open;
+        self.dialogs.health_open = open;
         cx.notify();
     }
 
@@ -164,58 +312,58 @@ impl AppModel {
 
     /// Opens "Category, tags, limits" for these torrents, or closes it (None).
     pub fn ask_edit(&mut self, hashes: Option<Vec<String>>, cx: &mut Context<Self>) {
-        self.editing = hashes.filter(|h| !h.is_empty());
-        self.edit_limits = false;
+        self.dialogs.editing = hashes.filter(|h| !h.is_empty());
+        self.dialogs.edit_limits = false;
         cx.notify();
     }
 
     /// The same dialog, opened for the limits of these torrents.
     pub fn ask_limits(&mut self, hashes: Vec<String>, cx: &mut Context<Self>) {
         self.ask_edit(Some(hashes), cx);
-        self.edit_limits = true;
+        self.dialogs.edit_limits = true;
     }
 
     /// «Other…» of a menu with speeds: one for everything, or for these torrents.
     pub fn ask_speed(&mut self, up: bool, torrents: Vec<String>, cx: &mut Context<Self>) {
-        self.speeds = Some(SpeedAsk::Once { up, torrents });
+        self.dialogs.speeds = Some(SpeedAsk::Once { up, torrents });
         cx.notify();
     }
 
     /// «Edit speeds…», the caret in `list`.
     pub fn edit_speeds(&mut self, list: SpeedList, cx: &mut Context<Self>) {
-        self.speeds = Some(SpeedAsk::Lists(list));
+        self.dialogs.speeds = Some(SpeedAsk::Lists(list));
         cx.notify();
     }
 
     pub fn close_speeds(&mut self, cx: &mut Context<Self>) {
-        if self.speeds.take().is_some() {
+        if self.dialogs.speeds.take().is_some() {
             cx.notify();
         }
     }
 
     /// Opens «Заменить адрес трекера» for these torrents, or closes it with `None`.
     pub fn ask_replace_trackers(&mut self, hashes: Option<Vec<String>>, cx: &mut Context<Self>) {
-        self.replacing_trackers = hashes.filter(|h| !h.is_empty());
+        self.dialogs.replacing_trackers = hashes.filter(|h| !h.is_empty());
         cx.notify();
     }
 
     /// Opens "Export settings" or the import of a file over what is open, or closes it (None).
     pub fn open_settings_file(&mut self, what: Option<SettingsFile>, cx: &mut Context<Self>) {
-        self.settings_file_turn += u64::from(what.is_some());
-        self.settings_file = what;
+        self.dialogs.settings_file_turn += u64::from(what.is_some());
+        self.dialogs.settings_file = what;
         cx.notify();
     }
 
     /// The log window on its Events page.
     pub fn open_events(&mut self, cx: &mut Context<Self>) {
         self.opens.logs_events = true;
-        self.logs_open = true;
+        self.dialogs.logs_open = true;
         cx.notify();
     }
 
     pub fn open_palette(&mut self, open: bool, cx: &mut Context<Self>) {
-        if self.palette_open != open {
-            self.palette_open = open;
+        if self.dialogs.palette_open != open {
+            self.dialogs.palette_open = open;
             cx.notify();
         }
     }
@@ -246,51 +394,51 @@ impl AppModel {
 
     /// F1, «?»: the shortcuts that work now. Not over the lock or the first choice of the look.
     pub fn open_keys(&mut self, open: bool, cx: &mut Context<Self>) {
-        let open = open && !self.win.locked && !self.picking_look;
-        if self.keys_open != open {
-            self.keys_open = open;
+        let open = open && !self.win.locked && !self.dialogs.picking_look;
+        if self.dialogs.keys_open != open {
+            self.dialogs.keys_open = open;
             cx.notify();
         }
     }
 
     pub fn toggle_palette(&mut self, cx: &mut Context<Self>) {
-        self.palette_open = !self.palette_open;
+        self.dialogs.palette_open = !self.dialogs.palette_open;
         cx.notify();
     }
 
     /// Whether a dialog is open: the global shortcuts wait while one is.
     pub fn modal_open(&self) -> bool {
-        self.remote_open || self.dialog_open()
+        self.dialogs.remote_open || self.dialog_open()
     }
 
     /// Something is open that only the window it is in has: what was typed into a dialog, the page
     /// of a remote server. Under the lock every dialog is closed.
     pub fn holds_the_window(&self) -> bool {
-        self.remote_open || self.keys_open || self.dialog_without_lock()
+        self.dialogs.remote_open || self.dialogs.keys_open || self.dialog_without_lock()
     }
 
     /// The page of a remote server has the window, with no dialog over it.
     pub fn remote_on_top(&self) -> bool {
-        self.remote_open && !self.dialog_open()
+        self.dialogs.remote_open && !self.dialog_open()
     }
 
     /// «Где искать» has the window, with nothing that opens over it: it takes plugins dropped there.
     pub fn plugins_on_top(&self) -> bool {
-        self.plugins_open
+        self.dialogs.plugins_open
             && !self.gate_here()
-            && !self.palette_open
-            && !self.keys_open
+            && !self.dialogs.palette_open
+            && !self.dialogs.keys_open
             && self.win.confirm.is_none()
             && !self.win.locked
     }
 
     fn dialog_open(&self) -> bool {
-        self.keys_open || self.dialog_under_keys()
+        self.dialogs.keys_open || self.dialog_under_keys()
     }
 
     /// A dialog, or the page of a remote server, has the keys under the card that tells of them.
     pub fn modal_open_under_keys(&self) -> bool {
-        self.remote_open || self.dialog_under_keys()
+        self.dialogs.remote_open || self.dialog_under_keys()
     }
 
     fn dialog_under_keys(&self) -> bool {
@@ -298,55 +446,14 @@ impl AppModel {
     }
 
     fn dialog_without_lock(&self) -> bool {
-        self.palette_open
-            || self.picking_look
-            || self.gate_here()
-            || self.settings_open
-            || self.removing.is_some()
-            || self.logs_open
-            || self.rss_open
-            || self.search_open
-            || self.create_open
-            || self.add_peers_for.is_some()
-            || self.replacing_trackers.is_some()
-            || self.settings_file.is_some()
-            || self.session_stats_open
-            || self.space_open
-            || self.month_picture.is_some()
-            || self.news.is_some()
-            || self.health_open
-            || self.editing.is_some()
-            || self.speeds.is_some()
-            || self.achievements_open
-            || self.plugins_open
-            || self.win.confirm.is_some()
+        self.dialogs.any() || self.gate_here() || self.win.confirm.is_some()
     }
 
     /// Every dialog closes at once (the lock comes over the window).
     pub fn close_all_dialogs(&mut self, cx: &mut Context<Self>) {
-        self.fixes_open = false;
-        self.palette_open = false;
-        self.keys_open = false;
+        self.fixes.open = false;
         self.gate = None;
-        self.settings_open = false;
-        self.removing = None;
-        self.logs_open = false;
-        self.rss_open = false;
-        self.search_open = false;
-        self.remote_open = false;
-        self.create_open = false;
-        self.add_peers_for = None;
-        self.replacing_trackers = None;
-        self.settings_file = None;
-        self.session_stats_open = false;
-        self.space_open = false;
-        self.month_picture = None;
-        self.news = None;
-        self.health_open = false;
-        self.editing = None;
-        self.speeds = None;
-        self.achievements_open = false;
-        self.plugins_open = false;
+        self.dialogs.close_all();
         self.win.confirm = None;
         cx.notify();
     }
@@ -360,28 +467,7 @@ impl AppModel {
             self.open_gate(None, cx);
             return true;
         }
-        if self.win.confirm.take().is_some()
-            || std::mem::take(&mut self.palette_open)
-            || std::mem::take(&mut self.space_open)
-            || self.month_picture.take().is_some()
-            || self.news.take().is_some()
-            || self.removing.take().is_some()
-            || self.add_peers_for.take().is_some()
-            || self.replacing_trackers.take().is_some()
-            || std::mem::take(&mut self.session_stats_open)
-            || self.speeds.take().is_some()
-            || self.editing.take().is_some()
-            || std::mem::take(&mut self.plugins_open)
-            || std::mem::take(&mut self.search_open)
-            || std::mem::take(&mut self.remote_open)
-            || std::mem::take(&mut self.rss_open)
-            || std::mem::take(&mut self.logs_open)
-            || std::mem::take(&mut self.create_open)
-            || self.settings_file.take().is_some()
-            || std::mem::take(&mut self.settings_open)
-            || std::mem::take(&mut self.achievements_open)
-            || std::mem::take(&mut self.health_open)
-        {
+        if self.win.confirm.take().is_some() || self.dialogs.close_top() {
             cx.notify();
             return true;
         }
@@ -398,7 +484,7 @@ impl AppModel {
         if self.close_top_dialog(cx) {
             return;
         }
-        if self.fixes_open {
+        if self.fixes.open {
             self.open_fixes(false, cx);
             return;
         }

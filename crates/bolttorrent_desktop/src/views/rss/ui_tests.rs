@@ -300,7 +300,7 @@ fn esc_in_the_rename_box_keeps_the_window(cx: &mut TestAppContext) {
     ui.press(cx, "escape");
     let model = ui.model(cx);
     assert!(
-        model.read_with(cx, |m, _| m.rss_open),
+        model.read_with(cx, |m, _| m.dialogs.rss_open),
         "Esc gave up the rename only"
     );
     assert!(rss.read_with(cx, |r, _| r.renaming.is_none()));
@@ -310,7 +310,7 @@ fn esc_in_the_rename_box_keeps_the_window(cx: &mut TestAppContext) {
     );
     // The dialog has the focus back: the next Esc closes it.
     ui.press(cx, "escape");
-    assert!(!model.read_with(cx, |m, _| m.rss_open));
+    assert!(!model.read_with(cx, |m, _| m.dialogs.rss_open));
 }
 
 #[gpui_kit::test]
@@ -333,7 +333,7 @@ fn a_folder_is_renamed_with_enter(cx: &mut TestAppContext) {
         "{folders:?}"
     );
     let model = ui.model(cx);
-    assert!(model.read_with(cx, |m, _| m.rss_open));
+    assert!(model.read_with(cx, |m, _| m.dialogs.rss_open));
 }
 
 #[gpui_kit::test]
@@ -347,7 +347,7 @@ fn download_follows_the_add_dialog_setting(cx: &mut TestAppContext) {
     ui.act(cx, |_, cx| {
         rss.update(cx, |r, cx| r.download(link.clone(), false, cx))
     });
-    assert!(model.read_with(cx, |m, _| m.gate.is_some() && m.rss_open));
+    assert!(model.read_with(cx, |m, _| m.gate.is_some() && m.dialogs.rss_open));
 
     // Off (Settings → Downloads): straight to Intake, the RSS window stays.
     ui.act(cx, |_, cx| {
@@ -362,7 +362,7 @@ fn download_follows_the_add_dialog_setting(cx: &mut TestAppContext) {
     ui.act(cx, |_, cx| {
         rss.update(cx, |r, cx| r.download(link.clone(), false, cx))
     });
-    assert!(model.read_with(cx, |m, _| m.gate.is_none() && m.rss_open));
+    assert!(model.read_with(cx, |m, _| m.gate.is_none() && m.dialogs.rss_open));
     // The demo reads the link (1.4 s) and adds it (0.2 s), then says so. Looked for at every
     // step: with the machine busy the note goes before twenty of them are over.
     let said = (0..60).any(|_| {

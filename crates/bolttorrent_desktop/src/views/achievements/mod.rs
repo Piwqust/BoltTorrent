@@ -101,8 +101,8 @@ impl AppModel {
 
     /// Opens or closes the gallery, at `focus` or where it chooses.
     pub fn open_achievements(&mut self, open: bool, focus: Option<Award>, cx: &mut Context<Self>) {
-        self.achievements_open = open;
-        self.achievements_focus = focus;
+        self.dialogs.achievements_open = open;
+        self.dialogs.achievements_focus = focus;
         if open {
             let call = self.backend().achievements().opened();
             let failed = L("Couldn't save the awards", "Не удалось сохранить награды");

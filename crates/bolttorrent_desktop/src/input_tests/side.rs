@@ -178,11 +178,11 @@ fn the_rules_are_in_sight_and_change_in_place(cx: &mut TestAppContext) {
     assert_eq!(rules(&mut w), (4, None));
     // The rest of them, and the disk.
     w.click_at("side-disk");
-    assert!(w.read(|m| m.space_open));
+    assert!(w.read(|m| m.dialogs.space_open));
     w.update_model(|m, cx| m.close_space(cx));
     w.frames(3);
     w.click_at("side-rules");
-    assert!(w.read(|m| m.settings_open));
+    assert!(w.read(|m| m.dialogs.settings_open));
 }
 
 /// A limit that would delete finished downloads at once is asked about here as in Settings.
@@ -228,7 +228,7 @@ fn the_log_is_short_and_leads_on(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.select(None, cx));
     w.frames(3);
     w.click_at("side-log-all");
-    assert!(w.read(|m| m.logs_open));
+    assert!(w.read(|m| m.dialogs.logs_open));
 }
 
 /// What comes, in its order; a press shows the torrent. What was finished opens its folder.
@@ -247,7 +247,7 @@ fn the_column_tells_what_comes_next(cx: &mut TestAppContext) {
     assert!(w.drawn("side-next-0") && w.drawn("speed-0") && w.drawn("side-trouble-0"));
     assert!(!w.drawn("side-rules"), "Air has no queue");
     w.click_at("side-trouble-0");
-    assert!(w.read(|m| m.fixes_open));
+    assert!(w.read(|m| m.fixes.open));
 }
 
 /// The plate under the pointer belongs to one line, and comes in rather than jumps. The column is not

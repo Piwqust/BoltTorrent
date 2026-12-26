@@ -216,7 +216,7 @@ impl CreateView {
                 cx.notify();
             });
             model.update(cx, |m, cx| {
-                if !m.create_open {
+                if !m.dialogs.create_open {
                     m.toast(link_ready(&name), ToastTone::Ok, Some(12), Some(copy_action(link)), cx);
                 }
             });

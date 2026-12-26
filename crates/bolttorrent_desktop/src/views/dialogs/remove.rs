@@ -124,7 +124,7 @@ impl RemoveView {
         let list: Vec<(String, Kind)> = {
             let m = model.read(cx);
             recycles = to_bin(m);
-            let hashes: HashSet<&String> = m.removing.iter().flatten().collect();
+            let hashes: HashSet<&String> = m.dialogs.removing.iter().flatten().collect();
             m.snap
                 .as_deref()
                 .map(|s| {
@@ -315,19 +315,19 @@ impl Render for RemoveView {
         let p = theme::colors(cx);
         let m = self.model.read(cx);
         let bin = to_bin(m);
-        let ticked = m.remove_ticked;
-        let other = m.removing != self.for_hashes;
+        let ticked = m.dialogs.remove_ticked;
+        let other = m.dialogs.removing != self.for_hashes;
         let same_list = match (&m.snap, &self.looked_in) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (a, b) => a.is_none() && b.is_none(),
         };
         // Looked for once for a list of the engine's and what is asked of it.
         let anew = other || !same_list || !self.focus.open;
-        let there = (m.removing.as_ref()).filter(|_| anew).map(|hashes| {
+        let there = (m.dialogs.removing.as_ref()).filter(|_| anew).map(|hashes| {
             Asked::there(hashes, m.snap.as_deref().map_or(&[][..], |s| &s.torrents))
         });
-        let hashes = other.then(|| m.removing.clone());
-        let open = m.removing.is_some() && there.as_ref().is_none_or(|a| !a.list.is_empty());
+        let hashes = other.then(|| m.dialogs.removing.clone());
+        let open = m.dialogs.removing.is_some() && there.as_ref().is_none_or(|a| !a.list.is_empty());
         let snap = m.snap.clone();
         let opened = self.focus.sync(open, window, cx);
         if open && let Some(there) = there {

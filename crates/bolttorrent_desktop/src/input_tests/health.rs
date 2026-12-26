@@ -55,31 +55,31 @@ fn it_opens_from_airs_network_and_esc_closes_it(cx: &mut TestAppContext) {
     let mut w = unwell(cx, Look::Tablo, Kind::Air);
     for from in ["hero-adapter", "tb-pill"] {
         w.press_on(from);
-        assert!(w.read(|m| m.health_open && m.modal_open()), "{from}");
-        assert!(!w.read(|m| m.settings_open), "{from}");
+        assert!(w.read(|m| m.dialogs.health_open && m.modal_open()), "{from}");
+        assert!(!w.read(|m| m.dialogs.settings_open), "{from}");
         assert!(w.drawn("health-port-0-0"), "{from}: the way back to the port");
         w.keys("escape");
-        assert!(!w.read(|m| m.health_open), "{from}");
+        assert!(!w.read(|m| m.dialogs.health_open), "{from}");
         w.frames(2);
     }
     // Intake's network still leads to its settings.
     w.update_model(|m, cx| m.set_mode(Kind::Intake, cx));
     w.press_on("tb-pill");
-    assert!(w.read(|m| m.settings_open && !m.health_open));
+    assert!(w.read(|m| m.dialogs.settings_open && !m.dialogs.health_open));
 }
 
 #[gpui_kit::test]
 fn classic_opens_it_from_the_status_bar_and_the_menu(cx: &mut TestAppContext) {
     let mut w = unwell(cx, Look::Classic, Kind::Intake);
     w.press_on("cl-sb-vpn");
-    assert!(w.read(|m| m.health_open));
+    assert!(w.read(|m| m.dialogs.health_open));
     w.keys("escape");
-    assert!(!w.read(|m| m.health_open));
+    assert!(!w.read(|m| m.dialogs.health_open));
     w.frames(2);
     w.cx
         .dispatch_action(crate::views::list::actions::ShowHealth);
     w.settle();
-    assert!(w.read(|m| m.health_open));
+    assert!(w.read(|m| m.dialogs.health_open));
 }
 
 /// No adapter was ever chosen: there is nothing to examine, the setting is where it starts.
@@ -96,8 +96,8 @@ fn without_an_adapter_it_leads_to_the_setting(cx: &mut TestAppContext) {
         w.update_model(|m, cx| m.set_mode(Kind::Air, cx));
         assert!(w.read(|m| m.needs_adapter()));
         w.press_on(from);
-        assert!(w.read(|m| m.settings_open && !m.health_open), "{from}");
-        assert_eq!(w.read(|m| m.settings_section), SettingsSection::Network);
+        assert!(w.read(|m| m.dialogs.settings_open && !m.dialogs.health_open), "{from}");
+        assert_eq!(w.read(|m| m.dialogs.settings_section), SettingsSection::Network);
     }
 }
 
@@ -166,7 +166,7 @@ fn its_buttons_mend_what_they_name(cx: &mut TestAppContext) {
             .and_then(Result::ok)
             .is_some_and(|s| trouble::bad_trackers(&s, Kind::Air)[0].hashes.len() == 1)
     });
-    assert!(w.read(|m| m.health_open), "it stays to show what changed");
+    assert!(w.read(|m| m.dialogs.health_open), "it stays to show what changed");
 }
 
 /// The journal and the settings open over it, and closing them comes back to it.
@@ -176,17 +176,17 @@ fn what_it_opens_lies_over_it(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.open_health(true, cx));
     w.frames(2);
     w.press_on("health-journal");
-    assert!(w.read(|m| m.logs_open));
+    assert!(w.read(|m| m.dialogs.logs_open));
     w.keys("escape");
-    assert!(w.read(|m| !m.logs_open && m.health_open));
+    assert!(w.read(|m| !m.dialogs.logs_open && m.dialogs.health_open));
     w.frames(2);
     w.press_on("health-network");
-    assert!(w.read(|m| m.settings_open));
+    assert!(w.read(|m| m.dialogs.settings_open));
     w.keys("escape");
-    assert!(w.read(|m| !m.settings_open && m.health_open));
+    assert!(w.read(|m| !m.dialogs.settings_open && m.dialogs.health_open));
     w.frames(2);
     w.keys("escape");
-    assert!(w.read(|m| !m.health_open));
+    assert!(w.read(|m| !m.dialogs.health_open));
 }
 
 /// The smallest window: the dialog stays inside, and Tab goes round it. (The text size is one for
@@ -225,7 +225,7 @@ fn it_fits_a_small_window_and_keeps_tab(cx: &mut TestAppContext) {
             scrolled = true;
         }
     }
-    assert!(w.read(|m| m.health_open));
+    assert!(w.read(|m| m.dialogs.health_open));
     assert!(seen >= 8 && scrolled, "{seen} stops, scrolled: {scrolled}");
 }
 

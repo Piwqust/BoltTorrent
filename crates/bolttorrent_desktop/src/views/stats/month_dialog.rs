@@ -64,7 +64,7 @@ struct Drawn {
 impl MonthPictureView {
     pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |this: &mut Self, model, cx| {
-            if model.read(cx).month_picture.is_some() != this.sheets.is_some() {
+            if model.read(cx).dialogs.month_picture.is_some() != this.sheets.is_some() {
                 cx.notify();
             }
         })
@@ -201,7 +201,7 @@ impl MonthPictureView {
 
 impl Render for MonthPictureView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let wanted = self.model.read(cx).month_picture;
+        let wanted = self.model.read(cx).dialogs.month_picture;
         self.focus.sync(wanted.is_some(), window, cx);
         if let Some(wanted) = wanted
             && self.sheets.as_ref().is_none_or(|(made, ..)| *made != wanted)

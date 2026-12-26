@@ -19,7 +19,7 @@ pub fn veil(m: &AppModel, p: &Palette) -> Option<AnyElement> {
         return None;
     }
     // The news say it themselves, on their button.
-    let says = m.win.stands_long && m.news.is_none();
+    let says = m.win.stands_long && m.dialogs.news.is_none();
     let line = || {
         div()
             .debug_selector(|| "veil-line".into())

@@ -146,15 +146,15 @@ impl AppModel {
             }
             Some("news") => self.open_news(cx),
             Some("whatsnew") => self.open_whats_new(cx),
-            Some("logs") => self.logs_open = true,
+            Some("logs") => self.dialogs.logs_open = true,
             Some("rss") => {
-                self.rss_open = true;
+                self.dialogs.rss_open = true;
                 // The demo opens on its feeds, whatever page was open before.
                 self.opens.rss = o.rss.clone().or_else(|| self.is_demo().then(|| "items".to_owned()));
             }
             // The words are looked for in the demo only: a real search goes out on a press.
             Some("search") => self.search_for(o.q.clone().filter(|_| self.is_demo()).unwrap_or_default(), cx),
-            Some("create") => self.create_open = true,
+            Some("create") => self.dialogs.create_open = true,
             Some("share") => {
                 self.prefs.create_for_tracker = Some(false);
                 let own = if cfg!(target_os = "linux") {
@@ -164,29 +164,29 @@ impl AppModel {
                 };
                 self.open_create_from(o.folder.clone().unwrap_or_else(|| own.to_owned()), cx);
             }
-            Some("remote") => self.remote_open = true,
-            Some("plugins") => self.plugins_open = true,
+            Some("remote") => self.dialogs.remote_open = true,
+            Some("plugins") => self.dialogs.plugins_open = true,
             Some("fixes") => self.open_fixes(true, cx),
-            Some("addpeers") => self.add_peers_for = pick.clone(),
-            Some("replacetrackers") => self.replacing_trackers = pick.clone().map(|h| vec![h]),
-            Some("exportsettings") => self.settings_file = Some(SettingsFile::Export),
+            Some("addpeers") => self.dialogs.add_peers_for = pick.clone(),
+            Some("replacetrackers") => self.dialogs.replacing_trackers = pick.clone().map(|h| vec![h]),
+            Some("exportsettings") => self.dialogs.settings_file = Some(SettingsFile::Export),
             Some("importsettings") => {
                 let file = o.src.clone().unwrap_or_else(|| {
                     "C:\\Users\\you\\Documents\\BoltTorrent-settings-2026-12-18.json".into()
                 });
-                self.settings_file = Some(SettingsFile::Import(file.into()));
+                self.dialogs.settings_file = Some(SettingsFile::Import(file.into()));
             }
-            Some("sessionstats") => self.session_stats_open = true,
-            Some("space") => self.space_open = true,
+            Some("sessionstats") => self.dialogs.session_stats_open = true,
+            Some("space") => self.dialogs.space_open = true,
             // The last month that is over.
             Some("month") => {
                 let today = crate::clock::local().date_naive();
-                self.month_picture = chrono::Datelike::with_day(&today, 1)
+                self.dialogs.month_picture = chrono::Datelike::with_day(&today, 1)
                     .map(|first| first - chrono::Months::new(1));
             }
-            Some("health") => self.health_open = true,
-            Some("remove") if !bulk.is_empty() => self.removing = Some(bulk.clone()),
-            Some("remove") => self.removing = pick.clone().map(|h| vec![h]),
+            Some("health") => self.dialogs.health_open = true,
+            Some("remove") if !bulk.is_empty() => self.dialogs.removing = Some(bulk.clone()),
+            Some("remove") => self.dialogs.removing = pick.clone().map(|h| vec![h]),
             Some("links") => self.open_links(
                 Some(
                     "magnet:?xt=urn:btih:5a8062c076fa85e8056451c0d9aa04349ae27909&dn=Big+Buck+Bunny\n\
@@ -211,24 +211,24 @@ impl AppModel {
                 self.ask_about(self.mode, all, cx);
             }
             Some(what @ ("edit" | "limits")) => {
-                self.edit_limits = what == "limits";
-                self.editing = if bulk.is_empty() {
+                self.dialogs.edit_limits = what == "limits";
+                self.dialogs.editing = if bulk.is_empty() {
                     pick.clone().map(|h| vec![h])
                 } else {
                     Some(bulk.clone())
                 }
             }
-            Some("speeds") => self.speeds = Some(SpeedAsk::Lists(SpeedList::Down)),
+            Some("speeds") => self.dialogs.speeds = Some(SpeedAsk::Lists(SpeedList::Down)),
             Some("speed") => {
                 let torrents = pick.clone().into_iter().collect();
-                self.speeds = Some(SpeedAsk::Once { up: false, torrents });
+                self.dialogs.speeds = Some(SpeedAsk::Once { up: false, torrents });
             }
             Some("events") => {
-                self.logs_open = true;
+                self.dialogs.logs_open = true;
                 self.opens.logs_events = true;
             }
-            Some("keys") => self.keys_open = true,
-            Some("palette") => self.palette_open = true,
+            Some("keys") => self.dialogs.keys_open = true,
+            Some("palette") => self.dialogs.palette_open = true,
             Some("lock") => self.win.locked = true,
             Some("confirm") => {
                 let n = crate::views::session_ctl::active_now(self);
@@ -238,10 +238,10 @@ impl AppModel {
                 ));
             }
             Some("logpeers") => {
-                self.logs_open = true;
+                self.dialogs.logs_open = true;
                 self.win.logs_peers = true;
             }
-            Some("look") => self.picking_look = true,
+            Some("look") => self.dialogs.picking_look = true,
             Some("usefolder") => {
                 if let Some(h) = pick.clone() {
                     let name = self.torrent(&h).map(|t| t.name.clone()).unwrap_or_default();
@@ -249,7 +249,7 @@ impl AppModel {
                     crate::views::dialogs::use_folder::ask_about(cx.entity(), h, dir, cx);
                 }
             }
-            Some("achievements") => self.achievements_open = true,
+            Some("achievements") => self.dialogs.achievements_open = true,
             // "player": the in-window player is gone; Play opens the owner's player.
             _ => {}
         }

@@ -186,7 +186,7 @@ fn the_badge_goes_with_the_last_trouble(cx: &mut TestAppContext) {
         w.frames(1);
         assert!(!w.drawn("fixes"), "{look:?}");
         assert!(!w.drawn("fix-badge"), "{look:?}");
-        assert!(!w.read(|m| m.fixes_open));
+        assert!(!w.read(|m| m.fixes.open));
     }
 }
 
@@ -260,7 +260,7 @@ fn a_folder_is_only_seeded(cx: &mut TestAppContext) {
         w.drag_in(dir, left());
         w.let_go(left());
         assert!(
-            w.read(|m| m.gate.is_none() && !m.create_open),
+            w.read(|m| m.gate.is_none() && !m.dialogs.create_open),
             "{look:?}: nothing opens"
         );
         assert_eq!(w.read(|m| m.toasts.len()), 1, "{look:?}: it says why");
@@ -269,7 +269,7 @@ fn a_folder_is_only_seeded(cx: &mut TestAppContext) {
         let mut w = open(cx, look);
         w.drag_in(dir, left());
         w.let_go(right());
-        assert!(w.read(|m| m.create_open && m.gate.is_none()), "{look:?}");
+        assert!(w.read(|m| m.dialogs.create_open && m.gate.is_none()), "{look:?}");
         // The folder is chosen and it is to be seeded: nothing more to fill in.
         w.click_at("cr-go");
         assert!(w.cx.did_prompt_for_new_path(), "{look:?}");
@@ -333,7 +333,7 @@ fn a_folder_dropped_on_a_dialog(cx: &mut TestAppContext) {
     w.drag_in(&dir, left());
     assert!(w.drawn("drop-whole"));
     w.let_go(left());
-    assert!(w.read(|m| m.create_open && m.toasts.is_empty()));
+    assert!(w.read(|m| m.dialogs.create_open && m.toasts.is_empty()));
     w.keys("enter");
     // Air is on in this window: it opens for a tracker, and Enter went on to the place to save.
     assert!(w.cx.did_prompt_for_new_path(), "the folder was taken");
@@ -343,7 +343,7 @@ fn a_folder_dropped_on_a_dialog(cx: &mut TestAppContext) {
     w.drag_in(&dir, left());
     assert!(w.drawn("drop-whole"));
     w.let_go(left());
-    assert!(w.read(|m| !m.create_open && m.gate.is_some() && m.toasts.len() == 1));
+    assert!(w.read(|m| !m.dialogs.create_open && m.gate.is_some() && m.toasts.len() == 1));
 
     let mut w = open(cx, Look::Tablo);
     w.update_model(|m, cx| m.open_settings(true, None, cx));

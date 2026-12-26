@@ -712,7 +712,7 @@ fn ctrl_v_pastes_into_a_dialog_text_area(cx: &mut TestAppContext) {
     assert_eq!(area.value(&mut w.cx), "");
     w.keys("ctrl-z");
     assert_eq!(area.value(&mut w.cx), MAGNET);
-    assert!(w.read(|m| m.add_peers_for.is_some()), "the dialog stays open");
+    assert!(w.read(|m| m.dialogs.add_peers_for.is_some()), "the dialog stays open");
 }
 
 #[gpui_kit::test]
@@ -765,13 +765,13 @@ fn escape_closes_only_the_dialog_on_top(cx: &mut TestAppContext) {
     // Its "Plugins…" button opens the plugins dialog over it.
     w.update_model(|m, cx| m.open_plugins(true, cx));
     w.keys("escape");
-    let (plugins, search) = w.read(|m| (m.plugins_open, m.search_open));
+    let (plugins, search) = w.read(|m| (m.dialogs.plugins_open, m.dialogs.search_open));
     assert!(
         !plugins && search,
         "plugins open: {plugins}, search open: {search}"
     );
     w.keys("escape");
-    assert!(w.read(|m| !m.search_open));
+    assert!(w.read(|m| !m.dialogs.search_open));
 }
 
 #[gpui_kit::test]
@@ -788,7 +788,7 @@ fn shortcuts_work_again_after_a_dialog_with_a_focused_box_closes(cx: &mut TestAp
     // The dialog has gone with the focused box: the window keeps the keys.
     w.keys("ctrl-k");
     assert!(
-        w.read(|m| m.search_open),
+        w.read(|m| m.dialogs.search_open),
         "Ctrl+K opens the search afterwards"
     );
 }
@@ -845,7 +845,7 @@ fn escape_closes_a_question_before_the_dialog_under_it(cx: &mut TestAppContext) 
     });
     w.keys("escape");
     assert!(
-        w.read(|m| m.win.confirm.is_none() && m.settings_open),
+        w.read(|m| m.win.confirm.is_none() && m.dialogs.settings_open),
         "Esc answers the question on top and leaves Settings open"
     );
     // With the focus nowhere in the question (the window's own), the same.
@@ -865,7 +865,7 @@ fn escape_closes_a_question_before_the_dialog_under_it(cx: &mut TestAppContext) 
     w.settle();
     w.keys("escape");
     assert!(
-        w.read(|m| m.win.confirm.is_none() && m.settings_open),
+        w.read(|m| m.win.confirm.is_none() && m.dialogs.settings_open),
         "Esc reaching the window answers the question first"
     );
 }
@@ -874,7 +874,7 @@ fn escape_closes_a_question_before_the_dialog_under_it(cx: &mut TestAppContext) 
 fn the_palette_runs_what_is_typed_and_pasted(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     w.keys("ctrl-p");
-    assert!(w.read(|m| m.palette_open));
+    assert!(w.read(|m| m.dialogs.palette_open));
     w.clip("RSS");
     w.keys("ctrl-v");
     let pal = w.find(&[
@@ -884,7 +884,7 @@ fn the_palette_runs_what_is_typed_and_pasted(cx: &mut TestAppContext) {
     assert_eq!(pal.value(&mut w.cx), "RSS");
     w.keys("enter");
     assert!(
-        w.read(|m| !m.palette_open && m.rss_open),
+        w.read(|m| !m.dialogs.palette_open && m.dialogs.rss_open),
         "Enter runs the first command found"
     );
 }
@@ -902,9 +902,9 @@ fn enter_starts_a_line_and_ctrl_enter_adds_the_peers(cx: &mut TestAppContext) {
     w.clip(second);
     w.keys("ctrl-v");
     assert_eq!(area.value(&mut w.cx), format!("{first}\n{second}"));
-    assert!(w.read(|m| m.add_peers_for.is_some()), "Enter only starts a new line");
+    assert!(w.read(|m| m.dialogs.add_peers_for.is_some()), "Enter only starts a new line");
     w.keys("ctrl-enter");
-    w.wait(|m| m.add_peers_for.is_none());
+    w.wait(|m| m.dialogs.add_peers_for.is_none());
 }
 
 #[gpui_kit::test]
@@ -1155,7 +1155,7 @@ fn settings_search_finds_rows_and_enter_opens_their_page(cx: &mut TestAppContext
     // Enter opens the page of the first result, the search emptied.
     w.keys("enter");
     assert_eq!(
-        w.read(|m| m.settings_section),
+        w.read(|m| m.dialogs.settings_section),
         crate::model::SettingsSection::Downloads
     );
     assert_eq!(find.value(&mut w.cx), "");
@@ -1259,7 +1259,7 @@ impl Win {
     }
 
     fn settings_open(&mut self) -> bool {
-        self.read(|m| m.settings_open)
+        self.read(|m| m.dialogs.settings_open)
     }
 
     /// `n` frames drawn anew (what the window's animation frames do on screen).
@@ -1521,7 +1521,7 @@ fn the_empty_intake_offers_the_torrents_of_qbittorrent(cx: &mut TestAppContext) 
         w.update_model(|m, cx| m.set_mode(Kind::Intake, cx));
         w.tick_until("the answer came", |w| w.drawn(go));
         w.click_at(go);
-        assert!(w.read(|m| m.settings_open), "{look:?}");
+        assert!(w.read(|m| m.dialogs.settings_open), "{look:?}");
         w.tick_until("the row is there", |w| w.drawn("set-qb-go"));
     }
 }
@@ -1714,18 +1714,18 @@ fn enter_answers_a_question_and_tab_goes_through_its_buttons(cx: &mut TestAppCon
     });
     let h = hash.clone();
     w.update_model(|m, cx| m.ask_remove(Some(vec![h]), cx));
-    assert!(w.read(|m| m.removing.is_some()), "the question is open");
+    assert!(w.read(|m| m.dialogs.removing.is_some()), "the question is open");
     // Tab: the box «also delete the files»; Tab: «Cancel». Enter there cancels (a focused
     // control is pressed when the key comes up, as on Windows).
     w.keys("tab tab");
     w.press("enter");
-    assert!(w.read(|m| m.removing.is_none()), "Cancel took Enter");
+    assert!(w.read(|m| m.dialogs.removing.is_none()), "Cancel took Enter");
     assert!(w.read(|m| has(m, &hash)), "nothing was removed");
     // Opened again, the dialog has the focus: Enter is «Remove».
     let h = hash.clone();
     w.update_model(|m, cx| m.ask_remove(Some(vec![h]), cx));
     w.keys("enter");
-    assert!(w.read(|m| m.removing.is_none()), "Enter answered");
+    assert!(w.read(|m| m.dialogs.removing.is_none()), "Enter answered");
     w.wait(|m| !has(m, &hash));
 }
 fn state_of(m: &AppModel, hash: &str) -> Option<crate::api::StateName> {
@@ -1951,9 +1951,9 @@ fn a_first_start_without_an_adapter_shows_the_bar_until_one_is_chosen(cx: &mut T
         assert!(w.read(|m| m.needs_adapter()));
         assert!(w.cx.debug_bounds(pick).is_some(), "{look:?}: the bar is there");
         w.click_at(pick);
-        assert!(w.read(|m| m.settings_open), "{look:?}: Settings opened");
+        assert!(w.read(|m| m.dialogs.settings_open), "{look:?}: Settings opened");
         assert_eq!(
-            w.read(|m| m.settings_section),
+            w.read(|m| m.dialogs.settings_section),
             crate::model::SettingsSection::Network
         );
         assert!(
@@ -2423,7 +2423,7 @@ fn what_comes_under_the_lock_waits_for_the_password(cx: &mut TestAppContext) {
         w.update_model(|m, cx| crate::app::apply_shell_task(crate::shell::Task::Rss, m, cx));
         w.update_model(crate::views::session_ctl::ask_exit);
         assert!(
-            w.read(|m| m.gate.is_none() && !m.rss_open && m.win.confirm.is_none()),
+            w.read(|m| m.gate.is_none() && !m.dialogs.rss_open && m.win.confirm.is_none()),
             "{look:?}: nothing opens under the lock"
         );
         let pass = w.find(&["Password", "Пароль"]);
@@ -2435,7 +2435,7 @@ fn what_comes_under_the_lock_waits_for_the_password(cx: &mut TestAppContext) {
         w.type_text(PASS);
         w.keys("enter");
         assert!(w.read(|m| !m.win.locked), "{look:?}");
-        assert!(w.read(|m| m.win.held.is_empty() && m.gate.is_some() && m.rss_open));
+        assert!(w.read(|m| m.win.held.is_empty() && m.gate.is_some() && m.dialogs.rss_open));
         assert!(w.read(|m| m.win.confirm.is_some()), "{look:?}: now it asks about quitting");
     }
 }
@@ -2557,7 +2557,7 @@ fn folding_the_tiles_is_tablos_and_is_kept(cx: &mut TestAppContext) {
             w.keys("ctrl-p");
             w.type_text("collapse");
             w.keys("enter");
-            assert_eq!(w.read(|m| !m.palette_open && m.hero_compact()), there, "{look:?}");
+            assert_eq!(w.read(|m| !m.dialogs.palette_open && m.hero_compact()), there, "{look:?}");
         }
     });
 }

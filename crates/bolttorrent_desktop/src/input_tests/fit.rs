@@ -260,7 +260,7 @@ impl Glass {
             m.close_all_dialogs(cx);
             m.close_stats(cx);
             m.details = None;
-            m.picking_look = false;
+            m.dialogs.picking_look = false;
             m.win.locked = false;
             m.win.logs_peers = false;
             m.opens.logs_events = false;

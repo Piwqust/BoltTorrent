@@ -576,7 +576,7 @@ pub fn drop_card(p: &Palette) -> Div {
 
 impl Render for PluginsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let open = self.model.read(cx).plugins_open;
+        let open = self.model.read(cx).dialogs.plugins_open;
         let opened = self.focus.sync(open, window, cx);
         if !open && self.shown {
             self.shown = false;

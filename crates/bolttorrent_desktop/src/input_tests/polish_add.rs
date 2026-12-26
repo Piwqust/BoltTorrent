@@ -134,7 +134,7 @@ fn the_folder_says_whether_the_ticked_files_fit(cx: &mut TestAppContext) {
     start_in(&mut w, "C:\\Users\\you\\Films");
     assert!(w.drawn("g-short"), "50 GB do not fit");
     w.click_at("g-space");
-    assert!(w.read(|m| m.space_open && m.space_disk.as_deref() == Some("C:") && m.gate.is_some()));
+    assert!(w.read(|m| m.dialogs.space_open && m.dialogs.space_disk.as_deref() == Some("C:") && m.gate.is_some()));
     w.update_model(|m, cx| m.close_space(cx));
     w.frames(2);
     w.click_on("g-file-1");
@@ -504,7 +504,7 @@ fn a_folder_is_shared_by_link(cx: &mut TestAppContext) {
         assert!(w.has("Summer"), "{look:?}: it is seeded");
         assert_eq!(w.kind_of("Summer"), Some(Kind::Intake), "{look:?}");
         w.click_at("cr-show-made");
-        assert!(w.read(|m| !m.create_open && m.selected.get(Kind::Intake).is_some()), "{look:?}");
+        assert!(w.read(|m| !m.dialogs.create_open && m.selected.get(Kind::Intake).is_some()), "{look:?}");
 
         w.update_model(|m, cx| m.open_create(true, cx));
         w.click_at("cr-tracker");

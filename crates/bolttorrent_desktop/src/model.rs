@@ -59,6 +59,7 @@ pub use types::{
 };
 pub use start::{OpensWith, StartOptions};
 pub use settings::{Lane, Saving};
+use dialogs::{Dialogs, FixesList};
 use handed::Resume;
 use journal::{JournalState, RanksState};
 use saved::PrefsFile;
@@ -100,14 +101,7 @@ pub struct AppModel {
     /// Which of the things added together the add dialog shows ("2 of 20"), from 1.
     pub gate_at: usize,
     pub prefs_file: PrefsFile,
-    pub settings_open: bool,
-    pub settings_section: SettingsSection,
-    pub palette_open: bool,
-    /// The card with the shortcuts that work now (`views::keys_card`).
-    pub keys_open: bool,
-    pub removing: Option<Vec<String>>,
-    /// That question opens with «Удалить и файлы» ticked (Shift+Del in Classic).
-    pub remove_ticked: bool,
+    pub dialogs: Dialogs,
     /// Rows picked with Ctrl/Shift for an action on several at once.
     pub picked: Vec<String>,
     /// Fixed end of a Shift range. A hash survives a reorder, a row number would not.
@@ -121,59 +115,19 @@ pub struct AppModel {
     pub view: ViewMode,
     /// The side column in the table view, opened on demand.
     pub side_open: bool,
-    pub logs_open: bool,
-    pub rss_open: bool,
-    pub search_open: bool,
-    /// «Remote qBittorrent» (`views::remote`, issue #16).
-    pub remote_open: bool,
     /// A remote server is saved: Tablo's bar shows the way to it.
     pub remote_saved: bool,
     /// Links added in this run and the torrents they gave (`views::have`).
     pub added_links: HashMap<String, String>,
     /// What a search plugin fetched and the link it was offered under.
     pub fetched_links: HashMap<String, String>,
-    pub create_open: bool,
     /// The list «Что починить» (`views::fixes`) is open, over whatever tab is.
     /// Goes up when the details are asked for while they already show: the panel lights up for a
     /// moment, so that the command does not look like nothing.
     pub details_called: usize,
-    pub fixes_open: bool,
-    /// The hidden troubles are unfolded at the foot of that list.
-    pub fixes_hidden: bool,
-    /// Where its badge was drawn last (the title bar in Tablo, the status bar in Classic): the
-    /// list hangs from it.
-    pub fixes_at: Rc<std::cell::Cell<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>,
-    /// The press beside the list that closed it: the same press on the badge must not open it
-    /// again.
-    pub fixes_shut_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
-    /// When the window started (unix): what the journal tells of earlier runs is not of now.
-    pub run_unix: u64,
-    /// The search plugins dialog (qBittorrent's "Search plugins…").
-    pub plugins_open: bool,
-    pub add_peers_for: Option<String>,
-    /// qBittorrent's Statistics: the session's numbers (`dialogs::session_stats`).
-    pub session_stats_open: bool,
-    /// «Освободить место» (`dialogs::space`), and the disk it was asked about.
-    pub space_open: bool,
-    /// «Поделиться итогами месяца» (`views::stats::month_dialog`), for the month of this first day.
-    pub month_picture: Option<chrono::NaiveDate>,
-    pub space_disk: Option<String>,
+    pub fixes: FixesList,
     /// The window is low (`theme::size::low_window`): Tablo's tiles fold.
     pub low: bool,
-    /// «Здоровье Эфира» (`dialogs::health`).
-    pub health_open: bool,
-    /// "Category, tags, limits" of these torrents.
-    pub editing: Option<Vec<String>>,
-    /// It opens for the limits: they are unfolded.
-    pub edit_limits: bool,
-    /// A speed that is typed once, or the speeds of the menus (issue #60).
-    pub speeds: Option<SpeedAsk>,
-    /// «Заменить адрес трекера» for these torrents (issue #28).
-    pub replacing_trackers: Option<Vec<String>>,
-    /// The settings go into a file, or come from one (issue #37).
-    pub settings_file: Option<SettingsFile>,
-    /// Which opening of it this is: the same file chosen again is read again.
-    pub settings_file_turn: u64,
     /// An event picked over the Air or Intake chart (`show_event`): this torrent's journal
     /// lights and scrolls to it, or the window's event journal does (each takes it once).
     pub journal_focus: Option<(String, EngineEvent)>,
@@ -190,8 +144,6 @@ pub struct AppModel {
     pub(crate) after_toast: Option<u64>,
     /// The toast of a lost adapter: it goes when the adapter is back.
     lost_toast: Option<u64>,
-    /// The full-window choice between the two looks is on screen.
-    pub picking_look: bool,
     /// Classic's bottom pane: its open tab and whether it is folded to its tab strip.
     pub pane_tab: PaneTab,
     /// The tab of Tablo's details panel (the right column with a torrent selected); it stays
@@ -202,9 +154,6 @@ pub struct AppModel {
     pub rename_wanted: Option<String>,
     /// Every achievement and its progress (`views::achievements`).
     pub achievements: Vec<AwardState>,
-    /// The gallery of achievements is open; `achievements_focus` is the badge it opens at.
-    pub achievements_open: bool,
-    pub achievements_focus: Option<Award>,
     /// Unlocks whose toast was shown in this run.
     pub achievements_shown: HashSet<Award>,
 
@@ -220,8 +169,6 @@ pub struct AppModel {
     /// New versions of BoltTorrent (`model_update.rs`).
     pub update: crate::api::UpdateView,
     pub(crate) update_watch: crate::model_update::UpdateWatch,
-    /// The window of the news (`views::update::news`), and which news it shows.
-    pub news: Option<NewsOf>,
     /// The free space of the download folder's disk, for the line over the empty Intake
     /// (`free_space_of`): the folder asked about, the answer once it came, when it was asked.
     free: Option<(String, Option<u64>, std::time::Instant)>,
@@ -270,12 +217,7 @@ impl AppModel {
             inbox: Vec::new(),
             gate_at: 1,
             prefs_file: PrefsFile::at(prefs_path),
-            settings_open: false,
-            settings_section: SettingsSection::General,
-            palette_open: false,
-            keys_open: false,
-            removing: None,
-            remove_ticked: false,
+            dialogs: Default::default(),
             picked: Vec::new(),
             files_picked: None,
             range_anchor: None,
@@ -283,34 +225,12 @@ impl AppModel {
             merged_filter: Filter::All,
             view: start.view.unwrap_or(prefs.layout.tablo.view),
             side_open: false,
-            logs_open: false,
-            rss_open: false,
-            search_open: false,
-            remote_open: false,
             remote_saved,
             added_links: HashMap::new(),
             fetched_links: HashMap::new(),
-            create_open: false,
             details_called: 0,
-            fixes_open: false,
-            fixes_hidden: false,
-            fixes_at: Rc::default(),
-            fixes_shut_at: None,
-            run_unix: unix_now(),
-            plugins_open: false,
-            add_peers_for: None,
-            session_stats_open: false,
-            space_open: false,
-            month_picture: None,
-            space_disk: None,
+            fixes: Default::default(),
             low: false,
-            health_open: false,
-            editing: None,
-            edit_limits: false,
-            speeds: None,
-            replacing_trackers: None,
-            settings_file: None,
-            settings_file_turn: 0,
             journal_focus: None,
             toasts: Vec::new(),
             next_toast: 0,
@@ -319,14 +239,11 @@ impl AppModel {
             countdown: None,
             after_toast: None,
             lost_toast: None,
-            picking_look: false,
             pane_tab: prefs.layout.classic.pane_tab,
             panel_tab: DetailsTab::Overview,
             pane_folded: false,
             rename_wanted: None,
             achievements: Vec::new(),
-            achievements_open: false,
-            achievements_focus: None,
             achievements_shown: HashSet::new(),
             prefs,
             resume: Resume::with(start),
@@ -335,7 +252,6 @@ impl AppModel {
             win: Default::default(),
             update: Default::default(),
             update_watch: Default::default(),
-            news: None,
             free: None,
             add_folder_there: None,
             qb_fresh: None,
@@ -673,17 +589,17 @@ impl AppModel {
             self.details = None;
             self.details_tab = None;
         }
-        if self.add_peers_for.as_ref().is_some_and(|h| !here(h)) {
-            self.add_peers_for = None;
+        if self.dialogs.add_peers_for.as_ref().is_some_and(|h| !here(h)) {
+            self.dialogs.add_peers_for = None;
         }
         if !self.picked.is_empty()
-            || self.removing.is_some()
-            || self.editing.is_some()
-            || self.replacing_trackers.is_some()
+            || self.dialogs.removing.is_some()
+            || self.dialogs.editing.is_some()
+            || self.dialogs.replacing_trackers.is_some()
         {
             let live: HashSet<_> = s.torrents.iter().map(|t| &t.info_hash).collect();
             self.picked.retain(|h| live.contains(h));
-            for dialog in [&mut self.removing, &mut self.editing, &mut self.replacing_trackers] {
+            for dialog in [&mut self.dialogs.removing, &mut self.dialogs.editing, &mut self.dialogs.replacing_trackers] {
                 if let Some(hashes) = dialog {
                     hashes.retain(|h| live.contains(h));
                     if hashes.is_empty() {
@@ -943,22 +859,22 @@ impl AppModel {
         if self.gate_apart {
             return;
         }
-        self.space_open = false;
-        self.month_picture = None;
-        self.achievements_open = false;
-        self.achievements_focus = None;
-        self.palette_open = false;
-        self.keys_open = false;
+        self.dialogs.space_open = false;
+        self.dialogs.month_picture = None;
+        self.dialogs.achievements_open = false;
+        self.dialogs.achievements_focus = None;
+        self.dialogs.palette_open = false;
+        self.dialogs.keys_open = false;
     }
 
     /// Something stands over the add dialog and has the keys: what it was asked from there, or a
     /// question, which waits for its answer over everything.
     pub fn gate_covered(&self) -> bool {
         self.win.confirm.is_some()
-            || self.palette_open
-            || self.achievements_open
-            || self.month_picture.is_some()
-            || self.space_open
+            || self.dialogs.palette_open
+            || self.dialogs.achievements_open
+            || self.dialogs.month_picture.is_some()
+            || self.dialogs.space_open
     }
 
     /// A torrent handed to BoltTorrent was added without the dialog (`dialogs::quick`): it takes

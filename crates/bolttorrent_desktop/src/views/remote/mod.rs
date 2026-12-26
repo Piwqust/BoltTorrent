@@ -191,7 +191,7 @@ impl RemoteScreen {
         // The local list changes every second; the page cares only for its opening and the look.
         cx.observe(&model, |this, m, cx| {
             let m = m.read(cx);
-            if m.remote_open != this.open || (this.open && m.look() != this.look) {
+            if m.dialogs.remote_open != this.open || (this.open && m.look() != this.look) {
                 cx.notify();
             }
         })
@@ -294,7 +294,7 @@ impl RemoteScreen {
     /// Follows the model: the page opened or closed since it was last drawn.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let m = self.model.read(cx);
-        let (open, look) = (m.remote_open, m.look());
+        let (open, look) = (m.dialogs.remote_open, m.look());
         self.look = look;
         if open == self.open {
             return;
@@ -623,7 +623,7 @@ impl RemoteScreen {
                 }
                 let Ok(ask) = this.update(cx, |this, cx| {
                     let m = this.model.read(cx);
-                    if this.run != run || !m.remote_open {
+                    if this.run != run || !m.dialogs.remote_open {
                         return None;
                     }
                     // Behind the lock or in the tray nobody looks at it.

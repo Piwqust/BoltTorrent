@@ -32,12 +32,12 @@ fn an_export_writes_the_parts_ticked_and_no_passwords_unasked(cx: &mut TestAppCo
         w.update_model(|m, cx| m.open_settings(true, Some(SettingsSection::General), cx));
         w.scroll_to("set-export");
         w.click_at("set-export");
-        assert_eq!(w.read(|m| m.settings_file.clone()), Some(SettingsFile::Export));
+        assert_eq!(w.read(|m| m.dialogs.settings_file.clone()), Some(SettingsFile::Export));
         w.click_at("sf-rss");
         w.click_at("sf-save");
         w.cx.simulate_new_path_selection(|dir| Some(dir.join("mine.json")));
         w.tick_until("the dialog closes once the file is there", |w| {
-            w.read(|m| m.settings_file.is_none())
+            w.read(|m| m.dialogs.settings_file.is_none())
         });
         assert!(w.settings_open(), "the settings under it stay open");
         assert_eq!(
@@ -50,7 +50,7 @@ fn an_export_writes_the_parts_ticked_and_no_passwords_unasked(cx: &mut TestAppCo
         w.click_at("sf-secrets");
         w.click_at("sf-save");
         w.cx.simulate_new_path_selection(|dir| Some(dir.join("all.json")));
-        w.tick_until("the second file", |w| w.read(|m| m.settings_file.is_none()));
+        w.tick_until("the second file", |w| w.read(|m| m.dialogs.settings_file.is_none()));
         assert_eq!(
             backend.settings_file()[1],
             "export {Settings, Categories, Tags, Rss, Schedule, WebUi, Remotes, Torrents} secrets=true to all.json"
@@ -71,7 +71,7 @@ fn an_export_writes_the_parts_ticked_and_no_passwords_unasked(cx: &mut TestAppCo
         w.click_at("sf-save");
         assert!(!w.cx.did_prompt_for_new_path());
         w.keys("escape");
-        assert!(w.read(|m| m.settings_file.is_none()) && w.settings_open());
+        assert!(w.read(|m| m.dialogs.settings_file.is_none()) && w.settings_open());
     }
 }
 
@@ -94,7 +94,7 @@ fn an_import_shows_first_and_takes_what_is_ticked(cx: &mut TestAppContext) {
         "import {Settings, Categories, Tags, Rss, Schedule, Remotes} secrets=true folders=0"
     );
     w.click_at("sf-done");
-    assert!(w.read(|m| m.settings_file.is_none()) && w.settings_open());
+    assert!(w.read(|m| m.dialogs.settings_file.is_none()) && w.settings_open());
 }
 
 #[gpui_kit::test]
@@ -143,7 +143,7 @@ fn an_import_goes_on_without_its_dialog(cx: &mut TestAppContext) {
     w.tick_until("the look", |w| w.drawn("sf-import"));
     w.click_at("sf-import");
     w.keys("escape");
-    assert!(w.read(|m| m.settings_file.is_none()));
+    assert!(w.read(|m| m.dialogs.settings_file.is_none()));
     w.tick_until("the toast", |w| {
         w.read(|m| m.toasts.iter().any(|t| t.text.contains("45")))
     });

@@ -38,7 +38,7 @@ fn the_speeds_are_edited(cx: &mut TestAppContext, look: Look, button: &'static s
     w.frames(3);
     w.keys("up up enter");
     w.frames(3);
-    assert_eq!(w.read(|m| m.speeds.clone()), Some(SpeedAsk::Lists(SpeedList::Down)), "{look:?}");
+    assert_eq!(w.read(|m| m.dialogs.speeds.clone()), Some(SpeedAsk::Lists(SpeedList::Down)), "{look:?}");
     // The caret waits at the end of the download's list; the list sorts itself.
     w.type_text("40 МБ/с");
     w.keys("enter");
@@ -62,7 +62,7 @@ fn the_speeds_are_edited(cx: &mut TestAppContext, look: Look, button: &'static s
     click_box(&mut w, "sp-torrent-add");
     w.type_text("64 k");
     w.click_at("sp-save");
-    w.wait(|m| m.speeds.is_none());
+    w.wait(|m| m.dialogs.speeds.is_none());
     let now = speeds(&mut w);
     assert_eq!(now.down, [5120, 7680, 10240, 20480, 40960], "{look:?}");
     assert_eq!(now.up, [256, 750, 1024, 2048, 5120]);
@@ -73,7 +73,7 @@ fn the_speeds_are_edited(cx: &mut TestAppContext, look: Look, button: &'static s
     w.frames(3);
     w.click_at("sp-usual");
     w.click_at("sp-save");
-    w.wait(|m| m.speeds.is_none());
+    w.wait(|m| m.dialogs.speeds.is_none());
     assert_eq!(speeds(&mut w), SpeedLists::default(), "{look:?}");
 }
 
@@ -91,7 +91,7 @@ fn what_is_no_speed_is_not_taken(cx: &mut TestAppContext) {
         assert!(w.drawn("sp-error"), "{bad}");
         w.click_at("sp-save");
         w.frames(1);
-        assert!(w.read(|m| m.speeds.is_some()), "{bad}");
+        assert!(w.read(|m| m.dialogs.speeds.is_some()), "{bad}");
         w.keys("ctrl-a backspace");
         w.frames(1);
         assert!(!w.drawn("sp-error"), "{bad}: gone with what it was about");
@@ -101,7 +101,7 @@ fn what_is_no_speed_is_not_taken(cx: &mut TestAppContext) {
     w.type_text("6 MB/s");
     w.keys("escape");
     w.frames(1);
-    assert!(w.drawn("sp-down-5120") && w.read(|m| m.speeds.is_some()));
+    assert!(w.drawn("sp-down-5120") && w.read(|m| m.dialogs.speeds.is_some()));
     // Emptied, a speed goes.
     w.click_at("sp-down-5120");
     w.frames(1);
@@ -117,7 +117,7 @@ fn what_is_no_speed_is_not_taken(cx: &mut TestAppContext) {
     assert!(w.drawn("sp-down-off-33792") && !w.drawn("sp-down-add"), "{} of them", SpeedLists::MOST);
     w.keys("escape");
     w.frames(2);
-    assert!(w.read(|m| m.speeds.is_none()));
+    assert!(w.read(|m| m.dialogs.speeds.is_none()));
     assert_eq!(speeds(&mut w), SpeedLists::default());
 }
 
@@ -139,21 +139,21 @@ fn a_speed_is_typed_once(cx: &mut TestAppContext) {
         w.keys("down down enter");
         w.frames(3);
         let once = SpeedAsk::Once { up: false, torrents: Vec::new() };
-        assert_eq!(w.read(|m| m.speeds.clone()), Some(once.clone()), "{look:?}");
+        assert_eq!(w.read(|m| m.dialogs.speeds.clone()), Some(once.clone()), "{look:?}");
         w.type_text("15");
         w.keys("enter");
         w.frames(1);
         assert!(w.drawn("sp-error"), "of what?");
         w.type_text(" mb");
         w.keys("enter");
-        w.wait(|m| m.speeds.is_none());
+        w.wait(|m| m.dialogs.speeds.is_none());
         assert_eq!(limits(&mut w), (Some(15 * 1024), None), "{look:?}");
         assert_eq!(speeds(&mut w), SpeedLists::default());
         // Opened again it has the limit there is, selected: emptied, there is none.
         w.update_model(|m, cx| m.ask_speed(false, Vec::new(), cx));
         w.frames(3);
         w.keys("backspace enter");
-        w.wait(|m| m.speeds.is_none());
+        w.wait(|m| m.dialogs.speeds.is_none());
         assert_eq!(limits(&mut w), (None, None));
     }
 }
@@ -201,16 +201,16 @@ fn a_torrents_limit_comes_from_its_own_list(cx: &mut TestAppContext) {
     w.frames(3);
     w.keys("up enter");
     w.frames(3);
-    assert_eq!(w.read(|m| m.speeds.clone()), Some(SpeedAsk::Lists(SpeedList::Torrent)));
+    assert_eq!(w.read(|m| m.dialogs.speeds.clone()), Some(SpeedAsk::Lists(SpeedList::Torrent)));
     w.type_text("300 KB/s");
     w.keys("enter");
     w.click_at("sp-save");
-    w.wait(|m| m.speeds.is_none());
-    assert!(w.read(|m| m.editing.is_some()));
+    w.wait(|m| m.dialogs.speeds.is_none());
+    assert!(w.read(|m| m.dialogs.editing.is_some()));
     assert_eq!(speeds(&mut w).torrent, [128, 300, 512, 1024, 2048, 5120, 10240]);
     w.keys("escape");
     w.frames(2);
-    assert!(w.read(|m| m.editing.is_none()));
+    assert!(w.read(|m| m.dialogs.editing.is_none()));
 }
 
 /// «Пределы скорости ›» of Classic's row menu: its first line types a speed for that torrent, and its
@@ -232,7 +232,7 @@ fn classics_row_menu_types_and_edits_too(cx: &mut TestAppContext) {
         w.frames(3);
         w.keys(then);
         w.frames(4);
-        w.read(|m| m.speeds.clone())
+        w.read(|m| m.dialogs.speeds.clone())
     };
     let once = SpeedAsk::Once { up: false, torrents: vec![hash.clone()] };
     assert_eq!(list(&mut w, "enter"), Some(once));

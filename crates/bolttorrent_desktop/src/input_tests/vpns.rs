@@ -353,7 +353,7 @@ fn a_file_is_used_at_once_and_a_wrong_one_is_told_of(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.open_settings(false, None, cx));
     w.update_model(|m, cx| m.take_vpn_file(PathBuf::from("/tmp/wrong.conf"), cx));
     until(&mut w, "what is wrong with it", |w| w.drawn("set-vpn-file-error"));
-    assert_eq!(w.read(|m| m.settings_section), SettingsSection::Vpn);
+    assert_eq!(w.read(|m| m.dialogs.settings_section), SettingsSection::Vpn);
     assert_eq!(through(&mut w), (None, None));
     w.update_model(|m, cx| m.take_vpn_file(PathBuf::from("/tmp/se-sto.conf"), cx));
     until(&mut w, "through it", |w| w.read(|m| m.snap.as_ref().unwrap().through.as_deref() == Some("se-sto")));
@@ -431,6 +431,6 @@ fn a_vpn_that_is_gone_is_told_of_by_name(cx: &mut TestAppContext) {
     assert!(f.net == Kind::Intake && f.title.contains("nl-ams"));
     w.update_model(|m, cx| m.open_settings(false, None, cx));
     w.update_model(|m, cx| m.open_connection(cx));
-    assert_eq!(w.read(|m| m.settings_section), SettingsSection::Vpn, "the title leads there");
+    assert_eq!(w.read(|m| m.dialogs.settings_section), SettingsSection::Vpn, "the title leads there");
     set_lang(Lang::En);
 }

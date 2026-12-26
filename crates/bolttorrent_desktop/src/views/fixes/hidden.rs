@@ -55,15 +55,15 @@ impl AppModel {
 
     /// The list with its hidden part unfolded, even with nothing else in it.
     pub fn open_hidden_fixes(&mut self, cx: &mut Context<Self>) {
-        self.fixes_open = !hidden(self).is_empty();
-        self.fixes_hidden = self.fixes_open;
+        self.fixes.open = !hidden(self).is_empty();
+        self.fixes.hidden = self.fixes.open;
         cx.notify();
     }
 
     /// Forgets the hidden troubles that were mended (after each snapshot).
     pub fn settle_hidden_fixes(&mut self) {
         if self.prefs.hidden_fixes.iter().all(|x| for_good(x))
-            || crate::model::unix_now().saturating_sub(self.run_unix) < SETTLE_SECS
+            || crate::model::unix_now().saturating_sub(self.fixes.run_unix) < SETTLE_SECS
         {
             return;
         }

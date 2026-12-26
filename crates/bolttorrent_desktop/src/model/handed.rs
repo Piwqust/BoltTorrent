@@ -41,9 +41,9 @@ impl AppModel {
             drawer: self.details.clone(),
             side: self.side_open,
             pane_folded: self.pane_folded,
-            settings: self.settings_open.then(|| self.settings_section.key().to_owned()),
-            logs: self.logs_open,
-            rss: self.rss_open,
+            settings: self.dialogs.settings_open.then(|| self.dialogs.settings_section.key().to_owned()),
+            logs: self.dialogs.logs_open,
+            rss: self.dialogs.rss_open,
             adding: adding.map(words).collect(),
             scrolls: self
                 .resume.scrolls
@@ -87,8 +87,8 @@ impl AppModel {
         if drawer.is_some() {
             self.details = drawer;
         }
-        self.logs_open = open.logs;
-        self.rss_open = open.rss;
+        self.dialogs.logs_open = open.logs;
+        self.dialogs.rss_open = open.rss;
         if let Some(section) = open.settings.as_deref().and_then(SettingsSection::parse) {
             self.open_settings(true, Some(section), cx);
         }

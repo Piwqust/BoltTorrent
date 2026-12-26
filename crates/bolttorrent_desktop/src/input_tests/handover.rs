@@ -43,14 +43,14 @@ fn what_was_open_is_open_again(cx: &mut TestAppContext) {
     assert_eq!(filters, (Filter::Active, Filter::Done, Filter::All));
     assert_eq!((tab, w.read(|m| m.search.clone())), (DetailsTab::Files, "a".to_owned()));
     assert_eq!(w.read(|m| m.picked.clone()), [hash]);
-    assert!(w.read(|m| m.settings_open && m.settings_section == SettingsSection::Vpn));
+    assert!(w.read(|m| m.dialogs.settings_open && m.dialogs.settings_section == SettingsSection::Vpn));
     assert_eq!(w.find(&["Find in the list", "Найти в списке"]).value(&mut w.cx), "a", "the box says it too");
 
     // Under the lock nothing opens over the password.
     let left = Open { stats: true, settings: Some("vpn".into()), logs: true, ..Open::default() };
     let locked = Prefs { locked: true, ..Prefs::default() };
     let mut w = open_locked(cx, locked, left);
-    assert!(w.read(|m| m.win.locked && !m.settings_open && !m.logs_open));
+    assert!(w.read(|m| m.win.locked && !m.dialogs.settings_open && !m.dialogs.logs_open));
 }
 
 /// The demo has no password, so the lock goes with the first snapshot; here it is on before the note is read.

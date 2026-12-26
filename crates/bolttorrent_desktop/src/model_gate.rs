@@ -32,7 +32,7 @@ impl AppModel {
     pub fn main_away(&self, cx: &App) -> bool {
         mini::main_in_tray(cx)
             && !self.win.locked
-            && !self.picking_look
+            && !self.dialogs.picking_look
             && self.prefs.look.is_some()
     }
 

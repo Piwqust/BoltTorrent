@@ -249,7 +249,7 @@ fn a_locked_window_asks_for_its_password_first(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_choice_of_the_look_comes_first(cx: &mut TestAppContext) {
     let mut w = in_the_tray(cx, Look::Tablo);
-    w.update_model(|m, _| m.picking_look = true);
+    w.update_model(|m, _| m.dialogs.picking_look = true);
     w.launched(&[&link(1)]);
     assert!(w.others().is_empty());
     assert_eq!(w.in_front(), Some(w.main()));
@@ -313,9 +313,9 @@ fn the_main_window_beside_it_works(cx: &mut TestAppContext) {
     w.tick_a_little();
     assert_eq!(w.in_front(), Some(w.main()));
     w.keys("ctrl-,");
-    assert!(w.read(|m| m.settings_open), "its shortcuts work");
+    assert!(w.read(|m| m.dialogs.settings_open), "its shortcuts work");
     w.keys("escape");
-    assert!(w.read(|m| !m.settings_open && m.gate.is_some()), "Escape closes its own dialog");
+    assert!(w.read(|m| !m.dialogs.settings_open && m.gate.is_some()), "Escape closes its own dialog");
     w.keys("ctrl-o");
     w.tick_a_little();
     let mut small = w.small();

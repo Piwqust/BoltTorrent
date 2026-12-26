@@ -72,8 +72,8 @@ impl AppModel {
             });
         }
         // Installed (the demo goes on without a restart), or taken back: nothing to show there.
-        if v.found.is_none() && self.news == Some(NewsOf::Update) {
-            self.news = None;
+        if v.found.is_none() && self.dialogs.news == Some(NewsOf::Update) {
+            self.dialogs.news = None;
         }
         if v.updated_from.is_some() && old.updated_from.is_none() {
             let text = Lf!(
@@ -134,7 +134,7 @@ impl AppModel {
     /// in. From the disk image there is something to do first.
     pub fn open_news(&mut self, cx: &mut Context<Self>) {
         match self.update_say() {
-            Say::Nothing => self.news = Some(NewsOf::Current),
+            Say::Nothing => self.dialogs.news = Some(NewsOf::Current),
             Say::Trouble(Trouble::Image { can_move }, _) => self.ask_move(can_move),
             _ => self.show_news(cx),
         }
@@ -145,7 +145,7 @@ impl AppModel {
     pub fn show_news(&mut self, cx: &mut Context<Self>) {
         // It says at its foot what the note said.
         self.dismiss_topic(FAILED, cx);
-        self.news = Some(NewsOf::Update);
+        self.dialogs.news = Some(NewsOf::Update);
         cx.notify();
     }
 
@@ -153,12 +153,12 @@ impl AppModel {
     pub fn open_whats_new(&mut self, cx: &mut Context<Self>) {
         // The note that leads here has done its work.
         self.dismiss_topic(UPDATED, cx);
-        self.news = Some(NewsOf::Current);
+        self.dialogs.news = Some(NewsOf::Current);
         cx.notify();
     }
 
     pub fn close_news(&mut self, cx: &mut Context<Self>) {
-        self.news = None;
+        self.dialogs.news = None;
         cx.notify();
     }
 

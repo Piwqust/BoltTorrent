@@ -72,7 +72,7 @@ fn a_torrents_mark_opens_its_journal_at_the_event(cx: &mut TestAppContext) {
     });
     assert_eq!((mark.size.width, mark.size.height), (px(24.), px(24.)));
     assert_eq!(w.read(|m| m.panel_tab), DetailsTab::Journal);
-    assert!(!w.read(|m| m.logs_open), "not the window's journal");
+    assert!(!w.read(|m| m.dialogs.logs_open), "not the window's journal");
     // The entry is lit, and the panel scrolled so it shows.
     w.frames(3);
     let lit = w.bounds("journal-lit");
@@ -302,11 +302,11 @@ fn the_adapters_mark_opens_a_journal_that_has_it(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.show_event(&e, cx));
     assert_eq!(w.read(|m| m.panel_tab), DetailsTab::Journal);
     assert!(w.drawn("journal-lit"));
-    assert!(!w.read(|m| m.logs_open));
+    assert!(!w.read(|m| m.dialogs.logs_open));
 
     w.update_model(|m, cx| m.select(None, cx));
     w.click_mark(|w| w.drawn("events-lit"));
-    assert!(w.read(|m| m.logs_open));
+    assert!(w.read(|m| m.dialogs.logs_open));
     assert!(w.read(|m| m.opens.events_focus.is_none()), "taken once");
     // Opened again from the menu: nothing is lit.
     w.update_model(|m, cx| m.open_logs(false, cx));
@@ -338,16 +338,16 @@ fn the_empty_classic_pane_offers_the_ways_to_add_a_torrent(cx: &mut TestAppConte
     assert!(w.read(|m| m.gate.as_ref().is_some_and(|g| g.source.is_none())), "«Добавить по ссылке…»");
     w.update_model(|m, cx| m.open_links(None, cx));
     w.click_at("cl-way-search-go");
-    assert!(w.read(|m| m.search_open), "«Открыть Поиск»");
+    assert!(w.read(|m| m.dialogs.search_open), "«Открыть Поиск»");
     w.update_model(|m, cx| m.open_search(false, cx));
     w.click_at("cl-way-rss-go");
-    assert!(w.read(|m| m.rss_open), "«Открыть RSS»");
+    assert!(w.read(|m| m.dialogs.rss_open), "«Открыть RSS»");
     w.update_model(|m, cx| m.open_rss(false, cx));
     // Air takes no search results or feeds: it offers a torrent of the user's own files.
     w.update_model(|m, cx| m.set_mode(Kind::Air, cx));
     assert!(!w.drawn("cl-way-search") && !w.drawn("cl-way-rss"));
     w.click_at("cl-way-create-go");
-    assert!(w.read(|m| m.create_open), "«Создать торрент…»");
+    assert!(w.read(|m| m.dialogs.create_open), "«Создать торрент…»");
 }
 
 /// With torrents in the list the pane is the details, not the hints.

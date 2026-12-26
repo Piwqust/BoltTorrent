@@ -222,13 +222,13 @@ fn filtering_keeps_commands_on_visible_rows_only(cx: &mut TestAppContext) {
         assert_eq!(picked(&mut w), rows[rows.len() - 1..], "{look:?}");
         w.keys("alt-enter");
         // The one in sight: its own Options, no dialog for the hidden ones.
-        assert!(w.read(|m| m.editing.is_none()), "{look:?}");
+        assert!(w.read(|m| m.dialogs.editing.is_none()), "{look:?}");
         assert_eq!(selected(&mut w), Some(keep.clone()));
         w.keys("ctrl-f");
         w.keys("enter");
         assert_eq!(selected(&mut w), Some(keep.clone()));
         w.keys("delete");
-        assert_eq!(w.read(|m| m.removing.clone()), Some(vec![keep]));
+        assert_eq!(w.read(|m| m.dialogs.removing.clone()), Some(vec![keep]));
         w.keys("escape");
         w.keys("ctrl-f");
         w.type_text("no such torrent here");
@@ -259,7 +259,7 @@ fn reversing_shift_shrinks_the_range_and_plain_navigation_ends_it(cx: &mut TestA
             assert!(picked(&mut w).is_empty(), "{look:?} {key}");
         }
         w.keys("delete");
-        assert_eq!(w.read(|m| m.removing.clone()), Some(vec![rows[0].clone()]));
+        assert_eq!(w.read(|m| m.dialogs.removing.clone()), Some(vec![rows[0].clone()]));
     }
 }
 
@@ -300,7 +300,7 @@ fn inverting_everything_leaves_nothing_for_delete(cx: &mut TestAppContext) {
         let mut w = open(cx, look);
         select_all(&mut w, look);
         w.keys("ctrl-shift-a delete");
-        assert!(w.read(|m| m.removing.is_none()), "{look:?}");
+        assert!(w.read(|m| m.dialogs.removing.is_none()), "{look:?}");
         assert!(picked(&mut w).is_empty());
         assert!(selected(&mut w).is_none());
         w.keys("ctrl-shift-a");
@@ -333,7 +333,7 @@ fn ctrl_click_drops_a_row_and_shift_click_uses_the_same_anchor_as_keys(cx: &mut 
         assert_eq!(selected(&mut w).as_ref(), Some(&rows[0]));
         click(&mut w, 0, true);
         w.keys("delete");
-        assert!(w.read(|m| m.removing.is_none()), "{look:?}");
+        assert!(w.read(|m| m.dialogs.removing.is_none()), "{look:?}");
     }
 }
 
@@ -370,9 +370,9 @@ fn a_dialog_losing_its_last_torrent_releases_the_window(cx: &mut TestAppContext)
     let mut w = open(cx, Look::Tablo);
     let rows = select_all(&mut w, Look::Tablo);
     w.keys("escape home shift-down delete");
-    assert!(w.read(|m| m.removing.is_some()));
+    assert!(w.read(|m| m.dialogs.removing.is_some()));
     shrink_to(&mut w, &rows[1..]);
-    assert_eq!(w.read(|m| m.removing.clone()), Some(vec![rows[1].clone()]));
+    assert_eq!(w.read(|m| m.dialogs.removing.clone()), Some(vec![rows[1].clone()]));
     shrink_to(&mut w, &rows[2..]);
     assert!(!w.read(|m| m.modal_open()));
     assert!(picked(&mut w).is_empty());
@@ -435,7 +435,7 @@ fn row_menu_outside_the_range_retargets_delete(cx: &mut TestAppContext) {
         assert!(picked(&mut w).is_empty());
         w.keys("delete");
         assert_eq!(
-            w.read(|m| m.removing.clone()),
+            w.read(|m| m.dialogs.removing.clone()),
             Some(vec![rows[2].clone()]),
             "{look:?} {view:?}"
         );

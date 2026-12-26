@@ -734,12 +734,12 @@ mod tests {
                 "Esc closed the link box"
             );
             assert!(
-                model.read_with(cx, |m, _| m.plugins_open),
+                model.read_with(cx, |m, _| m.dialogs.plugins_open),
                 "and only the box"
             );
             ui.press(cx, "escape");
             assert!(
-                !model.read_with(cx, |m, _| m.plugins_open),
+                !model.read_with(cx, |m, _| m.dialogs.plugins_open),
                 "the next Esc closes the window"
             );
         }

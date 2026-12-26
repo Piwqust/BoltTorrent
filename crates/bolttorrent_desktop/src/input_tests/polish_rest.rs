@@ -41,7 +41,7 @@ fn a_month_is_told_and_its_picture_copied(cx: &mut TestAppContext) {
         w.scroll_to("stats-month-picture");
         w.click_at("stats-month-picture");
         w.tick_until("the picture is there", |w| w.drawn("month-picture"));
-        let month = w.read(|m| m.month_picture).expect("the last month that is over");
+        let month = w.read(|m| m.dialogs.month_picture).expect("the last month that is over");
         assert!(month < first_of_month());
         // The name is a tick away, and off.
         assert!(w.drawn("month-named"));
@@ -50,7 +50,7 @@ fn a_month_is_told_and_its_picture_copied(cx: &mut TestAppContext) {
         assert_eq!(copied_picture(&mut w), Some((ImageFormat::Png, 1200, 630)), "{look:?}");
         w.keys("escape");
         w.frames(2);
-        assert!(w.read(|m| m.month_picture.is_none() && m.stats_open), "Esc closes the dialog alone");
+        assert!(w.read(|m| m.dialogs.month_picture.is_none() && m.stats_open), "Esc closes the dialog alone");
         // One direction tells of itself only.
         w.update_model(|m, cx| m.edit_stats(|s| s.flow = Flow::Up, cx));
         w.frames(2);
@@ -85,7 +85,7 @@ fn another_month_is_picked_from_the_menu(cx: &mut TestAppContext) {
     assert!(!w.drawn("stats-months"));
     w.click_at("stats-month-picture");
     w.frames(2);
-    assert!(w.read(|m| m.month_picture).is_some());
+    assert!(w.read(|m| m.dialogs.month_picture).is_some());
 }
 
 /// A torrent of the list of the best opens in the list; the categories have their own rows.
@@ -142,7 +142,7 @@ fn an_entry_of_the_journal_leads_to_its_torrent(cx: &mut TestAppContext) {
     let hash = w.read(|m| m.journal.events[0].info_hash.clone()).unwrap();
     w.click_at("ev-0");
     w.frames(2);
-    assert!(w.read(|m| !m.logs_open), "the journal makes way");
+    assert!(w.read(|m| !m.dialogs.logs_open), "the journal makes way");
     assert_eq!(w.read(|m| m.selected.get(m.mode).clone()), Some(hash));
 }
 
@@ -163,7 +163,7 @@ fn a_tracker_that_failed_for_many_is_one_line(cx: &mut TestAppContext) {
     w.frames(2);
     w.click_at(first);
     w.frames(2);
-    assert!(w.read(|m| !m.logs_open && m.selected.get(m.mode).is_some()));
+    assert!(w.read(|m| !m.dialogs.logs_open && m.selected.get(m.mode).is_some()));
 }
 
 /// Clearing under a filter takes what the filter shows and nothing else.

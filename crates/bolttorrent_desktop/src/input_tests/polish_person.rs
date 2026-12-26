@@ -65,8 +65,8 @@ fn the_palette_understands_whole_sentences(cx: &mut TestAppContext) {
         w.keys("enter");
         w.frames(6);
         let at = w.read(|m| {
-            let settings = m.settings_open.then_some(m.settings_section);
-            (settings, m.create_open, m.gate.is_some())
+            let settings = m.dialogs.settings_open.then_some(m.dialogs.settings_section);
+            (settings, m.dialogs.create_open, m.gate.is_some())
         });
         w.update_model(|m, cx| m.close_all_dialogs(cx));
         w.frames(2);
@@ -204,7 +204,7 @@ fn enter_on_a_tick_presses_the_main_button(cx: &mut TestAppContext) {
     w.press("space");
     w.press("enter");
     w.frames(3);
-    assert!(w.read(|m| m.removing.is_some() && m.torrent(&hash).is_some()), "never for good");
+    assert!(w.read(|m| m.dialogs.removing.is_some() && m.torrent(&hash).is_some()), "never for good");
     w.press("space");
     w.press("enter");
     w.tick_until("it is removed", |w| w.read(|m| m.torrent(&hash).is_none()));
@@ -390,6 +390,6 @@ fn a_full_disk_is_freed_by_moving(cx: &mut TestAppContext) {
             })
         });
         w.keys("escape");
-        assert!(!w.read(|m| m.space_open), "{look:?}");
+        assert!(!w.read(|m| m.dialogs.space_open), "{look:?}");
     }
 }

@@ -318,12 +318,12 @@ fn the_limits_of_many_that_delete_are_asked_about(cx: &mut TestAppContext) {
     assert!(text.contains(&crate::format::bytes(sum).replace('\u{a0}', " ")), "{text}");
     w.keys("escape");
     w.frames(2);
-    assert!(w.read(|m| m.editing.is_some()), "the dialog stays with what was chosen");
+    assert!(w.read(|m| m.dialogs.editing.is_some()), "the dialog stays with what was chosen");
     assert!(all.iter().all(|h| limit_of(&mut w, h).is_none_or(|r| (r - 1.).abs() > 1e-3)));
     w.click_at("ed-go");
     w.frames(3);
     w.click_at("confirm-ok");
-    until(&mut w, "it is saved", |w| w.read(|m| m.editing.is_none()));
+    until(&mut w, "it is saved", |w| w.read(|m| m.dialogs.editing.is_none()));
     assert!(all.iter().all(|h| limit_of(&mut w, h) == Some(1.)));
     // The one that is still downloading goes without a word.
     pick(&mut w, std::slice::from_ref(&rest), "ed-ratio-opt-0");

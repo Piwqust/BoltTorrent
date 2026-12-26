@@ -70,13 +70,13 @@ impl Over {
         if !m.modal_open() {
             return Over::Window;
         }
-        if m.win.locked || m.picking_look || m.palette_open || m.remote_on_top() {
+        if m.win.locked || m.dialogs.picking_look || m.dialogs.palette_open || m.remote_on_top() {
             return Over::Other;
         }
         match &m.gate {
             Some(g) => Over::Add { kind: g.kind, list: g.source.is_some() },
-            None if m.create_open => Over::Create,
-            None if m.settings_open => Over::Settings,
+            None if m.dialogs.create_open => Over::Create,
+            None if m.dialogs.settings_open => Over::Settings,
             None => Over::Other,
         }
     }

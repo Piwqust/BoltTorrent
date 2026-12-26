@@ -600,7 +600,7 @@ impl SettingsView {
                     _ => return,
                 };
                 let all = SettingsSection::ALL;
-                let cur = this.model.read(cx).settings_section;
+                let cur = this.model.read(cx).dialogs.settings_section;
                 let i = all.iter().position(|s| *s == cur).unwrap_or(0) as i32;
                 let next = (i + step).clamp(0, all.len() as i32 - 1) as usize;
                 if all[next] != cur {

@@ -80,11 +80,11 @@ impl NewsView {
         cx.observe(&model, |this: &mut Self, model, cx| {
             let m = model.read(cx);
             let same = match &this.seen {
-                Some((news, v)) => *news == m.news && (m.news.is_none() || *v == m.update),
-                None => m.news.is_none(),
+                Some((news, v)) => *news == m.dialogs.news && (m.dialogs.news.is_none() || *v == m.update),
+                None => m.dialogs.news.is_none(),
             };
             if !same {
-                this.seen = Some((m.news, m.update.clone()));
+                this.seen = Some((m.dialogs.news, m.update.clone()));
                 cx.notify();
             }
         })
@@ -126,7 +126,7 @@ impl NewsView {
 
     /// The page moves with the keys at once, whatever in it has them.
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.viewer.is_open() || self.model.read(cx).news.is_none() {
+        if self.viewer.is_open() || self.model.read(cx).dialogs.news.is_none() {
             return;
         }
         let k = &e.keystroke;
@@ -173,7 +173,7 @@ impl NewsView {
 
 impl Render for NewsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let news = self.model.read(cx).news;
+        let news = self.model.read(cx).dialogs.news;
         if self.focus.sync(news.is_some(), window, cx) {
             self.scroll.set_offset(point(px(0.), px(0.)));
         }
