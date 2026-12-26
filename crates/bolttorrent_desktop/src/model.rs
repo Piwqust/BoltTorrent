@@ -60,6 +60,7 @@ pub use types::{
 };
 pub use start::{OpensWith, StartOptions};
 pub use settings::{Lane, Saving};
+use details::DetailsPanes;
 use dialogs::{Dialogs, FixesList};
 use handed::Resume;
 use journal::{JournalState, RanksState};
@@ -85,10 +86,7 @@ pub struct AppModel {
     pub mode: Kind,
     pub stats_open: bool,
     pub list: ListState,
-    /// The torrent whose details drawer is open.
-    pub details: Option<String>,
-    /// The tab the drawer opens at next (the row menu asks for Options).
-    pub details_tab: Option<DetailsTab>,
+    pub panes: DetailsPanes,
     pub gate: Option<Gate>,
     /// It has a window of its own (`model_gate.rs`).
     pub gate_apart: bool,
@@ -99,26 +97,15 @@ pub struct AppModel {
     pub gate_at: usize,
     pub prefs_file: PrefsFile,
     pub dialogs: Dialogs,
-    /// Files picked in the Files tab of a torrent, for the palette (issue #42).
-    pub files_picked: Option<(String, Vec<crate::views::check_files::Named>)>,
-    /// The side column in the table view, opened on demand.
-    pub side_open: bool,
     /// A remote server is saved: Tablo's bar shows the way to it.
     pub remote_saved: bool,
     /// Links added in this run and the torrents they gave (`views::have`).
     pub added_links: HashMap<String, String>,
     /// What a search plugin fetched and the link it was offered under.
     pub fetched_links: HashMap<String, String>,
-    /// The list «Что починить» (`views::fixes`) is open, over whatever tab is.
-    /// Goes up when the details are asked for while they already show: the panel lights up for a
-    /// moment, so that the command does not look like nothing.
-    pub details_called: usize,
     pub fixes: FixesList,
     /// The window is low (`theme::size::low_window`): Tablo's tiles fold.
     pub low: bool,
-    /// An event picked over the Air or Intake chart (`show_event`): this torrent's journal
-    /// lights and scrolls to it, or the window's event journal does (each takes it once).
-    pub journal_focus: Option<(String, EngineEvent)>,
     pub toasts: Vec<Toast>,
     pub(crate) next_toast: u64,
     /// The time of the toasts (`model_toasts.rs`).
@@ -130,14 +117,6 @@ pub struct AppModel {
     pub(crate) after_toast: Option<u64>,
     /// The toast of a lost adapter: it goes when the adapter is back.
     lost_toast: Option<u64>,
-    /// Classic's bottom pane: its open tab and whether it is folded to its tab strip.
-    pub pane_tab: PaneTab,
-    /// The tab of Tablo's details panel (the right column with a torrent selected); it stays
-    /// as the selection moves.
-    pub panel_tab: DetailsTab,
-    pub pane_folded: bool,
-    /// The torrent whose name F2 wants changed: the details focus its box when they draw it.
-    pub rename_wanted: Option<String>,
     /// Every achievement and its progress (`views::achievements`).
     pub achievements: Vec<AwardState>,
     /// Unlocks whose toast was shown in this run.
@@ -194,33 +173,24 @@ impl AppModel {
             mode: start.mode.or(prefs.last.tab).unwrap_or(Kind::Intake),
             stats_open: false,
             list: ListState { view: start.view.unwrap_or(prefs.layout.tablo.view), ..Default::default() },
-            details: None,
-            details_tab: None,
+            panes: DetailsPanes { pane_tab: prefs.layout.classic.pane_tab, ..Default::default() },
             gate: None,
             gate_apart: false,
             inbox: Vec::new(),
             gate_at: 1,
             prefs_file: PrefsFile::at(prefs_path),
             dialogs: Default::default(),
-            files_picked: None,
-            side_open: false,
             remote_saved,
             added_links: HashMap::new(),
             fetched_links: HashMap::new(),
-            details_called: 0,
             fixes: Default::default(),
             low: false,
-            journal_focus: None,
             toasts: Vec::new(),
             next_toast: 0,
             toast_clock: Default::default(),
             countdown: None,
             after_toast: None,
             lost_toast: None,
-            pane_tab: prefs.layout.classic.pane_tab,
-            panel_tab: DetailsTab::Overview,
-            pane_folded: false,
-            rename_wanted: None,
             achievements: Vec::new(),
             achievements_shown: HashSet::new(),
             prefs,
@@ -282,7 +252,7 @@ impl AppModel {
 
     /// The torrent of the open drawer.
     pub fn details_torrent(&self) -> Option<&Torrent> {
-        self.torrent(self.details.as_deref()?)
+        self.torrent(self.panes.drawer.as_deref()?)
     }
 
     // ---- engine calls ---------------------------------------------------------------------
@@ -563,9 +533,9 @@ impl AppModel {
     /// but would keep blocking shortcuts and could even reopen on a later add of the hash.
     fn drop_missing_targets(&mut self, s: &Snapshot) {
         let here = |h: &String| s.torrents.iter().any(|t| &t.info_hash == h);
-        if self.details.as_ref().is_some_and(|h| !here(h)) {
-            self.details = None;
-            self.details_tab = None;
+        if self.panes.drawer.as_ref().is_some_and(|h| !here(h)) {
+            self.panes.drawer = None;
+            self.panes.drawer_tab = None;
         }
         if self.dialogs.add_peers_for.as_ref().is_some_and(|h| !here(h)) {
             self.dialogs.add_peers_for = None;

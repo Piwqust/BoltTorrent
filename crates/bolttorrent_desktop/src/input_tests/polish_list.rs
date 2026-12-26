@@ -537,7 +537,7 @@ fn the_order_is_one_menu(cx: &mut TestAppContext) {
         w.click_at("list-sort");
         w.frames(1);
         let i = w.read(|m| {
-            crate::views::list::menu::order_menu(m.scope(), m.cur_order(), m.list.view, m.side_open)
+            crate::views::list::menu::order_menu(m.scope(), m.cur_order(), m.list.view, m.panes.side_open)
                 .iter()
                 .position(|e| e.item().is_some_and(|i| i.label == label))
                 .unwrap_or_else(|| panic!("no {label}"))
@@ -558,9 +558,9 @@ fn the_order_is_one_menu(cx: &mut TestAppContext) {
     assert_eq!(up, down);
     w.click_at("list-table");
     w.frames(2);
-    assert!(!w.read(|m| m.side_open));
+    assert!(!w.read(|m| m.panes.side_open));
     pick(&mut w, "Summary and queue beside it");
-    assert!(w.read(|m| m.side_open));
+    assert!(w.read(|m| m.panes.side_open));
 }
 
 /// Del, Enter, Del: the dialog gives the keys back to the rows, and the next one is on.

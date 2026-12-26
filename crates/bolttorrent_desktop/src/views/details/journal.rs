@@ -290,11 +290,11 @@ impl DetailsView {
         let picked = self
             .model
             .read(cx)
-            .journal_focus
+            .panes.journal_focus
             .clone()
             .filter(|(h, _)| *h == t.info_hash);
         if let Some(f) = picked {
-            self.model.update(cx, |m, _| m.journal_focus = None);
+            self.model.update(cx, |m, _| m.panes.journal_focus = None);
             self.journal.at = Some(f);
             self.journal.scroll.set(true);
         }

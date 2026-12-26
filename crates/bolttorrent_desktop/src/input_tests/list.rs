@@ -640,8 +640,8 @@ fn the_question_leads_to_the_limit_itself(cx: &mut TestAppContext) {
         w.click_at("confirm-other");
         assert_eq!(asked(&mut w), None);
         let options = |m: &AppModel| match look {
-            Look::Tablo => m.details_shown(&done) && m.panel_tab == DetailsTab::Options,
-            Look::Classic => m.pane_tab == PaneTab::Options,
+            Look::Tablo => m.details_shown(&done) && m.panes.panel_tab == DetailsTab::Options,
+            Look::Classic => m.panes.pane_tab == PaneTab::Options,
         };
         assert!(w.read(options), "{look:?}");
         assert_eq!(states(&mut w, &[done]), [StateName::Done]);

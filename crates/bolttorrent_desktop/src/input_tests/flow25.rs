@@ -200,13 +200,13 @@ fn category_and_limits_of_one_are_its_options(cx: &mut TestAppContext) {
         w.keys("alt-enter");
         assert!(w.read(|m| m.dialogs.editing.is_none()), "{look:?}: no dialog for one");
         if look == Look::Tablo {
-            assert_eq!(w.read(|m| m.panel_tab), DetailsTab::Options);
+            assert_eq!(w.read(|m| m.panes.panel_tab), DetailsTab::Options);
             // Asked for again they are there already: the panel answers.
-            assert_eq!(w.read(|m| m.details_called), 0);
+            assert_eq!(w.read(|m| m.panes.called), 0);
             w.keys("alt-enter");
-            assert_eq!(w.read(|m| m.details_called), 1);
+            assert_eq!(w.read(|m| m.panes.called), 1);
         } else {
-            assert_eq!(w.read(|m| m.pane_tab), PaneTab::of(DetailsTab::Options));
+            assert_eq!(w.read(|m| m.panes.pane_tab), PaneTab::of(DetailsTab::Options));
             assert_eq!(w.read(|m| m.prefs.layout.classic.pane), PaneDock::Bottom);
         }
         // Several at once have the dialog.

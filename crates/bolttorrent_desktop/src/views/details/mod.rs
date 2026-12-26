@@ -578,8 +578,8 @@ impl Render for DetailsView {
             self.reset_for_torrent();
         }
         let m = self.model.read(cx);
-        let want = m.details.clone();
-        let want_tab = m.details_tab;
+        let want = m.panes.drawer.clone();
+        let want_tab = m.panes.drawer_tab;
         let live = m.details_torrent().cloned();
         if want != self.hash {
             self.follow(want, want_tab, window, cx);

@@ -266,7 +266,7 @@ fn scroll_thumb_of_the_other_long_lists_is_dragged(cx: &mut TestAppContext) {
     w.update_model(|m, cx| {
         m.set_mode(Kind::Intake, cx);
         m.select(Some(hash), cx);
-        m.pane_tab = PaneTab::Peers;
+        m.panes.pane_tab = PaneTab::Peers;
         cx.notify();
     });
     w.frames(3);

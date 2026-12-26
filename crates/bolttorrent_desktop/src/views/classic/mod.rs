@@ -962,7 +962,7 @@ impl Render for ClassicView {
         self.speed_spare = Self::speed_spare(vp.height.as_f32());
         let main_h = vp.height.as_f32() - title_h() - tool_h() - status_h();
         let main_w = vp.width.as_f32() - Self::side_room(&l);
-        let folded = self.model.read(cx).pane_folded;
+        let folded = self.model.read(cx).panes.pane_folded;
         // The details in a window of their own leave the table the whole main area.
         let detached = popout::is_open(cx, Panel::Details);
         let pane_dock = if detached { PaneDock::Hidden } else { l.pane };

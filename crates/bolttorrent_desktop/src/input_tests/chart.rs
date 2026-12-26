@@ -171,7 +171,7 @@ fn the_commands_pick_a_span(cx: &mut TestAppContext) {
 fn the_speed_tab_of_classic_keeps_a_span_of_its_own(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Classic);
     w.update_model(|m, cx| {
-        m.pane_tab = PaneTab::Speed;
+        m.panes.pane_tab = PaneTab::Speed;
         cx.notify();
     });
     w.click_at("speed-all");
@@ -214,7 +214,7 @@ fn an_empty_history_draws_on_every_span(cx: &mut TestAppContext) {
         for span in [ChartSpan::HalfHour, ChartSpan::Month] {
             let start = StartOptions { chart: Some(span), ..StartOptions::default() };
             let mut w = open_with(cx, look, Scenario::Empty, Prefs::default(), start);
-            w.update_model(|m, _| m.pane_tab = PaneTab::Speed);
+            w.update_model(|m, _| m.panes.pane_tab = PaneTab::Speed);
             w.frames(2);
             if look == Look::Tablo {
                 assert!(w.drawn("hero-span") && w.drawn("hero-chart"));

@@ -1082,7 +1082,7 @@ fn every_box_of_the_details_takes_text_in_both_looks(cx: &mut TestAppContext) {
             let h = hash.clone();
             w.update_model(|m, cx| {
                 m.select(Some(h), cx);
-                m.pane_tab = tab;
+                m.panes.pane_tab = tab;
                 cx.notify();
             });
             w.sweep(&format!("Classic pane → {tab:?}"), out);
@@ -1852,7 +1852,7 @@ fn the_words_of_the_details_explain_themselves(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.set_look(Look::Classic, cx));
     w.update_model(|m, cx| {
         m.select(Some(hash.clone()), cx);
-        m.pane_tab = crate::model::PaneTab::General;
+        m.panes.pane_tab = crate::model::PaneTab::General;
         cx.notify();
     });
     for q in [

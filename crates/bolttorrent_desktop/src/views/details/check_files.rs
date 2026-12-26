@@ -111,7 +111,7 @@ impl DetailsView {
     /// The palette offers the check of the picked files too.
     fn tell_picked(&self, cx: &mut Context<Self>) {
         let of = self.hash.clone().zip(self.names_of(&self.extra.picked.files));
-        self.model.update(cx, |m, _| m.files_picked = of);
+        self.model.update(cx, |m, _| m.panes.files_picked = of);
     }
 
     /// The files with their names; None when there are none.

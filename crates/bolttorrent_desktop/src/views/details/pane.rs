@@ -119,7 +119,7 @@ impl DetailsView {
     ) -> AnyElement {
         self.docked = true;
         let m = self.model.read(cx);
-        let tab = m.pane_tab;
+        let tab = m.panes.pane_tab;
         let t = m
             .list.selected
             .get(m.mode)

@@ -80,9 +80,9 @@ impl AppModel {
         self.save_prefs(cx);
         // An open drawer becomes the pane's torrent.
         if look == Look::Classic
-            && let Some(h) = self.details.take()
+            && let Some(h) = self.panes.drawer.take()
         {
-            let tab = self.details_tab.take();
+            let tab = self.panes.drawer_tab.take();
             self.open_details(Some(h), tab, cx);
         }
         cx.notify();

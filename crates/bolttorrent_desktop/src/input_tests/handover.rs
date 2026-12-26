@@ -39,7 +39,7 @@ fn what_was_open_is_open_again(cx: &mut TestAppContext) {
     });
     let left = w.read(|m| m.open_now());
     let mut w = next(cx, Look::Tablo, Scenario::Normal, Prefs::default(), left);
-    let (filters, tab) = w.read(|m| ((m.list.merged_filter, m.list.filter.intake, m.list.filter.air), m.panel_tab));
+    let (filters, tab) = w.read(|m| ((m.list.merged_filter, m.list.filter.intake, m.list.filter.air), m.panes.panel_tab));
     assert_eq!(filters, (Filter::Active, Filter::Done, Filter::All));
     assert_eq!((tab, w.read(|m| m.list.search.clone())), (DetailsTab::Files, "a".to_owned()));
     assert_eq!(w.read(|m| m.list.picked.clone()), [hash]);

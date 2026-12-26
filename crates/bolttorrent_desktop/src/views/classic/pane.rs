@@ -44,7 +44,7 @@ impl ClassicView {
             }
             PaneDock::Hidden => {}
         }
-        if self.model.read(cx).pane_folded {
+        if self.model.read(cx).panes.pane_folded {
             self.model.update(cx, |m, cx| m.fold_pane(false, cx));
         }
     }
@@ -63,7 +63,7 @@ impl ClassicView {
             return;
         }
         self.model.update(cx, |m, cx| {
-            let folded = !m.pane_folded;
+            let folded = !m.panes.pane_folded;
             m.fold_pane(folded, cx)
         });
     }
@@ -103,7 +103,7 @@ impl ClassicView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let p = theme::colors(cx);
-        let folded = self.model.read(cx).pane_folded;
+        let folded = self.model.read(cx).panes.pane_folded;
         let right = l.pane == PaneDock::Right;
         let strip = self.render_strip(f, right, window, cx);
         // The pane takes its new size at once (easing it would lay the table out again every

@@ -239,8 +239,8 @@ fn a_press_on_the_mark_opens_its_reason(cx: &mut TestAppContext) {
             w.read(|m| m.selected_torrent().map(|t| t.info_hash.clone())),
             Some(h)
         );
-        assert_eq!(w.read(|m| m.panel_tab), DetailsTab::Peers, "{part}");
-        w.update_model(|m, _| m.panel_tab = DetailsTab::Overview);
+        assert_eq!(w.read(|m| m.panes.panel_tab), DetailsTab::Peers, "{part}");
+        w.update_model(|m, _| m.panes.panel_tab = DetailsTab::Overview);
     }
     // A healthy download has none.
     let arch = w.hash_of("Arch");
@@ -252,7 +252,7 @@ fn a_press_on_the_mark_opens_its_reason(cx: &mut TestAppContext) {
     w.frames(3);
     let h = w.hash_of("Kdenlive");
     w.press_on(&format!("tt-health-{h}"));
-    assert_eq!(w.read(|m| m.panel_tab), DetailsTab::Peers);
+    assert_eq!(w.read(|m| m.panes.panel_tab), DetailsTab::Peers);
 
     // Seeded through the VPN: the silent trackers. In a tab of its own the row is in sight.
     w.update_model(|m, cx| {
@@ -263,7 +263,7 @@ fn a_press_on_the_mark_opens_its_reason(cx: &mut TestAppContext) {
     w.frames(3);
     let h = w.hash_of("Photo archive");
     w.press_on(&format!("row-health-{h}"));
-    assert_eq!(w.read(|m| m.panel_tab), DetailsTab::Trackers);
+    assert_eq!(w.read(|m| m.panes.panel_tab), DetailsTab::Trackers);
 }
 
 #[gpui_kit::test]
@@ -271,7 +271,7 @@ fn in_classic_the_mark_turns_the_pane_to_the_peers(cx: &mut TestAppContext) {
     let mut w = unwell(cx, Look::Classic, Kind::Intake);
     let h = w.hash_of("Kdenlive");
     w.press_on(&format!("cl-health-{h}"));
-    assert_eq!(w.read(|m| m.pane_tab), PaneTab::Peers);
+    assert_eq!(w.read(|m| m.panes.pane_tab), PaneTab::Peers);
     assert_eq!(
         w.read(|m| m.selected_torrent().map(|t| t.info_hash.clone())),
         Some(h)

@@ -255,10 +255,10 @@ impl DetailsView {
                 s.select_all(window, cx);
             });
         }
-        if self.model.read(cx).rename_wanted.as_deref() != Some(t.info_hash.as_str()) {
+        if self.model.read(cx).panes.rename_wanted.as_deref() != Some(t.info_hash.as_str()) {
             return;
         }
-        self.model.update(cx, |m, _| m.rename_wanted = None);
+        self.model.update(cx, |m, _| m.panes.rename_wanted = None);
         let Some(i) = &self.inputs else { return };
         let name = i.name.clone();
         name.update(cx, |s, cx| {

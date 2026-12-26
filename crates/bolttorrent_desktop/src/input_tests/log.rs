@@ -192,8 +192,8 @@ fn lines_are_copied_as_they_read(cx: &mut TestAppContext) {
 fn a_peers_log(cx: &mut TestAppContext, look: Look, row: &'static str) {
     let (mut w, b, hash) = on_tab(cx, look, 12, DetailsTab::Peers);
     let tab = |m: &AppModel| match m.look() {
-        Look::Classic => m.pane_tab == PaneTab::Journal,
-        Look::Tablo => m.panel_tab == DetailsTab::Journal,
+        Look::Classic => m.panes.pane_tab == PaneTab::Journal,
+        Look::Tablo => m.panes.panel_tab == DetailsTab::Journal,
     };
     let peers = block_on(b.swarm().peers(&hash)).unwrap();
     // The first one drawn.

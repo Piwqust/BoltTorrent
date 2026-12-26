@@ -246,7 +246,7 @@ fn the_peer_tables_order_turns_round_and_stays(cx: &mut TestAppContext) {
         w.update_model(|m, cx| {
             m.set_mode(Kind::Intake, cx);
             m.select(Some(h), cx);
-            m.pane_tab = PaneTab::Peers;
+            m.panes.pane_tab = PaneTab::Peers;
             cx.notify();
         });
         w.frames(3);

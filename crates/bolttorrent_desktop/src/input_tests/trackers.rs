@@ -140,8 +140,8 @@ fn the_first_http_source_is_a_click_from_the_trackers(cx: &mut TestAppContext) {
         w.click_at("dt-first-source");
         assert!(
             w.read(|m| match look {
-                Look::Classic => m.pane_tab == PaneTab::Sources,
-                Look::Tablo => m.panel_tab == DetailsTab::Sources,
+                Look::Classic => m.panes.pane_tab == PaneTab::Sources,
+                Look::Tablo => m.panes.panel_tab == DetailsTab::Sources,
             }),
             "{look:?}"
         );

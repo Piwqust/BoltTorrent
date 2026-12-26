@@ -112,7 +112,7 @@ impl AppModel {
         }
         self.mode = m;
         self.stats_open = false;
-        self.details = None;
+        self.panes.drawer = None;
         self.list.search.clear();
         self.list.picked.clear();
         self.list.anchor = None;
@@ -206,7 +206,7 @@ impl AppModel {
             return;
         }
         self.stats_open = true;
-        self.details = None;
+        self.panes.drawer = None;
         cx.notify();
     }
 
@@ -437,7 +437,7 @@ impl AppModel {
     }
 
     pub fn toggle_side(&mut self, cx: &mut Context<Self>) {
-        self.side_open = !self.side_open;
+        self.panes.side_open = !self.panes.side_open;
         cx.notify();
     }
 }

@@ -37,10 +37,10 @@ impl AppModel {
             search: self.list.search.clone(),
             filters: [self.list.filter.air, self.list.filter.intake, self.list.merged_filter],
             picked: self.list.picked.clone(),
-            panel_tab: self.panel_tab,
-            drawer: self.details.clone(),
-            side: self.side_open,
-            pane_folded: self.pane_folded,
+            panel_tab: self.panes.panel_tab,
+            drawer: self.panes.drawer.clone(),
+            side: self.panes.side_open,
+            pane_folded: self.panes.pane_folded,
             settings: self.dialogs.settings_open.then(|| self.dialogs.settings_section.key().to_owned()),
             logs: self.dialogs.logs_open,
             rss: self.dialogs.rss_open,
@@ -74,9 +74,9 @@ impl AppModel {
         self.list.picked = picked;
         [self.list.filter.air, self.list.filter.intake, self.list.merged_filter] = open.filters;
         self.list.search = open.search;
-        self.panel_tab = open.panel_tab;
-        self.side_open = open.side;
-        self.pane_folded = open.pane_folded;
+        self.panes.panel_tab = open.panel_tab;
+        self.panes.side_open = open.side;
+        self.panes.pane_folded = open.pane_folded;
         self.resume.scrolled = open.scrolls;
         if open.stats {
             self.open_stats(cx);
@@ -85,7 +85,7 @@ impl AppModel {
             return;
         }
         if drawer.is_some() {
-            self.details = drawer;
+            self.panes.drawer = drawer;
         }
         self.dialogs.logs_open = open.logs;
         self.dialogs.rss_open = open.rss;

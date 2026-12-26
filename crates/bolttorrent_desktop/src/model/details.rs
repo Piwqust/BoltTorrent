@@ -2,17 +2,44 @@
 
 use super::*;
 
+/// The places a torrent's details stand in, and what they were asked to show there.
+#[derive(Default)]
+pub struct DetailsPanes {
+    /// The torrent whose details drawer is open.
+    pub drawer: Option<String>,
+    /// The tab the drawer opens at next (the row menu asks for Options).
+    pub drawer_tab: Option<DetailsTab>,
+    /// The tab of Tablo's details panel (the right column with a torrent selected); it stays
+    /// as the selection moves.
+    pub panel_tab: DetailsTab,
+    /// The side column in the table view, opened on demand.
+    pub side_open: bool,
+    /// Classic's bottom pane: its open tab and whether it is folded to its tab strip.
+    pub pane_tab: PaneTab,
+    pub pane_folded: bool,
+    /// Goes up when the details are asked for while they already show: the panel lights up for a
+    /// moment, so that the command does not look like nothing.
+    pub called: usize,
+    /// The torrent whose name F2 wants changed: the details focus its box when they draw it.
+    pub rename_wanted: Option<String>,
+    /// An event picked over the Air or Intake chart (`show_event`): this torrent's journal lights
+    /// and scrolls to it (taken by it once).
+    pub journal_focus: Option<(String, EngineEvent)>,
+    /// Files picked in the Files tab of a torrent, for the palette (issue #42).
+    pub files_picked: Option<(String, Vec<crate::views::check_files::Named>)>,
+}
+
 impl AppModel {
     /// Classic's bottom pane: shows a tab and unfolds. The tab is remembered in the layout.
     pub fn set_pane_tab(&mut self, tab: PaneTab, cx: &mut Context<Self>) {
-        self.pane_tab = tab;
-        self.pane_folded = false;
+        self.panes.pane_tab = tab;
+        self.panes.pane_folded = false;
         self.edit_layout(|l| l.classic.pane_tab = tab, cx);
         cx.notify();
     }
 
     pub fn fold_pane(&mut self, folded: bool, cx: &mut Context<Self>) {
-        self.pane_folded = folded;
+        self.panes.pane_folded = folded;
         cx.notify();
     }
 
@@ -34,7 +61,7 @@ impl AppModel {
             && !self.prefs.layout.windows.details.open
             && match self.list.view {
                 ViewMode::Rows => self.tablo_panel_column(),
-                ViewMode::Table => self.side_open,
+                ViewMode::Table => self.panes.side_open,
             }
     }
 
@@ -45,7 +72,7 @@ impl AppModel {
             // Before the first torrent it has nothing to tell: the first screen has the window to
             // itself.
             ViewMode::Rows => self.tablo_panel_column() && !self.nothing_yet(),
-            ViewMode::Table => self.side_open,
+            ViewMode::Table => self.panes.side_open,
         }
     }
 
@@ -78,7 +105,7 @@ impl AppModel {
     ) {
         if let Some(h) = &hash {
             if tab.is_none() && self.details_shown(h) {
-                self.details_called += 1;
+                self.panes.called += 1;
             }
             self.set_selected(Some(h.clone()));
             self.list.reveal_row = Some(h.clone());
@@ -89,14 +116,14 @@ impl AppModel {
             // "open the details" picks the row, shows the column and turns to the tab.
             if hash.is_some() {
                 if self.list.view == ViewMode::Table {
-                    self.side_open = true;
+                    self.panes.side_open = true;
                 }
                 if let Some(t) = tab {
-                    self.panel_tab = t;
+                    self.panes.panel_tab = t;
                 }
             }
-            self.details = None;
-            self.details_tab = None;
+            self.panes.drawer = None;
+            self.panes.drawer_tab = None;
             cx.notify();
             return;
         }
@@ -106,21 +133,21 @@ impl AppModel {
             // details in a window of their own do the same, in either look.
             if hash.is_some() {
                 if let Some(t) = tab {
-                    self.pane_tab = PaneTab::of(t);
+                    self.panes.pane_tab = PaneTab::of(t);
                     self.edit_layout(|l| l.classic.pane_tab = PaneTab::of(t), cx);
                 }
-                self.pane_folded = false;
+                self.panes.pane_folded = false;
                 if detached {
                     cx.emit(RaisePanel(Panel::Details));
                 }
             }
-            self.details = None;
-            self.details_tab = None;
+            self.panes.drawer = None;
+            self.panes.drawer_tab = None;
             cx.notify();
             return;
         }
-        self.details = hash;
-        self.details_tab = tab;
+        self.panes.drawer = hash;
+        self.panes.drawer_tab = tab;
         cx.notify();
     }
 
@@ -135,11 +162,11 @@ impl AppModel {
             self.edit_layout(|l| l.classic.pane = crate::layout::PaneDock::Bottom, cx);
         }
         // They stand there already: the panel answers as it does to «Подробнее».
-        if self.panel_tab == DetailsTab::Options
+        if self.panes.panel_tab == DetailsTab::Options
             && self.details_shown(&hash)
-            && self.rename_wanted.is_none()
+            && self.panes.rename_wanted.is_none()
         {
-            self.details_called += 1;
+            self.panes.called += 1;
         }
         self.open_details(Some(hash), Some(DetailsTab::Options), cx);
     }
@@ -147,7 +174,7 @@ impl AppModel {
     /// F2: the torrent's Options with the cursor in the box of its name, all of it selected
     /// (`DetailsView` takes `rename_wanted` when it draws the tab).
     pub fn rename_torrent(&mut self, hash: String, cx: &mut Context<Self>) {
-        self.rename_wanted = Some(hash.clone());
+        self.panes.rename_wanted = Some(hash.clone());
         self.open_options(hash, cx);
     }
 
@@ -170,7 +197,7 @@ impl AppModel {
     pub fn show_event(&mut self, e: &EngineEvent, cx: &mut Context<Self>) {
         match self.journal_of(e).map(|t| t.info_hash.clone()) {
             Some(h) => {
-                self.journal_focus = Some((h.clone(), e.clone()));
+                self.panes.journal_focus = Some((h.clone(), e.clone()));
                 self.open_details(Some(h), Some(DetailsTab::Journal), cx);
             }
             None => {

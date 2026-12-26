@@ -372,7 +372,7 @@ fn a_line_of_the_log_leads_to_its_torrent(cx: &mut TestAppContext) {
     assert!(i.is_some(), "a line of a torrent");
     w.click_at("r-only");
     w.frames(4);
-    assert_eq!(w.read(|m| (m.dialogs.logs_open, m.panel_tab)), (false, crate::model::DetailsTab::Journal));
+    assert_eq!(w.read(|m| (m.dialogs.logs_open, m.panes.panel_tab)), (false, crate::model::DetailsTab::Journal));
 }
 
 #[gpui_kit::test]

@@ -171,7 +171,7 @@ fn the_overview_begins_with_what_it_is_opened_for(cx: &mut TestAppContext) {
     assert!(tops.is_sorted(), "{order:?}: {tops:?}");
     // The files are a press away.
     w.click_at("panel-to-files");
-    assert_eq!(w.read(|m| m.panel_tab), DetailsTab::Files);
+    assert_eq!(w.read(|m| m.panes.panel_tab), DetailsTab::Files);
     overview(&mut w, "Sintel");
     w.tick_until("the files are known", |w| w.drawn("panel-to-files") && w.drawn("panel-bar-0"));
     assert!(top(&mut w, "panel-to-files") < top(&mut w, "panel-bar-0"));
@@ -395,7 +395,7 @@ fn a_narrow_panel_keeps_the_words_of_its_tabs(cx: &mut TestAppContext) {
     w.cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
     overview(&mut w, "Kdenlive");
     w.frames(3);
-    let tab = |w: &mut Win| w.read(|m| m.panel_tab);
+    let tab = |w: &mut Win| w.read(|m| m.panes.panel_tab);
     let name = |k: DetailsTab| -> &'static str { format!("panel-tab-{k:?}").leak() };
     assert!(w.drawn("panel-tab-more") && w.drawn("panel-tab-Overview") && w.drawn("panel-tab-Files"));
     let under: Vec<DetailsTab> = [DetailsTab::Peers, DetailsTab::Trackers, DetailsTab::Journal]
@@ -446,7 +446,7 @@ fn the_drawer_is_the_panel(cx: &mut TestAppContext) {
     assert_eq!(at_the_engine(&mut w, &h).state, StateName::Paused);
     w.click_at("panel-close");
     w.tick_until("the drawer has gone", |w| !w.drawn("drawer"));
-    assert!(w.read(|m| m.details.is_none()));
+    assert!(w.read(|m| m.panes.drawer.is_none()));
     // Options of the row's menu open on their tab, and what was typed there is kept.
     open(&mut w, Some(DetailsTab::Options));
     assert!(w.drawn("drawer") && !w.drawn("panel-peer-0"));

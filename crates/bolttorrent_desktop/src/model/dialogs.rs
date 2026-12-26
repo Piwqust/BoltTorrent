@@ -488,7 +488,7 @@ impl AppModel {
             self.open_fixes(false, cx);
             return;
         }
-        if self.details.is_some() {
+        if self.panes.drawer.is_some() {
             self.open_details(None, None, cx);
         } else if self.tablo_panel() && self.list.selected.get(self.mode).is_some() {
             // The details panel stands for the selection: Esc lets the column show the tab.

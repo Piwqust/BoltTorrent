@@ -920,7 +920,7 @@ impl ClassicView {
         let l = &m.prefs.layout;
         let in_pane = !l.windows.details.open
             && l.classic.pane != PaneDock::Hidden
-            && !m.pane_folded
+            && !m.panes.pane_folded
             && m.selected_torrent().is_some_and(|x| x.info_hash == hash);
         if in_pane {
             entries = menu::with_details_shown(entries);

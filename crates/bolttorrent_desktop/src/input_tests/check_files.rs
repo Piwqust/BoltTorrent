@@ -127,7 +127,7 @@ fn several_picked_files_are_checked_together(cx: &mut TestAppContext) {
         let all = |w: &mut Win| rows(w, &hash).iter().all(|r| r.included);
         let picked = |w: &mut Win| -> Vec<u32> {
             w.read(|m| {
-                let of = m.files_picked.as_ref().map(|(_, f)| f.iter().map(|(i, _)| *i).collect());
+                let of = m.panes.files_picked.as_ref().map(|(_, f)| f.iter().map(|(i, _)| *i).collect());
                 of.unwrap_or_default()
             })
         };

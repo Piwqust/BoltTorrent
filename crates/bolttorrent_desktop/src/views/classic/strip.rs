@@ -50,7 +50,7 @@ impl ClassicView {
     ) -> AnyElement {
         let p = theme::colors(cx);
         let m = self.model.read(cx);
-        let (open, folded) = (m.pane_tab, m.pane_folded);
+        let (open, folded) = (m.panes.pane_tab, m.panes.pane_folded);
         let t = f
             .selected
             .as_deref()
@@ -198,7 +198,7 @@ impl ClassicView {
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.model.update(cx, |m, cx| {
-                            if m.pane_tab == tab && !m.pane_folded {
+                            if m.panes.pane_tab == tab && !m.panes.pane_folded {
                                 return;
                             }
                             m.set_pane_tab(tab, cx)

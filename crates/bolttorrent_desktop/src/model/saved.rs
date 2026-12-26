@@ -245,7 +245,7 @@ impl AppModel {
             ..came
         };
         self.list.view = self.prefs.layout.tablo.view;
-        self.pane_tab = self.prefs.layout.classic.pane_tab;
+        self.panes.pane_tab = self.prefs.layout.classic.pane_tab;
         self.settle_mode();
         self.relist(was);
         self.load_trends(cx);

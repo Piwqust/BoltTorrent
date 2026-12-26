@@ -422,7 +422,7 @@ fn corner(m: &AppModel, window: &Window, cx: &gpui_kit::App) -> Spot {
     match m.look() {
         Look::Classic => crate::views::classic::toast_room(
             &m.prefs.layout.classic,
-            m.pane_folded,
+            m.panes.pane_folded,
             crate::views::popout::is_open(cx, crate::layout::Panel::Details),
             m.stats_open,
             vh,
@@ -435,7 +435,7 @@ fn corner(m: &AppModel, window: &Window, cx: &gpui_kit::App) -> Spot {
             let side = match m.list.view {
                 crate::model::ViewMode::Rows => tl.inspector == InspectorDock::Right,
                 crate::model::ViewMode::Table => {
-                    m.side_open && tl.inspector != InspectorDock::Left
+                    m.panes.side_open && tl.inspector != InspectorDock::Left
                 }
             };
             if side {

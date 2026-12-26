@@ -994,7 +994,7 @@ impl ListView {
         };
         let m = self.model.read(cx);
         match &p.kind {
-            PopupKind::Sort => menu::order_menu(m.scope(), m.cur_order(), m.list.view, m.side_open),
+            PopupKind::Sort => menu::order_menu(m.scope(), m.cur_order(), m.list.view, m.panes.side_open),
             PopupKind::Columns { .. } => {
                 columns_menu(&m.prefs.layout.tablo.table, |c| self.column_note(c))
             }
@@ -1418,7 +1418,7 @@ impl ListView {
         let tl = &m.prefs.layout.tablo;
         let side = match m.list.view {
             ViewMode::Rows => tl.inspector != crate::layout::InspectorDock::Hidden,
-            ViewMode::Table => m.side_open,
+            ViewMode::Table => m.panes.side_open,
         };
         let side_w = if side {
             tl.inspector_width(vw, crate::layout::LIST_MIN) + 12.

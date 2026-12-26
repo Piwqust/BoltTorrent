@@ -81,7 +81,7 @@ impl DetailsView {
     /// Turns the panel to a tab, for this torrent and the next ones.
     fn panel_to(&mut self, tab: DetailsTab, cx: &mut Context<Self>) {
         self.model.update(cx, |m, cx| {
-            m.panel_tab = tab;
+            m.panes.panel_tab = tab;
             cx.notify();
         });
         self.set_tab(tab, cx);
@@ -111,7 +111,7 @@ impl DetailsView {
         }
         let (t, tab) = {
             let m = self.model.read(cx);
-            (m.selected_torrent().cloned(), m.panel_tab)
+            (m.selected_torrent().cloned(), m.panes.panel_tab)
         };
         let want = t.as_ref().map(|t| t.info_hash.clone());
         let files_n = self.files.as_ref().map(Vec::len);
@@ -134,7 +134,7 @@ impl DetailsView {
         self.measure_room(window, cx);
 
         // Asked for while it shows already: it lights up once and fades.
-        let called = self.model.read(cx).details_called;
+        let called = self.model.read(cx).panes.called;
         let called = (called > 0 && !cx.reduce_motion()).then(|| {
             div()
                 .absolute()

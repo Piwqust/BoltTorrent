@@ -640,7 +640,7 @@ impl DetailsView {
     ) -> AnyElement {
         // An event picked over the chart is one of the highlights.
         let picked = |(h, _): &(String, _)| *h == t.info_hash;
-        if self.log.open() && self.model.read(cx).journal_focus.as_ref().is_some_and(picked) {
+        if self.log.open() && self.model.read(cx).panes.journal_focus.as_ref().is_some_and(picked) {
             self.log.forget();
             self.log.full = false;
             self.poll = None;

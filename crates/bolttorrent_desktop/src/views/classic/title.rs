@@ -128,7 +128,7 @@ impl ClassicView {
                 .snap
                 .as_deref()
                 .is_some_and(|s| s.settings.speed_mode == SpeedMode::Quiet),
-            pane_shown: !m.pane_folded
+            pane_shown: !m.panes.pane_folded
                 && !detached
                 && m.prefs.layout.classic.pane != crate::layout::PaneDock::Hidden,
             has_target: !targets.is_empty(),

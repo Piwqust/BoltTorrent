@@ -325,7 +325,7 @@ fn moved_out(cx: &mut App, panel: Panel, any: AnyWindowHandle) -> Option<sys::Wi
         match panel {
             Panel::Stats => m.close_stats(cx),
             Panel::Details => {
-                if m.details.is_some() {
+                if m.panes.drawer.is_some() {
                     m.open_details(None, None, cx);
                 }
                 m.fold_pane(false, cx);
@@ -575,7 +575,7 @@ impl PopView {
 
     /// Classic's pane tabs, for the details' window.
     fn tabs(&self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let open = self.model.read(cx).pane_tab;
+        let open = self.model.read(cx).panes.pane_tab;
         // A small window (or a longer language) can't hold every name: the tabs other than
         // the open one keep their icons alone, with the name as a tooltip.
         let counts: Vec<Option<usize>> = PaneTab::ALL.iter().map(|t| self.tab_count(*t, cx)).collect();

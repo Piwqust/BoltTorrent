@@ -150,7 +150,7 @@ fn files_and_folders_are_renamed_before_the_start(cx: &mut TestAppContext) {
         w.keys("escape");
         w.frames(2);
         assert!(!w.drawn("g-name-box") && w.read(|m| m.gate.is_some()), "{look:?}");
-        assert!(w.read(|m| m.rename_wanted.is_none()), "{look:?}: not the torrent in the list");
+        assert!(w.read(|m| m.panes.rename_wanted.is_none()), "{look:?}: not the torrent in the list");
 
         // A folder's whole name is selected.
         w.right_click_on("g-dir-Sample");

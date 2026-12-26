@@ -71,7 +71,7 @@ fn a_torrents_mark_opens_its_journal_at_the_event(cx: &mut TestAppContext) {
         w.read(|m| m.selected_torrent().map(|t| t.info_hash.clone())) == Some(hash.clone())
     });
     assert_eq!((mark.size.width, mark.size.height), (px(24.), px(24.)));
-    assert_eq!(w.read(|m| m.panel_tab), DetailsTab::Journal);
+    assert_eq!(w.read(|m| m.panes.panel_tab), DetailsTab::Journal);
     assert!(!w.read(|m| m.dialogs.logs_open), "not the window's journal");
     // The entry is lit, and the panel scrolled so it shows.
     w.frames(3);
@@ -300,7 +300,7 @@ fn the_adapters_mark_opens_a_journal_that_has_it(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.open_details(Some(h), None, cx));
     let e = lost.clone();
     w.update_model(|m, cx| m.show_event(&e, cx));
-    assert_eq!(w.read(|m| m.panel_tab), DetailsTab::Journal);
+    assert_eq!(w.read(|m| m.panes.panel_tab), DetailsTab::Journal);
     assert!(w.drawn("journal-lit"));
     assert!(!w.read(|m| m.dialogs.logs_open));
 

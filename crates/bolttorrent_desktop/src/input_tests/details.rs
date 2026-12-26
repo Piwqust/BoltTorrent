@@ -47,7 +47,7 @@ pub(super) fn pane(w: &mut Win, tab: PaneTab, like: impl Fn(&Torrent) -> bool) -
     w.update_model(|m, cx| {
         m.set_mode(kind, cx);
         m.select(Some(h), cx);
-        m.pane_tab = tab;
+        m.panes.pane_tab = tab;
         cx.notify();
     });
     w.frames(2);

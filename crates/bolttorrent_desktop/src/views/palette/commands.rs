@@ -262,7 +262,7 @@ impl PaletteView {
         self.model.update(cx, |m, cx| match action {
             PaletteAction::Row(_) | PaletteAction::AfterDone(_) => {}
             PaletteAction::CheckFiles => {
-                if let Some((hash, files)) = m.files_picked.clone() {
+                if let Some((hash, files)) = m.panes.files_picked.clone() {
                     crate::views::check_files::start(m, hash, files, cx);
                 }
             }
@@ -735,7 +735,7 @@ fn picked_files(m: &AppModel) -> Vec<PaletteItem> {
         return Vec::new();
     };
     let mut items = Vec::new();
-    let picked = m.files_picked.as_ref().filter(|(h, _)| *h == t.info_hash && !h.is_empty());
+    let picked = m.panes.files_picked.as_ref().filter(|(h, _)| *h == t.info_hash && !h.is_empty());
     if let Some((_, files)) = picked.filter(|_| can_check(t)) {
         let (title, of) = match files.as_slice() {
             [(_, name)] => (label(1, false), name),

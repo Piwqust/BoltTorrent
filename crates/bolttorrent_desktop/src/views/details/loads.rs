@@ -60,7 +60,7 @@ impl DetailsView {
         let m = self.model.read(cx);
         self.panel
             || !self.docked
-            || m.pane_tab == crate::model::PaneTab::Speed && !m.prefs.charts.pane_all
+            || m.panes.pane_tab == crate::model::PaneTab::Speed && !m.prefs.charts.pane_all
     }
 
     /// What did not come leaves what is there.
@@ -88,7 +88,7 @@ impl DetailsView {
         let m = self.model.read(cx);
         let covered = m.look() == crate::prefs::Look::Classic
             && (m.stats_open
-                || m.pane_folded
+                || m.panes.pane_folded
                 || m.prefs.layout.classic.pane == crate::layout::PaneDock::Hidden
                 || crate::views::popout::is_open(cx, crate::layout::Panel::Details));
         m.shown && !covered
