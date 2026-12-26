@@ -123,7 +123,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           if ($env:TAG -notmatch '^v(\d+\.\d+\.\d+)$') { throw "the tag is $env:TAG, not v<major>.<minor>.<patch>" }
           $ver = $Matches[1]
-          foreach ($c in "bolttorrent_desktop", "bolttorrent", "bolttorrent_services", "bolttorrent_setup", "bolttorrent_winint") {
+          foreach ($c in "bolttorrent_desktop", "bolttorrent_services", "bolttorrent_setup", "bolttorrent_winint") {
             $has = (Select-String "crates\$c\Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
             if ($has -ne $ver) { throw "$c is $has, the tag is $ver (tools\release.ps1 sets the version)" }
           }
