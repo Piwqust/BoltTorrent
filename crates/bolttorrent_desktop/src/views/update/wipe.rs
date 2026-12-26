@@ -129,8 +129,8 @@ impl WipeView {
     /// The light at `t` of its time, and down to where the old window stands under it.
     fn light(t: f32, [old, new]: [Option<&Shot>; 2], room: Size<Pixels>, ground: [u8; 3], night: bool) -> Option<(Arc<RenderImage>, f32)> {
         let (w, h) = (room.width.as_f32().max(1.), room.height.as_f32().max(1.));
-        let light = Light::at(t, w / h);
         let (w, h) = soft(w, h);
+        let light = Light::at(t, w as f32 / h.max(1) as f32);
         let px = light.paint(w, h, old.map(|s| &s.glass), new.map(|s| &s.glass), ground, night);
         Some((image(px, w, h)?, light.seam()))
     }
