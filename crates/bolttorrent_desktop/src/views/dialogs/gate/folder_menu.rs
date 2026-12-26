@@ -211,11 +211,11 @@ impl GateView {
         folders.asked = Some(folders.question);
         let (question, looks) = (folders.question, folders.looks.clone());
         looks.borrow_mut().clear();
-        let backend = self.model.read(cx).backend();
+        let disks = self.model.read(cx).backend().disks();
         let mut answers = Vec::new();
         for c in &choices {
             // Never by writing into it: the menu only offers.
-            let call = backend.disks().look_at_dir(&c.folder, false);
+            let call = disks.look_at_dir(&c.folder, false);
             let (looks, folder) = (looks.clone(), c.folder.clone());
             answers.push(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 let Ok(look) = call.await else { return };

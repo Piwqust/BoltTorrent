@@ -3,7 +3,7 @@
 //! tab for each it shows one of them and has a switch.
 
 use crate::theme::{KeyStop as _, Words as _, TextFont as _};
-use std::{cmp::Reverse, sync::Arc, time::Duration};
+use std::{cmp::Reverse, time::Duration};
 
 use gpui_kit::{
     Animation, AnimationExt as _, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div,
@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{Backend, Kind, StateName, Torrent},
+    api::{Kind, StateName, Torrent, TorrentsApi},
     app::AppView,
     brand,
     format::{duration, percent, ratio, speed, speed_parts},
@@ -695,7 +695,7 @@ impl Render for MiniView {
                         };
                         tool("mini-pause", icon, hint)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                let all = |b: &Arc<dyn Backend>| b.torrents().pause_all(scope, pause);
+                                let all = |t: &dyn TorrentsApi| t.pause_all(scope, pause);
                                 actions::batch(&this.model, actions::pause_what(pause), all, None, cx);
                             }))
                     }))
@@ -891,7 +891,7 @@ fn torrent_row(t: &Torrent, scope: Option<Kind>, p: &Palette) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::demo::{DemoBackend, DemoOptions};
+    use crate::api::{Backend as _, demo::{DemoBackend, DemoOptions}};
 
     fn torrent(name: &str, kind: Kind, state: StateName) -> Torrent {
         let demo = DemoBackend::without_clock(DemoOptions::default());

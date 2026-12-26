@@ -243,8 +243,8 @@ pub(super) fn rule_line(r: &RssRule) -> String {
 impl RssView {
     pub(super) fn load_rules(&mut self, cx: &mut Context<Self>) {
         let start = self.model.update(cx, |m, _| m.rss_start.take());
-        let b = self.model.read(cx).backend();
-        let call = Box::pin(futures::future::try_join(b.rss().rules(), b.rss().options()));
+        let api = self.model.read(cx).backend().rss();
+        let call = Box::pin(futures::future::try_join(api.rules(), api.options()));
         let era = self.era;
         self.run(L("Couldn't read the rules", "Не удалось прочитать правила"), call, cx, move |this, r, cx| {
             let Some((rules, options)) = r else { return };

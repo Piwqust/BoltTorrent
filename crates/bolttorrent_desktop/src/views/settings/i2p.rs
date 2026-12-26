@@ -8,7 +8,7 @@ use gpui_kit::{ClipboardItem, Context, StatefulInteractiveElement as _, Window};
 
 use super::{SettingsView, defaults, form::{Form, Look, Record, number}, help::Term, ui};
 use crate::{
-    api::{Backend, Call, I2pSettings, I2pView},
+    api::{Call, I2pSettings, I2pView, NetworkApi},
     i18n::{L, Lf},
     theme::Palette,
 };
@@ -43,11 +43,11 @@ impl Record for I2pBox {
     fn installed() -> I2pSettings {
         defaults::engine().i2p.clone()
     }
-    fn read(b: &dyn Backend) -> Call<I2pView> {
-        b.network().i2p()
+    fn read(n: &dyn NetworkApi) -> Call<I2pView> {
+        n.i2p()
     }
-    fn write(b: &dyn Backend, s: I2pSettings, _: Option<String>) -> Call<()> {
-        b.network().set_i2p(s)
+    fn write(n: &dyn NetworkApi, s: I2pSettings, _: Option<String>) -> Call<()> {
+        n.set_i2p(s)
     }
     fn not_saved() -> &'static str {
         L("Couldn't save the I2P settings", "Не удалось сохранить настройки I2P")

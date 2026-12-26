@@ -155,11 +155,11 @@ pub fn use_folder_dialog<V: 'static>(
 /// Looks at `dir` for each torrent, by names and sizes only, and asks before anything is read.
 /// Nothing of them there: says so and asks nothing.
 pub async fn ask(model: Entity<AppModel>, hashes: Vec<String>, dir: String, cx: &mut AsyncApp) {
-    let b = model.read_with(cx, |m, _| m.backend());
+    let api = model.read_with(cx, |m, _| m.backend().files());
     let mut looks = Vec::new();
     let mut errors = Vec::new();
     for h in &hashes {
-        match b.files().look_at_folder(h, dir.clone()).await {
+        match api.look_at_folder(h, dir.clone()).await {
             Ok(look) => looks.push((h.clone(), look)),
             Err(e) => errors.push(e),
         }
@@ -245,11 +245,11 @@ fn question(m: &AppModel, looks: Vec<(String, FolderLook)>, dir: &str) -> Confir
 
 /// Points them at `dir` one after another; each is checked there while its row says so.
 fn run(m: &mut AppModel, hashes: Vec<String>, dir: String, cx: &mut Context<AppModel>) {
-    let b = m.backend();
+    let files = m.backend().files();
     cx.spawn(async move |this: WeakEntity<AppModel>, cx: &mut AsyncApp| {
         let mut results = Vec::new();
         for h in &hashes {
-            results.push((h.clone(), b.files().use_folder(h, dir.clone()).await));
+            results.push((h.clone(), files.use_folder(h, dir.clone()).await));
         }
         let _ = this.update(cx, |m, cx| tell(m, results, cx));
     })

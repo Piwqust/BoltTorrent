@@ -228,10 +228,10 @@ impl SessionStatsView {
             return;
         }
         self.polling = true;
-        let backend = self.model.read(cx).backend();
+        let stats = self.model.read(cx).backend().stats();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
-                let got = backend.stats().session_stats().await.ok();
+                let got = stats.session_stats().await.ok();
                 let open = this.update(cx, |v, cx| {
                     let open = v.model.read(cx).session_stats_open;
                     if let Some(s) = got.filter(|s| v.stats.as_ref() != Some(s)) {

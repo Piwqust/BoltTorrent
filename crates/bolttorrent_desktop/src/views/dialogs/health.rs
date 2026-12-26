@@ -69,9 +69,9 @@ impl HealthView {
     }
 
     fn ask(&mut self, cx: &mut Context<Self>) {
-        let backend = self.model.read(cx).backend();
+        let stats = self.model.read(cx).backend().stats();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            if let Ok(s) = backend.stats().session_stats().await {
+            if let Ok(s) = stats.session_stats().await {
                 let _ = this.update(cx, |v, cx| v.take(s, cx));
             }
         })
@@ -91,10 +91,10 @@ impl HealthView {
             return;
         }
         self.polling = true;
-        let backend = self.model.read(cx).backend();
+        let stats = self.model.read(cx).backend().stats();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
-                let got = backend.stats().session_stats().await.ok();
+                let got = stats.session_stats().await.ok();
                 let open = this.update(cx, |v, cx| {
                     let open = v.model.read(cx).health_open;
                     if let Some(s) = got {

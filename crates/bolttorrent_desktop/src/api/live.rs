@@ -1,7 +1,8 @@
 //! The GPUI window's adapter to the shared BoltTorrent services.
 //!
 //! Here: `LiveBackend`, the services' events on their way to the window, and what runs a call
-//! (`LiveCalls`). The calls are in `live/`, a file for a domain; in `live/convert.rs`: the types of the engine and the services as the window has them.
+//! (`LiveCalls`). The calls are in `live/`, a file for a domain; `live/convert.rs` has the types of
+//! the engine and the services as the window has them.
 
 mod convert;
 #[cfg(test)]

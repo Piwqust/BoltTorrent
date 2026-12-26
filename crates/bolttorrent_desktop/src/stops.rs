@@ -300,7 +300,7 @@ pub fn ask(
     let run: ToastRun = Rc::new(move |m, cx| {
         let list = hashes.clone();
         match go {
-            Go::Resume => batch_in(m, pause_what(false), |b| b.torrents().seed_past_limits(list), None, cx),
+            Go::Resume => batch_in(m, pause_what(false), |t| t.seed_past_limits(list), None, cx),
             Go::Force => bulk_in(m, force_what(), list, |b, h| b.torrents().set_forced(h, true), None, cx),
         }
     });

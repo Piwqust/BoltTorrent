@@ -27,7 +27,7 @@ use super::{
 };
 use crate::theme::Words as _;
 use crate::{
-    api::{Backend, Call, DynDnsService, WebUiSettings, WebUiView},
+    api::{Call, DynDnsService, NetworkApi, WebUiSettings, WebUiView},
     i18n::{L, Lf},
     theme::{self, Palette},
     views::dialogs::{OnPick, select},

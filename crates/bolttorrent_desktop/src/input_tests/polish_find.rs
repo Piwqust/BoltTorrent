@@ -274,8 +274,8 @@ fn a_copied_feed_address_is_in_the_box(cx: &mut TestAppContext) {
 
 /// The demo's rules as its engine has them.
 fn kept(w: &mut Win) -> Vec<crate::api::RssRule> {
-    let b = w.read(|m| m.backend());
-    futures::executor::block_on(b.rss().rules()).unwrap()
+    let rss = w.read(|m| m.backend().rss());
+    futures::executor::block_on(rss.rules()).unwrap()
 }
 
 /// Opens «Качать новые серии» for the first item whose title holds `words`.
@@ -376,8 +376,8 @@ fn rules_are_switched_written_and_removed(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_search_result_is_followed(cx: &mut TestAppContext) {
     let mut w = searched(cx, "s01e04 lighthouse", "sx-r-0");
-    let b = w.read(|m| m.backend());
-    let feeds = |b: &std::sync::Arc<dyn crate::api::Backend>| futures::executor::block_on(b.rss().feeds()).unwrap();
+    let b = w.read(|m| m.backend().rss());
+    let feeds = |b: &std::sync::Arc<dyn crate::api::RssApi>| futures::executor::block_on(b.feeds()).unwrap();
     let before = feeds(&b).len();
     right(&mut w, "sx-r-0");
     w.click_at("sx-m-follow");
@@ -414,9 +414,9 @@ fn every_source_has_a_switch_in_one_window(cx: &mut TestAppContext) {
     for id in ["src-archive", "src-p-0", "src-i-0", "src-add", "src-indexers"] {
         assert!(w.drawn(id), "{id}");
     }
-    let b = w.read(|m| m.backend());
-    let archive = || futures::executor::block_on(b.search().plugins(false)).unwrap().settings.archive;
-    let indexer = || futures::executor::block_on(b.search().indexers()).unwrap()[0].enabled;
+    let search = w.read(|m| m.backend().search());
+    let archive = || futures::executor::block_on(search.plugins(false)).unwrap().settings.archive;
+    let indexer = || futures::executor::block_on(search.indexers()).unwrap()[0].enabled;
     assert_eq!(archive(), None);
     w.click_at("src-i-0");
     assert!(!indexer());
@@ -463,8 +463,8 @@ fn plugins_dropped_on_where_to_search_go_in(cx: &mut TestAppContext) {
     };
     assert!(let_go(&mut w, &["D:\\plugins\\one_site.py", "D:\\plugins\\readme.txt", "D:\\plugins\\two_site.py"]));
     w.tick_until("they were gone through", |w| w.drawn("src-refused"));
-    let b = w.read(|m| m.backend());
-    let there = futures::executor::block_on(b.search().plugins(false)).unwrap().plugins;
+    let search = w.read(|m| m.backend().search());
+    let there = futures::executor::block_on(search.plugins(false)).unwrap().plugins;
     for id in ["one_site", "two_site"] {
         assert!(there.iter().any(|p| p.id == id), "{id}");
     }
@@ -493,12 +493,12 @@ fn a_rule_from_the_keyboard_and_one_too_wide(cx: &mut TestAppContext) {
     w.frames(3);
     assert_eq!(kept(&mut w).last().unwrap().name, "Paper Boats");
 
-    let b = w.read(|m| m.backend());
+    let api = w.read(|m| m.backend().rss());
     let mut rules = kept(&mut w);
     rules[0].enabled = false;
     rules[0].must_contain.clear();
     rules[0].feeds.clear();
-    futures::executor::block_on(b.rss().set_rules(rules)).unwrap();
+    futures::executor::block_on(api.set_rules(rules)).unwrap();
     w.update_model(|m, cx| m.open_rss(false, cx));
     w.update_model(|m, cx| m.open_rss(true, cx));
     w.frames(2);
@@ -514,9 +514,9 @@ fn a_rule_from_the_keyboard_and_one_too_wide(cx: &mut TestAppContext) {
 fn with_every_source_off_search_leads_to_them(cx: &mut TestAppContext) {
     let start = crate::model::StartOptions { indexers_none: true, ..Default::default() };
     let mut w = super::open_with(cx, Look::Tablo, crate::api::demo::Scenario::Normal, Default::default(), start);
-    let b = w.read(|m| m.backend());
+    let search = w.read(|m| m.backend().search());
     let s = crate::api::PluginSettings { archive: Some(false), ..Default::default() };
-    futures::executor::block_on(b.search().set_plugin_settings(s)).unwrap();
+    futures::executor::block_on(search.set_plugin_settings(s)).unwrap();
     w.update_model(|m, cx| m.open_search(true, cx));
     until_drawn(&mut w, "sx-start-none");
     w.click_at("sx-start-on");

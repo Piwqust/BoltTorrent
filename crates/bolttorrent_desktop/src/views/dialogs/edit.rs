@@ -499,7 +499,7 @@ impl EditView {
 
     fn send(&mut self, mut plan: Vec<(String, Vec<Step>)>, cx: &mut Context<Self>) {
         let model = self.model.clone();
-        let b = model.read(cx).backend();
+        let api = model.read(cx).backend().torrents();
         let total = plan.len();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut errors = Vec::new();
@@ -507,7 +507,7 @@ impl EditView {
             let metas = take_metas(&mut plan);
             if !metas.is_empty() {
                 let hashes: Vec<String> = metas.iter().map(|e| e.hash.clone()).collect();
-                let failed = match b.torrents().set_torrents_meta(metas).await {
+                let failed = match api.set_torrents_meta(metas).await {
                     Ok(batch) => batch.failed,
                     Err(e) => hashes.into_iter().map(|h| (h, format!("{e:#}"))).collect(),
                 };
@@ -519,9 +519,9 @@ impl EditView {
                     let r = match s {
                         Step::Meta { .. } => continue,
                         Step::Limits { up, down, peers } => {
-                            b.torrents().set_torrent_limits(&h, up, down, peers).await
+                            api.set_torrent_limits(&h, up, down, peers).await
                         }
-                        Step::Share(limits) => b.torrents().set_share_limits(&h, limits).await,
+                        Step::Share(limits) => api.set_share_limits(&h, limits).await,
                     };
                     if let Err(e) = r {
                         errors.push(e);

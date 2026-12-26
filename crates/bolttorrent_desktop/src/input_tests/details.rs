@@ -122,8 +122,8 @@ fn an_own_share_limit_waits_for_its_value(cx: &mut TestAppContext) {
         action: Some(ShareAction::RemoveWithFiles),
     };
     let set = |w: &mut Win, l: SeedLimits| {
-        let b = w.read(|m| m.backend());
-        block_on(b.torrents().set_share_limits(&h, l)).unwrap();
+        let torrents = w.read(|m| m.backend().torrents());
+        block_on(torrents.set_share_limits(&h, l)).unwrap();
         engine(w, &h);
     };
     set(&mut w, start);
@@ -193,8 +193,8 @@ fn the_boxes_of_options_follow_the_torrent(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Classic);
     let t = pane(&mut w, PaneTab::Options, seeded_download);
     let h = t.info_hash.clone();
-    let b = w.read(|m| m.backend());
-    block_on(b.torrents().set_torrent_meta(&h, None, None, vec!["one".into()])).unwrap();
+    let torrents = w.read(|m| m.backend().torrents());
+    block_on(torrents.set_torrent_meta(&h, None, None, vec!["one".into()])).unwrap();
     engine(&mut w, &h);
     let tags = w.find(&["e.g. linux, iso", "например, linux, iso"]);
     assert_eq!(tags.value(&mut w.cx), "one");
@@ -203,8 +203,8 @@ fn the_boxes_of_options_follow_the_torrent(cx: &mut TestAppContext) {
     w.click(&name);
     w.type_text("Mine");
     // The edit window, a rule or the Web UI changes the rest meanwhile.
-    block_on(b.torrents().set_torrent_meta(&h, None, None, vec!["one".into(), "two".into()])).unwrap();
-    block_on(b.torrents().set_torrent_limits(&h, Some(70), None, None)).unwrap();
+    block_on(torrents.set_torrent_meta(&h, None, None, vec!["one".into(), "two".into()])).unwrap();
+    block_on(torrents.set_torrent_limits(&h, Some(70), None, None)).unwrap();
     engine(&mut w, &h);
     assert_eq!(tags.value(&mut w.cx), "one, two");
     assert_eq!(name.value(&mut w.cx), "Mine", "what is being typed stays");
@@ -253,8 +253,8 @@ fn a_removed_tracker_comes_back(cx: &mut TestAppContext) {
     let hash = h.clone();
     w.update_model(|m, cx| m.open_details(Some(hash), Some(DetailsTab::Trackers), cx));
     w.frames(2);
-    let b = w.read(|m| m.backend());
-    let before = block_on(b.swarm().trackers(&h)).unwrap();
+    let swarm = w.read(|m| m.backend().swarm());
+    let before = block_on(swarm.trackers(&h)).unwrap();
     w.scroll_to("dt-url-rm-0");
     let at = w.cx.debug_bounds("dt-url-rm-0").unwrap().center();
     for n in [1, 2] {
@@ -273,15 +273,15 @@ fn a_removed_tracker_comes_back(cx: &mut TestAppContext) {
         });
         w.frames(2);
     }
-    assert_eq!(block_on(b.swarm().trackers(&h)).unwrap(), before[1..], "one went");
+    assert_eq!(block_on(swarm.trackers(&h)).unwrap(), before[1..], "one went");
     let undo = w.read(|m| m.toasts.iter().find(|t| t.action.is_some()).map(|t| t.id));
     w.update_model(|m, cx| m.run_toast_action(undo.expect("a toast offers it back"), cx));
     w.frames(2);
-    assert_eq!(block_on(b.swarm().trackers(&h)).unwrap(), before, "in its place");
+    assert_eq!(block_on(swarm.trackers(&h)).unwrap(), before, "in its place");
     // From the list as it was drawn before: gone, and nothing else in its place.
-    block_on(b.swarm().remove_tracker(&h, before[0].id)).unwrap();
-    assert!(block_on(b.swarm().remove_tracker(&h, before[0].id)).is_err());
-    assert_eq!(block_on(b.swarm().trackers(&h)).unwrap(), before[1..]);
+    block_on(swarm.remove_tracker(&h, before[0].id)).unwrap();
+    assert!(block_on(swarm.remove_tracker(&h, before[0].id)).is_err());
+    assert_eq!(block_on(swarm.trackers(&h)).unwrap(), before[1..]);
     w.cx.simulate_mouse_move(point(px(5.), px(5.)), None, Modifiers::none());
 }
 
@@ -291,22 +291,22 @@ fn removed_http_sources_do_not_return_by_themselves(cx: &mut TestAppContext) {
     use crate::api::HttpSource;
     let mut w = open(cx, Look::Classic);
     let t = pane(&mut w, PaneTab::Sources, |t| t.kind == Kind::Intake);
-    let b = w.read(|m| m.backend());
+    let swarm = w.read(|m| m.backend().swarm());
     let all: Vec<HttpSource> = ["http://a.example/", "http://b.example/", "http://c.example/"]
         .map(HttpSource::web)
         .to_vec();
-    block_on(b.swarm().set_web_seeds(&t.info_hash, all.clone())).unwrap();
+    block_on(swarm.set_web_seeds(&t.info_hash, all.clone())).unwrap();
     pane(&mut w, PaneTab::Peers, |x| x.info_hash == t.info_hash);
     pane(&mut w, PaneTab::Sources, |x| x.info_hash == t.info_hash);
     w.click_at("dt-src-rm-0");
     w.frames(2);
     w.click_at("dt-src-rm-0");
     w.frames(2);
-    assert_eq!(block_on(b.swarm().web_seeds(&t.info_hash)).unwrap(), all[2..]);
+    assert_eq!(block_on(swarm.web_seeds(&t.info_hash)).unwrap(), all[2..]);
     let undo = w.read(|m| m.toasts.last().unwrap().id);
     w.update_model(|m, cx| m.run_toast_action(undo, cx));
     w.frames(2);
-    assert_eq!(block_on(b.swarm().web_seeds(&t.info_hash)).unwrap(), all[1..]);
+    assert_eq!(block_on(swarm.web_seeds(&t.info_hash)).unwrap(), all[1..]);
 }
 
 /// The addresses typed for one torrent are not offered to the next one.
@@ -333,10 +333,10 @@ fn the_tracker_box_empties_for_another_torrent(cx: &mut TestAppContext) {
 fn a_peer_that_dropped_off_says_when_it_is_called_back(cx: &mut TestAppContext) {
     for look in [Look::Classic, Look::Tablo] {
         let mut w = open(cx, look);
-        let b = w.read(|m| m.backend());
+        let swarm = w.read(|m| m.backend().swarm());
         // Few enough to be seen without scrolling.
         let waits = |t: &Torrent| {
-            let peers = block_on(b.swarm().peers(&t.info_hash)).unwrap_or_default();
+            let peers = block_on(swarm.peers(&t.info_hash)).unwrap_or_default();
             peers.len() < 9 && peers.iter().any(|p| p.reconnect_in.is_some())
         };
         let (all, call) = match look {
@@ -896,8 +896,8 @@ fn classic_says_where_each_check_stands(cx: &mut TestAppContext) {
         let (reading, drawn) = check_marks(w, &hash);
         reading.len() == 1 && drawn == reading
     });
-    let backend = w.read(|m| m.backend());
-    block_on(backend.torrents().set_paused(vec![hash.clone()], true)).unwrap();
+    let torrents = w.read(|m| m.backend().torrents());
+    block_on(torrents.set_paused(vec![hash.clone()], true)).unwrap();
     w.tick_until("the window has the check paused", |w| {
         w.read(|m| m.torrent(&hash).is_some_and(check_paused))
     });
@@ -907,7 +907,7 @@ fn classic_says_where_each_check_stands(cx: &mut TestAppContext) {
     });
     pane(&mut w, PaneTab::General, check_paused);
     w.tick_until("General says the check is paused", |w| w.drawn("pane-check-file"));
-    block_on(backend.torrents().set_paused(vec![hash.clone()], false)).unwrap();
+    block_on(torrents.set_paused(vec![hash.clone()], false)).unwrap();
     pane(&mut w, PaneTab::Files, |t| t.info_hash == hash);
     w.tick_until("the check starts over at the first file", |w| {
         let (reading, drawn) = check_marks(w, &hash);

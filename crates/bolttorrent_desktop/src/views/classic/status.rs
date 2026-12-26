@@ -52,13 +52,13 @@ fn classic(model: &Entity<AppModel>, cx: &gpui_kit::App) -> bool {
 
 /// Session numbers every 2 s while Classic is on screen.
 pub(super) fn poll_session(model: &Entity<AppModel>, cx: &mut Context<ClassicView>) -> Task<()> {
-    let backend = model.read(cx).backend();
+    let stats = model.read(cx).backend().stats();
     let model = model.clone();
     cx.spawn(
         async move |this: WeakEntity<ClassicView>, cx: &mut AsyncApp| {
             loop {
                 if cx.update(|cx| classic(&model, cx))
-                    && let Ok(s) = backend.stats().session_stats().await
+                    && let Ok(s) = stats.session_stats().await
                 {
                     let alive = this.update(cx, |v, cx| {
                         if v.session.as_ref() != Some(&s) {
@@ -78,7 +78,7 @@ pub(super) fn poll_session(model: &Entity<AppModel>, cx: &mut Context<ClassicVie
 
 /// The free space of the download folder's drive every 30 s.
 pub(super) fn poll_free(model: &Entity<AppModel>, cx: &mut Context<ClassicView>) -> Task<()> {
-    let backend = model.read(cx).backend();
+    let disks = model.read(cx).backend().disks();
     let model = model.clone();
     cx.spawn(
         async move |this: WeakEntity<ClassicView>, cx: &mut AsyncApp| {
@@ -92,7 +92,7 @@ pub(super) fn poll_free(model: &Entity<AppModel>, cx: &mut Context<ClassicView>)
                 let mut wait = Duration::from_secs(30);
                 match dir {
                     Some(dir) => {
-                        if let Ok(Some(free)) = backend.disks().free_space(&dir).await {
+                        if let Ok(Some(free)) = disks.free_space(&dir).await {
                             let now = Some((dir, free));
                             let alive = this.update(cx, |v, cx| {
                                 if v.free != now {

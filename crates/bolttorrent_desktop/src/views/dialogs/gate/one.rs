@@ -377,10 +377,10 @@ impl GateView {
             }
         }
         // Those whose turn had not come go on by themselves, as many at once.
-        let backend = model.read(cx).backend();
+        let torrents = model.read(cx).backend().torrents();
         let line = Rc::new(RefCell::new(waiting.into_iter()));
         for _ in 0..AT_ONCE.min(line.borrow().len()) {
-            let (line, model, backend) = (line.clone(), model.clone(), backend.clone());
+            let (line, model, torrents) = (line.clone(), model.clone(), torrents.clone());
             cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
                 loop {
                     let Some(order) = line.borrow_mut().next() else { return };
@@ -389,7 +389,7 @@ impl GateView {
                         settle(&model, order, gone, cx).await;
                         continue;
                     }
-                    let found = backend.torrents().preview(order.req.source.clone(), None, Kind::Intake).await;
+                    let found = torrents.preview(order.req.source.clone(), None, Kind::Intake).await;
                     settle(&model, order, found, cx).await;
                 }
             })

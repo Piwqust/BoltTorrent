@@ -401,7 +401,7 @@ impl DetailsView {
             L("Couldn't change the ratio limit", "Не удалось сменить предел раздачи"),
             t,
             SeedLimits { ratio, ..t.share },
-            move |b| b.torrents().set_ratio(&h, to),
+            move |t| t.set_ratio(&h, to),
             cx,
         );
     }
@@ -624,7 +624,7 @@ impl DetailsView {
                         ),
                         &of,
                         next,
-                        move |b| b.torrents().set_share_limits(&h, next),
+                        move |t| t.set_share_limits(&h, next),
                         cx,
                     );
                 }));
@@ -781,7 +781,7 @@ impl DetailsView {
                 ),
                 &of,
                 next,
-                move |b| b.torrents().set_share_limits(&h, next),
+                move |t| t.set_share_limits(&h, next),
                 cx,
             );
         });

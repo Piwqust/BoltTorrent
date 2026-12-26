@@ -113,11 +113,11 @@ impl StatusBarView {
             cx.notify();
         })
         .detach();
-        let backend = model.read(cx).backend();
+        let api = model.read(cx).backend().stats();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
                 // A failed call just leaves the last numbers (React: `() => {}`).
-                if let Ok(s) = backend.stats().session_stats().await {
+                if let Ok(s) = api.session_stats().await {
                     let alive = this.update(cx, |v, cx| {
                         if v.stats.as_ref() != Some(&s) {
                             v.stats = Some(s);

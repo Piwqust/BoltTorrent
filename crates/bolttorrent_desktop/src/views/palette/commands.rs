@@ -328,7 +328,7 @@ impl PaletteView {
             PaletteAction::PauseAll(k) | PaletteAction::ResumeAll(k) => {
                 let pause = matches!(action, PaletteAction::PauseAll(_));
                 let what = row_actions::pause_what(pause);
-                row_actions::batch_in(m, what, |b| b.torrents().pause_all(k, pause), None, cx);
+                row_actions::batch_in(m, what, |t| t.pause_all(k, pause), None, cx);
             }
             PaletteAction::OpenTorrent(k, hash) => {
                 m.set_mode(k, cx);

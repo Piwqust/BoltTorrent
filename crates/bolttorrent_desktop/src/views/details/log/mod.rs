@@ -21,7 +21,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{Backend, EventKind, JournalEvent, JournalLevel, JournalLine, JournalTopic, LogEvent, Torrent},
+    api::{EventKind, JournalApi, JournalEvent, JournalLevel, JournalLine, JournalTopic, LogEvent, Torrent},
     format::{clock, local},
     i18n::{L, Lf, count},
     model::{DetailsTab, ToastTone},
@@ -350,7 +350,7 @@ impl DetailsView {
     pub(super) fn poll_log(
         &mut self,
         hash: String,
-        b: Arc<dyn Backend>,
+        journal: Arc<dyn JournalApi>,
         cx: &mut Context<Self>,
     ) -> Option<Task<()>> {
         if !self.log.open() {
@@ -368,7 +368,7 @@ impl DetailsView {
                 let Ok(after) = this.update(cx, last) else {
                     break;
                 };
-                let new = b.journal().torrent_log(&hash, peer.clone(), after).await;
+                let new = journal.torrent_log(&hash, peer.clone(), after).await;
                 let ok = this.update(cx, |this, cx| {
                     if this.log.got(new.unwrap_or_default()) {
                         cx.notify();

@@ -138,7 +138,7 @@ impl SpaceView {
         self.freed = None;
         cx.notify();
         let model = self.model.clone();
-        let backend = model.read(cx).backend();
+        let api = model.read(cx).backend().files();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let (mut moved, mut errors) = (0, Vec::new());
             for (i, (hash, size)) in going.iter().enumerate() {
@@ -148,7 +148,7 @@ impl SpaceView {
                     }
                     cx.notify();
                 });
-                match backend.files().move_storage(hash, folder.clone()).await {
+                match api.move_storage(hash, folder.clone()).await {
                     Ok(()) => moved += size,
                     Err(e) => errors.push(e),
                 }

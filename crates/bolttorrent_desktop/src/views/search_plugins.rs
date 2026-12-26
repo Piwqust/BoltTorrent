@@ -230,9 +230,9 @@ impl PluginsDialog {
     }
 
     fn load(&mut self, fresh_python: bool, cx: &mut Context<Self>) {
-        let b = self.model.read(cx).backend();
+        let api = self.model.read(cx).backend().search();
         let call: Call<(PluginsView, Vec<Indexer>)> =
-            Box::pin(futures::future::try_join(b.search().plugins(fresh_python), b.search().indexers()));
+            Box::pin(futures::future::try_join(api.plugins(fresh_python), api.indexers()));
         let task = self.model.update(cx, |m, cx| {
             m.act(
                 L(
@@ -442,7 +442,7 @@ impl PluginsDialog {
         self.busy = true;
         self.at = (1, sources.len());
         self.refused.clear();
-        let backend = self.model.read(cx).backend();
+        let search = self.model.read(cx).backend().search();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut results = Vec::new();
             for (i, source) in sources.into_iter().enumerate() {
@@ -453,7 +453,7 @@ impl PluginsDialog {
                 if here.is_err() {
                     return;
                 }
-                let got = backend.search().install_plugin(source.clone()).await;
+                let got = search.install_plugin(source.clone()).await;
                 results.push((source, got));
             }
             let _ = this.update(cx, |this, cx| this.installed(results, box_rest, cx));
@@ -850,9 +850,9 @@ mod tests {
             assert!(has(cx), "the new copy stays");
 
             ui.act(cx, |_, cx| view.update(cx, |v, cx| v.remove(first.clone(), cx)));
-            let backend = model.read_with(cx, |m, _| m.backend());
+            let search = model.read_with(cx, |m, _| m.backend().search());
             cx.quit();
-            let left = futures::executor::block_on(backend.search().plugins(false)).unwrap();
+            let left = futures::executor::block_on(search.plugins(false)).unwrap();
             assert!(left.plugins.iter().all(|p| p.id != first.id), "gone with the app");
         }
     }

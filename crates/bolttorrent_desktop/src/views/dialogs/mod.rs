@@ -1864,7 +1864,7 @@ pub fn save_torrents_dialog<V: 'static>(
         return;
     }
     let rx = cx.prompt_for_paths(folder_prompt(None));
-    let b = model.read(cx).backend();
+    let api = model.read(cx).backend().torrents();
     cx.spawn(async move |_: WeakEntity<V>, cx: &mut AsyncApp| {
         let Some(dir) = picked_folder(rx, &model, cx).await else {
             return;
@@ -1873,8 +1873,7 @@ pub fn save_torrents_dialog<V: 'static>(
         let mut errors = Vec::new();
         for t in &torrents {
             let to = free_name(std::path::Path::new(&dir), &file_safe(&t.name), &mut taken);
-            if let Err(e) = b
-                .torrents().save_torrent(&t.info_hash, to.to_string_lossy().into_owned())
+            if let Err(e) = api.save_torrent(&t.info_hash, to.to_string_lossy().into_owned())
                 .await
             {
                 errors.push(e);
@@ -1910,14 +1909,14 @@ pub fn to_folder_dialog<V: 'static>(
         return;
     }
     let rx = cx.prompt_for_paths(folder_prompt(None));
-    let b = model.read(cx).backend();
+    let api = model.read(cx).backend().files();
     cx.spawn(async move |_: WeakEntity<V>, cx: &mut AsyncApp| {
         let Some(dir) = picked_folder(rx, &model, cx).await else {
             return;
         };
         let mut errors = Vec::new();
         for h in &hashes {
-            if let Err(e) = b.files().move_storage(h, dir.clone()).await {
+            if let Err(e) = api.move_storage(h, dir.clone()).await {
                 errors.push(e);
             }
         }

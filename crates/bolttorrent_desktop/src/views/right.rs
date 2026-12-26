@@ -82,7 +82,7 @@ fn pause_all(model: &Entity<AppModel>, cx: &App) -> [Line; 2] {
         };
         on(if pause { "r-pause-all" } else { "r-resume-all" }, g, label, model, move |m, cx| {
             let scope = m.scope();
-            actions::batch_in(m, actions::pause_what(pause), |b| b.torrents().pause_all(scope, pause), None, cx);
+            actions::batch_in(m, actions::pause_what(pause), |t| t.pause_all(scope, pause), None, cx);
         })
         .keys(keys)
         .off(!there)
@@ -435,7 +435,7 @@ pub fn group(model: &Entity<AppModel>, cx: &App, has: impl Fn(Option<Kind>, &Tor
                 .filter(|h| m.torrent(h).is_some_and(if pause { pauses } else { starts }))
                 .cloned()
                 .collect();
-            actions::batch_in(m, actions::pause_what(pause), |b| b.torrents().set_paused(of, pause), None, cx);
+            actions::batch_in(m, actions::pause_what(pause), |t| t.set_paused(of, pause), None, cx);
         }
     };
     let picks = hashes.clone();

@@ -532,7 +532,7 @@ impl DetailsView {
                         );
                         this.fire_then_toast(
                             L("Couldn't ban the peer", "Не удалось заблокировать пира"),
-                            move |b| b.swarm().ban_peer(&a),
+                            move |s| s.ban_peer(&a),
                             ok,
                             cx,
                         );

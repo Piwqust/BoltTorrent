@@ -28,8 +28,8 @@ fn until(w: &mut Win, what: &str, mut done: impl FnMut(&mut Win) -> bool) {
 }
 
 fn rules(w: &mut Win) -> Vec<crate::api::RssRule> {
-    let b = w.read(|m| m.backend());
-    futures::executor::block_on(b.rss().rules()).unwrap()
+    let rss = w.read(|m| m.backend().rss());
+    futures::executor::block_on(rss.rules()).unwrap()
 }
 
 /// «Качать такие же» with the box of the name emptied: any series would fit, so nothing does, and
@@ -96,10 +96,10 @@ fn the_page_of_a_search_result_counts_what_its_feed_has(cx: &mut TestAppContext)
     w.click_at("rr-save");
     until(&mut w, "the rule is kept", |w| rules(w).len() == before + 1);
     let rule = rules(&mut w).pop().unwrap();
-    let b = w.read(|m| m.backend());
-    assert_eq!(futures::executor::block_on(b.rss().test_rule(rule)).unwrap().len(), 4);
+    let rss = w.read(|m| m.backend().rss());
+    assert_eq!(futures::executor::block_on(rss.test_rule(rule)).unwrap().len(), 4);
     // «Отменить» takes the feed along: nothing goes on asking the source.
-    let feeds = || futures::executor::block_on(b.rss().feeds()).unwrap().iter().filter(|f| f.url.contains("found")).count();
+    let feeds = || futures::executor::block_on(rss.feeds()).unwrap().iter().filter(|f| f.url.contains("found")).count();
     assert_eq!(feeds(), 1);
     let undo = w.read(|m| m.toasts.iter().rev().find_map(|t| t.action.clone())).expect("«Отменить»");
     w.update_model(|m, cx| (undo.run)(m, cx));

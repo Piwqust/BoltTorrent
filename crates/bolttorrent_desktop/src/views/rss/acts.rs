@@ -71,10 +71,10 @@ impl RssView {
     }
 
     pub(super) fn load(&mut self, cx: &mut Context<Self>) {
-        let b = self.model.read(cx).backend();
+        let rss = self.model.read(cx).backend().rss();
         let era = self.era;
         let call: Call<(Vec<RssFeed>, Vec<RssItem>, Vec<String>)> = Box::pin(
-            futures::future::try_join3(b.rss().feeds(), b.rss().items(None), b.rss().folders()),
+            futures::future::try_join3(rss.feeds(), rss.items(None), rss.folders()),
         );
         self.run(
             L("Couldn't read the feeds", "Не удалось прочитать ленты"),

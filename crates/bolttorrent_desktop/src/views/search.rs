@@ -694,8 +694,8 @@ impl SearchView {
             loop {
                 let call = this.update(cx, |this, cx| {
                     let i = this.tab_index(id).filter(|i| this.tabs[*i].job == Some(job))?;
-                    let b = this.model.read(cx).backend();
-                    Some(b.search().plugin_search_poll(job, this.tabs[i].next))
+                    let search = this.model.read(cx).backend().search();
+                    Some(search.plugin_search_poll(job, this.tabs[i].next))
                 });
                 let Ok(Some(call)) = call else { return };
                 let page = call.await;
@@ -733,11 +733,11 @@ impl SearchView {
         t.starting = false;
         t.waiting.clear();
         if let Some(job) = t.job.take() {
-            let b = self.model.read(cx).backend();
+            let search = self.model.read(cx).backend().search();
             // What it found up to now still comes in.
             let (id, next) = (t.id, t.next);
-            let stop = b.search().plugin_search_stop(job);
-            let poll = b.search().plugin_search_poll(job, next);
+            let stop = search.plugin_search_stop(job);
+            let poll = search.plugin_search_poll(job, next);
             cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 let _ = stop.await;
                 let page = poll.await;
@@ -945,9 +945,9 @@ impl SearchView {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let era = self.era;
-        let b = self.model.read(cx).backend();
-        let (ix_call, pl_call) = (b.search().indexers(), b.search().plugins(false));
-        let session_call = (!self.session_loaded).then(|| b.search().session());
+        let api = self.model.read(cx).backend().search();
+        let (ix_call, pl_call) = (api.indexers(), api.plugins(false));
+        let session_call = (!self.session_loaded).then(|| api.session());
         self.read_fed(cx);
         let task = self.model.update(cx, |m, cx| {
             m.act(
@@ -994,8 +994,8 @@ impl SearchView {
 
     /// The sources again (after «Где искать» closed).
     fn load_plugins(&mut self, cx: &mut Context<Self>) {
-        let b = self.model.read(cx).backend();
-        let call = futures::future::try_join(b.search().plugins(false), b.search().indexers());
+        let search = self.model.read(cx).backend().search();
+        let call = futures::future::try_join(search.plugins(false), search.indexers());
         cx.after_ok(call, move |this, (v, list), cx| {
             this.plugins = Some(v);
             this.indexers = Some(list);

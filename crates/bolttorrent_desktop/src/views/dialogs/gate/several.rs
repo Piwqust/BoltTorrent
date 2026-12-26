@@ -339,13 +339,13 @@ impl GateView {
         self.busy = true;
         cx.notify();
         let (model, gate_gen) = (self.model.clone(), self.gate_gen);
-        let backend = model.read(cx).backend();
+        let torrents = model.read(cx).backend().torrents();
         let apart = self.apart;
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut first = None;
             for (id, req, name, merges) in now {
                 let source = req.source.clone();
-                let answer = backend.torrents().add(req).await;
+                let answer = torrents.add(req).await;
                 match answer {
                     Ok(hash) => {
                         done.push(source.clone());

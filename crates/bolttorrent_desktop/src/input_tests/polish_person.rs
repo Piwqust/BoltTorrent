@@ -325,8 +325,8 @@ fn down_leaves_the_find_box(cx: &mut TestAppContext) {
 fn an_article_knows_its_torrent(cx: &mut TestAppContext) {
     use crate::views::have::{Have, Offer};
     let mut w = plain(cx, Look::Tablo);
-    let b = w.read(|m| m.backend());
-    let items = futures::executor::block_on(b.rss().items(None)).unwrap();
+    let rss = w.read(|m| m.backend().rss());
+    let items = futures::executor::block_on(rss.items(None)).unwrap();
     let new = |x: &&crate::api::RssItem| !x.downloaded && x.link.ends_with(".torrent");
     let x = items.iter().find(new).expect("a new article").clone();
     let had: Vec<String> = states(&mut w).into_iter().map(|(h, _)| h).collect();
@@ -338,7 +338,7 @@ fn an_article_knows_its_torrent(cx: &mut TestAppContext) {
     let hash = new(&mut w).unwrap();
     // As after a new start: the window has forgotten which link gave what.
     w.update_model(|m, _| m.added_links.clear());
-    let now = futures::executor::block_on(b.rss().items(None)).unwrap();
+    let now = futures::executor::block_on(rss.items(None)).unwrap();
     let now = now.into_iter().find(|i| i.id == x.id).unwrap();
     assert!(now.downloaded);
     let found = w.read(|m| {

@@ -70,11 +70,11 @@ fn a_new_rank_is_told_once_and_to_who_sees_it(cx: &mut TestAppContext) {
 
     // Turned off in Settings → Notifications.
     w.update_model(|m, _| m.toasts.clear());
-    let b = w.read(|m| m.backend());
-    let mut a = block_on(b.alerts().settings()).unwrap();
+    let alerts = w.read(|m| m.backend().alerts());
+    let mut a = block_on(alerts.settings()).unwrap();
     assert!(a.ranks, "on by itself");
     a.ranks = false;
-    block_on(b.alerts().set_settings(a, None)).unwrap();
+    block_on(alerts.set_settings(a, None)).unwrap();
     mark(&mut w, &[("Moby", 10)]);
     assert!(notes(&mut w).is_empty());
 }

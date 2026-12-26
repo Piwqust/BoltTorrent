@@ -103,7 +103,7 @@ impl SettingsView {
         if let Some(v) = self.plug.view.as_mut() {
             v.settings = next.clone();
         }
-        let b = self.model.read(cx).backend();
+        let api = self.model.read(cx).backend().search();
         let send = next.clone();
         let task = self.model.update(cx, |m, cx| {
             m.act(
@@ -111,7 +111,7 @@ impl SettingsView {
                     "Couldn't save the search settings",
                     "Не удалось сохранить настройки поиска",
                 ),
-                b.search().set_plugin_settings(send),
+                api.set_plugin_settings(send),
                 cx,
             )
         });

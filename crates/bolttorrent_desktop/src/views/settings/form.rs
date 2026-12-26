@@ -12,7 +12,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use super::{SettingsView, Turns, carry, ui};
 use crate::{
-    api::{Backend, Call},
+    api::{Call, NetworkApi},
     i18n::{Lang, Lf, lang},
     theme::Palette,
     views::after::After as _,
@@ -31,9 +31,9 @@ pub(super) trait Record: Copy + Eq + Hash + Debug + 'static {
     fn settings(view: &mut Self::View) -> &mut Self::Settings;
     /// The settings as installed: they decide the «changed» marks.
     fn installed() -> Self::Settings;
-    fn read(b: &dyn Backend) -> Call<Self::View>;
+    fn read(n: &dyn NetworkApi) -> Call<Self::View>;
     /// `password`: a new one, saved with the settings that name it.
-    fn write(b: &dyn Backend, s: Self::Settings, password: Option<String>) -> Call<()>;
+    fn write(n: &dyn NetworkApi, s: Self::Settings, password: Option<String>) -> Call<()>;
     /// What is said when they could not be saved.
     fn not_saved() -> &'static str;
 
@@ -146,7 +146,7 @@ impl SettingsView {
         let form = B::form_mut(self);
         form.gen_ += 1;
         let gen_ = form.gen_;
-        let call = B::read(self.model.read(cx).backend().as_ref());
+        let call = B::read(&*self.model.read(cx).backend().network());
         cx.after(call, move |this, got, cx| {
             let form = B::form_mut(this);
             if form.gen_ != gen_ {
@@ -209,7 +209,7 @@ impl SettingsView {
     /// One save; the next one waiting follows it, and the last reads the record back.
     fn send<B: Record>(&mut self, job: (B::Settings, Option<String>), cx: &mut Context<Self>) {
         let task = self.model.update(cx, |m, cx| {
-            let call = B::write(m.backend().as_ref(), job.0, job.1);
+            let call = B::write(&*m.backend().network(), job.0, job.1);
             m.act(B::not_saved(), call, cx)
         });
         cx.after(task, |this, saved, cx| {

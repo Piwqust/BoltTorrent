@@ -14,7 +14,7 @@ use gpui_kit::{
 use super::{SettingsView, defaults, form::{Form, Look, Record, number}, help::Term, ui};
 use crate::theme::Words as _;
 use crate::{
-    api::{Backend, BanRule, Call, NetExtras, NetExtrasView},
+    api::{BanRule, Call, NetExtras, NetExtrasView, NetworkApi},
     i18n::{L, Lf, plural},
     theme::{self, Palette},
 };
@@ -67,11 +67,11 @@ impl Record for NetBox {
     fn installed() -> NetExtras {
         defaults::engine().net.clone()
     }
-    fn read(b: &dyn Backend) -> Call<NetExtrasView> {
-        b.network().net_extras()
+    fn read(n: &dyn NetworkApi) -> Call<NetExtrasView> {
+        n.net_extras()
     }
-    fn write(b: &dyn Backend, s: NetExtras, _: Option<String>) -> Call<()> {
-        b.network().set_net_extras(s)
+    fn write(n: &dyn NetworkApi, s: NetExtras, _: Option<String>) -> Call<()> {
+        n.set_net_extras(s)
     }
     fn not_saved() -> &'static str {
         L("Couldn't save the network settings", "Не удалось сохранить настройки сети")

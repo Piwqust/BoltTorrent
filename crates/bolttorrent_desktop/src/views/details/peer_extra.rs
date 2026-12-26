@@ -16,7 +16,7 @@ use crate::theme::Words as _;
 use crate::views::{popup::RightMenu as _, right};
 use crate::{
     format::{decimal, percent_sign},
-    api::{Backend, Call, HttpSource, Kind, PeerDetail, Torrent},
+    api::{Call, HttpSource, Kind, PeerDetail, SwarmApi, Torrent},
     i18n::{L, Lf},
     model::ToastTone,
     theme::{self, Palette, glyph},
@@ -167,15 +167,15 @@ pub fn bar(cells: Vec<f32>, color: Hsla, track: Hsla, h: f32) -> AnyElement {
 
 /// Reads the HTTP sources of a torrent, changes them and saves them.
 fn changed_sources(
-    b: &Arc<dyn Backend>,
+    swarm: &Arc<dyn SwarmApi>,
     hash: String,
     change: impl FnOnce(&mut Vec<HttpSource>) + Send + 'static,
 ) -> Call<()> {
-    let b = b.clone();
+    let swarm = swarm.clone();
     Box::pin(async move {
-        let mut list = b.swarm().web_seeds(&hash).await?;
+        let mut list = swarm.web_seeds(&hash).await?;
         change(&mut list);
-        b.swarm().set_web_seeds(&hash, list).await
+        swarm.set_web_seeds(&hash, list).await
     })
 }
 
@@ -263,9 +263,9 @@ impl DetailsView {
                         "Не удалось вернуть HTTP-источник",
                     ),
                     h.clone(),
-                    move |b| {
+                    move |s| {
                         let src = src.clone();
-                        changed_sources(b, h.clone(), move |list| {
+                        changed_sources(s, h.clone(), move |list| {
                             if !list.contains(&src) {
                                 list.insert(at.min(list.len()), src);
                             }
@@ -384,7 +384,7 @@ impl DetailsView {
                     );
                     this.fire_then_toast(
                         L("Couldn't ban the peer", "Не удалось заблокировать пира"),
-                        move |b| b.swarm().ban_peer(&a),
+                        move |s| s.ban_peer(&a),
                         ok,
                         cx,
                     );
@@ -442,7 +442,7 @@ impl DetailsView {
                 "Couldn't save the HTTP sources",
                 "Не удалось сохранить HTTP-источники",
             ),
-            move |b| changed_sources(b, h, change),
+            move |b| changed_sources(&b.swarm(), h, change),
             cx,
         );
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

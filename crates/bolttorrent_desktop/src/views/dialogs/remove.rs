@@ -146,11 +146,11 @@ impl RemoveView {
             .partition(|(_, kind)| *kind == Kind::Intake && with_files);
         let hashes = |l: Vec<(String, Kind)>| l.into_iter().map(|(h, _)| h).collect::<Vec<_>>();
         let (with, without) = (hashes(with), hashes(without));
-        let backend = model.read(cx).backend();
+        let torrents = model.read(cx).backend().torrents();
         let names = names_of(model.read(cx), &without);
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             if !with.is_empty() {
-                let result = backend.torrents().remove_many(with, true).await;
+                let result = torrents.remove_many(with, true).await;
                 // Those whose files stayed are told by `report_batch`.
                 let gone = result.as_ref().map_or(0, |b| b.done.len() - b.left.len());
                 model.update(cx, |m, cx| {
@@ -162,7 +162,7 @@ impl RemoveView {
             }
             // These can come back, so they are told of by themselves, with the way back.
             if !without.is_empty() {
-                let result = backend.torrents().remove_many(without, false).await;
+                let result = torrents.remove_many(without, false).await;
                 model.update(cx, |m, cx| told_removed(m, result, names, cx));
             }
         })

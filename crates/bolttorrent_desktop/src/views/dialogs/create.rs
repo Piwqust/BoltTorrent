@@ -544,10 +544,10 @@ impl CreateView {
         cx.notify();
         let (model, seed, way) = (self.model.clone(), req.seed, self.way);
         let private = req.private;
-        let backend = model.read(cx).backend();
+        let torrents = model.read(cx).backend().torrents();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             // Ask how far the hashing got while it runs.
-            let poll = backend.clone();
+            let poll = torrents.clone();
             cx.spawn({
                 let this = this.clone();
                 async move |cx: &mut AsyncApp| {
@@ -559,7 +559,7 @@ impl CreateView {
                         if !busy {
                             break;
                         }
-                        if let Ok(p) = poll.torrents().create_progress().await {
+                        if let Ok(p) = poll.create_progress().await {
                             let _ = this.update(cx, |this, cx| {
                                 if this.busy {
                                     this.progress = p;
@@ -571,7 +571,7 @@ impl CreateView {
                 }
             })
             .detach();
-            let res = backend.torrents().create_torrent(req).await;
+            let res = torrents.create_torrent(req).await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 this.progress = None;

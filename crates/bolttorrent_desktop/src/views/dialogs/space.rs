@@ -220,11 +220,11 @@ impl SpaceView {
     }
 
     fn ask_rooms(&self, cx: &mut Context<Self>) -> Task<()> {
-        let backend = self.model.read(cx).backend();
+        let disks = self.model.read(cx).backend().disks();
         let asks: Vec<_> = self
             .disks
             .iter()
-            .map(|d| (d.name.clone(), backend.disks().disk_room(&d.folder)))
+            .map(|d| (d.name.clone(), disks.disk_room(&d.folder)))
             .collect();
         // At the same time: a disk that wakes up holds back only its own line.
         let tasks: Vec<Task<()>> = asks

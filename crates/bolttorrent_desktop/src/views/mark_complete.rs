@@ -62,7 +62,7 @@ fn answer(m: &mut AppModel, reports: &[CompleteReport], cx: &mut Context<AppMode
     let go: ToastRun = Rc::new(move |m, cx| {
         let list = hashes.clone();
         let what = L("Couldn't mark as complete", "Не удалось отметить завершённой");
-        batch_in(m, what, |b| b.torrents().mark_complete(list), None, cx)
+        batch_in(m, what, |t| t.mark_complete(list), None, cx)
     });
     session_ctl::ask(m, question(reports, go), cx);
 }
@@ -182,7 +182,7 @@ fn check_cut_mark(
         let _ = this.update(cx, |m, cx| {
             let what = L("Couldn't mark as complete", "Не удалось отметить завершённой");
             let said = L("Marked as complete", "Отмечена завершённой").to_owned();
-            batch_in(m, what, |b| b.torrents().mark_complete(vec![hash.clone()]), Some(said), cx)
+            batch_in(m, what, |t| t.mark_complete(vec![hash.clone()]), Some(said), cx)
         });
     })
     .detach();

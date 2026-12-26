@@ -305,8 +305,8 @@ impl SettingsView {
         }
         self.qb.busy = true;
         self.qb.done = None;
-        let backend = self.model.read(cx).backend();
-        let call = backend.backup().qb_import(take);
+        let backup = self.model.read(cx).backend().backup();
+        let call = backup.qb_import(take);
         let import = self.model.update(cx, |m, cx| {
             m.act(
                 L(
@@ -319,7 +319,7 @@ impl SettingsView {
         });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result = import.await;
-            let look = backend.backup().qb_look().await.ok();
+            let look = backup.qb_look().await.ok();
             let _ = this.update(cx, |this, cx| {
                 this.qb.busy = false;
                 this.qb.progress = None;

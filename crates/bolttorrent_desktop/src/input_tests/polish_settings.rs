@@ -417,14 +417,14 @@ fn seeding_is_turned_off_and_taken_back(cx: &mut TestAppContext) {
 fn notifications_lose_their_sound(cx: &mut TestAppContext) {
     let mut w = open_with(cx, Look::Tablo, Scenario::Plain, Prefs::default(), StartOptions::default());
     w.section(SettingsSection::Notifications);
-    let backend = w.read(|m| m.backend());
-    let sound = |b: &Arc<dyn Backend>| futures::executor::block_on(b.alerts().settings()).expect("alerts").sound;
+    let alerts = w.read(|m| m.backend().alerts());
+    let sound = |alerts: &Arc<dyn crate::api::AlertsApi>| futures::executor::block_on(alerts.settings()).expect("alerts").sound;
     w.tick_until("the page is read", |w| w.drawn("set-al-sound"));
-    assert!(sound(&backend), "as Windows does it");
+    assert!(sound(&alerts), "as Windows does it");
     w.click_at("set-al-sound");
-    let b = backend.clone();
-    w.tick_until("silent", move |_| !sound(&b));
-    w.undo_until("with a sound again", |_| sound(&backend));
+    let a = alerts.clone();
+    w.tick_until("silent", move |_| !sound(&a));
+    w.undo_until("with a sound again", |_| sound(&alerts));
 }
 
 /// × on the offer to move from qBittorrent takes it away for good, in both looks; the toast can
@@ -476,8 +476,8 @@ fn not_seeding_and_erasing_together_is_warned_of(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_setting_is_changed_among_the_results(cx: &mut TestAppContext) {
     let mut w = open_with(cx, Look::Tablo, Scenario::Plain, Prefs::default(), StartOptions::default());
-    let sound = |b: &Arc<dyn Backend>| futures::executor::block_on(b.alerts().settings()).expect("alerts").sound;
-    let backend = w.read(|m| m.backend());
+    let sound = |alerts: &Arc<dyn crate::api::AlertsApi>| futures::executor::block_on(alerts.settings()).expect("alerts").sound;
+    let alerts = w.read(|m| m.backend().alerts());
     w.section(SettingsSection::General);
     let find = w.find(&["Find a setting", "Найти настройку"]);
     w.click(&find);
@@ -485,10 +485,10 @@ fn a_setting_is_changed_among_the_results(cx: &mut TestAppContext) {
     w.tick_until("the row is found", |w| w.drawn("set-al-sound"));
     assert!(!w.drawn("set-lang-row") && !w.drawn("set-al-added"), "only what was asked for");
     w.click_at("set-al-sound");
-    let b = backend.clone();
-    w.tick_until("silent", move |_| !sound(&b));
+    let a = alerts.clone();
+    w.tick_until("silent", move |_| !sound(&a));
     assert!(w.drawn("set-al-sound") && !w.drawn("set-al-added"), "the results stay");
-    w.undo_until("with a sound again", |_| sound(&backend));
+    w.undo_until("with a sound again", |_| sound(&alerts));
 
     w.click(&find);
     w.keys("ctrl-a");

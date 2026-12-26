@@ -127,7 +127,7 @@ impl ClassicView {
         row_actions::batch(
             &self.model,
             L("Couldn't save it", "Не удалось сохранить"),
-            |b| b.torrents().set_torrents_meta(edits),
+            |t| t.set_torrents_meta(edits),
             ok,
             cx,
         );
@@ -455,7 +455,7 @@ impl ClassicView {
             row_actions::batch_in(
                 m,
                 L("Couldn't bring it back", "Не удалось вернуть"),
-                |b| b.torrents().set_torrents_meta(back),
+                |t| t.set_torrents_meta(back),
                 None,
                 cx,
             );

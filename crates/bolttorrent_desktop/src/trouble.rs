@@ -172,12 +172,12 @@ pub fn remove_tracker(
     hashes: Vec<String>,
     cx: &mut Context<AppModel>,
 ) {
-    let b = m.backend();
+    let swarm = m.backend().swarm();
     cx.spawn(async move |this: WeakEntity<AppModel>, cx: &mut AsyncApp| {
         let (total, mut errors) = (hashes.len(), Vec::new());
         for h in &hashes {
             let one = async {
-                let rows = b.swarm().trackers(h).await?;
+                let rows = swarm.trackers(h).await?;
                 let mut ids: Vec<u64> = rows
                     .iter()
                     .filter(|r| bolttorrent_core::host_of(&r.url) == host)
@@ -187,7 +187,7 @@ pub fn remove_tracker(
                 ids.sort_unstable();
                 ids.dedup();
                 for id in ids {
-                    b.swarm().remove_tracker(h, id).await?;
+                    swarm.remove_tracker(h, id).await?;
                 }
                 anyhow::Ok(())
             };

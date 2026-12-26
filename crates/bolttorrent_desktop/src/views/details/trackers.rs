@@ -191,7 +191,7 @@ impl DetailsView {
                 "Не удалось вернуть трекер",
             ),
             hash.clone(),
-            move |b| b.swarm().restore_tracker(&hash, gone.clone()),
+            move |s| s.restore_tracker(&hash, gone.clone()),
             Self::load_trackers,
             cx,
         );
@@ -228,7 +228,7 @@ impl DetailsView {
                 let h = h.clone();
                 this.fire_then_toast(
                     L("Couldn't announce", "Не удалось обратиться к трекерам"),
-                    move |b| b.swarm().reannounce(&h),
+                    move |s| s.reannounce(&h),
                     L("Asking the trackers now", "Спрашиваем трекеры сейчас").to_owned(),
                     cx,
                 );
