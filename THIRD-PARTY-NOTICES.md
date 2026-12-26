@@ -28,15 +28,14 @@ Downloaded at run time, not part of the repository or the installer:
 
 | Crate | Licence | Origin |
 | --- | --- | --- |
-| bolttorrent 2.8.2 | GPL-3.0-or-later | BoltTorrent |
 | bolttorrent-core 0.1.0 | GPL-3.0-or-later | BoltTorrent |
-| bolttorrent-desktop 2.8.2 | GPL-3.0-or-later | BoltTorrent |
-| bolttorrent-lang 2.8.2 | GPL-3.0-or-later | BoltTorrent |
-| bolttorrent-lang-macros 2.8.2 | GPL-3.0-or-later | BoltTorrent |
-| bolttorrent-services 2.8.2 | GPL-3.0-or-later | BoltTorrent |
-| bolttorrent-setup 2.8.2 | GPL-3.0-or-later | BoltTorrent |
+| bolttorrent-desktop 2.9.0 | GPL-3.0-or-later | BoltTorrent |
+| bolttorrent-lang 2.9.0 | GPL-3.0-or-later | BoltTorrent |
+| bolttorrent-lang-macros 2.9.0 | GPL-3.0-or-later | BoltTorrent |
+| bolttorrent-services 2.9.0 | GPL-3.0-or-later | BoltTorrent |
+| bolttorrent-setup 2.9.0 | GPL-3.0-or-later | BoltTorrent |
 | bolttorrent-vpn 0.1.0 | GPL-3.0-or-later | BoltTorrent |
-| bolttorrent-winint 2.8.2 | GPL-3.0-or-later | BoltTorrent |
+| bolttorrent-winint 2.9.0 | GPL-3.0-or-later | BoltTorrent |
 | librqbit 9.1.0 | Apache-2.0 | https://github.com/ikatson/rqbit |
 | librqbit-bencode 9.1.0 | Apache-2.0 | https://github.com/ikatson/rqbit |
 | librqbit-buffers 9.1.0 | Apache-2.0 | BoltTorrent |
@@ -51,16 +50,16 @@ Downloaded at run time, not part of the repository or the installer:
 | librqbit-tracker-comms 9.1.0 | Apache-2.0 | https://github.com/ikatson/rqbit |
 | librqbit-upnp 9.1.0 | Apache-2.0 | https://github.com/ikatson/rqbit |
 
-## Crates from crates.io (928)
+## Crates from crates.io (925)
 
 By licence expression (as each crate declares it):
 
 | Licence | Crates |
 | --- | --- |
 | MIT OR Apache-2.0 | 402 |
-| MIT | 216 |
+| MIT | 214 |
 | Apache-2.0 OR MIT | 70 |
-| Apache-2.0 | 50 |
+| Apache-2.0 | 49 |
 | MIT/Apache-2.0 | 41 |
 | Unicode-3.0 | 22 |
 | Zlib OR Apache-2.0 OR MIT | 20 |
@@ -156,8 +155,6 @@ By licence expression (as each crate declares it):
 | async-process | 2.6.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/async-process |
 | async-recursion | 1.2.0 | MIT OR Apache-2.0 | https://github.com/dcchut/async-recursion |
 | async-signal | 0.2.15 | Apache-2.0 OR MIT | https://github.com/smol-rs/async-signal |
-| async-stream | 0.3.6 | MIT | https://github.com/tokio-rs/async-stream |
-| async-stream-impl | 0.3.6 | MIT | https://github.com/tokio-rs/async-stream |
 | async-task | 4.8.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/async-task |
 | async-trait | 0.1.92 | MIT OR Apache-2.0 | https://github.com/dtolnay/async-trait |
 | atoi | 3.1.1 | MIT | https://github.com/pacman82/atoi-rs |
@@ -172,7 +169,6 @@ By licence expression (as each crate declares it):
 | avif-serialize | 0.8.9 | BSD-3-Clause | https://github.com/kornelski/avif-serialize |
 | aws-lc-rs | 1.19.0 | ISC AND (Apache-2.0 OR ISC) | https://github.com/aws/aws-lc-rs |
 | aws-lc-sys | 0.47.0 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | https://github.com/aws/aws-lc-rs |
-| backon | 1.6.0 | Apache-2.0 | https://github.com/Xuanwo/backon |
 | backtrace | 0.3.77 | MIT OR Apache-2.0 | https://github.com/rust-lang/backtrace-rs |
 | base62 | 2.2.6 | MIT | https://github.com/fbernier/base62 |
 | base64 | 0.22.1 | MIT OR Apache-2.0 | https://github.com/marshallpierce/rust-base64 |
@@ -1043,7 +1039,7 @@ Each licence text as the crates ship it, given once, followed by the crates that
 
 ### 1. Apache License
 
-Used by 368 crate(s), with their copyright lines:
+Used by 367 crate(s), with their copyright lines:
 
 - addr2line 0.27.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - aead 0.5.2: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
@@ -1071,7 +1067,6 @@ Used by 368 crate(s), with their copyright lines:
 - atspi-common 0.13.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - atspi-proxies 0.13.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - autocfg 1.5.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
-- backon 1.6.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright 2021 Datafuse Labs
 - backtrace 0.3.77: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - base64 0.22.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - base64 0.23.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
@@ -3513,65 +3508,7 @@ Apache License
    limitations under the License.
 ```
 
-### 14. Permission is hereby granted, free of charge, to any
-
-Used by 2 crate(s), with their copyright lines:
-
-- async-stream 0.3.6: Copyright (c) 2019 Carl Lerche; Copyright (c) 2018 David Tolnay
-- async-stream-impl 0.3.6: Copyright (c) 2019 Carl Lerche; Copyright (c) 2018 David Tolnay
-
-```text
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-### 15. ======================================================================
+### 14. ======================================================================
 
 Used by 2 crate(s), with their copyright lines:
 
@@ -3622,7 +3559,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 16. BSD 2-Clause License
+### 15. BSD 2-Clause License
 
 Used by 2 crate(s), with their copyright lines:
 
@@ -3656,7 +3593,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 17. BSD 3-Clause License
+### 16. BSD 3-Clause License
 
 Used by 2 crate(s), with their copyright lines:
 
@@ -3694,7 +3631,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 18. SPDX-License-Identifier: ISC AND (Apache-2.0 OR ISC)
+### 17. SPDX-License-Identifier: ISC AND (Apache-2.0 OR ISC)
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -3900,7 +3837,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### 19. AWS Libcrypto (AWS-LC)
+### 18. AWS Libcrypto (AWS-LC)
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -4211,7 +4148,7 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### 20. This project is licensed under either of
+### 19. This project is licensed under either of
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -4228,7 +4165,7 @@ This project is licensed under either of
 at your option.
 ```
 
-### 21. Apache License
+### 20. Apache License
 
 Used by 3 crate(s), with their copyright lines:
 
@@ -4298,7 +4235,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### 22. MIT License
+### 21. MIT License
 
 Used by 2 crate(s), with their copyright lines:
 
@@ -4316,7 +4253,7 @@ The above copyright notice and this permission notice (including the next paragr
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### 23. This software is provided 'as-is', without any express or implied warr
+### 22. This software is provided 'as-is', without any express or implied warr
 
 Used by 14 crate(s), with their copyright lines:
 
@@ -4347,7 +4284,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### 24. Mozilla Public License Version 2.0
+### 23. Mozilla Public License Version 2.0
 
 Used by 2 crate(s), with their copyright lines:
 
@@ -4729,7 +4666,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-### 25. chardetng is copyright Mozilla Foundation.
+### 24. chardetng is copyright Mozilla Foundation.
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -4747,7 +4684,7 @@ notice may not be copied, modified, or distributed except
 according to those terms.
 ```
 
-### 26. Rust-chrono is dual-licensed under The MIT License [1] and
+### 25. Rust-chrono is dual-licensed under The MIT License [1] and
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -4990,7 +4927,7 @@ limitations under the License.
 ~~~~
 ```
 
-### 27. Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
+### 26. Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
 
 Used by 6 crate(s), with their copyright lines:
 
@@ -5009,7 +4946,7 @@ option. All files in the project carrying such notice may not be
 copied, modified, or distributed except according to those terms.
 ```
 
-### 28. ======================================================================
+### 27. ======================================================================
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -5603,7 +5540,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### 29. Redistribution and use in source and binary forms, with or without
+### 28. Redistribution and use in source and binary forms, with or without
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -5672,7 +5609,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 30. Apache License
+### 29. Apache License
 
 Used by 5 crate(s), with their copyright lines:
 
@@ -5856,7 +5793,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
    of your accepting any such warranty or additional liability.
 ```
 
-### 31. rust-lang/libm as a whole is available for use under the MIT license:
+### 30. rust-lang/libm as a whole is available for use under the MIT license:
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -5907,7 +5844,7 @@ have been licensed under extremely permissive terms.
 ------------------------------------------------------------------------------
 ```
 
-### 32. Creative Commons Legal Code
+### 31. Creative Commons Legal Code
 
 Used by 3 crate(s), with their copyright lines:
 
@@ -6039,7 +5976,7 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 ```
 
-### 33. encoding_rs is copyright Mozilla Foundation.
+### 32. encoding_rs is copyright Mozilla Foundation.
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -6065,7 +6002,7 @@ Test code within encoding_rs is dedicated to the Public Domain when so
 designated (see the individual files for PD/CC0-dedicated sections).
 ```
 
-### 34. Redistribution and use in source and binary forms, with or without
+### 33. Redistribution and use in source and binary forms, with or without
 
 Used by 6 crate(s), with their copyright lines:
 
@@ -6103,7 +6040,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 35. This project is licensed under either of
+### 34. This project is licensed under either of
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -6120,7 +6057,7 @@ This project is licensed under either of
 at your option.
 ```
 
-### 36. BSD Zero Clause License
+### 35. BSD Zero Clause License
 
 Used by 2 crate(s), with their copyright lines:
 
@@ -6143,7 +6080,7 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### 37. Licensed under the Apache License, Version 2.0 (the "License");
+### 36. Licensed under the Apache License, Version 2.0 (the "License");
 
 Used by 4 crate(s), with their copyright lines:
 
@@ -6166,7 +6103,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### 38. The MIT License (MIT)
+### 37. The MIT License (MIT)
 
 Used by 17 crate(s), with their copyright lines:
 
@@ -6209,7 +6146,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### 39. # Licenses
+### 38. # Licenses
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -6249,7 +6186,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 40. Permission is hereby granted, free of charge, to any person obtaining 
+### 39. Permission is hereby granted, free of charge, to any person obtaining 
 
 Used by 2 crate(s), with their copyright lines:
 
@@ -6264,7 +6201,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### 41. Apache License
+### 40. Apache License
 
 Used by 6 crate(s), with their copyright lines:
 
@@ -6475,7 +6412,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### 42. Licensed under the Apache License, Version 2.0 (the "License");
+### 41. Licensed under the Apache License, Version 2.0 (the "License");
 
 Used by 21 crate(s), with their copyright lines:
 
@@ -6720,7 +6657,7 @@ Apache License
    END OF TERMS AND CONDITIONS
 ```
 
-### 43. ISC License
+### 42. ISC License
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -6769,7 +6706,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### 44. Inherited license notices:
+### 43. Inherited license notices:
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -6793,7 +6730,7 @@ Modifications after commit `825edf857426d034954523fed19599635cbb5043` are Copyri
 Redistributions of this Work must include all inherited and new license notices, including the notices for Chen Yuheng, Ethiraric, and Bourumir Wyngs.
 ```
 
-### 45. ISC License (ISC)
+### 44. ISC License (ISC)
 
 Used by 3 crate(s), with their copyright lines:
 
@@ -6818,7 +6755,7 @@ ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### 46. UNICODE LICENSE V3
+### 45. UNICODE LICENSE V3
 
 Used by 22 crate(s), with their copyright lines:
 
@@ -6892,7 +6829,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ```
 
-### 47. Permission to use, copy, modify, and/or distribute this software for a
+### 46. Permission to use, copy, modify, and/or distribute this software for a
 
 Used by 3 crate(s), with their copyright lines:
 
@@ -6914,7 +6851,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### 48. Redistribution and use in source and binary forms, with or without
+### 47. Redistribution and use in source and binary forms, with or without
 
 Used by 2 crate(s), with their copyright lines:
 
@@ -6943,7 +6880,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 49. rust-lang/libm as a whole is available for use under the MIT license:
+### 48. rust-lang/libm as a whole is available for use under the MIT license:
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -7196,7 +7133,7 @@ have been licensed under extremely permissive terms.
 ------------------------------------------------------------------------------
 ```
 
-### 50. Short version for non-lawyers:
+### 49. Short version for non-lawyers:
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -7234,7 +7171,7 @@ is licensed under:
 at your option.
 ```
 
-### 51. Apache License
+### 50. Apache License
 
 Used by 2 crate(s), with their copyright lines:
 
@@ -7458,7 +7395,7 @@ the License, but only in their entirety and only with respect to the Combined
 Software.
 ```
 
-### 52. zlib License
+### 51. zlib License
 
 Used by 4 crate(s), with their copyright lines:
 
@@ -7488,7 +7425,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### 53. (The MIT License)
+### 52. (The MIT License)
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -7518,7 +7455,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### 54. ISC License
+### 53. ISC License
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -7540,7 +7477,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### 55. SPDXVersion: SPDX-2.1
+### 54. SPDXVersion: SPDX-2.1
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -7568,7 +7505,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/muda.git
 Creator: Person: Daniel Thompson-Yvetot
 ```
 
-### 56. Licensed under the Apache License (Version 2.0), or the MIT license,
+### 55. Licensed under the Apache License (Version 2.0), or the MIT license,
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -7590,7 +7527,7 @@ See the Licenses for the specific language governing permissions and
 limitations under the Licenses.
 ```
 
-### 57. Some files also include explicit copyright notices.
+### 56. Some files also include explicit copyright notices.
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -7604,7 +7541,7 @@ license <LICENSE-MIT>, at your option. All files in this project may not be
 copied, modified, or distributed except according to those terms.
 ```
 
-### 58. ======================================================================
+### 57. ======================================================================
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -8049,7 +7986,7 @@ https://github.com/nvzqz/fruity/blob/320efcf715c2c5fbd2f3084f671f2be2e03a6f2b/LI
    limitations under the License.
 ```
 
-### 59. Creative Commons CC0 1.0 Universal
+### 58. Creative Commons CC0 1.0 Universal
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -8099,7 +8036,7 @@ For these and/or other purposes and motivations, and without any expectation of 
      d. Affirmer understands and acknowledges that Creative Commons is not a party to this document and has no duty or obligation with respect to this CC0 or use of the Work.
 ```
 
-### 60. Permission is hereby granted, free of charge, to any person obtaining 
+### 59. Permission is hereby granted, free of charge, to any person obtaining 
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -8125,7 +8062,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### 61. The MIT License (MIT)
+### 60. The MIT License (MIT)
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -8158,7 +8095,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### 62. 2013 Jack Lloyd
+### 61. 2013 Jack Lloyd
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -8181,7 +8118,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### 63. Mozilla Public License Version 2.0
+### 62. Mozilla Public License Version 2.0
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -8562,7 +8499,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-### 64. ======================================================================
+### 63. ======================================================================
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -8579,7 +8516,7 @@ option. All files in the project carrying such notice may not be
 copied, modified, or distributed except according to those terms.
 ```
 
-### 65. ../LICENSE
+### 64. ../LICENSE
 
 Used by 3 crate(s), with their copyright lines:
 
@@ -8591,7 +8528,7 @@ Used by 3 crate(s), with their copyright lines:
 ../LICENSE
 ```
 
-### 66. // Copyright (c) 2019 Nuclear Furnace
+### 65. // Copyright (c) 2019 Nuclear Furnace
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -8619,7 +8556,7 @@ Used by 1 crate(s), with their copyright lines:
 // SOFTWARE.
 ```
 
-### 67. Copyrights in the Rand project are retained by their contributors. No
+### 66. Copyrights in the Rand project are retained by their contributors. No
 
 Used by 9 crate(s), with their copyright lines:
 
@@ -8647,7 +8584,7 @@ The Rand project includes code from the Rust project
 published under these same licenses.
 ```
 
-### 68. Apache License
+### 67. Apache License
 
 Used by 5 crate(s), with their copyright lines:
 
@@ -8833,7 +8770,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-### 69. Copyrights in the Rand project are retained by their contributors. No
+### 68. Copyrights in the Rand project are retained by their contributors. No
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -8850,7 +8787,7 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 ```
 
-### 70. Apache License
+### 69. Apache License
 
 Used by 4 crate(s), with their copyright lines:
 
@@ -9046,7 +8983,7 @@ APPENDIX: How to apply the Apache License to your work.
    identification within third-party archives.
 ```
 
-### 71. BSD 2-Clause License
+### 70. BSD 2-Clause License
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -9079,7 +9016,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 72. *ring* uses an "ISC" license, like BoringSSL used to use, for new code
+### 71. *ring* uses an "ISC" license, like BoringSSL used to use, for new code
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -9097,7 +9034,7 @@ See src/polyfill/once_cell/LICENSE-APACHE and src/polyfill/once_cell/LICENSE-MIT
 for the license to code that was sourced from the once_cell project.
 ```
 
-### 73. Apache License
+### 72. Apache License
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -9369,7 +9306,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 74. Permission to use, copy, modify, and/or distribute this software for a
+### 73. Permission to use, copy, modify, and/or distribute this software for a
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -9388,7 +9325,7 @@ OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### 75. Short version for non-lawyers:
+### 74. Short version for non-lawyers:
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -9426,7 +9363,7 @@ is licensed under:
 at your option.
 ```
 
-### 76. Rustls is distributed under the following three licenses:
+### 75. Rustls is distributed under the following three licenses:
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -9444,7 +9381,7 @@ respectively.  You may use this software under the terms of any
 of these licenses, at your option.
 ```
 
-### 77. Except as otherwise noted, this project is licensed under the followin
+### 76. Except as otherwise noted, this project is licensed under the followin
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -9470,7 +9407,7 @@ The files under third-party/chromium are licensed as described in
 third-party/chromium/LICENSE.
 ```
 
-### 78. Boost Software License - Version 1.0 - August 17th, 2003
+### 77. Boost Software License - Version 1.0 - August 17th, 2003
 
 Used by 2 crate(s), with their copyright lines:
 
@@ -9503,7 +9440,7 @@ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 79. GNU GENERAL PUBLIC LICENSE
+### 78. GNU GENERAL PUBLIC LICENSE
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -9848,7 +9785,7 @@ library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.
 ```
 
-### 80. BSD 3-Clause License
+### 79. BSD 3-Clause License
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -9914,7 +9851,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 81. MIT License
+### 80. MIT License
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -9959,7 +9896,7 @@ with no additional terms or restrictions, including for commercial use and
 redistribution in downstream crates and applications.
 ```
 
-### 82. Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
+### 81. Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -9972,7 +9909,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option.
 ```
 
-### 83. SPDXVersion: SPDX-2.1
+### 82. SPDXVersion: SPDX-2.1
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -10000,7 +9937,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/winrt-notification.git
 Creator: Person: Daniel Thompson-Yvetot
 ```
 
-### 84. Redistribution and use in source and binary forms, with or without
+### 83. Redistribution and use in source and binary forms, with or without
 
 Used by 2 crate(s), with their copyright lines:
 
@@ -10037,7 +9974,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 85. SPDXVersion: SPDX-2.1
+### 84. SPDXVersion: SPDX-2.1
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -10065,7 +10002,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/tray-icon.git
 Creator: Person: Daniel Thompson-Yvetot
 ```
 
-### 86. MIT OR Apache-2.0
+### 85. MIT OR Apache-2.0
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -10075,7 +10012,7 @@ Used by 1 crate(s), with their copyright lines:
 MIT OR Apache-2.0
 ```
 
-### 87. MIT License
+### 86. MIT License
 
 Used by 39 crate(s), with their copyright lines:
 
@@ -10142,7 +10079,7 @@ MIT License
     SOFTWARE
 ```
 
-### 88. This project is copyright 2015, The Servo Project Developers (given in
+### 87. This project is copyright 2015, The Servo Project Developers (given in
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -10159,7 +10096,7 @@ carrying such notice may not be copied, modified, or distributed except
 according to those terms.
 ```
 
-### 89. UNICODE LICENSE V3
+### 88. UNICODE LICENSE V3
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -10205,7 +10142,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-### 90. // Copyright 2015-2016 Brian Smith.
+### 89. // Copyright 2015-2016 Brian Smith.
 
 Used by 2 crate(s), with their copyright lines:
 
@@ -10228,7 +10165,7 @@ Used by 2 crate(s), with their copyright lines:
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### 91. Licensed under the Apache License (Version 2.0), or the MIT license,
+### 90. Licensed under the Apache License (Version 2.0), or the MIT license,
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -10277,7 +10214,7 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 ```
 
-### 92. MIT License
+### 91. MIT License
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -10307,7 +10244,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### 93. Redistribution and use in source and binary forms, with or without
+### 92. Redistribution and use in source and binary forms, with or without
 
 Used by 2 crate(s), with their copyright lines:
 
@@ -10338,7 +10275,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 94. Permission is hereby granted, free of charge, to any
+### 93. Permission is hereby granted, free of charge, to any
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -10374,7 +10311,7 @@ benchmark (`benches/broadcast.rs`) come from the async-broadcast crate
 (https://github.com/smol-rs/async-broadcast), under the license above and this notice:
 ```
 
-### 95. BSD 3-Clause License
+### 94. BSD 3-Clause License
 
 Used by 3 crate(s), with their copyright lines:
 
@@ -10412,7 +10349,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 96. The decoders for legacy formats, in zstd/lib/legacy/, include code und
+### 95. The decoders for legacy formats, in zstd/lib/legacy/, include code und
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -10448,7 +10385,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 97. The auto-generated bindings are under the 3-clause BSD license:
+### 96. The auto-generated bindings are under the 3-clause BSD license:
 
 Used by 1 crate(s), with their copyright lines:
 
