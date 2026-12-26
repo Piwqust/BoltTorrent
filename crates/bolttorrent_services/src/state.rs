@@ -13,7 +13,7 @@ use bolttorrent_core::{Engine, Kind, PauseReason, SeedState, Snapshot, TorrentRo
 use serde::{Deserialize, Serialize};
 use tokio::sync::{OnceCell, broadcast};
 
-use crate::{ServiceEvent, content::ContentCache, schedule::Schedule, sys};
+use crate::{ServiceEvent, content::ContentCache, dpapi::Safe, schedule::Schedule, sys};
 
 /// What the services run for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -217,7 +217,8 @@ struct Saved {
     behaviour: Option<crate::behaviour::WindowBehaviour>,
 }
 
-/// Serialises every read-modify-write of `window.json` across `AppState` and `Prefs`.
+/// Serialises every read-modify-write of `window.json` across `AppState` and `Prefs`. One for the process: the file has
+/// two writers, the services and the window, and two `Services` with a file each only wait here for one another's write.
 static WINDOW_JSON_LOCK: Mutex<()> = Mutex::new(());
 
 /// Atomically updates `window.json` while keeping every unknown key intact. Fails instead of
@@ -314,8 +315,16 @@ pub struct AppState {
     pub vpns: crate::vpn::Vpns,
     /// New versions of BoltTorrent itself (`update`).
     pub updates: crate::update::Updates,
+    /// Encrypts the passwords kept in the data folder.
+    pub(crate) safe: Safe,
     /// One import of settings at a time (`backup`).
     pub importing: Arc<tokio::sync::Mutex<()>>,
+    /// The countries and the host names of peers (`peerinfo`).
+    pub peers: crate::peerinfo::PeerInfo,
+    /// The programs that were not started, once told (`programs`).
+    pub refused: crate::programs::Refused,
+    /// Torrents done and all of them, while qBittorrent's list is brought in (`qb_import`).
+    pub qb_running: Mutex<Option<(usize, usize)>>,
 }
 
 fn default_download_dir() -> String {
@@ -335,8 +344,7 @@ impl AppState {
         logging: crate::logs::Logging,
     ) -> Self {
         let data_dir = engine.data_dir().to_path_buf();
-        #[cfg(target_os = "linux")]
-        crate::linux::secret::keep_in(&data_dir);
+        let safe = Safe::of(&data_dir);
         let settings_file = data_dir.join("window.json");
         let (saved, damaged): (Saved, _) = {
             let _guard = WINDOW_JSON_LOCK.lock();
@@ -411,7 +419,7 @@ impl AppState {
                 events.clone(),
                 route.clone(),
             ),
-            vpns: crate::vpn::Vpns::load(&data_dir, engine.config()),
+            vpns: crate::vpn::Vpns::load(&data_dir, engine.config(), &safe),
             engine,
             tasks: crate::tasks::Tasks::new(rt.clone()),
             rt,
@@ -437,11 +445,15 @@ impl AppState {
             achievements: crate::achievements::Achievements::load(&data_dir),
             settings_file,
             damaged,
-            webui: crate::webui::WebUi::load(&data_dir),
-            alerts: crate::alerts::AlertStore::load(&data_dir),
-            remote: crate::remote::Remote::new(&data_dir, route.clone()),
+            webui: crate::webui::WebUi::load(&data_dir, &safe),
+            alerts: crate::alerts::AlertStore::load(&data_dir, &safe),
+            remote: crate::remote::Remote::new(&data_dir, route.clone(), &safe),
             plugins: crate::plugins::Plugins::load(&data_dir).with_route(route),
+            safe,
             importing: Arc::default(),
+            peers: Default::default(),
+            refused: Default::default(),
+            qb_running: Mutex::default(),
         }
     }
 

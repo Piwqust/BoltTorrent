@@ -177,8 +177,8 @@ impl RssView {
         };
         let (rule, err, series) = (d.rule.clone(), d.err.clone(), d.series);
         let focused = |s: &Entity<InputState>, cx: &Context<Self>| s.focus_handle(cx).contains_focused(window, cx);
-        let must_err = err.must.or_else(|| expr_error(&rule.must_contain, rule.use_regex));
-        let not_err = err.not.or_else(|| expr_error(&rule.must_not_contain, rule.use_regex));
+        let must_err = err.must.or_else(|| expr_error(&rule.must_contain, rule.use_regex, &self.names));
+        let not_err = err.not.or_else(|| expr_error(&rule.must_not_contain, rule.use_regex, &self.names));
         let ep_err = err.episodes.or_else(|| episode_error(&rule.episode_filter));
         let boxed = |s: &Entity<InputState>, bad: bool, mono: bool, cx: &Context<Self>| text_box(s, focused(s, cx), bad, mono, p);
         let small = |t: &str| hint(t.to_owned(), p).mt(px(4.));

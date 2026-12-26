@@ -355,12 +355,12 @@ async fn passwords_come_only_when_asked_for() {
     assert!(text.contains("mail secret") && text.contains("KEY123"));
     let unsealed = |p: &Profile| {
         let st = p.state();
-        let mail = st.alerts.get().mail.password.map(|p| crate::dpapi::unprotect(&p).unwrap());
+        let mail = st.alerts.get().mail.password.map(|p| st.safe.unprotect(&p).unwrap());
         let web = st.webui.settings.lock().clone();
         (
             p.engine().snapshot().settings.intake_proxy.clone(),
             mail,
-            web.dyndns_password_plain().unwrap(),
+            web.dyndns_password_plain(&st.safe).unwrap(),
             web.password_hash,
             st.indexers.list()[0].api_key.clone(),
             p.services.app_settings().behaviour.lock_hash,

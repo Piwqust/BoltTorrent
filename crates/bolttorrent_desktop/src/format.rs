@@ -235,19 +235,16 @@ pub fn duration(secs: u64) -> String {
     }
 }
 
-/// "Display seconds in ETA" (qBittorrent 5.4), from the app settings.
-static ETA_SECONDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-pub fn set_eta_seconds(on: bool) {
-    ETA_SECONDS.store(on, std::sync::atomic::Ordering::Relaxed);
+/// How a time left is written: like `duration`, or with its seconds ("1 min 20 s") where the settings ask for
+/// them ("Display seconds in ETA" of qBittorrent 5.4). `AppModel::time_left` has the one to write with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TimeLeft {
+    pub seconds: bool,
 }
 
-/// A time left: like `duration`, or with its seconds when the setting asks ("1 min 20 s").
-pub fn eta(secs: u64) -> String {
-    if ETA_SECONDS.load(std::sync::atomic::Ordering::Relaxed) {
-        eta_with_seconds(secs)
-    } else {
-        duration(secs)
+impl TimeLeft {
+    pub fn text(self, secs: u64) -> String {
+        if self.seconds { eta_with_seconds(secs) } else { duration(secs) }
     }
 }
 
@@ -497,7 +494,7 @@ mod eta_tests {
         set_lang(Lang::Ru);
         assert_eq!(eta_with_seconds(80), "1\u{a0}мин 20\u{a0}с");
         set_lang(Lang::En);
-        set_eta_seconds(false);
-        assert_eq!(eta(80), duration(80));
+        assert_eq!(TimeLeft { seconds: true }.text(80), eta_with_seconds(80));
+        assert_eq!(TimeLeft::default().text(80), duration(80));
     }
 }

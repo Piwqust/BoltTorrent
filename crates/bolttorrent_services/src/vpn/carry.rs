@@ -45,7 +45,7 @@ impl Vpns {
         let locked = ways.into_iter().filter(|k| !k.sealed.is_empty());
         locked
             .filter_map(|k| {
-                let key = crate::dpapi::unprotect(&k.sealed);
+                let key = self.safe.unprotect(&k.sealed);
                 let key = key.inspect_err(|e| tracing::warn!("Settings copy: the key of a VPN cannot be read: {e:#}"));
                 Some((k.id, key.ok()?))
             })
@@ -67,7 +67,7 @@ impl Vpns {
     /// Whether it is here: the same place, and the same key if that can be told.
     fn has(&self, one: &CarriedVpn, key: Option<&String>) -> bool {
         self.saved.lock().ways.iter().filter(|k| k.kind == one.kind && k.place == one.place).any(|k| {
-            key.is_none_or(|key| crate::dpapi::unprotect(&k.sealed).is_ok_and(|have| have == *key))
+            key.is_none_or(|key| self.safe.unprotect(&k.sealed).is_ok_and(|have| have == *key))
         })
     }
 
@@ -88,7 +88,7 @@ impl Vpns {
                     false
                 }
             };
-            let sealed = key.map(|k| crate::dpapi::protect(k)).transpose().context("The key of this VPN could not be saved")?;
+            let sealed = key.map(|k| self.safe.protect(k)).transpose().context("The key of this VPN could not be saved")?;
             self.change(|s| {
                 let name: String = one.name.chars().filter(|c| !c.is_control()).take(40).collect();
                 let name = if name.trim().is_empty() { one.place.clone() } else { name.trim().to_owned() };

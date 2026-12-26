@@ -220,8 +220,8 @@ fn clone_and_episode_checks() {
     assert!(episode_error("1x2;8-15;").is_none());
     assert!(episode_error("").is_none());
     assert!(episode_error("1x2").is_some());
-    assert!(expr_error("(", true).is_some());
-    assert!(expr_error("(", false).is_none(), "a plain word");
+    assert!(expr_error("(", true, &RuleNames::default()).is_some());
+    assert!(expr_error("(", false, &RuleNames::default()).is_none(), "a plain word");
 }
 
 #[test]

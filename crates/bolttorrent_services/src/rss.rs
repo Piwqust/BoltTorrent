@@ -36,7 +36,7 @@ pub use rules::*;
 use crate::{
     feed::{self, ParsedFeed, ParsedItem},
     files::{self, now_unix},
-    rss_match::{self, Expr, SmartFilter},
+    rss_match::{self, Expr, RuleNames, SmartFilter},
     search::Indexers,
     state::AppState,
 };
@@ -281,6 +281,8 @@ pub struct Rss {
     /// What a feed that is not in the list yet had when it was looked at (`look`). Added, it begins
     /// with exactly that.
     looked: Mutex<Option<Looked>>,
+    /// The names the rules have in quotation marks, ready to use; the window reads its rules with them too.
+    pub(crate) names: Arc<RuleNames>,
     /// One rules pass at a time, so two refreshes never add the same item twice.
     apply: tokio::sync::Mutex<()>,
     /// Bumped on every change of feeds or items; the window hears `rss-changed`.
@@ -314,6 +316,7 @@ impl Rss {
             removed: Mutex::new(HashMap::new()),
             versions: Mutex::new(HashMap::new()),
             looked: Mutex::new(None),
+            names: Arc::default(),
             apply: tokio::sync::Mutex::new(()),
             changed: watch::channel(0).0,
             wake: Notify::new(),
@@ -488,7 +491,12 @@ impl crate::Services {
 
     /// Rules read from qBittorrent's JSON format (Import rules…); not kept until saved.
     pub fn rss_rules_from_qb(&self, json: &str) -> anyhow::Result<Vec<Rule>> {
-        crate::rss_qb::import(json, &self.state.rss.feed_urls())
+        crate::rss_qb::import(json, &self.state.rss.feed_urls(), &self.state.rss.names)
+    }
+
+    /// What reads names in quotation marks here: the window's page of rules reads them with the same ones.
+    pub fn rule_names(&self) -> Arc<RuleNames> {
+        self.state.rss.names.clone()
     }
 }
 

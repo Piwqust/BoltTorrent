@@ -160,7 +160,7 @@ fn a_limit_is_told_with_its_numbers_and_its_category() {
     let mut t = at_limits();
     assert_eq!(limit_facts(&t).as_deref(), Some("ratio 3.00 of 3.00"));
     assert_eq!(hint(&t).as_deref(), Some("Seeding stopped at its limit: ratio 3.00 of 3.00."));
-    assert_eq!(crate::present::line(&t, None), "limit reached · ratio 3.00 of 3.00");
+    assert_eq!(crate::present::line(&t, None, Default::default()), "limit reached · ratio 3.00 of 3.00");
     let day = 86_400;
     (t.seed_time_limit_mins, t.seeding_secs) = (Some(7 * 24 * 60), 7 * day + 30);
     (t.inactive_limit_mins, t.idle_secs) = (Some(120), 7200);
@@ -183,11 +183,11 @@ fn a_limit_is_told_with_its_numbers_and_its_category() {
     t.limits_hit = Hits::default();
     assert_eq!((limit_facts(&t), asks(&t)), (None, false));
     assert!(hint(&t).unwrap().contains("changed since"));
-    assert_eq!(crate::present::line(&t, None), "limit reached · sent 2.9\u{a0}KB");
+    assert_eq!(crate::present::line(&t, None, Default::default()), "limit reached · sent 2.9\u{a0}KB");
     // Air that its own limit stopped says so too, not only what it sent.
     t.kind = Kind::Air;
     t.limits_hit = Hits { ratio: true, ..Hits::default() };
-    let line = crate::present::line(&t, None);
+    let line = crate::present::line(&t, None, Default::default());
     assert!(line.starts_with("limit reached · ratio 3.00 of 3.00 · "), "{line}");
 }
 
@@ -198,7 +198,7 @@ fn a_row_begins_with_the_cause() {
     for l in LANGS {
         set_lang(l);
         for (what, t) in every() {
-            let line = crate::present::line(&t, None);
+            let line = crate::present::line(&t, None, Default::default());
             match Stop::of(&t) {
                 Some(Stop::ByHand) if !crate::present::check_paused(&t) => {
                     assert!(!line.starts_with(Stop::ByHand.low()), "{what}: {line}")

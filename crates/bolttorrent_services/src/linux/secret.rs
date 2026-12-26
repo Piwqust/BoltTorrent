@@ -21,32 +21,31 @@ type Key = [u8; 32];
 
 const FILE: &str = ".secret-key";
 
-/// The data folder in use, and the key once it was read there.
-static PLACE: Mutex<Option<(PathBuf, Option<Key>)>> = Mutex::new(None);
-
-/// The program keeps its data in this folder from now on: the key too.
-pub fn keep_in(data_dir: &Path) {
-    let mut place = PLACE.lock();
-    if place.as_ref().is_none_or(|(dir, _)| dir != data_dir) {
-        *place = Some((data_dir.to_owned(), None));
-    }
+/// The key of a data folder, and the key itself once it was read there.
+pub struct SecretKey {
+    dir: PathBuf,
+    known: Mutex<Option<Key>>,
 }
 
-/// The key; `make` one when there is none yet: only for a password about to be saved. Without it
-/// nothing saved before can be read, and that is said.
-pub fn key(make: bool) -> anyhow::Result<Key> {
-    if cfg!(test) {
-        return Ok([7; 32]); // no test leaves a key behind
+impl SecretKey {
+    pub fn of(data_dir: &Path) -> Self {
+        Self { dir: data_dir.to_owned(), known: Mutex::new(None) }
     }
-    let mut place = PLACE.lock();
-    let (dir, known) =
-        place.get_or_insert_with(|| (bolttorrent_core::Config::default_dir(), None));
-    let key = match *known {
-        Some(key) => key,
-        None => key_in(dir, make)?,
-    };
-    *known = Some(key);
-    Ok(key)
+
+    /// The key; `make` one when there is none yet: only for a password about to be saved. Without it
+    /// nothing saved before can be read, and that is said.
+    pub fn get(&self, make: bool) -> anyhow::Result<Key> {
+        if cfg!(test) {
+            return Ok([7; 32]); // no test leaves a key behind
+        }
+        let mut known = self.known.lock();
+        let key = match *known {
+            Some(key) => key,
+            None => key_in(&self.dir, make)?,
+        };
+        *known = Some(key);
+        Ok(key)
+    }
 }
 
 fn key_in(dir: &Path, make: bool) -> anyhow::Result<Key> {

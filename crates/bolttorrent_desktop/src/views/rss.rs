@@ -14,8 +14,9 @@ mod tests;
 mod lists;
 mod acts;
 
-use std::{cell::RefCell, rc::Rc, time::UNIX_EPOCH};
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::UNIX_EPOCH};
 
+use bolttorrent_services::RuleNames;
 use chrono::{Datelike as _, Timelike as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
@@ -127,6 +128,8 @@ pub struct RssView {
     asked: u64,
     /// Rules read from qBittorrent's file, until it is said how they are added.
     imported: Option<Vec<RssRule>>,
+    /// The names in quotation marks of the rules, read before (`RssApi::rule_names`).
+    names: Arc<RuleNames>,
     /// The settings that stop every rule.
     options: Option<RssOptions>,
     failed: bool,
@@ -196,8 +199,10 @@ impl RssView {
             }
         })
         .detach();
+        let names = model.read(cx).backend().rss().rule_names();
         Self {
             model,
+            names,
             focus: DialogFocus::new(cx),
             presence: Shown::default(),
             inputs: None,

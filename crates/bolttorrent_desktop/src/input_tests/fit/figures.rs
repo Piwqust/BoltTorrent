@@ -1,6 +1,7 @@
 //! Texts a view chooses by their width: with the letters of Inter they fit where they are put.
 
 use super::*;
+use crate::format::TimeLeft;
 use crate::views::{classic::table::eta_in, tablo::figures_width};
 
 /// Classic's «time left» is as wide as its cell or narrower at every time and at every width of the
@@ -21,9 +22,9 @@ fn a_time_left_fits_its_cell() {
             let mut whole = 0;
             for w in [62., 70., 74., 78., 82., 90.] {
                 for secs in (60..48 * 3600).step_by(60) {
-                    let text = eta_in(secs, w, window);
+                    let text = eta_in(secs, TimeLeft::default(), w, window);
                     assert!(wide(&text) <= w, "{lang:?}: «{text}» in {w} px takes {} px", wide(&text));
-                    whole += usize::from(text == crate::format::eta(secs));
+                    whole += usize::from(text == TimeLeft::default().text(secs));
                 }
             }
             assert!(whole > 0, "{lang:?}: both units where they fit");

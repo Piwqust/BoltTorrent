@@ -327,7 +327,6 @@ impl AppModel {
         self.settle_mode();
         self.charts.history = Some(history);
         self.load_trends(cx);
-        crate::format::set_eta_seconds(app.eta_seconds);
         self.app = Some(app.clone());
         // Locked when it last closed, and there is no password any more: nothing to ask for.
         if self.prefs.locked && app.behaviour.lock_hash.is_none() {
@@ -406,7 +405,6 @@ impl AppModel {
                     self.charts.history = with_sample(self.charts.history.take(), &s);
                     return;
                 }
-                crate::format::set_eta_seconds(self.app.as_ref().is_some_and(|a| a.eta_seconds));
                 self.note_trends(&s, cx);
                 self.charts.history = with_sample(self.charts.history.take(), &s);
                 if let Some(tray) = cx.try_global::<crate::tray::Tray>() {

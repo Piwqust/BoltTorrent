@@ -129,6 +129,7 @@ mod polish_fix_window;
 /// Issue #46: files from links.
 mod links;
 mod pane_columns;
+mod peers_pick;
 /// The window's frame on Linux.
 #[cfg(target_os = "linux")]
 mod linux;

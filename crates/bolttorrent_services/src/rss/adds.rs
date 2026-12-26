@@ -45,7 +45,7 @@ impl Rss {
             .rules
             .iter()
             .filter(|r| r.enabled)
-            .filter_map(|r| Judge::new(r).ok())
+            .filter_map(|r| Judge::new(r, &self.names).ok())
             .collect();
         if judges.is_empty() {
             return Vec::new();

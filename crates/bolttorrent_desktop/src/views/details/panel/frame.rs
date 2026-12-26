@@ -219,6 +219,7 @@ impl DetailsView {
             && !self.close_comment_menu(cx)
             && !self.close_file_menu(cx)
             && !self.drop_picked_files(cx)
+            && !self.drop_picked_peers(cx)
             && !self.esc_in_field(window, cx)
         {
             cx.propagate();
@@ -389,7 +390,7 @@ impl DetailsView {
         if fetches {
             // What a person opens the panel for stands first: how long still.
             if let Some(eta) = t.eta_secs.filter(|_| t.down_bps > 0) {
-                facts.push((crate::format::eta(eta), L("left", "осталось").to_owned()));
+                facts.push((self.model.read(cx).time_left().text(eta), L("left", "осталось").to_owned()));
             }
             let of = Lf!("of {size}", "из {size}");
             facts.push((bytes(t.progress_bytes), of));

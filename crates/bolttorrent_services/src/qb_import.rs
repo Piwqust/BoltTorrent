@@ -8,7 +8,7 @@
 use std::{
     collections::{BTreeSet, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::Arc,
 };
 
 use anyhow::{Context, Result, ensure};
@@ -16,7 +16,6 @@ use bolttorrent_core::{
     Category, Source,
     qb_import::{self, Found, GlobalLimits},
 };
-use parking_lot::Mutex;
 use serde_json::{Map, Value};
 
 use crate::{Services, state::AppState};
@@ -223,18 +222,12 @@ fn bound(ini: &str) -> Option<String> {
     Some(value("Session\\InterfaceName").unwrap_or(id))
 }
 
-/// Torrents done and all of them, while an import runs.
-fn running() -> &'static Mutex<Option<(usize, usize)>> {
-    static RUNNING: OnceLock<Mutex<Option<(usize, usize)>>> = OnceLock::new();
-    RUNNING.get_or_init(Mutex::default)
-}
-
 /// Says that no import runs, however this one ended.
-struct Done;
+struct Done<'a>(&'a AppState);
 
-impl Drop for Done {
+impl Drop for Done<'_> {
     fn drop(&mut self) {
-        *running().lock() = None;
+        *self.0.qb_running.lock() = None;
     }
 }
 
@@ -250,7 +243,7 @@ impl Services {
 
     /// Torrents done and all of them, while an import runs.
     pub fn qb_progress(&self) -> Option<(usize, usize)> {
-        *running().lock()
+        *self.state.qb_running.lock()
     }
 
     /// Takes over every torrent of qBittorrent's that is not here yet, in the order of its
@@ -273,10 +266,10 @@ fn listed(state: &AppState) -> HashSet<String> {
 
 async fn import(state: &Arc<AppState>, places: Places, take: QbTake) -> Result<QbImported> {
     let _done = {
-        let mut running = running().lock();
+        let mut running = state.qb_running.lock();
         ensure!(running.is_none(), "The import is already running");
         *running = Some((0, 0));
-        Done
+        Done(state)
     };
     let backup = places.backup();
     let hashes = qb_import::list(&backup)
@@ -294,7 +287,7 @@ async fn import(state: &Arc<AppState>, places: Places, take: QbTake) -> Result<Q
     let todo: Vec<String> = hashes.into_iter().filter(|h| !have.contains(h)).collect();
     tracing::info!("Import from qBittorrent: {} torrent(s)", todo.len());
     for (i, hash) in todo.iter().enumerate() {
-        *running().lock() = Some((i, todo.len()));
+        *state.qb_running.lock() = Some((i, todo.len()));
         let (from, name) = (backup.clone(), hash.clone());
         // On the disk: whether its files are there, and if not, a folder beside that holds them.
         let found = tokio::task::spawn_blocking(move || {
@@ -559,9 +552,6 @@ mod tests {
     use super::*;
     use bolttorrent_core::{Config, Engine, Kind, LimitChoice, PauseReason, SystemProbe};
 
-    /// One import runs at a time in the whole program, so do the tests of it.
-    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
     fn text(s: &str) -> String {
         format!("{}:{s}", s.len())
     }
@@ -620,7 +610,6 @@ mod tests {
 
     #[tokio::test]
     async fn the_list_of_qbittorrent_comes_over_once_and_stays_there() {
-        let _one = ONE_AT_A_TIME.lock().await;
         let tmp = tempfile::tempdir().unwrap();
         let at = |name: &str| tmp.path().join(name);
         let places = Places {
@@ -757,7 +746,6 @@ mod tests {
     #[tokio::test]
     async fn default_limits_follow_settings_which_change_only_when_asked() {
         use bolttorrent_core::{SeedLimits, ShareAction, ShareSettings};
-        let _one = ONE_AT_A_TIME.lock().await;
         let tmp = tempfile::tempdir().unwrap();
         let at = |name: &str| tmp.path().join(name);
         let places = Places { data: at("local"), config: at("roaming") };
@@ -852,7 +840,6 @@ mod tests {
     /// in it is refused.
     #[tokio::test]
     async fn the_folder_beside_is_offered_and_checked_before_it_is_taken() {
-        let _one = ONE_AT_A_TIME.lock().await;
         let tmp = tempfile::tempdir().unwrap();
         let at = |name: &str| tmp.path().join(name);
         let places = Places {

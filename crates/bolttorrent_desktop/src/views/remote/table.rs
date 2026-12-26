@@ -13,7 +13,7 @@ use gpui_kit::{
 
 use crate::{
     api::{RemoteStatus, RemoteTorrent},
-    format::{bytes, eta, percent, ratio, speed, when},
+    format::{TimeLeft, bytes, percent, ratio, speed, when},
     i18n::L,
     prefs::Look,
     theme::{self, KeyStop as _, Words as _, Palette, glyph},
@@ -272,6 +272,7 @@ impl RemoteScreen {
             .when(bar, |d| {
                 d.child(div().absolute().top_0().bottom_0().left_0().w(px(2.)).bg(p.select))
             });
+        let left = self.model.read(cx).time_left();
         for &(c, w) in cols {
             row = row.child(
                 div()
@@ -283,7 +284,7 @@ impl RemoteScreen {
                     .when(c.right(), |d| d.justify_end())
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .child(self.cell(c, w, t, now, p, window)),
+                    .child(self.cell(c, w, t, now, left, p, window)),
             );
         }
         let (hash, menu_hash) = (t.hash.clone(), t.hash.clone());
@@ -311,7 +312,8 @@ impl RemoteScreen {
         .into_any_element()
     }
 
-    fn cell(&self, c: Col, w: f32, t: &RemoteTorrent, now: u64, p: &Palette, window: &mut Window) -> AnyElement {
+    #[allow(clippy::too_many_arguments)]
+    fn cell(&self, c: Col, w: f32, t: &RemoteTorrent, now: u64, left: TimeLeft, p: &Palette, window: &mut Window) -> AnyElement {
         let tablo = self.look == Look::Tablo;
         let none = || match self.look {
             Look::Tablo => div().into_any_element(),
@@ -449,7 +451,7 @@ impl RemoteScreen {
                 }
             }
             Col::Eta => match t.eta {
-                Some(s) if t.progress < 1. && !t.status.stopped() => text(eta(s)),
+                Some(s) if t.progress < 1. && !t.status.stopped() => text(left.text(s)),
                 _ => none(),
             },
             Col::Ratio if tablo && t.ratio <= 0. => none(),

@@ -53,10 +53,19 @@ items into the signed update file. -->
 - On Windows an update no longer takes the window away. It stays where it is while the files change, and the new version takes its place:
   the same size, tab, torrent, filters, search and scroll, the same page of Settings. A window in the tray stays in the tray. You will see it
   from the update after this one.
+- An update shows that it is in: a wave of lime light rises from the foot of the window, takes the old version with it and leaves the new
+  one behind. It takes a second and a half and holds nothing up. With animations off the new window is simply there.
 - On Windows a new version is unpacked as soon as it is downloaded. The update itself then begins at once, and one that waited for the
   next start goes in sooner.
 - On Windows BoltTorrent takes 40 MB less on the disk. Its very first window, a second program nobody opens any more, came along with every
   version (`bolttorrent-classic.exe`). An update takes it away. The look “Classic” is another thing and stays.
+
+### Details
+
+- **Peers** can be selected: click one, hold Ctrl or Shift for several, press Ctrl+A for all, go on with the arrows. Ctrl+C copies their
+  addresses, and the menu copies or bans all of them at once. The line under the pointer is lighter.
+- In **Classic** you can drag the columns of **Trackers** too, as those of Peers and Files. A double click on the edge puts a column back.
+- In the **Log** of Classic, Ctrl+A selects its lines. It used to select all torrents in the list above.
 
 ### VPN
 

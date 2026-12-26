@@ -222,11 +222,12 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
 ## The details of a torrent
 
 - Time left, speed, folder and files first; pieces and technical facts last
-- Files with their percent and priority, sorted by any column; in Classic the columns of Files and Peers are dragged to the width
+- Files with their percent and priority, sorted by any column; in Classic the columns of Files, Peers and Trackers are dragged to the width
   you like
 - Peers with client, address, country (DB-IP Lite) and host name if you switch them on, TCP or uTP, encryption,
   progress, the files a peer has, what came from it and went to it, and qBittorrent's flags with a legend. One that dropped
-  off says when it is connected to again. Add peers by hand, or ban one
+  off says when it is connected to again. Add peers by hand, copy the addresses of those you select, or
+  ban them
 - Trackers with what each of them says: the seeds and peers it counts, how many peers it sent, when it is asked next. A table
   that sorts by any column in Classic. Add, remove, edit, announce now, and replace the start of an address in many torrents
   at once. Personal keys are hidden

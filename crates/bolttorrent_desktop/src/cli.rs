@@ -108,7 +108,8 @@ pub const HELP: &str = "bolttorrent: BoltTorrent's window on GPUI + GPUI Kit
   --act '<ms> <act>; ...'    what happens meanwhile: open <what>, close, air, intake,
                              stats, update, applications, toast <kind>, move|pull|down|up|click|menu <x>,<y>,
                              walk <x>,<y> <x>,<y> <ms>, key <k>,
-                             drag <path|path> <x>,<y>, dragto|drop <x>,<y>, dragout (files)
+                             drag <path|path> <x>,<y>, dragto|drop <x>,<y>, dragout (files),
+                             cover, rise (the light after an update; Windows)
   --slow <x>                 the window's animations take x times longer
   --size <W>x<H>             window size in logical pixels (default 1430x766)
   --theme system|dark|light  the theme for this run

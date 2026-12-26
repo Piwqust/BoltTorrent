@@ -34,6 +34,8 @@ pub(crate) use panel::status_words;
 pub(in crate::views) use share::{action_label, action_text};
 mod peer_extra;
 mod peers;
+mod peers_picked;
+mod pick;
 mod pieces;
 mod rename;
 mod share;
@@ -189,6 +191,8 @@ pub struct DetailsView {
     peer_lines: Lines,
 
     peers: Option<Vec<PeerDetail>>,
+    /// Their list has the keys (`peers_picked.rs`).
+    peers_focus: FocusHandle,
     /// The peers' order. It stays from torrent to torrent.
     peer_sort: PeerSort,
     /// A second click turned it round.
@@ -350,6 +354,7 @@ impl DetailsView {
             file_key: None,
             files_pointed: false,
             peers: None,
+            peers_focus: cx.focus_handle(),
             file_tree: None,
             file_lines: Lines::default(),
             peer_lines: Lines::default(),

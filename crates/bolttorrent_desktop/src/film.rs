@@ -65,6 +65,9 @@ pub enum Act {
     Tray,
     /// Another one comes out of there, as hidden from the screen as the first.
     Show,
+    /// The window as it is stands over what comes next (`cover`), and the light wipes it away (`rise`), as after an update.
+    Cover,
+    Rise,
     /// Mouse wheel notches over a point: `wheel 300,400 -3` is one notch down at three lines
     /// a notch (Windows' default), as the platform reports it.
     Wheel(f32, f32, f32),
@@ -177,6 +180,8 @@ pub fn parse_acts(s: &str) -> Result<Vec<(u64, Act)>, String> {
             "dragout" => Act::DragOut,
             "tray" => Act::Tray,
             "show" => Act::Show,
+            "cover" => Act::Cover,
+            "rise" => Act::Rise,
             "wheel" => {
                 let (at, lines) = arg
                     .rsplit_once(' ')
@@ -198,7 +203,7 @@ pub fn parse_acts(s: &str) -> Result<Vec<(u64, Act)>, String> {
             _ => {
                 return Err(format!(
                     "«{verb}»: acts are open, close, air, intake, stats, update, applications, toast, move, walk, pull, down, up, \
-                     click, menu, key, type, wheel, drag, dragto, drop, dragout, tray, show"
+                     click, menu, key, type, wheel, drag, dragto, drop, dragout, tray, show, cover, rise"
                 ));
             }
         };
@@ -250,6 +255,16 @@ pub fn perform(act: &Act, model: &Entity<AppModel>, window: &mut Window, cx: &mu
     match act {
         // `app::run` does these two: they are not about what is in a window.
         Act::Tray | Act::Show => {}
+        Act::Cover => {
+            #[cfg(windows)]
+            {
+                let picture = crate::sys::window_target(window).and_then(crate::sys::picture_of);
+                if let Some(old) = picture.and_then(crate::views::update::wipe::Shot::of) {
+                    model.update(cx, |m, cx| m.wipe_covers(old, None, cx));
+                }
+            }
+        }
+        Act::Rise => model.update(cx, |m, cx| m.wipe_rises(cx)),
         Act::Open(what) => model.update(cx, |m, cx| m.film_open(what, cx)),
         Act::Close => model.update(cx, |m, cx| m.escape(cx)),
         Act::Mode(kind) => model.update(cx, |m, cx| m.set_mode(*kind, cx)),

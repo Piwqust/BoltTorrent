@@ -295,7 +295,7 @@ impl State {
                 when: x.pub_unix.unwrap_or(self.now),
             })
             .collect();
-        bolttorrent_services::rule_preview(rule, &self.rss_options, &items)
+        bolttorrent_services::rule_preview(rule, &self.rss_options, &items, &Default::default())
     }
 
     /// What the indexers that are on answer: the first has results, any other is too slow.

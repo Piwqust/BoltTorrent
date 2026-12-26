@@ -218,7 +218,7 @@ fn without_a_password_one_is_made_for_the_run() {
 
     // and it never gets into webui.json, whatever else is saved in this run
     let dir = tempfile::tempdir().unwrap();
-    let web = crate::webui::WebUi::load(dir.path());
+    let web = crate::webui::WebUi::load(dir.path(), &crate::dpapi::Safe::of(dir.path()));
     let hash = a.settings.password_hash.clone();
     web.keep_for_this_run(&hash);
     web.store_settings(a.settings.clone()).unwrap();
@@ -228,7 +228,7 @@ fn without_a_password_one_is_made_for_the_run() {
     let mut own = a.settings;
     own.password_hash = password::hash("my-own-pass");
     web.store_settings(own).unwrap();
-    let saved = crate::webui::WebUi::load(dir.path());
+    let saved = crate::webui::WebUi::load(dir.path(), &crate::dpapi::Safe::of(dir.path()));
     assert!(password::verify("my-own-pass", &saved.settings.lock().password_hash));
 }
 

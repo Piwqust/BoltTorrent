@@ -27,6 +27,7 @@ use crate::{
     model::{DetailsTab, ToastTone},
     theme::{self, KeyStop as _, Words as _, Palette, glyph},
     views::{
+        classic::{RemoveSelected, SelectAll},
         list::viewport::{Lines, line_key},
         tablo::text_width,
     },
@@ -405,14 +406,16 @@ impl DetailsView {
         self.copy_log(cx);
     }
 
+    fn pick_whole_log(&mut self, cx: &mut Context<Self>) {
+        self.log.picked = self.log.shown().map(|l| l.id).collect();
+        cx.notify();
+    }
+
     fn log_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         match k.key.as_str() {
             "c" if k.modifiers.secondary(cx) => self.copy_log(cx),
-            "a" if k.modifiers.secondary(cx) => {
-                self.log.picked = self.log.shown().map(|l| l.id).collect();
-                cx.notify();
-            }
+            "a" if k.modifiers.secondary(cx) => self.pick_whole_log(cx),
             "end" => {
                 self.log.show_newest();
                 cx.notify();
@@ -700,6 +703,9 @@ impl DetailsView {
             .named("log-list")
             .track_focus(&focus)
             .on_key_down(cx.listener(Self::log_key))
+            // Classic's own keys for its table: they are not about the torrents while the log has them.
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.pick_whole_log(cx)))
+            .on_action(|_: &RemoveSelected, _, _| {})
             .on_action(cx.listener(|this, _: &crate::app::CloseTop, window, cx| {
                 if !this.esc_log(window, cx) {
                     cx.propagate();

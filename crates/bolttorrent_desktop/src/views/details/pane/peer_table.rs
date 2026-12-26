@@ -1,6 +1,7 @@
 //! «Пиры» of the pane: the table and its lines.
 
 use super::*;
+use super::super::peers_picked::bannable;
 use crate::theme::Words as _;
 
 impl DetailsView {
@@ -11,6 +12,7 @@ impl DetailsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.extra.panel_peers_by = None;
         let body = div().col();
         let Some(rows) = &self.peers else {
             return body
@@ -327,7 +329,7 @@ impl DetailsView {
         let rows = self.peer_list(&shown, 30., window, cx, |i, x, cx| {
             self.peer_line(i, x, &cols, p, cx, &cell, &line)
         });
-        let table = div().col().child(header).child(rows);
+        let table = self.peers_keys(div().col().child(header).child(rows), cx);
         let menu = self.peer_menu_layer(window, p, cx);
         body.child(head)
             .child(table)
@@ -355,16 +357,11 @@ impl DetailsView {
                 div().text_color(p.text_3).child("—")
             }
         };
-        let menu_peer = x.clone();
-        let mut row = line(div())
+        let row = line(div())
             .id(SharedString::from(format!("pane-peer-{i}")))
-            .debug_selector(|| format!("pane-peer-{}", x.addr))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    this.open_peer_menu(ev.position, &menu_peer, cx)
-                }),
-            )
+            .debug_selector(|| format!("pane-peer-{}", x.addr));
+        let mut row = self
+            .peer_picks(row, &x, p, cx)
             .text_color(fg)
             .child(cell(16., false).child(if x.encrypted {
                 theme::svg_icon("lock-keyhole", 12., p.green).into_any_element()
@@ -508,8 +505,7 @@ impl DetailsView {
             row = row.child(c.child(content));
         }
         let addr = x.addr.clone();
-        // An I2P peer has no IP address to ban.
-        let bannable = !addr.ends_with(".b32.i2p");
+        let bannable = bannable(&addr);
         let (hover, press, ink) = (p.raise_2, p.raise_3, p.text);
         row.child(cell(24., false).when(bannable, |c| {
             c.child(
@@ -525,17 +521,9 @@ impl DetailsView {
                     .child(theme::svg_icon_inherit("user-x", 12.))
                     .tooltip(ui::tip(Lf!("Ban {addr}", "Заблокировать {addr}")))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        let a = addr.clone();
-                        let ok = Lf!(
-                            "Banned {a}. Unban it in Settings → Privacy.",
-                            "{a} заблокирован. Снять блокировку — в настройках, «Приватность».",
-                        );
-                        this.fire_then_toast(
-                            L("Couldn't ban the peer", "Не удалось заблокировать пира"),
-                            move |s| s.ban_peer(&a),
-                            ok,
-                            cx,
-                        );
+                        // Not the line's click as well.
+                        cx.stop_propagation();
+                        this.ban_peers(vec![addr.clone()], cx);
                     })),
             )
         }))

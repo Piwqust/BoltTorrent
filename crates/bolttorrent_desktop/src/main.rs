@@ -214,6 +214,7 @@ fn run_options(args: cli::Args, prefs_path: Option<std::path::PathBuf>) -> app::
         shot_delay: Duration::from_millis(args.shot_delay_ms),
         live: None,
         note: None,
+        first_start: false,
     }
 }
 
@@ -367,6 +368,7 @@ fn run_live(mut args: cli::Args) -> anyhow::Result<i32> {
     let again = again_args(&config_path, offscreen);
     let mut options = run_options(args, Some(data_dir.join("window.json")));
     options.note = note;
+    options.first_start = services.first_start_after_update();
     let hold = Hold { rt, services: services.clone(), listener: None, _place: server, _folder: folder };
     let hold = Arc::new(std::sync::Mutex::new(Some(hold)));
 

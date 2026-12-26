@@ -146,7 +146,16 @@ fn the_newest_line_stays_in_sight_in_classic(cx: &mut TestAppContext) {
 /// that the filter shows; Esc lets go of the picked lines and leaves the details open.
 #[gpui_kit::test]
 fn lines_are_copied_as_they_read(cx: &mut TestAppContext) {
-    let (mut w, b, hash) = on_tab(cx, Look::Tablo, 12, DetailsTab::Journal);
+    lines_are_copied(cx, Look::Tablo);
+}
+
+#[gpui_kit::test]
+fn lines_are_copied_in_classic(cx: &mut TestAppContext) {
+    lines_are_copied(cx, Look::Classic);
+}
+
+fn lines_are_copied(cx: &mut TestAppContext, look: Look) {
+    let (mut w, b, hash) = on_tab(cx, look, 12, DetailsTab::Journal);
     full_log(&mut w);
     let all = lines(&b, &hash);
     let plain: Vec<_> = all.iter().filter(|l| l.level != JournalLevel::Debug).collect();
@@ -186,6 +195,8 @@ fn lines_are_copied_as_they_read(cx: &mut TestAppContext) {
     assert!(w.drawn("log-list"), "the details are still there");
     w.keys("ctrl-a ctrl-c");
     assert_eq!(text(&mut w).lines().count(), n);
+    w.keys("delete");
+    assert!(w.read(|m| m.list.picked.is_empty() && m.dialogs.removing.is_none()), "no key was about the torrents");
 }
 
 /// From the Peers tab to the log of one peer, over other ports of its address, and back.

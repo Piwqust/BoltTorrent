@@ -16,7 +16,7 @@ use crate::{
         RemoteDetails, RemoteFault, RemoteFile, RemotePeer, RemotePriority, RemoteProps, RemoteTab,
         RemoteTorrent, RemoteTracker,
     },
-    format::{bytes, duration, eta, percent, ratio, speed, when},
+    format::{bytes, duration, percent, ratio, speed, when},
     i18n::{L, Lf},
     motion,
     prefs::Look,
@@ -304,6 +304,7 @@ impl RemoteScreen {
     fn render_general(&self, t: &RemoteTorrent, g: Option<&RemoteProps>, p: &Palette, window: &Window, cx: &mut Context<Self>) -> Div {
         let now = unix_now();
         let lk = words::look(t, p);
+        let time_left = self.model.read(cx).time_left();
         let moment = |at: Option<i64>| at.and_then(|t| u64::try_from(t).ok()).filter(|t| *t > 0).map(|t| when(t, now));
         let limit = |v: u64| if v > 0 { speed(v) } else { L("no limit", "без предела").to_owned() };
         let of = |a: u64, b: u64| Lf!("{a} of {b}", "{a} из {b}");
@@ -318,7 +319,7 @@ impl RemoteScreen {
                 }
             }),
             (L("Size", "Размер"), if t.size > 0 { bytes(t.size) } else { "—".into() }),
-            (L("Time left", "Осталось времени"), t.eta.filter(|_| t.left > 0 && !t.status.stopped()).map_or("—".into(), eta)),
+            (L("Time left", "Осталось времени"), t.eta.filter(|_| t.left > 0 && !t.status.stopped()).map_or("—".into(), |secs| time_left.text(secs))),
             (L("Received", "Скачано"), bytes(t.downloaded)),
             (L("Sent", "Отдано"), format!("{} · {}", bytes(t.uploaded), ratio(t.ratio))),
             (L("Down limit", "Предел приёма"), limit(t.down_limit)),

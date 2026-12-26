@@ -1,4 +1,4 @@
-//! Issue #81: the columns of the pane's tables under the user's hand, and the percent of each file.
+//! Issues #81 and #92: the columns of the pane's tables under the user's hand, and the percent of each file.
 
 use gpui_kit::{Bounds, MouseButton, MouseDownEvent, MouseUpEvent};
 
@@ -194,4 +194,41 @@ fn a_peer_that_leaves_moves_no_column(cx: &mut TestAppContext) {
         grew += usize::from(all.left() > few.left());
     }
     assert!(grew > 0, "no torrent of the demo has its longest host among the peers that are gone");
+}
+
+#[gpui_kit::test]
+fn the_trackers_columns_are_dragged(cx: &mut TestAppContext) {
+    let mut w = on(cx, PaneTab::Trackers);
+    let of = ["Tracker", "Status", "Seeds", "Peers", "Next"];
+    let all = |w: &mut Win| of.map(|c| at(w, &format!("dt-tr-th-{c}")));
+    let first = all(&mut w);
+    // The name by its right edge; the status gives the difference, the numbers stay.
+    pull(&mut w, "dt-tr-th-edge-trackers-name", 120.);
+    let now = all(&mut w);
+    assert!((now[0].size.width - first[0].size.width - px(120.)).abs() < px(3.), "{first:?} {now:?}");
+    assert_eq!(now[2..], first[2..]);
+    // A number by its left one.
+    pull(&mut w, "dt-tr-th-edge-trackers-peers", -40.);
+    let wider = all(&mut w);
+    assert!((wider[3].size.width - now[3].size.width - px(40.)).abs() < px(3.), "{now:?} {wider:?}");
+    assert_eq!((wider[3].right(), wider[0]), (now[3].right(), now[0]));
+    // Never out of the pane, never to nothing.
+    pull(&mut w, "dt-tr-th-edge-trackers-name", 3000.);
+    let most = all(&mut w);
+    assert!(most[1].size.width >= drawn_w(89.) && most[4].right() <= px(1430.), "{most:?}");
+    pull(&mut w, "dt-tr-th-edge-trackers-peers", 3000.);
+    assert!((all(&mut w)[3].size.width - drawn_w(60.)).abs() < px(1.));
+    // A pane too narrow for them: as wide as by themselves, and each has its room.
+    w.cx.simulate_resize(gpui_kit::size(px(1000.), px(766.)));
+    w.frames(3);
+    if w.drawn("dt-tr-th-Status") {
+        let narrow = all(&mut w);
+        assert!(narrow[1].size.width >= drawn_w(89.) && narrow[4].right() <= px(1000.), "{narrow:?}");
+    }
+    w.cx.simulate_resize(gpui_kit::size(px(1430.), px(766.)));
+    w.frames(3);
+    for key in ["name", "peers"] {
+        double_click(&mut w, &format!("dt-tr-th-edge-trackers-{key}"));
+    }
+    assert_eq!(all(&mut w), first);
 }

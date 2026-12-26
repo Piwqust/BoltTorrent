@@ -35,6 +35,7 @@ mod remote;
 mod route;
 mod power;
 mod programs;
+mod recent;
 mod rss;
 mod rss_match;
 mod rss_qb;
@@ -95,7 +96,7 @@ pub use rss::{
 };
 pub use rss::{NO_FEEDS, RssCarried, RssFeed, RssItem, Rule, validate_pattern};
 pub use rss_match::{
-    DEFAULT_SMART_FILTERS, has_name as rule_has_name, matches_episode_filter,
+    DEFAULT_SMART_FILTERS, RuleNames, has_name as rule_has_name, matches_episode_filter,
     name_of as rule_name_of, valid_episode_filter, validate_smart_filters, words_of as rule_words,
 };
 pub use rss_qb::{export as rules_to_qb, import as rules_from_qb};
@@ -510,6 +511,70 @@ mod tests {
             .unwrap();
         services.shutdown().await;
         assert!(offline(data.path()).app_settings().notify_done);
+    }
+
+    /// Two of them in one process, each on a data folder of its own: nothing one knows, does or is told of
+    /// reaches the other.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_services_in_one_process_do_not_meet() {
+        use bolttorrent_core::{EventKind, PeerDetail};
+
+        let start = |lang: &str, port: u16, country: &str| {
+            let data = tempfile::tempdir().unwrap();
+            let saved = serde_json::json!({ "lang": lang, "api_port": port, "resolve_peer_countries": true });
+            std::fs::write(data.path().join("window.json"), saved.to_string()).unwrap();
+            let db = peerinfo::db_path(data.path());
+            std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+            std::fs::write(db, peerinfo::tests::tiny_mmdb(&[([1, 1, 1, 0], 24, country)])).unwrap();
+            (offline(data.path()), data)
+        };
+        let ((a, dir_a), (b, dir_b)) = (start("ru", 3131, "AU"), start("pt", 3232, "BR"));
+
+        // The settings, changed side by side: the services' and the window's own.
+        let changed = |s: &Services, folder: &str| AppSettings { download_dir: folder.into(), ..s.app_settings() };
+        let (one, two) = tokio::join!(a.set_app_settings(changed(&a, "of a")), b.set_app_settings(changed(&b, "of b")));
+        one.unwrap();
+        two.unwrap();
+        a.state.edit_window_json(|keys| drop(keys.insert("look".into(), "classic".into()))).unwrap();
+        for (dir, lang, folder, port, look) in [(&dir_a, "ru", "of a", 3131, true), (&dir_b, "pt", "of b", 3232, false)] {
+            let saved = std::fs::read(dir.path().join("window.json")).unwrap();
+            let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+            assert_eq!((&saved["download_dir"], &saved["api_port"]), (&folder.into(), &port.into()));
+            assert_eq!((&saved["lang"], saved.get("look").is_some()), (&lang.into(), look));
+        }
+
+        // An import that runs in one.
+        *a.state.qb_running.lock() = Some((3, 9));
+        assert_eq!((a.qb_progress(), b.qb_progress()), (Some((3, 9)), None));
+
+        // The country of a peer, by the database of its own folder, in turns.
+        let country = |s: &Services| {
+            let mut peers = [PeerDetail { addr: "1.1.1.1:6881".into(), ..PeerDetail::default() }];
+            peerinfo::enrich(&s.state, "hash", &mut peers);
+            peers[0].country.clone()
+        };
+        for _ in 0..2 {
+            assert_eq!((country(&a).as_deref(), country(&b).as_deref()), (Some("AU"), Some("BR")));
+        }
+
+        // A program that is not started is told of in both journals, once in each.
+        let line = "xargs two-services-in-one-process %N";
+        for s in [&a, &b, &a, &b] {
+            assert!(s.state.refused.refuses(&s.state.engine, "hash", line));
+        }
+        for s in [&a, &b] {
+            let events = s.state.engine.events();
+            let told = events.iter().filter(|e| e.kind == EventKind::TorrentError && e.text.contains("xargs"));
+            assert_eq!(told.count(), 1);
+        }
+        assert!(!Arc::ptr_eq(&a.rule_names(), &b.rule_names()));
+
+        // One of them gone, the other goes on.
+        a.shutdown().await;
+        drop(a);
+        b.set_app_settings(changed(&b, "still here")).await.unwrap();
+        assert_eq!(country(&b).as_deref(), Some("BR"));
+        b.shutdown().await;
     }
 
     /// The window saves what it changed, not its whole copy: what the Web UI or the local API

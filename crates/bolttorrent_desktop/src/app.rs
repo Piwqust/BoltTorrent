@@ -219,6 +219,7 @@ pub struct AppView {
     dropping: DropHalves,
     /// A question before quitting or checking, and the lock over everything.
     confirm: Entity<crate::views::dialogs::confirm::ConfirmView>,
+    wipe: Entity<crate::views::update::wipe::WipeView>,
     lock: Entity<crate::views::dialogs::lock::LockView>,
     /// What listens to the window itself (`hang`).
     hung: Vec<gpui_kit::Subscription>,
@@ -328,6 +329,7 @@ impl AppView {
             dropping: DropHalves::default(),
             confirm: cx.new(|cx| crate::views::dialogs::confirm::ConfirmView::new(m.clone(), cx)),
             lock: cx.new(|cx| crate::views::dialogs::lock::LockView::new(m.clone(), cx)),
+            wipe: cx.new(|cx| crate::views::update::wipe::WipeView::new(m.clone(), cx)),
             model,
             hung: Vec::new(),
             had_focus: None,
@@ -1260,6 +1262,7 @@ impl Render for AppView {
             )
             .children(menu)
             .children(crate::views::update::veil::veil(self.model.read(cx), &p))
+            .child(self.wipe.clone())
             .child(crate::smooth::layer())
     }
 }
@@ -1283,6 +1286,8 @@ pub struct RunOptions {
     pub live: Option<LiveRun>,
     /// What the BoltTorrent before this one left for it, after an update.
     pub note: Option<Note>,
+    /// An update has put this version in just now.
+    pub first_start: bool,
 }
 
 pub struct LiveRun {
@@ -1561,6 +1566,11 @@ async fn come_in(
     if let Some((like, target)) = seen {
         sys::stand_like(target, like, there);
     }
+    #[cfg(windows)]
+    if seen.is_some() && !there {
+        // It has gone meanwhile.
+        model.update(cx, |m, _| m.wipe_alone());
+    }
     let mut waited = Duration::ZERO;
     while waited < ANSWER && cx.update(|cx| model.read(cx).snap.is_none()) {
         cx.background_executor().timer(LOOK).await;
@@ -1581,6 +1591,10 @@ async fn come_in(
     #[cfg(windows)]
     {
         use crate::handover::How;
+        let lights = match seen.filter(|_| there) {
+            Some((like, target)) => cover(sys::WindowTarget::of(like), target, model, opened, cx).await,
+            None => false,
+        };
         if let Some((like, target)) = seen {
             sys::stand_alone(target, like.front);
         }
@@ -1594,9 +1608,40 @@ async fn come_in(
             cx.background_executor().timer(Duration::from_millis(60)).await;
             sys::stand_alone(target, like.front);
         }
+        if lights {
+            model.update(cx, |m, cx| m.wipe_rises(cx));
+        }
     }
     #[cfg(not(windows))]
     let _ = (target, note);
+}
+
+/// The new window puts a picture of the old one over itself, for the light to wipe away. False: it did not, and it
+/// simply takes the old one's place.
+#[cfg(windows)]
+async fn cover(
+    old: sys::WindowTarget,
+    new: sys::WindowTarget,
+    model: &Entity<AppModel>,
+    opened: Option<gpui_kit::AnyWindowHandle>,
+    cx: &mut AsyncApp,
+) -> bool {
+    use crate::views::update::wipe::Shot;
+    /// The old window's thread has to answer, and it has nothing else to do.
+    const LONGEST: Duration = Duration::from_millis(600);
+    if crate::motion::reduced() {
+        return false;
+    }
+    let take = |of| cx.background_executor().spawn(async move { sys::picture_of(of).and_then(Shot::of) });
+    let both = futures::future::join(take(old), take(new));
+    let late = cx.background_executor().timer(LONGEST);
+    let futures::future::Either::Left(((Some(old), new), _)) = futures::future::select(Box::pin(both), Box::pin(late)).await else {
+        return false;
+    };
+    model.update(cx, |m, cx| m.wipe_covers(old, new, cx));
+    drawn(opened, cx).await;
+    drawn(opened, cx).await;
+    true
 }
 
 /// Until the window has drawn one more frame. One that cannot be seen draws none: it is not waited for long.
@@ -1791,10 +1836,19 @@ pub fn run(backend: Arc<dyn Backend>, mut o: RunOptions) -> i32 {
                 !show && matches!(options.window_bounds, Some(WindowBounds::Maximized(_))),
             );
             let was_open = note.as_ref().map(|n| n.open.clone());
+            // Where the old window does not stand to be wiped away, the light comes over the bare ground.
+            #[cfg(windows)]
+            let stands = stood.is_some_and(|w| w.how.seen());
+            #[cfg(not(windows))]
+            let stands = false;
+            let lights = (note.is_some() || o.first_start) && !stands;
             let make = move |cx: &mut App| {
                 cx.new(|cx| {
                     let mut m = AppModel::new_with_prefs(backend, prefs, prefs_path, start, cx);
                     m.resume.handed = was_open;
+                    if lights {
+                        m.wipe_alone();
+                    }
                     m
                 })
             };

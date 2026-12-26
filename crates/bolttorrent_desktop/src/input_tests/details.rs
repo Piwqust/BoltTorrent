@@ -819,7 +819,7 @@ fn a_download_shows_what_waits_for_its_check(cx: &mut TestAppContext) {
     w.tick_until("General says what waits", |w| w.drawn("pane-check-file"));
     let numbers = std::collections::HashMap::new();
     for c in [Column::Progress, Column::Left, Column::Eta] {
-        assert_ne!(cell_text_of(&numbers, c, &t, "").0, "—", "{c:?}");
+        assert_ne!(cell_text_of(&numbers, c, &t, "", Default::default()).0, "—", "{c:?}");
     }
     let checks_of = |w: &mut Win| -> Vec<Option<FileCheck>> {
         let rows = block_on(w.read(|m| m.backend()).files().rows(&t.info_hash)).unwrap();
@@ -872,7 +872,7 @@ fn a_check_waiting_or_paused_promises_no_share(cx: &mut TestAppContext) {
         w.tick_until("the piece map waits for the check", |w| w.drawn("pieces-after-check"));
         let numbers = std::collections::HashMap::new();
         for c in [Column::Progress, Column::Left, Column::Eta] {
-            assert_eq!(cell_text_of(&numbers, c, &t, "").0, "—", "{c:?} of {}", t.name);
+            assert_eq!(cell_text_of(&numbers, c, &t, "", Default::default()).0, "—", "{c:?} of {}", t.name);
         }
     }
 }

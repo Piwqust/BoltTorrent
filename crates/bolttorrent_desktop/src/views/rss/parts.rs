@@ -158,12 +158,12 @@ pub(crate) fn text_box(
 /// What is wrong with a "/regex/" pattern, or None for plain words and a valid pattern.
 #[cfg(test)]
 pub fn pattern_error(p: &str) -> Option<String> {
-    expr_error(p, false)
+    expr_error(p, false, &RuleNames::default())
 }
 
 /// What is wrong with a box of a rule as the rule reads it (`use_regex`: one expression).
-pub fn expr_error(p: &str, use_regex: bool) -> Option<String> {
-    let err = bolttorrent_services::validate_expr(p, use_regex, "pattern").err()?;
+pub fn expr_error(p: &str, use_regex: bool, names: &RuleNames) -> Option<String> {
+    let err = bolttorrent_services::validate_expr(p, use_regex, "pattern", names).err()?;
     let why = match err.chain().find_map(|c| c.downcast_ref::<regex::Error>()) {
         Some(regex::Error::Syntax(s)) => s
             .lines()
