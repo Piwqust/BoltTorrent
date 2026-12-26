@@ -399,10 +399,6 @@ async fn stop(
         if services.busy() {
             tracing::info!("Files are being moved: it stops when that is done");
         }
-        let calm = async {
-            services.state.webui.stop_listening().await;
-            services.shutdown().await;
-        };
         let hurry = async {
             while let Some(more) = rx.recv().await {
                 if more != Stop::Asked {
@@ -412,16 +408,12 @@ async fn stop(
             std::future::pending().await
         };
         tokio::select! {
-            () = calm => return,
+            () = services.shutdown() => return,
             () = hurry => tracing::warn!("Asked again: stopping at once"),
         }
     }
     // The list goes first.
     services.shutdown_within(system_wait(limit)).await;
-    let monitor = services.state.power.lock().take();
-    if let Some(monitor) = monitor {
-        let _ = tokio::time::timeout(Duration::from_millis(500), monitor.stop()).await;
-    }
 }
 
 /// One line or more for the person at the console, not for the log.
@@ -465,7 +457,7 @@ fn say_how_the_vpn_is(services: &Services) {
     if state.engine.is_offline() {
         return;
     }
-    services.state.rt.spawn(async move {
+    services.state.tasks.spawn(async move {
         let mut said = String::new();
         loop {
             let way = state.vpns.view(&state.engine).ways.into_iter().find(|w| w.downloads);
@@ -506,7 +498,7 @@ fn say_how_air_is(services: &Services) {
     }
     // No window shows how Air is: the log says it, each time that changes.
     let mut snapshots = services.state.engine.subscribe();
-    services.state.rt.spawn(async move {
+    services.state.tasks.spawn(async move {
         let mut said = String::new();
         loop {
             let now = match &snapshots.borrow_and_update().link {

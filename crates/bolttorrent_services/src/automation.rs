@@ -9,13 +9,13 @@ use crate::{ServiceEvent, Services, notify, state::AppState, winint::Assoc};
 use crate::winint::{self, Root};
 
 pub fn start(state: &Arc<AppState>) {
-    let rt = state.rt.clone();
-    rt.spawn(crate::rss::run(state.clone()));
-    rt.spawn(crate::schedule::run(state.clone()));
+    let jobs = &state.tasks;
+    jobs.spawn(crate::rss::run(state.clone()));
+    jobs.spawn_careful(crate::schedule::run(state.clone()));
 
     // `rss-changed` to the window, a burst of changes as one event
     let (events, mut rx) = (state.events.clone(), state.rss.changed.subscribe());
-    rt.spawn(async move {
+    jobs.spawn(async move {
         while rx.changed().await.is_ok() {
             tokio::time::sleep(Duration::from_millis(250)).await;
             rx.borrow_and_update();
@@ -31,7 +31,7 @@ pub fn start(state: &Arc<AppState>) {
     // Told by the journal's revision, each event once and none from before the start. Not by the
     // time on them: a clock that was set back would silence everything until it catches up.
     let (mut seen, _) = st.engine.events_since(u64::MAX);
-    rt.spawn(async move {
+    jobs.spawn(async move {
         let mut rx = st.engine.subscribe();
         let mut downloads = notify::Waits::default();
         loop {

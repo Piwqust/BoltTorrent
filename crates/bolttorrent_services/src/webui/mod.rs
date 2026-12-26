@@ -237,7 +237,7 @@ impl WebUi {
         !hash.is_empty() && *self.one_time.lock() == hash
     }
 
-    /// Stops the listener and every connection (the server on its way out). A change of the
+    /// Stops the listener and every connection (the program on its way out). A change of the
     /// settings that is under way finishes first.
     pub(crate) async fn stop_listening(&self) {
         let _turn = self.turn.lock().await;
@@ -643,9 +643,9 @@ async fn upkeep(state: &Arc<AppState>) {
 
 /// Background work of the Web UI: Dynamic DNS and `upkeep`.
 pub(crate) fn start_jobs(state: &Arc<AppState>) {
-    state.rt.spawn(dyndns::run(state.clone()));
+    state.tasks.spawn(dyndns::run(state.clone()));
     let st = state.clone();
-    state.rt.spawn(async move {
+    state.tasks.spawn(async move {
         loop {
             tokio::time::sleep(UPKEEP_EVERY).await;
             upkeep(&st).await;

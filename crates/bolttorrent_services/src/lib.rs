@@ -45,6 +45,8 @@ mod server;
 pub mod server_mode;
 mod state;
 pub mod sys;
+/// The background jobs, and the word to stop.
+mod tasks;
 pub mod update;
 /// The VPN the torrents go through (issue #75).
 mod vpn;
@@ -247,20 +249,18 @@ impl Services {
         self.state.achievements.flush();
         self.state.vpns.save_week(true);
         let engine = &self.state.engine;
-        if tokio::time::timeout(wait, engine.shutdown_with_timeout(wait))
-            .await
-            .is_err()
-        {
+        // The engine's first step saves the list, before anything is waited for.
+        let all = async {
+            tokio::join!(engine.shutdown_with_timeout(wait), self.stop_jobs(wait.min(JOBS_END)))
+        };
+        if tokio::time::timeout(wait, all).await.is_err() {
             tracing::warn!("The system is closing: BoltTorrent did not finish in {wait:?}");
         }
     }
 
     /// Saves the torrent list and stops the engine's sessions before the runtime is dropped.
     pub async fn shutdown(&self) {
-        let monitor = self.state.power.lock().take();
-        if let Some(monitor) = monitor {
-            monitor.stop().await;
-        }
+        self.stop_jobs(JOBS_END).await;
         self.state.achievements.flush();
         self.state.vpns.save_week(true);
         // "Session shutdown timeout" (Advanced): None waits as long as closing takes.
@@ -273,15 +273,38 @@ impl Services {
             None => self.state.engine.shutdown().await,
         }
     }
+
+    /// Ends everything the services do by themselves: the jobs of `start_tasks` with the listeners
+    /// on this computer, the Web UI and the power monitor. Each may take `wait`.
+    async fn stop_jobs(&self, wait: Duration) {
+        let state = &self.state;
+        let monitor = state.power.lock().take();
+        let power = async {
+            if let Some(monitor) = monitor
+                && tokio::time::timeout(wait, monitor.stop()).await.is_err()
+            {
+                tracing::warn!("The power monitor is still at work");
+            }
+        };
+        let web = async {
+            if tokio::time::timeout(wait, state.webui.stop_listening()).await.is_err() {
+                tracing::warn!("The Web UI is still changing its settings");
+            }
+        };
+        tokio::join!(state.tasks.stop(wait), power, web);
+    }
 }
+
+/// How long the background jobs have to end what they began.
+const JOBS_END: Duration = Duration::from_secs(2);
 
 async fn start_tasks(state: &Arc<AppState>) -> anyhow::Result<()> {
     vpn::start(state);
     let token = server::token();
-    let (port, _) = server::start_player(state.clone(), token.clone()).await?;
+    let port = server::start_player(state.clone(), token.clone()).await?;
     *state.streams.lock() = Some(server::Streams { port, token });
     sync_save_path(state).await;
-    state.rt.spawn(watch::run(state.clone()));
+    state.tasks.spawn_careful(watch::run(state.clone()));
     {
         let _turn = state.settings_lock.lock().await;
         let settings = state.settings.lock().clone();
@@ -296,12 +319,12 @@ async fn start_tasks(state: &Arc<AppState>) -> anyhow::Result<()> {
     webui::sync(state).await;
     webui::start_jobs(state);
     // A server keeps the computer awake and minds the free space as the window does.
-    if state.mode != RunMode::Check && !cfg!(test) {
+    if state.mode != RunMode::Check && !cfg!(test) && !state.tasks.are_stopping() {
         *state.power.lock() = Some(power::Monitor::start(state));
     }
 
     let st = state.clone();
-    state.rt.spawn(async move {
+    state.tasks.spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
             let fresh = st.logging.buffer.take_fresh();
@@ -311,7 +334,7 @@ async fn start_tasks(state: &Arc<AppState>) -> anyhow::Result<()> {
         }
     });
     let st = state.clone();
-    state.rt.spawn(async move {
+    state.tasks.spawn(async move {
         let mut rx = st.engine.subscribe();
         loop {
             let snap = rx.borrow_and_update().clone();
@@ -400,6 +423,39 @@ mod tests {
         );
         assert_eq!(std::fs::read(file).unwrap(), b"{broken");
         services.shutdown().await;
+    }
+
+    /// Whatever the services do by themselves is over when they have closed: nobody listens on
+    /// their ports, and no job holds the state (and with it the engine and the data folder).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nothing_goes_on_after_the_end() {
+        for in_a_hurry in [false, true] {
+            let data = tempfile::tempdir().unwrap();
+            let services = offline(data.path());
+            let port = testserver::free_port();
+            let settings = AppSettings { api_enabled: true, api_port: port, ..services.app_settings() };
+            services.set_app_settings(settings).await.unwrap();
+            services.start().await.unwrap();
+            let player = services.state.streams.lock().as_ref().unwrap().port;
+            let reach = |port| tokio::net::TcpStream::connect(("127.0.0.1", port));
+            // connections that say nothing hold nobody up
+            let _open = (reach(player).await.unwrap(), reach(port).await.unwrap());
+            let state = Arc::downgrade(&services.state);
+            if in_a_hurry {
+                services.shutdown_within(Duration::from_secs(5)).await;
+            } else {
+                services.shutdown().await;
+            }
+            assert!(reach(player).await.is_err() && reach(port).await.is_err());
+            drop(services);
+            for _ in 0..100 {
+                if state.strong_count() == 0 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(state.strong_count(), 0, "in a hurry: {in_a_hurry}");
+        }
     }
 
     /// One bad value used to put every setting back to its default, and the next save wrote

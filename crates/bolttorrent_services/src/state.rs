@@ -279,6 +279,8 @@ pub struct AppState {
     pub background: bool,
     pub events: broadcast::Sender<ServiceEvent>,
     pub started: OnceCell<()>,
+    /// The background jobs, and the word to stop.
+    pub tasks: crate::tasks::Tasks,
     pub settings_lock: tokio::sync::Mutex<()>,
     pub power: Mutex<Option<crate::power::Monitor>>,
     pub power_wake: tokio::sync::Notify,
@@ -411,6 +413,7 @@ impl AppState {
             ),
             vpns: crate::vpn::Vpns::load(&data_dir, engine.config()),
             engine,
+            tasks: crate::tasks::Tasks::new(rt.clone()),
             rt,
             settings: Mutex::new(settings),
             content: ContentCache::default(),
@@ -722,7 +725,9 @@ pub fn watch_after_done(state: &Arc<AppState>, snap: &Snapshot) {
     crate::notify::on_after_done(state, action, token.clone());
     let state = state.clone();
     state.rt.clone().spawn(async move {
-        tokio::time::sleep(Duration::from_secs(COUNTDOWN)).await;
+        if !state.tasks.rest(Duration::from_secs(COUNTDOWN)).await {
+            return;
+        }
         // Check the latest engine snapshot even if its change notification is still queued.
         if !state
             .completion

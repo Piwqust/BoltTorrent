@@ -218,7 +218,8 @@ where
 
 async fn add_one(state: &Arc<AppState>, p: Planned) {
     let rss = &state.rss;
-    if !rss.still_wanted(&p) {
+    // What is not begun before the end is planned again at the next start.
+    if state.tasks.are_stopping() || !rss.still_wanted(&p) {
         return;
     }
     let before = state.engine.snapshot();

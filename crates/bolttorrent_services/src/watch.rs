@@ -24,8 +24,7 @@ mod windows;
 pub async fn run(state: Arc<AppState>) {
     let mut stuck = Stuck::default();
     let mut links: HashSet<PathBuf> = HashSet::new();
-    loop {
-        tokio::time::sleep(Duration::from_secs(3)).await;
+    while state.tasks.rest(Duration::from_secs(3)).await {
         let (on, dirs, folder) = {
             let s = state.settings.lock();
             (
@@ -44,6 +43,9 @@ pub async fn run(state: Arc<AppState>) {
                 continue;
             };
             for entry in list.flatten() {
+                if state.tasks.are_stopping() {
+                    return;
+                }
                 let path = entry.path();
                 let is_torrent = path
                     .extension()

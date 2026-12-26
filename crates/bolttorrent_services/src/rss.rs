@@ -385,7 +385,7 @@ pub async fn run(state: Arc<AppState>) {
         // the feeds are read meanwhile.
         if adding.as_ref().is_none_or(|t| t.is_finished()) {
             let st = state.clone();
-            adding = Some(tokio::spawn(async move { apply_rules(&st).await }));
+            adding = Some(state.tasks.spawn_careful(async move { apply_rules(&st).await }));
         }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(30)) => {}
@@ -432,7 +432,7 @@ impl crate::Services {
         let ids = id.map_or_else(|| st.rss.enabled_ids(), |id| vec![id]);
         let results = refresh_all(st, ids, true).await;
         let st2 = st.clone();
-        st.rt.spawn(async move { apply_rules(&st2).await });
+        st.tasks.spawn_careful(async move { apply_rules(&st2).await });
         match results.into_iter().next() {
             Some(Err(e)) if one => Err(e),
             _ => Ok(()),
@@ -452,7 +452,7 @@ impl crate::Services {
         let st = &self.state;
         let saved = st.rss.set_rules(rules)?;
         let st2 = st.clone();
-        st.rt.spawn(async move { apply_rules(&st2).await });
+        st.tasks.spawn_careful(async move { apply_rules(&st2).await });
         Ok(saved)
     }
 
@@ -477,7 +477,7 @@ impl crate::Services {
         let st = &self.state;
         st.rss.set_options(options)?;
         let st2 = st.clone();
-        st.rt.spawn(async move { apply_rules(&st2).await });
+        st.tasks.spawn_careful(async move { apply_rules(&st2).await });
         Ok(())
     }
 

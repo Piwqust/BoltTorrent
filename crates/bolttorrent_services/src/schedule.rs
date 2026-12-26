@@ -264,6 +264,7 @@ pub async fn run(state: Arc<AppState>) {
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(20)) => {}
             _ = state.schedule.wake.notified() => {}
+            () = state.tasks.stopped() => return,
         }
     }
 }

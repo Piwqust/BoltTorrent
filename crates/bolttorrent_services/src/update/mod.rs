@@ -1277,12 +1277,13 @@ pub(crate) fn start(state: &Arc<AppState>) {
     if state.background && !state.updates.src.local {
         return;
     }
+    let jobs = &state.tasks;
     let state = state.clone();
-    state.rt.clone().spawn(async move {
+    jobs.spawn(async move {
         let u = &state.updates;
         u.settle().await;
         let sweeper = state.clone();
-        state.rt.spawn(async move {
+        state.tasks.spawn(async move {
             for _ in 0..10 {
                 tokio::time::sleep(Duration::from_secs(2)).await;
                 if !sweeper.updates.sweep() {
@@ -1315,8 +1316,9 @@ pub(crate) fn start(state: &Arc<AppState>) {
 /// The same for a server, which only looks and says so in its log: the person who put it there
 /// replaces it (a container's image, a file started by a task).
 pub(crate) fn watch_as_a_server(state: &Arc<AppState>) {
+    let jobs = &state.tasks;
     let state = state.clone();
-    state.rt.clone().spawn(async move {
+    jobs.spawn(async move {
         let u = &state.updates;
         tokio::time::sleep(FIRST).await;
         let mut failed: Option<Instant> = None;

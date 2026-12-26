@@ -1257,7 +1257,7 @@ pub fn watch(state: &Arc<AppState>, snap: &Snapshot, force: bool) {
 /// usually had it by then.
 pub fn start(state: &Arc<AppState>) {
     let st = state.clone();
-    state.rt.spawn(async move {
+    state.tasks.spawn(async move {
         tokio::time::sleep(FIRST_RUN).await;
         let mut rx = st.engine.subscribe();
         loop {

@@ -73,17 +73,13 @@ pub fn token() -> String {
     hex::encode(rand::random::<[u8; 16]>())
 }
 
-/// Starts the player listener on a random loopback port.
-pub async fn start_player(
-    state: Arc<AppState>,
-    token: String,
-) -> anyhow::Result<(u16, JoinHandle<()>)> {
+/// Starts the player listener on a random loopback port, until the services stop.
+pub async fn start_player(state: Arc<AppState>, token: String) -> anyhow::Result<u16> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let port = listener.local_addr()?.port();
-    Ok((
-        port,
-        tokio::spawn(serve(listener, state, Door::Player, token)),
-    ))
+    let jobs = state.clone();
+    jobs.tasks.spawn(serve(listener, state, Door::Player, token));
+    Ok(port)
 }
 
 /// Reserve a new port before committing the settings or stopping the old listener.
@@ -94,10 +90,8 @@ pub async fn bind_api(port: u16) -> anyhow::Result<TcpListener> {
 }
 
 pub fn start_api(state: Arc<AppState>, listener: TcpListener, token: String) -> JoinHandle<()> {
-    state
-        .rt
-        .clone()
-        .spawn(serve(listener, state, Door::Api, token))
+    let jobs = state.clone();
+    jobs.tasks.spawn(serve(listener, state, Door::Api, token))
 }
 
 async fn serve(listener: TcpListener, state: Arc<AppState>, door: Door, token: String) {
@@ -111,9 +105,9 @@ async fn serve(listener: TcpListener, state: Arc<AppState>, door: Door, token: S
         if !peer.ip().is_loopback() {
             continue;
         }
-        let (state, token) = (state.clone(), token.clone());
-        tokio::spawn(connection(stream, move |req| {
-            let (state, token) = (state.clone(), token.clone());
+        let (for_it, token) = (state.clone(), token.clone());
+        state.tasks.spawn(connection(stream, move |req| {
+            let (state, token) = (for_it.clone(), token.clone());
             async move { answer(req, &state, door, &token).await }
         }));
     }
