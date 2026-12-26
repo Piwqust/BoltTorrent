@@ -60,7 +60,7 @@ pub use types::{
 pub use start::StartOptions;
 pub use settings::{Lane, Saving};
 use journal::{JournalState, RanksState};
-use settings::EngineEdit;
+use settings::SettingsSaves;
 pub use air::{ADAPTER_ROW, AIR_ROW};
 pub use folders::QB_ROW;
 
@@ -73,19 +73,7 @@ pub struct AppModel {
     pub charts: ChartsState,
     pub journal: JournalState,
     pub app: Option<AppSettings>,
-    confirmed_app: Option<AppSettings>,
-    app_in_flight: bool,
-    app_dirty: bool,
-    pending_app_what: String,
-    /// Who waits to hear whether the app's settings were saved: with the save on its way, and
-    /// with the one after it.
-    app_sent: Vec<oneshot::Sender<bool>>,
-    app_waiting: Vec<oneshot::Sender<bool>>,
-    /// The engine's settings changed here and not in a snapshot yet, oldest first.
-    engine_edits: Vec<EngineEdit>,
-    engine_edit_id: u64,
-    /// The last call of each lane: the next one waits for its end.
-    engine_turn: [Option<oneshot::Receiver<()>>; 2],
+    pub saves: SettingsSaves,
     /// Bumped when feeds or their items change: the RSS window reloads them.
     pub rss_rev: u64,
     /// `--rss rules|test`: what the RSS window opens on, taken by it once.
@@ -207,8 +195,6 @@ pub struct AppModel {
     pub settings_file: Option<SettingsFile>,
     /// Which opening of it this is: the same file chosen again is read again.
     pub settings_file_turn: u64,
-    /// Grows when settings came from a file: the settings page reads everything again.
-    pub imported: u64,
     /// The log window opens on the engine's event journal (taken by it once).
     pub logs_events: bool,
     /// An event picked over the Air or Intake chart (`show_event`): this torrent's journal
@@ -306,15 +292,7 @@ impl AppModel {
             charts: Default::default(),
             journal: Default::default(),
             app: None,
-            confirmed_app: None,
-            app_in_flight: false,
-            app_dirty: false,
-            pending_app_what: String::new(),
-            app_sent: Vec::new(),
-            app_waiting: Vec::new(),
-            engine_edits: Vec::new(),
-            engine_edit_id: 0,
-            engine_turn: [None, None],
+            saves: Default::default(),
             rss_rev: 0,
             rss_start: None,
             rss_like: None,
@@ -379,7 +357,6 @@ impl AppModel {
             replacing_trackers: None,
             settings_file: None,
             settings_file_turn: 0,
-            imported: 0,
             logs_events: false,
             journal_focus: None,
             events_focus: None,
@@ -576,7 +553,7 @@ impl AppModel {
         if self.prefs.locked && app.behaviour.lock_hash.is_none() {
             crate::views::session_ctl::set_locked(self, false, cx);
         }
-        self.confirmed_app = Some(app);
+        self.saves.confirmed_app = Some(app);
         self.journal.log_lines = logs;
         if let Some(copy) = self.backend.settings().damaged_settings() {
             self.tell_damaged(copy, cx);
@@ -708,7 +685,7 @@ impl AppModel {
                     self.dismiss(id, cx);
                 }
                 // The saved ones too: the same choice made again differs from them.
-                for app in [&mut self.app, &mut self.confirmed_app].into_iter().flatten() {
+                for app in [&mut self.app, &mut self.saves.confirmed_app].into_iter().flatten() {
                     app.after_done = AfterDone::Nothing;
                 }
                 cx.notify();

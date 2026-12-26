@@ -680,7 +680,7 @@ impl Render for SettingsView {
         self.window_handle = Some(window.window_handle());
         // Settings came from a file: every page reads its own again, as on opening, and a change
         // made before is not offered to be taken back.
-        let imported = self.model.read(cx).imported;
+        let imported = self.model.read(cx).saves.imported;
         if ready && std::mem::replace(&mut self.imported, imported) != imported {
             self.shown = None;
             self.saved = None;

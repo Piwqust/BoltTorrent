@@ -23,17 +23,80 @@ impl Saving {
 }
 
 /// A change of the engine's settings no snapshot shows yet (`AppModel::engine_now`).
-pub(super) struct EngineEdit {
-    pub(super) id: u64,
+struct EngineEdit {
+    id: u64,
     lane: Lane,
-    pub(super) shown: Box<dyn Fn(&mut EngineSettings)>,
+    shown: Box<dyn Fn(&mut EngineSettings)>,
     /// Snapshots that came since the engine took it; None while it is on its way.
-    pub(super) seen: Option<u8>,
+    seen: Option<u8>,
 }
 
 /// A change the engine took stays on top of the snapshots for at most this many: by then they
 /// have it, or the engine tidied what was typed.
 const EDIT_SNAPSHOTS: u8 = 4;
+
+/// The changes of the app's and the engine's settings made here that are not known to be saved yet.
+#[derive(Default)]
+pub struct SettingsSaves {
+    /// The app's settings as the services last told them: a save that fails goes back to these.
+    pub(super) confirmed_app: Option<AppSettings>,
+    app_in_flight: bool,
+    app_dirty: bool,
+    /// What the next save of them is called when it fails.
+    pending_app_what: String,
+    /// Who waits to hear whether the app's settings were saved: with the save on its way, and
+    /// with the one after it.
+    app_sent: Vec<oneshot::Sender<bool>>,
+    app_waiting: Vec<oneshot::Sender<bool>>,
+    /// The engine's settings changed here and not in a snapshot yet, oldest first.
+    engine_edits: Vec<EngineEdit>,
+    engine_edit_id: u64,
+    /// The last call of each lane: the next one waits for its end.
+    engine_turn: [Option<oneshot::Receiver<()>>; 2],
+    /// Grows when settings came from a file: the settings page reads everything again.
+    pub imported: u64,
+}
+
+impl SettingsSaves {
+    /// A change of the app's settings is on its way, or waits for its turn.
+    fn app_changing(&self) -> bool {
+        self.app_in_flight || self.app_dirty
+    }
+
+    /// The engine's settings with every change made here since on top.
+    fn over(&self, mut s: EngineSettings) -> EngineSettings {
+        for e in &self.engine_edits {
+            (e.shown)(&mut s);
+        }
+        s
+    }
+
+    /// A snapshot came with these settings of the engine: the changes it has go.
+    fn settle_engine(&mut self, came: Option<&EngineSettings>) {
+        if self.engine_edits.is_empty() {
+            return;
+        }
+        for e in &mut self.engine_edits {
+            if let Some(n) = &mut e.seen {
+                *n = n.saturating_add(1);
+            }
+        }
+        let taken = self.engine_edits.iter().all(|e| e.seen.is_some());
+        if taken && came.is_none_or(|s| self.over(s.clone()) == *s) {
+            self.engine_edits.clear();
+            return;
+        }
+        // In order: without its newer ones an older change would show through again.
+        let mut held = Vec::new();
+        self.engine_edits.retain(|e| {
+            let keep = held.contains(&e.lane) || e.seen.is_none_or(|n| n < EDIT_SNAPSHOTS);
+            if keep {
+                held.push(e.lane);
+            }
+            keep
+        });
+    }
+}
 
 /// Builds a full `EngineOptions` snapshot payload for `set_engine_options`.
 fn engine_options_of(s: &EngineSettings) -> EngineOptions {
@@ -198,9 +261,9 @@ impl AppModel {
         edit(&mut next);
         crate::format::set_eta_seconds(next.eta_seconds);
         self.app = Some(next);
-        self.app_dirty = true;
-        self.pending_app_what = what.into();
-        self.app_waiting.push(tx);
+        self.saves.app_dirty = true;
+        self.saves.pending_app_what = what.into();
+        self.saves.app_waiting.push(tx);
         cx.notify();
         self.flush_app_settings(cx);
         Saving(saved)
@@ -210,16 +273,16 @@ impl AppModel {
     /// again, so that the window shows them and does not save the old ones over them. A save on
     /// its way reads them itself when it is over.
     pub fn refresh_app_settings(&mut self, cx: &mut Context<Self>) {
-        if self.app_in_flight || self.app_dirty {
+        if self.saves.app_changing() {
             return;
         }
         let call = self.backend.settings().app_settings();
         cx.after_ok(call, move |m, fresh, cx| {
-            if m.app_in_flight || m.app_dirty || m.app.as_ref() == Some(&fresh) {
+            if m.saves.app_changing() || m.app.as_ref() == Some(&fresh) {
                 return;
             }
             crate::format::set_eta_seconds(fresh.eta_seconds);
-            m.confirmed_app = Some(fresh.clone());
+            m.saves.confirmed_app = Some(fresh.clone());
             m.app = Some(fresh);
             cx.notify();
         });
@@ -280,19 +343,19 @@ impl AppModel {
     }
 
     fn flush_app_settings(&mut self, cx: &mut Context<Self>) {
-        if self.app_in_flight || !self.app_dirty {
+        if self.saves.app_in_flight || !self.saves.app_dirty {
             return;
         }
         let Some(sending) = self.app.clone() else {
-            self.app_dirty = false;
+            self.saves.app_dirty = false;
             return;
         };
-        self.app_dirty = false;
-        self.app_in_flight = true;
-        self.app_sent = std::mem::take(&mut self.app_waiting);
-        let what = self.pending_app_what.clone();
+        self.saves.app_dirty = false;
+        self.saves.app_in_flight = true;
+        self.saves.app_sent = std::mem::take(&mut self.saves.app_waiting);
+        let what = self.saves.pending_app_what.clone();
         // Only what was changed here goes: the Web UI may have changed the rest meanwhile.
-        let base = self.confirmed_app.clone().unwrap_or_else(|| sending.clone());
+        let base = self.saves.confirmed_app.clone().unwrap_or_else(|| sending.clone());
         let backend = self.backend.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let res = backend.settings().edit_app_settings(base, sending.clone()).await;
@@ -300,30 +363,30 @@ impl AppModel {
             // entry of "Start with Windows" was not).
             let fresh = backend.settings().app_settings().await.ok();
             let _ = this.update(cx, |m, cx| {
-                m.app_in_flight = false;
+                m.saves.app_in_flight = false;
                 let ok = res.is_ok();
-                for waits in m.app_sent.drain(..) {
+                for waits in m.saves.app_sent.drain(..) {
                     let _ = waits.send(ok);
                 }
                 match res {
                     // Changed here again meanwhile: the next save is what differs from this one,
                     // not from what the Web UI may have saved since.
-                    Ok(()) if m.app_dirty => {
-                        m.confirmed_app = Some(sending);
+                    Ok(()) if m.saves.app_dirty => {
+                        m.saves.confirmed_app = Some(sending);
                         m.flush_app_settings(cx);
                     }
                     Ok(()) => {
                         let confirmed = fresh.unwrap_or(sending);
-                        m.confirmed_app = Some(confirmed.clone());
+                        m.saves.confirmed_app = Some(confirmed.clone());
                         m.app = Some(confirmed);
                     }
                     Err(e) => {
                         if let Some(fresh) = fresh {
-                            m.confirmed_app = Some(fresh);
+                            m.saves.confirmed_app = Some(fresh);
                         }
-                        m.app_dirty = false;
-                        m.app = m.confirmed_app.clone();
-                        for waits in m.app_waiting.drain(..) {
+                        m.saves.app_dirty = false;
+                        m.app = m.saves.confirmed_app.clone();
+                        for waits in m.saves.app_waiting.drain(..) {
                             let _ = waits.send(false);
                         }
                         m.failed(&what, &e, cx);
@@ -339,17 +402,13 @@ impl AppModel {
     /// top. Settings shows these and builds the next change on them: two changes made close
     /// together (while a session restarts, say) keep each other.
     pub fn engine_now(&self) -> Option<EngineSettings> {
-        let mut s = self.snap.as_deref()?.settings.clone();
-        for e in &self.engine_edits {
-            (e.shown)(&mut s);
-        }
-        Some(s)
+        Some(self.saves.over(self.snap.as_deref()?.settings.clone()))
     }
 
     /// How many changes are not in a snapshot yet.
     #[cfg(test)]
     pub fn engine_edits_left(&self) -> usize {
-        self.engine_edits.len()
+        self.saves.engine_edits.len()
     }
 
     /// The engine options as the next save will build on them.
@@ -368,9 +427,9 @@ impl AppModel {
         call: impl FnOnce(&dyn Backend) -> Call<()> + 'static,
         cx: &mut Context<Self>,
     ) -> Saving {
-        self.engine_edit_id += 1;
-        let id = self.engine_edit_id;
-        self.engine_edits.push(EngineEdit {
+        self.saves.engine_edit_id += 1;
+        let id = self.saves.engine_edit_id;
+        self.saves.engine_edits.push(EngineEdit {
             id,
             lane,
             shown: Box::new(shown),
@@ -379,7 +438,7 @@ impl AppModel {
         let what = what.into();
         let (tx, saved) = oneshot::channel();
         let (over, turn) = oneshot::channel();
-        let before = self.engine_turn[lane as usize].replace(turn);
+        let before = self.saves.engine_turn[lane as usize].replace(turn);
         let backend = self.backend.clone();
         cx.notify();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -392,12 +451,12 @@ impl AppModel {
             let _ = this.update(cx, |m, cx| {
                 match res {
                     Ok(()) => {
-                        if let Some(e) = m.engine_edits.iter_mut().find(|e| e.id == id) {
+                        if let Some(e) = m.saves.engine_edits.iter_mut().find(|e| e.id == id) {
                             e.seen = Some(0);
                         }
                     }
                     Err(e) => {
-                        m.engine_edits.retain(|e| e.id != id);
+                        m.saves.engine_edits.retain(|e| e.id != id);
                         m.failed(&what, &e, cx);
                     }
                 }
@@ -410,28 +469,7 @@ impl AppModel {
 
     /// A snapshot came: the changes it has go.
     pub(super) fn settle_engine_edits(&mut self) {
-        if self.engine_edits.is_empty() {
-            return;
-        }
-        for e in &mut self.engine_edits {
-            if let Some(n) = &mut e.seen {
-                *n = n.saturating_add(1);
-            }
-        }
-        let taken = self.engine_edits.iter().all(|e| e.seen.is_some());
-        if taken && self.engine_now().as_ref() == self.snap.as_deref().map(|s| &s.settings) {
-            self.engine_edits.clear();
-            return;
-        }
-        // In order: without its newer ones an older change would show through again.
-        let mut held = Vec::new();
-        self.engine_edits.retain(|e| {
-            let keep = held.contains(&e.lane) || e.seen.is_none_or(|n| n < EDIT_SNAPSHOTS);
-            if keep {
-                held.push(e.lane);
-            }
-            keep
-        });
+        self.saves.settle_engine(self.snap.as_deref().map(|s| &s.settings));
     }
 
     /// The engine options with a change on top, sent whole.

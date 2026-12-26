@@ -183,7 +183,7 @@ impl AppModel {
     /// window.json again. What is of this window alone (its place, the open torrent, the lock, what
     /// was cleared or hidden) stays.
     pub fn settings_imported(&mut self, cx: &mut Context<Self>) {
-        self.imported += 1;
+        self.saves.imported += 1;
         if !self.is_demo() {
             // A change of the layout still waiting for its save is older than what came.
             self.layout_save = None;
