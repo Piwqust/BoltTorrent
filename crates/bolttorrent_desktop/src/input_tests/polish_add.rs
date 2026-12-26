@@ -53,7 +53,7 @@ fn enter_downloads(cx: &mut TestAppContext) {
         w.keys("enter");
         w.wait(|m| m.gate.is_none());
         let hash = w.read(|m| m.selected.get(Kind::Intake).clone()).expect("the added one");
-        let files = futures::executor::block_on(w.read(|m| m.backend()).files(&hash)).unwrap();
+        let files = futures::executor::block_on(w.read(|m| m.backend()).files().rows(&hash)).unwrap();
         let taken: Vec<u32> = files.iter().filter(|f| f.included).map(|f| f.index).collect();
         assert_eq!(taken, [0, 1], "{look:?}");
 
@@ -285,7 +285,7 @@ fn seasons_are_ticked_and_episodes_found(cx: &mut TestAppContext) {
     w.click_at("g-start");
     w.wait(|m| m.gate.is_none());
     let hash = w.read(|m| m.selected.get(Kind::Intake).clone()).expect("the added one");
-    let files = futures::executor::block_on(w.read(|m| m.backend()).files(&hash)).unwrap();
+    let files = futures::executor::block_on(w.read(|m| m.backend()).files().rows(&hash)).unwrap();
     let taken = files.iter().filter(|f| f.included).count();
     assert_eq!(taken, 14, "two seasons without their third episodes");
 }
@@ -359,7 +359,7 @@ fn several_torrents_are_one_list(cx: &mut TestAppContext) {
             let all = &m.snap.as_ref().unwrap().torrents;
             all.iter().find(|t| t.original_name == "Film.2026").unwrap().info_hash.clone()
         });
-        let files = futures::executor::block_on(w.read(|m| m.backend()).files(&film)).unwrap();
+        let files = futures::executor::block_on(w.read(|m| m.backend()).files().rows(&film)).unwrap();
         assert_eq!(files.iter().filter(|f| f.included).count(), 2, "{look:?}: as picked in it");
         // The one nobody has is still here, to be tried again; the double and the one that is in the
         // list went with the press.

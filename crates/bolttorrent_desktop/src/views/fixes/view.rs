@@ -153,7 +153,7 @@ impl FixesView {
                     return;
                 };
                 for folder in folders {
-                    if let Ok(Some(free)) = b.free_space(&folder).await {
+                    if let Ok(Some(free)) = b.disks().free_space(&folder).await {
                         let _ = this.update(cx, |this, cx| {
                             if this.free.insert(folder, free) != Some(free) {
                                 cx.notify();
@@ -196,7 +196,7 @@ impl FixesView {
                 model.update(cx, |m, cx| trouble::restore_port(m, net, cx));
             }
             Act::FreePort(air) => model.update(cx, |m, cx| {
-                let call = m.backend().set_ports(Some(air), None);
+                let call = m.backend().network().set_ports(Some(air), None);
                 m.act(
                     L("Couldn't change the port", "Не удалось сменить порт"),
                     call,
@@ -222,7 +222,7 @@ impl FixesView {
                 m.open_space(Some(disk), cx);
             }),
             Act::Check(hash) => model.update(cx, |m, cx| {
-                let call = m.backend().recheck(&hash);
+                let call = m.backend().torrents().recheck(&hash);
                 m.act(
                     L("Couldn't start the check", "Не удалось начать проверку"),
                     call,
@@ -232,7 +232,7 @@ impl FixesView {
             }),
             Act::Again(hash) => model.update(cx, |m, cx| again::ask(m, hash, cx)),
             Act::Reveal(folder) => model.update(cx, |m, cx| {
-                let call = m.backend().reveal(&folder);
+                let call = m.backend().disks().reveal(&folder);
                 m.act(
                     L("Couldn't open the folder", "Не удалось открыть папку"),
                     call,

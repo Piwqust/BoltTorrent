@@ -118,7 +118,7 @@ mod tests {
         assert!(state.torrents[..TOLD].iter().all(|t| !t.hist.up.is_empty()));
         assert!(state.torrents[TOLD..].iter().all(|t| t.hist.up.is_empty() && t.hist.peers.is_empty()));
         drop(state);
-        let minutes = futures::executor::block_on(demo.minutes(&all[4999].info_hash)).unwrap();
+        let minutes = futures::executor::block_on(demo.stats().minutes(&all[4999].info_hash)).unwrap();
         assert_eq!(minutes.len(), 30);
     }
 }

@@ -734,7 +734,7 @@ impl GateView {
                 (this.one.id == id && this.one.names.question == question).then(|| {
                     let files = this.one.listed.files.iter().map(|f| (f.index, f.path.clone()));
                     let ending = this.ending(cx);
-                    this.model.read(cx).backend().already_there(folder, files.collect(), ending)
+                    this.model.read(cx).backend().disks().already_there(folder, files.collect(), ending)
                 })
             });
             let Ok(Some(call)) = call else { return };

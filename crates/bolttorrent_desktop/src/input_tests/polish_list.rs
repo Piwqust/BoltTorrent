@@ -459,7 +459,7 @@ fn the_keys_move_the_picked_in_the_queue(cx: &mut TestAppContext) {
     let mut w = list(cx, Scenario::Queue, ViewMode::Table);
     // The paused one stands in the middle of the queue, and under another heading.
     let h = w.named("Project");
-    let call = w.read(|m| m.backend().move_in_queue(&h, 3));
+    let call = w.read(|m| m.backend().torrents().move_in_queue(&h, 3));
     w.update_model(|m, cx| m.act("", call, cx).detach());
     w.frames(2);
     assert_eq!(queue(&mut w)[2..5], ["Tears", "Project", "OpenStreetMap"]);

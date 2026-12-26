@@ -106,7 +106,7 @@ impl GateView {
         self.busy = true;
         cx.notify();
         let model = self.model.clone();
-        let call = model.read(cx).backend().add(req);
+        let call = model.read(cx).backend().torrents().add(req);
         let what = L("Couldn't add the trackers", "Не удалось добавить трекеры");
         let task = self.act(what, call, cx);
         let apart = self.apart;

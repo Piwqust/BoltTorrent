@@ -547,9 +547,9 @@ impl AppModel {
             let first =
                 futures::future::try_join4(
                     b.snapshot(),
-                    b.history(ChartSpan::HalfHour),
-                    b.app_settings(),
-                    b.logs(),
+                    b.stats().history(ChartSpan::HalfHour),
+                    b.settings().app_settings(),
+                    b.journal().logs(),
                 )
                 .await;
             let ok = this.update(cx, |m, cx| match first {
@@ -579,7 +579,7 @@ impl AppModel {
                 cx.background_executor()
                     .timer(Duration::from_secs(60))
                     .await;
-                let Ok(daily) = b.daily().await else { continue };
+                let Ok(daily) = b.stats().daily().await else { continue };
                 let told = this.update(cx, |m, cx| {
                     m.set_daily(daily, cx);
                     m.load_trends(cx);
@@ -616,11 +616,11 @@ impl AppModel {
         }
         self.confirmed_app = Some(app);
         self.log_lines = logs;
-        if let Some(copy) = self.backend.damaged_settings() {
+        if let Some(copy) = self.backend.settings().damaged_settings() {
             self.tell_damaged(copy, cx);
         }
         self.refresh_events(rev, cx);
-        let daily = self.backend.daily();
+        let daily = self.backend.stats().daily();
         let what = L(
             "Couldn't load the daily history",
             "Не удалось загрузить историю по дням",
@@ -633,7 +633,7 @@ impl AppModel {
         })
         .detach();
         self.load_achievements(cx);
-        let update = self.backend.update_view();
+        let update = self.backend.updates().view();
         self.take_update(update, cx);
         if let Some(start) = self.start.take() {
             // What the command line asks to show comes before what was open last time.
@@ -1195,7 +1195,7 @@ mod tests {
     #[test]
     fn samples_extend_the_history() {
         let demo = DemoBackend::without_clock(Default::default());
-        let h = futures::executor::block_on(demo.history(ChartSpan::HalfHour)).unwrap();
+        let h = futures::executor::block_on(demo.stats().history(ChartSpan::HalfHour)).unwrap();
         demo.tick();
         demo.tick();
         let s = futures::executor::block_on(demo.snapshot()).unwrap();

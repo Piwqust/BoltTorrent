@@ -256,7 +256,7 @@ pub fn perform(act: &Act, model: &Entity<AppModel>, window: &mut Window, cx: &mu
         Act::Stats => model.update(cx, |m, cx| m.open_stats(cx)),
         Act::Update => update(model, cx),
         Act::ToApplications => model.update(cx, |m, cx| {
-            let moved = m.backend().move_to_applications();
+            let moved = m.backend().updates().move_to_applications();
             cx.spawn(async move |_, cx: &mut gpui_kit::AsyncApp| match moved.await {
                 Ok(()) => cx.update(|cx| cx.quit()),
                 Err(e) => eprintln!("not moved: {e:#}"),

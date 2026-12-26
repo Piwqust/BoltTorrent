@@ -1,5 +1,5 @@
 //! Where a download goes: the card with the folder, and what the disk says of it
-//! (`Backend::look_at_dir`): whether the ticked files fit, how much is missing, a drive that is
+//! (`DisksApi::look_at_dir`): whether the ticked files fit, how much is missing, a drive that is
 //! away, a folder nothing can be written to.
 
 use std::collections::HashMap;
@@ -60,7 +60,7 @@ impl GateView {
         }
         let (req, folder) = (place.req, self.folder.clone());
         let probe = !place.tried.contains_key(&folder);
-        let call = self.model.read(cx).backend().look_at_dir(&folder, probe);
+        let call = self.model.read(cx).backend().disks().look_at_dir(&folder, probe);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let answer = call.await;
             let _ = this.update(cx, |this, cx| {

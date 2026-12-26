@@ -6,7 +6,7 @@ use crate::views::after::After as _;
 impl AppModel {
     pub(super) fn refresh_events(&mut self, rev: u64, cx: &mut Context<Self>) {
         self.events_rev = Some(rev);
-        let call = self.backend.engine_events();
+        let call = self.backend.journal().engine_events();
         cx.after(call, move |m, result, cx| match result {
             Ok((revision, rows)) if revision >= m.journal_rev => {
                 m.journal_rev = revision;
@@ -30,7 +30,7 @@ impl AppModel {
         if ids.is_empty() {
             return;
         }
-        let call = self.backend.hide_events(ids.clone(), hidden);
+        let call = self.backend.journal().hide_events(ids.clone(), hidden);
         let what = if hidden {
             L("Couldn't clear the log", "Не удалось очистить журнал")
         } else {
@@ -189,7 +189,7 @@ impl AppModel {
             return;
         }
         let news = std::mem::take(&mut self.grown);
-        let call = self.backend.alerts();
+        let call = self.backend.alerts().settings();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             if call.await.is_ok_and(|a| a.show && a.ranks) {
                 let _ = this.update(cx, |m, cx| m.grown_note(news, cx));

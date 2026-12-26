@@ -351,7 +351,7 @@ fn the_bulk_edit_changes_what_was_touched(cx: &mut TestAppContext) {
             category: Some("Linux".into()),
             tags: tags.iter().map(|t| (*t).to_owned()).collect(),
         };
-        m.backend().set_torrents_meta(vec![edit(0, &["old", "iso"]), edit(1, &["old"]), edit(2, &["old"])])
+        m.backend().torrents().set_torrents_meta(vec![edit(0, &["old", "iso"]), edit(1, &["old"]), edit(2, &["old"])])
     });
     w.update_model(|m, cx| m.act("tags", call, cx).detach());
     w.tick_until("tags", |w| of(w, 2).tags == ["old"]);
@@ -376,7 +376,7 @@ fn the_bulk_edit_changes_what_was_touched(cx: &mut TestAppContext) {
         assert_eq!((&now.category, now.share, now.up_limit_kib), (&was.category, was.share, was.up_limit_kib));
     }
     // Opened for the limits they are in sight; an emptied box lifts what was set.
-    let set = w.read(|m| m.backend().set_torrent_limits(&hashes[0], Some(700), None, None));
+    let set = w.read(|m| m.backend().torrents().set_torrent_limits(&hashes[0], Some(700), None, None));
     w.update_model(|m, cx| m.act("limit", set, cx).detach());
     w.tick_until("limited", |w| of(w, 0).up_limit_kib == Some(700));
     let one = vec![hashes[0].clone()];

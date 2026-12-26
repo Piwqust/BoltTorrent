@@ -172,7 +172,7 @@ impl AppModel {
             "Часть сохранённых настроек не прочиталась: вместо них стандартные. Прежний файл сохранён",
         );
         let show = ToastAction::new(L("Show", "Показать"), move |m, cx| {
-            let call = m.backend.reveal(&copy);
+            let call = m.backend.disks().reveal(&copy);
             let what = L("Couldn't open the folder", "Не удалось открыть папку");
             m.act(what, call, cx).detach();
         });

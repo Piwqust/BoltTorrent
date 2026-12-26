@@ -160,7 +160,7 @@ impl SettingsView {
             ),
             cx,
             move |s| s.behaviour = shown.clone(),
-            move |bk| bk.set_engine_behaviour(next),
+            move |bk| bk.settings().set_engine_behaviour(next),
             move |this, cx| this.edit_engine_behaviour(cx, move |b| *b = carry(b, &new, &old)),
         );
     }
@@ -310,7 +310,7 @@ impl SettingsView {
                 this.call(
                     L("Couldn't open the folder", "Не удалось открыть папку"),
                     cx,
-                    move |b| b.reveal(&dir),
+                    move |b| b.disks().reveal(&dir),
                 );
             }
         }));

@@ -31,7 +31,7 @@ fn files_of(w: &mut Win, look: Look, like: &'static str) -> String {
 }
 
 fn rows(w: &mut Win, hash: &str) -> Vec<FileRow> {
-    block_on(w.read(|m| m.backend()).files(hash)).unwrap()
+    block_on(w.read(|m| m.backend()).files().rows(hash)).unwrap()
 }
 
 fn verdict(w: &mut Win, hash: &str, file: usize) -> Option<FileVerdict> {

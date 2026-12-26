@@ -150,7 +150,7 @@ impl RemoveView {
         let names = names_of(model.read(cx), &without);
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             if !with.is_empty() {
-                let result = backend.remove_many(with, true).await;
+                let result = backend.torrents().remove_many(with, true).await;
                 // Those whose files stayed are told by `report_batch`.
                 let gone = result.as_ref().map_or(0, |b| b.done.len() - b.left.len());
                 model.update(cx, |m, cx| {
@@ -162,7 +162,7 @@ impl RemoveView {
             }
             // These can come back, so they are told of by themselves, with the way back.
             if !without.is_empty() {
-                let result = backend.remove_many(without, false).await;
+                let result = backend.torrents().remove_many(without, false).await;
                 model.update(cx, |m, cx| told_removed(m, result, names, cx));
             }
         })

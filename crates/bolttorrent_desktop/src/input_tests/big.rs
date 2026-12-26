@@ -254,7 +254,7 @@ fn the_peer_tables_order_turns_round_and_stays(cx: &mut TestAppContext) {
     show(&mut w, &hash);
     // The addresses drawn, from the top down.
     let order = |w: &mut Win, h: &str| -> Vec<String> {
-        let peers = futures::executor::block_on(b.peers(h)).unwrap();
+        let peers = futures::executor::block_on(b.swarm().peers(h)).unwrap();
         let mut v: Vec<(i32, String)> = peers
             .into_iter()
             .filter_map(|p| {
@@ -317,7 +317,7 @@ fn with_results(cx: &mut TestAppContext, n: usize) -> Win {
         tabs: vec![tab],
         ..Default::default()
     };
-    futures::executor::block_on(b.set_search_session(session)).unwrap();
+    futures::executor::block_on(b.search().set_session(session)).unwrap();
     let mut w = open_on(cx, Look::Tablo, b, Prefs::default(), StartOptions::default());
     w.update_model(|m, cx| m.open_search(true, cx));
     w.frames(4);

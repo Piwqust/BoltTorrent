@@ -199,7 +199,7 @@ fn the_first_day_and_the_empty_demo_have_only_today() {
 #[test]
 fn the_demo_has_earned_some_awards_and_not_others() {
     let d = demo(Scenario::Normal);
-    let list = d.achievements().now_or_never_result().unwrap();
+    let list = d.achievements().list().now_or_never_result().unwrap();
     assert_eq!(list.len(), bolttorrent_services::RULES.len());
     let earned = list.iter().filter(|s| s.earned()).count();
     assert!((10..30).contains(&earned), "{earned} earned");
@@ -227,26 +227,26 @@ fn helpers_read_addresses_like_the_mock() {
 #[test]
 fn the_session_pause_is_the_engines_state_not_the_torrents() {
     let d = demo(Scenario::Normal);
-    assert!(!d.session_paused(None));
-    d.pause_session(Some(Kind::Intake), true)
+    assert!(!d.torrents().session_paused(None));
+    d.torrents().pause_session(Some(Kind::Intake), true)
         .now_or_never_result()
         .unwrap();
-    assert!(d.session_paused(Some(Kind::Intake)) && d.session_paused(None));
-    assert!(!d.session_paused(Some(Kind::Air)));
+    assert!(d.torrents().session_paused(Some(Kind::Intake)) && d.torrents().session_paused(None));
+    assert!(!d.torrents().session_paused(Some(Kind::Air)));
     // nothing waits for the pause any more (every torrent of the tab removed or paused by
     // hand): the session is still paused, as in the engine
     for x in d.state.lock().torrents.iter_mut() {
         x.t.pause_reason = Some(PauseReason::Manual);
     }
-    assert!(d.session_paused(Some(Kind::Intake)));
-    d.pause_session(None, false).now_or_never_result().unwrap();
-    assert!(!d.session_paused(None));
+    assert!(d.torrents().session_paused(Some(Kind::Intake)));
+    d.torrents().pause_session(None, false).now_or_never_result().unwrap();
+    assert!(!d.torrents().session_paused(None));
     // pausing with nothing running still pauses it
     let empty = demo(Scenario::Empty);
     empty
-        .pause_session(Some(Kind::Air), true)
+        .torrents().pause_session(Some(Kind::Air), true)
         .now_or_never_result()
         .unwrap();
-    assert!(empty.session_paused(Some(Kind::Air)));
-    assert!(!empty.session_paused(Some(Kind::Intake)));
+    assert!(empty.torrents().session_paused(Some(Kind::Air)));
+    assert!(!empty.torrents().session_paused(Some(Kind::Intake)));
 }

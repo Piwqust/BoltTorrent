@@ -390,7 +390,7 @@ impl DetailsView {
                     let folder = folder.clone();
                     this.fire(
                         L("Couldn't open the folder", "Не удалось открыть папку"),
-                        move |b| b.reveal(&folder),
+                        move |b| b.disks().reveal(&folder),
                         cx,
                     );
                 }),

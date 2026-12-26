@@ -77,7 +77,7 @@ impl SettingsView {
         let there = self.is_there(
             folder,
             move |b| {
-                let free = b.free_space(&asked);
+                let free = b.disks().free_space(&asked);
                 Box::pin(async move { free.await.map(|f| f.is_some()) })
             },
             cx,
@@ -94,7 +94,7 @@ impl SettingsView {
     /// What to say of a command line whose program is gone.
     pub(super) fn program_gone(&mut self, command: &str, cx: &mut Context<Self>) -> Option<String> {
         let asked = command.to_owned();
-        let there = self.is_there(command, move |b| b.program_there(&asked), cx);
+        let there = self.is_there(command, move |b| b.disks().program_there(&asked), cx);
         (!there).then(|| {
             L(
                 "This program is not there any more. Choose it again.",

@@ -55,7 +55,7 @@ impl PluginsDialog {
         if let Some(v) = self.view.as_mut() {
             v.settings = s.clone();
         }
-        let call = self.model.read(cx).backend().set_plugin_settings(s);
+        let call = self.model.read(cx).backend().search().set_plugin_settings(s);
         self.model
             .update(cx, |m, cx| {
                 m.act(L("Couldn't save the setting", "Не удалось сохранить настройку"), call, cx)
@@ -68,7 +68,7 @@ impl PluginsDialog {
         let Some(list) = self.indexers.as_mut() else { return };
         let Some(x) = list.get_mut(i) else { return };
         x.enabled = on;
-        let call = self.model.read(cx).backend().set_indexers(list.clone());
+        let call = self.model.read(cx).backend().search().set_indexers(list.clone());
         self.model
             .update(cx, |m, cx| {
                 m.act(L("Couldn't change the source", "Не удалось изменить место поиска"), call, cx)

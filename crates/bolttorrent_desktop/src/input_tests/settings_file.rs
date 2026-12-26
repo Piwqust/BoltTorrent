@@ -191,10 +191,10 @@ fn an_open_page_reads_the_settings_again(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.open_settings(true, Some(SettingsSection::Rss), cx));
     w.tick_until("the page", |w| w.drawn("set-rss-max"));
     w.scroll_to("set-rss-max");
-    let before = backend.rss_options();
+    let before = backend.rss().options();
     let mut options = futures::executor::block_on(before).unwrap();
     options.max_articles = 777;
-    futures::executor::block_on(backend.set_rss_options(options)).unwrap();
+    futures::executor::block_on(backend.rss().set_options(options)).unwrap();
     let shows = |w: &mut Win| {
         let boxes = w.boxes_on_screen();
         boxes.iter().any(|(b, _)| b.value(&mut w.cx) == "777")

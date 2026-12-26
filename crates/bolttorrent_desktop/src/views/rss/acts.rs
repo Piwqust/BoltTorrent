@@ -74,7 +74,7 @@ impl RssView {
         let b = self.model.read(cx).backend();
         let era = self.era;
         let call: Call<(Vec<RssFeed>, Vec<RssItem>, Vec<String>)> = Box::pin(
-            futures::future::try_join3(b.rss_feeds(), b.rss_items(None), b.rss_folders()),
+            futures::future::try_join3(b.rss().feeds(), b.rss().items(None), b.rss().folders()),
         );
         self.run(
             L("Couldn't read the feeds", "Не удалось прочитать ленты"),
@@ -155,7 +155,7 @@ impl RssView {
         } else {
             L("Couldn't refresh the feeds", "Не удалось обновить ленты")
         };
-        let call = self.model.read(cx).backend().rss_refresh(id);
+        let call = self.model.read(cx).backend().rss().refresh(id);
         self.run(what, call, cx, |this, _, _| this.refreshing = None);
         cx.notify();
     }
@@ -175,7 +175,7 @@ impl RssView {
             .model
             .read(cx)
             .backend()
-            .rss_set_feed(&id, name, enabled);
+            .rss().set_feed(&id, name, enabled);
         self.run(what, call, cx, move |this, ok, _| {
             // Not saved: the tick goes back to what the engine has.
             if ok.is_none()
@@ -190,7 +190,7 @@ impl RssView {
     pub(super) fn remove(&mut self, id: String, name: String, cx: &mut Context<Self>) {
         self.confirm = None;
         let what = Lf!("Couldn't remove \u{201c}{name}\u{201d}", "Не удалось удалить «{name}»");
-        let call = self.model.read(cx).backend().rss_remove_feed(&id);
+        let call = self.model.read(cx).backend().rss().remove_feed(&id);
         self.run(what, call, cx, move |this, ok, cx| {
             if ok.is_none() {
                 return;
@@ -221,7 +221,7 @@ impl RssView {
             .model
             .read(cx)
             .backend()
-            .rss_add_feed(url, None);
+            .rss().add_feed(url, None);
         self.run(
             L("Couldn't add the feed", "Не удалось добавить ленту"),
             call,
@@ -253,7 +253,7 @@ impl RssView {
 
     /// A change of the list (folders, order, read marks); the list is read again after it.
     pub(super) fn feed_op(&mut self, op: FeedOp, cx: &mut Context<Self>) {
-        let call = self.model.read(cx).backend().rss_feed_op(op);
+        let call = self.model.read(cx).backend().rss().feed_op(op);
         self.run(
             L(
                 "Couldn't change the feed list",
@@ -305,7 +305,7 @@ impl RssView {
                     .model
                     .read(cx)
                     .backend()
-                    .rss_set_feed(&id, name, f.enabled);
+                    .rss().set_feed(&id, name, f.enabled);
                 self.run(
                     L("Couldn't rename the feed", "Не удалось переименовать ленту"),
                     call,
@@ -320,7 +320,7 @@ impl RssView {
                     });
                     return;
                 }
-                let call = self.model.read(cx).backend().rss_set_feed_url(&id, name);
+                let call = self.model.read(cx).backend().rss().set_feed_url(&id, name);
                 self.run(
                     L("Couldn't change the address", "Не удалось изменить адрес"),
                     call,

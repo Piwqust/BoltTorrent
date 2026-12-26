@@ -179,7 +179,7 @@ impl ReplaceTrackersView {
         }
         let model = self.model.clone();
         let task = model.update(cx, |m, cx| {
-            let call = m.backend().replace_trackers(hashes, from.clone(), to);
+            let call = m.backend().swarm().replace_trackers(hashes, from.clone(), to);
             m.act(L("Couldn't replace the addresses", "Не удалось заменить адреса"), call, cx)
         });
         // One request at a time: a second Enter while the first is on its way sends nothing.

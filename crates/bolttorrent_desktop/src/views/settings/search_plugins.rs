@@ -1,6 +1,6 @@
 //! Settings → Search, before the Torznab indexers: the search plugins (their dialog), the
 //! Python that runs them, the query history's length and what the search tabs keep between
-//! restarts, as the rows of two groups (`ui`). The values come from `Backend::search_plugins`
+//! restarts, as the rows of two groups (`ui`). The values come from `SearchApi::plugins`
 //! when the section opens (or a search starts) and go back with `set_plugin_settings`; the
 //! toast's «Отменить» puts the fields that changed back.
 
@@ -67,7 +67,7 @@ impl SettingsView {
     fn read_plugins(&mut self, again: bool, cx: &mut Context<Self>) {
         self.plug.gen_ += 1;
         let gen_ = self.plug.gen_;
-        let call = self.model.read(cx).backend().search_plugins(again);
+        let call = self.model.read(cx).backend().search().plugins(again);
         cx.after_ok(call, move |this, v, cx| {
             if this.plug.gen_ == gen_ {
                 this.plug.view = Some(v);
@@ -111,7 +111,7 @@ impl SettingsView {
                     "Couldn't save the search settings",
                     "Не удалось сохранить настройки поиска",
                 ),
-                b.set_plugin_settings(send),
+                b.search().set_plugin_settings(send),
                 cx,
             )
         });

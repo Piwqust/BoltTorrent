@@ -240,7 +240,7 @@ impl SettingsView {
             }
             let what = L("Couldn't change the share limits", "Не удалось сменить пределы раздачи");
             let done = this.model.update(cx, |m, cx| {
-                let call = m.backend().follow_category(&name);
+                let call = m.backend().settings().follow_category(&name);
                 m.act(what, call, cx)
             });
             cx.after_ok(done, move |this, had: Vec<OwnLimits>, cx| {
@@ -257,7 +257,7 @@ impl SettingsView {
                     ],
                 );
                 let undo = move |this: &mut Self, cx: &mut Context<Self>| {
-                    this.call(what, cx, |b| b.restore_own_limits(had));
+                    this.call(what, cx, |b| b.settings().restore_own_limits(had));
                 };
                 this.show_saved(Some(said.into()), true, Box::new(undo), cx);
             });
@@ -285,14 +285,14 @@ impl SettingsView {
             L("Couldn't save the categories", "Не удалось сохранить категории"),
             cx,
             move |s| s.categories = shown.clone(),
-            move |b| b.set_categories(sent),
+            move |b| b.settings().set_categories(sent),
             move |this, cx| {
                 let back = old.clone();
                 this.change_engine(
                     L("Couldn't save the categories", "Не удалось сохранить категории"),
                     cx,
                     move |s| s.categories = back.clone(),
-                    move |b| b.set_categories(old),
+                    move |b| b.settings().set_categories(old),
                     |_, _| {},
                 );
             },

@@ -299,7 +299,7 @@ impl SettingsView {
                 ),
                 cx,
                 move |s| s.default_ratio_limit = r,
-                move |b| b.set_default_ratio(r),
+                move |b| b.settings().set_default_ratio(r),
                 move |this, cx| this.set_ratio(old, cx),
             )
         });

@@ -761,7 +761,7 @@ impl DetailsView {
                         "Couldn't change the priority",
                         "Не удалось сменить приоритет",
                     ),
-                    move |b| b.set_file_priority(&h, vec![idx], to),
+                    move |b| b.files().set_file_priority(&h, vec![idx], to),
                     cx,
                 );
                 cx.spawn(
@@ -825,7 +825,7 @@ impl DetailsView {
                     let h = h.clone();
                     this.fire(
                         L("Couldn't open the player", "Не удалось открыть плеер"),
-                        move |b| b.open_in_player(&h, Some(idx)),
+                        move |b| b.files().open_in_player(&h, Some(idx)),
                         cx,
                     );
                 })),

@@ -423,7 +423,7 @@ fn a_folder_being_removed_goes_with_the_app(cx: &mut TestAppContext) {
     let folder = rss.read_with(cx, |r, _| r.folders[0].clone());
     ui.act(cx, |_, cx| rss.update(cx, |r, cx| r.remove_folder(folder.clone(), cx)));
     let backend = ui.model(cx).read_with(cx, |m, _| m.backend());
-    let left = || futures::executor::block_on(backend.rss_folders()).unwrap();
+    let left = || futures::executor::block_on(backend.rss().folders()).unwrap();
     assert!(left().contains(&folder), "«Undo» is still offered");
     cx.quit();
     assert!(!left().contains(&folder));

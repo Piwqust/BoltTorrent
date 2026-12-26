@@ -721,7 +721,7 @@ impl DetailsView {
                     let f = folder.clone();
                     this.fire(
                         L("Couldn't open the folder", "Не удалось открыть папку"),
-                        move |b| b.reveal(&f),
+                        move |b| b.disks().reveal(&f),
                         cx,
                     );
                 }))
@@ -734,7 +734,7 @@ impl DetailsView {
                     let h = h.clone();
                     this.fire(
                         L("Couldn't start the player", "Не удалось открыть плеер"),
-                        move |b| b.open_in_player(&h, None),
+                        move |b| b.files().open_in_player(&h, None),
                         cx,
                     );
                 }))
@@ -746,7 +746,7 @@ impl DetailsView {
                     let h = h.clone();
                     this.fire(
                         L("Couldn't start the check", "Не удалось начать проверку"),
-                        move |b| b.recheck(&h),
+                        move |b| b.torrents().recheck(&h),
                         cx,
                     );
                 }))
@@ -848,7 +848,7 @@ impl DetailsView {
                         let f = f.clone();
                         this.fire(
                             L("Couldn't open the folder", "Не удалось открыть папку"),
-                            move |b| b.reveal(&f),
+                            move |b| b.disks().reveal(&f),
                             cx,
                         );
                     }))

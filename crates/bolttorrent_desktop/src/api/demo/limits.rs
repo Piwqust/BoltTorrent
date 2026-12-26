@@ -3,7 +3,7 @@
 
 use anyhow::bail;
 
-use super::{Call, DemoBackend, State};
+use super::{Call, DemoCalls, State};
 use crate::api::{
     AutoAssign, CategoryRules, EngineSettings, Hits, Kind, LimitChoice, Origin, Origins,
     OwnLimits, PauseReason, PeerRules, SeedLimits, ShareAction, ShareSettings, ShareTry, StateName, Torrent, TorrentTry,
@@ -142,7 +142,7 @@ fn due(t: &Torrent) -> Option<ShareAction> {
     (t.kind == Kind::Intake && t.finished && got && t.share_action.removes()).then_some(t.share_action)
 }
 
-impl DemoBackend {
+impl DemoCalls {
     pub(super) fn demo_would_remove_these(&self, limits: Vec<TorrentTry>) -> Call<Vec<(String, bool)>> {
         self.now(|s| {
             let mut out = Vec::new();

@@ -31,7 +31,7 @@ fn plain(name: &str) -> String {
 impl SearchView {
     /// Reads which names the feeds have, away from the window's thread.
     pub(super) fn read_fed(&mut self, cx: &mut Context<Self>) {
-        let call = self.model.read(cx).backend().rss_items(None);
+        let call = self.model.read(cx).backend().rss().items(None);
         let task = cx.background_spawn(async move {
             let mut fed: HashMap<String, Vec<String>> = HashMap::new();
             for x in call.await.unwrap_or_default() {

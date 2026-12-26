@@ -263,7 +263,7 @@ fn what_is_added_without_asking_opens_nothing(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.set_mode(Kind::Intake, cx));
     let mut adding = w.read(|m| m.snap.as_ref().unwrap().settings.adding.clone());
     adding.show_dialog = false;
-    let call = w.read(|m| m.backend().set_adding(adding));
+    let call = w.read(|m| m.backend().settings().set_adding(adding));
     w.update_model(|m, cx| m.act("", call, cx).detach());
     w.wait(|m| !m.snap.as_ref().unwrap().settings.adding.show_dialog);
     // The demo's Settings ask for a notification of every torrent: that one comes from the engine.
@@ -271,9 +271,9 @@ fn what_is_added_without_asking_opens_nothing(cx: &mut TestAppContext) {
     w.launched(&["C:\\Users\\you\\Downloads\\Debian 13.torrent"]);
     w.tick_until("it is added", |w| w.read(|m| m.snap.as_ref().unwrap().torrents.len()) == had + 1);
     assert_eq!(TOLD.take(), Vec::<String>::new());
-    let mut alerts = futures::executor::block_on(w.read(|m| m.backend().alerts())).unwrap();
+    let mut alerts = futures::executor::block_on(w.read(|m| m.backend().alerts().settings())).unwrap();
     alerts.added = false;
-    futures::executor::block_on(w.read(|m| m.backend().set_alerts(alerts, None))).unwrap();
+    futures::executor::block_on(w.read(|m| m.backend().alerts().set_settings(alerts, None))).unwrap();
     w.launched(&[FILE]);
     w.tick_until("a notification", |_| TOLD.with_borrow(|t| !t.is_empty()));
     let words = L("Added: Fedora-Workstation-Live-43", "Добавлено: Fedora-Workstation-Live-43");

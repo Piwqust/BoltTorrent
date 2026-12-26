@@ -1,7 +1,7 @@
 //! The demo engine's session pause and Behaviour options: the made-up torrents stop and come
 //! back the engine's way (only what the pause stopped starts again).
 
-use super::{Call, DemoBackend, State};
+use super::{Call, DemoCalls, State};
 use crate::api::{EngineBehaviour, Kind, PauseReason, StateName};
 
 impl State {
@@ -54,7 +54,7 @@ impl State {
     }
 }
 
-impl DemoBackend {
+impl DemoCalls {
     pub(super) fn demo_session_paused(&self, kind: Option<Kind>) -> bool {
         self.state.lock().session_paused(kind)
     }

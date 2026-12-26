@@ -182,7 +182,7 @@ impl PluginsDialog {
             let call = this
                 .going
                 .take()
-                .map(|(plugin, _)| this.model.read(cx).backend().uninstall_plugin(&plugin.id));
+                .map(|(plugin, _)| this.model.read(cx).backend().search().uninstall_plugin(&plugin.id));
             async move {
                 if let Some(call) = call {
                     let _ = call.await;
@@ -232,7 +232,7 @@ impl PluginsDialog {
     fn load(&mut self, fresh_python: bool, cx: &mut Context<Self>) {
         let b = self.model.read(cx).backend();
         let call: Call<(PluginsView, Vec<Indexer>)> =
-            Box::pin(futures::future::try_join(b.search_plugins(fresh_python), b.indexers()));
+            Box::pin(futures::future::try_join(b.search().plugins(fresh_python), b.search().indexers()));
         let task = self.model.update(cx, |m, cx| {
             m.act(
                 L(
@@ -266,7 +266,7 @@ impl PluginsDialog {
         {
             p.enabled = on;
         }
-        let call = self.model.read(cx).backend().set_plugin_enabled(&id, on);
+        let call = self.model.read(cx).backend().search().set_plugin_enabled(&id, on);
         let task = self.model.update(cx, |m, cx| {
             m.act(
                 L("Couldn't change the plugin", "Не удалось изменить плагин"),
@@ -320,7 +320,7 @@ impl PluginsDialog {
     }
 
     fn uninstall(&mut self, plugin: SearchPlugin, cx: &mut Context<Self>) {
-        let call = self.model.read(cx).backend().uninstall_plugin(&plugin.id);
+        let call = self.model.read(cx).backend().search().uninstall_plugin(&plugin.id);
         let task = self.model.update(cx, |m, cx| {
             m.act(
                 L("Couldn't uninstall the plugin", "Не удалось удалить плагин"),
@@ -369,7 +369,7 @@ impl PluginsDialog {
         if let Some(v) = self.view.as_mut() {
             v.settings.warned = true;
             let s: PluginSettings = v.settings.clone();
-            let call = self.model.read(cx).backend().set_plugin_settings(s);
+            let call = self.model.read(cx).backend().search().set_plugin_settings(s);
             self.model
                 .update(cx, |m, cx| {
                     m.act(
@@ -453,7 +453,7 @@ impl PluginsDialog {
                 if here.is_err() {
                     return;
                 }
-                let got = backend.install_plugin(source.clone()).await;
+                let got = backend.search().install_plugin(source.clone()).await;
                 results.push((source, got));
             }
             let _ = this.update(cx, |this, cx| this.installed(results, box_rest, cx));
@@ -528,7 +528,7 @@ impl PluginsDialog {
 
     fn check_updates(&mut self, cx: &mut Context<Self>) {
         self.busy = true;
-        let call = self.model.read(cx).backend().update_plugins();
+        let call = self.model.read(cx).backend().search().update_plugins();
         let task = self.model.update(cx, |m, cx| {
             m.act(
                 L(
@@ -574,7 +574,7 @@ impl PluginsDialog {
                         python_path: path,
                         ..v.settings.clone()
                     };
-                    let call = this.model.read(cx).backend().set_plugin_settings(s);
+                    let call = this.model.read(cx).backend().search().set_plugin_settings(s);
                     let task = this.model.update(cx, |m, cx| {
                         m.act(
                             L(
@@ -852,7 +852,7 @@ mod tests {
             ui.act(cx, |_, cx| view.update(cx, |v, cx| v.remove(first.clone(), cx)));
             let backend = model.read_with(cx, |m, _| m.backend());
             cx.quit();
-            let left = futures::executor::block_on(backend.search_plugins(false)).unwrap();
+            let left = futures::executor::block_on(backend.search().plugins(false)).unwrap();
             assert!(left.plugins.iter().all(|p| p.id != first.id), "gone with the app");
         }
     }

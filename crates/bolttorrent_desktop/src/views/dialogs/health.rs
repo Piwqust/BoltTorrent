@@ -71,7 +71,7 @@ impl HealthView {
     fn ask(&mut self, cx: &mut Context<Self>) {
         let backend = self.model.read(cx).backend();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            if let Ok(s) = backend.session_stats().await {
+            if let Ok(s) = backend.stats().session_stats().await {
                 let _ = this.update(cx, |v, cx| v.take(s, cx));
             }
         })
@@ -94,7 +94,7 @@ impl HealthView {
         let backend = self.model.read(cx).backend();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
-                let got = backend.session_stats().await.ok();
+                let got = backend.stats().session_stats().await.ok();
                 let open = this.update(cx, |v, cx| {
                     let open = v.model.read(cx).health_open;
                     if let Some(s) = got {
@@ -636,7 +636,7 @@ impl Render for HealthView {
                 events: &m.events,
                 stats: self.stats.as_ref(),
                 needs_adapter: m.needs_adapter(),
-                paused: m.backend().session_paused(Some(Kind::Air)),
+                paused: m.backend().torrents().session_paused(Some(Kind::Air)),
                 now,
             })
         });

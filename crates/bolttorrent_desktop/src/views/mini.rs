@@ -695,7 +695,7 @@ impl Render for MiniView {
                         };
                         tool("mini-pause", icon, hint)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                let all = |b: &Arc<dyn Backend>| b.pause_all(scope, pause);
+                                let all = |b: &Arc<dyn Backend>| b.torrents().pause_all(scope, pause);
                                 actions::batch(&this.model, actions::pause_what(pause), all, None, cx);
                             }))
                     }))

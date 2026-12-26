@@ -1,5 +1,5 @@
 //! Settings → Access → Web UI: the qBittorrent-compatible Web UI and WebAPI (qBittorrent 5.3's
-//! Options → Web UI), as groups of «Группы» rows. The values come from `Backend::webui` when
+//! Options → Web UI), as groups of «Группы» rows. The values come from `NetworkApi::webui` when
 //! Access opens and go back with `set_webui`; each save says `saved`, so the toast offers
 //! «Отменить» (not for a password: it is write-only, kept by the app only as a PBKDF2 hash, or
 //! encrypted for the DynDNS service, and there is nothing to put back).

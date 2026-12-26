@@ -172,7 +172,7 @@ pub async fn add_found(
         if p.already.is_some() && !merges_into(&p, merge) {
             return Ok((p, None));
         }
-        let hash = b.add(req).await?;
+        let hash = b.torrents().add(req).await?;
         Ok((p, Some(hash)))
     }
     .await;

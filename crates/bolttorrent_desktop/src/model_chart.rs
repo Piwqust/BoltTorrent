@@ -79,7 +79,7 @@ impl AppModel {
         let Some(long) = span.filter(|s| self.history_of(*s).is_none()) else {
             return self.show_chart(at, span, cx);
         };
-        let call = self.backend().history(long);
+        let call = self.backend().stats().history(long);
         cx.after(call, move |m, got, cx| {
             if m.chart_turn != turn {
                 return;
@@ -133,7 +133,7 @@ impl AppModel {
     /// to count), and when the clock was set back.
     pub(crate) fn load_trends(&mut self, cx: &mut Context<Self>) {
         for span in self.long_spans() {
-            let call = self.backend().history(span);
+            let call = self.backend().stats().history(span);
             cx.after_ok(call, move |m, h, cx| {
                 if !m.long_spans().contains(&span) {
                     return;

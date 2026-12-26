@@ -128,7 +128,7 @@ impl SettingsView {
     // ---- what the page is made of ------------------------------------------------------------
 
     pub(super) fn load_vpns(&mut self, cx: &mut Context<Self>) {
-        let call = self.model.read(cx).backend().vpns();
+        let call = self.model.read(cx).backend().vpn().view();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let got = call.await;
             let _ = this.update(cx, |this, cx| {
@@ -149,7 +149,7 @@ impl SettingsView {
         if std::mem::replace(&mut self.vpn.looking, true) {
             return;
         }
-        let call = self.model.read(cx).backend().look_for_vpns();
+        let call = self.model.read(cx).backend().vpn().look();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let _ = call.await;
             let _ = this.update(cx, |this, cx| {
@@ -196,7 +196,7 @@ impl SettingsView {
         self.vpn.busy = Some(Try { way: way.clone(), name: name.clone(), scope, same, stopped: false });
         self.vpn.error = None;
         cx.notify();
-        let call = self.model.read(cx).backend().use_vpn(way.clone(), scope);
+        let call = self.model.read(cx).backend().vpn().use_vpn(way.clone(), scope);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let done = call.await;
             let _ = this.update(cx, |this, cx| {
@@ -261,7 +261,7 @@ impl SettingsView {
     fn stop_trying(&mut self, cx: &mut Context<Self>) {
         if let Some(t) = self.vpn.busy.as_mut() {
             t.stopped = true;
-            drop(self.model.read(cx).backend().give_up_vpn());
+            drop(self.model.read(cx).backend().vpn().give_up());
             cx.notify();
         }
     }
@@ -273,7 +273,7 @@ impl SettingsView {
             if air {
                 this.model.update(cx, |m, cx| m.set_air(false, cx));
             }
-            let call = this.model.read(cx).backend().undo_vpn();
+            let call = this.model.read(cx).backend().vpn().undo();
             this.after_vpn(L("Couldn't undo it", "Не удалось отменить"), call, cx, |this, cx| this.look_for_vpns(cx));
         };
         self.show_saved(Some(said.into()), true, Box::new(undo), cx);
@@ -322,7 +322,7 @@ impl SettingsView {
 
     fn leave_vpn(&mut self, cx: &mut Context<Self>) {
         self.vpn.error = None;
-        let call = self.model.read(cx).backend().leave_vpn();
+        let call = self.model.read(cx).backend().vpn().leave();
         self.after_vpn(L("Couldn't turn the VPN off", "Не удалось отключить VPN"), call, cx, |this, cx| {
             this.said(L("The VPN is off", "VPN отключён").to_owned(), false, cx);
             this.look_for_vpns(cx);
@@ -331,7 +331,7 @@ impl SettingsView {
 
     /// The trash. The key goes with it, and comes back with «Отменить».
     fn remove_vpn(&mut self, way: &VpnWay, cx: &mut Context<Self>) {
-        let call = self.model.read(cx).backend().remove_vpn(way.id.clone());
+        let call = self.model.read(cx).backend().vpn().remove(way.id.clone());
         let said = Lf!("{name} removed", "«{name}» удалён", name = way.name);
         self.after_vpn(L("Couldn't remove the VPN", "Не удалось удалить VPN"), call, cx, move |this, cx| this.said(said, false, cx));
     }
@@ -363,7 +363,7 @@ impl SettingsView {
     }
 
     pub(super) fn add_vpn_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let call = self.model.read(cx).backend().add_vpn_file(path);
+        let call = self.model.read(cx).backend().vpn().add_file(path);
         self.add_vpn(call, cx);
     }
 
@@ -377,7 +377,7 @@ impl SettingsView {
             f.state.update(cx, |s, cx| s.set_value("", window, cx));
         }
         let back = typed.clone();
-        let call = self.model.read(cx).backend().add_vpn_proxy(typed);
+        let call = self.model.read(cx).backend().vpn().add_proxy(typed);
         let mut win = window.to_async(cx);
         cx.spawn(async move |this: WeakEntity<Self>, _: &mut AsyncApp| {
             let got = call.await;
@@ -418,7 +418,7 @@ impl SettingsView {
         let Some(way) = self.vpn.rename.take() else { return };
         let name = self.text_of(Key::VpnName, cx).trim().to_owned();
         if enter && !name.is_empty() {
-            let call = self.model.read(cx).backend().rename_vpn(way, name);
+            let call = self.model.read(cx).backend().vpn().rename(way, name);
             self.after_vpn(L("Couldn't rename the VPN", "Не удалось переименовать VPN"), call, cx, |_, _| {});
         }
         cx.notify();

@@ -166,7 +166,7 @@ impl DetailsView {
                 Box::new(move |this, cx| {
                     let h = h.clone();
                     let what = L("Couldn't stop the check", "Не удалось остановить проверку");
-                    this.fire(what, move |b| b.stop_file_check(&h), cx);
+                    this.fire(what, move |b| b.files().stop_file_check(&h), cx);
                 }),
             );
         } else if check_files::can_check(t) && !named.is_empty() {

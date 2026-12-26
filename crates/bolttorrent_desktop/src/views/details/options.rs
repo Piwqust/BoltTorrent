@@ -343,7 +343,7 @@ impl DetailsView {
         let h = t.info_hash.clone();
         let task = self.call(
             L("Couldn't save the change", "Не удалось сохранить изменение"),
-            move |b| b.set_torrent_meta(&h, m.0, m.1, m.2),
+            move |b| b.torrents().set_torrent_meta(&h, m.0, m.1, m.2),
             cx,
         );
         self.when_saved(t, f, task, cx);
@@ -357,7 +357,7 @@ impl DetailsView {
         let h = t.info_hash.clone();
         let task = self.call(
             L("Couldn't set the limits", "Не удалось задать пределы"),
-            move |b| b.set_torrent_limits(&h, l.1, l.0, l.2),
+            move |b| b.torrents().set_torrent_limits(&h, l.1, l.0, l.2),
             cx,
         );
         self.when_saved(t, f, task, cx);
@@ -440,7 +440,7 @@ impl DetailsView {
                 "Couldn't switch automatic management",
                 "Не удалось переключить автоуправление",
             ),
-            move |b| b.set_auto_tmm(&h, on),
+            move |b| b.torrents().set_auto_tmm(&h, on),
             cx,
         );
     }
@@ -776,7 +776,7 @@ impl DetailsView {
                             "Couldn't change forced start",
                             "Не удалось изменить принудительный запуск",
                         ),
-                        move |b| b.set_forced(&h, !on),
+                        move |b| b.torrents().set_forced(&h, !on),
                         cx,
                     );
                 }))
@@ -798,7 +798,7 @@ impl DetailsView {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let h = h.clone();
-                    this.fire(what, move |b| b.set_sequential(&h, !on), cx);
+                    this.fire(what, move |b| b.torrents().set_sequential(&h, !on), cx);
                 }))
                 .into_any_element(),
             );
@@ -815,7 +815,7 @@ impl DetailsView {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let h = h.clone();
-                    this.fire(what, move |b| b.set_first_last_pieces(&h, !on), cx);
+                    this.fire(what, move |b| b.torrents().set_first_last_pieces(&h, !on), cx);
                 }))
                 .into_any_element(),
             );

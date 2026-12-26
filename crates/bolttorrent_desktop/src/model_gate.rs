@@ -64,7 +64,7 @@ impl AppModel {
         if !self.shown {
             #[cfg(test)]
             TOLD.with_borrow_mut(|told| told.push(text.to_owned()));
-            self.backend().tell(text.to_owned());
+            self.backend().alerts().tell(text.to_owned());
         }
     }
 }

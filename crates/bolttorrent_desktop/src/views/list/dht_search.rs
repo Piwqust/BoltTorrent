@@ -36,7 +36,7 @@ pub(super) fn run<V: 'static>(model: &Entity<AppModel>, hashes: Vec<String>, cx:
         let mut running = Vec::new();
         let mut errors = Vec::new();
         for h in &hashes {
-            match b.search_dht(h).await {
+            match b.swarm().search_dht(h).await {
                 Ok(DhtSearch { result, line }) => {
                     said.push(result);
                     running.extend(line.map(|line| (h.clone(), line)));
@@ -79,7 +79,7 @@ async fn end_of(
     cx: &mut AsyncApp,
 ) -> Option<(u64, u64)> {
     for _ in 0..ASK_TIMES {
-        let lines = b.torrent_log(hash, None, Some(line)).await.ok()?;
+        let lines = b.journal().torrent_log(hash, None, Some(line)).await.ok()?;
         let end = lines.iter().find_map(|l| match l.event {
             LogEvent::Session(JournalEvent::DhtSearchEnded { found, new }) => {
                 Some((u64::from(found), u64::from(new)))

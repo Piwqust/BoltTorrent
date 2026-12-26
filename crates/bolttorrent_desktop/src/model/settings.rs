@@ -59,7 +59,7 @@ impl AppModel {
             SpeedMode::Quiet => SpeedMode::Full,
         };
         let quiet_bps = u64::from(s.settings.quiet_up_kib()) * 1024;
-        let call = self.backend.set_speed_mode(next);
+        let call = self.backend.network().set_speed_mode(next);
         let task = self.act(
             L(
                 "Couldn't switch upload speed mode",
@@ -120,8 +120,8 @@ impl AppModel {
                 }
             },
             move |b| {
-                let limits = b.set_limits(u, d);
-                let mode = mode.map(|m| b.set_speed_mode(m));
+                let limits = b.network().set_limits(u, d);
+                let mode = mode.map(|m| b.network().set_speed_mode(m));
                 Box::pin(async move {
                     limits.await?;
                     match mode {
@@ -172,7 +172,7 @@ impl AppModel {
             move |b, h| {
                 let (u, d, peers) = keep[h];
                 let (u, d) = if up { (kib, d) } else { (u, kib) };
-                b.set_torrent_limits(h, u, d, peers)
+                b.torrents().set_torrent_limits(h, u, d, peers)
             },
             None,
             cx,
@@ -213,7 +213,7 @@ impl AppModel {
         if self.app_in_flight || self.app_dirty {
             return;
         }
-        let call = self.backend.app_settings();
+        let call = self.backend.settings().app_settings();
         cx.after_ok(call, move |m, fresh, cx| {
             if m.app_in_flight || m.app_dirty || m.app.as_ref() == Some(&fresh) {
                 return;
@@ -295,10 +295,10 @@ impl AppModel {
         let base = self.confirmed_app.clone().unwrap_or_else(|| sending.clone());
         let backend = self.backend.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let res = backend.edit_app_settings(base, sending.clone()).await;
+            let res = backend.settings().edit_app_settings(base, sending.clone()).await;
             // Read back after a failure too: a part may have been saved (the settings were, the
             // entry of "Start with Windows" was not).
-            let fresh = backend.app_settings().await.ok();
+            let fresh = backend.settings().app_settings().await.ok();
             let _ = this.update(cx, |m, cx| {
                 m.app_in_flight = false;
                 let ok = res.is_ok();
@@ -458,7 +458,7 @@ impl AppModel {
                 s.blocklist = opts.blocklist.clone();
                 s.intake_proxy = opts.intake_proxy.clone();
             },
-            move |b| b.set_engine_options(next),
+            move |b| b.settings().set_engine_options(next),
             cx,
         )
     }

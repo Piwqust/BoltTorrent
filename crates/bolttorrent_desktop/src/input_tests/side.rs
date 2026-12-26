@@ -192,7 +192,7 @@ fn a_limit_that_deletes_asks_first(cx: &mut TestAppContext) {
     w.update_model(|m, cx| {
         let mut share = m.snap.as_ref().unwrap().settings.share.clone();
         share.action = crate::api::ShareAction::RemoveWithFiles;
-        let call = m.backend().set_share_settings(share);
+        let call = m.backend().settings().set_share_settings(share);
         m.act("share", call, cx).detach();
     });
     w.wait(|m| m.snap.as_ref().unwrap().settings.share.action.removes());

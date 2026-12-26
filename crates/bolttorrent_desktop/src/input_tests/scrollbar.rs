@@ -276,7 +276,7 @@ fn scroll_thumb_of_the_other_long_lists_is_dragged(cx: &mut TestAppContext) {
     });
     // A peer in sight: in a list that has a thumb.
     let lists = thumb::painted();
-    let at = futures::executor::block_on(crate::api::Backend::peers(b.as_ref(), &peer))
+    let at = futures::executor::block_on(crate::api::Backend::swarm(b.as_ref()).peers(&peer))
         .unwrap()
         .into_iter()
         .find_map(|p| {

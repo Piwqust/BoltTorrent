@@ -684,7 +684,7 @@ impl GateView {
         self.busy = true;
         cx.notify();
         let model = self.model.clone();
-        let call = model.read(cx).backend().add(req);
+        let call = model.read(cx).backend().torrents().add(req);
         let task = self.act(L("Couldn't add the torrent", "Не удалось добавить"), call, cx);
         let apart = self.apart;
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

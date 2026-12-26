@@ -116,7 +116,7 @@ impl DetailsView {
             .model
             .read(cx)
             .backend()
-            .rename_path(&hash, path.clone(), name.clone());
+            .files().rename_path(&hash, path.clone(), name.clone());
         cx.after(call, move |this, result, cx| {
             let ours = this.hash.as_deref() == Some(hash.as_str());
             // The field this answer is for: another torrent's, or another file's, opened

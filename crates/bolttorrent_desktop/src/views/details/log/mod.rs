@@ -368,7 +368,7 @@ impl DetailsView {
                 let Ok(after) = this.update(cx, last) else {
                     break;
                 };
-                let new = b.torrent_log(&hash, peer.clone(), after).await;
+                let new = b.journal().torrent_log(&hash, peer.clone(), after).await;
                 let ok = this.update(cx, |this, cx| {
                     if this.log.got(new.unwrap_or_default()) {
                         cx.notify();

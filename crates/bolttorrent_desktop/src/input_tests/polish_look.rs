@@ -51,7 +51,7 @@ fn nought_and_nothing_are_no_limit(cx: &mut TestAppContext) {
         s.torrents.iter().find(|t| t.name.starts_with("Arch")).unwrap().info_hash.clone()
     });
     let b = w.read(|m| m.backend());
-    futures::executor::block_on(b.set_torrent_limits(&hash, Some(500), None, None)).unwrap();
+    futures::executor::block_on(b.torrents().set_torrent_limits(&hash, Some(500), None, None)).unwrap();
     let h = hash.clone();
     w.tick_until("the window knows", |w| w.read(|m| m.torrent(&h).unwrap().up_limit_kib == Some(500)));
     let h = hash.clone();

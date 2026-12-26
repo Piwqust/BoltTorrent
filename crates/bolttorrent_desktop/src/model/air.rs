@@ -120,7 +120,7 @@ impl AppModel {
 
     /// "Yes, use this VPN": the answer to `Snapshot::air_question`.
     pub fn allow_air_vpn(&mut self, vpn: crate::api::KnownVpn, cx: &mut Context<Self>) {
-        let call = self.backend().allow_air_vpn(vpn);
+        let call = self.backend().vpn().allow_air_vpn(vpn);
         self.act(L("Couldn't start Air", "Не удалось запустить Эфир"), call, cx).detach();
     }
 

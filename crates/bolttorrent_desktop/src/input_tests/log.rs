@@ -45,7 +45,7 @@ fn full_log(w: &mut Win) {
 }
 
 fn lines(b: &DemoBackend, hash: &str) -> Vec<JournalLine> {
-    block_on(b.torrent_log(hash, None, None)).unwrap()
+    block_on(b.journal().torrent_log(hash, None, None)).unwrap()
 }
 
 fn line(id: u64) -> &'static str {
@@ -195,7 +195,7 @@ fn a_peers_log(cx: &mut TestAppContext, look: Look, row: &'static str) {
         Look::Classic => m.pane_tab == PaneTab::Journal,
         Look::Tablo => m.panel_tab == DetailsTab::Journal,
     };
-    let peers = block_on(b.peers(&hash)).unwrap();
+    let peers = block_on(b.swarm().peers(&hash)).unwrap();
     // The first one drawn.
     let addr = peers
         .iter()

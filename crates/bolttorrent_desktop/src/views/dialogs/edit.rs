@@ -507,7 +507,7 @@ impl EditView {
             let metas = take_metas(&mut plan);
             if !metas.is_empty() {
                 let hashes: Vec<String> = metas.iter().map(|e| e.hash.clone()).collect();
-                let failed = match b.set_torrents_meta(metas).await {
+                let failed = match b.torrents().set_torrents_meta(metas).await {
                     Ok(batch) => batch.failed,
                     Err(e) => hashes.into_iter().map(|h| (h, format!("{e:#}"))).collect(),
                 };
@@ -519,9 +519,9 @@ impl EditView {
                     let r = match s {
                         Step::Meta { .. } => continue,
                         Step::Limits { up, down, peers } => {
-                            b.set_torrent_limits(&h, up, down, peers).await
+                            b.torrents().set_torrent_limits(&h, up, down, peers).await
                         }
-                        Step::Share(limits) => b.set_share_limits(&h, limits).await,
+                        Step::Share(limits) => b.torrents().set_share_limits(&h, limits).await,
                     };
                     if let Err(e) = r {
                         errors.push(e);

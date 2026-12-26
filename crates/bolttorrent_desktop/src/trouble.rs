@@ -149,7 +149,7 @@ pub fn restore_port(m: &mut AppModel, kind: Kind, cx: &mut Context<AppModel>) {
         return;
     };
     let what = Lf!("Couldn't go back to port {back}", "Не удалось вернуть порт {back}");
-    let call = m.backend().set_ports(Some(air), Some(intake));
+    let call = m.backend().network().set_ports(Some(air), Some(intake));
     m.act(what, call, cx).detach();
 }
 
@@ -159,7 +159,7 @@ pub fn ask_again(m: &mut AppModel, hashes: Vec<String>, cx: &mut Context<AppMode
         m,
         L("Couldn't announce", "Не удалось обратиться к трекерам"),
         hashes,
-        |b, h| b.reannounce(h),
+        |b, h| b.swarm().reannounce(h),
         Some(L("Asking the trackers now", "Спрашиваем трекеры сейчас").to_owned()),
         cx,
     );
@@ -177,7 +177,7 @@ pub fn remove_tracker(
         let (total, mut errors) = (hashes.len(), Vec::new());
         for h in &hashes {
             let one = async {
-                let rows = b.trackers(h).await?;
+                let rows = b.swarm().trackers(h).await?;
                 let mut ids: Vec<u64> = rows
                     .iter()
                     .filter(|r| bolttorrent_core::host_of(&r.url) == host)
@@ -187,7 +187,7 @@ pub fn remove_tracker(
                 ids.sort_unstable();
                 ids.dedup();
                 for id in ids {
-                    b.remove_tracker(h, id).await?;
+                    b.swarm().remove_tracker(h, id).await?;
                 }
                 anyhow::Ok(())
             };

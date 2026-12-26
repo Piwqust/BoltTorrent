@@ -99,7 +99,7 @@ impl AppModel {
         }
         let Some(g) = self.gone.pop() else { return false };
         self.dismiss(g.toast, cx);
-        let call = self.backend().bring_back(g.of.iter().map(|(h, _)| h.clone()).collect());
+        let call = self.backend().torrents().bring_back(g.of.iter().map(|(h, _)| h.clone()).collect());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let what = L("Couldn't bring it back", "Не удалось вернуть");
             let batch = match call.await {

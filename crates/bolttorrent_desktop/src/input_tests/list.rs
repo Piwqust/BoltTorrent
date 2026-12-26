@@ -700,7 +700,7 @@ fn a_download_says_that_its_files_are_moved(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     let done = downloads_in(&mut w, &[StateName::Done]).remove(0);
     w.update_model(|m, cx| {
-        let call = m.backend().move_storage(&done, "E:\\New".into());
+        let call = m.backend().files().move_storage(&done, "E:\\New".into());
         m.act("", call, cx).detach();
     });
     let row = w.read(|m| m.torrent(&done).unwrap().clone());

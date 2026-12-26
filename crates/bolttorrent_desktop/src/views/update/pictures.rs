@@ -1,4 +1,4 @@
-//! The pictures of the news: fetched once by the services (`Backend::update_picture` checks them
+//! The pictures of the news: fetched once by the services (`UpdatesApi::picture` checks them
 //! against the signed file), then read, cut and made smaller off the window's thread to exactly
 //! the pixels their box has on this screen. They are let go when the window closes.
 

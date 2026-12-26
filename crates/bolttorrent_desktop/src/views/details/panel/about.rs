@@ -126,7 +126,7 @@ impl DetailsView {
                     let f = f1.clone();
                     this.fire(
                         L("Couldn't open the folder", "Не удалось открыть папку"),
-                        move |b| b.reveal(&f),
+                        move |b| b.disks().reveal(&f),
                         cx,
                     );
                 }))

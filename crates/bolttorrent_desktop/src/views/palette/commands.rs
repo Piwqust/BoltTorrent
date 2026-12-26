@@ -269,7 +269,7 @@ impl PaletteView {
             PaletteAction::StopCheckFiles => {
                 if let Some(h) = m.selected_torrent().map(|t| t.info_hash.clone()) {
                     let what = L("Couldn't stop the check", "Не удалось остановить проверку");
-                    let call = m.backend().stop_file_check(&h);
+                    let call = m.backend().files().stop_file_check(&h);
                     m.act(what, call, cx).detach();
                 }
             }
@@ -328,7 +328,7 @@ impl PaletteView {
             PaletteAction::PauseAll(k) | PaletteAction::ResumeAll(k) => {
                 let pause = matches!(action, PaletteAction::PauseAll(_));
                 let what = row_actions::pause_what(pause);
-                row_actions::batch_in(m, what, |b| b.pause_all(k, pause), None, cx);
+                row_actions::batch_in(m, what, |b| b.torrents().pause_all(k, pause), None, cx);
             }
             PaletteAction::OpenTorrent(k, hash) => {
                 m.set_mode(k, cx);

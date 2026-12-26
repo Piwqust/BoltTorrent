@@ -26,7 +26,7 @@ async fn ask_disk(
     cx: &mut AsyncApp,
 ) -> Option<crate::api::SessionStats> {
     let wanted = this.update(cx, |this, cx| this.wants_disk(cx)).unwrap_or(false);
-    if wanted { b.session_stats().await.ok() } else { None }
+    if wanted { b.stats().session_stats().await.ok() } else { None }
 }
 
 /// What a torrent received, or gave away by the minute and, where it is asked for, by the quarter of
@@ -44,10 +44,10 @@ async fn ask_traffic(
         (t.is_some_and(|t| t.kind == Kind::Intake && !t.finished), this.wants_days())
     });
     match asked {
-        Ok((true, _)) => (b.received(hash).await.ok(), None, None),
+        Ok((true, _)) => (b.stats().received(hash).await.ok(), None, None),
         Ok((_, long)) => {
-            let minutes = b.minutes(hash).await.ok();
-            (None, minutes, if long { b.upload_days(hash).await.ok() } else { None })
+            let minutes = b.stats().minutes(hash).await.ok();
+            (None, minutes, if long { b.stats().upload_days(hash).await.ok() } else { None })
         }
         Err(_) => (None, None, None),
     }
@@ -202,12 +202,12 @@ impl DetailsView {
                             .unwrap_or(false);
                         let traffic = ask_traffic(&this, &b, &hash, cx).await;
                         let haves = if want_pieces && n.is_multiple_of(2) {
-                            Some(b.haves(&hash).await)
+                            Some(b.files().haves(&hash).await)
                         } else {
                             None
                         };
                         let avail = if haves.is_some() {
-                            b.piece_availability(&hash).await.ok()
+                            b.swarm().piece_availability(&hash).await.ok()
                         } else {
                             None
                         };
@@ -243,8 +243,8 @@ impl DetailsView {
                     if !wait_shown(&this, cx).await {
                         break;
                     }
-                    let r = b.haves(&hash).await;
-                    let avail = b.piece_availability(&hash).await.ok();
+                    let r = b.files().haves(&hash).await;
+                    let avail = b.swarm().piece_availability(&hash).await.ok();
                     let disk = ask_disk(&this, &b, cx).await;
                     let wanted = this.update(cx, |this, cx| this.wants_traffic(cx));
                     let traffic = match wanted {
@@ -274,7 +274,7 @@ impl DetailsView {
                     if !wait_shown(&this, cx).await {
                         break;
                     }
-                    if let Ok(rows) = b.files(&hash).await
+                    if let Ok(rows) = b.files().rows(&hash).await
                         && this
                             .update(cx, |this, cx| this.got_files(rows, cx))
                             .is_err()
@@ -291,7 +291,7 @@ impl DetailsView {
                     if !wait_shown(&this, cx).await {
                         break;
                     }
-                    let rows = b.peers(&hash).await.unwrap_or_default();
+                    let rows = b.swarm().peers(&hash).await.unwrap_or_default();
                     let ok = this.update(cx, |this, cx| {
                         // The same peers draw nothing new.
                         if this.peers.as_ref() != Some(&rows) {
@@ -366,7 +366,7 @@ impl DetailsView {
         let Some(hash) = self.hash.clone() else {
             return;
         };
-        let call = self.model.read(cx).backend().files(&hash);
+        let call = self.model.read(cx).backend().files().rows(&hash);
         cx.after_ok(call, move |this, rows, cx| {
             if this.hash.as_deref() == Some(hash.as_str()) {
                 this.got_files(rows, cx);
@@ -379,7 +379,7 @@ impl DetailsView {
         let Some(hash) = self.hash.clone() else {
             return;
         };
-        let call = self.model.read(cx).backend().trackers(&hash);
+        let call = self.model.read(cx).backend().swarm().trackers(&hash);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let rows = call.await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
@@ -397,7 +397,7 @@ impl DetailsView {
         let Some(hash) = self.hash.clone() else {
             return;
         };
-        let call = self.model.read(cx).backend().torrent_info(&hash);
+        let call = self.model.read(cx).backend().torrents().torrent_info(&hash);
         self.info_task = Some(
             cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 if let Ok(info) = call.await {

@@ -162,7 +162,7 @@ impl DetailsView {
         let (h, id, url) = (hash.clone(), row.id, row.url.clone());
         let task = self.call(
             L("Couldn't remove the tracker", "Не удалось убрать трекер"),
-            move |b| b.remove_tracker(&h, id),
+            move |b| b.swarm().remove_tracker(&h, id),
             cx,
         );
         cx.after(task, move |this, gone, cx| {
@@ -191,7 +191,7 @@ impl DetailsView {
                 "Не удалось вернуть трекер",
             ),
             hash.clone(),
-            move |b| b.restore_tracker(&hash, gone.clone()),
+            move |b| b.swarm().restore_tracker(&hash, gone.clone()),
             Self::load_trackers,
             cx,
         );
@@ -228,7 +228,7 @@ impl DetailsView {
                 let h = h.clone();
                 this.fire_then_toast(
                     L("Couldn't announce", "Не удалось обратиться к трекерам"),
-                    move |b| b.reannounce(&h),
+                    move |b| b.swarm().reannounce(&h),
                     L("Asking the trackers now", "Спрашиваем трекеры сейчас").to_owned(),
                     cx,
                 );
@@ -444,7 +444,7 @@ impl DetailsView {
                     let (hash, h, urls) = (h.clone(), h.clone(), urls.clone());
                     let task = this.call(
                         L("Couldn't add the trackers", "Не удалось добавить трекеры"),
-                        move |b| b.add_trackers(&h, urls),
+                        move |b| b.swarm().add_trackers(&h, urls),
                         cx,
                     );
                     cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

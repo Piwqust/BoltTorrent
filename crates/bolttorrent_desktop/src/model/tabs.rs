@@ -263,7 +263,7 @@ impl AppModel {
         self.shares = None;
         cx.notify();
         let Some(b) = brush else { return };
-        let call = self.backend.window(self.chart_span(), b.from, b.to);
+        let call = self.backend.stats().window(self.chart_span(), b.from, b.to);
         cx.after_ok(call, move |m, shares, cx| {
             // Drop a late answer for a band that was moved meanwhile.
             if m.brush == Some(b) {

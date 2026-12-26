@@ -196,7 +196,7 @@ impl SpaceView {
         self.rooms.clear();
         (self.cursor, self.anchor) = (0, 0);
         self.poll = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let Ok(call) = this.read_with(cx, |v, cx| v.model.read(cx).backend().last_uploads()) else {
+            let Ok(call) = this.read_with(cx, |v, cx| v.model.read(cx).backend().stats().last_uploads()) else {
                 return;
             };
             if let Ok(last) = call.await {
@@ -224,7 +224,7 @@ impl SpaceView {
         let asks: Vec<_> = self
             .disks
             .iter()
-            .map(|d| (d.name.clone(), backend.disk_room(&d.folder)))
+            .map(|d| (d.name.clone(), backend.disks().disk_room(&d.folder)))
             .collect();
         // At the same time: a disk that wakes up holds back only its own line.
         let tasks: Vec<Task<()>> = asks
@@ -287,7 +287,7 @@ impl SpaceView {
             let ask = facts::may_share(list);
             self.unknown = ask.iter().filter(|h| !self.used.contains_key(*h)).cloned().collect();
             let print = self.made.as_ref().map(|m| m.list);
-            let call = self.model.read(cx).backend().files_in_use(ask);
+            let call = self.model.read(cx).backend().torrents().files_in_use(ask);
             cx.after(call, move |v, answer, cx| {
                 // Asked about a list that is another one by now: its own answer is coming.
                 if v.made.as_ref().map(|m| m.list) != print {
@@ -461,7 +461,7 @@ impl SpaceView {
         self.deleting = Some(going.len());
         cx.notify();
         let bin = remove::to_bin(model.read(cx));
-        let call = model.read(cx).backend().remove_many(going, true);
+        let call = model.read(cx).backend().torrents().remove_many(going, true);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result = call.await;
             let left: HashSet<String> = result
@@ -482,7 +482,7 @@ impl SpaceView {
                 }
                 let text = remove::deleted_text(gone.len(), bin);
                 let open = bin.then(|| ToastAction::new(L("Open the Recycle Bin", "Открыть корзину"), |m, cx| {
-                    let call = m.backend().open_bin();
+                    let call = m.backend().disks().open_bin();
                     let what = L("Couldn't open the Recycle Bin", "Не удалось открыть корзину");
                     m.act(what, call, cx).detach();
                 }));
@@ -528,7 +528,7 @@ impl SpaceView {
         }
         let what = L("Couldn't resume", "Не удалось продолжить");
         self.model.update(cx, |m, cx| {
-            let call = m.backend().set_paused(stopped, false);
+            let call = m.backend().torrents().set_paused(stopped, false);
             cx.after(call, move |m, result, cx| report_batch(m, what, result, None, cx));
         });
     }
@@ -646,7 +646,7 @@ impl SpaceView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.model.update(cx, |m, cx| {
-                        let call = m.backend().reveal(&folder);
+                        let call = m.backend().disks().reveal(&folder);
                         m.act(L("Couldn't open the folder", "Не удалось открыть папку"), call, cx)
                             .detach();
                     });

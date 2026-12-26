@@ -298,7 +298,7 @@ impl GateView {
         one.held_h = if one.is_link() { WAIT_H } else { 0. };
         one.early = Rc::default();
         let (req, early) = (one.req, one.early.clone());
-        let call = self.model.read(cx).backend().preview(source, folder, kind);
+        let call = self.model.read(cx).backend().torrents().preview(source, folder, kind);
         let model = self.model.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let found = call.await;
@@ -389,7 +389,7 @@ impl GateView {
                         settle(&model, order, gone, cx).await;
                         continue;
                     }
-                    let found = backend.preview(order.req.source.clone(), None, Kind::Intake).await;
+                    let found = backend.torrents().preview(order.req.source.clone(), None, Kind::Intake).await;
                     settle(&model, order, found, cx).await;
                 }
             })

@@ -101,7 +101,7 @@ fn the_bin_promises_no_room(cx: &mut TestAppContext) {
     w.update_model(|m, cx| {
         let mut adding = m.snap.as_ref().unwrap().settings.adding.clone();
         adding.remove_mode = RemoveMode::RecycleBin;
-        let call = m.backend().set_adding(adding);
+        let call = m.backend().settings().set_adding(adding);
         m.act("", call, cx).detach();
     });
     w.wait(|m| m.snap.as_ref().unwrap().settings.adding.remove_mode == RemoveMode::RecycleBin);

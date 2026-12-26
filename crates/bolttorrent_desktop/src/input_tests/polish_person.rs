@@ -104,7 +104,7 @@ fn resume_all_leaves_what_was_paused_by_hand(cx: &mut TestAppContext) {
         // The one paused on purpose.
         let mine = states(&mut w).into_iter().find(|(_, s)| *s == StateName::Downloading).unwrap().0;
         let others = by_hand(&mut w);
-        let call = w.read(|m| m.backend().set_paused(vec![mine.clone()], true));
+        let call = w.read(|m| m.backend().torrents().set_paused(vec![mine.clone()], true));
         w.update_model(|m, cx| m.act("", call, cx).detach());
         w.wait(|m| m.torrent(&mine).unwrap().state == StateName::Paused);
         w.keys("ctrl-alt-p");
@@ -168,7 +168,7 @@ fn a_page_added_without_the_dialog_is_told(cx: &mut TestAppContext) {
     let mut w = plain(cx, Look::Tablo);
     let mut adding = w.read(|m| m.snap.as_ref().unwrap().settings.adding.clone());
     adding.show_dialog = false;
-    let call = w.read(|m| m.backend().set_adding(adding));
+    let call = w.read(|m| m.backend().settings().set_adding(adding));
     w.update_model(|m, cx| m.act("", call, cx).detach());
     w.wait(|m| !m.snap.as_ref().unwrap().settings.adding.show_dialog);
     w.update_model(|m, cx| m.receive(vec![Source::Url("https://example.org/a-page".into())], cx));
@@ -221,7 +221,7 @@ fn a_finished_one_on_pause_goes_on_from_the_panel(cx: &mut TestAppContext) {
         let t = all.iter().find(|t| t.finished && crate::views::list::menu::playable(t));
         t.expect("a finished film").info_hash.clone()
     });
-    let call = w.read(|m| m.backend().set_paused(vec![hash.clone()], true));
+    let call = w.read(|m| m.backend().torrents().set_paused(vec![hash.clone()], true));
     w.update_model(|m, cx| m.act("", call, cx).detach());
     w.wait(|m| m.torrent(&hash).unwrap().state == StateName::Paused);
     let h = hash.clone();
@@ -326,7 +326,7 @@ fn an_article_knows_its_torrent(cx: &mut TestAppContext) {
     use crate::views::have::{Have, Offer};
     let mut w = plain(cx, Look::Tablo);
     let b = w.read(|m| m.backend());
-    let items = futures::executor::block_on(b.rss_items(None)).unwrap();
+    let items = futures::executor::block_on(b.rss().items(None)).unwrap();
     let new = |x: &&crate::api::RssItem| !x.downloaded && x.link.ends_with(".torrent");
     let x = items.iter().find(new).expect("a new article").clone();
     let had: Vec<String> = states(&mut w).into_iter().map(|(h, _)| h).collect();
@@ -338,7 +338,7 @@ fn an_article_knows_its_torrent(cx: &mut TestAppContext) {
     let hash = new(&mut w).unwrap();
     // As after a new start: the window has forgotten which link gave what.
     w.update_model(|m, _| m.added_links.clear());
-    let now = futures::executor::block_on(b.rss_items(None)).unwrap();
+    let now = futures::executor::block_on(b.rss().items(None)).unwrap();
     let now = now.into_iter().find(|i| i.id == x.id).unwrap();
     assert!(now.downloaded);
     let found = w.read(|m| {

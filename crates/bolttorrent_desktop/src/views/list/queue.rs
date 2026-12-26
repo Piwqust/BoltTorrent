@@ -4,7 +4,7 @@
 use crate::api::{Kind, Torrent};
 
 /// Counts the places in the queue from the first unfinished download, 0, 1, 2…: that is what
-/// `Backend::move_in_queue` takes. The engine tells ranks, and a finished download keeps its own:
+/// `TorrentsApi::move_in_queue` takes. The engine tells ranks, and a finished download keeps its own:
 /// with the first three done the others stood at 3, 4 and 5, and one step up from 5 asked for the
 /// place 4 of three.
 pub fn settle(torrents: &mut [Torrent]) {
@@ -98,7 +98,7 @@ pub fn through(queue: &[String], shown: &[String], goal: &[String], taken: &[Str
     q
 }
 
-/// The calls of `Backend::move_in_queue`, one after another, that turn `queue` into `goal`, where
+/// The calls of `TorrentsApi::move_in_queue`, one after another, that turn `queue` into `goal`, where
 /// only `taken` changed their places: each of them goes right behind the one it stands behind in
 /// the end, so it does not matter where the others are meanwhile.
 pub fn steps(queue: &[String], taken: &[String], goal: &[String]) -> Vec<(String, u32)> {

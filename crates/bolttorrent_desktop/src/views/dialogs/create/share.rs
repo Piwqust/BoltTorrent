@@ -88,7 +88,7 @@ impl CreateView {
             return;
         }
         let asked = self.weighing;
-        let call = self.model.read(cx).backend().weigh(&self.path);
+        let call = self.model.read(cx).backend().disks().weigh(&self.path);
         cx.after_ok(call, move |this, weight, cx| {
             if this.weighing == asked {
                 this.weight = Some(weight);
@@ -153,7 +153,7 @@ impl CreateView {
                 lsd: s.intake_lsd,
                 upnp: s.intake_upnp,
             };
-            let call = m.backend().set_network(Kind::Intake, net);
+            let call = m.backend().network().set_network(Kind::Intake, net);
             let what = L("Couldn't change the network settings", "Не удалось изменить настройки сети");
             m.act(what, call, cx).detach();
         });
@@ -199,7 +199,7 @@ impl CreateView {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             // The one that is there may have been made for a tracker: its announce address, with the
             // person's own key in it, is not for a friend.
-            let link = backend.friend_link(&hash).await;
+            let link = backend.torrents().friend_link(&hash).await;
             if !demo {
                 cx.background_executor()
                     .spawn(async move { std::fs::remove_file(&file) })

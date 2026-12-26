@@ -17,7 +17,7 @@ impl AppModel {
         let Some(folder) = self.torrent(hash).map(|t| t.folder.clone()) else {
             return;
         };
-        let call = self.backend.reveal(&folder);
+        let call = self.backend.disks().reveal(&folder);
         self.act(
             L("Couldn't open the folder", "Не удалось открыть папку"),
             call,
@@ -68,7 +68,7 @@ impl AppModel {
         };
         if !fresh {
             self.qb_fresh = Some((known, std::time::Instant::now()));
-            let call = self.backend.qb_look();
+            let call = self.backend.backup().qb_look();
             cx.after_ok(call, move |m, look, cx| {
                 if let Some((n, _)) = m.qb_fresh.as_mut()
                     && *n != look.fresh
@@ -112,7 +112,7 @@ impl AppModel {
         };
         if !fresh {
             self.free = Some((folder.to_owned(), known, std::time::Instant::now()));
-            let call = self.backend.free_space(folder);
+            let call = self.backend.disks().free_space(folder);
             let asked = folder.to_owned();
             cx.after_ok(call, move |m, v, cx| {
                 if let Some((f, old, _)) = m.free.as_mut()

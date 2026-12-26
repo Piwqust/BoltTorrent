@@ -368,7 +368,7 @@ fn a_proxy_says_once_what_it_turns_off(cx: &mut TestAppContext) {
     let call = w.read(|m| {
         let mut o = m.engine_options_now().expect("settings");
         o.intake_proxy = Some("socks5h://127.0.0.1:1080".into());
-        m.backend().set_engine_options(o)
+        m.backend().settings().set_engine_options(o)
     });
     w.update_model(|m, cx| m.act("proxy", call, cx).detach());
     w.section(SettingsSection::Network);
@@ -418,7 +418,7 @@ fn notifications_lose_their_sound(cx: &mut TestAppContext) {
     let mut w = open_with(cx, Look::Tablo, Scenario::Plain, Prefs::default(), StartOptions::default());
     w.section(SettingsSection::Notifications);
     let backend = w.read(|m| m.backend());
-    let sound = |b: &Arc<dyn Backend>| futures::executor::block_on(b.alerts()).expect("alerts").sound;
+    let sound = |b: &Arc<dyn Backend>| futures::executor::block_on(b.alerts().settings()).expect("alerts").sound;
     w.tick_until("the page is read", |w| w.drawn("set-al-sound"));
     assert!(sound(&backend), "as Windows does it");
     w.click_at("set-al-sound");
@@ -456,7 +456,7 @@ fn not_seeding_and_erasing_together_is_warned_of(cx: &mut TestAppContext) {
     let calls = w.read(|m| {
         let mut share = m.engine_now().expect("settings").share;
         share.action = ShareAction::RemoveWithFiles;
-        (m.backend().set_default_ratio(Some(0.)), m.backend().set_share_settings(share))
+        (m.backend().settings().set_default_ratio(Some(0.)), m.backend().settings().set_share_settings(share))
     });
     w.update_model(|m, cx| {
         m.act("ratio", calls.0, cx).detach();
@@ -476,7 +476,7 @@ fn not_seeding_and_erasing_together_is_warned_of(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_setting_is_changed_among_the_results(cx: &mut TestAppContext) {
     let mut w = open_with(cx, Look::Tablo, Scenario::Plain, Prefs::default(), StartOptions::default());
-    let sound = |b: &Arc<dyn Backend>| futures::executor::block_on(b.alerts()).expect("alerts").sound;
+    let sound = |b: &Arc<dyn Backend>| futures::executor::block_on(b.alerts().settings()).expect("alerts").sound;
     let backend = w.read(|m| m.backend());
     w.section(SettingsSection::General);
     let find = w.find(&["Find a setting", "Найти настройку"]);

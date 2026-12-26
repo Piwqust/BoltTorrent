@@ -120,7 +120,7 @@ impl AddPeersView {
         let air = model.read(cx).kind_of(&hash) == Some(Kind::Air);
         let total = lines.len();
         let task = model.update(cx, |m, cx| {
-            let call = m.backend().add_peers(&hash, lines);
+            let call = m.backend().swarm().add_peers(&hash, lines);
             m.act(
                 L("Couldn't add peers", "Не удалось добавить пиров"),
                 call,

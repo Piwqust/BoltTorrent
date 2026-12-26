@@ -171,7 +171,7 @@ fn a_torrents_limit_comes_from_its_own_list(cx: &mut TestAppContext) {
             (t.up_limit_kib, t.down_limit_kib, t.peer_limit)
         })
     };
-    let set = w.read(|m| m.backend().set_torrent_limits(&hash, None, Some(900), Some(40)));
+    let set = w.read(|m| m.backend().torrents().set_torrent_limits(&hash, None, Some(900), Some(40)));
     w.update_model(|m, cx| m.act("limits", set, cx).detach());
     w.tick_until("limited", |w| own(w) == (None, Some(900), Some(40)));
     let one = vec![hash.clone()];

@@ -60,18 +60,18 @@ pub fn add_now(m: &mut AppModel, sources: Vec<Source>, cx: &mut Context<AppModel
         .unwrap_or((false, Some(2.0)));
     cx.spawn(async move |this: WeakEntity<AppModel>, cx: &mut AsyncApp| {
         // Settings may have asked for a notification of each torrent that is added.
-        let told = b.alerts().await.is_ok_and(|a| a.show && a.added);
+        let told = b.alerts().settings().await.is_ok_and(|a| a.show && a.added);
         for source in sources {
             let from = source.clone();
             // The name, the info hash, and whether the list had it before.
             let result: anyhow::Result<(String, String, Was)> = async {
                 // The file list first: the name for the note, and a torrent already here.
-                let p = b.preview(source.clone(), None, Kind::Intake).await?;
+                let p = b.torrents().preview(source.clone(), None, Kind::Intake).await?;
                 let here = p.already.is_some();
                 if here && !super::links::merges_into(&p, merge) {
                     return Ok((p.name, p.info_hash, Was::Here));
                 }
-                let hash = b.add(AddRequest {
+                let hash = b.torrents().add(AddRequest {
                     source,
                     kind: Kind::Intake,
                     folder: folder.clone(),

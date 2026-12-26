@@ -1,6 +1,6 @@
 //! I2P for Intake in Settings → Network (qBittorrent 5.3: Connection → I2P and the Advanced
 //! I2P options): the switch, the SAM bridge, mixed mode, I2P PEX, the tunnels, and what the
-//! SAM session is doing with our `.b32.i2p` address. The values come from `Backend::i2p` when
+//! SAM session is doing with our `.b32.i2p` address. The values come from `NetworkApi::i2p` when
 //! the section opens and go back with `set_i2p`; each save says `saved`, so the toast offers
 //! «Отменить».
 
@@ -44,10 +44,10 @@ impl Record for I2pBox {
         defaults::engine().i2p.clone()
     }
     fn read(b: &dyn Backend) -> Call<I2pView> {
-        b.i2p()
+        b.network().i2p()
     }
     fn write(b: &dyn Backend, s: I2pSettings, _: Option<String>) -> Call<()> {
-        b.set_i2p(s)
+        b.network().set_i2p(s)
     }
     fn not_saved() -> &'static str {
         L("Couldn't save the I2P settings", "Не удалось сохранить настройки I2P")

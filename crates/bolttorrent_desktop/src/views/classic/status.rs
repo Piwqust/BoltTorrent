@@ -58,7 +58,7 @@ pub(super) fn poll_session(model: &Entity<AppModel>, cx: &mut Context<ClassicVie
         async move |this: WeakEntity<ClassicView>, cx: &mut AsyncApp| {
             loop {
                 if cx.update(|cx| classic(&model, cx))
-                    && let Ok(s) = backend.session_stats().await
+                    && let Ok(s) = backend.stats().session_stats().await
                 {
                     let alive = this.update(cx, |v, cx| {
                         if v.session.as_ref() != Some(&s) {
@@ -92,7 +92,7 @@ pub(super) fn poll_free(model: &Entity<AppModel>, cx: &mut Context<ClassicView>)
                 let mut wait = Duration::from_secs(30);
                 match dir {
                     Some(dir) => {
-                        if let Ok(Some(free)) = backend.free_space(&dir).await {
+                        if let Ok(Some(free)) = backend.disks().free_space(&dir).await {
                             let now = Some((dir, free));
                             let alive = this.update(cx, |v, cx| {
                                 if v.free != now {

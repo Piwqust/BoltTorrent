@@ -357,7 +357,7 @@ fn a_removing_action_asks_about_the_downloads_it_would_take_now(cx: &mut TestApp
                 categories: None,
             }
         });
-        futures::executor::block_on(c.demo.would_remove(t)).unwrap()
+        futures::executor::block_on(c.demo.torrents().would_remove(t)).unwrap()
     };
     let due = try_(&mut c);
     assert!(!due.is_empty(), "the demo has downloads at their limit");
@@ -410,7 +410,7 @@ fn the_apps_settings_shown_are_the_saved_ones(cx: &mut TestAppContext) {
     let elsewhere = |c: &mut Card, dir: &str| {
         let mut a = app(c);
         a.download_dir = dir.into();
-        futures::executor::block_on(c.demo.set_app_settings(a)).unwrap();
+        futures::executor::block_on(c.demo.settings().set_app_settings(a)).unwrap();
     };
     elsewhere(&mut c, "E:\\Web");
     let model = c.model.clone();
@@ -438,12 +438,12 @@ fn the_same_choice_after_the_downloads_is_saved_again(cx: &mut TestAppContext) {
     let choose = |c: &mut Card| {
         c.cx.update(|cx| model.update(cx, |m, cx| m.set_after_done(AfterDone::Sleep, cx)));
         c.cx.run_until_parked();
-        futures::executor::block_on(c.demo.app_settings()).unwrap()
+        futures::executor::block_on(c.demo.settings().app_settings()).unwrap()
     };
     let mut saved = choose(&mut c);
     assert_eq!(saved.after_done, AfterDone::Sleep);
     saved.after_done = AfterDone::Nothing;
-    futures::executor::block_on(c.demo.set_app_settings(saved)).unwrap();
+    futures::executor::block_on(c.demo.settings().set_app_settings(saved)).unwrap();
     let model = c.model.clone();
     c.cx.update(|cx| model.update(cx, |m, cx| m.on_event(BackendEvent::AfterDoneOver, cx)));
     c.cx.run_until_parked();
@@ -457,7 +457,7 @@ fn the_system_proxy_switch_is_saved_and_undone(cx: &mut TestAppContext) {
     let mut c = card(cx);
     let saved = |c: &mut Card| {
         c.cx.run_until_parked();
-        futures::executor::block_on(c.demo.net_extras()).unwrap().settings.system_proxy
+        futures::executor::block_on(c.demo.network().net_extras()).unwrap().settings.system_proxy
     };
     c.edit(|v, cx| v.load_net_extras(cx));
     assert!(!saved(&mut c));

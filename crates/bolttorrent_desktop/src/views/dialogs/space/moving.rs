@@ -148,7 +148,7 @@ impl SpaceView {
                     }
                     cx.notify();
                 });
-                match backend.move_storage(hash, folder.clone()).await {
+                match backend.files().move_storage(hash, folder.clone()).await {
                     Ok(()) => moved += size,
                     Err(e) => errors.push(e),
                 }

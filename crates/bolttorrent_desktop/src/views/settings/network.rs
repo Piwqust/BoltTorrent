@@ -97,7 +97,7 @@ fn fixed_port(row: ui::Row, port: u16, key: &str, p: &Palette) -> ui::Row {
 impl SettingsView {
     pub(super) fn load_adapters(&mut self, cx: &mut Context<Self>) {
         let gen_ = self.load_gen;
-        let call = self.model.read(cx).backend().adapters();
+        let call = self.model.read(cx).backend().network().adapters();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let got = call.await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
@@ -206,7 +206,7 @@ impl SettingsView {
                     (s.intake_lsd, s.intake_upnp) = (next.lsd, next.upnp);
                 }
             },
-            move |b| b.set_network(kind, next),
+            move |b| b.network().set_network(kind, next),
             move |this, cx| {
                 let Some(s) = this.engine(cx) else { return };
                 let now = net_of(&s, kind);
@@ -240,7 +240,7 @@ impl SettingsView {
                     s.intake_encryption = mode;
                 }
             },
-            move |b| b.set_encryption(kind, mode),
+            move |b| b.network().set_encryption(kind, mode),
             move |this, cx| this.set_enc(kind, old, mode, cx),
         );
     }
@@ -260,7 +260,7 @@ impl SettingsView {
             couldnt_change_air(),
             cx,
             move |s| s.air_adapter = shown.clone(),
-            move |b| b.set_air_adapter(n),
+            move |b| b.network().set_air_adapter(n),
             move |this, cx| this.set_air_adapter(old, next, cx),
         );
     }
@@ -273,7 +273,7 @@ impl SettingsView {
             "{name} не похож на VPN: через него пиры и\u{a0}трекеры увидят ваш обычный адрес.",
         );
         let use_it = ToastAction::new(L("Use it anyway", "Всё равно выбрать"), move |m, cx| {
-            let call = m.backend().set_air_adapter(Some(name.clone()));
+            let call = m.backend().network().set_air_adapter(Some(name.clone()));
             m.act(couldnt_change_air(), call, cx).detach();
         });
         self.model.update(cx, |m, cx| {
@@ -370,7 +370,7 @@ impl SettingsView {
             ),
             cx,
             move |s| s.intake_adapter = shown.clone(),
-            move |b| b.set_intake_adapter(n),
+            move |b| b.network().set_intake_adapter(n),
             move |this, cx| this.set_adapter(old, next, cx),
         );
     }
@@ -386,7 +386,7 @@ impl SettingsView {
             L("Couldn't change the port", "Не удалось сменить порт"),
             cx,
             move |s| s.air_port = next,
-            move |b| b.set_ports(next, intake),
+            move |b| b.network().set_ports(next, intake),
             move |this, cx| this.set_air(old, next, cx),
         );
     }
@@ -402,7 +402,7 @@ impl SettingsView {
             L("Couldn't change the port", "Не удалось сменить порт"),
             cx,
             move |s| s.intake_port = next,
-            move |b| b.set_ports(air, next),
+            move |b| b.network().set_ports(air, next),
             move |this, cx| this.set_intake(old, next, cx),
         );
     }
@@ -598,7 +598,7 @@ impl SettingsView {
                             "Не удалось открыть config.toml",
                         ),
                         cx,
-                        move |b| b.reveal(&path),
+                        move |b| b.disks().reveal(&path),
                     );
                 },
             )),
@@ -766,7 +766,7 @@ impl SettingsView {
             if m.needs_adapter()
                 && let Some(way) = through
             {
-                let call = m.backend().use_vpn(way, crate::api::VpnScope::All);
+                let call = m.backend().vpn().use_vpn(way, crate::api::VpnScope::All);
                 m.act(couldnt_change_air(), call, cx).detach();
             }
         });

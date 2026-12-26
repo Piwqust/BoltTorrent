@@ -1198,7 +1198,7 @@ fn a_ratio_set_elsewhere_shows_as_its_own_segment(cx: &mut TestAppContext) {
         m.open_settings(true, Some(crate::model::SettingsSection::Connections), cx)
     });
     assert!(w.cx.debug_bounds("set-ratio-own").is_none(), "2.0× is one of the choices");
-    let call = w.read(|m| m.backend().set_default_ratio(Some(1.2)));
+    let call = w.read(|m| m.backend().settings().set_default_ratio(Some(1.2)));
     w.update_model(|m, cx| m.act("ratio", call, cx).detach());
     w.settle();
     assert!(w.cx.debug_bounds("set-ratio-own").is_some(), "1.2× shows as chosen");

@@ -20,10 +20,10 @@ use bolttorrent_services::update::{
 };
 use futures_timer::Delay;
 
-use super::{Call, DemoBackend, State};
+use super::{Call, DemoCalls, State};
 use crate::api::{
     BackendEvent, FoundUpdate, News, OwnNews, Package, Picture, UpdateFault, UpdateMode, UpdatePhase,
-    UpdatePlace, UpdateView, ready,
+    UpdatePlace, UpdateView, UpdatesApi, ready,
 };
 
 const SIZE: u64 = 61_400_000;
@@ -135,14 +135,14 @@ impl State {
     }
 }
 
-impl DemoBackend {
-    pub(super) fn demo_update_view(&self) -> UpdateView {
+impl UpdatesApi for DemoCalls {
+    fn view(&self) -> UpdateView {
         self.state.lock().update.clone()
     }
 
-    pub(super) fn demo_check_update(&self) -> Call<()> {
+    fn check(&self) -> Call<()> {
         let state = self.state.clone();
-        let download = self.demo_download_update();
+        let download = self.download();
         Box::pin(async move {
             state.lock().set_update(|v| v.phase = UpdatePhase::Checking);
             Delay::new(Duration::from_millis(900)).await;
@@ -164,7 +164,7 @@ impl DemoBackend {
         })
     }
 
-    pub(super) fn demo_download_update(&self) -> Call<()> {
+    fn download(&self) -> Call<()> {
         let state = self.state.clone();
         Box::pin(async move {
             const STEPS: u64 = 30;
@@ -188,14 +188,14 @@ impl DemoBackend {
         })
     }
 
-    pub(super) fn demo_cancel_update(&self) -> Call<()> {
+    fn cancel(&self) -> Call<()> {
         self.now(|s| {
             s.set_update(|v| v.phase = UpdatePhase::Found);
             Ok(())
         })
     }
 
-    pub(super) fn demo_install_update(&self) -> Call<()> {
+    fn install(&self, _minimized: bool) -> Call<()> {
         let state = self.state.clone();
         Box::pin(async move {
             state.lock().set_update(|v| v.phase = UpdatePhase::Installing);
@@ -213,7 +213,7 @@ impl DemoBackend {
         })
     }
 
-    pub(super) fn demo_update_picture(&self, p: &Picture) -> Call<std::path::PathBuf> {
+    fn picture(&self, p: &Picture) -> Call<std::path::PathBuf> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let path = pictures::in_repository(&root, p);
         let comes = self.state.lock().opts.update != Some("plain") && path.is_file();
@@ -225,7 +225,7 @@ impl DemoBackend {
         })
     }
 
-    pub(super) fn demo_move_to_applications(&self) -> Call<()> {
+    fn move_to_applications(&self) -> Call<()> {
         let mut s = self.state.lock();
         if s.update.place != (UpdatePlace::Image { can_move: true }) {
             return ready(Err(anyhow::anyhow!("there is no way there")));
@@ -238,6 +238,7 @@ impl DemoBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::{Backend as _, demo::DemoBackend};
 
     #[test]
     fn every_state_is_whole() {
@@ -272,11 +273,11 @@ mod tests {
                 ..Default::default()
             })
         };
-        let there = |d: &DemoBackend| futures::executor::block_on(d.demo_move_to_applications());
+        let there = |d: &DemoBackend| futures::executor::block_on(d.updates().move_to_applications());
         let d = demo("image");
-        assert!(!d.demo_update_view().installed());
+        assert!(!d.updates().view().installed());
         there(&d).unwrap();
-        assert!(d.demo_update_view().installed());
+        assert!(d.updates().view().installed());
         assert!(there(&d).is_err());
         assert!(there(&demo("image-stuck")).is_err());
     }
@@ -285,7 +286,7 @@ mod tests {
     fn its_pictures_are_there() {
         let demo = DemoBackend::without_clock(Default::default());
         for p in found().news.pictures() {
-            let path = futures::executor::block_on(demo.demo_update_picture(&p)).unwrap();
+            let path = futures::executor::block_on(demo.updates().picture(&p)).unwrap();
             assert_eq!(std::fs::metadata(path).unwrap().len(), p.size, "{}", p.file);
         }
     }

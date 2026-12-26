@@ -449,7 +449,7 @@ impl RssView {
             let of = (self.page, folder.to_owned());
             self.disk.replace((of.0, of.1.clone(), None));
             if !folder.is_empty() {
-                let call = self.model.read(cx).backend().look_at_dir(folder, false);
+                let call = self.model.read(cx).backend().disks().look_at_dir(folder, false);
                 cx.after_ok(call, move |this, look, cx| {
                     let mut d = this.disk.borrow_mut();
                     if (d.0, &d.1) == (of.0, &of.1) {

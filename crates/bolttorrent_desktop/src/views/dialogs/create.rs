@@ -559,7 +559,7 @@ impl CreateView {
                         if !busy {
                             break;
                         }
-                        if let Ok(p) = poll.create_progress().await {
+                        if let Ok(p) = poll.torrents().create_progress().await {
                             let _ = this.update(cx, |this, cx| {
                                 if this.busy {
                                     this.progress = p;
@@ -571,7 +571,7 @@ impl CreateView {
                 }
             })
             .detach();
-            let res = backend.create_torrent(req).await;
+            let res = backend.torrents().create_torrent(req).await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 this.progress = None;

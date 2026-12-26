@@ -214,7 +214,7 @@ impl AppModel {
 
     /// BoltTorrent copies itself into Applications and opens from there once this one has quit.
     pub fn move_to_applications(&mut self, cx: &mut Context<Self>) {
-        let call = self.backend().move_to_applications();
+        let call = self.backend().updates().move_to_applications();
         let what = L(
             "Couldn't move BoltTorrent",
             "Не удалось переместить BoltTorrent",
@@ -240,7 +240,7 @@ impl AppModel {
     }
 
     pub fn check_update(&mut self, cx: &mut Context<Self>) {
-        let call = self.backend().check_update();
+        let call = self.backend().updates().check();
         self.act(
             L("Couldn't check for updates", "Не удалось проверить обновления"),
             call,
@@ -250,7 +250,7 @@ impl AppModel {
     }
 
     pub fn download_update(&mut self, cx: &mut Context<Self>) {
-        let call = self.backend().download_update();
+        let call = self.backend().updates().download();
         self.act(
             L("Couldn't download the update", "Не удалось скачать обновление"),
             call,
@@ -260,7 +260,7 @@ impl AppModel {
     }
 
     pub fn cancel_update(&mut self, cx: &mut Context<Self>) {
-        let call = self.backend().cancel_update();
+        let call = self.backend().updates().cancel();
         self.act(L("Couldn't cancel", "Не удалось отменить"), call, cx)
             .detach();
     }
@@ -271,7 +271,7 @@ impl AppModel {
         if self.update.phase != UpdatePhase::Ready {
             return;
         }
-        let call = self.backend().install_update(!self.shown);
+        let call = self.backend().updates().install(!self.shown);
         let what = L("Couldn't start the update", "Не удалось начать обновление");
         self.then_quit(what, call, cx);
     }

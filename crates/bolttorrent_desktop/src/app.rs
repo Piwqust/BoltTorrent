@@ -1177,7 +1177,7 @@ impl Render for AppView {
             // A Mac's menu «Правка → Отменить» takes ⌘Z first and says it so.
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.bring_back(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleAdapter, _, cx| {
-                this.model.read(cx).backend().toggle_adapter();
+                this.model.read(cx).backend().network().toggle_adapter();
             }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.on_drop(paths, window, cx)

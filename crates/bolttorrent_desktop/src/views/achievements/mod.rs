@@ -95,7 +95,7 @@ impl AppModel {
 
     /// Asks the engine for the list once (at start); later lists come as events.
     pub fn load_achievements(&mut self, cx: &mut Context<Self>) {
-        let call = self.backend().achievements();
+        let call = self.backend().achievements().list();
         cx.after_ok(call, move |m, list, cx| m.set_achievements(list, cx));
     }
 
@@ -104,7 +104,7 @@ impl AppModel {
         self.achievements_open = open;
         self.achievements_focus = focus;
         if open {
-            let call = self.backend().achievements_opened();
+            let call = self.backend().achievements().opened();
             let failed = L("Couldn't save the awards", "Не удалось сохранить награды");
             self.act(failed, call, cx).detach();
         }
@@ -132,7 +132,7 @@ impl AppModel {
         if let Some(g) = greeting {
             self.achievements_shown.extend(ids.iter().copied());
             self.greet(g, cx);
-            let call = self.backend().achievements_seen(ids);
+            let call = self.backend().achievements().seen(ids);
             self.act(
                 L("Couldn't save the awards", "Не удалось сохранить награды"),
                 call,
@@ -175,7 +175,7 @@ impl AppModel {
     /// `--toast achievement`: a fresh unlock and the summary of the first run, for pictures. The
     /// list is asked for first: at start it may not be here yet.
     pub fn demo_achievement_toasts(&mut self, cx: &mut Context<Self>) {
-        let call = self.backend().achievements();
+        let call = self.backend().achievements().list();
         cx.after_ok(call, move |m, list, cx| m.demo_greet(&list, cx));
     }
 

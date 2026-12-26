@@ -145,7 +145,7 @@ impl SettingsFileView {
         self.turn += 1;
         self.again = !first;
         let turn = self.turn;
-        let call = self.model.read(cx).backend().backup_look(file, self.folders.clone());
+        let call = self.model.read(cx).backend().backup().look(file, self.folders.clone());
         cx.after(call, move |this, got, cx| {
             if this.turn != turn {
                 return;
@@ -208,7 +208,7 @@ impl SettingsFileView {
             });
             let task = model.update(cx, |m, cx| {
                 m.save_layout_now(cx);
-                let call = m.backend().backup_export(to, parts, secrets);
+                let call = m.backend().backup().export(to, parts, secrets);
                 m.act(what, call, cx)
             });
             let made = task.await;
@@ -296,7 +296,7 @@ impl SettingsFileView {
         let model = self.model.clone();
         // A change of the layout that waits for its save belongs to the settings kept before.
         model.update(cx, |m, cx| m.save_layout_now(cx));
-        let call = model.read(cx).backend().backup_import(file, look.fingerprint.clone(), take);
+        let call = model.read(cx).backend().backup().import(file, look.fingerprint.clone(), take);
         self.busy = true;
         self.turn += 1;
         let turn = self.turn;
@@ -735,7 +735,7 @@ fn line(warn: bool, text: String, p: &Palette) -> Div {
 
 fn show_file(file: String) -> ToastAction {
     ToastAction::new(L("Show in folder", "Показать в папке"), move |m, cx| {
-        let call = m.backend().reveal(&file);
+        let call = m.backend().disks().reveal(&file);
         m.act(L("Couldn't open the folder", "Не удалось открыть папку"), call, cx).detach();
     })
 }

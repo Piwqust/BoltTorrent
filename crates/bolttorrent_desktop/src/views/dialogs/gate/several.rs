@@ -345,7 +345,7 @@ impl GateView {
             let mut first = None;
             for (id, req, name, merges) in now {
                 let source = req.source.clone();
-                let answer = backend.add(req).await;
+                let answer = backend.torrents().add(req).await;
                 match answer {
                     Ok(hash) => {
                         done.push(source.clone());

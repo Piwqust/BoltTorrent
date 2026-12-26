@@ -61,7 +61,7 @@ impl SettingsView {
                 s.incomplete_ext = shown.ext;
                 s.move_completed_files = shown.one_by_one;
             },
-            move |b| b.set_disk_options(n.preallocate, n.folder, n.ext, n.one_by_one),
+            move |b| b.settings().set_disk_options(n.preallocate, n.folder, n.ext, n.one_by_one),
             move |this, cx| {
                 this.save_disk(cx, move |d| {
                     if new.preallocate != old.preallocate {
@@ -190,7 +190,7 @@ impl SettingsView {
             ),
             cx,
             move |s| s.parts_folder.clone_from(&shown),
-            move |b| b.set_parts_folder(sent),
+            move |b| b.settings().set_parts_folder(sent),
             move |this, cx| this.save_parts(old, cx),
         );
     }
@@ -272,7 +272,7 @@ impl SettingsView {
             ),
             cx,
             move |s| s.incomplete_suffix.clone_from(&shown),
-            move |b| b.set_incomplete_suffix(sent),
+            move |b| b.settings().set_incomplete_suffix(sent),
             move |this, cx| this.save_suffix(old, cx),
         );
     }

@@ -291,9 +291,9 @@ fn what_moves_the_files_waits_for_a_word(cx: &mut TestAppContext) {
     let b = w.read(|m| m.backend());
     let mut cats = w.read(|m| m.snap.as_ref().unwrap().settings.categories.clone());
     cats[1].folder = Some("E:\\Films".into());
-    futures::executor::block_on(b.set_categories(cats.clone())).unwrap();
+    futures::executor::block_on(b.settings().set_categories(cats.clone())).unwrap();
     let hash = options(&mut w, "Arch");
-    futures::executor::block_on(b.set_auto_tmm(&hash, true)).unwrap();
+    futures::executor::block_on(b.torrents().set_auto_tmm(&hash, true)).unwrap();
     let h = hash.clone();
     w.tick_until("the window knows of both", |w| {
         w.read(|m| {

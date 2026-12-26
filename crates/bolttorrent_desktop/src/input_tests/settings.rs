@@ -325,7 +325,7 @@ fn the_tracker_list_comes_on_before_its_address(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     w.section(SettingsSection::Network);
     w.tick_until("the tracker settings are read", |w| w.drawn("set-net-urltr"));
-    let extras = |w: &mut Win| futures::executor::block_on(w.read(|m| m.backend()).net_extras()).unwrap().settings;
+    let extras = |w: &mut Win| futures::executor::block_on(w.read(|m| m.backend()).network().net_extras()).unwrap().settings;
     assert!(!extras(&mut w).add_trackers_url_enabled && extras(&mut w).add_trackers_url.is_empty());
     w.scroll_to("set-net-urltr");
     w.click_at("set-net-urltr");

@@ -149,7 +149,7 @@ impl DetailsView {
                     .tip(Some(format!("{folder}\n{of_file}")))
                     .press(move |this, cx| {
                         let f = folder.clone();
-                        this.fire(L("Couldn't open the folder", "Не удалось открыть папку"), move |b| b.reveal(&f), cx);
+                        this.fire(L("Couldn't open the folder", "Не удалось открыть папку"), move |b| b.disks().reveal(&f), cx);
                     }),
                 Fact::new("pane-category", L("Category", "Категория"), t.category.clone().unwrap_or_else(dash)),
                 Fact::new("pane-tags", L("Tags", "Метки"), tags),

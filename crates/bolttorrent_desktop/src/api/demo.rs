@@ -9,7 +9,7 @@
 //!
 //! Here: the engine's state (`State`) and `DemoBackend`. In `demo/`: `scenario` (the options), `mock` (the
 //! torrents), `begin` (what each scenario starts with), `clock` (what a second changes), `backend` (every call
-//! of `Backend`), and the subjects: `torrents`, `peers`, `feeds`, `awards`, `network`, `limits`, …
+//! of `Backend` and its domains), and the subjects: `torrents`, `peers`, `feeds`, `awards`, `network`, `limits`, …
 
 mod scenario;
 mod mock;
@@ -319,17 +319,23 @@ impl State {
 
 pub struct DemoBackend {
     state: Arc<Mutex<State>>,
+    /// What the calls of every domain are asked of (`demo/backend/`).
+    calls: Arc<DemoCalls>,
     rx: async_channel::Receiver<BackendEvent>,
+    /// A made-up qBittorrent on another computer (`views::remote`).
+    pub remote: Arc<remote::DemoRemote>,
+}
+
+struct DemoCalls {
+    state: Arc<Mutex<State>>,
     /// Intake's network extras with a made-up NAT-PMP and embedded tracker status.
     web: Arc<Mutex<WebUiView>>,
     net: Arc<Mutex<NetExtrasView>>,
     /// Search plugins, their searches and the saved search tabs.
     plugins: Arc<Mutex<search_plugins::DemoPlugins>>,
-    /// A made-up qBittorrent on another computer (`views::remote`).
-    pub remote: Arc<remote::DemoRemote>,
     /// How many times the peers were asked for.
     #[cfg(test)]
-    pub peers_asked: std::sync::atomic::AtomicUsize,
+    peers_asked: std::sync::atomic::AtomicUsize,
 }
 
 impl DemoBackend {
@@ -358,16 +364,16 @@ impl DemoBackend {
             unreached::set_net(&mut net.status);
             unreached::set_web(&mut web);
         }
-        DemoBackend {
-            state: Arc::new(Mutex::new(State::new(opts, tx))),
-            rx,
+        let state = Arc::new(Mutex::new(State::new(opts, tx)));
+        let calls = DemoCalls {
+            state: state.clone(),
             net: Arc::new(Mutex::new(net)),
             web: Arc::new(Mutex::new(web)),
             plugins: Arc::new(Mutex::new(search_plugins::DemoPlugins::new())),
-            remote: Default::default(),
             #[cfg(test)]
             peers_asked: Default::default(),
-        }
+        };
+        DemoBackend { state, calls: Arc::new(calls), rx, remote: Default::default() }
     }
 
     #[cfg(test)]
@@ -503,17 +509,14 @@ impl DemoBackend {
         self.state.lock().tick();
     }
 
-    fn now<T: Send + 'static>(&self, f: impl FnOnce(&mut State) -> anyhow::Result<T>) -> Call<T> {
-        #[cfg(test)]
-        if let Some(why) = self.state.lock().refuse.take() {
-            return ready(Err(anyhow!(why)));
-        }
-        ready(f(&mut self.state.lock()))
-    }
-
     #[cfg(test)]
     pub fn looked_for(&self) -> usize {
         self.state.lock().looked_for
+    }
+
+    #[cfg(test)]
+    pub fn peers_asked(&self) -> usize {
+        self.calls.peers_asked.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Holds the snapshots back (`true`), or lets them go and sends one.
@@ -560,6 +563,16 @@ impl DemoBackend {
     #[cfg(test)]
     pub fn settings_file(&self) -> Vec<String> {
         self.state.lock().settings_file.clone()
+    }
+}
+
+impl DemoCalls {
+    fn now<T: Send + 'static>(&self, f: impl FnOnce(&mut State) -> anyhow::Result<T>) -> Call<T> {
+        #[cfg(test)]
+        if let Some(why) = self.state.lock().refuse.take() {
+            return ready(Err(anyhow!(why)));
+        }
+        ready(f(&mut self.state.lock()))
     }
 
     /// Answers after `ms`, like the mock's `await sleep(ms)` before its work.

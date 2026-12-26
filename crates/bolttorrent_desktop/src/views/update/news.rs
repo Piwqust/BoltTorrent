@@ -71,7 +71,7 @@ impl Shelved for NewsView {
     }
 
     fn fetch(&self, picture: &Picture, cx: &mut Context<Self>) -> Call<PathBuf> {
-        self.model.read(cx).backend().update_picture(picture)
+        self.model.read(cx).backend().updates().picture(picture)
     }
 }
 

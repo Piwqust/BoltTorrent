@@ -81,7 +81,7 @@ pub struct WindowState {
 /// Whether the session of the open tab (either in the merged one) is paused, as the engine
 /// keeps it: also when no torrent waits for the pause (paused with nothing running).
 pub fn session_paused(m: &AppModel) -> bool {
-    m.backend().session_paused(m.scope())
+    m.backend().torrents().session_paused(m.scope())
 }
 
 /// Torrents that are downloading or seeding now (what "active" means when quitting).
@@ -105,7 +105,7 @@ pub fn pause<V: 'static>(model: &Entity<AppModel>, paused: bool, cx: &mut Contex
 pub fn pause_in(m: &mut AppModel, paused: bool, cx: &mut Context<AppModel>) {
     {
         let scope = m.scope();
-        let call = m.backend().pause_session(scope, paused);
+        let call = m.backend().torrents().pause_session(scope, paused);
         let what = if paused {
             L(
                 "Couldn't pause the session",

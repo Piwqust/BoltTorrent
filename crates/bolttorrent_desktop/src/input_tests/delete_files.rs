@@ -34,7 +34,7 @@ fn files_of(w: &mut Win, look: Look, like: impl Fn(&Torrent) -> bool) -> String 
 }
 
 fn rows(w: &mut Win, hash: &str) -> Vec<FileRow> {
-    block_on(w.read(|m| m.backend()).files(hash)).unwrap()
+    block_on(w.read(|m| m.backend()).files().rows(hash)).unwrap()
 }
 
 /// The files that are not chosen, and those of them that were deleted.
@@ -179,7 +179,7 @@ fn a_folder_goes_whole_but_never_the_last_file(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Classic);
     let hash = files_of(&mut w, Look::Classic, sintel);
     let all: Vec<u32> = rows(&mut w, &hash).iter().map(|r| r.index).collect();
-    let why = block_on(w.read(|m| m.backend()).delete_files(&hash, all)).unwrap_err();
+    let why = block_on(w.read(|m| m.backend()).files().delete_files(&hash, all)).unwrap_err();
     assert_eq!(
         crate::present::engine_text(&why.to_string()),
         "Хотя бы один файл должен остаться. Чтобы удалить все, уберите раздачу вместе с файлами"

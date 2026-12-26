@@ -29,7 +29,7 @@ fn until(w: &mut Win, what: &str, mut done: impl FnMut(&mut Win) -> bool) {
 
 fn rules(w: &mut Win) -> Vec<crate::api::RssRule> {
     let b = w.read(|m| m.backend());
-    futures::executor::block_on(b.rss_rules()).unwrap()
+    futures::executor::block_on(b.rss().rules()).unwrap()
 }
 
 /// «Качать такие же» with the box of the name emptied: any series would fit, so nothing does, and
@@ -97,9 +97,9 @@ fn the_page_of_a_search_result_counts_what_its_feed_has(cx: &mut TestAppContext)
     until(&mut w, "the rule is kept", |w| rules(w).len() == before + 1);
     let rule = rules(&mut w).pop().unwrap();
     let b = w.read(|m| m.backend());
-    assert_eq!(futures::executor::block_on(b.rss_test_rule(rule)).unwrap().len(), 4);
+    assert_eq!(futures::executor::block_on(b.rss().test_rule(rule)).unwrap().len(), 4);
     // «Отменить» takes the feed along: nothing goes on asking the source.
-    let feeds = || futures::executor::block_on(b.rss_feeds()).unwrap().iter().filter(|f| f.url.contains("found")).count();
+    let feeds = || futures::executor::block_on(b.rss().feeds()).unwrap().iter().filter(|f| f.url.contains("found")).count();
     assert_eq!(feeds(), 1);
     let undo = w.read(|m| m.toasts.iter().rev().find_map(|t| t.action.clone())).expect("«Отменить»");
     w.update_model(|m, cx| (undo.run)(m, cx));
@@ -211,7 +211,7 @@ fn past_a_limit(cx: &mut TestAppContext, look: Look) -> (Win, Vec<String>, Strin
         share.action = ShareAction::RemoveWithFiles;
         share
     });
-    let call = w.read(|m| m.backend().set_share_settings(share));
+    let call = w.read(|m| m.backend().settings().set_share_settings(share));
     done(w, call);
     let of = |w: &mut Win, f: &dyn Fn(&crate::api::Torrent) -> bool| -> Vec<String> {
         w.read(|m| {
@@ -223,7 +223,7 @@ fn past_a_limit(cx: &mut TestAppContext, look: Look) -> (Win, Vec<String>, Strin
     let rest = of(w, &|t| !t.finished).remove(0);
     assert!(past.len() >= 2);
     for hash in past.iter().chain([&rest]) {
-        let call = w.read(|m| m.backend().set_ratio(hash, None));
+        let call = w.read(|m| m.backend().torrents().set_ratio(hash, None));
         done(w, call);
     }
     assert!(asked(w).is_none());
@@ -337,7 +337,7 @@ fn enter_does_not_delete_for_good(cx: &mut TestAppContext) {
     let call = w.read(|m| {
         let mut adding = m.engine_now().unwrap().adding;
         adding.remove_mode = crate::api::RemoveMode::Delete;
-        m.backend().set_adding(adding)
+        m.backend().settings().set_adding(adding)
     });
     w.update_model(|m, cx| m.act("set", call, cx).detach());
     w.frames(2);

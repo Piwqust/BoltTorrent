@@ -187,7 +187,7 @@ impl RssView {
         cx.on_app_quit(|this, cx| {
             let call = this.folder_going.take().map(|(path, _)| {
                 let b = this.model.read(cx).backend();
-                b.rss_feed_op(FeedOp::RemoveFolder(path))
+                b.rss().feed_op(FeedOp::RemoveFolder(path))
             });
             async move {
                 if let Some(call) = call {

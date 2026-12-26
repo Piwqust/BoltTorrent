@@ -1,6 +1,6 @@
 //! Intake's network extras from qBittorrent 5.3 in Settings: trackers added to new downloads,
 //! the embedded tracker, announcing to trackers and the router's NAT-PMP status (Network), and
-//! anonymous mode, the system proxy and bans by range (Privacy). The values come from `Backend::net_extras`
+//! anonymous mode, the system proxy and bans by range (Privacy). The values come from `NetworkApi::net_extras`
 //! when the section opens and go back with `set_net_extras`; each save says `saved`, so the
 //! toast offers «Отменить».
 
@@ -68,10 +68,10 @@ impl Record for NetBox {
         defaults::engine().net.clone()
     }
     fn read(b: &dyn Backend) -> Call<NetExtrasView> {
-        b.net_extras()
+        b.network().net_extras()
     }
     fn write(b: &dyn Backend, s: NetExtras, _: Option<String>) -> Call<()> {
-        b.set_net_extras(s)
+        b.network().set_net_extras(s)
     }
     fn not_saved() -> &'static str {
         L("Couldn't save the network settings", "Не удалось сохранить настройки сети")
@@ -848,7 +848,7 @@ impl SettingsView {
         let what = Lf!("Couldn't ban {text}", "Не удалось заблокировать {text}");
         let t = text.clone();
         let task = self.model.update(cx, |m, cx| {
-            let call = m.backend().ban_peer(&t);
+            let call = m.backend().swarm().ban_peer(&t);
             m.act(what, call, cx)
         });
         self.saved_when(
@@ -863,7 +863,7 @@ impl SettingsView {
         let what = Lf!("Couldn't unban {text}", "Не удалось разблокировать {text}");
         let t = text.clone();
         let task = self.model.update(cx, |m, cx| {
-            let call = m.backend().unban_peer(&t);
+            let call = m.backend().swarm().unban_peer(&t);
             m.act(what, call, cx)
         });
         self.saved_when(

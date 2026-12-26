@@ -253,10 +253,10 @@ impl AppModel {
             // Nothing is set up, as for a new person. The demo engine answers at once: the search
             // window reads the empty lists.
             for id in crate::api::demo::PLUGINS {
-                drop(self.backend.uninstall_plugin(id));
+                drop(self.backend.search().uninstall_plugin(id));
             }
-            drop(self.backend.set_search_session(Default::default()));
-            let call = self.backend.set_indexers(Vec::new());
+            drop(self.backend.search().set_session(Default::default()));
+            let call = self.backend.search().set_indexers(Vec::new());
             self.act(
                 L(
                     "Couldn't change where to search",

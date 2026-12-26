@@ -166,7 +166,7 @@ impl DetailsView {
             Act::CheckFirst => row_actions::run(&model, RowAct::CheckFirst, Some(hash), cx),
             Act::StartNow => self.fire(
                 L("Couldn't start it", "Не удалось начать загрузку"),
-                move |b| b.set_forced(&h, true),
+                move |b| b.torrents().set_forced(&h, true),
                 cx,
             ),
             Act::FullSpeed => model.update(cx, |m, cx| m.toggle_quiet(cx)),
@@ -197,7 +197,7 @@ mod tests {
     fn the_disk_is_judged_by_what_moved_between_two_looks() {
         let demo = crate::api::demo::DemoBackend::without_clock(Default::default());
         let mut s =
-            futures::executor::block_on(crate::api::Backend::session_stats(&demo)).unwrap();
+            futures::executor::block_on(crate::api::Backend::stats(&demo).session_stats()).unwrap();
         let mut c = Cause::default();
         (s.io_written_jobs, s.io_write_us_total) = (1000, 900_000_000);
         c.note_disk(&s);

@@ -102,7 +102,7 @@ impl DetailsView {
                     let h = h.clone();
                     this.fire(
                         L("Couldn't start the check", "Не удалось начать проверку"),
-                        move |b| b.recheck(&h),
+                        move |b| b.torrents().recheck(&h),
                         cx,
                     );
                 })),

@@ -173,9 +173,9 @@ fn changed_sources(
 ) -> Call<()> {
     let b = b.clone();
     Box::pin(async move {
-        let mut list = b.web_seeds(&hash).await?;
+        let mut list = b.swarm().web_seeds(&hash).await?;
         change(&mut list);
-        b.set_web_seeds(&hash, list).await
+        b.swarm().set_web_seeds(&hash, list).await
     })
 }
 
@@ -384,7 +384,7 @@ impl DetailsView {
                     );
                     this.fire_then_toast(
                         L("Couldn't ban the peer", "Не удалось заблокировать пира"),
-                        move |b| b.ban_peer(&a),
+                        move |b| b.swarm().ban_peer(&a),
                         ok,
                         cx,
                     );
@@ -413,7 +413,7 @@ impl DetailsView {
         let Some(hash) = self.hash.clone() else {
             return;
         };
-        let call = self.model.read(cx).backend().web_seeds(&hash);
+        let call = self.model.read(cx).backend().swarm().web_seeds(&hash);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let rows = call.await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {

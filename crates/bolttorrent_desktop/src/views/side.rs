@@ -123,7 +123,7 @@ impl SideView {
         if m.mode != Kind::Intake || self.asked.as_ref().is_some_and(fresh) {
             return;
         }
-        let call = m.backend().disk_room(&folder);
+        let call = m.backend().disks().disk_room(&folder);
         self.asked = Some((folder.clone(), Instant::now()));
         cx.after(call, move |this, room, cx| {
             this.room = room.ok().flatten().map(|r| (folder, r));
@@ -441,7 +441,7 @@ impl SideView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let folder = folder.clone();
                         this.model.update(cx, |m, cx| {
-                            let call = m.backend().reveal(&folder);
+                            let call = m.backend().disks().reveal(&folder);
                             m.act(L("Couldn't open the folder", "Не удалось открыть папку"), call, cx).detach();
                         });
                     }))
@@ -486,7 +486,7 @@ impl SideView {
             p,
             &self.model,
             |m, v, cx| {
-                let call = m.backend().set_speed_mode(v);
+                let call = m.backend().network().set_speed_mode(v);
                 m.act(L("Couldn't change the speed", "Не удалось сменить скорость"), call, cx).detach();
             },
         );
