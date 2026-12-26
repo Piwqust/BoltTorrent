@@ -3,8 +3,11 @@
 #   - ringbuf 0.5.2 instead of 0.4 (RUSTSEC-2026-0293);
 #   - on Windows one refused or oversized datagram no longer ends the dispatcher, and with it all uTP
 #     (src/socket.rs, is_datagram_error).
-# And one line of ours: a socket of a virtual network (librqbit-dualstack-sockets, `VirtualNet`) has nothing of the system's to set.
-# Nothing else is changed. When a release after 0.7.0 is on crates.io, take it and delete this folder.
+# And two changes of ours:
+#   - a packet that was too large for the link leaves no hole behind it (src/stream_tx_segments.rs, stream_dispatch.rs), and Windows'
+#     number for such a packet is known (src/socket.rs);
+#   - a socket of a virtual network (librqbit-dualstack-sockets, `VirtualNet`) has nothing of the system's to set.
+# Nothing else is changed. When a release after 0.7.0 has these too, take it and delete this folder.
 
 [package]
 name = "librqbit-utp"

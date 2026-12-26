@@ -108,7 +108,7 @@ They are made from the demo engine by scripts in `tools`, off screen, never by h
 | `crates/bolttorrent_vpn` | Those networks: a WireGuard or AmneziaWG tunnel inside the program, a SOCKS5 proxy. `tools/vpn/check.sh` tries it against wireguard-go and amneziawg-go |
 | `crates/i2p_sam` | The SAM v3 client for I2P |
 | `crates/upnp` | UPnP and NAT-PMP port forwarding (the regular network only) |
-| `vendor` | Libraries with changes of our own |
+| `vendor` | Libraries with changes of our own ([which, and why](../vendor/README.md)) |
 | `tools` | The installer's and the releases' scripts, off-screen pictures and films of the window, the icon and trophy generators; `tools/mac` builds, signs and installs the Mac app, `tools/linux` packs and checks the ones for Linux |
 | `site` | The website |
 | `docs` | These pages, the stories of the versions, and [how a release is made](RELEASING.md) |
