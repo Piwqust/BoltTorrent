@@ -339,7 +339,7 @@ impl AppModel {
     #[cfg(test)]
     pub fn after_toast(&self) -> Option<&Toast> {
         self.toaster.after_toast
-            .and_then(|id| self.toaster.toasts.iter().find(|t| t.id == id))
+            .and_then(|id| self.toaster.get(id))
     }
 
     fn flush_app_settings(&mut self, cx: &mut Context<Self>) {

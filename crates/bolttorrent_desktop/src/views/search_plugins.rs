@@ -3,7 +3,7 @@
 //! owner's Jackett and Prowlarr. Plugins are installed here from files or links, several at once (issue #74), removed and
 //! compared with the official ones. A plugin is a program of someone else's: the first install asks
 //! the owner to confirm that once. Opened from Search, Settings → Search and the palette
-//! (`AppModel::plugins_open`).
+//! (`Dialogs::plugins_open`).
 
 
 use std::path::{Path, PathBuf};

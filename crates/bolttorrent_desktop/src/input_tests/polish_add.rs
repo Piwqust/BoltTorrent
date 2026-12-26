@@ -363,7 +363,7 @@ fn several_torrents_are_one_list(cx: &mut TestAppContext) {
         assert_eq!(files.iter().filter(|f| f.included).count(), 2, "{look:?}: as picked in it");
         // The one nobody has is still here, to be tried again; the double and the one that is in the
         // list went with the press.
-        assert_eq!(w.read(|m| m.gate_sources().cloned().collect::<Vec<_>>()), [dead_link()], "{look:?}");
+        assert_eq!(w.read(|m| m.adding.sources().cloned().collect::<Vec<_>>()), [dead_link()], "{look:?}");
         assert!(w.drawn("g-error"), "{look:?}");
         w.keys("escape");
         w.frames(2);
@@ -412,7 +412,7 @@ fn links_go_on_after_the_window(cx: &mut TestAppContext) {
 fn a_pasted_link_opens_by_itself(cx: &mut TestAppContext) {
     let link = |n: u8| format!("magnet:?xt=urn:btih:{n:040x}&dn=Torrent+{n}");
     let mut w = open(cx, Look::Tablo);
-    let sources = |w: &mut Win| w.read(|m| m.gate_sources().count());
+    let sources = |w: &mut Win| w.read(|m| m.adding.sources().count());
     w.update_model(|m, cx| m.open_links(Some(String::new()), cx));
     w.frames(2);
     for c in ["magnet:?x", "t=urn", ":btih:"] {

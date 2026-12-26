@@ -1,5 +1,5 @@
 //! The window of the news: what a newer version brings, and the button that puts it in; or what
-//! the version that runs brought («Что нового»). `AppModel::news` says which is open. It never
+//! the version that runs brought («Что нового»). `Dialogs::news` says which is open. It never
 //! opens by itself, and only its own button restarts BoltTorrent.
 
 use std::{

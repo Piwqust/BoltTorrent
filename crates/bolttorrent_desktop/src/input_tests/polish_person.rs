@@ -149,7 +149,7 @@ fn a_web_page_is_not_a_torrent(cx: &mut TestAppContext) {
     w.frames(2);
     w.click_at("g-start");
     w.tick_until("both magnets are in the list", |w| states(w).len() == had + 2);
-    let left = w.read(|m| m.gate_sources().cloned().collect::<Vec<_>>());
+    let left = w.read(|m| m.adding.sources().cloned().collect::<Vec<_>>());
     assert_eq!(left, [Source::Url(PAGE.into())]);
     w.update_model(|m, cx| m.open_gate(None, cx));
 

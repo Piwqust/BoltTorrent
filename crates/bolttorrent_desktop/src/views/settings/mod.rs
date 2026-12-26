@@ -4,7 +4,7 @@
 //! its name and what it holds, then its groups of rows, all of them open). With room enough a
 //! column stands beside the page and does not scroll with it (`aside`): the table of contents
 //! «На этой странице» (`toc`, round 26), on Appearance the preview. The open section is
-//! `AppModel::settings_section`; `open_settings(true, Some(section), cx)` opens it at one.
+//! `Dialogs::settings_section`; `open_settings(true, Some(section), cx)` opens it at one.
 //! Language and theme are `AppModel::set_lang` / `set_theme` (saved in window.json, applied at
 //! once); the rest goes to the engine (`set_limits`, `set_engine_options`, …) or to the app's
 //! settings (`set_app_settings`), the moment it changes, and the toast «Сохранено: … ·
@@ -292,7 +292,7 @@ pub struct SettingsView {
     part_held: Option<(usize, Pixels)>,
     /// `--settings-show tall`: the card as high as the window, for a picture of a whole page.
     tall: bool,
-    /// `AppModel::imported` as this page last saw it.
+    /// `SettingsSaves::imported` as this page last saw it.
     imported: u64,
 }
 

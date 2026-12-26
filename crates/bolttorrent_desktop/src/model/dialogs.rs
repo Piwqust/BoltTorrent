@@ -425,7 +425,7 @@ impl AppModel {
     /// «Где искать» has the window, with nothing that opens over it: it takes plugins dropped there.
     pub fn plugins_on_top(&self) -> bool {
         self.dialogs.plugins_open
-            && !self.gate_here()
+            && !self.adding.here()
             && !self.dialogs.palette_open
             && !self.dialogs.keys_open
             && self.win.confirm.is_none()
@@ -446,7 +446,7 @@ impl AppModel {
     }
 
     fn dialog_without_lock(&self) -> bool {
-        self.dialogs.any() || self.gate_here() || self.win.confirm.is_some()
+        self.dialogs.any() || self.adding.here() || self.win.confirm.is_some()
     }
 
     /// Every dialog closes at once (the lock comes over the window).
@@ -463,7 +463,7 @@ impl AppModel {
     pub fn close_top_dialog(&mut self, cx: &mut Context<Self>) -> bool {
         // A question lies over every dialog: it goes first, unanswered. The add dialog lies over
         // the ones it can open from, and «Освободить место» over it.
-        if self.gate_here() && !self.gate_covered() {
+        if self.adding.here() && !self.gate_covered() {
             self.open_gate(None, cx);
             return true;
         }
@@ -471,7 +471,7 @@ impl AppModel {
             cx.notify();
             return true;
         }
-        if self.gate_here() {
+        if self.adding.here() {
             self.open_gate(None, cx);
             return true;
         }

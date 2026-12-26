@@ -4,7 +4,7 @@
 //! Files and Options are the drawer's tab bodies as they are; General, Peers and Speed are drawn
 //! here in Classic's own table language.
 //!
-//! ClassicView draws the tab strip; the open tab is `AppModel::pane_tab`.
+//! ClassicView draws the tab strip; the open tab is `DetailsPanes::pane_tab`.
 //!
 //! In `pane/`: `general`, `peer_table`, `speed`: the pages that are drawn otherwise than in the panel.
 

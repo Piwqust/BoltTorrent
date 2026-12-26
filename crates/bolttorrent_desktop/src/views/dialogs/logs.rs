@@ -1,8 +1,8 @@
 //! The app log (components/Logs.tsx): the engine's log lines as they come, with a level filter,
 //! a search, a pause of the stream and a copy of what is shown. The lines are in
-//! `AppModel::log_lines`; the list sticks to the bottom unless the reader scrolled up.
+//! `JournalState::log_lines`; the list sticks to the bottom unless the reader scrolled up.
 //!
-//! Its first page is the engine's event journal (`AppModel::events`: adapter drops, finished
+//! Its first page is the engine's event journal (`JournalState::events`: adapter drops, finished
 //! downloads, tracker errors, copies sent), what «Журнал» of the status bar opens: what happened,
 //! for anybody, by the day (`logs_events`). Then the log itself, for who looks for a cause
 //! (Ctrl+L), with a copy of it for an issue (`logs_report`), and the refused addresses, once there
@@ -163,7 +163,7 @@ pub struct LogsView {
     /// The event journal is on screen instead of the log.
     events: bool,
     events_scroll: ScrollHandle,
-    /// The event picked over the chart (`AppModel::events_focus`): its row is lit, and scrolled
+    /// The event picked over the chart (`OpensWith::events_focus`): its row is lit, and scrolled
     /// to once (`events_to`).
     events_mark: Option<EngineEvent>,
     events_to: bool,

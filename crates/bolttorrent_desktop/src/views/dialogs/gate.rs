@@ -119,7 +119,7 @@ struct Inputs {
 pub struct GateView {
     model: Entity<AppModel>,
     /// This one is in a window of its own (`views::add_window`), and the main window has another:
-    /// `AppModel::gate_apart` says which of the two is open.
+    /// `Adding::apart` says which of the two is open.
     apart: bool,
     /// The user made that window as big as they want it: the files fill it.
     pub roomy: bool,

@@ -67,7 +67,7 @@ pub(crate) fn shows(e: &Entry, t: &Torrent, cleared: Option<&JournalCleared>) ->
     !e.hidden && !cleared.is_some_and(|c| c.added == t.added_unix && c.hides(&e.key))
 }
 
-/// The event picked over the chart (`AppModel::journal_focus`, taken once): whose journal shows
+/// The event picked over the chart (`DetailsPanes::journal_focus`, taken once): whose journal shows
 /// it, and whether its entry still has to be scrolled into sight.
 #[derive(Default)]
 pub struct Lit {

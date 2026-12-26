@@ -525,7 +525,7 @@ impl ClassicView {
         self.focus_taken = false;
     }
 
-    /// The filter box's state and its wiring to `AppModel::search`, made on the first draw.
+    /// The filter box's state and its wiring to `ListState::search`, made on the first draw.
     fn ensure_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         if let Some(s) = &self.search {
             return s.clone();

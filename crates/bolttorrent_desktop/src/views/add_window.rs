@@ -1,6 +1,6 @@
 //! The add dialog in a small window of its own (issue #58): a link is clicked in the browser while
 //! BoltTorrent is in the tray, and only what it asks comes up, not the whole program. The dialog is
-//! the same `GateView` the main window has; `AppModel::gate_apart` says which of the two is open
+//! the same `GateView` the main window has; `Adding::apart` says which of the two is open
 //! (`model_gate.rs` decides), and `sync` makes this window and takes it away.
 //!
 //! It is as high as what it shows, within limits, and grows with it, until the user gives it
@@ -139,7 +139,7 @@ fn to_front(window: AnyWindowHandle, cx: &mut App) {
 
 /// About how high it will be: Linux shows a window as soon as it is there.
 fn guess(m: &AppModel) -> f32 {
-    let n = m.gate_sources().count() as f32;
+    let n = m.adding.sources().count() as f32;
     match m.adding.gate.as_ref().and_then(|g| g.source.as_ref()) {
         None => 372.,
         Some(_) if n > 1. => 290. + 46. * n,

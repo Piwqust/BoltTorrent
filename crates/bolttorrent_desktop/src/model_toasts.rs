@@ -42,6 +42,36 @@ pub struct Toaster {
     pub(crate) lost_toast: Option<u64>,
 }
 
+impl Toaster {
+    pub fn get(&self, id: u64) -> Option<&Toast> {
+        self.toasts.iter().find(|t| t.id == id)
+    }
+
+    pub fn get_mut(&mut self, id: u64) -> Option<&mut Toast> {
+        self.toasts.iter_mut().find(|t| t.id == id)
+    }
+
+    /// More than `MOST` stand: the oldest plain note goes, then the oldest with a button. An
+    /// error goes only for other errors, a countdown with its Cancel never, and neither does the
+    /// one that has just come.
+    fn make_room(&mut self) {
+        while self.toasts.len() > MOST {
+            let old = &self.toasts[..self.toasts.len() - 1];
+            let note = |t: &Toast| t.tone != ToastTone::Error && t.power.is_none();
+            let i = (old.iter())
+                .position(|t| note(t) && t.action.is_none())
+                .or_else(|| old.iter().position(note))
+                .or_else(|| {
+                    (old.len() >= MOST_ERRORS)
+                        .then(|| old.iter().position(|t| t.power.is_none()))
+                        .flatten()
+                });
+            let Some(i) = i else { return };
+            self.toasts.remove(i);
+        }
+    }
+}
+
 /// What keeps the toasts' clock (`Toaster::clock`).
 #[derive(Default)]
 pub struct ToastClock {
@@ -137,7 +167,7 @@ impl AppModel {
         }
         let items = vec![item];
         let id = self.new_toast(say(&items), tone, ttl, action, cx);
-        if let Some(t) = self.toaster.toasts.iter_mut().find(|t| t.id == id) {
+        if let Some(t) = self.toaster.get_mut(id) {
             t.topic = Some(topic);
             t.items = items;
         }
@@ -198,32 +228,12 @@ impl AppModel {
             awards: Vec::new(),
             icon: None,
         });
-        self.make_room();
+        self.toaster.make_room();
         if ttl > 0 {
             self.run_clock(id, cx);
         }
         cx.notify();
         id
-    }
-
-    /// More than `MOST` stand: the oldest plain note goes, then the oldest with a button. An
-    /// error goes only for other errors, a countdown with its Cancel never, and neither does the
-    /// one that has just come.
-    fn make_room(&mut self) {
-        while self.toaster.toasts.len() > MOST {
-            let old = &self.toaster.toasts[..self.toaster.toasts.len() - 1];
-            let note = |t: &Toast| t.tone != ToastTone::Error && t.power.is_none();
-            let i = (old.iter())
-                .position(|t| note(t) && t.action.is_none())
-                .or_else(|| old.iter().position(note))
-                .or_else(|| {
-                    (old.len() >= MOST_ERRORS)
-                        .then(|| old.iter().position(|t| t.power.is_none()))
-                        .flatten()
-                });
-            let Some(i) = i else { return };
-            self.toaster.toasts.remove(i);
-        }
     }
 
     fn run_clock(&self, id: u64, cx: &mut Context<Self>) {
@@ -244,7 +254,7 @@ impl AppModel {
 
     /// What is left of a toast's time; None once it is gone.
     fn toast_left(&self, id: u64, cx: &App) -> Option<Duration> {
-        let t = self.toaster.toasts.iter().find(|t| t.id == id)?;
+        let t = self.toaster.get(id)?;
         let left =
             Duration::from_secs(u64::from(t.ttl)).saturating_sub(t.spent(&self.toaster.clock, cx));
         let held = self.toaster.clock.since.is_some() && t.power.is_none();

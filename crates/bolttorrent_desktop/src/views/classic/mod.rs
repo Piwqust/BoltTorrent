@@ -570,7 +570,7 @@ impl ClassicView {
 
     // ---- reading -----------------------------------------------------------------------------
 
-    /// A torrent shown from elsewhere (`AppModel::reveal_row`): the search and the sidebar's
+    /// A torrent shown from elsewhere (`ListState::reveal_row`): the search and the sidebar's
     /// filters that hide its row let go.
     fn let_through(&mut self, torrents: &[Torrent], cx: &mut Context<Self>) {
         if self.model.read(cx).list.reveal_row.is_none() {

@@ -72,7 +72,7 @@ fn what_was_being_added_is_asked_about_again(cx: &mut TestAppContext) {
     let left = w.read(|m| m.open_now());
     assert_eq!(left.adding.len(), 2);
     let mut w = next(cx, Look::Classic, Scenario::Normal, Prefs::default(), left);
-    assert_eq!(w.read(|m| m.gate_sources().cloned().collect::<Vec<_>>()), [link(1), link(2)]);
+    assert_eq!(w.read(|m| m.adding.sources().cloned().collect::<Vec<_>>()), [link(1), link(2)]);
 }
 
 #[gpui_kit::test]

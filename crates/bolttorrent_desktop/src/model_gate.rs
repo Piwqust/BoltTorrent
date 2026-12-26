@@ -1,4 +1,4 @@
-//! Where the add dialog stands (`AppModel::gate`): over the main window, or in a small window of
+//! Where the add dialog stands (`Adding::gate`): over the main window, or in a small window of
 //! its own (`views::add_window`) when a link is opened while BoltTorrent is in the tray (issue #58).
 //! It is settled as the dialog opens, and kept: a window does not jump from under the pointer when
 //! the main one comes up beside it.
@@ -22,11 +22,6 @@ thread_local! {
 impl EventEmitter<RaiseGate> for AppModel {}
 
 impl AppModel {
-    /// The add dialog lies over the main window.
-    pub fn gate_here(&self) -> bool {
-        self.adding.gate.is_some() && !self.adding.apart
-    }
-
     /// The main window is in the tray and need not come up for an add dialog. It has to when it is
     /// locked (the password comes first), and while it waits to be told how to look.
     pub fn main_away(&self, cx: &App) -> bool {

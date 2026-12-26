@@ -2,8 +2,8 @@
 //! while the dialog was open. One list says of each what it is; one folder, one category and one
 //! press are for all of them. A line opens its torrent to pick files, and leads back.
 //!
-//! The list is the model's: the torrent in `AppModel::gate` and the downloads behind it in
-//! `AppModel::inbox`. What was found out and chosen of each is here (`one::One`). Air's come one
+//! The list is the model's: the torrent in `Adding::gate` and the downloads behind it in
+//! `Adding::inbox`. What was found out and chosen of each is here (`one::One`). Air's come one
 //! after another: each of them has a folder of its own to show.
 
 use std::collections::HashSet;
@@ -67,12 +67,12 @@ impl GateView {
         let known = |view: &Self| view.ones().filter_map(|one| one.source.clone()).collect::<Vec<_>>();
         let same = {
             let here = self.ones().filter_map(|one| one.source.as_ref());
-            here.eq(m.gate_sources())
+            here.eq(m.adding.sources())
         };
         if same && self.seen.is_some() && gate.kind == self.kind {
             return false;
         }
-        let wanted: Vec<Source> = m.gate_sources().cloned().collect();
+        let wanted: Vec<Source> = m.adding.sources().cloned().collect();
         let known = known(self);
         let another = self.seen.is_none()
             || gate.kind != self.kind

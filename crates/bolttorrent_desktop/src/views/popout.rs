@@ -4,7 +4,7 @@
 //! start; its × (or «Вернуть в окно») brings the panel back into the main window.
 //!
 //! Statistics hosts a `StatsView` of its own. The details host a `DetailsView` drawn as
-//! Classic's pane in either look: its tabs are `AppModel::pane_tab`, its torrent the one
+//! Classic's pane in either look: its tabs are `DetailsPanes::pane_tab`, its torrent the one
 //! selected in the main window. While a panel is out, the main window asks it to come forward
 //! instead of showing the panel itself (`model::RaisePanel`).
 //!

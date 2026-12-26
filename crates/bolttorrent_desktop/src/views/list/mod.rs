@@ -434,7 +434,7 @@ impl ListView {
         }
     }
 
-    /// The search box's state, and the wiring between it and `AppModel::search`; `words` is its
+    /// The search box's state, and the wiring between it and `ListState::search`; `words` is its
     /// placeholder.
     fn ensure_search(
         &mut self,
@@ -548,7 +548,7 @@ impl ListView {
 
     // ---- reading -------------------------------------------------------------------------
 
-    /// A torrent shown from elsewhere (`AppModel::reveal_row`): the search and the filters that
+    /// A torrent shown from elsewhere (`ListState::reveal_row`): the search and the filters that
     /// hide its row let go.
     fn let_through(&mut self, torrents: &[Torrent], cx: &mut Context<Self>) {
         if self.model.read(cx).list.reveal_row.is_none() {
