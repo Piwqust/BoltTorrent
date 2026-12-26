@@ -428,7 +428,7 @@ impl Shared {
             Ok(_) => {
                 let _guard = self.op_lock.lock().await;
                 // The commit point: the list has the files in their new folder.
-                self.edit_seed(hash, |s| s.put_files(&job.files, &job.to))
+                self.edit_seed(hash, |s| s.put_files(&job.files, &job.to)).await
             }
             Err(e) => Err(e),
         };

@@ -58,9 +58,11 @@ impl Engine {
         self.shared.telemetry.lock().journal()
     }
 
-    /// Clears journal rows from the lists, or brings them back (`Telemetry::hide_events`).
-    pub fn hide_events(&self, ids: &[u64], hidden: bool) -> anyhow::Result<u64> {
-        self.shared.telemetry.lock().hide_events(ids, hidden)
+    /// Clears journal rows from the lists, or brings them back (`telemetry::hide_events`).
+    pub fn hide_events(&self, ids: &[u64], hidden: bool) -> Answer<u64> {
+        let (telemetry, ids) = (self.shared.telemetry.clone(), ids.to_vec());
+        let hide = move || crate::telemetry::hide_events(&telemetry, &ids, hidden);
+        self.on_rt(async move { tokio::task::spawn_blocking(hide).await? })
     }
 
     /// Writes a problem the app had with a torrent (a program it did not start) into the

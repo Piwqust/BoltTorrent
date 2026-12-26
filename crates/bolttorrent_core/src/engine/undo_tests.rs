@@ -86,6 +86,7 @@ async fn a_removed_torrent_comes_back_whole() {
             s.set_pause_reason(Some(PauseReason::Manual));
             Ok(())
         })
+        .await
         .unwrap();
     engine.shared.telemetry.lock().put_days(&all[1], vec![(5, 1024)]);
     let before = list(&engine);
@@ -219,6 +220,7 @@ async fn the_same_torrent_added_meanwhile_stays_the_new_one() {
             s.uploaded_total = 99;
             Ok(())
         })
+        .await
         .unwrap();
     engine.remove_many(vec![hash.clone()], false, true).await.unwrap();
     assert_eq!(download(&engine, root, "one").await, hash);
@@ -249,6 +251,7 @@ async fn a_torrent_file_another_record_needs_stays_where_it_is() {
             s.torrent_file = copy.clone();
             Ok(())
         })
+        .await
         .unwrap();
     let before = list(&engine);
     engine.remove_many(vec![all[0].clone()], false, true).await.unwrap();

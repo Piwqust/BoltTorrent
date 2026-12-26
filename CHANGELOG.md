@@ -25,6 +25,7 @@ items into the signed update file. -->
   used to hear of the last of them after two minutes, and after much longer where the dead ones say nothing at all. Now it takes ten
   seconds. When a tracker comes back, all its torrents ask it again at once.
 - Downloads ask their trackers before finished torrents do, and the ones where you press “Announce now” go before all others.
+- On a slow or busy disk the window and the Web UI no longer stand still while a change is being saved.
 
 ### The list
 

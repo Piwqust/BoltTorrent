@@ -183,19 +183,15 @@ impl Shared {
         let _options = self.options_lock.lock().await;
         let _guard = self.op_lock.lock().await;
         ensure!(!self.shutdown.is_cancelled(), "Engine stopped");
-        let before = {
-            let mut store = self.store.lock();
-            let before = store.settings.net.clone();
-            if before == next {
-                return Ok(());
-            }
-            store.settings.net = next.clone();
-            if let Err(e) = store.save() {
-                store.settings.net = before;
-                return Err(e);
-            }
-            before
-        };
+        let before = self.store.lock().settings.net.clone();
+        if before == next {
+            return Ok(());
+        }
+        self.edit_settings(|s| {
+            s.net = next.clone();
+            Ok(())
+        })
+        .await?;
         if self.net_extras_changed(&before, &next) {
             self.restart_session(Kind::Intake, "Changing the tracker settings")
                 .await;

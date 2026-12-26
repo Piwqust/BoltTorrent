@@ -253,8 +253,7 @@ impl Shared {
             }
         }
         self.give_parts_a_place(&mut seed, &meta, &source.bytes);
-        {
-            let mut store = self.store.lock();
+        let saved = self.commit(|store| {
             let queue_before: Vec<u32> = store.seeds.iter().map(|s| s.queue_pos).collect();
             if seed.kind == Kind::Intake && plan.add_to_top {
                 // First in the queue: every other download moves one place down.
@@ -273,16 +272,20 @@ impl Shared {
             // Added while its session is paused: it waits for the session, like the others.
             Shared::added_while_session_paused(&store.paused_sessions, &mut seed);
             store.seeds.push(seed.clone());
-            if let Err(e) = store.save() {
-                store.seeds.pop();
+            self.metadata.lock().insert(hash.clone(), meta.clone());
+            let undo = |store: &mut Store, ()| {
+                store.seeds.retain(|s| s.info_hash != hash);
                 for (s, pos) in store.seeds.iter_mut().zip(queue_before) {
                     s.queue_pos = pos;
                 }
-                let _ = std::fs::remove_file(&seed.torrent_file);
-                return Err(e);
-            }
+                self.metadata.lock().remove(&hash);
+            };
+            Ok(Change::Made((), undo))
+        });
+        if let Err(e) = saved.await {
+            let _ = std::fs::remove_file(&seed.torrent_file);
+            return Err(e);
         }
-        self.metadata.lock().insert(hash.clone(), meta.clone());
         self.forget_urls(&hash);
         self.event(EventKind::Added, Some(&seed), "Torrent added");
         let session = self.session(seed.kind);

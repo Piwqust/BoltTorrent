@@ -82,10 +82,9 @@ impl Shared {
     ) -> anyhow::Result<()> {
         let clean = Self::clean_categories(categories)?;
         let _guard = self.op_lock.lock().await;
-        {
-            let mut store = self.store.lock();
-            let before = (store.settings.categories.clone(), store.seeds.clone());
-            store.settings.categories = clean;
+        self.commit(|store| {
+            let before = std::mem::replace(&mut store.settings.categories, clean);
+            let mut was = Was::default();
             let names: HashSet<String> = store
                 .settings
                 .categories
@@ -97,21 +96,27 @@ impl Shared {
                 if let Some(seed) = store.seeds.iter_mut().find(|s| s.info_hash == f.info_hash)
                     && seed.category.as_ref().is_none_or(|c| *c == f.category)
                 {
+                    let had = seed.clone();
                     seed.category = Some(f.category.clone());
                     // A folder pointed at by hand since stays where it is.
                     seed.auto_tmm |= f.auto_tmm && !seed.folder_by_hand;
+                    was.note(had, seed);
                 }
             }
             for seed in &mut store.seeds {
                 if seed.category.as_ref().is_some_and(|c| !names.contains(c)) {
+                    let had = seed.clone();
                     seed.category = None;
+                    was.note(had, seed);
                 }
             }
-            if let Err(e) = store.save() {
-                (store.settings.categories, store.seeds) = before;
-                return Err(e);
-            }
-        }
+            let undo = |store: &mut Store, ()| {
+                store.settings.categories = before;
+                was.put_back(store);
+            };
+            Ok(Change::Made((), undo))
+        })
+        .await?;
         // Downloads without speed limits of their own take their category's as they are now.
         self.apply_speed_limits(None);
         self.publish();

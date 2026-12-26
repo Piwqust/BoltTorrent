@@ -25,6 +25,7 @@ async fn restart_uses_the_durable_folder_and_keeps_partial_extensions() {
                     s.folder = to.clone();
                     Ok(())
                 })
+                .await
                 .unwrap();
         }
         drop(engine);
@@ -73,6 +74,7 @@ async fn a_move_from_two_folders_is_undone_into_both() {
                     s.split = None;
                     Ok(())
                 })
+                .await
                 .unwrap();
         }
         drop(engine);
@@ -115,7 +117,7 @@ async fn a_move_of_some_files_follows_the_list() {
         if committed {
             engine
                 .shared
-                .edit_seed(&hash, |s| s.put_files(&[1].into(), &home))
+                .edit_seed(&hash, |s| s.put_files(&[1].into(), &home)).await
                 .unwrap();
         }
         drop(engine);
@@ -146,7 +148,7 @@ async fn a_move_of_some_files_follows_the_list() {
     crate::store::save_json(&journal.receipt(0, true), &copy).unwrap();
     engine
         .shared
-        .edit_seed(&hash, |s| s.put_files(&[1].into(), &home))
+        .edit_seed(&hash, |s| s.put_files(&[1].into(), &home)).await
         .unwrap();
     drop(engine);
     let reopened = offline(root);
@@ -159,7 +161,7 @@ async fn a_move_of_some_files_follows_the_list() {
     fs::rename(home.join("b"), apart.join("b")).unwrap();
     engine
         .shared
-        .edit_seed(&hash, |s| s.put_files(&[1].into(), &apart))
+        .edit_seed(&hash, |s| s.put_files(&[1].into(), &apart)).await
         .unwrap();
     let journal =
         Journal::begin_with(engine.data_dir(), &hash, &apart, &home, &planned, Some([1].into()))
@@ -200,7 +202,7 @@ async fn a_manifest_of_a_file_renamed_since_holds_nothing_up() {
     crate::store::save_json(&journal.receipt(0, true), &copy).unwrap();
     engine
         .shared
-        .edit_seed(&hash, |s| s.put_files(&[1].into(), &home))
+        .edit_seed(&hash, |s| s.put_files(&[1].into(), &home)).await
         .unwrap();
     // Renamed since, copy and all.
     fs::rename(home.join("b"), home.join("z")).unwrap();
@@ -210,6 +212,7 @@ async fn a_manifest_of_a_file_renamed_since_holds_nothing_up() {
             s.renames.insert(1, vec!["z".into()]);
             Ok(())
         })
+        .await
         .unwrap();
     drop(engine);
 
@@ -250,7 +253,7 @@ async fn a_left_original(root: &Path) -> (Engine, String) {
     crate::store::save_json(&journal.receipt(0, true), &copy).unwrap();
     engine
         .shared
-        .edit_seed(&hash, |s| s.put_files(&[1].into(), &home))
+        .edit_seed(&hash, |s| s.put_files(&[1].into(), &home)).await
         .unwrap();
     engine.shared.note_leftover(&hash);
     (engine, hash)
@@ -440,7 +443,7 @@ async fn an_original_the_recycle_bin_cannot_take_stays() {
     // other files were deleted by hand since.
     engine
         .shared
-        .edit_seed(&hash, |s| s.put_files(&[1].into(), &home))
+        .edit_seed(&hash, |s| s.put_files(&[1].into(), &home)).await
         .unwrap();
     engine.shared.note_leftover(&hash);
     for name in ["a", "c"] {

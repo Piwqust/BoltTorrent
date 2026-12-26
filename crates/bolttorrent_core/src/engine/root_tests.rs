@@ -67,16 +67,17 @@ async fn mine(engine: &Engine, root: &Path, base: &str) -> String {
             s.folder = folder.clone();
             Ok(())
         })
+        .await
         .unwrap();
     hash
 }
 
-fn finished(engine: &Engine, hash: &str) {
+async fn finished(engine: &Engine, hash: &str) {
     let edit = |s: &mut Seed| {
         s.finished_unix = Some(2);
         Ok(())
     };
-    engine.shared.edit_seed(hash, edit).unwrap();
+    engine.shared.edit_seed(hash, edit).await.unwrap();
 }
 
 fn row(engine: &Engine, hash: &str) -> TorrentRow {
@@ -142,7 +143,7 @@ async fn program_values_name_the_folder_once() {
         s.folder = mine.clone();
         Ok(())
     };
-    engine.shared.edit_seed(&multi, edit).unwrap();
+    engine.shared.edit_seed(&multi, edit).await.unwrap();
     assert_eq!(values(&multi), (mine.clone(), Some(mine)));
 }
 
@@ -154,7 +155,7 @@ async fn a_move_takes_the_root_folder_along_by_its_name() {
     let root = dir.path();
     let engine = offline(root);
     let hash = mine(&engine, root, "in").await;
-    finished(&engine, &hash);
+    finished(&engine, &hash).await;
     engine.move_storage(&hash, root.join("out")).await.unwrap();
     let seed = engine.shared.seed(&hash).unwrap();
     assert_eq!(seed.folder, root.join("out/Mine"));
@@ -172,7 +173,7 @@ async fn automatic_management_keeps_the_root_name() {
     let root = dir.path();
     let engine = offline(root);
     let hash = mine(&engine, root, "in").await;
-    finished(&engine, &hash);
+    finished(&engine, &hash).await;
     engine.shared.store.lock().settings.adding.save_path = Some(root.join("auto"));
     engine.set_auto_tmm(&hash, true).await.unwrap();
     assert_eq!(engine.shared.seed(&hash).unwrap().folder, root.join("auto/Mine"));
@@ -225,6 +226,7 @@ async fn a_file_moved_by_itself_keeps_the_root_name() {
         });
         Ok(())
     })
+    .await
     .unwrap();
     let seed = sh.seed(&hash).unwrap();
     let _layout = sh.disk_layout(&seed, &sh.metainfo(&hash).unwrap());
@@ -233,6 +235,7 @@ async fn a_file_moved_by_itself_keeps_the_root_name() {
         s.final_folder = Some(root.join("films"));
         Ok(())
     })
+    .await
     .unwrap();
     let job = sh.next_file_move().unwrap();
     assert_eq!((job.from.clone(), job.to.clone()), (dl.clone(), root.join("films/Mine")));
@@ -258,6 +261,7 @@ async fn files_kept_apart_keep_the_root_name() {
         s.finished_unix = Some(2);
         Ok(())
     })
+    .await
     .unwrap();
     engine
         .set_disk_options(false, Some(root.join("inc")), true, false)
@@ -287,7 +291,7 @@ async fn only_its_own_root_goes_with_the_files() {
             s.root = Some(root_kind);
             Ok(())
         };
-        engine.shared.edit_seed(&hash, edit).unwrap();
+        engine.shared.edit_seed(&hash, edit).await.unwrap();
         engine.remove(&hash, true).await.unwrap();
         assert!(!root.join("in/Mine/a").exists());
         assert_eq!(root.join("in/Mine").exists(), stays, "{root_kind:?}");
@@ -320,6 +324,7 @@ async fn a_record_from_before_has_its_root_by_its_layout() {
             s.finished_unix = Some(2);
             Ok(())
         })
+        .await
         .unwrap();
     }
     assert_eq!(row(&engine, &hash).root.as_deref(), Some("m"));

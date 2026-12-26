@@ -52,7 +52,7 @@ pub(super) struct Kept {
 
 /// What of a kept torrent is known when it can come back.
 struct Ready {
-    meta: Metainfo,
+    meta: Arc<Metainfo>,
     /// `Kept::verified`, when no file was written to since.
     verified: Option<PathBuf>,
 }
@@ -418,10 +418,9 @@ impl Shared {
         if ready.is_empty() {
             return Ok(());
         }
-        let saved = {
-            let mut store = self.store.lock();
-            let before = store.seeds.clone();
-            for (k, _) in &mut ready {
+        let saved = self.commit(|store| {
+            let places: Vec<u32> = store.seeds.iter().map(|s| s.queue_pos).collect();
+            for (k, r) in &mut ready {
                 // The session may have been paused or resumed meanwhile.
                 if k.seed.pause_reason == Some(PauseReason::Session)
                     && !store.paused_sessions.contains(&k.seed.kind)
@@ -430,14 +429,19 @@ impl Shared {
                 }
                 Shared::added_while_session_paused(&store.paused_sessions, &mut k.seed);
                 insert(&mut store.seeds, k.seed.clone(), k.at);
+                self.metadata.lock().insert(k.seed.info_hash.clone(), r.meta.clone());
             }
-            let saved = store.save();
-            if saved.is_err() {
-                store.seeds = before;
-            }
-            saved
-        };
-        if let Err(e) = saved {
+            let coming: HashSet<String> = ready.iter().map(|(k, _)| k.seed.info_hash.clone()).collect();
+            let undo = move |store: &mut Store, ()| {
+                store.seeds.retain(|s| !coming.contains(&s.info_hash));
+                for (s, pos) in store.seeds.iter_mut().zip(places) {
+                    s.queue_pos = pos;
+                }
+                self.metadata.lock().retain(|hash, _| !coming.contains(hash));
+            };
+            Ok(Change::Made((), undo))
+        });
+        if let Err(e) = saved.await {
             // As it was: removed, and kept.
             *taken = None;
             for (k, _) in ready {
@@ -459,7 +463,6 @@ impl Shared {
             if let Some(folder) = r.verified {
                 self.verified.lock().insert(hash.clone(), folder);
             }
-            self.metadata.lock().insert(hash.clone(), Arc::new(r.meta));
             drop_aside(&self.data_dir, &hash);
             back.push(hash);
         }
@@ -471,11 +474,17 @@ impl Shared {
                 self.attach_ready(session, seed, Some(prepared), Vec::new(), false).await;
             }
         }
-        // They never left, as far as the journal is concerned.
-        self.telemetry.lock().hide_removals(&back);
+        self.hide_removals(back.clone()).await;
         batch.done.extend(back);
         self.settle(&sessions).await;
         Ok(())
+    }
+
+    /// They never left, as far as the journal is concerned.
+    pub(super) async fn hide_removals(&self, back: Vec<String>) {
+        let telemetry = self.telemetry.clone();
+        let hide = move || crate::telemetry::hide_removals(&telemetry, &back);
+        let _ = tokio::task::spawn_blocking(hide).await;
     }
 
     /// Whether a kept torrent can come back now, its names `taken` then; its files of ours are in
@@ -502,7 +511,7 @@ impl Shared {
             taken.take(&k.seed, paths::names_of_seed(&k.seed, &meta)?)?;
             let sure = |_: &PathBuf| untouched_since(&k.seed, &meta, k.since);
             let verified = k.verified.clone().filter(sure);
-            Ok(Ready { meta, verified })
+            Ok(Ready { meta: Arc::new(meta), verified })
         });
         match &ready {
             Ok(_) => drop(taken.known.insert(hash.clone())),
@@ -522,7 +531,7 @@ impl Engine {
     /// back: their time is over, they were added again, another download has their files.
     pub fn bring_back(&self, hashes: Vec<String>) -> Answer<Batch> {
         self.run(|sh| async move {
-            let (back, rest) = sh.bring_directs_back(hashes);
+            let (back, rest) = sh.bring_directs_back(hashes).await;
             let mut batch = Batch { done: back, ..Batch::default() };
             if !rest.is_empty() {
                 batch.join(sh.bring_torrents_back(rest).await?);

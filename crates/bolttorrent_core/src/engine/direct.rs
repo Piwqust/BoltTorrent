@@ -608,7 +608,7 @@ impl Shared {
 
     /// Puts back what was removed a moment ago, each to its place; the rest of `hashes` is
     /// somebody else's.
-    pub(super) fn bring_directs_back(self: &Arc<Self>, hashes: Vec<String>) -> (Vec<String>, Vec<String>) {
+    pub(super) async fn bring_directs_back(self: &Arc<Self>, hashes: Vec<String>) -> (Vec<String>, Vec<String>) {
         let mut back = Vec::new();
         {
             let mut kept = self.directs.kept.lock();
@@ -626,7 +626,7 @@ impl Shared {
             }
         }
         if !back.is_empty() {
-            self.telemetry.lock().hide_removals(&back);
+            self.hide_removals(back.clone()).await;
         }
         self.directs_changed(!back.is_empty());
         let rest = hashes.into_iter().filter(|h| !back.contains(h)).collect();

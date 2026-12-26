@@ -41,7 +41,7 @@ impl World {
         }
         let sh = self.sh();
         let _guard = sh.op_lock.lock().await;
-        sh.sync_disk_names(self.session.as_ref());
+        sh.sync_disk_names(self.session.as_ref()).await;
     }
 
     fn endings(&self) -> (Option<String>, Vec<String>) {

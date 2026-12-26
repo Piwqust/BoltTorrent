@@ -649,7 +649,7 @@ impl Shared {
         }
         #[cfg(test)]
         tests::reached(&record.hash, tests::At::PiecesSaved);
-        let gone = self.commit_drop(record, &outcome)?;
+        let gone = self.commit_drop(record, &outcome).await?;
         #[cfg(test)]
         tests::reached(&record.hash, tests::At::ListSaved);
         let (record, data) = (record.clone(), self.data_dir.clone());
@@ -661,7 +661,7 @@ impl Shared {
     }
 
     /// The list says which files are deleted and chooses only the others.
-    fn commit_drop(&self, record: &Record, outcome: &record::Outcome) -> anyhow::Result<u32> {
+    async fn commit_drop(&self, record: &Record, outcome: &record::Outcome) -> anyhow::Result<u32> {
         let hash = record.hash.as_str();
         if outcome.gone.is_empty() {
             return Ok(0);
@@ -690,7 +690,8 @@ impl Shared {
                 }
             }
             Ok(())
-        })?;
+        })
+        .await?;
         self.refresh_metainfo(&seed);
         let gone = u32::try_from(outcome.gone.len()).unwrap_or(u32::MAX);
         let text = format!("{FILES_DELETED}: {gone}");
@@ -720,12 +721,12 @@ impl Shared {
             return Ok(false);
         };
         if record.back {
-            let data = self.data_dir.clone();
             let seed = self.seed(hash)?;
-            tokio::task::spawn_blocking(move || back::outcome(&record, &seed).map(|o| (record, o, data)))
+            let look = move || back::outcome(&record, &seed).map(|o| (record, o));
+            let (record, came) = tokio::task::spawn_blocking(look)
                 .await
-                .context("Could not look at the files of the torrent")?
-                .and_then(|(record, came, data)| self.commit_back(&record, &came, &data))?;
+                .context("Could not look at the files of the torrent")??;
+            self.commit_back(&record, &came, &self.data_dir).await?;
         } else {
             let id = Id20::from_str(hash).map_err(|e| anyhow!("{e}"))?;
             let have = record::saved_pieces(&self.data_dir, id);
@@ -738,7 +739,7 @@ impl Shared {
     /// Deletions of files a crash or a power cut stopped, finished before any session opens a
     /// file. One that cannot be (its drive is away) keeps its torrent out of the session, with
     /// the reason, until it can (`finish_left_drop`).
-    pub(super) fn recover_drops(&self) {
+    pub(super) async fn recover_drops(&self) {
         for record in record::all(&self.data_dir) {
             let hash = record.hash.clone();
             let Ok(seed) = self.seed(&hash) else {
@@ -748,10 +749,12 @@ impl Shared {
                 continue;
             };
             let finished = if record.back {
-                back::outcome(&record, &seed)
-                    .and_then(|came| self.commit_back(&record, &came, &self.data_dir))
+                match back::outcome(&record, &seed) {
+                    Ok(came) => self.commit_back(&record, &came, &self.data_dir).await,
+                    Err(e) => Err(e),
+                }
             } else {
-                self.finish_drop_now(&record, &seed)
+                self.finish_drop_now(&record, &seed).await
             };
             if let Err(e) = finished {
                 tracing::warn!("\"{}\": {e:#}", seed.shown_name());
@@ -761,14 +764,14 @@ impl Shared {
     }
 
     /// `finish_drop` at the start, no session being there.
-    fn finish_drop_now(&self, record: &Record, seed: &Seed) -> anyhow::Result<()> {
+    async fn finish_drop_now(&self, record: &Record, seed: &Seed) -> anyhow::Result<()> {
         let id = Id20::from_str(&record.hash).map_err(|e| anyhow!("{e}"))?;
         let outcome = record.outcome(seed, record::saved_pieces(&self.data_dir, id))?;
         if let Some(have) = &outcome.have {
             record::forget_hashed(&self.data_dir, id)?;
             crate::store::write_atomic(&record::pieces_path(&self.data_dir, id), have)?;
         }
-        self.commit_drop(record, &outcome)?;
+        self.commit_drop(record, &outcome).await?;
         record.clean(&self.data_dir, &outcome);
         Ok(())
     }

@@ -42,7 +42,8 @@ impl Shared {
         self.edit_settings(|s| {
             s.i2p = next.clone();
             Ok(())
-        })?;
+        })
+        .await?;
         // While I2P stays off, nothing of it is in the session.
         if before.enabled || next.enabled {
             self.restart_session(Kind::Intake, "Changing the I2P settings")

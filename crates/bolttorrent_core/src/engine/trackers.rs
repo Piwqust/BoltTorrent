@@ -204,23 +204,23 @@ impl Engine {
             if changes.is_empty() {
                 return Ok(report);
             }
-            {
-                let mut store = sh.store.lock();
+            sh.commit(|store| {
                 let mut before = Vec::with_capacity(changes.len());
                 for (seed, list) in &changes {
                     if let Some(s) = store.find_mut(&seed.info_hash) {
                         before.push((seed.info_hash.clone(), s.trackers.replace(list.clone())));
                     }
                 }
-                if let Err(e) = store.save() {
+                let undo = |store: &mut Store, ()| {
                     for (hash, old) in before {
                         if let Some(s) = store.find_mut(&hash) {
                             s.trackers = old;
                         }
                     }
-                    return Err(e);
-                }
-            }
+                };
+                Ok(Change::Made((), undo))
+            })
+            .await?;
             let mut kinds: Vec<Kind> = Vec::new();
             for (seed, _) in &changes {
                 if !kinds.contains(&seed.kind) {
@@ -371,7 +371,8 @@ impl Shared {
         self.edit_seed(&seed.info_hash, |s| {
             s.trackers = Some(list);
             Ok(())
-        })?;
+        })
+        .await?;
         let session = self.session(seed.kind);
         if let (Some(session), Some(handle)) =
             (&session, torrent_handle(session.as_ref(), &seed.info_hash))

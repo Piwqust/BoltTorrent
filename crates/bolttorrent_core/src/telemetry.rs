@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Instant, SystemTime, UNIX_EPOCH},
@@ -7,6 +7,7 @@ use std::{
 
 use anyhow::Context;
 use chrono::{DateTime, Local, NaiveDate};
+use parking_lot::Mutex;
 
 use crate::{
     miles::copy_milestones,
@@ -152,6 +153,9 @@ pub(crate) struct Telemetry {
     events: VecDeque<(u64, Event)>,
     events_rev: u64,
     dirty: bool,
+    /// Held by whoever writes the file, from before the copy to write is taken: the last one taken is
+    /// the last one written.
+    file: Arc<Mutex<()>>,
     half_hour: HalfHour,
     /// This run has counted a second: the ones before it are an earlier run's.
     counted: bool,
@@ -193,6 +197,7 @@ impl Telemetry {
             events_rev,
             events: (1..=events_rev).rev().zip(events).collect(),
             dirty: false,
+            file: Arc::default(),
             half_hour: HalfHour::default(),
             counted: false,
             trend,
@@ -320,13 +325,14 @@ impl Telemetry {
         }
     }
 
-    pub fn save_events(&mut self) -> anyhow::Result<()> {
-        if self.dirty {
-            let events: Vec<&Event> = self.events.iter().map(|(_, e)| e).collect();
-            save_json(&self.path, &events)?;
-            self.dirty = false;
-        }
-        Ok(())
+    /// Something in it is not in its file yet, or only on its way there.
+    pub fn is_unsaved(&self) -> bool {
+        self.dirty || self.file.is_locked()
+    }
+
+    /// Something in it waits for somebody to write it.
+    pub fn waits_for_a_save(&self) -> bool {
+        self.dirty && !self.file.is_locked()
     }
 
     pub fn events_rev(&self) -> u64 {
@@ -340,35 +346,6 @@ impl Telemetry {
     /// Revisions identify rows for this run, even after a new event moves them down the list.
     pub fn journal(&self) -> (u64, Vec<(u64, Event)>) {
         (self.events_rev, self.events.iter().cloned().collect())
-    }
-
-    /// Clears rows (by their revisions) from the journal's lists, or brings them back
-    /// (`hidden` false). Nothing is removed: what counts events (the charts' losses of the
-    /// adapter, Health, the awards, the programs) reads hidden ones as before. The file is
-    /// written first: a failed write leaves the rows as they were. Returns the new revision.
-    pub fn hide_events(&mut self, ids: &[u64], hidden: bool) -> anyhow::Result<u64> {
-        let ids: std::collections::HashSet<_> = ids.iter().copied().collect();
-        let changed: Vec<usize> = (0..self.events.len())
-            .filter(|&i| ids.contains(&self.events[i].0) && self.events[i].1.hidden != hidden)
-            .collect();
-        if changed.is_empty() {
-            return Ok(self.events_rev);
-        }
-        for &i in &changed {
-            self.events[i].1.hidden = hidden;
-        }
-        let events: Vec<&Event> = self.events.iter().map(|(_, e)| e).collect();
-        if let Err(e) = save_json(&self.path, &events) {
-            for &i in &changed {
-                self.events[i].1.hidden = !hidden;
-            }
-            return Err(e);
-        }
-        self.dirty = false;
-        // A new revision without a new row: the window reads the journal again, and nothing
-        // in it is news (`events_since` goes by the rows' own revisions).
-        self.events_rev += 1;
-        Ok(self.events_rev)
     }
 
     pub fn events_since(&self, revision: u64) -> (u64, Vec<Event>) {
@@ -558,24 +535,6 @@ impl Telemetry {
         self.trend.put(hash, days);
     }
 
-    /// These torrents are back in the list: the newest «removed» of each leaves the journal, as
-    /// if they had never left (`hide_events`: it is kept for what counts events).
-    pub fn hide_removals(&mut self, hashes: &[String]) {
-        let ids: Vec<u64> = hashes
-            .iter()
-            .filter_map(|hash| {
-                (self.events.iter())
-                    .find(|(_, e)| {
-                        e.kind == EventKind::Removed && e.info_hash.as_ref() == Some(hash)
-                    })
-                    .map(|(id, _)| *id)
-            })
-            .collect();
-        if let Err(e) = self.hide_events(&ids, true) {
-            tracing::warn!("The journal still says removed: {e:#}");
-        }
-    }
-
     pub fn tick(&mut self, at_unix: u64) -> (Sample, TickDetail) {
         self.follow_clock(at_unix);
         if !self.spells.is_empty() {
@@ -724,6 +683,83 @@ impl Telemetry {
             return self.trend.window(span, from_unix, to_unix);
         }
         self.half_hour.window(from_unix, to_unix)
+    }
+}
+
+/// Writes the journal when something in it is new. Blocks for the disk, `telemetry` locked for the copy alone.
+pub(crate) fn save_events(telemetry: &Mutex<Telemetry>) -> anyhow::Result<()> {
+    let file = telemetry.lock().file.clone();
+    let _turn = file.lock();
+    let (path, events) = {
+        let mut t = telemetry.lock();
+        if !std::mem::take(&mut t.dirty) {
+            return Ok(());
+        }
+        (t.path.clone(), t.events())
+    };
+    let saved = save_json(&path, &events);
+    if saved.is_err() {
+        telemetry.lock().dirty = true;
+    }
+    saved
+}
+
+/// Clears rows (by their revisions) from the journal's lists, or brings them back
+/// (`hidden` false). Nothing is removed: what counts events (the charts' losses of the
+/// adapter, Health, the awards, the programs) reads hidden ones as before. The file is
+/// written first, then the rows change: a failed write leaves them as they were. Returns the
+/// new revision. Blocks as `save_events` does.
+pub(crate) fn hide_events(
+    telemetry: &Mutex<Telemetry>,
+    ids: &[u64],
+    hidden: bool,
+) -> anyhow::Result<u64> {
+    let ids: HashSet<u64> = ids.iter().copied().collect();
+    let file = telemetry.lock().file.clone();
+    let _turn = file.lock();
+    let (path, events, was_dirty) = {
+        let mut t = telemetry.lock();
+        if !t.events.iter().any(|(id, e)| ids.contains(id) && e.hidden != hidden) {
+            return Ok(t.events_rev);
+        }
+        let mut events = t.events();
+        for ((id, _), e) in t.events.iter().zip(&mut events) {
+            if ids.contains(id) {
+                e.hidden = hidden;
+            }
+        }
+        (t.path.clone(), events, std::mem::take(&mut t.dirty))
+    };
+    let saved = save_json(&path, &events);
+    let mut t = telemetry.lock();
+    if let Err(e) = saved {
+        t.dirty |= was_dirty;
+        return Err(e);
+    }
+    for (id, e) in &mut t.events {
+        if ids.contains(id) {
+            e.hidden = hidden;
+        }
+    }
+    // A new revision without a new row: the window reads the journal again, and nothing
+    // in it is news (`events_since` goes by the rows' own revisions).
+    t.events_rev += 1;
+    Ok(t.events_rev)
+}
+
+/// These torrents are back in the list: the newest «removed» of each leaves the journal, as
+/// if they had never left (`hide_events`: it is kept for what counts events).
+pub(crate) fn hide_removals(telemetry: &Mutex<Telemetry>, hashes: &[String]) {
+    let ids: Vec<u64> = {
+        let t = telemetry.lock();
+        let removal_of = |hash: &String| {
+            let of_it = |e: &Event| e.kind == EventKind::Removed && e.info_hash.as_ref() == Some(hash);
+            t.events.iter().find(|(_, e)| of_it(e)).map(|(id, _)| *id)
+        };
+        hashes.iter().filter_map(removal_of).collect()
+    };
+    if let Err(e) = hide_events(telemetry, &ids, true) {
+        tracing::warn!("The journal still says removed: {e:#}");
     }
 }
 

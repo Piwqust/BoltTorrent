@@ -293,9 +293,13 @@ impl Shared {
         };
         #[cfg(test)]
         super::tests::reached(hash, super::tests::At::BackOnDisk);
-        let done = built.and_then(|(came, made)| {
-            self.commit_back(&record, &came, &self.data_dir).inspect_err(|_| undo(&made))
-        });
+        let done = match built {
+            Ok((came, made)) => {
+                let listed = self.commit_back(&record, &came, &self.data_dir).await;
+                listed.inspect_err(|_| undo(&made))
+            }
+            Err(e) => Err(e),
+        };
         if let Err(e) = done {
             record.forget(&self.data_dir);
             self.back_to_session(hash).await;
@@ -305,7 +309,7 @@ impl Shared {
     }
 
     /// The list has the files as ordinary ones again; what was kept of them goes.
-    pub(super) fn commit_back(
+    pub(super) async fn commit_back(
         &self,
         record: &Record,
         came: &Came,
@@ -323,7 +327,8 @@ impl Shared {
         let seed = self.edit_seed(hash, |seed| {
             seed.deleted_files.retain(|index, _| !came.files.contains(index));
             Ok(())
-        })?;
+        })
+        .await?;
         self.refresh_metainfo(&seed);
         record::sweep_sides(&record.home, hash, |index| seed.deleted_files.contains_key(&index));
         record.forget(data);

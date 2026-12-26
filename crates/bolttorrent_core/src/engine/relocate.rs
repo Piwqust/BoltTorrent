@@ -701,7 +701,8 @@ impl Shared {
                 }
             }
             Ok(())
-        })?;
+        })
+        .await?;
         // The list names the new folder now: what follows only logs what fails.
         self.metadata.lock().insert(hash.to_owned(), meta.clone());
         self.verified.lock().remove(hash);
@@ -766,7 +767,8 @@ impl Shared {
                 self.edit_seed(hash, |s| {
                     s.found_part = None;
                     Ok(())
-                })?;
+                })
+                .await?;
                 tracing::info!(
                     "\"{}\": the rest of its files download in {}",
                     seed.shown_name(),

@@ -377,6 +377,7 @@ impl Shared {
                 seed.stalled_secs = 0;
                 Ok(())
             })
+            .await
         }
         .await;
         if let Err(e) = marked {

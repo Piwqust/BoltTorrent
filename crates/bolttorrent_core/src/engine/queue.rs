@@ -316,8 +316,7 @@ impl Shared {
     async fn move_in_queue(&self, hash: &str, new_pos: usize) -> anyhow::Result<()> {
         let _guard = self.op_lock.lock().await;
         self.collected(Kind::Intake);
-        {
-            let mut store = self.store.lock();
+        self.commit(|store| {
             let mut indices: Vec<_> = store
                 .seeds
                 .iter()
@@ -339,13 +338,14 @@ impl Shared {
             for (i, &(_, rank)) in indices.into_iter().zip(&positions) {
                 store.seeds[i].queue_pos = rank;
             }
-            if let Err(e) = store.save() {
+            let undo = |store: &mut Store, ()| {
                 for (i, rank) in positions {
                     store.seeds[i].queue_pos = rank;
                 }
-                return Err(e);
-            }
-        }
+            };
+            Ok(Change::Made((), undo))
+        })
+        .await?;
         self.finish_action(Kind::Intake).await
     }
 
@@ -384,7 +384,8 @@ impl Shared {
                 seed.set_pause_reason(None);
             }
             Ok(())
-        })?;
+        })
+        .await?;
         if forced {
             // Started now, also when the start has not loaded it yet.
             self.load_now(&[hash.to_owned()]).await;

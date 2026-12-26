@@ -213,6 +213,7 @@ async fn what_changed_since_it_was_read_costs_no_second_copy() {
         s.only_files = Some(vec![0, 2]);
         Ok(())
     })
+    .await
     .unwrap();
     w.engine().recheck(&w.hash).await.unwrap();
     w.reopen().await;

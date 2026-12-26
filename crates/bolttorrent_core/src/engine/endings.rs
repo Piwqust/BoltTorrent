@@ -73,7 +73,7 @@ impl Shared {
 
     /// Lets these downloads take `chosen` (the module's comment). Call with `op_lock` held,
     /// before their files are renamed. Whether the list changed.
-    pub(super) fn take_ending(&self, chosen: &str, candidates: &[Candidate]) -> bool {
+    pub(super) async fn take_ending(&self, chosen: &str, candidates: &[Candidate]) -> bool {
         let candidates: Vec<&Candidate> = candidates
             .iter()
             .filter(|(hash, ..)| !self.files_on_the_way(hash))
@@ -129,29 +129,24 @@ impl Shared {
         if taking.is_empty() {
             return false;
         }
-        {
-            let mut store = self.store.lock();
-            let mut before = Vec::with_capacity(taking.len());
+        // On the disk before the first file has its new name.
+        let saved = self.commit(|store| {
+            let mut was = Was::default();
             for ((hash, ..), next) in &taking {
                 if let Some(seed) = store.find_mut(hash) {
-                    before.push((seed.incomplete_suffix.clone(), seed.suffixes_before.clone()));
+                    let before = seed.clone();
                     seed.set_endings(&next.endings);
-                } else {
-                    before.push((None, Vec::new()));
+                    was.note(before, seed);
                 }
             }
-            // On the disk before the first file has its new name.
-            if let Err(e) = store.save() {
-                for (((hash, layout, ..), _), (suffix, past)) in taking.iter().zip(before) {
-                    if let Some(seed) = store.find_mut(hash) {
-                        seed.incomplete_suffix = suffix;
-                        seed.suffixes_before = past;
-                    }
-                    layout.refuse_ending(chosen);
-                }
-                tracing::warn!("The unfinished files keep their ending for now: {e:#}");
-                return false;
+            Ok(Change::Made((), |store: &mut Store, ()| was.put_back(store)))
+        });
+        if let Err(e) = saved.await {
+            for ((_, layout, ..), _) in &taking {
+                layout.refuse_ending(chosen);
             }
+            tracing::warn!("The unfinished files keep their ending for now: {e:#}");
+            return false;
         }
         tracing::info!("{} downloads take the ending {chosen} for unfinished files", taking.len());
         for ((hash, layout, ..), next) in taking {

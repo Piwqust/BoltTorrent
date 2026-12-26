@@ -329,7 +329,8 @@ impl Shared {
             s.incomplete_suffix.clone_from(&to.incomplete_suffix);
             s.suffixes_before.clone_from(&to.suffixes_before);
             Ok(())
-        });
+        })
+        .await;
         let seed = match listed {
             Ok(seed) => seed,
             Err(e) => {
@@ -443,7 +444,8 @@ impl Shared {
                 }
             }
             Ok(())
-        });
+        })
+        .await;
         let now = match saved {
             Ok(now) => now,
             Err(e) => {

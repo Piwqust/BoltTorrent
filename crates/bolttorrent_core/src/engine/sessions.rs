@@ -50,7 +50,7 @@ impl IntakeNet {
 
 impl Shared {
     pub(super) async fn start_air(self: &Arc<Self>, adapter: AdapterInfo) {
-        if !self.may_go_through(&adapter) {
+        if !self.may_go_through(&adapter).await {
             return;
         }
         {
@@ -300,7 +300,7 @@ impl Shared {
                             *lost = lost.or(remembered);
                             Ok(())
                         });
-                        if let Err(e) = saved {
+                        if let Err(e) = saved.await {
                             session.cancellation_token().cancel();
                             return Err(e);
                         }

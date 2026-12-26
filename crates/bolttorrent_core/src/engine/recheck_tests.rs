@@ -60,6 +60,7 @@ async fn a_check_replaces_what_was_marked_by_hand() {
         s.finished_unix = None;
         Ok(())
     })
+    .await
     .unwrap();
     w.sh().forget_pieces(Kind::Intake, &w.hash).await.unwrap();
     w.reopen().await;
@@ -87,6 +88,7 @@ async fn a_download_that_looks_on_the_disk_first_takes_no_place() {
         s.finished_unix = None;
         Ok(())
     })
+    .await
     .unwrap();
     w.sh().store.lock().settings.max_active_downloads = 0;
     w.close().await;
@@ -120,6 +122,7 @@ async fn a_file_without_a_piece_of_its_own_is_marked_complete() {
             s.finished_unix = None;
             Ok(())
         })
+        .await
         .unwrap();
         w.close().await;
         let id = Id20::from_str(&w.hash).unwrap();

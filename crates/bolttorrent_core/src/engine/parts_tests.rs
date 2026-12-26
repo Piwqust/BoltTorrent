@@ -52,6 +52,7 @@ impl Case {
             s.only_files = Some(vec![0, 2]);
             Ok(())
         })
+        .await
         .unwrap();
         case.w.engine().recheck(&case.w.hash).await.unwrap();
         case.w.reopen().await;

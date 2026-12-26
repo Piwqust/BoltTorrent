@@ -172,7 +172,7 @@ impl Shared {
         // Out of qBittorrent's folder `.unwanted` (issue #54).
         let seed = self.out_of_unwanted(seed, &files).await?;
         // Before the session can make them (`qb_disk.rs`).
-        let apart = self.keep_new_files_apart(&seed, &files)?;
+        let apart = self.keep_new_files_apart(&seed, &files).await?;
         if let (Some(session), Some(handle)) = (&session, &handle) {
             let chosen = async {
                 if !handle.is_paused() && !matches!(handle.stats().state, TorrentStatsState::Error)
@@ -185,7 +185,7 @@ impl Shared {
             };
             if let Err(e) = chosen.await {
                 if let Some(new) = &apart {
-                    self.forget_new_files_apart(hash, new);
+                    self.forget_new_files_apart(hash, new).await;
                 }
                 return Err(e);
             }
@@ -206,7 +206,8 @@ impl Shared {
                 }
             }
             Ok(())
-        });
+        })
+        .await;
         if let Err(error) = &result
             && let (Some(session), Some(handle)) = (&session, &handle)
         {
@@ -221,7 +222,7 @@ impl Shared {
         if result.is_err()
             && let Some(new) = &apart
         {
-            self.forget_new_files_apart(hash, new);
+            self.forget_new_files_apart(hash, new).await;
         }
         if let Some(obs) = self.telemetry.lock().observed.get_mut(hash) {
             obs.finished = None;
@@ -282,7 +283,8 @@ impl Shared {
         let seed = self.edit_seed(hash, |seed| {
             seed.high_files = high;
             Ok(())
-        })?;
+        })
+        .await?;
         if let Some(handle) = torrent_handle(self.session(Kind::Intake).as_ref(), hash) {
             handle.set_high_priority_files(&seed.high_files);
         }

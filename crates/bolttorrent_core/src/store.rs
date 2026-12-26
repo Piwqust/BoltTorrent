@@ -7,6 +7,8 @@ use std::{
 };
 pub mod recovery;
 mod reserve;
+#[cfg(test)]
+pub(crate) mod stalled;
 mod writer;
 
 use anyhow::Context;
@@ -1017,14 +1019,18 @@ impl Store {
         Ok(store)
     }
 
-    fn text(&self) -> anyhow::Result<Vec<u8>> {
+    /// `room`: about how long it will be. A text of megabytes that grows from nothing is copied again and again,
+    /// with the list locked, and ends up in up to twice the room it needs.
+    fn text(&self, room: usize) -> anyhow::Result<Vec<u8>> {
+        let mut text = Vec::with_capacity(room);
         // Avoid megabytes of indentation in the selected-file arrays of large libraries.
         // Both forms use the same schema and are accepted by every previous version.
-        Ok(if self.seeds.len() >= 1_000 {
-            serde_json::to_vec(self)?
+        if self.seeds.len() >= 1_000 {
+            serde_json::to_writer(&mut text, self)?;
         } else {
-            serde_json::to_vec_pretty(self)?
-        })
+            serde_json::to_writer_pretty(&mut text, self)?;
+        }
+        Ok(text)
     }
 
     pub fn find(&self, info_hash: &str) -> Option<&Seed> {
@@ -1160,6 +1166,8 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> 
     // Not `NamedTempFile::new_in`: it marks its files temporary, and the list would keep the mark.
     let mut file = tempfile::Builder::new().make_in(dir, |p| std::fs::File::create_new(p))?;
     file.write_all(bytes)?;
+    #[cfg(test)]
+    stalled::pass(path);
     // After a power cut a renamed file whose data was never flushed can read back as zeros.
     file.as_file().sync_all()?;
     // Not `persist`: its MoveFileEx says "Access is denied" while anything has the old file open,
@@ -1179,7 +1187,7 @@ mod tests {
     #[ignore = "manual large-library disk benchmark"]
     fn large_library_writes() {
         use std::time::Instant;
-        for count in [5000, 20000] {
+        for count in [1000, 5000, 20000] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("seeds.json");
             let mut store = Store::load(path.clone()).unwrap();
@@ -1193,21 +1201,27 @@ mod tests {
             }).collect();
             store.save().unwrap();
             store.start_writer().unwrap();
-            let mut samples = Vec::new();
-            let mut locks = Vec::new();
-            for n in 1..=5 {
-                store.seeds[0].uploaded_total = n;
+            let store = parking_lot::Mutex::new(store);
+            let (mut held, mut saved) = (Vec::new(), Vec::new());
+            for n in 1..=9 {
                 let t = Instant::now();
-                let receipt = store.enqueue().unwrap();
-                locks.push(t.elapsed().as_micros());
+                // As a command does it (`Shared::commit`): it waits with the list let go of.
+                let receipt = {
+                    let mut s = store.lock();
+                    s.seeds[0].uploaded_total = n;
+                    s.enqueue().unwrap()
+                };
+                held.push(t.elapsed().as_micros());
                 receipt.blocking_recv().unwrap().unwrap();
-                samples.push(t.elapsed().as_micros());
+                saved.push(t.elapsed().as_micros());
             }
-            locks.sort();
-            println!("{count} rows, median lock {} us", locks[2]);
-            samples.sort();
-            println!("{count} rows, {} bytes, median save {} us", std::fs::metadata(&path).unwrap().len(), samples[2]);
-            assert_eq!(Store::load(path).unwrap().seeds[0].uploaded_total, 5);
+            held.sort();
+            saved.sort();
+            println!(
+                "{count} rows, {} bytes: a command holds the list {} us (at most {}), it is on the disk after {} us (at most {})",
+                std::fs::metadata(&path).unwrap().len(), held[4], held[8], saved[4], saved[8]
+            );
+            assert_eq!(Store::load(path).unwrap().seeds[0].uploaded_total, 9);
         }
     }
 

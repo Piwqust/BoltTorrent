@@ -83,6 +83,8 @@ mod i2p_api;
 // The engine at work.
 /// The look at the sessions once a second, and the list on its way to the disk.
 mod tick;
+/// How a command changes the list, and how the change is taken back when it cannot be saved.
+mod commits;
 /// Which torrents run and which wait.
 mod queue;
 /// Seeding places by what the swarm needs (issue #37).
@@ -209,6 +211,7 @@ use sources::{FetchedUrl, MAGNET_LOOKUPS, MagnetLock, ResolvedMagnet};
 use trackers::{configured_trackers, effective_trackers};
 use peers::{PeerTrafficSample, PeerUploadSamples, snapshot_peers};
 pub use limits_api::{LEAST_LIMIT_KIB, MOST_LIMIT_KIB};
+use commits::{Change, Was};
 use limits_api::{
     kib_to_bps, seed_limit_reached, selected_seed_bytes, torrent_limits, validate_ratio,
 };
@@ -280,12 +283,18 @@ fn raise_open_files() {
 }
 
 /// Where several of these locks are held at once, they are taken in this order, or two threads
-/// wait for each other for good: `options_lock`, `moves_in_flight`, `op_lock`,
+/// wait for each other for good: `options_lock`, `moves_in_flight`, `op_lock`, `commits`,
 /// `peer_upload_samples`, `last_list`, `view`, `store`, `share_watch`, `metadata`, `seed_errors`,
 /// `telemetry`, `peer_detail_samples` or `rotation`, then `notice` and `blocklist`, or the
 /// queues of finished downloads (`placing`, `motw`, `move_failures`, `pending_moves`,
 /// `moving_soon`, `moving`, `move_shares`). `magnets` goes before `urls`; the others
 /// (`intake_load` too) are held alone.
+///
+/// The first four are waited for without a thread, and may be held while the disk works. From
+/// `peer_upload_samples` on nobody waits for the disk with one of them in hand (issue #87):
+/// `commit` hands the list over and lets go of `store` before it waits. Whoever writes the chart's
+/// history or the journal holds `trend_file` or the journal's own lock (`telemetry::save_events`)
+/// and takes `telemetry` inside it, for a copy alone.
 struct Shared {
     cfg: Config,
     data_dir: PathBuf,
@@ -294,6 +303,8 @@ struct Shared {
     view: Mutex<View>,
     /// Serialises session lifecycle, queue decisions, and commands.
     op_lock: tokio::sync::Mutex<()>,
+    /// Held from a change of the list until the disk has it, or it is taken back (`commit`).
+    commits: tokio::sync::Mutex<()>,
     /// What the user asked while it is held (issue #50).
     asked: asked::AskedFor,
     /// Restarts asked for while settings change together (`Engine::hold_restarts`).
@@ -339,7 +350,8 @@ struct Shared {
     /// Full metainfo downloaded from each URL, including its tracker fields: from a preview to
     /// its add, so a one-time link is asked once.
     urls: Mutex<VecDeque<FetchedUrl>>,
-    telemetry: Mutex<Telemetry>,
+    /// Shared with the threads that write its journal to the disk.
+    telemetry: Arc<Mutex<Telemetry>>,
     /// Issue #37: what happened to the torrents and their peers, in both sessions; it outlives
     /// their restarts (`journal_api`).
     journal: Arc<librqbit::Journal>,
@@ -547,6 +559,7 @@ impl Engine {
                 air_question: None,
             }),
             op_lock: tokio::sync::Mutex::new(()),
+            commits: tokio::sync::Mutex::new(()),
             asked: asked::AskedFor::default(),
             held_restarts: Mutex::new(HeldRestarts::default()),
             verified: Mutex::new(HashMap::new()),
@@ -567,7 +580,7 @@ impl Engine {
             intake_magnet_slots: tokio::sync::Semaphore::new(MAGNET_LOOKUPS),
             magnets: Mutex::new(VecDeque::new()),
             urls: Mutex::new(VecDeque::new()),
-            telemetry: Mutex::new(telemetry),
+            telemetry: Arc::new(Mutex::new(telemetry)),
             journal,
             peer_memory,
             more_peers: Mutex::default(),
@@ -616,7 +629,8 @@ impl Engine {
             parts: Default::default(),
         });
         undo::sweep(&shared.data_dir, |hash| shared.seed(hash).is_ok());
-        shared.recover_drops();
+        // Nothing else runs yet: this thread waits for the disk itself.
+        futures::executor::block_on(tokio::task::unconstrained(shared.recover_drops()));
         shared.recover_parts();
         for recovery in moves::journal::recover_all(&shared) {
             if start_network {
@@ -747,45 +761,6 @@ impl Shared {
         let guard = self.op_lock.lock().await;
         ensure!(!self.shutdown.is_cancelled(), "Engine stopped");
         Ok(guard)
-    }
-
-    /// Changes the settings and saves them. What `edit` refuses, or what cannot be saved, leaves
-    /// them as they were. Returns them before and after.
-    fn edit_settings(
-        &self,
-        edit: impl FnOnce(&mut EngineSettings) -> anyhow::Result<()>,
-    ) -> anyhow::Result<(EngineSettings, EngineSettings)> {
-        let mut store = self.store.lock();
-        let before = store.settings.clone();
-        if let Err(e) = edit(&mut store.settings).and_then(|()| store.save()) {
-            store.settings = before;
-            return Err(e);
-        }
-        Ok((before, store.settings.clone()))
-    }
-
-    /// Changes one torrent's record and saves the list, on the terms of `edit_settings`. Returns
-    /// the record as it is now.
-    fn edit_seed(
-        &self,
-        hash: &str,
-        update: impl FnOnce(&mut Seed) -> anyhow::Result<()>,
-    ) -> anyhow::Result<Seed> {
-        let mut store = self.store.lock();
-        let seed = store
-            .find_mut(hash)
-            .context("Torrent not found in the list")?;
-        let previous = seed.clone();
-        if let Err(e) = update(seed) {
-            *seed = previous;
-            return Err(e);
-        }
-        let seed = seed.clone();
-        if let Err(e) = store.save() {
-            *store.find_mut(hash).expect("edited seed still exists") = previous;
-            return Err(e);
-        }
-        Ok(seed)
     }
 
     /// The end of a command: what the session did meanwhile, what runs and what waits now, the

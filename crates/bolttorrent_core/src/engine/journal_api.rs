@@ -625,7 +625,9 @@ pub(super) mod tests {
         telemetry.record_event(EventKind::Added, Some(&gone), "Torrent added");
         telemetry.record_event(EventKind::CheckDone, Some(&here), "File check complete");
         telemetry.record_event(EventKind::TorrentError, Some(&here), "cleared");
-        telemetry.hide_events(&[5], true).unwrap();
+        let telemetry = parking_lot::Mutex::new(telemetry);
+        crate::telemetry::hide_events(&telemetry, &[5], true).unwrap();
+        let mut telemetry = telemetry.into_inner();
         let journal = start(&mut telemetry, std::slice::from_ref(&here));
         let kept = journal.query(&JournalQuery::default());
         let words: Vec<_> = kept.iter().map(|e| e.event.text()).collect();

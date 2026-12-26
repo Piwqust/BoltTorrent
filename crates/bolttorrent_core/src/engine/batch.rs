@@ -260,8 +260,7 @@ impl Shared {
         }
         let mut batch = Batch::default();
         let mut again = Vec::new();
-        {
-            let mut store = self.store.lock();
+        self.commit(|store| {
             let settings = store.settings.clone();
             let metadata = self.metadata.lock();
             let errored = self.errored();
@@ -297,8 +296,8 @@ impl Shared {
                 let ours = matches!(which, Which::All(kind) if kind.is_none_or(|k| k == s.kind));
                 ours && s.paused_with_all && s.found_part.is_none()
             });
-            let mut before = Vec::new();
-            for (at, seed) in store.seeds.iter_mut().enumerate() {
+            let mut was = Was::default();
+            for seed in &mut store.seeds {
                 if !is_wanted(seed) || ticket.overtaken(&seed.info_hash) {
                     continue;
                 }
@@ -331,7 +330,7 @@ impl Shared {
                     batch.past_limit.push(seed.info_hash.clone());
                     continue;
                 }
-                before.push((at, seed.clone()));
+                let before = seed.clone();
                 if step == Step::Pause {
                     seed.forced = false;
                     seed.set_pause_reason(Some(PauseReason::Manual));
@@ -354,16 +353,14 @@ impl Shared {
                     again.push(seed.clone());
                 }
                 batch.done.push(seed.info_hash.clone());
+                was.note(before, seed);
             }
-            if !before.is_empty()
-                && let Err(e) = store.save()
-            {
-                for (at, seed) in before {
-                    store.seeds[at] = seed;
-                }
-                return Err(e);
+            if was.is_empty() {
+                return Ok(Change::Nothing(()));
             }
-        }
+            Ok(Change::Made((), |store: &mut Store, ()| was.put_back(store)))
+        })
+        .await?;
         if paused {
             // The list has it now; the queue below may still start others.
             ticket.all_done();
@@ -380,7 +377,7 @@ impl Shared {
         self.decide(&sessions).await;
         // What the window hears next is what came of it.
         drop(ticket);
-        self.save_events();
+        self.save_events().await;
         self.publish();
         Ok(batch)
     }
@@ -481,7 +478,7 @@ impl Shared {
     /// After a command that has saved its change: the queue decides, the window hears of it.
     pub(super) async fn settle(&self, sessions: &Sessions) {
         self.decide(sessions).await;
-        self.save_events();
+        self.save_events().await;
         self.publish();
     }
 
@@ -573,21 +570,21 @@ impl Shared {
         }
         // What the window takes off without its files can come back (`undo`), to its own place.
         let keep = attended && !delete_files;
-        let gone: Vec<(usize, Seed)> = {
-            let mut store = self.store.lock();
-            let all = std::mem::take(&mut store.seeds);
-            let (gone, kept): (Vec<_>, Vec<_>) = all
-                .iter()
-                .cloned()
+        let gone = self.commit(|store| {
+            let (gone, kept): (Vec<(usize, Seed)>, Vec<_>) = std::mem::take(&mut store.seeds)
+                .into_iter()
                 .enumerate()
                 .partition(|(_, s)| going.contains_key(&s.info_hash));
             store.seeds = kept.into_iter().map(|(_, s)| s).collect();
-            if let Err(e) = store.save() {
-                store.seeds = all;
-                return Err(e);
-            }
-            gone
-        };
+            let undo = |store: &mut Store, gone: Vec<(usize, Seed)>| {
+                // The first one first: each finds the place it had.
+                for (at, seed) in gone {
+                    store.seeds.insert(at.min(store.seeds.len()), seed);
+                }
+            };
+            Ok(Change::Made(gone, undo))
+        });
+        let gone = gone.await?;
         let now = Instant::now();
         for (at, seed) in gone {
             let deletion = going.remove(&seed.info_hash).flatten();
@@ -609,8 +606,7 @@ impl Shared {
         let _guard = self.op_lock.lock().await;
         let mut batch = Batch::default();
         let mut moved = Vec::new();
-        {
-            let mut store = self.store.lock();
+        self.commit(|store| {
             // The store first, as everywhere.
             let metadata = self.metadata.lock();
             let categories: HashSet<String> = {
@@ -621,7 +617,7 @@ impl Shared {
                 let seeds = store.seeds.iter().enumerate();
                 seeds.map(|(at, s)| (s.info_hash.clone(), at)).collect()
             };
-            let mut before = Vec::new();
+            let mut was = Was::default();
             for edit in edits {
                 let category = edit
                     .category
@@ -642,8 +638,7 @@ impl Shared {
                         tags.push(tag.to_owned());
                     }
                 }
-                let st = &mut *store;
-                let seed = &mut st.seeds[at];
+                let seed = &mut store.seeds[at];
                 let old = seed.clone();
                 let recategorized = seed.category != category;
                 if recategorized {
@@ -658,21 +653,17 @@ impl Shared {
                 seed.category = category;
                 seed.tags = tags;
                 if recategorized {
-                    keep_from_category_removal(&old, seed, &metadata, &st.settings);
+                    keep_from_category_removal(&old, seed, &metadata, &store.settings);
                 }
-                before.push((at, old));
+                was.note(old, seed);
                 batch.done.push(edit.hash);
             }
-            drop(metadata);
-            if !before.is_empty()
-                && let Err(e) = store.save()
-            {
-                for (at, seed) in before.into_iter().rev() {
-                    store.seeds[at] = seed;
-                }
-                return Err(e);
+            if was.is_empty() {
+                return Ok(Change::Nothing(()));
             }
-        }
+            Ok(Change::Made((), |store: &mut Store, ()| was.put_back(store)))
+        })
+        .await?;
         if !moved.is_empty() {
             // A download without speed limits of its own takes its new category's.
             let hashes: HashSet<String> = moved.iter().map(|(h, _)| h.clone()).collect();
