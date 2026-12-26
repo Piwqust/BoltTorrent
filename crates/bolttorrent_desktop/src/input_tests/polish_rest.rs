@@ -111,7 +111,7 @@ fn the_best_torrent_opens_from_statistics(cx: &mut TestAppContext) {
 /// The journal's page over the window with troubles of every kind.
 fn journal(cx: &mut TestAppContext) -> Win {
     let mut w = on(cx, Look::Tablo, Scenario::Troubles);
-    w.wait(|m| m.events.len() > 1);
+    w.wait(|m| m.journal.events.len() > 1);
     w.update_model(|m, cx| m.open_events(cx));
     w.frames(3);
     w
@@ -139,7 +139,7 @@ const ROWS: [(&str, &str); 14] = [
 fn an_entry_of_the_journal_leads_to_its_torrent(cx: &mut TestAppContext) {
     let mut w = journal(cx);
     // The newest entry is about one torrent.
-    let hash = w.read(|m| m.events[0].info_hash.clone()).unwrap();
+    let hash = w.read(|m| m.journal.events[0].info_hash.clone()).unwrap();
     w.click_at("ev-0");
     w.frames(2);
     assert!(w.read(|m| !m.logs_open), "the journal makes way");
@@ -151,7 +151,7 @@ fn an_entry_of_the_journal_leads_to_its_torrent(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_tracker_that_failed_for_many_is_one_line(cx: &mut TestAppContext) {
     let mut w = journal(cx);
-    let failed = w.read(|m| m.events.iter().filter(|e| e.kind == EventKind::TrackerError).count());
+    let failed = w.read(|m| m.journal.events.iter().filter(|e| e.kind == EventKind::TrackerError).count());
     assert!(failed > 5, "{failed}");
     w.click_at("es-bad");
     w.frames(2);
@@ -176,15 +176,15 @@ fn clearing_the_errors_leaves_the_rest(cx: &mut TestAppContext) {
     let bad = |k: EventKind| {
         matches!(k, EventKind::TrackerError | EventKind::TorrentError | EventKind::AdapterLost)
     };
-    w.wait(|m| m.events.iter().filter(|e| bad(e.kind)).all(|e| e.hidden));
-    assert!(w.read(|m| m.events.iter().any(|e| e.kind == EventKind::DownloadDone && !e.hidden)));
+    w.wait(|m| m.journal.events.iter().filter(|e| bad(e.kind)).all(|e| e.hidden));
+    assert!(w.read(|m| m.journal.events.iter().any(|e| e.kind == EventKind::DownloadDone && !e.hidden)));
 }
 
 /// The report has the version and the lines, and nobody's names, addresses or folders.
 #[gpui_kit::test]
 fn the_report_names_nobody(cx: &mut TestAppContext) {
     let mut w = on(cx, Look::Classic, Scenario::Normal);
-    w.wait(|m| !m.log_lines.is_empty());
+    w.wait(|m| !m.journal.log_lines.is_empty());
     w.update_model(|m, cx| m.open_logs(true, cx));
     w.frames(2);
     w.click_at("logs-report");

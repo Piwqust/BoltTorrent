@@ -78,7 +78,7 @@ fn a_trouble_is_hidden_and_brought_back(cx: &mut TestAppContext) {
             Prefs::default(),
             StartOptions::default(),
         );
-        w.wait(|m| !m.events.is_empty());
+        w.wait(|m| !m.journal.events.is_empty());
         w.frames(2);
         let all = w.read(mutes);
         w.click_at("fix-badge");

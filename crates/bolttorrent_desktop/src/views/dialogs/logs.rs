@@ -44,7 +44,7 @@ use super::logs_events::{self, Day, Entry, Sort};
 /// (`EngineEvent::hidden`), and without Air's part while Air is off.
 fn journal(m: &AppModel) -> Vec<&EngineEvent> {
     let air = m.air_on();
-    m.events
+    m.journal.events
         .iter()
         .filter(|e| !e.hidden && (air || (e.scope != Some(Kind::Air) && !e.kind.is_adapter())))
         .collect()
@@ -254,7 +254,7 @@ impl LogsView {
         let text = {
             let m = self.model.read(cx);
             if self.peers {
-                let lines = self.frozen.as_deref().unwrap_or(&m.log_lines);
+                let lines = self.frozen.as_deref().unwrap_or(&m.journal.log_lines);
                 super::logs_peers::banned(lines, &self.q)
                     .iter()
                     .map(|b| format!("{} {} {}", time(b.at_ms), b.ip, b.why))
@@ -267,7 +267,7 @@ impl LogsView {
                     .collect::<Vec<_>>()
                     .join("\n")
             } else {
-                let lines = self.frozen.as_deref().unwrap_or(&m.log_lines);
+                let lines = self.frozen.as_deref().unwrap_or(&m.journal.log_lines);
                 filter(lines, self.min, &self.q)
                     .iter()
                     .map(|l| {
@@ -293,7 +293,7 @@ impl LogsView {
     fn copy_report(&mut self, cx: &mut Context<Self>) {
         let text = {
             let m = self.model.read(cx);
-            super::logs_report::report(m, self.frozen.as_deref().unwrap_or(&m.log_lines))
+            super::logs_report::report(m, self.frozen.as_deref().unwrap_or(&m.journal.log_lines))
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.model.update(cx, |m, cx| {
@@ -340,7 +340,7 @@ impl LogsView {
 fn lines_now<'a>(this: &'a LogsView, cx: &'a gpui_kit::App) -> &'a [LogLine] {
     this.frozen
         .as_deref()
-        .unwrap_or(&this.model.read(cx).log_lines)
+        .unwrap_or(&this.model.read(cx).journal.log_lines)
 }
 
 impl LogsView {
@@ -520,7 +520,7 @@ impl Render for LogsView {
             (Vec::new(), Vec::new())
         };
         let events_total = journal.len();
-        let lines = self.frozen.as_deref().unwrap_or(&m.log_lines);
+        let lines = self.frozen.as_deref().unwrap_or(&m.journal.log_lines);
         let total = lines.len();
         let shown = filter(lines, self.min, &self.q);
         let n = shown.len();

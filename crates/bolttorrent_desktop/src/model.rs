@@ -59,25 +59,19 @@ pub use types::{
 };
 pub use start::StartOptions;
 pub use settings::{Lane, Saving};
+use journal::{JournalState, RanksState};
 use settings::EngineEdit;
 pub use air::{ADAPTER_ROW, AIR_ROW};
 pub use folders::QB_ROW;
 
 /// Seconds of history the hero shows: half an hour.
 pub const SPAN: usize = 1800;
-/// Log lines kept for the log window.
-const LOG_LINES: usize = 2000;
 
 pub struct AppModel {
     backend: Arc<dyn Backend>,
     pub snap: Option<Arc<Snapshot>>,
     pub charts: ChartsState,
-    /// The engine's journal, newest first, the rows the user cleared too (`EngineEvent::hidden`):
-    /// the charts, Health, «Что починить» and the awards count them, only the lists skip them.
-    pub events: Vec<EngineEvent>,
-    /// The revision of `events`: a read that started before a newer one ended is dropped.
-    journal_rev: u64,
-    events_rev: Option<u64>,
+    pub journal: JournalState,
     pub app: Option<AppSettings>,
     confirmed_app: Option<AppSettings>,
     app_in_flight: bool,
@@ -92,8 +86,6 @@ pub struct AppModel {
     engine_edit_id: u64,
     /// The last call of each lane: the next one waits for its end.
     engine_turn: [Option<oneshot::Receiver<()>>; 2],
-    /// The log as it comes (`logs()` then `BackendEvent::Log`), oldest first.
-    pub log_lines: Vec<LogLine>,
     /// Bumped when feeds or their items change: the RSS window reloads them.
     pub rss_rev: u64,
     /// `--rss rules|test`: what the RSS window opens on, taken by it once.
@@ -263,10 +255,7 @@ pub struct AppModel {
     /// The main window is on screen (not hidden in the tray, minimized or covered): the views'
     /// own loads (piece maps, peers, files) wait while it is not.
     pub shown: bool,
-    /// The torrents whose new rank no note has told of yet, and the note that is out with the
-    /// ones it names (`miles::grown`).
-    grown: Vec<Grown>,
-    grown_toast: Option<(u64, Vec<Grown>)>,
+    pub ranks: RanksState,
     /// The lock, the open question and the refresh interval (`views::session_ctl`).
     pub win: crate::views::session_ctl::WindowState,
     /// New versions of BoltTorrent (`model_update.rs`).
@@ -274,8 +263,6 @@ pub struct AppModel {
     pub(crate) update_watch: crate::model_update::UpdateWatch,
     /// The window of the news (`views::update::news`), and which news it shows.
     pub news: Option<NewsOf>,
-    /// The engine's journal came at least once: it knows whether Air's adapter was ever up.
-    journal_read: bool,
     /// The open tab's and torrent's save, waiting for the clicks to rest (`note_open`).
     last_save: Option<Task<()>>,
     /// What the BoltTorrent before this one had open (`crate::handover`), until the first snapshot.
@@ -317,9 +304,7 @@ impl AppModel {
             backend,
             snap: None,
             charts: Default::default(),
-            events: Vec::new(),
-            journal_rev: 0,
-            events_rev: None,
+            journal: Default::default(),
             app: None,
             confirmed_app: None,
             app_in_flight: false,
@@ -330,7 +315,6 @@ impl AppModel {
             engine_edits: Vec::new(),
             engine_edit_id: 0,
             engine_turn: [None, None],
-            log_lines: Vec::new(),
             rss_rev: 0,
             rss_start: None,
             rss_like: None,
@@ -420,13 +404,11 @@ impl AppModel {
             start: Some(start),
             layout_save: None,
             shown: true,
-            grown: Vec::new(),
-            grown_toast: None,
+            ranks: Default::default(),
             win: Default::default(),
             update: Default::default(),
             update_watch: Default::default(),
             news: None,
-            journal_read: false,
             last_save: None,
             handed: None,
             scrolls: HashMap::new(),
@@ -595,7 +577,7 @@ impl AppModel {
             crate::views::session_ctl::set_locked(self, false, cx);
         }
         self.confirmed_app = Some(app);
-        self.log_lines = logs;
+        self.journal.log_lines = logs;
         if let Some(copy) = self.backend.settings().damaged_settings() {
             self.tell_damaged(copy, cx);
         }
@@ -674,7 +656,7 @@ impl AppModel {
                     tray.set_speeds(s.down_bps, s.up_bps);
                     tray.set_snapshot(&s);
                 }
-                if self.events_rev != Some(s.events_rev) {
+                if self.journal.is_behind(s.events_rev) {
                     self.refresh_events(s.events_rev, cx);
                 }
                 // The adapter went while the window watched: say so, and where another one is
@@ -693,7 +675,7 @@ impl AppModel {
                 self.drop_missing_targets(&s);
                 let was = self.merged();
                 if let Some(old) = self.snap.as_deref() {
-                    self.grown.extend(crate::miles::grown(old, &s));
+                    self.ranks.waiting.extend(crate::miles::grown(old, &s));
                 }
                 self.snap = Some(s);
                 self.settle_hidden_fixes();
@@ -703,13 +685,7 @@ impl AppModel {
                 self.settle_engine_edits();
                 self.update_alone(cx);
             }
-            BackendEvent::Log(lines) => {
-                self.log_lines.extend(lines);
-                if self.log_lines.len() > LOG_LINES {
-                    let extra = self.log_lines.len() - LOG_LINES;
-                    self.log_lines.drain(..extra);
-                }
-            }
+            BackendEvent::Log(lines) => self.journal.add_log(lines),
             BackendEvent::RssChanged => self.rss_rev += 1,
             BackendEvent::Opened(items) => self.opened_with(&items, cx),
             BackendEvent::DiskGuardPaused(volume) => {

@@ -219,12 +219,12 @@ impl AdapterInfo {
                 reach,
             )) => {
                 let back = m
-                    .events
+                    .journal.events
                     .iter()
                     .filter(|e| e.kind == EventKind::AdapterBack)
                     .max_by_key(|e| e.at_unix);
                 let loss = back.and_then(|b| {
-                    m.events
+                    m.journal.events
                         .iter()
                         .filter(|e| {
                             e.kind == EventKind::AdapterLost && e.at_unix <= b.at_unix
@@ -296,7 +296,7 @@ impl AdapterInfo {
                 // A loss it has not come back from (`health::losses`), not just the
                 // last one in the journal.
                 let gone = snap
-                    .and_then(|s| crate::health::losses(&m.events, s).pop())
+                    .and_then(|s| crate::health::losses(&m.journal.events, s).pop())
                     .filter(|l| l.gone)
                     .map(|l| duration(now.saturating_sub(l.at)));
                 AdapterInfo {

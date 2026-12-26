@@ -644,7 +644,7 @@ impl LogsView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.frozen = match this.frozen.take() {
                             Some(_) => None,
-                            None => Some(this.model.read(cx).log_lines.clone()),
+                            None => Some(this.model.read(cx).journal.log_lines.clone()),
                         };
                         cx.notify();
                     })),

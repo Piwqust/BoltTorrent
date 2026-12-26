@@ -22,7 +22,7 @@ fn troubled(cx: &mut TestAppContext, look: Look) -> Win {
         StartOptions::default(),
     );
     // The journal comes a moment after the first snapshot.
-    w.wait(|m| !m.events.is_empty());
+    w.wait(|m| !m.journal.events.is_empty());
     w.frames(2);
     w
 }

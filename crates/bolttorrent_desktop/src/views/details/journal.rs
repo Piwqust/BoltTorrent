@@ -279,7 +279,7 @@ impl DetailsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let model = self.model.read(cx);
-        let all = entries(t, &model.events);
+        let all = entries(t, &model.journal.events);
         let cleared = model.prefs.journal_cleared.get(&t.info_hash);
         let list: Vec<Entry> = all
             .iter()

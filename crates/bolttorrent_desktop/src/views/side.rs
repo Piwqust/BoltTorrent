@@ -99,8 +99,8 @@ impl SideView {
             return false;
         }
         let (now, mode) = (now_unix(), m.mode);
-        let hidden = m.events.iter().filter(|e| e.hidden).count();
-        let events = (m.events.len(), m.events.first().map_or(0, |e| e.id), hidden);
+        let hidden = m.journal.events.iter().filter(|e| e.hidden).count();
+        let events = (m.journal.events.len(), m.journal.events.first().map_or(0, |e| e.id), hidden);
         let torrents = m.snap.as_deref().map_or(0, |s| s.torrents.len());
         let key = (mode, crate::i18n::lang(), now / 60, events, torrents);
         if self.log.0 != Some(key) {

@@ -41,13 +41,13 @@ pub(super) struct Group {
 /// The events of the tab `mode`, newest first.
 pub(super) fn of_tab(m: &AppModel, mode: Kind) -> Vec<&EngineEvent> {
     // Each torrent is looked up once, however long the list is.
-    let named: HashSet<&str> = (m.events.iter()).filter_map(|e| e.info_hash.as_deref()).collect();
+    let named: HashSet<&str> = (m.journal.events.iter()).filter_map(|e| e.info_hash.as_deref()).collect();
     let kinds: HashMap<&str, Kind> = (m.snap.iter())
         .flat_map(|s| s.torrents.iter())
         .filter(|t| named.contains(t.info_hash.as_str()))
         .map(|t| (t.info_hash.as_str(), t.kind))
         .collect();
-    (m.events.iter())
+    (m.journal.events.iter())
         // Not the rows the user cleared (`EngineEvent::hidden`).
         .filter(|e| !e.hidden && event_for(e, mode, |h| kinds.get(h).copied()))
         .take(READ)

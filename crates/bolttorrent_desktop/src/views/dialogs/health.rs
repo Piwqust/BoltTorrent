@@ -633,7 +633,7 @@ impl Render for HealthView {
         let health = m.snap.as_deref().map(|s| {
             Health::of(&Input {
                 s,
-                events: &m.events,
+                events: &m.journal.events,
                 stats: self.stats.as_ref(),
                 needs_adapter: m.needs_adapter(),
                 paused: m.backend().torrents().session_paused(Some(Kind::Air)),

@@ -23,7 +23,7 @@ impl Win {
     /// The newest event of a kind in the demo's journal.
     fn event(&mut self, k: EventKind) -> EngineEvent {
         self.read(|m| {
-            m.events
+            m.journal.events
                 .iter()
                 .find(|e| e.kind == k)
                 .cloned()
@@ -94,7 +94,7 @@ fn a_torrents_mark_opens_its_journal_at_the_event(cx: &mut TestAppContext) {
 
 /// The rows Events shows now, by id.
 fn events_shown(m: &AppModel) -> Vec<u64> {
-    m.events.iter().filter(|e| !e.hidden).map(|e| e.id).collect()
+    m.journal.events.iter().filter(|e| !e.hidden).map(|e| e.id).collect()
 }
 
 /// The newest toast that offers to undo something.
@@ -111,7 +111,7 @@ fn last_undo(m: &AppModel) -> u64 {
 fn journal_shown(m: &AppModel, hash: &str) -> Vec<JournalKey> {
     let t = m.torrent(hash).expect("the torrent is there");
     let cleared = m.prefs.journal_cleared.get(hash);
-    entries(t, &m.events)
+    entries(t, &m.journal.events)
         .into_iter()
         .filter(|e| shows(e, t, cleared))
         .map(|e| e.key)
@@ -129,7 +129,7 @@ fn clear_one_event_then_cancel_and_confirm_clear_all(cx: &mut TestAppContext) {
         air_on(),
         StartOptions::default(),
     );
-    w.wait(|m| m.events.len() > 1);
+    w.wait(|m| m.journal.events.len() > 1);
     w.update_model(|m, cx| m.open_events(cx));
     let before = w.read(events_shown);
     let (first, rest) = (before[0], &before[1..]);
@@ -152,7 +152,7 @@ fn clear_one_event_then_cancel_and_confirm_clear_all(cx: &mut TestAppContext) {
     w.click_at("confirm-ok");
     w.wait(|m| shown(m, rest) == 0);
     // Only out of the list: every row is still in the journal.
-    let ids: Vec<u64> = w.read(|m| m.events.iter().map(|e| e.id).collect());
+    let ids: Vec<u64> = w.read(|m| m.journal.events.iter().map(|e| e.id).collect());
     assert!(before.iter().all(|id| ids.contains(id)));
 }
 
@@ -167,7 +167,7 @@ fn clearing_a_torrent_journal_keeps_events_and_other_journals(cx: &mut TestAppCo
         air_on(),
         StartOptions::default(),
     );
-    w.wait(|m| m.events.iter().any(|e| e.kind == EventKind::AdapterLost));
+    w.wait(|m| m.journal.events.iter().any(|e| e.kind == EventKind::AdapterLost));
     let (a, b) = w.read(|m| {
         let air = m.torrents_of(Kind::Air);
         (air[0].info_hash.clone(), air[1].info_hash.clone())
@@ -209,10 +209,10 @@ fn clearing_the_journals_changes_no_chart_health_fix_or_award(cx: &mut TestAppCo
         air_on(),
         StartOptions::default(),
     );
-    w.wait(|m| m.events.iter().any(|e| e.kind == EventKind::AdapterBack));
+    w.wait(|m| m.journal.events.iter().any(|e| e.kind == EventKind::AdapterBack));
     let counted = |m: &AppModel| {
         let snap = m.snap.as_deref().expect("a snapshot");
-        let losses: Vec<(u64, Option<u64>)> = crate::health::losses(&m.events, snap)
+        let losses: Vec<(u64, Option<u64>)> = crate::health::losses(&m.journal.events, snap)
             .iter()
             .map(|l| (l.at, l.back))
             .collect();
@@ -221,7 +221,7 @@ fn clearing_the_journals_changes_no_chart_health_fix_or_award(cx: &mut TestAppCo
             .map(|f| f.key)
             .collect();
         let events: Vec<(u64, u64, EventKind)> = m
-            .events
+            .journal.events
             .iter()
             .map(|e| (e.id, e.at_unix, e.kind))
             .collect();
@@ -234,7 +234,7 @@ fn clearing_the_journals_changes_no_chart_health_fix_or_award(cx: &mut TestAppCo
     w.update_model(|m, cx| m.open_events(cx));
     w.click_at("events-clear-all");
     w.click_at("confirm-ok");
-    w.wait(|m| m.events.iter().filter(|e| ids.contains(&e.id)).all(|e| e.hidden));
+    w.wait(|m| m.journal.events.iter().filter(|e| ids.contains(&e.id)).all(|e| e.hidden));
     w.update_model(|m, cx| m.open_logs(false, cx));
     let hash = w.read(|m| m.torrents_of(Kind::Air)[0].info_hash.clone());
     w.update_model(|m, cx| {

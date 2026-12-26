@@ -83,7 +83,7 @@ impl AppModel {
         if s.link.is_up()
             || s.settings.air_adapter.is_some()
             || self.prefs.air_worked
-            || !self.journal_read
+            || !self.journal.read
         {
             return true;
         }

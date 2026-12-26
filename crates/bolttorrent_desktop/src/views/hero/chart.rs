@@ -369,7 +369,7 @@ impl HeroView {
         let snap = m.snap.as_deref();
         let link_up = snap.is_some_and(|s| s.link.is_up());
         let spans = if mode == Kind::Air {
-            lost_spans(&m.events, end, link_up)
+            lost_spans(&m.journal.events, end, link_up)
         } else {
             Vec::new()
         };
@@ -387,7 +387,7 @@ impl HeroView {
 
         let kind_of = |h: &str| m.kind_of(h);
         let marks: Vec<EngineEvent> = m
-            .events
+            .journal.events
             .iter()
             .filter(|e| {
                 let passing = || {

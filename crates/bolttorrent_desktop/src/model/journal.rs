@@ -3,18 +3,66 @@
 use super::*;
 use crate::views::after::After as _;
 
+/// Log lines kept for the log window.
+const LOG_LINES: usize = 2000;
+
+/// The engine's journal and the program's log.
+#[derive(Default)]
+pub struct JournalState {
+    /// The engine's journal, newest first, the rows the user cleared too (`EngineEvent::hidden`):
+    /// the charts, Health, «Что починить» and the awards count them, only the lists skip them.
+    pub events: Vec<EngineEvent>,
+    /// The revision of `events`: a read that started before a newer one ended is dropped.
+    rev: u64,
+    /// The one asked for last.
+    asked_rev: Option<u64>,
+    /// It came at least once: it knows whether Air's adapter was ever up.
+    pub(super) read: bool,
+    /// The log as it comes (`logs()` then `BackendEvent::Log`), oldest first.
+    pub log_lines: Vec<LogLine>,
+}
+
+impl JournalState {
+    /// The engine has another journal than the one asked for last.
+    pub(super) fn is_behind(&self, rev: u64) -> bool {
+        self.asked_rev != Some(rev)
+    }
+
+    pub(super) fn add_log(&mut self, lines: Vec<LogLine>) {
+        self.log_lines.extend(lines);
+        if self.log_lines.len() > LOG_LINES {
+            let extra = self.log_lines.len() - LOG_LINES;
+            self.log_lines.drain(..extra);
+        }
+    }
+
+    /// An adapter was up once: only such a one can go or come back.
+    pub(super) fn saw_adapter(&self) -> bool {
+        self.events.iter().any(|e| matches!(e.kind, EventKind::AdapterLost | EventKind::AdapterBack))
+    }
+}
+
+/// The torrents that reached a new rank (`miles::grown`).
+#[derive(Default)]
+pub struct RanksState {
+    /// Those no note has told of yet.
+    pub(super) waiting: Vec<Grown>,
+    /// The note that is out, with the ones it names.
+    told: Option<(u64, Vec<Grown>)>,
+}
+
 impl AppModel {
     pub(super) fn refresh_events(&mut self, rev: u64, cx: &mut Context<Self>) {
-        self.events_rev = Some(rev);
+        self.journal.asked_rev = Some(rev);
         let call = self.backend.journal().engine_events();
         cx.after(call, move |m, result, cx| match result {
-            Ok((revision, rows)) if revision >= m.journal_rev => {
-                m.journal_rev = revision;
+            Ok((revision, rows)) if revision >= m.journal.rev => {
+                m.journal.rev = revision;
                 m.take_journal(rows);
                 cx.notify();
             }
             Ok(_) => {}                    // An older read finished after a clear.
-            Err(_) => m.events_rev = None, // Retry on the next snapshot.
+            Err(_) => m.journal.asked_rev = None, // Retry on the next snapshot.
         });
     }
 
@@ -40,10 +88,10 @@ impl AppModel {
         cx.after_ok(task, move |m, rev, cx| {
             // At once, as the engine wrote it; a read that started before is dropped.
             let set: HashSet<u64> = ids.iter().copied().collect();
-            for e in m.events.iter_mut().filter(|e| set.contains(&e.id)) {
+            for e in m.journal.events.iter_mut().filter(|e| set.contains(&e.id)) {
                 e.hidden = hidden;
             }
-            m.journal_rev = m.journal_rev.max(rev);
+            m.journal.rev = m.journal.rev.max(rev);
             m.refresh_events(rev, cx);
             if hidden {
                 let n = ids.len();
@@ -135,9 +183,9 @@ impl AppModel {
                 };
                 // The whole journal of the torrent, what is cleared included; until the
                 // engine's journal came, its rows are not known.
-                if self.journal_read {
+                if self.journal.read {
                     let keys: Vec<JournalKey> =
-                        crate::views::details::journal::entries(t, &self.events)
+                        crate::views::details::journal::entries(t, &self.journal.events)
                             .iter()
                             .map(|e| e.key)
                             .collect();
@@ -164,13 +212,9 @@ impl AppModel {
 
     /// The engine's journal, newest first.
     pub(crate) fn take_journal(&mut self, events: Vec<EngineEvent>) {
-        self.events = events;
-        self.journal_read = true;
-        // Only an adapter that was up can go or come back.
-        let was_up = |e: &EngineEvent| {
-            matches!(e.kind, EventKind::AdapterLost | EventKind::AdapterBack)
-        };
-        if self.events.iter().any(was_up) {
+        self.journal.events = events;
+        self.journal.read = true;
+        if self.journal.saw_adapter() {
             self.note_air_worked();
         }
     }
@@ -185,10 +229,10 @@ impl AppModel {
     /// join it, and those of the time the window was away wait until it is back. Settings →
     /// Notifications can turn it off.
     pub(super) fn tell_grown(&mut self, cx: &mut Context<Self>) {
-        if !self.shown || self.grown.is_empty() {
+        if !self.shown || self.ranks.waiting.is_empty() {
             return;
         }
-        let news = std::mem::take(&mut self.grown);
+        let news = std::mem::take(&mut self.ranks.waiting);
         let call = self.backend.alerts().settings();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             if call.await.is_ok_and(|a| a.show && a.ranks) {
@@ -199,7 +243,7 @@ impl AppModel {
     }
 
     pub(super) fn grown_note(&mut self, news: Vec<Grown>, cx: &mut Context<Self>) {
-        let mut list = match self.grown_toast.take() {
+        let mut list = match self.ranks.told.take() {
             Some((id, told)) if self.toasts.iter().any(|t| t.id == id) => {
                 self.dismiss(id, cx);
                 told
@@ -226,6 +270,6 @@ impl AppModel {
         if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
             t.icon = top.map(Rank::icon);
         }
-        self.grown_toast = Some((id, list));
+        self.ranks.told = Some((id, list));
     }
 }

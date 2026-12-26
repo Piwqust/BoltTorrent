@@ -19,7 +19,7 @@ use crate::{
 fn on(cx: &mut TestAppContext, scenario: Scenario, mode: Kind) -> Win {
     let demo = DemoBackend::without_clock(DemoOptions { scenario, ..DemoOptions::default() });
     let mut w = open_on(cx, Look::Tablo, std::sync::Arc::new(demo), Prefs::default(), StartOptions::default());
-    w.wait(|m| m.snap.is_some() && !m.events.is_empty());
+    w.wait(|m| m.snap.is_some() && !m.journal.events.is_empty());
     w.update_model(|m, cx| {
         m.set_mode(mode, cx);
         m.select(None, cx);
@@ -215,7 +215,7 @@ fn a_limit_that_deletes_asks_first(cx: &mut TestAppContext) {
 fn the_log_is_short_and_leads_on(cx: &mut TestAppContext) {
     let mut w = on(cx, Scenario::Again, Kind::Intake);
     w.sized(1430., 766.);
-    assert!(w.read(|m| m.events.len()) > 50);
+    assert!(w.read(|m| m.journal.events.len()) > 50);
     // Two torrents: a story each, however often it was said.
     assert!(w.drawn("side-log-0") && w.drawn("side-log-1") && !w.drawn("side-log-2"));
     w.click_at("side-log-0");
@@ -259,7 +259,7 @@ fn a_quiet_snapshot_does_not_draw_the_column(cx: &mut TestAppContext) {
         ..DemoOptions::default()
     }));
     let mut w = open_on(cx, Look::Tablo, demo.clone(), Prefs::default(), StartOptions::default());
-    w.wait(|m| !m.events.is_empty());
+    w.wait(|m| !m.journal.events.is_empty());
     w.update_model(|m, cx| {
         m.set_mode(Kind::Intake, cx);
         m.select(None, cx);

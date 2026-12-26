@@ -2060,7 +2060,7 @@ fn an_adapter_counts_as_chosen_once_it_was_set_up(cx: &mut TestAppContext) {
     let mut w = first(cx, air_on());
     w.settle();
     w.update_model(|m, _| {
-        let mut e = m.events.first().cloned().unwrap_or(crate::api::EngineEvent {
+        let mut e = m.journal.events.first().cloned().unwrap_or(crate::api::EngineEvent {
             id: 1,
             at_unix: 1,
             kind: crate::api::EventKind::AdapterLost,
