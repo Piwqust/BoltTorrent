@@ -9,7 +9,11 @@ use anyhow::{Context, anyhow, bail};
 use parking_lot::Mutex;
 use std::{
     path::PathBuf,
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
 };
 use tokio::sync::oneshot;
 
@@ -51,6 +55,8 @@ pub(super) struct Writer {
     next: Arc<Mutex<Option<Write>>>,
     /// Wakes the thread, which ends with the last of these. Full, it is about to look anyway.
     wake: mpsc::SyncSender<()>,
+    /// How long the last text was: the next one is much the same.
+    length: Arc<AtomicUsize>,
 }
 
 impl std::fmt::Debug for Writer {
@@ -76,17 +82,19 @@ impl Store {
                 }
             })
             .context("Could not start torrent list writer")?;
-        self.writer = Some(Writer { next, wake });
+        self.writer = Some(Writer { next, wake, length: Arc::default() });
         Ok(())
     }
 
     fn submit(&self, reply: impl FnOnce(Result) + Send + 'static) -> Result {
-        let Writer { next, wake } = self
+        let Writer { next, wake, length } = self
             .writer
             .as_ref()
             .context("List writer was not started")?;
         // Before the one that waits is let go of: a text that cannot be made takes nobody's place.
-        let text = self.text()?;
+        let last = length.load(Ordering::Relaxed);
+        let text = self.text(last + last / 64)?;
+        length.store(text.len(), Ordering::Relaxed);
         let mut waiting = next.lock();
         let mut replies = waiting.take().map_or_else(Vec::new, |before| before.replies);
         replies.push(Box::new(reply));
@@ -132,7 +140,7 @@ impl Store {
     /// running engine go through `Shared::commit`, which lets go of the list meanwhile.
     pub fn save(&self) -> Result {
         if self.writer.is_none() {
-            return super::write_list(&self.path, &self.text()?);
+            return super::write_list(&self.path, &self.text(0)?);
         }
         self.enqueue_to_block()?()
     }

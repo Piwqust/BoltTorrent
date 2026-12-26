@@ -1019,14 +1019,18 @@ impl Store {
         Ok(store)
     }
 
-    fn text(&self) -> anyhow::Result<Vec<u8>> {
+    /// `room`: about how long it will be. A text of megabytes that grows from nothing is copied again and again,
+    /// with the list locked, and ends up in up to twice the room it needs.
+    fn text(&self, room: usize) -> anyhow::Result<Vec<u8>> {
+        let mut text = Vec::with_capacity(room);
         // Avoid megabytes of indentation in the selected-file arrays of large libraries.
         // Both forms use the same schema and are accepted by every previous version.
-        Ok(if self.seeds.len() >= 1_000 {
-            serde_json::to_vec(self)?
+        if self.seeds.len() >= 1_000 {
+            serde_json::to_writer(&mut text, self)?;
         } else {
-            serde_json::to_vec_pretty(self)?
-        })
+            serde_json::to_writer_pretty(&mut text, self)?;
+        }
+        Ok(text)
     }
 
     pub fn find(&self, info_hash: &str) -> Option<&Seed> {
