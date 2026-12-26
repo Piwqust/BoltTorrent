@@ -271,6 +271,13 @@ impl Light {
         Point { ahead: of(|p| p.ahead), hue: of(|p| p.hue), lean: of(|p| p.lean) }
     }
 
+    /// The thread of the silk so many heights of the window from its left edge.
+    fn thread(&self, x: f32) -> f32 {
+        let x = x * THREADS as f32;
+        let i = (x as usize).min(self.silk.len() - 2);
+        mix(self.silk[i], self.silk[i + 1], (x - i as f32).min(1.))
+    }
+
     /// Above this part of the window's height the old one stands, under it the new one. The light hides both there.
     pub fn seam(&self) -> f32 {
         (1. - self.middle).clamp(0., 1.)
@@ -316,9 +323,7 @@ impl Light {
                     None => (was(), if old.is_some() { glass * (1. - turned) } else { 1. - turned }),
                 };
                 // Its colour, with the sheen of silk drawn the way it goes.
-                let thread = across * THREADS as f32;
-                let i = thread as usize;
-                let silk = mix(self.silk[i], self.silk[i + 1], thread - i as f32);
+                let silk = self.thread(across);
                 let at = 0.47 + s * 0.50 + p.hue * 0.21 + (self.t - 0.5) * 0.10 + silk * 0.014;
                 let mut c = ramp[(at.clamp(0., 1.) * 511.) as usize];
                 let sheen = 1. + silk * 0.070;
@@ -389,6 +394,15 @@ mod tests {
         let [b, g, r, a] = at(&px, 160, 80, 2);
         assert_eq!(a, 255);
         assert!(b.abs_diff(32) < 3 && g.abs_diff(31) < 3 && r.abs_diff(30) < 3, "the ground: {r} {g} {b}");
+    }
+
+    /// Painted in whole points it is a little wider than the window, or a little narrower.
+    #[test]
+    fn a_picture_wider_than_the_window_has_a_thread_for_its_last_point() {
+        let light = Light::at(0.4, 1.6);
+        assert!(light.thread(1.6).is_finite());
+        assert_eq!(light.thread(1.7), light.thread(9.), "the last one goes on");
+        assert_eq!(light.paint(170, 100, None, None, [0; 3], true).len(), 170 * 100 * 4);
     }
 
     #[test]
