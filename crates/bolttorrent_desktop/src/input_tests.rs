@@ -280,7 +280,7 @@ fn open_handed(
     prefs.appearance.motion = crate::appearance::MotionPref::Reduced;
     let model = cx.new(|cx| {
         let mut m = AppModel::new_with_prefs(backend, prefs, None, start, cx);
-        m.handed = handed;
+        m.resume.handed = handed;
         m
     });
     let m = model.clone();

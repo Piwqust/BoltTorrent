@@ -1794,7 +1794,7 @@ pub fn run(backend: Arc<dyn Backend>, mut o: RunOptions) -> i32 {
             let make = move |cx: &mut App| {
                 cx.new(|cx| {
                     let mut m = AppModel::new_with_prefs(backend, prefs, prefs_path, start, cx);
-                    m.handed = was_open;
+                    m.resume.handed = was_open;
                     m
                 })
             };

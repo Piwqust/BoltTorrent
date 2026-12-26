@@ -231,7 +231,7 @@ impl AppModel {
         recent.insert(0, key);
         recent.truncate(keep);
         if !self.is_demo()
-            && let Some(path) = self.prefs_path.clone()
+            && let Some(path) = self.prefs_file.path.clone()
         {
             let keys = self.prefs.palette_recent.clone();
             cx.background_executor()

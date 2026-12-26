@@ -5,6 +5,27 @@ use std::path::Path;
 use super::*;
 use crate::handover::{Note, Open};
 
+/// What the window goes on from: what it was started with, and what was open in the one before it.
+#[derive(Default)]
+pub struct Resume {
+    /// What the command line asked to show, until the first snapshot.
+    pub(super) start: Option<StartOptions>,
+    /// What the BoltTorrent before this one had open (`crate::handover`), until the first snapshot.
+    pub handed: Option<Open>,
+    /// The torrent selected because it was at the last exit, until another one is.
+    pub(super) remembered: Option<String>,
+    /// How far each part of the window is scrolled, by the name the note has for it; and how far each is
+    /// to go once it is drawn.
+    scrolls: HashMap<&'static str, gpui_kit::ScrollHandle>,
+    scrolled: BTreeMap<String, [f32; 2]>,
+}
+
+impl Resume {
+    pub(super) fn with(start: StartOptions) -> Resume {
+        Resume { start: Some(start), ..Default::default() }
+    }
+}
+
 impl AppModel {
     /// What the next one opens on.
     pub(crate) fn open_now(&self) -> Open {
@@ -25,7 +46,7 @@ impl AppModel {
             rss: self.rss_open,
             adding: adding.map(words).collect(),
             scrolls: self
-                .scrolls
+                .resume.scrolls
                 .iter()
                 .map(|(part, s)| ((*part).to_owned(), [s.offset().x.as_f32(), s.offset().y.as_f32()]))
                 .filter(|(_, at)| at.iter().any(|v| v.abs() > 0.5))
@@ -35,7 +56,7 @@ impl AppModel {
 
     /// Writes down for the next start what is open here, and how the window stands.
     pub(crate) fn leave_a_note(&self, window: Option<crate::handover::Stood>) {
-        let Some(file) = self.prefs_path.as_deref().and_then(Path::parent).map(crate::handover::file) else {
+        let Some(file) = self.prefs_file.path.as_deref().and_then(Path::parent).map(crate::handover::file) else {
             return;
         };
         let note = Note { pid: std::process::id(), at_unix: unix_now(), window, open: self.open_now() };
@@ -56,7 +77,7 @@ impl AppModel {
         self.panel_tab = open.panel_tab;
         self.side_open = open.side;
         self.pane_folded = open.pane_folded;
-        self.scrolled = open.scrolls;
+        self.resume.scrolled = open.scrolls;
         if open.stats {
             self.open_stats(cx);
         }
@@ -93,8 +114,8 @@ impl AppModel {
     /// Every part goes to where it was scrolled. Once it has been drawn: before that nothing knows how far
     /// it goes.
     pub(crate) fn scroll_back(&mut self, cx: &mut Context<Self>) {
-        for (part, [x, y]) in std::mem::take(&mut self.scrolled) {
-            if let Some(s) = self.scrolls.get(part.as_str()) {
+        for (part, [x, y]) in std::mem::take(&mut self.resume.scrolled) {
+            if let Some(s) = self.resume.scrolls.get(part.as_str()) {
                 let most = s.max_offset();
                 let to = |v: f32, most: gpui_kit::Pixels| gpui_kit::px(v.min(0.)).max(-most);
                 s.set_offset(gpui_kit::point(to(x, most.x), to(y, most.y)));
@@ -105,6 +126,6 @@ impl AppModel {
 
     /// A view's own scroll, by the name the note knows it by.
     pub(crate) fn note_scroll(&mut self, part: &'static str, scroll: &gpui_kit::ScrollHandle) {
-        self.scrolls.insert(part, scroll.clone());
+        self.resume.scrolls.insert(part, scroll.clone());
     }
 }

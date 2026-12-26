@@ -148,7 +148,7 @@ impl AppModel {
         let path = if self.is_demo() {
             None
         } else {
-            self.prefs_path.as_deref()
+            self.prefs_file.path.as_deref()
         };
         let saved = self
             .prefs

@@ -4,13 +4,33 @@ use super::*;
 use std::path::Path;
 use crate::views::after::After as _;
 
+/// Where the window's own settings (`AppModel::prefs`) are written, and what of them waits for its
+/// save.
+#[derive(Default)]
+pub struct PrefsFile {
+    /// window.json; none for the demo and for tests.
+    pub(super) path: Option<PathBuf>,
+    /// The last save failed, and the user knows.
+    unsaved: bool,
+    /// The layout's save, waiting for a drag to rest (`set_layout`).
+    pub(super) layout_save: Option<Task<()>>,
+    /// The open tab's and torrent's save, waiting for the clicks to rest (`note_open`).
+    last_save: Option<Task<()>>,
+}
+
+impl PrefsFile {
+    pub(super) fn at(path: Option<PathBuf>) -> PrefsFile {
+        PrefsFile { path, ..Default::default() }
+    }
+}
+
 impl AppModel {
     /// A change still waiting for its save is written now.
     pub(crate) fn save_what_waits(&mut self, cx: &mut Context<Self>) {
-        if self.layout_save.take().is_some() {
+        if self.prefs_file.layout_save.take().is_some() {
             self.save_prefs(cx);
         }
-        if self.last_save.take().is_some() {
+        if self.prefs_file.last_save.take().is_some() {
             self.save_last_open();
         }
         crate::later::finish();
@@ -19,21 +39,21 @@ impl AppModel {
     /// The data folder is the next BoltTorrent's from here on: this window writes nothing there any more.
     #[cfg(windows)]
     pub(crate) fn save_nothing_more(&mut self) {
-        self.prefs_path = None;
+        self.prefs_file.path = None;
     }
 
     pub(super) fn save_prefs(&mut self, cx: &mut Context<Self>) {
         if self.is_demo() || self.win.leaving == crate::views::session_ctl::Leaving::Standing {
             return;
         }
-        let saved = self.prefs.save_to(self.prefs_path.as_deref());
+        let saved = self.prefs.save_to(self.prefs_file.path.as_deref());
         self.prefs_saved(saved, cx);
     }
 
     /// Says that the window's own settings (the look, the theme, the layout) were not saved:
     /// once, until they are saved again.
     pub fn prefs_saved(&mut self, saved: anyhow::Result<()>, cx: &mut Context<Self>) {
-        let told = std::mem::replace(&mut self.prefs_unsaved, saved.is_err());
+        let told = std::mem::replace(&mut self.prefs_file.unsaved, saved.is_err());
         if let Err(e) = saved
             && !told
         {
@@ -55,7 +75,7 @@ impl AppModel {
         save: impl FnOnce(&Path) -> anyhow::Result<()>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(path) = &self.prefs_path {
+        if let Some(path) = &self.prefs_file.path {
             let saved = save(path);
             self.prefs_saved(saved, cx);
         }
@@ -67,7 +87,7 @@ impl AppModel {
         what: &'static str,
         save: impl FnOnce(&Path) -> anyhow::Result<()> + Send + 'static,
     ) {
-        if let Some(path) = self.prefs_path.clone() {
+        if let Some(path) = self.prefs_file.path.clone() {
             crate::later::later(move || {
                 if let Err(e) = save(&path) {
                     eprintln!("Could not save {what}: {e:#}");
@@ -85,7 +105,7 @@ impl AppModel {
 
     /// The troubles the user hid, for the next start; not in the demo.
     pub(crate) fn write_hidden_fixes(&self) -> anyhow::Result<()> {
-        match &self.prefs_path {
+        match &self.prefs_file.path {
             Some(path) if !self.is_demo() => {
                 crate::prefs::save_hidden_fixes(path, &self.prefs.hidden_fixes)
             }
@@ -104,12 +124,12 @@ impl AppModel {
     /// neither moved.
     pub(super) fn note_open(&mut self, cx: &mut Context<Self>) {
         // Before the first snapshot the selection is not restored yet.
-        if self.start.is_some() {
+        if self.resume.start.is_some() {
             return;
         }
         let torrent = self.selected.get(self.mode);
-        if self.remembered.is_some() && self.remembered != *torrent {
-            self.remembered = None;
+        if self.resume.remembered.is_some() && self.resume.remembered != *torrent {
+            self.resume.remembered = None;
         }
         if self.prefs.last.tab == Some(self.mode) && self.prefs.last.torrent == *torrent {
             return;
@@ -118,12 +138,12 @@ impl AppModel {
             tab: Some(self.mode),
             torrent: torrent.clone(),
         };
-        if self.prefs_path.is_none() {
+        if self.prefs_file.path.is_none() {
             return;
         }
-        self.last_save = Some(
+        self.prefs_file.last_save = Some(
             cx.after_time(Duration::from_millis(400), move |m, _| {
-                m.last_save = None;
+                m.prefs_file.last_save = None;
                 m.save_last_open();
             }),
         );
@@ -131,13 +151,13 @@ impl AppModel {
 
     /// The window's own window.json, where it has one.
     pub(crate) fn prefs_path(&self) -> Option<PathBuf> {
-        self.prefs_path.clone()
+        self.prefs_file.path.clone()
     }
 
     /// A window.json of a test's own, for what the window saves by itself.
     #[cfg(test)]
     pub fn keep_prefs_in(&mut self, path: PathBuf) {
-        self.prefs_path = Some(path);
+        self.prefs_file.path = Some(path);
     }
 
     pub(super) fn save_last_open(&self) {
@@ -156,7 +176,7 @@ impl AppModel {
             .is_some_and(|k| self.merged() || k == self.mode);
         if here {
             self.set_selected(Some(hash.clone()));
-            self.remembered = Some(hash);
+            self.resume.remembered = Some(hash);
         }
     }
 
@@ -186,8 +206,8 @@ impl AppModel {
         self.saves.imported += 1;
         if !self.is_demo() {
             // A change of the layout still waiting for its save is older than what came.
-            self.layout_save = None;
-            match Prefs::read(self.prefs_path.as_deref()) {
+            self.prefs_file.layout_save = None;
+            match Prefs::read(self.prefs_file.path.as_deref()) {
                 Ok(came) => self.take_prefs(came, cx),
                 Err(e) => eprintln!("Could not read the window's settings again: {e:#}"),
             }

@@ -110,8 +110,8 @@ impl AppModel {
         }
         self.prefs.layout = l;
         if !self.is_demo() {
-            self.layout_save = Some(cx.after_time(Duration::from_millis(400), move |m, cx| {
-                m.layout_save = None;
+            self.prefs_file.layout_save = Some(cx.after_time(Duration::from_millis(400), move |m, cx| {
+                m.prefs_file.layout_save = None;
                 m.save_prefs(cx);
             }));
         }
@@ -121,7 +121,7 @@ impl AppModel {
     /// A change of the layout still waiting for its save is saved now: window.json is about to be
     /// copied.
     pub fn save_layout_now(&mut self, cx: &mut Context<Self>) {
-        if self.layout_save.take().is_some() {
+        if self.prefs_file.layout_save.take().is_some() {
             self.save_prefs(cx);
         }
     }

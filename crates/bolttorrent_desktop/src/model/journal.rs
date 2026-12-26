@@ -195,7 +195,7 @@ impl AppModel {
             });
         }
         if !self.is_demo()
-            && let Some(path) = &self.prefs_path
+            && let Some(path) = &self.prefs_file.path
             && let Err(e) = crate::prefs::save_journal_cleared(path, &all)
         {
             self.failed(

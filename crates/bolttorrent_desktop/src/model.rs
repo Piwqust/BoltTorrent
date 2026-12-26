@@ -59,7 +59,9 @@ pub use types::{
 };
 pub use start::{OpensWith, StartOptions};
 pub use settings::{Lane, Saving};
+use handed::Resume;
 use journal::{JournalState, RanksState};
+use saved::PrefsFile;
 use settings::SettingsSaves;
 pub use air::{ADAPTER_ROW, AIR_ROW};
 pub use folders::QB_ROW;
@@ -97,8 +99,7 @@ pub struct AppModel {
     pub inbox: Vec<(Kind, Source)>,
     /// Which of the things added together the add dialog shows ("2 of 20"), from 1.
     pub gate_at: usize,
-    /// The last save of the window's own settings failed, and the user knows.
-    prefs_unsaved: bool,
+    pub prefs_file: PrefsFile,
     pub settings_open: bool,
     pub settings_section: SettingsSection,
     pub palette_open: bool,
@@ -209,10 +210,7 @@ pub struct AppModel {
 
     /// Language and theme; saved in window.json unless this is the demo.
     pub prefs: Prefs,
-    prefs_path: Option<PathBuf>,
-    start: Option<StartOptions>,
-    /// The layout's save, waiting for a drag to rest (`set_layout`).
-    layout_save: Option<Task<()>>,
+    pub resume: Resume,
     /// The main window is on screen (not hidden in the tray, minimized or covered): the views'
     /// own loads (piece maps, peers, files) wait while it is not.
     pub shown: bool,
@@ -224,16 +222,6 @@ pub struct AppModel {
     pub(crate) update_watch: crate::model_update::UpdateWatch,
     /// The window of the news (`views::update::news`), and which news it shows.
     pub news: Option<NewsOf>,
-    /// The open tab's and torrent's save, waiting for the clicks to rest (`note_open`).
-    last_save: Option<Task<()>>,
-    /// What the BoltTorrent before this one had open (`crate::handover`), until the first snapshot.
-    pub handed: Option<crate::handover::Open>,
-    /// How far each part of the window is scrolled, by the name the note has for it; and how far each is
-    /// to go once it is drawn.
-    scrolls: HashMap<&'static str, gpui_kit::ScrollHandle>,
-    scrolled: BTreeMap<String, [f32; 2]>,
-    /// The torrent selected because it was at the last exit, until another one is.
-    remembered: Option<String>,
     /// The free space of the download folder's disk, for the line over the empty Intake
     /// (`free_space_of`): the folder asked about, the answer once it came, when it was asked.
     free: Option<(String, Option<u64>, std::time::Instant)>,
@@ -281,7 +269,7 @@ impl AppModel {
             gate_apart: false,
             inbox: Vec::new(),
             gate_at: 1,
-            prefs_unsaved: false,
+            prefs_file: PrefsFile::at(prefs_path),
             settings_open: false,
             settings_section: SettingsSection::General,
             palette_open: false,
@@ -341,20 +329,13 @@ impl AppModel {
             achievements_focus: None,
             achievements_shown: HashSet::new(),
             prefs,
-            prefs_path,
-            start: Some(start),
-            layout_save: None,
+            resume: Resume::with(start),
             shown: true,
             ranks: Default::default(),
             win: Default::default(),
             update: Default::default(),
             update_watch: Default::default(),
             news: None,
-            last_save: None,
-            handed: None,
-            scrolls: HashMap::new(),
-            scrolled: BTreeMap::new(),
-            remembered: None,
             free: None,
             add_folder_there: None,
             qb_fresh: None,
@@ -538,7 +519,7 @@ impl AppModel {
         self.load_achievements(cx);
         let update = self.backend.updates().view();
         self.take_update(update, cx);
-        if let Some(start) = self.start.take() {
+        if let Some(start) = self.resume.start.take() {
             // What the command line asks to show comes before what was open last time.
             let plain = start == StartOptions::default() || self.win.locked;
             // Nothing opens under the lock.
@@ -547,7 +528,7 @@ impl AppModel {
             }
             if plain {
                 self.restore_selected();
-                match self.handed.take() {
+                match self.resume.handed.take() {
                     Some(open) => self.reopen(open, cx),
                     None => self.reopen_after_update(cx),
                 }
@@ -983,7 +964,7 @@ impl AppModel {
     /// A torrent handed to BoltTorrent was added without the dialog (`dialogs::quick`): it takes
     /// the selection from the one only remembered from the last run, not from the user's own.
     pub fn show_added(&mut self, hash: String, cx: &mut Context<Self>) {
-        if self.remembered.take().is_some() && self.mode == Kind::Intake {
+        if self.resume.remembered.take().is_some() && self.mode == Kind::Intake {
             self.select(Some(hash), cx);
         }
     }
