@@ -69,13 +69,13 @@ Choose **Download new episodes** on one of them. The next ones download as they 
 
 ## Two looks
 
-**Tablo** has big figures, a speed graph and rows that show how a torrent's day went. **Classic** has menus, a sidebar and a dense table, the way qBittorrent users expect. Switch in **Settings → Appearance**. Both come light and dark, with your own accent colour, fonts and density.
+**Tablo** has big figures, a speed graph and rows you read at a glance. **Classic** has menus, a sidebar and a dense table, the way qBittorrent users expect. Switch in **Settings → Appearance**. Both come light and dark, with your own accent colour, fonts and density.
 
 {{story looks | The torrent stands in the list of Tablo. Classic is chosen: every word of a row goes to its own column, the rows close up into a dense table, menus and a side bar come. Then back to Tablo.}}
 
 <div align="right">
 
-{{open moved | Moving from qBittorrent. Everything in one go, your files stay where they are | The list of qBittorrent beside the one of BoltTorrent. Bring over is pressed: a copy of every row slides across and unfolds into a roomy row. The old list stays as it was.}}
+{{open moved | Moving from qBittorrent. Everything in one go, your files stay where they are | The list of qBittorrent beside the one of BoltTorrent. Bring over is pressed: a copy of every row slides across and becomes a row there. The old list stays as it was.}}
 - Torrents, folders, categories, tags, limits and counters come over in one go. Your files stay where they are, and qBittorrent's own list is only read.
 - The Web UI speaks qBittorrent's Web API: VueTorrent, Sonarr, Radarr, Prowlarr and phone apps connect as before.
 - A qBittorrent on a NAS or a seedbox opens in this window too: **File → Remote qBittorrent…**

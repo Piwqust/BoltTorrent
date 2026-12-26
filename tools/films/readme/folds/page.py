@@ -13,14 +13,14 @@ READY = "Promise.all([...document.images].map(i => i.decode().catch(() => 0)))"
 def measure():
     """gap in seconds, as f/kit.js wants it: (distance - height of the row) / speed; and for every row between two pictures the moment of the round at which the torrent's upper edge meets its upper edge."""
     page.build(); pas, plan = {}, {}
-    for size, w, fw, rz in (("wide", 1300, 1440, 52 * 2.8), ("phone", 372, 760, 52 * 2.3)):
+    for size, w, fw, rz in (("wide", 1300, 1440, 55 * 2.8), ("phone", 372, 760, 55 * 2.3)):
         with Eye("edge", w, 1000) as e:
             e.page.goto((D / "readme-dark.html").as_uri()); e.page.evaluate(READY); e.page.wait_for_timeout(300)
             r = e.page.evaluate("""() => [...document.images].map(i => { const b = i.getBoundingClientRect(), s = (i.currentSrc || i.src).split('/').pop(); return [s, b.top + scrollY, b.bottom + scrollY, b.width, b.height]; }).filter(x => x[4] > 0)""")
         kind = lambda s: re.match(r"(hero|queue|watch|looks|vpn|share)(?:-s)?\.svg", s) or re.match(r"(i-top)", s)
         pics = [(kind(x[0])[1].replace("i-top", "install"), *x[1:]) for x in r if kind(x[0])]; u = pics[0][3] / fw
         for a, b in zip(pics, pics[1:]):
-            gap = ((b[1] - a[2]) / u - rz) / 1500; plan.setdefault(a[0], {})[size] = round(gap, 3)
+            gap = max(0, ((b[1] - a[2]) / u - rz) / 1500); plan.setdefault(a[0], {})[size] = round(gap, 3)
             for x in r:
                 m = re.match(r"(r-[a-z]+)(?:-s)?-dark", x[0])
                 if m and a[2] <= x[1] and x[2] <= b[1]: pas.setdefault(m[1], {})[size] = [round(P - gap + (x[1] - a[2]) / u / 1500, 3)]

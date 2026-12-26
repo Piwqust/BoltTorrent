@@ -2,7 +2,7 @@
 // 5. Seeding only through a VPN. No pointer: it all happens by itself.
 //   0.00  the row falls in over Arch Linux and lies down (0.68); 0.80 it begins to give: pieces walk down out of it, column after column, through the adapter and out below
 //   4.00  the adapter is pulled out of its socket. In the same frame the gate over it is shut: what is in the air falls onto it and lies there, what had passed runs out below, nothing more comes
-//   4.04  the row answers: its digits turn to 0.0, "waiting for adapter", its face and its column are grey. By 4.6 all is still. Arch Linux goes on
+//   4.04  the row answers: "Waiting for adapter", its picture and its bar are paler. By 4.6 all is still. Arch Linux goes on
 //   6.75  the adapter comes back, slows, a breath before the socket, 7.70 CLICK: it snaps in, its light comes on. The knock runs from the socket to the right: what lay on the gate jumps, column after column,
 //         the gate is gone when it comes down, so it falls through; behind it the row goes on by itself
 //  10.9   the row falls through the adapter, which gives way for a moment, and out below
@@ -20,9 +20,9 @@
   const PASS0 = 2; let tHit = GO; while (going(tHit, TOP, H, G) + RZ < YA + PASS0) tHit += .005; let tOver = 0; while (landing(tOver, TOP) < Y0) tOver += .005;
   const DL = t => .3 + .34 * (((t - tOver + P) % P) / P), sent = t => .16 + .58 / (LOST - BEGIN + GO - .5 - BACK) * (Math.max(0, Math.min(t, LOST) - BEGIN) + Math.max(0, Math.min(t, GO - .5) - BACK)), run = fn => { const l = follow(t => fn(sent(t)), BEGIN, LOST - .3, .6); return [...l, [BACK + .14, saidAt(l, l.length - 1)], ...follow(t => fn(sent(t)), BACK + .14, GO - .5, .6).slice(1)]; };
   // the download over it begins its bar anew while the row falls over it: until then it says what it said at the end of the last round
-  const arch = fn => follow(t => fn(DL(t)), tOver, P - .01, 1.1), A1 = [arch(v => LEFT_(v, 1.3)), arch(pct), arch(v => eta(1.3 * (1 - v), 38.4))], A0 = A1.map(l => saidAt(l, l.length - 1)), ARCH = t => { const [a, b, c] = t < tOver ? A0 : A1; return { t, n: "Arch Linux", kind: "disc", facts: coming(a, 22), f: DL(t), pc: b, of: "1.3 GB", under: c, says: [["↓ 38.4 MB/s"], [2.6, "↓ 38.9 MB/s"], [5.7, "↓ 38.4 MB/s"]], sg: [[0, DOWN, LEMON]], grass: [.8, .92, 1] }; };
+  const arch = fn => follow(t => fn(DL(t)), tOver, P - .01, 1.1), A1 = [arch(pct), arch(v => eta(1.3 * (1 - v), 38.4))], A0 = A1.map(l => saidAt(l, l.length - 1)), ARCH = t => { const [a, b] = t < tOver ? A0 : A1; return { t, n: "Arch Linux", kind: "ISO", size: "1.3 GB", tags: ["Linux"], down: 1, f: DL(t), num: a, goal: b, now: [["↓ 38.4 MB/s"], [2.6, "↓ 38.9 MB/s"], [5.7, "↓ 38.4 MB/s"]] }; };
   film({ title: "The torrent seeds through the VPN: its pieces go down through the adapter TorrentVPN. The adapter is pulled out: in the same moment nothing leaves any more, the row waits, and the download over it goes on. The adapter clicks back in and the seeding goes on by itself.", w: FW, h: H, dur: P, from: FROM, calm: 3.14, draw(g, t) { ground(g, H, () => {
-    const dark = io(t, LOST + .02, LOST + .2) - io(t, BACK + .06, BACK + .26), y = t < GO - .3 ? landing(t, TOP) : going(t, TOP, H, G), foot = y + RZ, ax = plug(t), away = ax > .5 && t > LOST - .05 && t < BACK;
+    const y = t < GO - .3 ? landing(t, TOP) : going(t, TOP, H, G), foot = y + RZ, ax = plug(t), away = ax > .5 && t > LOST - .05 && t < BACK;
     // the pieces. Under a falling row there are none left over it
     g.strokeStyle = INK; g.lineWidth = SQ; if (t < LOST) for (let i = 0; i < NL; i++) march(g, i, t, S1(i), LOST);
     if (t >= LOST && t < BACK + 1.2) { g.fillStyle = INK; for (const p of CAUGHT) { const py = t < BACK ? lie(p, t) : letGo(p, t); if (py < H) at(g, py, () => g.fillRect(lane(p.i) - SQ / 2, 0, SQ, SQ)); } for (const p of FREE) { const q = t - LOST, py = p.y + U * q + 700 * q * q; if (py < H) at(g, py, () => g.fillRect(lane(p.i) - SQ / 2, 0, SQ, SQ)); } }
@@ -30,8 +30,8 @@
     // its place, empty
     if (away) { g.save(); g.setLineDash([13, 11]); rr(g, CX + 2, YA + 2, CW - 4, CZ - 4, 13 * Z, null, { line: INK, lw: 3.2 }); g.restore(); inZ(g, CX, YA, Z, () => { icon(g, "unplug", GEO.fx + 16, AH / 2, 18, INK, { lw: 2.1 }); say(g, "TorrentVPN · not found", NX, AH / 2 + 4.8, 13.5, INK, { w: 600 }); if (!PH) say(g, "nothing leaves around the VPN", CW / Z - 14, AH / 2 + 4.6, 12.6, INK, { al: "right" }); }); }
     // the list
-    list(g, Y0, 2 * RH, () => { line(g, RW, ARCH(t)); rule(g, RH); });
-    traveller(g, y, Math.max(airIn(t, TOP), airOut(t, TOP, H, G)), { t, bed: [Y0, 2 * RZ], dark: t > .4 && t < GO + .1, squash: thud(t, LAND, 0, .5), f: sent(t), tr: C.line2, fc: mix(LEMON, C.dim, dark), pc: run(ratio), facts: [[giving(run(COPY_))], [LOST + .05, ["waiting for adapter"]], [BACK + .14, giving(run(COPY_))]], says: [["↑ 4.2 MB/s"], [LOST + .03, "↑ 0.0 MB/s"], [BACK + .12, "↑ 4.2 MB/s"]], on: [[1], [LOST + .02, 0], [BACK + .1, 1]], sg: [[0, UPL, LEMON], [LOST + .02, "unplug", C.t3], [BACK + .1, UPL, LEMON]], grass: [[-9, 1]] });
+    list(g, Y0, 2 * TRH, () => { line(g, RW, ARCH(t)); rule(g, TRH); });
+    traveller(g, y, Math.max(airIn(t, TOP), airOut(t, TOP, H, G)), { t, bed: [Y0, 2 * RZ], dark: t > .4 && t < GO + .1, squash: thud(t, LAND, 0, .5), f: sent(t), show: 1, num: PH ? [...run(ratio).filter(e => !(e[0] >= LOST) || e.length < 2), [LOST + .03, ""], ...run(ratio).filter(e => e.length > 1 && e[0] >= LOST)] : run(ratio), off: [[0], [LOST + .02, 1], [BACK + .1, 0]], goal: PH ? [["1×"], [LOST + .03, "waiting for adapter"], [BACK + .12, "1×"]] : "1×", now: [["↑ 4.2 MB/s"], [LOST + .03, PH ? "" : "Waiting for adapter"], [BACK + .12, "↑ 4.2 MB/s"]] });
     // the adapter in its socket. The row goes through it: it stands in front
     const my = YA + CZ / 2, sw = CX - (PH ? 16 : 20), dip = 11 * Math.sin(Math.PI * seg(t, tHit, tHit + .26)); at(g, 0, () => { const jolt = (T, a) => t < T ? 0 : a * Math.exp(-14 * (t - T)) * Math.sin(38 * (t - T)); g.translate(jolt(LOST - .02, 7) - jolt(BACK, 11), 0); rr(g, -20, my - 13 * Z, sw + 20, 26 * Z, 3.4 * Z, INK); for (const s of [-1, 1]) rr(g, sw - 9, my + s * 5.4 * Z - 2.1 * Z, 10, 4.2 * Z, 1, "#5d5e10"); });
     if (ax < FAR - 1) inZ(g, CX + ax, YA + dip, Z, () => {
