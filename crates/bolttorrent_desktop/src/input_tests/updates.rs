@@ -56,16 +56,16 @@ fn one_button_leads_to_the_new_version(cx: &mut TestAppContext) {
         w.update_model(|m, cx| m.show_updates(crate::views::settings::updates::UPDATE_ROW, cx));
         w.frames(3);
         w.click_at("set-update-go");
-        w.wait(|m| m.update.phase == UpdatePhase::Found);
+        w.wait(|m| m.updates.view.phase == UpdatePhase::Found);
         w.frames(3);
         w.click_at("set-update-go");
-        w.wait(|m| m.update.phase == UpdatePhase::Ready);
+        w.wait(|m| m.updates.view.phase == UpdatePhase::Ready);
         w.frames(3);
         assert!(w.toasts().is_empty(), "{look:?}: the row says it, and the pill");
-        let before = w.read(|m| m.update.current.clone());
+        let before = w.read(|m| m.updates.view.current.clone());
         w.click_at("set-update-go");
-        w.wait(|m| m.update.updated_from.is_some());
-        assert_eq!(w.read(|m| m.update.updated_from.clone()), Some(before));
+        w.wait(|m| m.updates.view.updated_from.is_some());
+        assert_eq!(w.read(|m| m.updates.view.updated_from.clone()), Some(before));
         assert_eq!(w.toasts().len(), 1, "{look:?}: it says that it was updated");
     }
 }
@@ -80,7 +80,7 @@ fn a_check_goes_on_to_the_download_by_itself(cx: &mut TestAppContext) {
     let mut w = open_with(cx, Look::Tablo, Scenario::Normal, Prefs::default(), start);
     w.frames(3);
     w.click_at("set-update-go");
-    w.wait(|m| m.update.phase == UpdatePhase::Ready);
+    w.wait(|m| m.updates.view.phase == UpdatePhase::Ready);
 }
 
 /// The pill tells of a version and stays; notes come only for what the person has to hear.
@@ -158,5 +158,5 @@ fn the_window_restarts_alone_only_when_nobody_is_looking(cx: &mut TestAppContext
 
     // In sight, the clock of «out of sight» does not run.
     w.update_model(|m, cx| m.update_alone(cx));
-    assert_eq!(w.read(|m| m.update.phase.clone()), UpdatePhase::Ready);
+    assert_eq!(w.read(|m| m.updates.view.phase.clone()), UpdatePhase::Ready);
 }

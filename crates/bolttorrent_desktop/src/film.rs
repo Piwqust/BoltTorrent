@@ -235,7 +235,7 @@ fn pointer(window: &mut Window, cx: &mut App, e: PlatformInput) {
 /// What the button of an update does; there may be no window, as in the tray.
 pub fn update(model: &Entity<AppModel>, cx: &mut App) {
     model.update(cx, |m, cx| {
-        if m.update.phase == crate::api::UpdatePhase::Ready {
+        if m.updates.view.phase == crate::api::UpdatePhase::Ready {
             m.install_update(cx)
         } else {
             m.check_update(cx)

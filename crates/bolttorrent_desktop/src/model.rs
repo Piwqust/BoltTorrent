@@ -37,7 +37,7 @@ use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 
 use crate::{
     api::{
-        AfterDone, AppSettings, Award, AwardState, Backend, BackendEvent, Call, ChartSpan,
+        AfterDone, AppSettings, Award, Backend, BackendEvent, Call, ChartSpan,
         DailyHistory,
         EngineEvent, EngineOptions, EngineSettings, EventKind, History, Kind, Link,
         LogLine, Snapshot, Source, SpeedMode, StateName, ThemePref, Torrent,
@@ -52,7 +52,9 @@ use crate::{
     views::update::news::NewsOf,
 };
 
-use crate::{model_chart::ChartsState, model_toasts::Toaster};
+use crate::{
+    model_chart::ChartsState, model_toasts::Toaster, model_update::UpdatesState, views::achievements::AwardsState,
+};
 use tabs::ListState;
 use types::{PerKind, cleared_text, power_message};
 pub use types::{
@@ -64,6 +66,7 @@ pub use settings::{Lane, Saving};
 use adding::Adding;
 use details::DetailsPanes;
 use dialogs::{Dialogs, FixesList};
+use folders::FoldersSeen;
 use handed::Resume;
 use journal::{JournalState, RanksState};
 use saved::PrefsFile;
@@ -98,10 +101,7 @@ pub struct AppModel {
     /// The window is low (`theme::size::low_window`): Tablo's tiles fold.
     pub low: bool,
     pub toaster: Toaster,
-    /// Every achievement and its progress (`views::achievements`).
-    pub achievements: Vec<AwardState>,
-    /// Unlocks whose toast was shown in this run.
-    pub achievements_shown: HashSet<Award>,
+    pub awards: AwardsState,
 
     /// Language and theme; saved in window.json unless this is the demo.
     pub prefs: Prefs,
@@ -112,18 +112,8 @@ pub struct AppModel {
     pub ranks: RanksState,
     /// The lock, the open question and the refresh interval (`views::session_ctl`).
     pub win: crate::views::session_ctl::WindowState,
-    /// New versions of BoltTorrent (`model_update.rs`).
-    pub update: crate::api::UpdateView,
-    pub(crate) update_watch: crate::model_update::UpdateWatch,
-    /// The free space of the download folder's disk, for the line over the empty Intake
-    /// (`free_space_of`): the folder asked about, the answer once it came, when it was asked.
-    free: Option<(String, Option<u64>, std::time::Instant)>,
-    /// The remembered folder of the add dialogs and whether it was there at the last look
-    /// (`check_add_folder`).
-    add_folder_there: Option<(String, bool)>,
-    /// Torrents of qBittorrent on this computer that are not here yet, for the line over the
-    /// empty Intake (`qb_waiting`), and when it was asked.
-    qb_fresh: Option<(usize, std::time::Instant)>,
+    pub updates: UpdatesState,
+    pub folders: FoldersSeen,
 }
 
 impl EventEmitter<UiEvent> for AppModel {}
@@ -162,18 +152,14 @@ impl AppModel {
             fixes: Default::default(),
             low: false,
             toaster: Default::default(),
-            achievements: Vec::new(),
-            achievements_shown: HashSet::new(),
+            awards: Default::default(),
             prefs,
             resume: Resume::with(start),
             shown: true,
             ranks: Default::default(),
             win: Default::default(),
-            update: Default::default(),
-            update_watch: Default::default(),
-            free: None,
-            add_folder_there: None,
-            qb_fresh: None,
+            updates: Default::default(),
+            folders: Default::default(),
         };
         m.win.locked = m.prefs.locked;
         m.check_add_folder(cx);
@@ -719,7 +705,7 @@ impl AppModel {
             self.set_toast_clock(cx);
             if shown {
                 // What was earned meanwhile is greeted now.
-                let list = std::mem::take(&mut self.achievements);
+                let list = std::mem::take(&mut self.awards.states);
                 self.set_achievements(list, cx);
                 self.tell_grown(cx);
                 cx.notify();

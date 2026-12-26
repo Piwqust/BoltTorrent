@@ -49,7 +49,7 @@ impl Win {
     }
 
     fn update_says(&mut self, edit: impl FnOnce(&mut UpdateView)) {
-        let mut v = self.read(|m| m.update.clone());
+        let mut v = self.read(|m| m.updates.view.clone());
         edit(&mut v);
         self.update_model(|m, cx| m.on_event(BackendEvent::Update(Box::new(v)), cx));
     }
@@ -78,7 +78,7 @@ fn the_pill_lights_up_and_opens_the_news(cx: &mut TestAppContext) {
     for look in [Look::Tablo, Look::Classic] {
         // Its pictures do not come: here they are not what is looked at.
         let mut w = open_at(cx, look, "plain", "");
-        let found = w.read(|m| m.update.found.clone());
+        let found = w.read(|m| m.updates.view.found.clone());
         w.update_says(fresh);
         for phase in [UpdatePhase::Idle, UpdatePhase::Checking, UpdatePhase::Fresh] {
             w.update_says(|v| v.phase = phase.clone());
@@ -95,7 +95,7 @@ fn the_pill_lights_up_and_opens_the_news(cx: &mut TestAppContext) {
             w.click_at("update-pill");
             assert_eq!(w.read(|m| m.dialogs.news), Some(NewsOf::Update), "{look:?}, {phase:?}");
             assert!(w.on_screen("news-line"));
-            assert_eq!(w.read(|m| m.update.phase.clone()), phase, "a press only opens it");
+            assert_eq!(w.read(|m| m.updates.view.phase.clone()), phase, "a press only opens it");
             w.update_model(|m, cx| m.close_news(cx));
         }
     }
@@ -130,15 +130,15 @@ fn one_button_of_the_news_leads_to_the_new_version(cx: &mut TestAppContext) {
     };
     let before = place(&mut w);
     w.click_at("news-go");
-    w.wait(|m| matches!(m.update.phase, UpdatePhase::Downloading { .. }));
+    w.wait(|m| matches!(m.updates.view.phase, UpdatePhase::Downloading { .. }));
     assert!(w.on_screen("news-filling"), "it shows how far it is");
-    w.wait(|m| m.update.phase == UpdatePhase::Ready);
+    w.wait(|m| m.updates.view.phase == UpdatePhase::Ready);
     let after = place(&mut w);
     assert_eq!(before.right(), after.right());
-    let new = w.read(|m| m.update.found.as_ref().unwrap().version.clone());
+    let new = w.read(|m| m.updates.view.found.as_ref().unwrap().version.clone());
     w.click_at("news-go");
-    w.wait(|m| m.update.updated_from.is_some());
-    assert_eq!(w.read(|m| (m.dialogs.news, m.update.current.clone())), (None, new.clone()));
+    w.wait(|m| m.updates.view.updated_from.is_some());
+    assert_eq!(w.read(|m| (m.dialogs.news, m.updates.view.current.clone())), (None, new.clone()));
     let said = w.toasts_said();
     assert!(said.len() == 1 && said[0].contains(&new), "{said:?}");
     let id = w.read(|m| m.toaster.toasts[0].id);
@@ -193,7 +193,7 @@ fn the_news_are_walked_with_the_keys(cx: &mut TestAppContext) {
     assert_eq!(top(&mut w), at);
     w.keys("end space");
     w.keys("enter");
-    assert_eq!(w.read(|m| m.update.phase.clone()), UpdatePhase::Ready);
+    assert_eq!(w.read(|m| m.updates.view.phase.clone()), UpdatePhase::Ready);
     assert_eq!(w.read(|m| m.dialogs.news), Some(NewsOf::Update));
 }
 
@@ -212,7 +212,7 @@ fn from_the_disk_image_it_offers_to_move_itself(cx: &mut TestAppContext) {
     w.click_at("update-pill");
     assert!(w.read(|m| m.win.confirm.is_some() && m.dialogs.news.is_none()));
     w.click_at("confirm-ok");
-    w.wait(|m| m.update.place == UpdatePlace::Installed);
+    w.wait(|m| m.updates.view.place == UpdatePlace::Installed);
     w.update_says(|v| {
         v.place = UpdatePlace::Image { can_move: false };
         v.found = None;
@@ -251,7 +251,7 @@ fn a_check_answers_where_one_is(cx: &mut TestAppContext) {
 fn a_version_found_by_itself_only_lights_the_pill(cx: &mut TestAppContext) {
     let mut w = open_at(cx, Look::Tablo, "fresh", "");
     w.update_model(|m, cx| m.check_update(cx));
-    w.wait(|m| m.update.phase == UpdatePhase::Ready);
+    w.wait(|m| m.updates.view.phase == UpdatePhase::Ready);
     assert!(w.read(|m| m.dialogs.news.is_none()) && w.toasts_said().is_empty());
     assert!(w.on_screen("update-pill"));
 }
@@ -304,7 +304,7 @@ impl Win {
     fn check_answered(&mut self, fault: Option<UpdateFault>) -> (Vec<(String, bool)>, bool) {
         self.update_model_ret(|m, cx| {
             m.look_for_updates(cx);
-            let mut v = m.update.clone();
+            let mut v = m.updates.view.clone();
             (v.phase, v.fault) = (UpdatePhase::Fresh, fault);
             m.on_event(BackendEvent::Update(Box::new(v)), cx);
             (m.toaster.toasts.iter().map(|t| (t.text.clone(), t.action.is_some())).collect(), m.dialogs.news.is_some())

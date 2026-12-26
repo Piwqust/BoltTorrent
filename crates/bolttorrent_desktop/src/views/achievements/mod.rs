@@ -4,7 +4,7 @@
 //! plays and why). The window is `gallery`, with `paths` for the order in it and `detail` for its panel.
 //!
 //! The rules and the record of what was earned are in bolttorrent_services; the model keeps the list
-//! (`AppModel::achievements`) and greets unlocks it has not shown yet: one toast each, or one
+//! (`AppModel::awards`) and greets unlocks it has not shown yet: one toast each, or one
 //! summary for a batch or for the history counted on the first run.
 
 pub mod art;
@@ -18,7 +18,7 @@ pub mod stage;
 
 use crate::views::after::After as _;
 use crate::theme::Words as _;
-use std::time::Instant;
+use std::{collections::HashSet, time::Instant};
 
 use gpui_kit::{
     AnyElement, Context, Div, FontWeight, Hsla, ParentElement as _, SharedString, Styled as _, div,
@@ -46,6 +46,15 @@ const TOAST_MANY: f32 = 58.;
 const TOAST_STEP: f32 = 46.;
 
 // ---- the model's part -------------------------------------------------------------------------
+
+/// The achievements as the window has them.
+#[derive(Default)]
+pub struct AwardsState {
+    /// Every achievement and its progress.
+    pub states: Vec<AwardState>,
+    /// Unlocks whose toast was shown in this run.
+    pub told: HashSet<Award>,
+}
 
 /// How a batch of unlocks is greeted.
 #[derive(Debug, PartialEq, Eq)]
@@ -87,7 +96,7 @@ impl AppModel {
     /// The awards to show: without Air, not those of Air.
     pub fn awards(&self) -> Vec<AwardState> {
         let air = self.air_on();
-        (self.achievements.iter())
+        (self.awards.states.iter())
             .filter(|s| air || !of_air(s.award))
             .cloned()
             .collect()
@@ -116,7 +125,7 @@ impl AppModel {
     /// until the window is back (`set_shown`).
     pub fn set_achievements(&mut self, list: Vec<AwardState>, cx: &mut Context<Self>) {
         if !self.shown {
-            self.achievements = list;
+            self.awards.states = list;
             cx.notify();
             return;
         }
@@ -124,13 +133,13 @@ impl AppModel {
         let fresh: Vec<&AwardState> = list
             .iter()
             .filter(|s| air || !of_air(s.award))
-            .filter(|s| s.earned() && !s.seen && !self.achievements_shown.contains(&s.award))
+            .filter(|s| s.earned() && !s.seen && !self.awards.told.contains(&s.award))
             .collect();
         let greeting = greeting(&fresh);
         let ids: Vec<Award> = fresh.iter().map(|s| s.award).collect();
-        self.achievements = list;
+        self.awards.states = list;
         if let Some(g) = greeting {
-            self.achievements_shown.extend(ids.iter().copied());
+            self.awards.told.extend(ids.iter().copied());
             self.greet(g, cx);
             let call = self.backend().achievements().seen(ids);
             self.act(

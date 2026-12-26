@@ -80,11 +80,11 @@ impl NewsView {
         cx.observe(&model, |this: &mut Self, model, cx| {
             let m = model.read(cx);
             let same = match &this.seen {
-                Some((news, v)) => *news == m.dialogs.news && (m.dialogs.news.is_none() || *v == m.update),
+                Some((news, v)) => *news == m.dialogs.news && (m.dialogs.news.is_none() || *v == m.updates.view),
                 None => m.dialogs.news.is_none(),
             };
             if !same {
-                this.seen = Some((m.dialogs.news, m.update.clone()));
+                this.seen = Some((m.dialogs.news, m.updates.view.clone()));
                 cx.notify();
             }
         })
@@ -112,7 +112,7 @@ impl NewsView {
 
     /// The news to show, the newest version first.
     fn told(&mut self, news: NewsOf, cx: &gpui_kit::App) -> Arc<News> {
-        let v = &self.model.read(cx).update;
+        let v = &self.model.read(cx).updates.view;
         let now = match news {
             NewsOf::Update => v.found.as_ref().map(|f| f.news.clone()).unwrap_or_default(),
             NewsOf::Current => v.news.get().clone(),
@@ -200,9 +200,9 @@ impl Render for NewsView {
             })
             .collect();
         let m = self.model.read(cx);
-        let current = m.update.current.clone();
+        let current = m.updates.view.current.clone();
         let version = match news {
-            NewsOf::Update => m.update.found.as_ref().map(|f| f.version.clone()),
+            NewsOf::Update => m.updates.view.found.as_ref().map(|f| f.version.clone()),
             NewsOf::Current => None,
         }
         .unwrap_or_else(|| current.clone());

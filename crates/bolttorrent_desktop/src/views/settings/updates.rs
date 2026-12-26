@@ -31,7 +31,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> ui::Group {
         let m = self.model.read(cx);
-        let (v, say) = (m.update.clone(), m.update_say());
+        let (v, say) = (m.updates.view.clone(), m.update_say());
         let mode = app.behaviour.updates;
         let default = defaults::window().behaviour.updates;
 
@@ -68,7 +68,7 @@ impl SettingsView {
                 ui::button("set-update-news", Some("newspaper"), L("Show", "Посмотреть"), p).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.model.update(cx, |m, cx| {
-                            if m.update.found.is_some() {
+                            if m.updates.view.found.is_some() {
                                 m.show_news(cx)
                             } else {
                                 m.open_whats_new(cx)
