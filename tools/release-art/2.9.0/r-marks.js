@@ -1,0 +1,8 @@
+// fold
+// A line of the page: a breath of wind goes through a small wood, tree after tree.
+rowFilm({ title: "A light wind in the trees: a row of small trees sways, one after the other, and stands again", dur: 24, from: 0, calm: 2, draw(g, t) {
+  const GO = [5.5, 17], y = PHONE ? RC + 9 : RC, H = PHONE ? 14 : 28, z = H / 28, base = y + H / 2, n = PHONE ? 4 : 7, step = RB / n, wind = (t, i) => GO.reduce((s, T, k) => { const d = t - T - (k ? n - 1 - i : i) * .11; return s + (d > 0 && d < 5 ? (k ? -1 : 1) * Math.exp(-1.15 * d) * Math.sin(5.9 * d) * smooth(clamp(d / .2)) : 0); }, 0), awake = clamp(Math.abs(t - GO[0] - 1) < 1.2 || Math.abs(t - GO[1] - 1) < 1.2 ? 1 : 0);
+  prow(g, t, { n: "A light wind in the trees", nS: "A light wind in the trees", sub: "Point at a sprout or a grove", sign: [[0, "sprout", C.t2], [GO[0], "sprout", C.acc], [GO[0] + 3, "sprout", C.t2]], right: [["still"], [GO[0], "a breath"], [GO[0] + 3.2, "still"], [GO[1], "and back"], [GO[1] + 3.2, "still"]], rc: s => s === "still" ? C.t2 : C.text });
+  rr(g, RBX, base - 1.6 * z, RB, 1.6 * z, .8 * z, C.t3);
+  for (let i = 0; i < n; i++) { const a = wind(t, i) * .42, x = RBX + step * (i + .5), s = [.8, 1, .7, .95, .78, 1, .84][i], h = H * .94 * s, c = i % 3 === 1 ? C.text : C.t2; turned(g, x, base - 1, a, 1, 1, () => { rr(g, -1.1 * z, -h * .5, 2.2 * z, h * .5, 1.1 * z, c); if (i % 2) { g.fillStyle = c; g.beginPath(); g.moveTo(0, -h); g.lineTo(6.6 * z * s, -h * .28); g.lineTo(-6.6 * z * s, -h * .28); g.closePath(); g.fill(); } else { g.fillStyle = c; g.beginPath(); g.arc(0, -h * .66, 6.6 * z * s, 0, TAU); g.fill(); } }); }
+} });
