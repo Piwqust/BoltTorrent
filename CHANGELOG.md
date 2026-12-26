@@ -11,6 +11,10 @@ items into the signed update file. -->
 
 ## Next
 
+![BoltTorrent 2.9.0: a thousand torrents in 44 MB](docs/media/releases/2.9.0/cover.png)
+
+**A thousand torrents in 44 MB.** [What is new, in films](docs/releases/2.9.0.md)
+
 ### Memory and speed
 
 - BoltTorrent takes much less memory, most of all with a long list: with a thousand torrents 44 MB, not 114, and in the tray, where it
