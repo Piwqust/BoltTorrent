@@ -10,11 +10,13 @@
 //! begins with, so it leaves "Wanted", "After Ted" and "Ted Lasso"; qBittorrent's wildcards cannot
 //! say that, and `rss_qb` writes it as a regular expression there.
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::sync::LazyLock;
 
 use anyhow::{Context, bail};
 use parking_lot::Mutex;
 use regex::{Regex, RegexBuilder};
+
+use crate::recent::Recent;
 
 /// qBittorrent's default expressions of the smart episode filter (s01e01, 01x01, 2017.01.01,
 /// 01.01.2017).
@@ -185,21 +187,27 @@ pub(crate) fn name_regex(name: &str, rest: &str) -> String {
     out
 }
 
-/// `name_regex` ready to use. It takes a while to build (letters of every script, many times over),
-/// and a rule is read at each drawing of its page: the last ones are kept.
-fn build_name(name: &str, rest: &str) -> Result<Regex, regex::Error> {
-    static KEPT: LazyLock<Mutex<HashMap<String, Regex>>> = LazyLock::new(Mutex::default);
-    let pattern = name_regex(name, rest);
-    if let Some(re) = KEPT.lock().get(&pattern) {
-        return Ok(re.clone());
+/// The names in quotation marks that were read last, ready to use (`name_regex`). One takes some 20 ms to build and
+/// 700 KB to keep (letters of every script, many times over), and the rules are read at every pass over the feeds and at
+/// each drawing of their page. So there is one of these for the services and their window (`Services::rule_names`).
+pub struct RuleNames(Mutex<Recent<String, Regex>>);
+
+impl Default for RuleNames {
+    fn default() -> Self {
+        Self(Mutex::new(Recent::new(500)))
     }
-    let re = RegexBuilder::new(&pattern).case_insensitive(true).size_limit(64 << 20).build()?;
-    let mut kept = KEPT.lock();
-    if kept.len() >= 500 {
-        kept.clear();
+}
+
+impl RuleNames {
+    fn ready(&self, name: &str, rest: &str) -> Result<Regex, regex::Error> {
+        let pattern = name_regex(name, rest);
+        if let Some(re) = self.0.lock().get(&pattern) {
+            return Ok(re.clone());
+        }
+        let re = RegexBuilder::new(&pattern).case_insensitive(true).size_limit(64 << 20).build()?;
+        self.0.lock().put(pattern, re.clone());
+        Ok(re)
     }
-    kept.insert(pattern, re.clone());
-    Ok(re)
 }
 
 /// Where the name in quotation marks that begins at `chars[i]` ends (behind its last mark).
@@ -316,7 +324,7 @@ impl Expr {
     /// `use_regex`: the whole text is one expression. Otherwise `|` separates alternatives and
     /// spaces separate wildcards that must all be found, `"..."` is the whole name of the title;
     /// BoltTorrent's old `/regex/` is one expression too.
-    pub fn new(text: &str, use_regex: bool, what: &str) -> anyhow::Result<Self> {
+    pub fn new(text: &str, use_regex: bool, what: &str, names: &RuleNames) -> anyhow::Result<Self> {
         let t = text.trim();
         if t.is_empty() {
             return Ok(Self(Vec::new()));
@@ -337,7 +345,7 @@ impl Expr {
             let mut res = Vec::with_capacity(words.len());
             for w in words {
                 let re = match name_of(w) {
-                    Some((name, rest)) => build_name(name, rest),
+                    Some((name, rest)) => names.ready(name, rest),
                     None => build(&wildcard_to_regex(w)),
                 };
                 res.push(re.with_context(|| format!("\"{what}\": the wildcard {w} is not valid"))?);
@@ -549,7 +557,7 @@ mod tests {
     use super::*;
 
     fn e(text: &str, re: bool) -> Expr {
-        Expr::new(text, re, "x").unwrap()
+        Expr::new(text, re, "x", &RuleNames::default()).unwrap()
     }
 
     #[test]
@@ -612,8 +620,8 @@ mod tests {
         assert!(e("a|b", true).any("xbx"));
         let old = e(r"/show\.s01e0[1-3]/", false);
         assert!(old.any("The.Show.S01E02"));
-        assert!(Expr::new("(", true, "x").is_err());
-        assert!(Expr::new("/(/", false, "x").is_err());
+        assert!(Expr::new("(", true, "x", &RuleNames::default()).is_err());
+        assert!(Expr::new("/(/", false, "x", &RuleNames::default()).is_err());
     }
 
     #[test]

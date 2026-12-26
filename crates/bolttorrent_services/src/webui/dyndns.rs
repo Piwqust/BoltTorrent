@@ -137,7 +137,7 @@ async fn once(
         return Ok(());
     }
     let password = settings
-        .dyndns_password_plain()
+        .dyndns_password_plain(&state.safe)
         .map_err(|e| format!("{e:#}"))?;
     let answer = state
         .http()

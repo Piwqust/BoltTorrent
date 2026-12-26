@@ -23,27 +23,27 @@ fn rule(contain: &str, not: &str) -> Rule {
 
 #[test]
 fn filters() {
-    let m = Matcher::new(&rule("show s01", "720p|cam")).unwrap();
+    let m = Matcher::new(&rule("show s01", "720p|cam"), &RuleNames::default()).unwrap();
     assert!(m.matches("f", "The.Show.S01E02.1080p"));
     assert!(!m.matches("f", "The.Show.S01E02.720p"));
     assert!(!m.matches("f", "The.Show.S02E01.1080p"));
-    let m = Matcher::new(&rule(r"/show\.s01e0[1-3]/", "/x265/")).unwrap();
+    let m = Matcher::new(&rule(r"/show\.s01e0[1-3]/", "/x265/"), &RuleNames::default()).unwrap();
     assert!(m.matches("f", "The.SHOW.S01E03.x264"));
     assert!(!m.matches("f", "The.Show.S01E03.x265"));
     assert!(!m.matches("f", "The.Show.S01E04.x264"));
     let mut scoped = rule("", "");
     scoped.feeds = vec!["a".to_owned()];
-    let m = Matcher::new(&scoped).unwrap();
+    let m = Matcher::new(&scoped, &RuleNames::default()).unwrap();
     assert!(m.matches("a", "anything") && !m.matches("b", "anything"));
-    assert!(Matcher::new(&rule("/(/", "")).is_err());
-    let m = Matcher::new(&rule("фильм", "")).unwrap();
+    assert!(Matcher::new(&rule("/(/", ""), &RuleNames::default()).is_err());
+    let m = Matcher::new(&rule("фильм", ""), &RuleNames::default()).unwrap();
     assert!(m.matches("f", "Новый ФИЛЬМ 2026"));
     let mut ep = rule("show", "");
     ep.episode_filter = "1x2;".into();
-    let m = Matcher::new(&ep).unwrap();
+    let m = Matcher::new(&ep, &RuleNames::default()).unwrap();
     assert!(m.matches("f", "Show S01E02") && !m.matches("f", "Show S01E03"));
     ep.episode_filter = "1x2".into();
-    assert!(Matcher::new(&ep).is_err(), "an episode filter ends with ;");
+    assert!(Matcher::new(&ep, &RuleNames::default()).is_err(), "an episode filter ends with ;");
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn old_rules_get_qbittorrent_syntax() {
         ..Default::default()
     };
     assert!(migrate_rule(&mut subs));
-    let m = Matcher::new(&subs).unwrap();
+    let m = Matcher::new(&subs, &RuleNames::default()).unwrap();
     assert!(m.matches("f", "[SubsPlease] Show - 01 (1080p) [ABCD].mkv"));
     // "[SubsPlease]" was never "one of S, u, b..."
     assert!(!m.matches("f", "S Show 1080p"));
@@ -90,7 +90,7 @@ fn old_rules_get_qbittorrent_syntax() {
         ..Default::default()
     };
     migrate_rule(&mut q);
-    let m = Matcher::new(&q).unwrap();
+    let m = Matcher::new(&q, &RuleNames::default()).unwrap();
     assert!(m.matches("f", "So what? ]x[ yes"));
     assert!(!m.matches("f", "So whats ]x["));
 
@@ -496,7 +496,7 @@ fn removing_a_rules_only_feed_never_selects_every_feed() {
     rss.remove_feed(&a).unwrap();
     let rss = Rss::load(dir.path());
     assert_eq!(rss.rules()[0].feeds, [url]);
-    assert!(!Matcher::new(&rss.rules()[0]).unwrap().matches(&b, "Show"));
+    assert!(!Matcher::new(&rss.rules()[0], &RuleNames::default()).unwrap().matches(&b, "Show"));
     let back = rss.add_feed(url, None).unwrap();
     assert_eq!(rss.rules()[0].feeds, [back]);
 }
@@ -700,12 +700,12 @@ async fn a_feed_that_was_looked_at_begins_with_what_was_shown() {
 
     // The page's own count, over what the look gave.
     let r = crate::release::parse("[Grp] Open Show - 05 [1080p]");
-    let made = r.rule(&r.name, &r.usual_marks(&[]), r.starts()[0]);
+    let made = r.rule(&r.name, &r.usual_marks(&[]), r.starts()[0], &rss.names);
     let list: Vec<PreviewItem> = shown
         .iter()
         .map(|i| PreviewItem { id: &i.id, feed_id: &i.feed_id, title: &i.title, when: i.pub_unix.unwrap() })
         .collect();
-    let fits = rule_preview(&made, &rss.options(), &list).unwrap();
+    let fits = rule_preview(&made, &rss.options(), &list, &rss.names).unwrap();
     let promised: Vec<&str> =
         fits.iter().rev().filter_map(|id| shown.iter().find(|i| i.id == *id && !i.downloaded)).map(|i| i.title.as_str()).collect();
     assert_eq!(promised.len(), 23);

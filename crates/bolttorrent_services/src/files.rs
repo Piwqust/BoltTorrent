@@ -69,7 +69,9 @@ fn bad_name(path: &Path) -> PathBuf {
 }
 
 /// Files that are there and could not be read: `save` leaves them alone, as what it would write
-/// began as the default and not as what they hold.
+/// began as the default and not as what they hold. One for the process, for the dozen stores that load and save a file
+/// by its path. By whole paths, so the folders of two `Services` in one process do not meet here, and it holds no more
+/// than there are files.
 static UNREAD: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
 
 /// How often a file that some other program holds is tried.

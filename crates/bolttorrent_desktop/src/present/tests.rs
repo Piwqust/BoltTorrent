@@ -7,6 +7,10 @@ use crate::{
     i18n::{own_lang, set_lang},
 };
 
+fn line(t: &Torrent, queue_no: Option<u32>) -> String {
+    super::line(t, queue_no, Default::default())
+}
+
 #[test]
 fn rows_tell_their_story() {
     let _g = own_lang();

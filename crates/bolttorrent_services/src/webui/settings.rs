@@ -5,7 +5,7 @@ use std::net::IpAddr;
 use anyhow::{bail, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::state::AppState;
+use crate::{dpapi::Safe, state::AppState};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -206,7 +206,7 @@ impl WebUiSettings {
 
     /// A password typed in `dyndns_password` is encrypted into `dyndns_password_dpapi`; an empty
     /// one keeps `saved` (the encrypted password kept so far).
-    pub fn seal_dyndns_password(&mut self, saved: &str) -> anyhow::Result<()> {
+    pub fn seal_dyndns_password(&mut self, saved: &str, safe: &Safe) -> anyhow::Result<()> {
         if self.dyndns_password.is_empty() {
             self.dyndns_password_dpapi = saved.to_owned();
         } else {
@@ -215,7 +215,7 @@ impl WebUiSettings {
                 !tests_dpapi::FAILS.get(),
                 "DPAPI is not available (test)"
             );
-            self.dyndns_password_dpapi = crate::dpapi::protect(&self.dyndns_password)?;
+            self.dyndns_password_dpapi = safe.protect(&self.dyndns_password)?;
             self.dyndns_password.clear();
         }
         Ok(())
@@ -223,11 +223,11 @@ impl WebUiSettings {
 
     /// The DynDNS password to send to the service. An old file's plain password that DPAPI
     /// could not encrypt yet is still in `dyndns_password`.
-    pub fn dyndns_password_plain(&self) -> anyhow::Result<String> {
+    pub fn dyndns_password_plain(&self, safe: &Safe) -> anyhow::Result<String> {
         if self.dyndns_password_dpapi.is_empty() {
             return Ok(self.dyndns_password.clone());
         }
-        crate::dpapi::unprotect(&self.dyndns_password_dpapi)
+        safe.unprotect(&self.dyndns_password_dpapi)
     }
 
     /// An old file's plain DynDNS password that DPAPI could not encrypt: it is kept as it was

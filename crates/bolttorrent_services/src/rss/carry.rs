@@ -10,7 +10,11 @@ use super::{
     FOLDER_SEP, Feed, Matcher, NO_FEEDS, Rss, RssOptions, Rule, clean_folder, feed_address,
     trim_memory,
 };
-use crate::{files, rss_match, search::without_key};
+use crate::{
+    files,
+    rss_match::{self, RuleNames},
+    search::without_key,
+};
 
 /// A feed as a copy keeps it: what the user chose, not what was read from it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -72,6 +76,7 @@ fn as_here(
     mut r: Rule,
     ids: &HashMap<String, String>,
     rules: &[Rule],
+    names: &RuleNames,
 ) -> (Rule, Option<usize>, bool) {
     for f in &mut r.feeds {
         if f != NO_FEEDS
@@ -80,7 +85,7 @@ fn as_here(
             f.clone_from(id);
         }
     }
-    let off = r.enabled && Matcher::new(&r).is_err();
+    let off = r.enabled && Matcher::new(&r, names).is_err();
     r.enabled &= !off;
     let at = same_rule(rules, &r);
     if let Some(at) = at {
@@ -128,7 +133,7 @@ impl Rss {
             }
         }
         for r in &c.rules {
-            let (next, at, off) = as_here(r.clone(), &ids, &d.rules);
+            let (next, at, off) = as_here(r.clone(), &ids, &d.rules, &self.names);
             match at {
                 Some(at) => out.rules_replaced += usize::from(d.rules[at] != next),
                 None => out.rules_new += 1,
@@ -216,7 +221,7 @@ impl Rss {
             }
             let mut rules = d.rules.clone();
             for r in c.rules {
-                let (mut r, at, off) = as_here(r, &ids, &rules);
+                let (mut r, at, off) = as_here(r, &ids, &rules, &self.names);
                 out.rules_off += usize::from(off);
                 match at {
                     Some(at) if rules[at] == r => {}

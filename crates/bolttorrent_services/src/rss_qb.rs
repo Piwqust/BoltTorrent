@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     files,
     rss::{NO_FEEDS, RULE_SYNTAX, Rule, validate_rule},
-    rss_match::{self, NAME_APOSTROPHE, NAME_FROM, NAME_GAP, NAME_TAIL, NAME_TO, NAME_TO_YEAR},
+    rss_match::{self, RuleNames, NAME_APOSTROPHE, NAME_FROM, NAME_GAP, NAME_TAIL, NAME_TO, NAME_TO_YEAR},
 };
 
 fn layout_name(l: ContentLayout) -> &'static str {
@@ -263,7 +263,7 @@ fn strings(v: Option<&Value>) -> Vec<String> {
 /// their address get their ids, others keep the address until such a feed is added. A rule
 /// without feeds takes nothing, as there. One whose expression cannot be read here comes
 /// switched off.
-pub fn import(json_text: &str, feeds: &[(String, String)]) -> anyhow::Result<Vec<Rule>> {
+pub fn import(json_text: &str, feeds: &[(String, String)], names: &RuleNames) -> anyhow::Result<Vec<Rule>> {
     let v: Value = serde_json::from_str(json_text.trim_start_matches('\u{feff}'))
         .context("This is not a qBittorrent rules file: it is not JSON")?;
     let Value::Object(map) = v else {
@@ -363,7 +363,7 @@ pub fn import(json_text: &str, feeds: &[(String, String)]) -> anyhow::Result<Vec
             syntax: RULE_SYNTAX,
             take_state: true,
         };
-        if rule.enabled && let Err(e) = validate_rule(&rule) {
+        if rule.enabled && let Err(e) = validate_rule(&rule, names) {
             tracing::warn!("RSS: the rule \"{name}\" is imported switched off: {e:#}");
             rule.enabled = false;
         }
@@ -378,6 +378,10 @@ pub fn import(json_text: &str, feeds: &[(String, String)]) -> anyhow::Result<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn import(json: &str, feeds: &[(String, String)]) -> anyhow::Result<Vec<Rule>> {
+        super::import(json, feeds, &RuleNames::default())
+    }
 
     /// A rules file as qBittorrent 5.1 writes it (written by hand from its source:
     /// `AutoDownloadRule::toJsonObject` and `serializeAddTorrentParams`), plus one rule in the
@@ -492,7 +496,7 @@ mod tests {
         assert_eq!(s.content_layout, Some(ContentLayout::Subfolder));
         assert!(s.take_state, "the imported episodes replace the rule's own");
         // and it works as a rule here
-        let m = rss_match::Expr::new(&s.must_contain, s.use_regex, "x").unwrap();
+        let m = rss_match::Expr::new(&s.must_contain, s.use_regex, "x", &RuleNames::default()).unwrap();
         assert!(m.any("The.Show.S02E03.1080p.WEB"));
     }
 
@@ -630,7 +634,7 @@ mod tests {
             let said = v["R"]["mustContain"].as_str().unwrap();
             let one = said.split("(?=").nth(1).unwrap().strip_suffix(')').unwrap();
             let (theirs, ours) = (regex::RegexBuilder::new(one).case_insensitive(true).size_limit(1 << 26).build(), rss_match::words_of(must)[0]);
-            let (theirs, ours) = (theirs.unwrap(), rss_match::Expr::new(ours, false, "").unwrap());
+            let (theirs, ours) = (theirs.unwrap(), rss_match::Expr::new(ours, false, "", &RuleNames::default()).unwrap());
             for t in titles {
                 assert_eq!(theirs.is_match(t), ours.any(t), "{must}: {t}");
             }
@@ -644,7 +648,7 @@ mod tests {
         // Another program wrote the marks: they are themselves.
         let theirs = r#"{"R": {"affectedFeeds": ["https://x.example/"], "mustContain": "\"Ted\" 12\"", "enabled": true}}"#;
         let r = &import(theirs, &feeds()).unwrap()[0];
-        let e = rss_match::Expr::new(&r.must_contain, false, "").unwrap();
+        let e = rss_match::Expr::new(&r.must_contain, false, "", &RuleNames::default()).unwrap();
         assert!(e.any("The \"Ted\" on 12\"") && !e.any("Ted 12"));
     }
 

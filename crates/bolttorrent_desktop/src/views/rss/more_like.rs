@@ -4,7 +4,7 @@
 //! releases (`next_words`).
 
 use crate::theme::Words as _;
-use bolttorrent_services::release::{self, Kind, MarkKind, Release, Start};
+use bolttorrent_services::{RuleNames, release::{self, Kind, MarkKind, Release, Start}};
 use gpui_kit::{
     AnyElement, Context, Focusable as _, FontWeight, InteractiveElement as _, IntoElement as _,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -90,7 +90,7 @@ impl RssView {
             folder: last.and_then(|k| k.folder.clone()),
             ..new_rule(None)
         };
-        let known = self.rules.iter().flatten().filter(|k| k.enabled).find(|k| takes(k, title, &base.feeds));
+        let known = self.rules.iter().flatten().filter(|k| k.enabled).find(|k| takes(k, title, &base.feeds, &self.names));
         let like = Like {
             name: r.name.clone(),
             picked,
@@ -104,7 +104,7 @@ impl RssView {
             release: r,
         };
         let empty = like.name.is_empty();
-        let mut d = Draft::new(like.rule(base), None);
+        let mut d = Draft::new(like.rule(base, &self.names), None);
         d.like = Some(like);
         d.search = search.map(|feed| Search { feed, look: Look::Not });
         self.open_draft(d, empty.then_some(Field::Like), cx);
@@ -122,7 +122,7 @@ impl RssView {
             l.picked = picked;
         }
         l.days = days;
-        d.rule = l.rule(d.rule.clone());
+        d.rule = l.rule(d.rule.clone(), &self.names);
     }
 
     /// The box of the name was typed in.
@@ -141,7 +141,7 @@ impl RssView {
         let Some(l) = d.like.as_mut() else { return };
         f(l);
         l.touched = true;
-        d.rule = l.rule(d.rule.clone());
+        d.rule = l.rule(d.rule.clone(), &self.names);
         self.ask_matches(false, cx);
         cx.notify();
     }
@@ -314,8 +314,8 @@ fn beside<'a>(r: &Release, title: &str, had: bool, items: impl Iterator<Item = &
 
 impl Like {
     /// The rule of what is chosen; where it goes and which feeds it reads stay as in `base`.
-    fn rule(&self, base: RssRule) -> RssRule {
-        let made = self.release.rule(&self.name, &self.picked, self.from);
+    fn rule(&self, base: RssRule, names: &RuleNames) -> RssRule {
+        let made = self.release.rule(&self.name, &self.picked, self.from, names);
         RssRule {
             name: made.name,
             must_contain: made.must_contain,
@@ -344,7 +344,7 @@ fn start_words(r: &Release, s: Start) -> String {
 }
 
 /// Whether a rule takes such a title from one of these feeds, whatever it has taken before.
-pub(super) fn takes(rule: &RssRule, title: &str, feeds: &[String]) -> bool {
+pub(super) fn takes(rule: &RssRule, title: &str, feeds: &[String], names: &RuleNames) -> bool {
     let fresh = RssRule {
         previously_matched: Vec::new(),
         last_match: None,
@@ -354,6 +354,6 @@ pub(super) fn takes(rule: &RssRule, title: &str, feeds: &[String]) -> bool {
     };
     feeds.iter().any(|feed_id| {
         let item = bolttorrent_services::PreviewItem { id: "x", feed_id, title, when: 1 };
-        bolttorrent_services::rule_preview(&fresh, &Default::default(), &[item]).is_ok_and(|ids| !ids.is_empty())
+        bolttorrent_services::rule_preview(&fresh, &Default::default(), &[item], names).is_ok_and(|ids| !ids.is_empty())
     })
 }

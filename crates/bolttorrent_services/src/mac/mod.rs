@@ -9,7 +9,7 @@ use std::{
     io::Write as _,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{OnceLock, mpsc},
+    sync::mpsc,
     time::Duration,
 };
 
@@ -20,6 +20,7 @@ use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSActivityOptions, NSBundle, NSError, NSProcessInfo, NSString, NSURL};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use objc2_uniform_type_identifiers::UTType;
+use parking_lot::Mutex;
 
 use crate::Assoc;
 
@@ -332,12 +333,24 @@ impl Drop for NoSleep {
 ///
 /// Kept by Apple's `security` tool and read back through it: macOS ties an item to the program
 /// that made it, and would ask for the user's password again after every update of BoltTorrent.
-pub fn secret_key() -> anyhow::Result<[u8; 32]> {
-    static KEY: OnceLock<[u8; 32]> = OnceLock::new();
-    if let Some(key) = KEY.get() {
-        return Ok(*key);
+#[derive(Default)]
+pub struct SecretKey(Mutex<Option<[u8; 32]>>);
+
+impl SecretKey {
+    /// Asked for at the keychain once; who comes meanwhile waits, so that no two keys are made.
+    pub fn get(&self) -> anyhow::Result<[u8; 32]> {
+        let mut known = self.0.lock();
+        let key = match *known {
+            Some(key) => key,
+            None => key_of_keychain()?,
+        };
+        *known = Some(key);
+        Ok(key)
     }
-    let key = if cfg!(test) {
+}
+
+fn key_of_keychain() -> anyhow::Result<[u8; 32]> {
+    Ok(if cfg!(test) {
         [7; 32] // no test touches the user's keychain
     } else if let Some(key) = read_key()? {
         key
@@ -362,8 +375,7 @@ pub fn secret_key() -> anyhow::Result<[u8; 32]> {
         let kept = read_key()?.context("The login keychain did not keep BoltTorrent's key")?;
         ensure!(kept == fresh, "The login keychain holds another key of BoltTorrent");
         kept
-    };
-    Ok(*KEY.get_or_init(|| key))
+    })
 }
 
 /// None: there is no such item yet.

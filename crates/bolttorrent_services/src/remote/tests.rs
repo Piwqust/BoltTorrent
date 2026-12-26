@@ -16,7 +16,7 @@ use super::{
 use crate::webui::tests::{PASS, make_torrent, start};
 
 fn remote(dir: &Path) -> Remote {
-    Remote::new(dir, Route::default())
+    Remote::new(dir, Route::default(), &crate::dpapi::Safe::of(dir))
 }
 
 fn login(url: &str, password: Option<&str>) -> RemoteEdit {

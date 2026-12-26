@@ -8,9 +8,14 @@ use bolttorrent_core::{Config, Engine, SystemProbe, store::Store};
 use serde_json::Value;
 
 use super::{bencode::Value as B, password, search::SearchProvider as _, settings::WebUiSettings};
-use crate::{logs::Logging, state::AppState, testserver::free_port};
+use crate::{dpapi::Safe, logs::Logging, state::AppState, testserver::free_port};
 
 pub(crate) const PASS: &str = "testpass1";
+
+/// In a test every one has the same key.
+fn safe() -> Safe {
+    Safe::of(std::path::Path::new(""))
+}
 
 pub(crate) struct T {
     pub(crate) state: Arc<AppState>,
@@ -468,7 +473,7 @@ async fn a_forged_bypass_cookie_is_no_session() {
 #[test]
 fn settings_and_tags_share_a_single_writer() {
     let dir = tempfile::tempdir().unwrap();
-    let web = super::WebUi::load(dir.path());
+    let web = super::WebUi::load(dir.path(), &safe());
     std::thread::scope(|scope| {
         scope.spawn(|| {
             for n in 0..12 {
@@ -482,7 +487,7 @@ fn settings_and_tags_share_a_single_writer() {
             web.store_settings(next).unwrap();
         }
     });
-    let reloaded = super::WebUi::load(dir.path());
+    let reloaded = super::WebUi::load(dir.path(), &safe());
     assert_eq!(reloaded.tags.lock().len(), 12);
     assert_eq!(reloaded.settings.lock().dyndns_domain, "host-11.example");
 }
@@ -497,11 +502,11 @@ fn an_old_dyndns_password_survives_when_dpapi_fails() {
     )
     .unwrap();
     super::settings::tests_dpapi::FAILS.set(true);
-    let web = super::WebUi::load(dir.path());
+    let web = super::WebUi::load(dir.path(), &safe());
     // not rewritten without it, and still usable
     assert!(std::fs::read_to_string(&file).unwrap().contains("old secret"));
     assert_eq!(
-        web.settings.lock().dyndns_password_plain().unwrap(),
+        web.settings.lock().dyndns_password_plain(&safe()).unwrap(),
         "old secret"
     );
     // other settings saved while DPAPI still fails: the password is written back as it was
@@ -523,11 +528,11 @@ fn an_old_dyndns_password_survives_when_dpapi_fails() {
     assert!(!backup.contains("old secret"), "{backup}");
     let s = web.settings.lock().clone();
     assert!(!s.dyndns_password_dpapi.is_empty());
-    assert_eq!(s.dyndns_password_plain().unwrap(), "old secret");
+    assert_eq!(s.dyndns_password_plain(&safe()).unwrap(), "old secret");
     // and a later load reads the encrypted one
-    let again = super::WebUi::load(dir.path());
+    let again = super::WebUi::load(dir.path(), &safe());
     assert_eq!(
-        again.settings.lock().dyndns_password_plain().unwrap(),
+        again.settings.lock().dyndns_password_plain(&safe()).unwrap(),
         "old secret"
     );
 }
@@ -664,14 +669,14 @@ async fn the_dyndns_password_is_write_only_and_encrypted() {
     let file = std::fs::read_to_string(t.dir.path().join("data").join("webui.json")).unwrap();
     assert!(!file.contains(secret));
     let s = t.state.webui.settings.lock().clone();
-    assert_eq!(s.dyndns_password_plain().unwrap(), secret);
+    assert_eq!(s.dyndns_password_plain(&safe()).unwrap(), secret);
     // sending the blank value back (as clients do) keeps it
     let (status, _) = t
         .post("app/setPreferences", &[("json", r#"{"dyndns_password": ""}"#)])
         .await;
     assert_eq!(status, 200);
     let s = t.state.webui.settings.lock().clone();
-    assert_eq!(s.dyndns_password_plain().unwrap(), secret);
+    assert_eq!(s.dyndns_password_plain(&safe()).unwrap(), secret);
     // an older file with the password in plain text is encrypted when it is read
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -679,8 +684,8 @@ async fn the_dyndns_password_is_write_only_and_encrypted() {
         format!(r#"{{"settings": {{"dyndns_password": "{secret}"}}}}"#),
     )
     .unwrap();
-    let web = super::WebUi::load(dir.path());
-    assert_eq!(web.settings.lock().dyndns_password_plain().unwrap(), secret);
+    let web = super::WebUi::load(dir.path(), &safe());
+    assert_eq!(web.settings.lock().dyndns_password_plain(&safe()).unwrap(), secret);
     for name in ["webui.json", "webui.json.bak"] {
         let file = std::fs::read_to_string(dir.path().join(name)).unwrap();
         assert!(!file.contains(secret), "{name}: {file}");
@@ -2810,7 +2815,7 @@ async fn preferences_that_were_only_for_show_act() {
 fn a_damaged_file_gives_way_to_the_one_before() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("webui.json");
-    let web = super::WebUi::load(dir.path());
+    let web = super::WebUi::load(dir.path(), &safe());
     let mut s = web.settings.lock().clone();
     s.username = "owner".into();
     web.store_settings(s).unwrap();
@@ -2819,7 +2824,7 @@ fn a_damaged_file_gives_way_to_the_one_before() {
     // an unclean shutdown
     let len = std::fs::metadata(&file).unwrap().len();
     std::fs::write(&file, vec![0u8; len as usize]).unwrap();
-    let web = super::WebUi::load(dir.path());
+    let web = super::WebUi::load(dir.path(), &safe());
     assert_eq!(web.settings.lock().username, "owner");
     let aside = std::fs::read_dir(dir.path())
         .unwrap()
@@ -2828,7 +2833,7 @@ fn a_damaged_file_gives_way_to_the_one_before() {
     assert!(aside, "the damaged one is kept");
     web.tags.lock().push("iso".into());
     web.save_tags();
-    assert!(super::WebUi::load(dir.path()).tags.lock().contains(&"iso".to_owned()));
+    assert!(super::WebUi::load(dir.path(), &safe()).tags.lock().contains(&"iso".to_owned()));
 }
 
 #[tokio::test(flavor = "multi_thread")]

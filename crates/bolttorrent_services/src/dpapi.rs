@@ -1,20 +1,101 @@
 //! Secrets kept on disk encrypted for the current Windows user (DPAPI, `CryptProtectData`): the
 //! SMTP password. Only the same user on the same computer can read them back; the files hold
 //! hex text, never the secret itself. On macOS the same with a key kept in the user's login
-//! keychain (`mac::secret_key`), on Linux with a key in a file only the user can read
+//! keychain (`mac::SecretKey`), on Linux with a key in a file only the user can read
 //! (`linux::secret`).
+
+use std::path::Path;
 
 use anyhow::{Context, bail};
 
-/// Encrypts `plain` for the current user; the result as hex text.
-pub fn protect(plain: &str) -> anyhow::Result<String> {
-    Ok(to_hex(&protect_bytes(plain.as_bytes())?))
+/// Encrypts the secrets of one data folder and reads them back. A clone is the same one: the key is asked for once.
+#[derive(Clone)]
+pub struct Safe {
+    #[cfg(target_os = "macos")]
+    key: std::sync::Arc<crate::mac::SecretKey>,
+    #[cfg(target_os = "linux")]
+    key: std::sync::Arc<crate::linux::secret::SecretKey>,
 }
 
-/// The text `protect` encrypted.
-pub fn unprotect(hex: &str) -> anyhow::Result<String> {
-    let bytes = from_hex(hex).context("The saved password is damaged")?;
-    String::from_utf8(unprotect_bytes(&bytes)?).context("The saved password is damaged")
+impl Safe {
+    /// On Linux the key lies in `data_dir`, beside what it encrypts. Windows and macOS keep one for the user.
+    #[cfg_attr(not(target_os = "linux"), expect(unused_variables))]
+    pub fn of(data_dir: &Path) -> Self {
+        Self {
+            #[cfg(target_os = "macos")]
+            key: Default::default(),
+            #[cfg(target_os = "linux")]
+            key: std::sync::Arc::new(crate::linux::secret::SecretKey::of(data_dir)),
+        }
+    }
+
+    /// Encrypts `plain` for the current user; the result as hex text.
+    pub fn protect(&self, plain: &str) -> anyhow::Result<String> {
+        Ok(to_hex(&self.protect_bytes(plain.as_bytes())?))
+    }
+
+    /// The text `protect` encrypted.
+    pub fn unprotect(&self, hex: &str) -> anyhow::Result<String> {
+        let bytes = from_hex(hex).context("The saved password is damaged")?;
+        String::from_utf8(self.unprotect_bytes(&bytes)?).context("The saved password is damaged")
+    }
+
+    #[cfg(windows)]
+    fn protect_bytes(&self, plain: &[u8]) -> anyhow::Result<Vec<u8>> {
+        protect_bytes(plain)
+    }
+
+    #[cfg(windows)]
+    fn unprotect_bytes(&self, blob: &[u8]) -> anyhow::Result<Vec<u8>> {
+        unprotect_bytes(blob)
+    }
+
+    /// The key; `make` one when there is none, for a secret about to be saved.
+    #[cfg(target_os = "macos")]
+    fn secret_key(&self, _make: bool) -> anyhow::Result<[u8; 32]> {
+        self.key.get()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn secret_key(&self, make: bool) -> anyhow::Result<[u8; 32]> {
+        self.key.get(make)
+    }
+
+    #[cfg(unix)]
+    fn protect_bytes(&self, plain: &[u8]) -> anyhow::Result<Vec<u8>> {
+        use aws_lc_rs::aead;
+        let failed = |_| anyhow::anyhow!("The password could not be encrypted");
+        let key = aead::RandomizedNonceKey::new(&aead::AES_256_GCM, &self.secret_key(true)?)
+            .map_err(failed)?;
+        let mut sealed = plain.to_vec();
+        let nonce = key
+            .seal_in_place_append_tag(aead::Aad::from(APP), &mut sealed)
+            .map_err(failed)?;
+        let mut out = nonce.as_ref().to_vec();
+        out.append(&mut sealed);
+        Ok(out)
+    }
+
+    #[cfg(unix)]
+    fn unprotect_bytes(&self, blob: &[u8]) -> anyhow::Result<Vec<u8>> {
+        use aws_lc_rs::aead;
+        let damaged = if cfg!(target_os = "macos") {
+            "The saved password is damaged, or was saved on another Mac"
+        } else {
+            "The saved password is damaged, or was saved on another computer"
+        };
+        let (nonce, sealed) = blob.split_at_checked(aead::NONCE_LEN).context(damaged)?;
+        let nonce = aead::Nonce::try_assume_unique_for_key(nonce).ok().context(damaged)?;
+        let key = aead::RandomizedNonceKey::new(&aead::AES_256_GCM, &self.secret_key(false)?)
+            .ok()
+            .context(damaged)?;
+        let mut sealed = sealed.to_vec();
+        let plain = key
+            .open_in_place(nonce, aead::Aad::from(APP), &mut sealed)
+            .ok()
+            .context(damaged)?;
+        Ok(plain.to_vec())
+    }
 }
 
 fn to_hex(b: &[u8]) -> String {
@@ -116,50 +197,6 @@ fn take_blob(b: windows_sys::Win32::Security::Cryptography::CRYPT_INTEGER_BLOB) 
     v
 }
 
-/// The key; `make` one when there is none, for a secret about to be saved.
-#[cfg(target_os = "macos")]
-fn secret_key(_make: bool) -> anyhow::Result<[u8; 32]> {
-    crate::mac::secret_key()
-}
-#[cfg(target_os = "linux")]
-use crate::linux::secret::key as secret_key;
-
-#[cfg(unix)]
-fn protect_bytes(plain: &[u8]) -> anyhow::Result<Vec<u8>> {
-    use aws_lc_rs::aead;
-    let failed = |_| anyhow::anyhow!("The password could not be encrypted");
-    let key = aead::RandomizedNonceKey::new(&aead::AES_256_GCM, &secret_key(true)?)
-        .map_err(failed)?;
-    let mut sealed = plain.to_vec();
-    let nonce = key
-        .seal_in_place_append_tag(aead::Aad::from(APP), &mut sealed)
-        .map_err(failed)?;
-    let mut out = nonce.as_ref().to_vec();
-    out.append(&mut sealed);
-    Ok(out)
-}
-
-#[cfg(unix)]
-fn unprotect_bytes(blob: &[u8]) -> anyhow::Result<Vec<u8>> {
-    use aws_lc_rs::aead;
-    let damaged = if cfg!(target_os = "macos") {
-        "The saved password is damaged, or was saved on another Mac"
-    } else {
-        "The saved password is damaged, or was saved on another computer"
-    };
-    let (nonce, sealed) = blob.split_at_checked(aead::NONCE_LEN).context(damaged)?;
-    let nonce = aead::Nonce::try_assume_unique_for_key(nonce).ok().context(damaged)?;
-    let key = aead::RandomizedNonceKey::new(&aead::AES_256_GCM, &secret_key(false)?)
-        .ok()
-        .context(damaged)?;
-    let mut sealed = sealed.to_vec();
-    let plain = key
-        .open_in_place(nonce, aead::Aad::from(APP), &mut sealed)
-        .ok()
-        .context(damaged)?;
-    Ok(plain.to_vec())
-}
-
 /// What the encrypted text belongs to.
 #[cfg(unix)]
 const APP: &[u8] = crate::notify::APP_ID.as_bytes();
@@ -177,6 +214,8 @@ mod tests {
 
     #[test]
     fn round_trip_for_the_current_user() {
+        let safe = Safe::of(Path::new("nowhere"));
+        let (protect, unprotect) = (|s: &str| safe.protect(s), |s: &str| safe.unprotect(s));
         let secret = "pässwörd with spaces & symbols";
         let a = protect(secret).unwrap();
         let b = protect(secret).unwrap();

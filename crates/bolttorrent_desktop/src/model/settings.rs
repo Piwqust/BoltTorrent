@@ -259,7 +259,6 @@ impl AppModel {
             return Saving(saved);
         };
         edit(&mut next);
-        crate::format::set_eta_seconds(next.eta_seconds);
         self.app = Some(next);
         self.saves.app_dirty = true;
         self.saves.pending_app_what = what.into();
@@ -267,6 +266,11 @@ impl AppModel {
         cx.notify();
         self.flush_app_settings(cx);
         Saving(saved)
+    }
+
+    /// How the settings want a time left written.
+    pub fn time_left(&self) -> crate::format::TimeLeft {
+        crate::format::TimeLeft { seconds: self.app.as_ref().is_some_and(|a| a.eta_seconds) }
     }
 
     /// The app's settings were changed somewhere else (the Web UI, the local API): they are read
@@ -281,7 +285,6 @@ impl AppModel {
             if m.saves.app_changing() || m.app.as_ref() == Some(&fresh) {
                 return;
             }
-            crate::format::set_eta_seconds(fresh.eta_seconds);
             m.saves.confirmed_app = Some(fresh.clone());
             m.app = Some(fresh);
             cx.notify();

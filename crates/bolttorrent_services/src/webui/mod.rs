@@ -52,7 +52,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) use api::all_tags;
 pub(crate) use settings::address_choices;
 
-use crate::state::AppState;
+use crate::{dpapi::Safe, state::AppState};
 
 pub use search::{
     Engines, SearchCategory, SearchFuture, SearchProvider, SearchRun, WebSearchPlugin,
@@ -79,6 +79,7 @@ pub struct WebUi {
     pub settings: Mutex<WebUiSettings>,
     pub tags: Mutex<Vec<String>>,
     file: PathBuf,
+    safe: Safe,
     /// Settings and tags share a file. Serialize taking their snapshots and committing them.
     writer: Mutex<()>,
     pub(crate) auth: auth::Auth,
@@ -106,7 +107,7 @@ pub struct WebUi {
 }
 
 impl WebUi {
-    pub fn load(data_dir: &Path) -> Self {
+    pub fn load(data_dir: &Path, safe: &Safe) -> Self {
         let file = data_dir.join("webui.json");
         // a damaged one is set aside and the version before it is read
         let saved: Saved = crate::files::load(&file);
@@ -115,7 +116,7 @@ impl WebUi {
         // When DPAPI fails the password stays as it was, in memory and in the file, and the
         // file is not rewritten: it is tried again when the settings are saved next.
         let mut plain_on_disk = !settings.dyndns_password.is_empty();
-        if plain_on_disk && let Err(e) = settings.seal_dyndns_password("") {
+        if plain_on_disk && let Err(e) = settings.seal_dyndns_password("", safe) {
             tracing::warn!(
                 "Web UI: could not encrypt the saved DynDNS password, it stays as it was: {e:#}"
             );
@@ -125,6 +126,7 @@ impl WebUi {
             settings: Mutex::new(settings),
             tags: Mutex::new(saved.tags),
             file,
+            safe: safe.clone(),
             writer: Mutex::new(()),
             auth: auth::Auth::default(),
             status: Mutex::new(WebUiStatus::default()),
@@ -205,13 +207,13 @@ impl WebUi {
             // keep it as it was when DPAPI still fails
             Some(plain) if next.dyndns_password.is_empty() || next.dyndns_password == plain => {
                 next.dyndns_password = plain;
-                if let Err(e) = next.seal_dyndns_password(&saved) {
+                if let Err(e) = next.seal_dyndns_password(&saved, &self.safe) {
                     tracing::warn!(
                         "Web UI: could not encrypt the saved DynDNS password, it stays as it was: {e:#}"
                     );
                 }
             }
-            _ => next.seal_dyndns_password(&saved)?,
+            _ => next.seal_dyndns_password(&saved, &self.safe)?,
         }
         self.write(&next)?;
         let mut cur = self.settings.lock();

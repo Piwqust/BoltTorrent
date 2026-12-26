@@ -8,8 +8,12 @@
 //! quotes around a parameter, as qBittorrent's help advises, works the same.
 
 use bolttorrent_core::TorrentRow;
+use parking_lot::Mutex;
 
-use crate::notify::{check_program, split_command};
+use crate::{
+    notify::{check_program, split_command},
+    recent::Recent,
+};
 
 /// What the parameters stand for, for one torrent.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -108,25 +112,39 @@ pub fn fill(s: &str, v: &Values) -> String {
     out
 }
 
-/// A command line that `check_program` refuses (one saved before the rule, or written into
-/// the file by hand) is not started. The first time each such line comes up it is written into
-/// the journal as the torrent's error, with the reason and how to rewrite it; later times only
-/// into the log. True when it was refused.
-pub(crate) fn refused(engine: &bolttorrent_core::Engine, hash: &str, template: &str) -> bool {
-    static TOLD: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashSet<String>>> =
-        std::sync::LazyLock::new(Default::default);
-    let Err(why) = check_program(template) else {
-        return false;
-    };
-    tracing::warn!("Did not start the program {template:?}: {why}");
-    if TOLD.lock().insert(template.trim().to_owned()) {
-        let head = crate::notify::localize(
-            "The program set in Settings was not started",
-            "Программа из настроек не запущена",
-        );
-        engine.note_torrent_problem(hash, &format!("{head}: {why}"));
+/// The command lines that were not started in this run and were told of.
+pub struct Refused(Mutex<Recent<String, ()>>);
+
+impl Default for Refused {
+    fn default() -> Self {
+        // There are two at a time: more come only while somebody tries what works.
+        Self(Mutex::new(Recent::new(50)))
     }
-    true
+}
+
+impl Refused {
+    /// A command line that `check_program` refuses (one saved before the rule, or written into
+    /// the file by hand) is not started. The first time each such line comes up it is written into
+    /// the journal as the torrent's error, with the reason and how to rewrite it; later times only
+    /// into the log. True when it was refused.
+    pub(crate) fn refuses(&self, engine: &bolttorrent_core::Engine, hash: &str, template: &str) -> bool {
+        let Err(why) = check_program(template) else {
+            return false;
+        };
+        tracing::warn!("Did not start the program {template:?}: {why}");
+        let line = template.trim();
+        let mut told = self.0.lock();
+        if told.get(line).is_none() {
+            told.put(line.to_owned(), ());
+            drop(told);
+            let head = crate::notify::localize(
+                "The program set in Settings was not started",
+                "Программа из настроек не запущена",
+            );
+            engine.note_torrent_problem(hash, &format!("{head}: {why}"));
+        }
+        true
+    }
 }
 
 /// The program and its arguments with the parameters filled in.
@@ -205,9 +223,10 @@ mod tests {
         let engine =
             Engine::start_offline(config, probe, tokio::runtime::Handle::current()).unwrap();
         let line = "xargs notify-for-the-journal-test %N";
-        assert!(refused(&engine, "abc", line));
-        assert!(refused(&engine, "abc", line));
-        assert!(!refused(&engine, "abc", "notify.exe %N"));
+        let refused = Refused::default();
+        assert!(refused.refuses(&engine, "abc", line));
+        assert!(refused.refuses(&engine, "abc", line));
+        assert!(!refused.refuses(&engine, "abc", "notify.exe %N"));
         let told: Vec<_> = engine
             .events()
             .into_iter()

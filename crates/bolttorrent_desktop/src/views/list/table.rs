@@ -29,7 +29,7 @@ use gpui_kit::{
 
 use crate::{
     api::{Kind, Snapshot, StateName, Torrent},
-    format::{NB, bytes, duration, percent, ratio, speed_parts, when},
+    format::{NB, TimeLeft, bytes, duration, percent, ratio, speed_parts, when},
     i18n::{L, Lf, Lang, lang},
     layout::{self, Column, GroupBy, ListTable},
     present::{check_paused, copies, engine_text, error_brief, rest_words, share_unknown, state_word},
@@ -262,7 +262,7 @@ enum Ink {
 }
 
 /// The words of the column «Состояние»; none where the icon says it all.
-fn words(t: &Torrent, queue: Option<u32>) -> Option<(String, Ink)> {
+fn words(t: &Torrent, queue: Option<u32>, left: TimeLeft) -> Option<(String, Ink)> {
     let quiet = |s: &str| Some((s.to_owned(), Ink::Quiet));
     match t.state {
         StateName::Error => Some((
@@ -273,7 +273,7 @@ fn words(t: &Torrent, queue: Option<u32>) -> Option<(String, Ink)> {
         )),
         StateName::Downloading => match t.eta_secs.filter(|_| t.down_bps > 0) {
             // Issue #32: with files on the disk not checked yet, its hint says so (`cell_hint`).
-            Some(s) => Some((time_left(&crate::format::eta(s)), Ink::Time)),
+            Some(s) => Some((time_left(&left.text(s)), Ink::Time)),
             None if t.direct.is_some() => quiet(&t.direct.as_ref().map(of_a_file).unwrap_or_default()),
             None if t.rest.is_some() => quiet(&rest_words(t).unwrap_or_default()),
             None if t.peers_connected == 0 => quiet(no_peers()),
@@ -371,7 +371,7 @@ impl Has {
                 s => {
                     let quiet = t.forced || t.peers_connected == 0;
                     if seen.insert((s as u8, quiet, Stop::of(t), check_paused(t)))
-                        && let Some((w, _)) = words(t, None)
+                        && let Some((w, _)) = words(t, None, TimeLeft::default())
                     {
                         h.words.push(w);
                     }
@@ -391,7 +391,7 @@ impl Has {
             }
         }
         if let Some((t, q)) = last {
-            h.words.extend(words(t, Some(q)).map(|w| w.0));
+            h.words.extend(words(t, Some(q), TimeLeft::default()).map(|w| w.0));
         }
         (h.category, h.host, h.folder) = (category.into(), host.into(), folder.into());
         h
@@ -958,7 +958,7 @@ impl ListView {
         match c {
             Column::Status => {
                 let queue = f.queue.get(&t.info_hash).copied();
-                let (s, ink) = words(t, queue)?;
+                let (s, ink) = words(t, queue, look.left)?;
                 text(
                     s,
                     match ink {
@@ -1004,7 +1004,7 @@ impl ListView {
                     return (v > 0)
                         .then(|| self.qty(c, v, ink, look.unit_w(c), p).into_any_element());
                 }
-                let s = cell_text_of(&HashMap::new(), c, t, "").0;
+                let s = cell_text_of(&HashMap::new(), c, t, "", look.left).0;
                 if matches!(s.as_str(), "" | "—" | "∞") {
                     return None;
                 }
@@ -1259,7 +1259,7 @@ impl ListView {
             .child(name_cell);
         for &(c, w) in &self.table.fitted.cols {
             let cell = cell_box(c, w).children(self.cell(c, t, f, look, w, p));
-            let hint = if tips { cell_hint(c, t, f.now) } else { None };
+            let hint = if tips { cell_hint(c, t, f.now, look.left) } else { None };
             line = line.child(match hint {
                 Some(s) => cell
                     .id(key(&format!("{c:?}")))
@@ -1305,6 +1305,7 @@ impl ListView {
                 .map(|c| (*c, self.unit_w(window, *c)))
                 .collect(),
             share_w: self.share_w(window),
+            left: self.model.read(cx).time_left(),
         };
 
         let head = self.render_head(f, &has, &l, p, cx);
@@ -1438,6 +1439,7 @@ struct Look {
     units: HashMap<Column, f32>,
     /// The progress cell's figure and sign.
     share_w: (f32, f32),
+    left: TimeLeft,
 }
 
 impl Look {
@@ -1476,11 +1478,11 @@ fn cell_box(c: Column, w: f32) -> Div {
 }
 
 /// What a cell says in full under the pointer.
-fn cell_hint(c: Column, t: &Torrent, now: u64) -> Option<String> {
+fn cell_hint(c: Column, t: &Torrent, now: u64, left: TimeLeft) -> Option<String> {
     match c {
         Column::Status if t.state != StateName::Error => {
             // What of its files is not checked yet stands in its line (issue #32).
-            let line = rest_words(t).map(|_| crate::present::line(t, None));
+            let line = rest_words(t).map(|_| crate::present::line(t, None, left));
             match (line, stops::hint(t)) {
                 (Some(line), Some(why)) => Some(format!("{line}\n{why}")),
                 (line, why) => line.or(why),
@@ -1490,7 +1492,7 @@ fn cell_hint(c: Column, t: &Torrent, now: u64) -> Option<String> {
             let e = t.error.as_deref().filter(|_| t.state == StateName::Error)?;
             Some(engine_text(e))
         }
-        Column::Progress => Some(bar_words(t)),
+        Column::Progress => Some(bar_words(t, left)),
         Column::Day if day_sent(t) == 0 => None,
         c => cell_tip(c, t, now),
     }
@@ -1523,6 +1525,14 @@ fn quiet(id: impl Into<SharedString>, name: &'static str, on: bool, p: &Palette)
 mod tests {
     use super::*;
     use crate::views::list::sort::tests::torrent;
+
+    fn words(t: &Torrent, queue: Option<u32>) -> Option<(String, Ink)> {
+        super::words(t, queue, TimeLeft::default())
+    }
+
+    fn cell_hint(c: Column, t: &Torrent, now: u64) -> Option<String> {
+        super::cell_hint(c, t, now, TimeLeft::default())
+    }
 
     #[test]
     fn the_state_speaks_only_when_it_adds_something() {

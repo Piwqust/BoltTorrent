@@ -1,6 +1,8 @@
 //! Feeds, their articles and the rules that download from them.
 
-use super::{Call, FeedOp, RssFeed, RssItem, RssOptions, RssRule};
+use std::sync::Arc;
+
+use super::{Call, FeedOp, RssFeed, RssItem, RssOptions, RssRule, RuleNames};
 
 pub trait RssApi: Send + Sync + 'static {
     fn feeds(&self) -> Call<Vec<RssFeed>>;
@@ -26,6 +28,10 @@ pub trait RssApi: Send + Sync + 'static {
     fn rules_to_qb(&self, rules: Vec<RssRule>) -> Call<String>;
     /// Rules read from qBittorrent's JSON (not saved until the rules are).
     fn rules_from_qb(&self, json: String) -> Call<Vec<RssRule>>;
+    /// What reads the names in quotation marks of the rules: the engine's own, so that none is made ready twice.
+    fn rule_names(&self) -> Arc<RuleNames> {
+        Arc::default()
+    }
     fn options(&self) -> Call<RssOptions>;
     fn set_options(&self, options: RssOptions) -> Call<()>;
 }

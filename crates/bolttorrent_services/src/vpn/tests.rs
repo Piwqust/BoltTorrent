@@ -8,7 +8,7 @@ fn world(dir: &Path, vpn: Option<PathBuf>) -> (Arc<Engine>, Vpns) {
     let config = Config { data_dir: Some(dir.into()), interface: "No such adapter".into(), vpn, ..Config::default() };
     let probe = Arc::new(SystemProbe::new(config.interface.clone()));
     let engine = Arc::new(Engine::start_offline(config, probe, tokio::runtime::Handle::current()).unwrap());
-    let vpns = Vpns::load(dir, engine.config());
+    let vpns = Vpns::load(dir, engine.config(), &Safe::of(dir));
     (engine, vpns)
 }
 
@@ -80,7 +80,7 @@ async fn a_file_is_added_used_and_left() {
     assert!(BindDevice::new_from_name(&id).is_err());
 
     // Kept over a restart, and forgotten when told to.
-    let again = Vpns::load(dir.path(), engine.config());
+    let again = Vpns::load(dir.path(), engine.config(), &Safe::of(dir.path()));
     assert_eq!(way(&again, &engine, &id).name, "Амстердам");
     again.remove(&engine, &id).unwrap();
     assert!(!std::fs::read_to_string(dir.path().join(FILE)).unwrap().contains("sealed"));
@@ -158,7 +158,7 @@ async fn the_one_used_last_and_the_week_are_remembered() {
     vpns.save_week(true);
     let text = std::fs::read_to_string(dir.path().join(week::FILE)).unwrap();
     assert!(text.contains("gone") && !text.contains(&at.to_string()) && !text.contains("Proton"), "times and nothing else: {text}");
-    let again = Vpns::load(dir.path(), engine.config());
+    let again = Vpns::load(dir.path(), engine.config(), &Safe::of(dir.path()));
     let v = again.view(&engine);
     assert_eq!(v.last, Some(("ProtonVPN".into(), VpnScope::Downloads)));
     assert!(v.week.iter().all(|s| s.to.is_some()) && v.week.iter().any(|s| s.downloads == Had::Gone), "{:?}", v.week);
@@ -180,7 +180,7 @@ async fn airs_vpn_is_its_own_while_it_is_gone() {
         let config = Config { data_dir: Some(dir.path().into()), ..Config::default() };
         let probe = Arc::new(SystemProbe::new(config.interface.clone()));
         let engine = Arc::new(Engine::start_offline(config, probe, tokio::runtime::Handle::current()).unwrap());
-        let vpns = Vpns::load(dir.path(), engine.config());
+        let vpns = Vpns::load(dir.path(), engine.config(), &Safe::of(dir.path()));
         assert_eq!(engine.snapshot().torrents.len(), 1);
         // The owner's computer has one of that name, and there it is Air's in any case.
         let here = engine.adapters().unwrap().iter().any(|a| a.air);

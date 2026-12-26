@@ -215,7 +215,7 @@ impl DetailsView {
         // The facts, in groups (`facts`).
         let of = |a: String, b: String| Lf!("{a} of {b}", "{a} из {b}");
         let left = match t.eta_secs.filter(|_| t.down_bps > 0) {
-            Some(s) => crate::format::eta(s),
+            Some(s) => self.model.read(cx).time_left().text(s),
             // Nothing is downloaded while the files are checked or wait for it, nor while it
             // waits for its turn to be loaded.
             None if crate::present::no_time_left(t) => "—".to_owned(),

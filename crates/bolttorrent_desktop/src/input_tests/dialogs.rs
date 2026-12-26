@@ -252,6 +252,20 @@ fn reset_all_is_finished_and_undone_after_settings_closed(cx: &mut TestAppContex
     w.tick_until("everything is as it was", |w| state(w) == changed);
 }
 
+/// "Seconds in time left" is this window's own, and holds from the moment it is switched on.
+#[gpui_kit::test]
+fn a_time_left_has_seconds_where_the_settings_ask(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Classic);
+    let said = |w: &mut Win| w.read(|m| m.time_left().text(80)).replace('\u{a0}', " ");
+    let _lang = crate::i18n::own_lang();
+    crate::i18n::set_lang(crate::i18n::Lang::En);
+    assert_eq!(said(&mut w), "1 min");
+    w.update_model(|m, cx| drop(m.save_app_settings("", |a| a.eta_seconds = true, cx)));
+    assert_eq!(said(&mut w), "1 min 20 s");
+    w.frames(2);
+    assert_eq!(said(&mut w), "1 min 20 s");
+}
+
 /// A .torrent of a series in `dir`: «Сериал - ТВ3», two files of three bytes in its folder.
 fn series_torrent(dir: &std::path::Path) -> String {
     let text = |s: &str| [format!("{}:", s.len()).as_bytes(), s.as_bytes()].concat();

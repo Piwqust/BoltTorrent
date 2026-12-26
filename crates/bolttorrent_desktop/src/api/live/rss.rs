@@ -71,6 +71,10 @@ impl RssApi for LiveCalls {
         self.call(async move |s| s.rss_rules_from_qb(&json))
     }
 
+    fn rule_names(&self) -> Arc<RuleNames> {
+        self.services.rule_names()
+    }
+
     fn options(&self) -> Call<RssOptions> {
         self.call(async move |s| Ok(s.rss_options()))
     }
