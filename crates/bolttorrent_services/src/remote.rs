@@ -40,7 +40,7 @@ pub use profiles::{CarriedSecret, CarriedServer, RemotesCarried};
 use session::Session;
 pub use types::*;
 
-use crate::route::Route;
+use crate::{dpapi::Safe, route::Route};
 
 /// The biggest .torrent file sent to the server (qBittorrent's own limit is 100 MiB, but a real
 /// one is a few MiB at most).
@@ -167,9 +167,9 @@ pub struct Remote {
 }
 
 impl Remote {
-    pub fn new(data_dir: &Path, route: Route) -> Self {
+    pub fn new(data_dir: &Path, route: Route, safe: &Safe) -> Self {
         Self {
-            profiles: Profiles::load(data_dir),
+            profiles: Profiles::load(data_dir, safe),
             route,
             session: Mutex::new(None),
             tries: AtomicU64::new(0),

@@ -34,6 +34,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     ServiceEvent, Services,
+    dpapi::Safe,
     files::now_unix,
     remote::{CarriedSecret, RemotesCarried},
     rss::RssCarried,
@@ -393,7 +394,7 @@ fn take_out_secrets(state: &AppState, parts: &mut BTreeMap<&'static str, Value>)
     if let Some(mail) = parts.get_mut("alerts").and_then(|a| a["mail"].as_object_mut()) {
         let sealed = mail.remove("password");
         let sealed = sealed.as_ref().and_then(Value::as_str).filter(|p| !p.is_empty());
-        out.mail = sealed.and_then(|p| opened("The e-mail password", p));
+        out.mail = sealed.and_then(|p| opened(&state.safe, "The e-mail password", p));
     }
     if let Some(list) = parts.get_mut("indexers").and_then(Value::as_array_mut) {
         for one in list {
@@ -419,7 +420,7 @@ fn take_out_secrets(state: &AppState, parts: &mut BTreeMap<&'static str, Value>)
         out.webui_password =
             hash.as_ref().and_then(Value::as_str).filter(|h| !h.is_empty()).map(str::to_owned);
         web.remove("dyndns_password_dpapi");
-        out.dyndns = match state.webui.settings.lock().dyndns_password_plain() {
+        out.dyndns = match state.webui.settings.lock().dyndns_password_plain(&state.safe) {
             Ok(p) => Some(p).filter(|p| !p.is_empty()),
             Err(e) => {
                 tracing::warn!("Settings copy: the DynDNS password cannot be read: {e:#}");
@@ -450,8 +451,8 @@ fn without_indexer_keys(rss: &mut Value, indexers: &[Indexer]) {
     }
 }
 
-fn opened(what: &str, sealed: &str) -> Option<String> {
-    crate::dpapi::unprotect(sealed)
+fn opened(safe: &Safe, what: &str, sealed: &str) -> Option<String> {
+    safe.unprotect(sealed)
         .inspect_err(|e| tracing::warn!("Settings copy: {what} cannot be read: {e:#}"))
         .ok()
 }
@@ -552,7 +553,7 @@ fn make(state: &AppState, take: &BackupParts, with: With) -> anyhow::Result<(Str
         With::None | With::Plain => None,
         With::Sealed => serde_json::to_string(&Sealed { of: digest(&parts), secrets })
             .map_err(anyhow::Error::from)
-            .and_then(|s| crate::dpapi::protect(&s))
+            .and_then(|s| state.safe.protect(&s))
             .inspect_err(|e| tracing::warn!("Settings copy: made without passwords: {e:#}"))
             .ok()
             .map(Kept::Sealed),
@@ -600,7 +601,7 @@ struct Copy<'a> {
 }
 
 impl<'a> Copy<'a> {
-    fn open(bytes: &'a [u8]) -> anyhow::Result<Self> {
+    fn open(bytes: &'a [u8], safe: &Safe) -> anyhow::Result<Self> {
         #[derive(Deserialize)]
         struct Head {
             format: String,
@@ -625,7 +626,7 @@ impl<'a> Copy<'a> {
             Some(Kept::Plain(s)) => out.secrets = Some(s),
             // Another user or another computer: as without passwords.
             Some(Kept::Sealed(text)) => {
-                let sealed = crate::dpapi::unprotect(&text).ok();
+                let sealed = safe.unprotect(&text).ok();
                 let sealed = sealed.and_then(|s| serde_json::from_str::<Sealed>(&s).ok());
                 if let Some(sealed) = sealed.filter(|s| s.of == digest(&out.doc.parts)) {
                     out.secrets = Some(sealed.secrets);
@@ -888,7 +889,7 @@ impl Services {
         let state = self.state.clone();
         tokio::task::spawn_blocking(move || {
             let (file, bytes) = from.read()?;
-            let copy = Copy::open(&bytes)?;
+            let copy = Copy::open(&bytes, &state.safe)?;
             let take = BackupTake { parts: copy.has(), secrets: false, folders };
             let mut look = plan::plan(&state, &copy, &take)?.told;
             look.file = file;
@@ -916,7 +917,7 @@ impl Services {
             let state = services.state.clone();
             let (plan, before) = tokio::task::spawn_blocking(move || {
                 let (_, bytes) = from.read()?;
-                let copy = Copy::open(&bytes)?;
+                let copy = Copy::open(&bytes, &state.safe)?;
                 ensure!(
                     fingerprint.is_none_or(|f| f == copy.fingerprint),
                     "The file changed after it was opened. Open it again"

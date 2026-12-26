@@ -10,6 +10,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use super::{Secret, normalize_url, types::*};
+use crate::dpapi::Safe;
 
 const FILE: &str = "remotes.json";
 
@@ -34,7 +35,7 @@ struct Profile {
     username: String,
     #[serde(default)]
     auth: RemoteAuth,
-    /// `dpapi::protect` of the password or key; empty: none kept.
+    /// `Safe::protect` of the password or key; empty: none kept.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     secret_sealed: String,
     /// SHA-256 of the certificate the person agreed to.
@@ -121,7 +122,7 @@ fn host_name(url: &str) -> String {
 
 /// Puts the servers of a copy into `saved` (`Profiles::carry_in`). True: a password could not be
 /// encrypted, and is not kept.
-fn merge(saved: &mut Saved, list: &[CarriedServer], secrets: &[CarriedSecret]) -> (RemotesCarried, bool) {
+fn merge(saved: &mut Saved, list: &[CarriedServer], secrets: &[CarriedSecret], safe: &Safe) -> (RemotesCarried, bool) {
     let (mut out, mut unkept) = (RemotesCarried::default(), false);
     for one in list {
         let form = check(RemoteEdit {
@@ -139,7 +140,7 @@ fn merge(saved: &mut Saved, list: &[CarriedServer], secrets: &[CarriedSecret]) -
             (&s.url, &s.username, s.auth) == (&one.url, &one.username, one.auth) && !s.secret.is_empty()
         });
         let sealed = typed.and_then(|s| {
-            crate::dpapi::protect(&s.secret)
+            safe.protect(&s.secret)
                 .inspect_err(|e| {
                     tracing::warn!("Could not encrypt a remote server's password: {e:#}");
                     unkept = true;
@@ -203,10 +204,11 @@ pub(super) fn check(mut edit: RemoteEdit) -> Result<Checked> {
 pub(super) struct Profiles {
     file: PathBuf,
     saved: Mutex<Saved>,
+    safe: Safe,
 }
 
 impl Profiles {
-    pub fn load(data_dir: &Path) -> Self {
+    pub fn load(data_dir: &Path, safe: &Safe) -> Self {
         let file = data_dir.join(FILE);
         let mut saved: Saved = crate::files::load(&file);
         for p in &mut saved.servers {
@@ -217,6 +219,7 @@ impl Profiles {
         Self {
             file,
             saved: Mutex::new(saved),
+            safe: safe.clone(),
         }
     }
 
@@ -266,7 +269,7 @@ impl Profiles {
         };
         sealed
             .map(|sealed| {
-                crate::dpapi::unprotect(&sealed).map(Secret::new).map_err(|e| {
+                self.safe.unprotect(&sealed).map(Secret::new).map_err(|e| {
                     tracing::warn!("A remote server's saved password: {e:#}");
                     RemoteFault::SavedSecret
                 })
@@ -299,7 +302,7 @@ impl Profiles {
         } else {
             // None: the one already kept, if it is for the same door
             secret.map(|s| {
-                crate::dpapi::protect(s.text()).unwrap_or_else(|e| {
+                self.safe.protect(s.text()).unwrap_or_else(|e| {
                     tracing::warn!("Could not encrypt a remote server's password: {e:#}");
                     unkept = Some(RemoteFault::SecretNotSaved);
                     String::new()
@@ -359,7 +362,7 @@ impl Profiles {
     pub fn secrets_out(&self) -> Vec<CarriedSecret> {
         let servers = self.saved.lock().servers.clone();
         let of = |p: Profile| {
-            let secret = crate::dpapi::unprotect(&p.secret_sealed)
+            let secret = self.safe.unprotect(&p.secret_sealed)
                 .inspect_err(|e| tracing::warn!("A remote server's saved password: {e:#}"))
                 .ok()?;
             Some(CarriedSecret { url: p.url, username: p.username, auth: p.auth, secret })
@@ -369,14 +372,14 @@ impl Profiles {
 
     /// What `carry_in` would do, changing nothing.
     pub fn carry_look(&self, list: &[CarriedServer]) -> RemotesCarried {
-        merge(&mut self.saved.lock().clone(), list, &[]).0
+        merge(&mut self.saved.lock().clone(), list, &[], &self.safe).0
     }
 
     /// Adds the copy's servers that are not here. One is here when its address, its user name and
     /// its way of signing in are: that one keeps all it has, and gets the copy's name when it has
     /// none, and its password from `secrets`. Nothing here is removed, and none is opened.
     pub fn carry_in(&self, list: &[CarriedServer], secrets: &[CarriedSecret]) -> Result<RemotesCarried> {
-        let (out, unkept) = self.change(|saved| merge(saved, list, secrets))?;
+        let (out, unkept) = self.change(|saved| merge(saved, list, secrets, &self.safe))?;
         if unkept { Err(RemoteFault::SecretNotSaved) } else { Ok(out) }
     }
 
@@ -408,6 +411,10 @@ mod tests {
         }
     }
 
+    fn load(dir: &Path) -> Profiles {
+        Profiles::load(dir, &Safe::of(dir))
+    }
+
     fn save(p: &Profiles, e: RemoteEdit) -> RemoteServer {
         let c = check(e).unwrap();
         let secret = p.secret(&c).unwrap();
@@ -417,7 +424,7 @@ mod tests {
     #[test]
     fn servers_are_kept_edited_and_forgotten() {
         let dir = tempfile::tempdir().unwrap();
-        let p = Profiles::load(dir.path());
+        let p = load(dir.path());
         assert!(p.all().is_empty() && p.last().is_none());
         let a = save(&p, edit("nas.local:8080", None));
         assert_eq!((a.name.as_str(), a.url.as_str()), ("nas.local", "http://nas.local:8080/"));
@@ -431,7 +438,7 @@ mod tests {
         assert_eq!(b.name, "Seedbox");
         p.opened(&b.id).unwrap();
         // the same after a start
-        let p = Profiles::load(dir.path());
+        let p = load(dir.path());
         assert_eq!(p.all(), [a.clone(), b.clone()]);
         assert_eq!(p.last(), Some(b.id.clone()));
         // an edit keeps its place and id
@@ -447,14 +454,14 @@ mod tests {
         p.forget(&b.id).unwrap();
         assert_eq!(p.all().len(), 1);
         assert_eq!(p.last(), None);
-        assert_eq!(Profiles::load(dir.path()).all(), p.all());
+        assert_eq!(load(dir.path()).all(), p.all());
         assert!(!dir.path().join("remotes.json.bak").exists());
     }
 
     #[test]
     fn a_secret_is_encrypted_and_only_for_its_door() {
         let dir = tempfile::tempdir().unwrap();
-        let p = Profiles::load(dir.path());
+        let p = load(dir.path());
         let a = save(&p, edit("https://box.example", Some("hunter2-secret")));
         assert!(a.has_secret);
         let file = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
@@ -491,7 +498,7 @@ mod tests {
     #[test]
     fn an_agreed_certificate_goes_with_its_address() {
         let dir = tempfile::tempdir().unwrap();
-        let p = Profiles::load(dir.path());
+        let p = load(dir.path());
         let c = check(edit("https://nas.local", None)).unwrap();
         let (a, _) = p.save(&c, None, Some("ab".into())).unwrap();
         assert_eq!(a.pinned.as_deref(), Some("ab"));
@@ -511,7 +518,7 @@ mod tests {
     fn a_damaged_list_is_set_aside() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(FILE), [0u8; 64]).unwrap();
-        let p = Profiles::load(dir.path());
+        let p = load(dir.path());
         assert!(p.all().is_empty());
         save(&p, edit("nas.local", None));
         let kept = std::fs::read_dir(dir.path())
@@ -525,7 +532,7 @@ mod tests {
             r#"{"servers":[{"url":"http://a/","colour":"red"}],"more":1}"#,
         )
         .unwrap();
-        let all = Profiles::load(dir.path()).all();
+        let all = load(dir.path()).all();
         assert_eq!(all.len(), 1);
         assert!(!all[0].id.is_empty());
     }
@@ -539,7 +546,7 @@ mod tests {
     #[test]
     fn servers_of_a_copy_are_added_by_address() {
         let (there, here) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let (there, mine) = (Profiles::load(there.path()), Profiles::load(here.path()));
+        let (there, mine) = (load(there.path()), load(here.path()));
         let pin = "ab".repeat(32);
         let c = check(RemoteEdit { name: "NAS".into(), ..edit("https://nas.local", None) }).unwrap();
         there.save(&c, None, Some(pin.clone())).unwrap();
@@ -556,7 +563,7 @@ mod tests {
         assert_eq!((all.len(), &all[0]), (2, &own));
         assert_eq!((all[1].name.as_str(), all[1].pinned.as_ref()), ("NAS", Some(&pin)));
         assert!(!all[1].has_secret && mine.last().is_none());
-        assert_eq!(Profiles::load(here.path()).all(), all, "it is on the disk");
+        assert_eq!(load(here.path()).all(), all, "it is on the disk");
         assert_eq!(mine.carry_in(&list, &[]).unwrap(), RemotesCarried::default());
 
         // Another account there is another server; a bad address and a bad certificate are not
@@ -577,7 +584,7 @@ mod tests {
     #[test]
     fn passwords_of_a_copy_open_only_their_own_doors() {
         let (there, here) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let (there, mine) = (Profiles::load(there.path()), Profiles::load(here.path()));
+        let (there, mine) = (load(there.path()), load(here.path()));
         save(&there, edit("https://box.example", Some("hunter2-secret")));
         save(&there, edit("https://nas.local", None));
         save(&mine, edit("https://box.example", Some("old-secret")));

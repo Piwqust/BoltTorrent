@@ -18,7 +18,7 @@ pub use crate::mailer::MailSecurity;
 use bolttorrent_lang::{L, Lf, numbers::decimal};
 
 use crate::{
-    dpapi,
+    dpapi::Safe,
     files::{self, now_unix},
     mailer::{self, Outgoing},
     programs,
@@ -90,14 +90,16 @@ impl Default for Alerts {
 pub struct AlertStore {
     file: PathBuf,
     data: Mutex<Alerts>,
+    safe: Safe,
     /// (info hash, kind) → when it was last told, so a failing tracker is told once an hour.
     told: Mutex<HashMap<(String, u8), u64>>,
 }
 
 impl AlertStore {
-    pub fn load(data_dir: &Path) -> Self {
+    pub fn load(data_dir: &Path, safe: &Safe) -> Self {
         let file = data_dir.join("alerts.json");
         Self {
+            safe: safe.clone(),
             data: Mutex::new(files::load(&file)),
             file,
             told: Mutex::new(HashMap::new()),
@@ -136,7 +138,7 @@ impl AlertStore {
         }
         next.mail.password = match password {
             Some(p) if p.is_empty() => None,
-            Some(p) => Some(dpapi::protect(&p)?),
+            Some(p) => Some(self.safe.protect(&p)?),
             None => d.mail.password.clone(),
         };
         files::save(&self.file, &next)?;
@@ -158,7 +160,7 @@ impl AlertStore {
 
 /// The message to send with these settings (`password`: a new one typed in the window, else the
 /// saved one).
-pub fn outgoing(mail: &Mail, password: Option<&str>) -> anyhow::Result<Outgoing> {
+pub fn outgoing(safe: &Safe, mail: &Mail, password: Option<&str>) -> anyhow::Result<Outgoing> {
     let (host, port) = mailer::server_and_port(&mail.server, mail.security)?;
     let to = mailer::recipients(&mail.to);
     if mail.from.is_empty() {
@@ -167,7 +169,7 @@ pub fn outgoing(mail: &Mail, password: Option<&str>) -> anyhow::Result<Outgoing>
     let login = if mail.auth {
         let pass = match (password, &mail.password) {
             (Some(p), _) => p.to_owned(),
-            (None, Some(blob)) if !blob.is_empty() => dpapi::unprotect(blob)?,
+            (None, Some(blob)) if !blob.is_empty() => safe.unprotect(blob)?,
             _ => String::new(),
         };
         Some((mail.username.clone(), pass))
@@ -247,9 +249,9 @@ pub fn mail_done(state: &Arc<AppState>, row: &TorrentRow) {
         return;
     }
     let (subject, body) = done_mail(row);
-    let name = row.name.clone();
+    let (name, safe) = (row.name.clone(), state.safe.clone());
     state.rt.spawn(async move {
-        let sent = match outgoing(&a.mail, None) {
+        let sent = match outgoing(&safe, &a.mail, None) {
             Ok(o) => mailer::send(&o, &subject, &body).await,
             Err(e) => Err(e),
         };
@@ -262,8 +264,8 @@ pub fn mail_done(state: &Arc<AppState>, row: &TorrentRow) {
 
 /// "Send test e-mail": with the settings as the window has them now (`password`: one typed
 /// there, else the saved one). Returns whom it went to.
-pub async fn test_mail(mail: Mail, password: Option<String>) -> anyhow::Result<String> {
-    let o = outgoing(&mail, password.as_deref())?;
+pub async fn test_mail(safe: Safe, mail: Mail, password: Option<String>) -> anyhow::Result<String> {
+    let o = outgoing(&safe, &mail, password.as_deref())?;
     let subject = L("[BoltTorrent] Test e-mail", "[BoltTorrent] Проверка почты");
     let body = L(
         "This is a test e-mail from BoltTorrent. If you can read it, mails about finished downloads will arrive.\n",
@@ -359,7 +361,7 @@ impl crate::Services {
             password: saved,
             ..mail
         };
-        test_mail(mail, password.filter(|p| !p.is_empty())).await
+        test_mail(self.state.safe.clone(), mail, password.filter(|p| !p.is_empty())).await
     }
 }
 
@@ -378,7 +380,7 @@ mod tests {
     #[test]
     fn the_password_is_kept_encrypted_and_never_shown() {
         let dir = tempfile::tempdir().unwrap();
-        let store = AlertStore::load(dir.path());
+        let store = AlertStore::load(dir.path(), &Safe::of(dir.path()));
         let mut a = Alerts::default();
         a.mail.enabled = true;
         a.mail.username = " me ".into();
@@ -393,17 +395,17 @@ mod tests {
         assert_eq!(store.get().mail.username, "me");
         // None keeps it, across a restart
         store.set(store.for_window(), None).unwrap();
-        let store = AlertStore::load(dir.path());
+        let store = AlertStore::load(dir.path(), &Safe::of(dir.path()));
         let blob = store.get().mail.password.unwrap();
-        assert_eq!(dpapi::unprotect(&blob).unwrap(), "hunter2 secret");
+        assert_eq!(store.safe.unprotect(&blob).unwrap(), "hunter2 secret");
         let mut m = store.get().mail;
         m.auth = true;
         m.server = "smtp.example.org".into();
         m.from = "a@example.org".into();
-        let o = outgoing(&m, None).unwrap();
+        let o = outgoing(&store.safe, &m, None).unwrap();
         assert_eq!(o.login, Some(("me".into(), "hunter2 secret".into())));
         assert_eq!(
-            outgoing(&m, Some("typed")).unwrap().login.unwrap().1,
+            outgoing(&store.safe, &m, Some("typed")).unwrap().login.unwrap().1,
             "typed"
         );
         // an empty one removes it
@@ -426,7 +428,7 @@ mod tests {
             r#"{"run_on_added": "env notify.exe %N", "added": false}"#,
         )
         .unwrap();
-        let store = AlertStore::load(dir.path());
+        let store = AlertStore::load(dir.path(), &Safe::of(dir.path()));
         assert_eq!(store.get().run_on_added.as_deref(), Some("env notify.exe %N"));
         // another setting changes: saved, the old line kept as it is
         let mut a = store.for_window();
@@ -445,7 +447,7 @@ mod tests {
     #[test]
     fn an_error_is_told_once_in_a_while() {
         let dir = tempfile::tempdir().unwrap();
-        let store = AlertStore::load(dir.path());
+        let store = AlertStore::load(dir.path(), &Safe::of(dir.path()));
         assert!(store.may_tell("h", 3, 3600, 1000));
         assert!(!store.may_tell("h", 3, 3600, 2000));
         assert!(store.may_tell("h", 2, 3600, 2000), "another kind");
@@ -486,7 +488,7 @@ mod tests {
             auth: false,
             ..Default::default()
         };
-        let to = test_mail(mail, None).await.unwrap();
+        let to = test_mail(Safe::of(Path::new("")), mail, None).await.unwrap();
         assert_eq!(to, "me@example.org, you@example.org");
         let mut g = None;
         for _ in 0..200 {

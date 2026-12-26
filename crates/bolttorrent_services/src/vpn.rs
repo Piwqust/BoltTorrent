@@ -38,7 +38,7 @@ use librqbit_dualstack_sockets::{BindDevice, Registration, VIRTUAL, VirtualNet, 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use crate::state::AppState;
+use crate::{dpapi::Safe, state::AppState};
 pub(crate) use carry::{CarriedVpn, VpnKeys, VpnsCarried};
 use find::Found;
 pub use week::{Had, VpnSpan, WEEK_SECS};
@@ -226,7 +226,7 @@ struct Kept {
     place: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     disguised: bool,
-    /// `dpapi::protect` of the file, or of a proxy's name and password as JSON. Empty: a proxy without one.
+    /// `Safe::protect` of the file, or of a proxy's name and password as JSON. Empty: a proxy without one.
     sealed: String,
 }
 
@@ -281,11 +281,11 @@ impl Kept {
         format!("{VIRTUAL}{}", self.id)
     }
 
-    fn way(&self) -> Result<Way> {
+    fn way(&self, safe: &Safe) -> Result<Way> {
         let secret = if self.sealed.is_empty() {
             String::new()
         } else {
-            crate::dpapi::unprotect(&self.sealed).context("The saved key of this VPN cannot be read: add it again")?
+            safe.unprotect(&self.sealed).context("The saved key of this VPN cannot be read: add it again")?
         };
         Ok(match self.kind {
             KeptKind::WireGuard => Way::Tunnel(Tunnel::start(&self.id, &self.name, Conf::parse(&secret)?)),
@@ -390,6 +390,7 @@ struct Look {
 
 pub struct Vpns {
     file: PathBuf,
+    safe: Safe,
     week: Mutex<Week>,
     /// The system's adapter that the downloads were last seen bound to, and whether it is a VPN's.
     bound: Mutex<Option<(String, bool)>>,
@@ -471,12 +472,13 @@ fn ms(d: Duration) -> u32 {
 }
 
 impl Vpns {
-    pub fn load(data_dir: &Path, config: &Config) -> Self {
+    pub fn load(data_dir: &Path, config: &Config, safe: &Safe) -> Self {
         let file = data_dir.join(FILE);
         let mut saved: Saved = crate::files::load(&file);
         saved.ways.retain(|w| !w.id.is_empty() && w.id != OF_CONFIG);
         Self {
             file,
+            safe: safe.clone(),
             week: Mutex::new(Week::load(data_dir)),
             bound: Mutex::default(),
             saved: Mutex::new(saved),
@@ -515,7 +517,7 @@ impl Vpns {
                 let conf = conf.clone().map_err(anyhow::Error::msg)?;
                 Ok(Way::Tunnel(Tunnel::start(&k.id, &k.name, conf)))
             }
-            _ => kept.way(),
+            _ => kept.way(&self.safe),
         }
     }
 
@@ -923,12 +925,12 @@ impl Vpns {
         let same = self.saved.lock().ways.iter().find(|w| {
             w.kind == KeptKind::WireGuard
                 && w.place == conf.peer.endpoint
-                && crate::dpapi::unprotect(&w.sealed)
+                && self.safe.unprotect(&w.sealed)
                     .ok()
                     .and_then(|t| Conf::parse(&t).ok())
                     .is_some_and(|c| c.private_key == conf.private_key && c.peer.public_key == conf.peer.public_key)
         }).map(|w| w.id.clone());
-        let sealed = crate::dpapi::protect(text).context("The key of this VPN could not be saved")?;
+        let sealed = self.safe.protect(text).context("The key of this VPN could not be saved")?;
         let id = same.unwrap_or_else(|| crate::files::new_id(name));
         self.change(|s| {
             let disguised = conf.disguise.is_some();
@@ -953,7 +955,7 @@ impl Vpns {
     fn keep_proxy(&self, name: &str, at: &Address) -> Result<String> {
         let place = place(at.host.trim(), at.port);
         let sealed = match &at.login {
-            Some(login) => crate::dpapi::protect(&serde_json::to_string(login)?).context("The password could not be saved")?,
+            Some(login) => self.safe.protect(&serde_json::to_string(login)?).context("The password could not be saved")?,
             None => String::new(),
         };
         let id = self.change(|s| {
