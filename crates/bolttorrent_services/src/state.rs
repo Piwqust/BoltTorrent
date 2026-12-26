@@ -316,6 +316,8 @@ pub struct AppState {
     pub importing: Arc<tokio::sync::Mutex<()>>,
     /// The countries and the host names of peers (`peerinfo`).
     pub peers: crate::peerinfo::PeerInfo,
+    /// The programs that were not started, once told (`programs`).
+    pub refused: crate::programs::Refused,
     /// Torrents done and all of them, while qBittorrent's list is brought in (`qb_import`).
     pub qb_running: Mutex<Option<(usize, usize)>>,
 }
@@ -444,6 +446,7 @@ impl AppState {
             plugins: crate::plugins::Plugins::load(&data_dir).with_route(route),
             importing: Arc::default(),
             peers: Default::default(),
+            refused: Default::default(),
             qb_running: Mutex::default(),
         }
     }

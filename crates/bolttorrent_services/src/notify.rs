@@ -654,7 +654,7 @@ pub fn on_done(state: &Arc<AppState>, e: &Event) {
         }
     }
     if let Some(p) = program.filter(|p| !p.trim().is_empty())
-        && !crate::programs::refused(&state.engine, &hash, &p)
+        && !state.refused.refuses(&state.engine, &hash, &p)
     {
         if let Some(target) = not_moved {
             tracing::warn!(

@@ -291,7 +291,7 @@ pub fn on_event(state: &Arc<AppState>, e: &Event) {
                 );
             }
             if let Some(p) = a.run_on_added.as_deref()
-                && !programs::refused(&state.engine, &hash, p)
+                && !state.refused.refuses(&state.engine, &hash, p)
             {
                 let snap = state.engine.snapshot();
                 if let Some(row) = snap.torrents.iter().find(|t| t.info_hash == hash) {
