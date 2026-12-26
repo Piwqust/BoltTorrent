@@ -221,7 +221,8 @@ fn clearing_the_journals_changes_no_chart_health_fix_or_award(cx: &mut TestAppCo
             .map(|f| f.key)
             .collect();
         let events: Vec<(u64, u64, EventKind)> = m
-            .journal.events
+            .journal
+            .events
             .iter()
             .map(|e| (e.id, e.at_unix, e.kind))
             .collect();

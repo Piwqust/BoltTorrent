@@ -190,7 +190,8 @@ pub fn wire<E: InteractiveElement, V: 'static>(
         SetLocation => |m: &Entity<AppModel>, cx: &mut Context<V>| {
             let air = m
                 .read(cx)
-                .list.selected
+                .list
+                .selected
                 .get(m.read(cx).mode)
                 .as_deref()
                 .and_then(|h| m.read(cx).kind_of(h))

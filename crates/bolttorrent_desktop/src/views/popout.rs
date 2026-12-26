@@ -669,7 +669,8 @@ impl Render for PopView {
         let sub: Option<String> = match panel {
             Panel::Stats => None,
             Panel::Details => m
-                .list.selected
+                .list
+                .selected
                 .get(m.mode)
                 .as_deref()
                 .and_then(|h| m.torrent(h))

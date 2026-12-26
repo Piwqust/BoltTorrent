@@ -219,7 +219,8 @@ impl AdapterInfo {
                 reach,
             )) => {
                 let back = m
-                    .journal.events
+                    .journal
+                    .events
                     .iter()
                     .filter(|e| e.kind == EventKind::AdapterBack)
                     .max_by_key(|e| e.at_unix);

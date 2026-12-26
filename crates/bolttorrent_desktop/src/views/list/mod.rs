@@ -630,7 +630,8 @@ impl ListView {
             picked: m.list.picked.clone(),
             brush: m.charts.brush.is_some(),
             shares: m
-                .charts.shares
+                .charts
+                .shares
                 .as_ref()
                 .map(|v| v.iter().map(|s| (s.info_hash.clone(), s.clone())).collect()),
             all,

@@ -387,7 +387,8 @@ impl HeroView {
 
         let kind_of = |h: &str| m.kind_of(h);
         let marks: Vec<EngineEvent> = m
-            .journal.events
+            .journal
+            .events
             .iter()
             .filter(|e| {
                 let passing = || {

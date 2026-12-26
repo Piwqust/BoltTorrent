@@ -214,7 +214,8 @@ impl SettingsView {
             .model
             .read(cx)
             .backend()
-            .alerts().send_test_mail(a.mail, password);
+            .alerts()
+            .send_test_mail(a.mail, password);
         cx.after(call, move |this, r, cx| {
             this.alerts.testing = false;
             this.alerts.test_result = Some(r.map_err(|e| format!("{e:#}")));

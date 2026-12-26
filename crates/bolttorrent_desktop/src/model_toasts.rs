@@ -310,7 +310,8 @@ impl AppModel {
     /// Runs a toast's button and closes the toast.
     pub fn run_toast_action(&mut self, id: u64, cx: &mut Context<Self>) {
         let action = self
-            .toaster.toasts
+            .toaster
+            .toasts
             .iter()
             .find(|t| t.id == id)
             .and_then(|t| t.action.clone());

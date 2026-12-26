@@ -46,7 +46,8 @@ impl AppModel {
             rss: self.dialogs.rss_open,
             adding: adding.map(words).collect(),
             scrolls: self
-                .resume.scrolls
+                .resume
+                .scrolls
                 .iter()
                 .map(|(part, s)| ((*part).to_owned(), [s.offset().x.as_f32(), s.offset().y.as_f32()]))
                 .filter(|(_, at)| at.iter().any(|v| v.abs() > 0.5))

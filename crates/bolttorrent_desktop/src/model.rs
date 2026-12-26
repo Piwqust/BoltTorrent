@@ -3,12 +3,15 @@
 //! (tab, selection, filters, open dialogs, toasts). Views read it and change it through its
 //! methods; engine calls go through `act`, which turns a failure into a toast.
 //!
-//! Here: the state (`AppModel`), its start, the engine's news (`on_event`: snapshots, log, events) and what
-//! waits for the add dialog. What the window does with the state is in `model/`, a file for a subject:
-//! `types` (tabs, filters, toasts as types), `tabs` (lists and what is selected in them), `details`,
-//! `dialogs` (what is open and what Esc closes), `look` (language, theme, layout), `settings` (changes on
-//! their way to the engine), `saved` (window.json), `journal`, `air`, `folders`, `start` (`--open` and the
-//! like), `handed` (what is open, for the next BoltTorrent after an update). Beside it: `model_toasts`, `model_chart`, `model_undo`, `model_update`, `model_folders`.
+//! `AppModel` is a few things everybody asks for and a struct for each subject, which lives in the file
+//! of its subject with what is done to it: `charts`, `journal`, `list`, `dialogs`, … Here: its start and
+//! the engine's news (`on_event`: snapshots, log, events). What the window does with the state is in
+//! `model/`, a file for a subject: `types` (tabs, filters, toasts as types), `tabs` (lists and what is
+//! selected in them), `details`, `dialogs` (what is open and what Esc closes), `adding` (what the add
+//! dialog is about), `look` (language, theme, layout), `settings` (changes on their way to the engine),
+//! `saved` (window.json), `journal`, `air`, `folders`, `start` (`--open` and the like), `handed` (what is
+//! open, for the next BoltTorrent after an update). Beside it: `model_toasts`, `model_chart`,
+//! `model_undo`, `model_update`, `model_gate`, `model_folders`.
 
 mod types;
 mod start;
@@ -37,24 +40,31 @@ use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 
 use crate::{
     api::{
-        AfterDone, AppSettings, Award, Backend, BackendEvent, Call, ChartSpan,
-        DailyHistory,
-        EngineEvent, EngineOptions, EngineSettings, EventKind, History, Kind, Link,
-        LogLine, Snapshot, Source, SpeedMode, StateName, ThemePref, Torrent,
+        AfterDone, AppSettings, Award, Backend, BackendEvent, Call, ChartSpan, DailyHistory,
+        EngineEvent, EngineOptions, EngineSettings, EventKind, History, Kind, Link, LogLine, Snapshot,
+        Source, SpeedMode, StateName, ThemePref, Torrent,
     },
     appearance::Appearance,
     format::{duration, speed},
     i18n::{L, Lf, Lang, count, lang},
     layout::{Column, Layout, Panel},
     miles::{Grown, Rank},
+    model_chart::ChartsState,
+    model_toasts::Toaster,
+    model_update::UpdatesState,
     prefs::{JournalCleared, JournalKey, LastOpen, Look, Prefs},
     tabs::{TabId, Tabs},
-    views::update::news::NewsOf,
+    views::{achievements::AwardsState, update::news::NewsOf},
 };
 
-use crate::{
-    model_chart::ChartsState, model_toasts::Toaster, model_update::UpdatesState, views::achievements::AwardsState,
-};
+use adding::Adding;
+use details::DetailsPanes;
+use dialogs::{Dialogs, FixesList};
+use folders::FoldersSeen;
+use handed::Resume;
+use journal::{JournalState, RanksState};
+use saved::PrefsFile;
+use settings::SettingsSaves;
 use tabs::ListState;
 use types::{PerKind, cleared_text, power_message};
 pub use types::{
@@ -63,15 +73,7 @@ pub use types::{
 };
 pub use start::{OpensWith, StartOptions};
 pub use settings::{Lane, Saving};
-use adding::Adding;
 pub use adding::source_of;
-use details::DetailsPanes;
-use dialogs::{Dialogs, FixesList};
-use folders::FoldersSeen;
-use handed::Resume;
-use journal::{JournalState, RanksState};
-use saved::PrefsFile;
-use settings::SettingsSaves;
 pub use air::{ADAPTER_ROW, AIR_ROW};
 pub use folders::QB_ROW;
 
@@ -80,41 +82,52 @@ pub const SPAN: usize = 1800;
 
 pub struct AppModel {
     backend: Arc<dyn Backend>,
+
+    // ---- what the engine said ----
     pub snap: Option<Arc<Snapshot>>,
+    /// The app's settings, with the changes made here on top (`saves`).
+    pub app: Option<AppSettings>,
     pub charts: ChartsState,
     pub journal: JournalState,
-    pub app: Option<AppSettings>,
-    pub saves: SettingsSaves,
+    pub awards: AwardsState,
+    /// New versions of BoltTorrent.
+    pub updates: UpdatesState,
     /// Bumped when feeds or their items change: the RSS window reloads them.
     pub rss_rev: u64,
-    pub opens: OpensWith,
+    /// A remote server is saved: Tablo's bar shows the way to it.
+    pub remote_saved: bool,
+    folders: FoldersSeen,
 
+    // ---- what is on screen ----
+    /// The network of the open list, and whether Statistics stand in its place.
     pub mode: Kind,
     pub stats_open: bool,
     pub list: ListState,
     pub panes: DetailsPanes,
-    pub adding: Adding,
-    pub prefs_file: PrefsFile,
     pub dialogs: Dialogs,
-    /// A remote server is saved: Tablo's bar shows the way to it.
-    pub remote_saved: bool,
+    /// The add dialog and what waits for it.
+    pub adding: Adding,
+    /// The list «Что починить».
     pub fixes: FixesList,
-    /// The window is low (`theme::size::low_window`): Tablo's tiles fold.
-    pub low: bool,
     pub toaster: Toaster,
-    pub awards: AwardsState,
-
-    /// Language and theme; saved in window.json unless this is the demo.
-    pub prefs: Prefs,
-    pub resume: Resume,
+    ranks: RanksState,
     /// The main window is on screen (not hidden in the tray, minimized or covered): the views'
     /// own loads (piece maps, peers, files) wait while it is not.
     pub shown: bool,
-    pub ranks: RanksState,
+    /// The window is low (`theme::size::low_window`): Tablo's tiles fold.
+    pub low: bool,
     /// The lock, the open question and the refresh interval (`views::session_ctl`).
     pub win: crate::views::session_ctl::WindowState,
-    pub updates: UpdatesState,
-    pub folders: FoldersSeen,
+
+    // ---- what comes from before and goes on after ----
+    /// Language, theme, layout and the like; saved in window.json unless this is the demo.
+    pub prefs: Prefs,
+    prefs_file: PrefsFile,
+    /// The settings changed here that are not saved yet.
+    pub saves: SettingsSaves,
+    /// What a page or a dialog begins with when it next shows.
+    pub opens: OpensWith,
+    pub resume: Resume,
 }
 
 impl EventEmitter<UiEvent> for AppModel {}
@@ -517,7 +530,8 @@ impl AppModel {
         // A newly added torrent may be selected before its first snapshot arrives.
         for kind in [Kind::Air, Kind::Intake] {
             if self
-                .list.selected
+                .list
+                .selected
                 .get(kind)
                 .as_ref()
                 .is_some_and(|h| !here(h) && self.torrent(h).is_some())

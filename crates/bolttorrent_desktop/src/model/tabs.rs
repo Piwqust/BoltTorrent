@@ -186,7 +186,8 @@ impl AppModel {
         } else if was && !now {
             for k in [Kind::Air, Kind::Intake] {
                 let keep = self
-                    .list.selected
+                    .list
+                    .selected
                     .get(k)
                     .as_deref()
                     .is_some_and(|h| self.kind_of(h) == Some(k));
@@ -299,7 +300,8 @@ impl AppModel {
         self.list.picked = hashes;
         if !self.list.picked.is_empty()
             && self
-                .list.selected
+                .list
+                .selected
                 .get(self.mode)
                 .as_ref()
                 .is_none_or(|h| !self.list.picked.contains(h))

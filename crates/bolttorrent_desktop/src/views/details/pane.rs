@@ -121,7 +121,8 @@ impl DetailsView {
         let m = self.model.read(cx);
         let tab = m.panes.pane_tab;
         let t = m
-            .list.selected
+            .list
+            .selected
             .get(m.mode)
             .as_deref()
             .and_then(|h| m.torrent(h))

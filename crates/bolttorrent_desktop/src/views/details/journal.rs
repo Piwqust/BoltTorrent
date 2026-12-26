@@ -290,7 +290,8 @@ impl DetailsView {
         let picked = self
             .model
             .read(cx)
-            .panes.journal_focus
+            .panes
+            .journal_focus
             .clone()
             .filter(|(h, _)| *h == t.info_hash);
         if let Some(f) = picked {

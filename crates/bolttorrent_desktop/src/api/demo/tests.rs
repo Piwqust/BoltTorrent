@@ -244,7 +244,8 @@ fn the_session_pause_is_the_engines_state_not_the_torrents() {
     // pausing with nothing running still pauses it
     let empty = demo(Scenario::Empty);
     empty
-        .torrents().pause_session(Some(Kind::Air), true)
+        .torrents()
+        .pause_session(Some(Kind::Air), true)
         .now_or_never_result()
         .unwrap();
     assert!(empty.torrents().session_paused(Some(Kind::Air)));

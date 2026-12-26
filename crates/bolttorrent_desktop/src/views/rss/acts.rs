@@ -175,7 +175,8 @@ impl RssView {
             .model
             .read(cx)
             .backend()
-            .rss().set_feed(&id, name, enabled);
+            .rss()
+            .set_feed(&id, name, enabled);
         self.run(what, call, cx, move |this, ok, _| {
             // Not saved: the tick goes back to what the engine has.
             if ok.is_none()
@@ -221,7 +222,8 @@ impl RssView {
             .model
             .read(cx)
             .backend()
-            .rss().add_feed(url, None);
+            .rss()
+            .add_feed(url, None);
         self.run(
             L("Couldn't add the feed", "Не удалось добавить ленту"),
             call,
@@ -305,7 +307,8 @@ impl RssView {
                     .model
                     .read(cx)
                     .backend()
-                    .rss().set_feed(&id, name, f.enabled);
+                    .rss()
+                    .set_feed(&id, name, f.enabled);
                 self.run(
                     L("Couldn't rename the feed", "Не удалось переименовать ленту"),
                     call,
