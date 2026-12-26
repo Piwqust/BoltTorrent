@@ -270,7 +270,8 @@ impl Shared {
             s.name.clone_from(&to.name);
             s.finished_unix = to.finished_unix;
             Ok(())
-        })?;
+        })
+        .await?;
         let text = mended.text();
         tracing::info!("\"{}\": {text}", seed.shown_name());
         self.event(EventKind::CheckDone, Some(&seed), &text);

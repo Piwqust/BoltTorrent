@@ -110,7 +110,8 @@ impl Shared {
                 }
             }
             Ok(())
-        })?;
+        })
+        .await?;
         let changed = match kind {
             Kind::Air => air_before != (dht, utp),
             Kind::Intake => before != after,
@@ -187,7 +188,8 @@ impl Shared {
                 s.intake_port_lost = None;
             }
             Ok(())
-        })?;
+        })
+        .await?;
 
         let air_changed = self.cfg.listen_port == 0 && previous.air_port != Some(air);
         let intake_changed =
@@ -228,7 +230,8 @@ impl Shared {
             s.intake_port = port;
             s.intake_port_lost = None;
             Ok(())
-        })?;
+        })
+        .await?;
         self.restart_session(Kind::Intake, "Changing the port")
             .await;
         self.publish();
@@ -264,7 +267,8 @@ impl Shared {
             // Picked by hand, whichever VPN has the name now is the one that was meant.
             s.air_vpns.retain(|vpn| vpn.name != wanted);
             Ok(())
-        })?;
+        })
+        .await?;
         // Air leaves the old adapter before anything looks at the new one.
         if self.session(Kind::Air).is_some() {
             self.stop_session(Kind::Air, "Changing Air's adapter").await;
@@ -298,7 +302,8 @@ impl Shared {
         self.edit_settings(|s| {
             s.intake_adapter = name;
             Ok(())
-        })?;
+        })
+        .await?;
         self.restart_session(Kind::Intake, "Changing the adapter")
             .await;
         self.publish();
@@ -317,7 +322,8 @@ impl Shared {
                 Kind::Intake => &mut s.intake_encryption,
             } = mode;
             Ok(())
-        })?;
+        })
+        .await?;
         if before != after {
             let reason = match kind {
                 Kind::Air => "Changing Air encryption",

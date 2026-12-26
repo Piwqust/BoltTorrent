@@ -154,7 +154,8 @@ impl Shared {
                         s.final_folder = None;
                         s.move_due = false;
                         Ok(())
-                    })?;
+                    })
+                    .await?;
                     if folder != seed.folder {
                         let multi_file = seed.owns_folder(meta.multi_file);
                         let rels: Vec<(PathBuf, u64)> = meta
@@ -310,25 +311,28 @@ impl Shared {
         let mut guard = self.op_lock.lock().await;
         let result = match job {
             Ok((journal, transfer)) => {
-                let result = transfer.and_then(|()| {
-                    self.edit_seed(hash, |s| {
-                        match &gathered {
-                            Some(files) => s.put_files(files, &destination)?,
-                            None => {
-                                s.folder = destination.clone();
-                                // Every file is in it now.
-                                s.split = None;
-                                if made_root {
-                                    s.root = Some(crate::adding::Root::Own);
+                let result = match transfer {
+                    Ok(()) => {
+                        let listed = self.edit_seed(hash, |s| {
+                            match &gathered {
+                                Some(files) => s.put_files(files, &destination)?,
+                                None => {
+                                    s.folder = destination.clone();
+                                    // Every file is in it now.
+                                    s.split = None;
+                                    if made_root {
+                                        s.root = Some(crate::adding::Root::Own);
+                                    }
                                 }
                             }
-                        }
-                        s.final_folder = None;
-                        s.move_due = false;
-                        Ok(())
-                    })
-                    .map(|_| ())
-                });
+                            s.final_folder = None;
+                            s.move_due = false;
+                            Ok(())
+                        });
+                        listed.await.map(drop)
+                    }
+                    Err(e) => Err(e),
+                };
                 // The saved path decides which side wins, even after a crash. Keep
                 // both names reserved until cleanup, without delaying adapter checks.
                 drop(guard);

@@ -4,10 +4,10 @@
 
 use librqbit::{ConnectionOptions, PeerConnectionOptions, SessionOptions};
 
-use super::{Answer, Engine, Shared, sessions::DHT_BOOTSTRAP};
+use super::{Answer, Change, Engine, Shared, sessions::DHT_BOOTSTRAP};
 use crate::{
     behaviour::Behaviour,
-    store::{EngineSettings, Kind, PauseReason, Seed},
+    store::{EngineSettings, Kind, PauseReason, Seed, Store},
 };
 
 /// What the session's pause stops: a torrent that runs or waits in the queue. Paused by hand,
@@ -37,9 +37,11 @@ impl Engine {
             })
     }
 
-    /// Saves the list now (before a shutdown that may be cut short).
+    /// Saves the list now (before a shutdown that may be cut short). Blocks until it is on the disk, with
+    /// nothing locked meanwhile. It does not wait for a command under way, whose change is saved as it is.
     pub fn save_now(&self) {
-        if let Err(e) = self.shared.store.lock().save() {
+        let on_its_way = self.shared.store.lock().enqueue_to_block();
+        if let Err(e) = on_its_way.and_then(|wait| wait()) {
             tracing::warn!("Could not save seeds.json: {e:#}");
         }
         if let Err(e) = self.shared.telemetry.lock().save_events() {
@@ -68,25 +70,25 @@ impl Shared {
         for k in &kinds {
             self.collected(*k);
         }
-        let changed = {
-            let mut store = self.store.lock();
+        let changed = self.commit(|store| {
             let before = store.paused_sessions.clone();
             let reasons: Vec<_> = store.seeds.iter().map(|s| s.pause_reason).collect();
             let n = mark_session(&mut store.seeds, kind, paused);
             let flags = set_paused_sessions(&mut store.paused_sessions, kind, paused);
-            if (n > 0 || flags)
-                && let Err(e) = store.save()
-            {
-                // A failed resume must not silently start torrents at the next tick.
+            if n == 0 && !flags {
+                return Ok(Change::Nothing(n));
+            }
+            // A failed resume must not silently start torrents at the next tick.
+            let undo = |store: &mut Store, _| {
                 store.paused_sessions = before;
                 let changed = store.seeds.iter_mut().zip(reasons);
                 for (seed, reason) in changed.filter(|(s, was)| s.pause_reason != *was) {
                     seed.set_pause_reason(reason);
                 }
-                return Err(e);
-            }
-            n
-        };
+            };
+            Ok(Change::Made(n, undo))
+        });
+        let changed = changed.await?;
         for k in kinds {
             let session = self.session(k);
             self.reconcile(k, session.as_ref()).await;

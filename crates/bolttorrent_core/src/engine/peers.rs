@@ -234,7 +234,8 @@ impl Shared {
         self.edit_settings(|s| {
             s.banned = list;
             Ok(())
-        })?;
+        })
+        .await?;
         self.apply_filters_to_sessions();
         self.publish();
         Ok(())
@@ -256,7 +257,8 @@ impl Shared {
             s.web_seeds = Some(web.clone());
             s.http_seeds = Some(http.clone());
             Ok(())
-        })?;
+        })
+        .await?;
         let session = self.session(seed.kind);
         if let (Some(session), Some(handle)) =
             (&session, torrent_handle(session.as_ref(), &seed.info_hash))

@@ -79,7 +79,7 @@ impl Shared {
         update: impl FnOnce(&mut EngineSettings) -> anyhow::Result<()>,
     ) -> anyhow::Result<EngineSettings> {
         let _guard = self.op_lock.lock().await;
-        let (before, after) = self.edit_settings(update)?;
+        let (before, after) = self.edit_settings(update).await?;
         let up = upload_limit(&self.cfg, &after);
         if upload_limit(&self.cfg, &before) != up {
             self.upload_limiter.set_upload_bps(up);
@@ -156,7 +156,8 @@ impl Shared {
             s.blocklist = blocklist;
             s.intake_proxy = intake_proxy;
             Ok(())
-        })?;
+        })
+        .await?;
         if after.blocklist != old_blocklist {
             if let (Some(source), Some(list)) = (&after.blocklist, new_list) {
                 self.install_blocklist(source, list);

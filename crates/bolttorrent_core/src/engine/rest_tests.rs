@@ -143,7 +143,7 @@ impl Bench {
 
     async fn tick(&self) {
         tick(&self.engine, &self.sessions).await;
-        self.sh().sync_disk_names(self.sessions.get(Kind::Intake));
+        self.sh().sync_disk_names(self.sessions.get(Kind::Intake)).await;
     }
 
     async fn until(&self, what: &str, done: impl Fn() -> bool) {

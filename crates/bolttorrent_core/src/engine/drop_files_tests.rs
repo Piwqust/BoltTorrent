@@ -1230,6 +1230,7 @@ async fn a_file_kept_apart_from_the_others() {
             s.split = Some(crate::store::Split { folder: apart.clone(), files: [1].into() });
             Ok(())
         })
+        .await
         .unwrap();
     w.open().await;
     w.sound(&[true; 4], &["a.bin", "b.bin", "c.bin"]).await;

@@ -703,8 +703,7 @@ impl Shared {
                 }
             }
         }
-        {
-            let mut store = self.store.lock();
+        let saved = self.commit(|store| {
             let settings = store.settings.clone();
             let mut last = store.seeds.iter().filter(|s| s.kind == Kind::Intake).map(|s| s.queue_pos).max();
             let before = store.seeds.len();
@@ -728,22 +727,22 @@ impl Shared {
                     self.telemetry.lock().update_copy_marks(seed, bytes, now);
                 }
                 store.seeds.push(seed.clone());
+                self.metadata.lock().insert(seed.info_hash.clone(), meta.clone());
             }
-            if let Err(e) = store.save() {
-                store.seeds.truncate(before);
-                for (seed, _) in &coming {
-                    let _ = std::fs::remove_file(&seed.torrent_file);
-                }
-                return Err(e);
+            let undo = move |store: &mut Store, ()| {
+                let mut metadata = self.metadata.lock();
+                store.seeds.drain(before..).for_each(|s| drop(metadata.remove(&s.info_hash)));
+            };
+            Ok(Change::Made((), undo))
+        });
+        if let Err(e) = saved.await {
+            for (seed, _) in &coming {
+                let _ = std::fs::remove_file(&seed.torrent_file);
             }
+            return Err(e);
         }
-        let mut metadata = self.metadata.lock();
-        let mut seeds = Vec::with_capacity(coming.len());
-        for (seed, meta) in coming {
-            metadata.insert(seed.info_hash.clone(), meta);
-            out.added.push(seed.info_hash.clone());
-            seeds.push(seed);
-        }
+        let seeds: Vec<Seed> = coming.into_iter().map(|(seed, _)| seed).collect();
+        out.added.extend(seeds.iter().map(|s| s.info_hash.clone()));
         Ok(seeds)
     }
 

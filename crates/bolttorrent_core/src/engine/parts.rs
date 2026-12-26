@@ -835,7 +835,7 @@ impl Shared {
     }
 
     /// The list has the parts of `items` in `target` from now on.
-    fn note_parts(&self, hash: &str, target: &Path, items: &[Item]) -> anyhow::Result<Seed> {
+    async fn note_parts(&self, hash: &str, target: &Path, items: &[Item]) -> anyhow::Result<Seed> {
         let own = self.seed(hash).ok().and_then(|seed| {
             let bytes = std::fs::read(&seed.torrent_file).ok()?;
             Metainfo::parse_with(&bytes, seed.name_rules()).ok()
@@ -857,6 +857,7 @@ impl Shared {
             s.parts = Some(parts);
             Ok(())
         })
+        .await
     }
 
     /// The small files are there: the list names them, and what they were made of goes.
@@ -866,7 +867,7 @@ impl Shared {
         target: &Path,
         items: &[Item],
     ) -> anyhow::Result<()> {
-        let seed = match self.note_parts(&record.hash, target, items) {
+        let seed = match self.note_parts(&record.hash, target, items).await {
             Ok(seed) => seed,
             Err(e) => {
                 if let Ok(seed) = self.seed(&record.hash) {

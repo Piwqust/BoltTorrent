@@ -677,32 +677,38 @@ impl Shared {
         let before = self.auto_folders();
         {
             let _guard = self.op_lock.lock().await;
-            let mut store = self.store.lock();
-            ensure!(
-                store.settings.categories.iter().any(|c| c.name == from),
-                "There is no category \"{from}\""
-            );
-            let mut categories = store.settings.categories.clone();
-            for c in &mut categories {
-                adding::rename_in(&mut c.name, from, to);
-            }
-            let categories = Self::clean_categories(categories)?;
-            let had = (store.settings.clone(), store.seeds.clone());
-            store.settings.categories = categories;
-            for w in &mut store.settings.adding.watch {
-                if let Some(c) = &mut w.category {
-                    adding::rename_in(c, from, to);
+            self.commit(|store| {
+                ensure!(
+                    store.settings.categories.iter().any(|c| c.name == from),
+                    "There is no category \"{from}\""
+                );
+                let mut categories = store.settings.categories.clone();
+                for c in &mut categories {
+                    adding::rename_in(&mut c.name, from, to);
                 }
-            }
-            for s in &mut store.seeds {
-                if let Some(c) = &mut s.category {
-                    adding::rename_in(c, from, to);
+                let categories = Self::clean_categories(categories)?;
+                let had = store.settings.clone();
+                store.settings.categories = categories;
+                for w in &mut store.settings.adding.watch {
+                    if let Some(c) = &mut w.category {
+                        adding::rename_in(c, from, to);
+                    }
                 }
-            }
-            if let Err(e) = store.save() {
-                (store.settings, store.seeds) = had;
-                return Err(e);
-            }
+                let mut was = Was::default();
+                for s in store.seeds.iter_mut().filter(|s| s.category.is_some()) {
+                    let before = s.clone();
+                    if let Some(c) = &mut s.category {
+                        adding::rename_in(c, from, to);
+                    }
+                    was.note(before, s);
+                }
+                let undo = |store: &mut Store, ()| {
+                    store.settings = had;
+                    was.put_back(store);
+                };
+                Ok(Change::Made((), undo))
+            })
+            .await?;
         }
         self.refile_directs(|_, c| {
             c.map(|mut c| {
@@ -726,16 +732,16 @@ impl Shared {
         let before = self.auto_folders();
         let had = {
             let _guard = self.op_lock.lock().await;
-            let mut store = self.store.lock();
-            if store.settings.adding.save_path == path {
+            if self.store.lock().settings.adding.save_path == path {
                 return Ok(());
             }
-            let had = std::mem::replace(&mut store.settings.adding.save_path, path.clone());
-            if let Err(e) = store.save() {
-                store.settings.adding.save_path = had;
-                return Err(e);
-            }
-            had
+            let (before, _) = self
+                .edit_settings(|s| {
+                    s.adding.save_path = path;
+                    Ok(())
+                })
+                .await?;
+            before.adding.save_path
         };
         self.publish();
         if had.is_none() {
@@ -762,7 +768,8 @@ impl Shared {
             self.edit_seed(hash, |s| {
                 s.auto_tmm = on;
                 Ok(())
-            })?;
+            })
+            .await?;
             self.publish();
         }
         if !on {
@@ -775,7 +782,8 @@ impl Shared {
             let _ = self.edit_seed(hash, |s| {
                 s.auto_tmm = false;
                 Ok(())
-            });
+            })
+            .await;
             self.publish();
             return Err(e);
         }
@@ -827,7 +835,8 @@ impl Shared {
                 self.edit_seed(hash, |s| {
                     s.auto_tmm = false;
                     Ok(())
-                })?;
+                })
+                .await?;
                 self.publish();
                 Ok(())
             }
@@ -859,7 +868,8 @@ impl Shared {
                     s.final_folder = Some(base);
                 }
                 Ok(())
-            })?;
+            })
+            .await?;
             self.publish();
             return Ok(());
         }

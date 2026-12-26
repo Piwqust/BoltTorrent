@@ -105,20 +105,19 @@ impl Shared {
         attended: bool,
     ) -> anyhow::Result<Option<placing::Deletion>> {
         let deletion = self.removal_of(hash, delete_files, attended)?;
-        let seed = {
-            let mut store = self.store.lock();
+        let seed = self.commit(|store| {
             let pos = store
                 .seeds
                 .iter()
                 .position(|s| s.info_hash == hash)
                 .context("Torrent not found in the list")?;
             let seed = store.seeds.remove(pos);
-            if let Err(e) = store.save() {
-                store.seeds.insert(pos, seed);
-                return Err(e);
-            }
-            seed
-        };
+            let undo = move |store: &mut Store, seed| {
+                store.seeds.insert(pos.min(store.seeds.len()), seed);
+            };
+            Ok(Change::Made(seed, undo))
+        });
+        let seed = seed.await?;
         let session = self.session(seed.kind);
         self.after_removal(&seed, session.as_ref(), deletion.as_ref(), None)
             .await;

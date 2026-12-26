@@ -138,7 +138,8 @@ impl Shared {
                 parts.files.retain(|i, _| !back.contains(i));
             }
             Ok(())
-        });
+        })
+        .await;
         let now = now.inspect_err(|_| undo())?;
         let still: BTreeMap<usize, KeptEnds> = now.parts.map(|p| p.files).unwrap_or_default();
         if let Some(parts) = seed.parts {

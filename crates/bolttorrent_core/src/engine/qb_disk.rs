@@ -125,7 +125,7 @@ impl Shared {
     /// there stays where it is, and the finished ones never move back. Written to the list
     /// before the session can make the files. Returns the files put there. Call with `op_lock`
     /// held.
-    pub(super) fn keep_new_files_apart(
+    pub(super) async fn keep_new_files_apart(
         &self,
         seed: &Seed,
         files: &[usize],
@@ -182,14 +182,14 @@ impl Shared {
             );
             return Ok(None);
         }
-        self.edit_seed(&seed.info_hash, |s| s.put_files(&new, &folder))?;
+        self.edit_seed(&seed.info_hash, |s| s.put_files(&new, &folder)).await?;
         // Out of the lock first: `forget_new_files_apart` takes it again.
         let layout = self.layouts.lock().get(&seed.info_hash).cloned();
         if let Some(layout) = layout {
             let list: Vec<usize> = new.iter().copied().collect();
             if let Err(e) = layout.place_new(&list, &folder) {
                 // One appeared meanwhile: everything stays as it was.
-                self.forget_new_files_apart(&seed.info_hash, &new);
+                self.forget_new_files_apart(&seed.info_hash, &new).await;
                 return Err(e);
             }
         }
@@ -207,7 +207,7 @@ impl Shared {
     /// where it is, and is kept there on the list; only the others come home. The layout says
     /// which, and the list in memory follows it at once; it is saved now, or by the next save that
     /// works (`supervise` saves every half minute) when seeds.json cannot be written now.
-    pub(super) fn forget_new_files_apart(&self, hash: &str, new: &BTreeSet<usize>) {
+    pub(super) async fn forget_new_files_apart(&self, hash: &str, new: &BTreeSet<usize>) {
         let Ok(seed) = self.seed(hash) else { return };
         let Some(split) = seed.split.clone() else { return };
         let Ok(meta) = self.metainfo(hash) else { return };
@@ -239,14 +239,16 @@ impl Shared {
         if back.is_empty() {
             return;
         }
-        let mut store = self.store.lock();
-        let Some(seed) = store.find_mut(hash) else { return };
-        if let Err(e) = seed.put_files(&back, &home) {
-            // Never: they come into the download's own folder.
-            tracing::warn!("{e:#}");
-            return;
+        {
+            let mut store = self.store.lock();
+            let Some(seed) = store.find_mut(hash) else { return };
+            if let Err(e) = seed.put_files(&back, &home) {
+                // Never: they come into the download's own folder.
+                tracing::warn!("{e:#}");
+                return;
+            }
         }
-        if let Err(e) = store.save() {
+        if let Err(e) = self.save_list().await {
             // Not taken back in memory: the layout has them at home.
             tracing::warn!("{e:#}. The list is saved again later");
         }
@@ -268,7 +270,7 @@ impl Shared {
 
     /// Gives every file of the open downloads its name for now, with the ending while unfinished,
     /// and closes the complete ones for writing. Whether the list changed (`endings.rs`).
-    pub(super) fn sync_disk_names(&self, session: Option<&Arc<Session>>) -> bool {
+    pub(super) async fn sync_disk_names(&self, session: Option<&Arc<Session>>) -> bool {
         let Some(session) = session else { return false };
         // One that waits for the user's word keeps every name: a file in it may not be its own.
         let (chosen, waiting) = {
@@ -329,7 +331,7 @@ impl Shared {
             }
         }
         if !others.is_empty() {
-            changed |= self.take_ending(&chosen, &others);
+            changed |= self.take_ending(&chosen, &others).await;
             for (hash, layout, progress, unread) in others {
                 for problem in layout.sync_names_but(&progress, not_read(&unread)) {
                     tracing::debug!("{problem}");
@@ -359,7 +361,8 @@ impl Shared {
                 s.first_last_pieces = on;
             }
             Ok(())
-        })?;
+        })
+        .await?;
         if let Some(handle) = torrent_handle(self.session(Kind::Intake).as_ref(), hash) {
             handle.set_piece_order(piece_order(&seed));
         }
@@ -497,7 +500,8 @@ impl Shared {
                 }
             }
             Ok(())
-        });
+        })
+        .await;
         if let Err(e) = saved {
             // The list keeps the old names, so the files get them back.
             undo(&done);

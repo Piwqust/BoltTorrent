@@ -115,6 +115,7 @@ async fn a_record_from_before_keeps_its_names_after_a_restart() {
                 s.finished_unix = Some(2);
                 Ok(())
             })
+            .await
             .unwrap();
         let saved = fs::read_to_string(root.join("state").join("seeds.json")).unwrap();
         assert!(!saved.contains("\"names\""), "an old record has none");
@@ -165,6 +166,7 @@ async fn a_rename_in_an_old_record_is_kept_against_its_own_names() {
             s.folder = old_folder.clone();
             Ok(())
         })
+        .await
         .unwrap();
     // Read again as a start reads it.
     engine.shared.metadata.lock().remove(&hash);

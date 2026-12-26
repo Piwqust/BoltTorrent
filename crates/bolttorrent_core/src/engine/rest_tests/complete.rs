@@ -20,15 +20,16 @@ impl Done {
         let seed = listed_real(&b.engine, &b.root, "Done", &made, 1).await;
         let peer = b.seeder(&seed, &made).await;
         let done = Self { b, seed, made, peer };
-        done.edit(edit);
+        done.edit(edit).await;
         done
     }
 
-    fn edit(&self, edit: impl FnOnce(&mut Seed)) {
+    async fn edit(&self, edit: impl FnOnce(&mut Seed)) {
         self.b.sh().edit_seed(&self.seed.info_hash, |s| {
             edit(s);
             Ok(())
         })
+        .await
         .unwrap();
     }
 

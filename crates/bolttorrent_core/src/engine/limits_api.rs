@@ -100,20 +100,18 @@ impl Engine {
     pub fn keep_at_limit(&self, hashes: Vec<String>) -> Answer<()> {
         self.run(|sh| async move {
             let _guard = sh.op_lock.lock().await;
-            {
-                let mut store = sh.store.lock();
-                let before = store.seeds.clone();
-                let settings = store.settings.clone();
+            sh.commit(|store| {
+                let mut was = Was::default();
                 for seed in store.seeds.iter_mut().filter(|s| hashes.contains(&s.info_hash)) {
-                    let now = resolve(seed, &settings).action;
+                    let before = seed.clone();
+                    let now = resolve(seed, &store.settings).action;
                     let keep = if now.removes() { ShareAction::Stop } else { now };
                     seed.share.action = Some(keep);
+                    was.note(before, seed);
                 }
-                if let Err(e) = store.save() {
-                    store.seeds = before;
-                    return Err(e);
-                }
-            }
+                Ok(Change::Made((), |store: &mut Store, ()| was.put_back(store)))
+            })
+            .await?;
             sh.publish();
             Ok(())
         })
@@ -177,7 +175,8 @@ impl Shared {
                 seed.set_share_limits(SeedLimits::default());
             }
             its
-        })?;
+        })
+        .await?;
         self.finish_action(Kind::Intake).await?;
         Ok(own)
     }
@@ -200,7 +199,8 @@ impl Shared {
                 plain.push(seed.info_hash.clone());
             }
             true
-        })?;
+        })
+        .await?;
         let session = self.session(Kind::Intake);
         for handle in plain.iter().filter_map(|hash| torrent_handle(session.as_ref(), hash)) {
             handle.set_super_seeding(false);
@@ -210,34 +210,32 @@ impl Shared {
 
     /// `change_limits` for many, saved once: `change` says which it changed. Call with `op_lock`
     /// held and `finish_action` after it.
-    fn change_many_limits(&self, mut change: impl FnMut(&mut Seed) -> bool) -> anyhow::Result<()> {
-        let mut store = self.store.lock();
-        let settings = store.settings.clone();
-        let mut before = Vec::new();
-        {
+    async fn change_many_limits(
+        &self,
+        mut change: impl FnMut(&mut Seed) -> bool,
+    ) -> anyhow::Result<()> {
+        self.commit(|store| {
             let metadata = self.metadata.lock();
-            for (at, seed) in store.seeds.iter_mut().enumerate() {
+            let mut was = Was::default();
+            for seed in &mut store.seeds {
                 let old = seed.clone();
                 if !change(seed) {
                     continue;
                 }
+                let bytes = selected_seed_bytes(seed, &metadata);
                 if seed.pause_reason == Some(PauseReason::Ratio)
-                    && !seed_limit_reached(seed, selected_seed_bytes(seed, &metadata), &settings)
+                    && !seed_limit_reached(seed, bytes, &store.settings)
                 {
                     seed.set_pause_reason(None);
                 }
-                before.push((at, old));
+                was.note(old, seed);
             }
-        }
-        if !before.is_empty()
-            && let Err(e) = store.save()
-        {
-            for (at, seed) in before {
-                store.seeds[at] = seed;
+            if was.is_empty() {
+                return Ok(Change::Nothing(()));
             }
-            return Err(e);
-        }
-        Ok(())
+            Ok(Change::Made((), |store: &mut Store, ()| was.put_back(store)))
+        })
+        .await
     }
 
     /// Gives the running sessions the rules from `settings`.
@@ -387,7 +385,8 @@ impl Shared {
                 seed.set_pause_reason(None);
             }
             Ok(())
-        })?;
+        })
+        .await?;
         self.finish_action(seed.kind).await
     }
 
@@ -443,7 +442,8 @@ impl Shared {
             seed.down_limit_kib = down_kib.filter(|&k| k > 0);
             seed.peer_limit = peer_limit;
             Ok(())
-        })?;
+        })
+        .await?;
         let ratelimits = torrent_limits(&seed, &self.store.lock().settings);
         if let Some(handle) = torrent_handle(self.session(seed.kind).as_ref(), hash) {
             handle.set_ratelimits(ratelimits);
@@ -481,7 +481,8 @@ impl Shared {
         let seed = self.edit_seed(hash, |seed| {
             seed.super_seeding = on;
             Ok(())
-        })?;
+        })
+        .await?;
         if let Some(handle) = torrent_handle(self.session(seed.kind).as_ref(), hash) {
             handle.set_super_seeding(on);
         }

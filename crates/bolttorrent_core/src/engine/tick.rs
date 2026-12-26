@@ -32,7 +32,7 @@ impl Shared {
             changed |= session.is_some_and(|s| self.collect(kind, s));
             changed |= self.reconcile(kind, session).await;
         }
-        changed |= self.sync_disk_names(sessions.get(Kind::Intake));
+        changed |= self.sync_disk_names(sessions.get(Kind::Intake)).await;
         changed |= self.run_upload_rechecks().await;
         changed |= self.run_placing().await;
         self.run_motw();
@@ -317,8 +317,7 @@ impl Shared {
     }
 
     pub(super) async fn save(&self) -> anyhow::Result<()> {
-        let receipt = self.store.lock().enqueue()?;
-        receipt.await.context("Torrent list writer stopped")?.context("Could not save seeds.json")?;
+        self.save_list().await?;
         self.save_events();
         Ok(())
     }

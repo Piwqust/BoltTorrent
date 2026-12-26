@@ -136,7 +136,8 @@ impl Shared {
             s.found_part = None;
             s.set_pause_reason(None);
             Ok(())
-        })?;
+        })
+        .await?;
         tracing::info!(
             "\"{}\": its missing files download again in {}",
             seed.shown_name(),

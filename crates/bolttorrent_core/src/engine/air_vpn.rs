@@ -24,12 +24,12 @@ impl Shared {
 
     /// The look before Air starts on `adapter`. When it says no, the link says why. Call with
     /// `op_lock` held.
-    pub(super) fn may_go_through(&self, adapter: &AdapterInfo) -> bool {
+    pub(super) async fn may_go_through(&self, adapter: &AdapterInfo) -> bool {
         let question = match self.judge_air_vpn(adapter) {
             Some(Verdict::Go) => None,
             Some(Verdict::Remember) => {
                 if let Some(vpn) = self.probe.vpn(adapter)
-                    && let Err(e) = self.remember_air_vpn(vpn)
+                    && let Err(e) = self.remember_air_vpn(vpn).await
                 {
                     tracing::warn!("Air's VPN could not be remembered: {e:#}");
                 }
@@ -62,11 +62,12 @@ impl Shared {
         false
     }
 
-    fn remember_air_vpn(&self, vpn: KnownVpn) -> anyhow::Result<()> {
+    async fn remember_air_vpn(&self, vpn: KnownVpn) -> anyhow::Result<()> {
         self.edit_settings(|s| {
             known_vpn::remember(&mut s.air_vpns, vpn);
             Ok(())
-        })?;
+        })
+        .await?;
         Ok(())
     }
 
@@ -78,7 +79,7 @@ impl Shared {
             self.probe.vpn(&adapter).as_ref() == Some(&vpn),
             "The adapter has changed again. Look at it once more"
         );
-        self.remember_air_vpn(vpn)?;
+        self.remember_air_vpn(vpn).await?;
         *self.next_air_start_after.lock() = None;
         if self.session(Kind::Air).is_none() {
             self.start_air(adapter).await;

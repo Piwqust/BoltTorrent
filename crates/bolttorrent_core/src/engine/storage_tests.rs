@@ -78,6 +78,7 @@ pub(super) async fn kept_apart(root: &Path) -> (Engine, String) {
             });
             Ok(())
         })
+        .await
         .unwrap();
     (engine, hash)
 }
@@ -396,6 +397,7 @@ async fn a_drive_without_a_recycle_bin_keeps_the_torrent_in_the_list() {
             s.folder = drive.join("dl");
             Ok(())
         })
+        .await
         .unwrap();
     let error = format!("{:#}", engine.remove(&hash, true).await.unwrap_err());
     assert!(error.contains("without a Recycle Bin"), "{error}");
@@ -413,6 +415,7 @@ async fn changing_the_share_action_cancels_an_already_queued_deletion() {
             s.finished_unix = Some(1);
             Ok(())
         })
+        .await
         .unwrap();
     let limits = |action| SeedLimits {
         seed_time_mins: LimitChoice::Own(0),
@@ -454,7 +457,7 @@ async fn one_stopped_at_its_limit_starts_again_when_its_action_becomes_super_see
     let ratio = LimitChoice::Own(1.0);
     let own = |action| SeedLimits { ratio, action, ..SeedLimits::default() };
     engine.set_categories(vec![Category::new("Films", None)]).await.unwrap();
-    let stop = || {
+    let stop = async || {
         engine.shared.edit_seed(&hash, |s| {
             s.finished_unix = Some(1);
             s.uploaded_total = s.total_bytes * 2;
@@ -464,6 +467,7 @@ async fn one_stopped_at_its_limit_starts_again_when_its_action_becomes_super_see
             s.set_pause_reason(Some(PauseReason::Ratio));
             Ok(())
         })
+        .await
     };
     let now = || {
         let s = engine.shared.seed(&hash).unwrap();
@@ -472,13 +476,13 @@ async fn one_stopped_at_its_limit_starts_again_when_its_action_becomes_super_see
     let runs = (None, true, ratio);
     let stands = (Some(PauseReason::Ratio), false, ratio);
 
-    stop().unwrap();
+    stop().await.unwrap();
     engine.set_share_limits(&hash, own(Some(ShareAction::Stop))).await.unwrap();
     assert_eq!(now(), stands, "its action is still to stop");
     engine.set_share_limits(&hash, own(Some(ShareAction::SuperSeed))).await.unwrap();
     assert_eq!(now(), runs, "its own action");
 
-    stop().unwrap();
+    stop().await.unwrap();
     let mut films = Category::new("Films", None);
     films.rules.share.action = Some(ShareAction::SuperSeed);
     engine.set_categories(vec![films]).await.unwrap();
@@ -486,7 +490,7 @@ async fn one_stopped_at_its_limit_starts_again_when_its_action_becomes_super_see
     assert_eq!(now(), runs, "its category's");
 
     engine.set_categories(vec![Category::new("Films", None)]).await.unwrap();
-    stop().unwrap();
+    stop().await.unwrap();
     engine.shared.tick().await;
     assert_eq!(now(), stands, "Settings say to stop");
     let share = crate::share::ShareSettings { action: ShareAction::SuperSeed, ..Default::default() };
@@ -528,7 +532,8 @@ async fn the_torrents_of_a_category_follow_it_again_and_that_is_undone() {
             s.set_pause_reason((hash != plain).then_some(PauseReason::Ratio));
             s.super_seeding = hash == plain;
             Ok(())
-        }).unwrap();
+        })
+        .await.unwrap();
     }
     let now = |hash: &String| {
         let s = engine.shared.seed(hash).unwrap();
@@ -562,13 +567,14 @@ async fn downloads_already_at_their_limit_are_counted_and_can_be_kept() {
     let (dir, engine, hash) = setup().await;
     let root = dir.path();
     fs::write(root.join("in/file"), b"keep").unwrap();
-    let edit = |f: fn(&mut Seed)| {
+    let edit = async |f: fn(&mut Seed)| {
         engine
             .shared
             .edit_seed(&hash, |s| {
                 f(s);
                 Ok(())
             })
+            .await
             .unwrap();
     };
     edit(|s| {
@@ -576,7 +582,8 @@ async fn downloads_already_at_their_limit_are_counted_and_can_be_kept() {
         s.set_pause_reason(Some(PauseReason::Ratio));
         s.seeding_secs = 3600;
         s.set_share_limits(SeedLimits::default());
-    });
+    })
+    .await;
     let try_ = |action, mins| crate::share::ShareTry {
         share: crate::share::ShareSettings { action, ..Default::default() },
         ratio: None,
@@ -588,9 +595,9 @@ async fn downloads_already_at_their_limit_are_counted_and_can_be_kept() {
     assert_eq!(engine.would_remove(&try_(ShareAction::Remove, Some(60))), [(hash.clone(), false)]);
     assert_eq!(engine.would_remove(&try_(with, Some(61))), [], "not there yet");
     assert_eq!(engine.would_remove(&try_(ShareAction::Stop, Some(60))), []);
-    edit(|s| s.set_pause_reason(Some(PauseReason::Manual)));
+    edit(|s| s.set_pause_reason(Some(PauseReason::Manual))).await;
     assert_eq!(engine.would_remove(&try_(with, Some(60))), [], "paused by hand");
-    edit(|s| s.set_pause_reason(Some(PauseReason::Ratio)));
+    edit(|s| s.set_pause_reason(Some(PauseReason::Ratio))).await;
 
     engine.keep_at_limit(vec![hash.clone()]).await.unwrap();
     assert_eq!(engine.would_remove(&try_(with, Some(60))), []);
@@ -633,15 +640,16 @@ async fn a_friends_link_has_no_trackers_key() {
 #[tokio::test]
 async fn a_torrents_own_limit_that_removes_it_at_once_is_known_before() {
     let (_dir, engine, hash) = setup().await;
-    let edit = |f: &dyn Fn(&mut Seed)| {
-        engine.shared.edit_seed(&hash, |s| { f(s); Ok(()) }).unwrap();
+    let edit = async |f: &dyn Fn(&mut Seed)| {
+        engine.shared.edit_seed(&hash, |s| { f(s); Ok(()) }).await.unwrap();
     };
     let own = |ratio| SeedLimits { ratio, ..SeedLimits::default() };
     edit(&|s| {
         s.finished_unix = Some(1);
         s.uploaded_total = s.total_bytes * 3 / 2;
         s.set_share_limits(own(LimitChoice::Unlimited));
-    });
+    })
+    .await;
     engine.update_settings(|s| {
         s.share.action = ShareAction::RemoveWithFiles;
         s.default_ratio_limit = Some(1.0);
@@ -656,7 +664,7 @@ async fn a_torrents_own_limit_that_removes_it_at_once_is_known_before() {
     assert_eq!(due(LimitChoice::Own(0.0)), [(hash.clone(), true)], "«не раздавать»");
     assert_eq!(due(LimitChoice::Own(2.0)), []);
     assert_eq!(due(LimitChoice::Unlimited), []);
-    edit(&|s| s.finished_unix = None);
+    edit(&|s| s.finished_unix = None).await;
     assert_eq!(due(LimitChoice::Own(1.0)), [], "it is still downloading");
 }
 
@@ -949,6 +957,7 @@ async fn an_unfinished_download_goes_to_its_new_folder_when_it_is_finished() {
         s.final_folder = Some(root.join("old"));
         Ok(())
     })
+    .await
     .unwrap();
     sh.store.lock().settings.adding.save_path = Some(root.join("new"));
     engine.set_auto_tmm(&hash, true).await.unwrap();
@@ -1008,6 +1017,7 @@ async fn files_kept_apart_are_found_and_moved_from_both_folders() {
         });
         Ok(())
     })
+    .await
     .unwrap();
     sh.move_if_current(&hash, None, None).await.unwrap();
     let seed = sh.seed(&hash).unwrap();
@@ -1034,6 +1044,7 @@ async fn files_chosen_later_download_in_the_folder_for_incomplete_ones() {
         s.finished_unix = Some(2);
         Ok(())
     })
+    .await
     .unwrap();
     fs::create_dir_all(&home).unwrap();
     fs::write(home.join("a"), b"a").unwrap();
@@ -1100,6 +1111,7 @@ async fn still_downloading(root: &Path) -> (Engine, String, Arc<crate::disk::Dis
         s.final_folder = Some(root.join("dl"));
         Ok(())
     })
+    .await
     .unwrap();
     let inc = root.join("inc/m");
     fs::create_dir_all(&inc).unwrap();
@@ -1212,6 +1224,7 @@ async fn files_moved_already_follow_a_new_folder() {
         s.final_folder = Some(root.join("films"));
         Ok(())
     })
+    .await
     .unwrap();
     let job = sh.next_file_move().unwrap();
     assert_eq!((job.from.clone(), job.to.clone()), (home.clone(), root.join("films/m")));
@@ -1249,11 +1262,12 @@ async fn a_download_moved_out_of_its_session_joins_it_after_the_move() {
         ..Default::default()
     };
     let session = Session::new_with_opts(root.join("unused"), options()).await.unwrap();
-    let follow = |to: &str| {
+    let follow = async |to: &str| {
         sh.edit_seed(&hash, |s| {
             s.final_folder = Some(root.join(to));
             Ok(())
         })
+        .await
         .unwrap();
         // Never in the session: no layout.
         sh.layouts.lock().remove(&hash);
@@ -1262,11 +1276,11 @@ async fn a_download_moved_out_of_its_session_joins_it_after_the_move() {
     };
     // One with an error stays out.
     sh.seed_errors.lock().insert(hash.clone(), "Its files are elsewhere".into());
-    sh.try_move_files(&follow("films")).await.unwrap();
+    sh.try_move_files(&follow("films").await).await.unwrap();
     assert_eq!(sh.seed(&hash).unwrap().file_folder(0), root.join("films/m"));
     assert!(torrent_handle(Some(&session), &hash).is_none(), "an error keeps it out");
     sh.seed_errors.lock().remove(&hash);
-    sh.try_move_files(&follow("shows")).await.unwrap();
+    sh.try_move_files(&follow("shows").await).await.unwrap();
     assert_eq!(sh.seed(&hash).unwrap().file_folder(0), root.join("shows/m"));
     assert!(torrent_handle(Some(&session), &hash).is_some(), "in its session after the move");
     assert!(sh.seed_errors.lock().is_empty(), "{:?}", sh.seed_errors.lock());
@@ -1344,6 +1358,7 @@ async fn a_file_written_again_follows_a_new_folder_by_its_name() {
         s.final_folder = Some(root.join("films"));
         Ok(())
     })
+    .await
     .unwrap();
     if let Some(job) = sh.next_file_move() {
         sh.try_move_files(&job).await.unwrap();
@@ -1389,6 +1404,7 @@ async fn a_choice_taken_back_keeps_list_and_layout_together() {
         s.finished_unix = Some(2);
         Ok(())
     })
+    .await
     .unwrap();
     fs::create_dir_all(&home).unwrap();
     fs::write(home.join("a"), b"a").unwrap();
@@ -1400,13 +1416,13 @@ async fn a_choice_taken_back_keeps_list_and_layout_together() {
     let new = {
         let _guard = sh.op_lock.lock().await;
         let seed = sh.seed(&hash).unwrap();
-        sh.keep_new_files_apart(&seed, &[0, 1, 2]).unwrap().unwrap()
+        sh.keep_new_files_apart(&seed, &[0, 1, 2]).await.unwrap().unwrap()
     };
     assert_eq!(new, [1, 2].into());
     // The session made `b` meanwhile.
     fs::create_dir_all(&apart).unwrap();
     fs::write(apart.join("b.!qB"), b"").unwrap();
-    sh.forget_new_files_apart(&hash, &new);
+    sh.forget_new_files_apart(&hash, &new).await;
     let seed = sh.seed(&hash).unwrap();
     assert_eq!(seed.file_folder(1), apart);
     assert_eq!(seed.file_folder(2), home);
@@ -1433,6 +1449,7 @@ async fn a_choice_taken_back_while_saves_fail_keeps_list_and_layout_together() {
         s.finished_unix = Some(2);
         Ok(())
     })
+    .await
     .unwrap();
     fs::create_dir_all(&home).unwrap();
     fs::write(home.join("a"), b"a").unwrap();
@@ -1465,12 +1482,12 @@ async fn a_choice_taken_back_while_saves_fail_keeps_list_and_layout_together() {
     let new = {
         let _guard = sh.op_lock.lock().await;
         let seed = sh.seed(&hash).unwrap();
-        sh.keep_new_files_apart(&seed, &[0, 1, 2]).unwrap().unwrap()
+        sh.keep_new_files_apart(&seed, &[0, 1, 2]).await.unwrap().unwrap()
     };
     assert_eq!(new, [1, 2].into());
     layout.moved_to(2, &apart.join("c"), &apart);
     crate::store::saves_fail_after(&list, 1);
-    sh.forget_new_files_apart(&hash, &new);
+    sh.forget_new_files_apart(&hash, &new).await;
     agree(&layout);
     assert_eq!(layout.folder_of(1), Some(home.clone()), "the other one comes home");
     crate::store::saves_work_again(&list);
@@ -1495,6 +1512,7 @@ async fn a_choice_the_layout_refuses_is_taken_back() {
         s.finished_unix = Some(2);
         Ok(())
     })
+    .await
     .unwrap();
     fs::create_dir_all(&home).unwrap();
     fs::write(home.join("a"), b"a").unwrap();
@@ -1509,9 +1527,11 @@ async fn a_choice_the_layout_refuses_is_taken_back() {
         let _guard = sh.op_lock.lock().await;
         let (shared, seed) = (sh.clone(), sh.seed(&hash).unwrap());
         let (tx, rx) = std::sync::mpsc::channel();
+        let runtime = tokio::runtime::Handle::current();
         // On a thread of its own: a lock taken twice would stop this one for good.
         std::thread::spawn(move || {
-            let _ = tx.send(shared.keep_new_files_apart(&seed, &[0, 1, 2]).is_err());
+            let kept = runtime.block_on(shared.keep_new_files_apart(&seed, &[0, 1, 2]));
+            let _ = tx.send(kept.is_err());
         });
         let refused = rx
             .recv_timeout(Duration::from_secs(10))
@@ -1951,6 +1971,7 @@ async fn a_single_file_that_cannot_follow_waits() {
         s.final_folder = Some(root.join("films"));
         Ok(())
     })
+    .await
     .unwrap();
     fs::create_dir_all(&films).unwrap();
     fs::write(films.join("a"), b"theirs").unwrap();
@@ -2047,6 +2068,7 @@ async fn older_overlapping_records_block_both_owners_and_keep_shared_data() {
             s.renames.insert(0, vec!["file".into()]);
             Ok(())
         })
+        .await
         .unwrap();
     fs::write(root.join("in/file"), b"keep").unwrap();
     let reopened = offline(root);
@@ -2362,6 +2384,7 @@ async fn a_category_never_removes_a_download_at_once_by_surprise() {
             s.set_share_limits(SeedLimits::default());
             Ok(())
         })
+        .await
         .unwrap();
     let mut purge = Category::new("Purge", None);
     purge.rules.share.seed_time_mins = LimitChoice::Own(60);
