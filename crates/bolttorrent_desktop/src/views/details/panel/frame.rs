@@ -219,6 +219,7 @@ impl DetailsView {
             && !self.close_comment_menu(cx)
             && !self.close_file_menu(cx)
             && !self.drop_picked_files(cx)
+            && !self.drop_picked_peers(cx)
             && !self.esc_in_field(window, cx)
         {
             cx.propagate();

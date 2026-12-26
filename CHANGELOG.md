@@ -58,6 +58,11 @@ items into the signed update file. -->
 - On Windows BoltTorrent takes 40 MB less on the disk. Its very first window, a second program nobody opens any more, came along with every
   version (`bolttorrent-classic.exe`). An update takes it away. The look “Classic” is another thing and stays.
 
+### Details
+
+- **Peers** can be selected: click one, hold Ctrl or Shift for several, press Ctrl+A for all, go on with the arrows. Ctrl+C copies their
+  addresses, and the menu copies or bans all of them at once. The line under the pointer is lighter.
+
 ### VPN
 
 - **Settings → VPN** is new. On top stands whether your address is hidden and which one others see, with one switch beside it. Under that: which

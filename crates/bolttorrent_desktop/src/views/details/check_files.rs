@@ -19,7 +19,7 @@ use crate::{
     views::check_files::{self, Longer, Named},
 };
 
-use super::{DetailsView, ui};
+use super::{DetailsView, pick::Pick, ui};
 
 /// How often the file list is read while chosen files are checked.
 const LOOK_EVERY: Duration = Duration::from_millis(900);
@@ -30,40 +30,13 @@ type MenuRun = Box<dyn Fn(&mut DetailsView, &mut Context<DetailsView>)>;
 /// The lines picked for a command on several files.
 #[derive(Default)]
 pub(super) struct Picked {
-    /// In the order they were picked.
-    files: Vec<u32>,
-    /// The fixed end of a Shift range.
-    from: Option<u32>,
+    files: Pick<u32>,
     looked: Option<Instant>,
 }
 
 impl Picked {
     pub(super) fn has(&self, file: u32) -> bool {
-        self.files.contains(&file)
-    }
-
-    /// Ctrl adds a line or takes it away, Shift takes everything from the last one on; `lines`
-    /// are the files as they stand in the list now. False: a plain click, not for this.
-    fn click(&mut self, file: u32, ctrl: bool, shift: bool, lines: &[u32]) -> bool {
-        if shift {
-            let at = |f: u32| lines.iter().position(|x| *x == f);
-            let from = self.from.and_then(at).or_else(|| at(file));
-            if let (Some(a), Some(b)) = (from, at(file)) {
-                self.files = lines[a.min(b)..=a.max(b)].to_vec();
-                self.from.get_or_insert(file);
-            }
-        } else if ctrl {
-            match self.files.iter().position(|f| *f == file) {
-                Some(at) => {
-                    self.files.remove(at);
-                }
-                None => self.files.push(file),
-            }
-            self.from = Some(file);
-        } else {
-            return false;
-        }
-        true
+        self.files.has(&file)
     }
 }
 
@@ -88,7 +61,7 @@ impl DetailsView {
         cx: &mut Context<Self>,
     ) -> bool {
         let lines = if shift { self.files_in_sight(cx) } else { Vec::new() };
-        let picked = self.extra.picked.click(file, ctrl, shift, &lines);
+        let picked = self.extra.picked.files.click(&file, ctrl, shift, &lines);
         if picked || self.drop_picked_files(cx) {
             self.tell_picked(cx);
             cx.notify();
@@ -98,10 +71,8 @@ impl DetailsView {
 
     /// Lets go of the picked lines (Esc, a plain click); false when there were none.
     pub(super) fn drop_picked_files(&mut self, cx: &mut Context<Self>) -> bool {
-        let had = !self.extra.picked.files.is_empty();
+        let had = self.extra.picked.files.drop_all();
         if had {
-            self.extra.picked.files.clear();
-            self.extra.picked.from = None;
             self.tell_picked(cx);
             cx.notify();
         }
@@ -110,7 +81,7 @@ impl DetailsView {
 
     /// The palette offers the check of the picked files too.
     fn tell_picked(&self, cx: &mut Context<Self>) {
-        let of = self.hash.clone().zip(self.names_of(&self.extra.picked.files));
+        let of = self.hash.clone().zip(self.names_of(&self.extra.picked.files.lines));
         self.model.update(cx, |m, _| m.panes.files_picked = of);
     }
 
@@ -127,8 +98,8 @@ impl DetailsView {
 
     /// What a menu opened on `file` is for: all the picked when it is one of several.
     pub(super) fn menu_files(&self, file: u32) -> Vec<u32> {
-        let picked = &self.extra.picked;
-        if picked.files.len() > 1 && picked.has(file) { picked.files.clone() } else { vec![file] }
+        let picked = &self.extra.picked.files;
+        if picked.lines.len() > 1 && picked.has(&file) { picked.lines.clone() } else { vec![file] }
     }
 
     /// The menu's lines for the check: of the file, of the picked, of the folder; to stop one that
@@ -231,29 +202,5 @@ impl DetailsView {
             picked.looked = on.then(Instant::now);
             self.reload_files(cx);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ctrl_and_shift_pick_lines_as_in_the_list() {
-        let lines = [4, 0, 2, 7, 1];
-        let mut p = Picked::default();
-        assert!(!p.click(0, false, false, &lines), "a plain click ticks");
-        assert!(p.click(0, true, false, &lines) && p.click(7, true, false, &lines));
-        assert_eq!(p.files, [0, 7]);
-        p.click(0, true, false, &lines);
-        assert_eq!(p.files, [7]);
-        // From the last one touched, in the order the lines stand in, either way.
-        p.click(1, false, true, &lines);
-        assert_eq!(p.files, [0, 2, 7, 1]);
-        p.click(4, false, true, &lines);
-        assert_eq!(p.files, [4, 0]);
-        // One that a filter has hidden since: the range is the line itself.
-        p.click(2, false, true, &[2, 7]);
-        assert_eq!(p.files, [2]);
     }
 }

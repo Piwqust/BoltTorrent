@@ -24,6 +24,7 @@ use crate::{
 
 use super::{
     DetailsView,
+    peers_picked::bannable,
     ui::{self, Variant, button, icon_button},
 };
 
@@ -39,6 +40,10 @@ pub struct Extra {
     pub file_menu: Option<super::delete_files::FileMenu>,
     /// Its lines picked for a command on several (`check_files.rs`).
     pub(super) picked: super::check_files::Picked,
+    /// The peers picked in their list, by address (`peers_picked.rs`).
+    pub(super) peers: super::pick::Pick<String>,
+    /// What the panel's list of peers goes by; None: it is the table, with an order of its own.
+    pub(super) panel_peers_by: Option<super::peers::PeerSort>,
     /// The box for new trackers is open.
     pub adding_trackers: bool,
     /// How many connected peers have each piece (Overview and General).
@@ -201,10 +206,10 @@ impl DetailsView {
         cx.notify();
     }
 
-    /// Esc in the peer menu: closes it and gives the focus back to the details.
+    /// Esc in the peer menu: closes it and gives the focus back to the list, whose picked lines stay.
     fn esc_peer_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.extra.menu = None;
-        window.focus(&self.focus, cx);
+        window.focus(&self.peers_focus, cx);
         cx.notify();
     }
 
@@ -313,9 +318,20 @@ impl DetailsView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let menu = self.extra.menu.as_ref()?;
+        let close = |this: &mut Self, cx: &mut Context<Self>| {
+            this.extra.menu = None;
+            cx.notify();
+        };
+        let place = (menu.at, &menu.focus, &menu.focused);
+        // Of several picked, what is done to all of them.
+        let picked = self.peers_picked();
+        if picked.len() > 1 {
+            let card = self.several_peers_menu(picked, p, cx);
+            return Some(ui::menu_at("peer-menu", place, card, Self::esc_peer_menu, close, window, cx));
+        }
         let addr = menu.addr.clone();
         // An I2P peer: its b32 address (the short form is shown as its "host"), no IP to ban.
-        let i2p = addr.ends_with(".b32.i2p");
+        let i2p = !bannable(&addr);
         let mut card = ui::popup_card("peer-menu", 200., true, p).child(
             ui::popup_item(
                 "peer-menu-copy",
@@ -377,25 +393,34 @@ impl DetailsView {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.extra.menu = None;
-                    let a = addr.clone();
-                    let ok = Lf!(
-                        "Banned {a}. Unban it in Settings → Privacy.",
-                        "{a} заблокирован. Снять блокировку — в настройках, «Приватность».",
-                    );
-                    this.fire_then_toast(
-                        L("Couldn't ban the peer", "Не удалось заблокировать пира"),
-                        move |s| s.ban_peer(&a),
-                        ok,
-                        cx,
-                    );
+                    this.ban_peers(vec![addr.clone()], cx);
                 })),
             )
         });
-        let close = |this: &mut Self, cx: &mut Context<Self>| {
-            this.extra.menu = None;
-            cx.notify();
-        };
-        Some(ui::menu_at("peer-menu", (menu.at, &menu.focus, &menu.focused), card, Self::esc_peer_menu, close, window, cx))
+        Some(ui::menu_at("peer-menu", place, card, Self::esc_peer_menu, close, window, cx))
+    }
+
+    fn several_peers_menu(&self, of: Vec<String>, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let n = of.len();
+        let to_ban: Vec<String> = of.iter().filter(|a| bannable(a)).cloned().collect();
+        let copy = Lf!("Copy the addresses ({n})", "Скопировать адреса ({n})");
+        ui::popup_card("peer-menu", 200., true, p)
+            .child(
+                ui::popup_item("peer-menu-copy", &copy, false, true, p)
+                    .debug_selector(|| "peer-menu-copy".into())
+                    .on_click(cx.listener(move |this, _, _, cx| this.copy_peers(&of, cx))),
+            )
+            .when(!to_ban.is_empty(), |card| {
+                let ban = Lf!("Ban the selected peers ({n})", "Заблокировать выделенных ({n})", n = to_ban.len());
+                card.child(
+                    ui::popup_item("peer-menu-ban", &ban, false, true, p)
+                        .debug_selector(|| "peer-menu-ban".into())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.extra.menu = None;
+                            this.ban_peers(to_ban.clone(), cx);
+                        })),
+                )
+            })
     }
 
     // ---- availability ---------------------------------------------------------------------------

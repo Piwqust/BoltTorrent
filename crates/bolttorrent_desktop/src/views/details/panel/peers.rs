@@ -117,6 +117,7 @@ impl DetailsView {
         } else {
             super::super::peers::PeerSort::Up
         };
+        self.extra.panel_peers_by = Some(key);
         let shown = super::super::peers::sorted(rows, key, false, all);
         if shown.is_empty() {
             let text = if t.state == StateName::Downloading {
@@ -265,29 +266,29 @@ impl DetailsView {
                     None => (total > 0)
                         .then(|| div().flex_shrink_0().whitespace_nowrap().child(bytes(total))),
                 });
-            let menu_peer = x.clone();
-            div()
+            let row = div()
                 .id(SharedString::from(format!("panel-peer-{i}")))
-                .debug_selector(move || format!("panel-peer-{i}"))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                        this.open_peer_menu(ev.position, &menu_peer, cx)
-                    }),
+                .debug_selector(move || format!("panel-peer-{i}"));
+            // Its ground reaches the panel's edges, the words stay where they are.
+            self.peer_picks(row, &x, p, cx)
+                .mx(px(-16.))
+                .px(px(16.))
+                .child(
+                    div()
+                        .py(px(6.))
+                        .border_b_1()
+                        .border_color(p.line)
+                        .text(12.5, 16.)
+                        .when(!live, |d| d.opacity(0.6))
+                        .col()
+                        .gap(px(1.))
+                        .child(first)
+                        .child(second),
                 )
-                .py(px(6.))
-                .border_b_1()
-                .border_color(p.line)
-                .text(12.5, 16.)
-                .when(!live, |d| d.opacity(0.6))
-                .col()
-                .gap(px(1.))
-                .child(first)
-                .child(second)
                 .into_any_element()
         });
         body.child(head)
-            .child(table.child(rows))
+            .child(self.peers_keys(table.child(rows), cx))
             .children(self.peer_menu_layer(window, p, cx))
             .into_any_element()
     }
