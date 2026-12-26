@@ -152,8 +152,8 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --locked --profile setup -p bolttorrent-setup & setup=$!
-          cargo build --locked --release -p bolttorrent-desktop -p bolttorrent -p bolttorrent-services \
-            --bin bolttorrent --bin bolttorrent-classic --bin bolttorrent-sign
+          cargo build --locked --release -p bolttorrent-desktop -p bolttorrent-services \
+            --bin bolttorrent --bin bolttorrent-sign
           wait "$setup"
 
       # What the version brought travels inside the program too: it must be what the changelogs and the story say now.
@@ -176,7 +176,7 @@ jobs:
 
           # The portable zip.
           $stage = New-Item -ItemType Directory -Force "stage\BoltTorrent"
-          Copy-Item "$rel\bolttorrent.exe", "$rel\bolttorrent-classic.exe" $stage
+          Copy-Item "$rel\bolttorrent.exe" $stage
           Copy-Item LICENSE, NOTICE, THIRD-PARTY-NOTICES.md, README.md, CHANGELOG.md $stage
           # the window's icons are the «with icons» set (MIT): its licence goes next to the exe, as the installer does
           Copy-Item "crates\bolttorrent_setup\assets\LICENSE-with-icons.txt" $stage

@@ -21,7 +21,7 @@ use crate::{
     plan::{Action, Plan, Request, Step},
     selfremove::{RUN_ONCE, RUN_ONCE_VALUE},
     state::{
-        APP_EXE, CLASSIC_EXE, DOCS, LEGACY_UNINSTALL, OLD_ICON_LICENCE, RECORD, Record, SETUP_EXE,
+        APP_EXE, DOCS, LEGACY_UNINSTALL, OLD_ICON_LICENCE, OLD_WINDOW_EXE, RECORD, Record, SETUP_EXE,
         SHORTCUT, UNINSTALL_KEY, data_elsewhere, open_copies, read_record, today,
     },
     sys::{Proc, Shortcut, System, is_under, with_suffix},
@@ -211,7 +211,7 @@ fn is_remnant(p: &Path) -> bool {
 pub fn ours(name: &str, record: Option<&Record>) -> bool {
     let n = name.to_lowercase();
     let known =
-        [APP_EXE, CLASSIC_EXE, SETUP_EXE, RECORD, LEGACY_UNINSTALL, OLD_ICON_LICENCE];
+        [APP_EXE, OLD_WINDOW_EXE, SETUP_EXE, RECORD, LEGACY_UNINSTALL, OLD_ICON_LICENCE];
     let listed = record
         .map(|r| r.files.iter().map(|f| f.name.to_lowercase()).collect::<Vec<_>>())
         .unwrap_or_default();
@@ -361,7 +361,7 @@ impl Run<'_> {
             self.note(format!("bolttorrent.exe --do quit: {e}"));
         }
         wait_all(&mut left, self.req.close_wait);
-        // the classic window and old builds close on WM_CLOSE
+        // the first window (`OLD_WINDOW_EXE`) and old builds close on WM_CLOSE
         for p in &left {
             procs.close_windows(p.pid);
         }
@@ -882,8 +882,9 @@ impl Run<'_> {
         }
         for p in fs.list(&dir).unwrap_or_default() {
             let name = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-            let stale =
-                name == LEGACY_UNINSTALL || (ours(&name, record.as_ref()) && is_remnant(&p));
+            let stale = name == LEGACY_UNINSTALL
+                || name == OLD_WINDOW_EXE
+                || (ours(&name, record.as_ref()) && is_remnant(&p));
             if stale && !self.out.leftovers.contains(&p) {
                 let _ = fs.remove_file(&p);
             }

@@ -54,6 +54,8 @@ items into the signed update file. -->
   from the update after this one.
 - On Windows a new version is unpacked as soon as it is downloaded. The update itself then begins at once, and one that waited for the
   next start goes in sooner.
+- On Windows BoltTorrent takes 40 MB less on the disk. Its very first window, a second program nobody opens any more, came along with every
+  version (`bolttorrent-classic.exe`). An update takes it away. The look “Classic” is another thing and stays.
 
 ### VPN
 

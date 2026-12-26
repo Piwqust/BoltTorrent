@@ -103,7 +103,6 @@ They are made from the demo engine by scripts in `tools`, off screen, never by h
 | `crates/bolttorrent_setup` | The installer (`bolttorrent-setup.exe`): install, update, repair, change, uninstall |
 | `crates/bolttorrent_winint` | Windows integration in the user's registry, shared by the app and the installer |
 | `languages`, `crates/bolttorrent_lang`, `crates/bolttorrent_words` | The translations, how the program reads them, and the tool that gathers the texts for translators ([how to translate](../languages/README.md)) |
-| `crates/bolttorrent` | The first, older window (`bolttorrent-classic.exe`) |
 | `crates/librqbit` and its neighbours | rqbit 9.1.0 with BoltTorrent's changes (listed in [NOTICE](../NOTICE)) |
 | `crates/dualstack_sockets` | Binding sockets to one adapter, on Windows, macOS and Linux, or to a network of BoltTorrent's own that stands in an adapter's place |
 | `crates/bolttorrent_vpn` | Those networks: a WireGuard or AmneziaWG tunnel inside the program, a SOCKS5 proxy. `tools/vpn/check.sh` tries it against wireguard-go and amneziawg-go |

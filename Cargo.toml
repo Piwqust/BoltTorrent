@@ -14,7 +14,6 @@ members = [
     "crates/tracker_comms",
     "crates/dualstack_sockets",
     "crates/bolttorrent_core",
-    "crates/bolttorrent",
     "crates/bolttorrent_lang",
     "crates/bolttorrent_lang_macros",
     "crates/bolttorrent_words",
@@ -68,8 +67,6 @@ opt-level = "s"
 [profile.release.package.gpui-kit]
 opt-level = "s"
 [profile.release.package.bolttorrent-services]
-opt-level = "s"
-[profile.release.package.bolttorrent]
 opt-level = "s"
 
 # The installer (tools\make-setup.ps1): people download it whole, and it is not compressed as what it carries is.

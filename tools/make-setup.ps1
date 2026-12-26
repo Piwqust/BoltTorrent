@@ -1,4 +1,4 @@
-# Builds dist\bolttorrent-setup.exe: the installer with BoltTorrent's exes and licence files inside.
+# Builds dist\bolttorrent-setup.exe: the installer with bolttorrent.exe and the licence files inside.
 # It installs nothing and touches nothing outside the build folder and dist\.
 #
 #   tools\make-setup.ps1                  # build the app and the setup (release), pack, check
@@ -6,7 +6,7 @@
 #   tools\make-setup.ps1 -Out D:\x.exe    # another place than dist\bolttorrent-setup.exe
 #
 # A build machine (.github\workflows\release.yml) sets BOLTTORRENT_RELEASE_DIR (the folder with the
-# built bolttorrent.exe and bolttorrent-classic.exe) and BOLTTORRENT_VERSION (2.1.0); -ReleaseDir and
+# built bolttorrent.exe) and BOLTTORRENT_VERSION (2.1.0); -ReleaseDir and
 # -Version win over them. Without them: CARGO_TARGET_DIR (default C:\sb-target) and
 # 2.1.0+<commit>[-dirty].
 # Never asks anything; a failure ends it with exit code 1.
@@ -53,7 +53,7 @@ try {
     if (-not $NoBuild) {
         # with BOLTTORRENT_RELEASE_DIR the app is built already: only the setup is left
         $builds = @(, @("--profile", "setup", "-p", "bolttorrent-setup"))
-        if (-not $env:BOLTTORRENT_RELEASE_DIR) { $builds += , @("--release", "-p", "bolttorrent-desktop", "-p", "bolttorrent") }
+        if (-not $env:BOLTTORRENT_RELEASE_DIR) { $builds += , @("--release", "-p", "bolttorrent-desktop") }
         $locked = @(if ($env:GITHUB_ACTIONS) { "--locked" })   # @() around it: a lone string would be splatted by its letters
         Push-Location $root
         try {
@@ -63,7 +63,7 @@ try {
 
     $setup = Join-Path $env:CARGO_TARGET_DIR "setup\bolttorrent-setup.exe"
     $pack = Join-Path $env:CARGO_TARGET_DIR "setup\bolttorrent-pack.exe"
-    $files = @("bolttorrent.exe", "bolttorrent-classic.exe") | ForEach-Object { Join-Path $ReleaseDir $_ }
+    $files = @(Join-Path $ReleaseDir "bolttorrent.exe")
     foreach ($f in @($setup, $pack) + $files) { if (-not (Test-Path $f)) { throw "not built: $f" } }
     foreach ($d in $docs) {
         $p = Join-Path $root $d

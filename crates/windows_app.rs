@@ -1,4 +1,4 @@
-//! Windows version and icon resources shared by the two desktop binaries.
+//! Windows version and icon resources shared by the window and the server.
 use std::{
     env, fs,
     path::{Path, PathBuf},

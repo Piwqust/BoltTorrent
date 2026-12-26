@@ -15,7 +15,8 @@ use crate::{
 /// HKCU\Software\<this>: the Settings > Apps entry.
 pub const UNINSTALL_KEY: &str = "Microsoft\\Windows\\CurrentVersion\\Uninstall\\BoltTorrent";
 pub const APP_EXE: &str = "bolttorrent.exe";
-pub const CLASSIC_EXE: &str = "bolttorrent-classic.exe";
+/// BoltTorrent's first window, a program of its own that came along until 2.8: an update takes it away.
+pub const OLD_WINDOW_EXE: &str = "bolttorrent-classic.exe";
 /// The copy of the setup kept in the install folder: Settings > Apps runs it to uninstall,
 /// change or repair.
 pub const SETUP_EXE: &str = "bolttorrent-setup.exe";

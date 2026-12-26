@@ -1,4 +1,4 @@
-//! The startup question about a damaged list, shared by both windows. Always default to leaving
+//! The startup question about a damaged list. Always default to leaving
 //! files alone.
 use bolttorrent_core::{AddingSettings, AdapterProbe, Config, Engine, store::recovery::Recovery};
 use bolttorrent_lang::{L, Lang};

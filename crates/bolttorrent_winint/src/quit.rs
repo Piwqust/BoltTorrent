@@ -40,7 +40,7 @@ pub fn listen(quit: impl FnOnce() + Send + 'static) -> bool {
 }
 
 /// Asks the BoltTorrent with this process id to quit. False when it does not listen (an older
-/// version, the classic window) or may not be asked (it runs as administrator).
+/// version, its first window) or may not be asked (it runs as administrator).
 #[cfg(windows)]
 pub fn ask(pid: u32) -> bool {
     use windows_sys::Win32::{

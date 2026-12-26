@@ -1,5 +1,5 @@
-"""THIRD-PARTY-NOTICES.md: every crate compiled into the shipped bolttorrent.exe,
-bolttorrent-classic.exe and bolttorrent-setup.exe, BoltTorrent.app and the packages of Linux (no dev-only crates), its licence, and the licence texts the crates ship
+"""THIRD-PARTY-NOTICES.md: every crate compiled into the shipped bolttorrent.exe
+and bolttorrent-setup.exe, BoltTorrent.app and the packages of Linux (no dev-only crates), its licence, and the licence texts the crates ship
 with, plus the assets bundled outside Cargo. Licence texts are read from the crates' own
 sources in the local Cargo registry, so run it after a build (or `cargo fetch`).
 
@@ -15,8 +15,8 @@ import re
 import sys
 from pathlib import Path
 
-# The packages whose programs are shipped: bolttorrent.exe, bolttorrent-classic.exe, bolttorrent-setup.exe.
-SHIPPED = ("bolttorrent-desktop", "bolttorrent", "bolttorrent-setup")
+# The packages whose programs are shipped: bolttorrent.exe, bolttorrent-setup.exe.
+SHIPPED = ("bolttorrent-desktop", "bolttorrent-setup")
 COPYRIGHT = re.compile(r"^\s*(copyright\b|\(c\)|©)", re.I)
 LICENSE_FILE = re.compile(r"^(licen[cs]e|copying|notice|unlicense|copyright)([-_.].*)?$", re.I)
 

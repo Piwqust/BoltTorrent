@@ -1,8 +1,7 @@
 //! System calls the window needs around GPUI: an invisible window for checks (`--offscreen`),
 //! a picture of it (`--shot`), rounded corners, the Windows build (for Mica), one instance per
-//! data folder, a console for messages and a box for fatal errors. Taken from the classic
-//! window (crates/bolttorrent/src/sys.rs). What macOS and Linux do is in `sys/mac.rs` and
-//! `sys/linux.rs`.
+//! data folder, a console for messages and a box for fatal errors. What macOS and Linux do is
+//! in `sys/mac.rs` and `sys/linux.rs`.
 
 /// How a window takes another size (`fit_window`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

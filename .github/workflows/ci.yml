@@ -176,8 +176,8 @@ jobs:
       matrix:
         include:
           - { os: Windows, on: windows-2025 }
-          # what only Windows has: the classic window, the installer, the Windows integration
-          - { os: Linux, on: ubuntu-24.04, not_here: --exclude bolttorrent --exclude bolttorrent-setup --exclude bolttorrent-winint }
+          # what only Windows has: the installer, the Windows integration
+          - { os: Linux, on: ubuntu-24.04, not_here: --exclude bolttorrent-setup --exclude bolttorrent-winint }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 60
     steps:
@@ -373,11 +373,11 @@ jobs:
         if: matrix.part == 'window'
         run: python3 -I -X utf8 tools/server_smoke.py target/debug/bolttorrent-server
 
-      # what only Windows has: the classic window, the installer, the Windows integration
+      # what only Windows has: the installer, the Windows integration
       - name: Clippy
         if: ${{ !cancelled() && matrix.part == 'engine' }}
         run: >-
-          cargo clippy --locked --release --workspace --exclude bolttorrent --exclude bolttorrent-setup --exclude bolttorrent-winint
+          cargo clippy --locked --release --workspace --exclude bolttorrent-setup --exclude bolttorrent-winint
           --all-targets -- -D warnings
 
       # Without the last optimisations, as the packages for Linux below: that it is put together and signed is what is asked.

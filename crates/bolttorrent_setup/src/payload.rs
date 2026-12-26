@@ -358,14 +358,14 @@ pub mod tests {
     use super::*;
     use crate::sys::fake::TestFs;
 
-    /// A setup with two small "exes" inside, in `dir`; returns its path.
+    /// A setup with a small "exe" and two texts inside, in `dir`; returns its path.
     pub fn make_setup(dir: &Path, version: &str, built: Option<u64>) -> PathBuf {
         let bare = dir.join("bare-setup.exe");
         std::fs::write(&bare, b"MZ fake setup exe".repeat(50)).unwrap();
         let a = dir.join("bolttorrent.exe.src");
-        let b = dir.join("bolttorrent-classic.exe.src");
+        let b = dir.join("THIRD-PARTY-NOTICES.md.src");
         std::fs::write(&a, format!("app {version}").repeat(1000)).unwrap();
-        std::fs::write(&b, format!("classic {version}").repeat(700)).unwrap();
+        std::fs::write(&b, format!("notices {version}").repeat(700)).unwrap();
         let lic = dir.join("LICENSE.src");
         std::fs::write(&lic, "GNU General Public License 3.0").unwrap();
         let out = dir.join(format!("setup-{version}.exe"));
@@ -373,7 +373,7 @@ pub mod tests {
             &bare,
             &[
                 ("bolttorrent.exe".into(), a),
-                ("bolttorrent-classic.exe".into(), b),
+                ("THIRD-PARTY-NOTICES.md".into(), b),
                 ("LICENSE".into(), lic),
             ],
             version,

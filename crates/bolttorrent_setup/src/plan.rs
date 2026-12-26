@@ -18,7 +18,7 @@ use crate::{
     payload::Payload,
     run::ours,
     state::{
-        APP_EXE, CLASSIC_EXE, DOCS, Installed, LEGACY_UNINSTALL, OLD_ICON_LICENCE, Options, RECORD,
+        APP_EXE, DOCS, Installed, LEGACY_UNINSTALL, OLD_ICON_LICENCE, OLD_WINDOW_EXE, Options, RECORD,
         current_options,
     },
     sys::System,
@@ -202,7 +202,7 @@ fn has_files_of_others(sys: &System, dir: &Path, p: &Payload) -> bool {
         .map(|n| n.to_string_lossy().to_lowercase())
         .collect();
     let has = |name: &str| names.contains(&name.to_lowercase());
-    if has(APP_EXE) || has(CLASSIC_EXE) || has(RECORD) {
+    if has(APP_EXE) || has(OLD_WINDOW_EXE) || has(RECORD) {
         return false;
     }
     let written = p.manifest.files.iter().map(|f| f.name.as_str());

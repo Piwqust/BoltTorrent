@@ -36,8 +36,8 @@ ROOT = Path(__file__).resolve().parent.parent
 WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
 ON_GITHUB = os.environ.get("GITHUB_ACTIONS") == "true"
 
-# The first window, the installer and the registry are there on Windows alone.
-ONLY_WINDOWS = ["bolttorrent", "bolttorrent-setup", "bolttorrent-winint"]
+# The installer and the registry are there on Windows alone.
+ONLY_WINDOWS = ["bolttorrent-setup", "bolttorrent-winint"]
 WINDOW = ["bolttorrent-desktop"]
 
 # `fit` lays out every window in every language and takes all the processors for minutes. Beside it, on a machine

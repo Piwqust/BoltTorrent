@@ -53,8 +53,8 @@ jobs:
           echo 'fn main() {}' > crates/bolttorrent_desktop/src/main.rs
           set -euo pipefail
           cargo build --locked --profile setup -p bolttorrent-setup & setup=$!
-          cargo build --locked --release -p bolttorrent-desktop -p bolttorrent -p bolttorrent-services \
-            --bin bolttorrent --bin bolttorrent-classic --bin bolttorrent-sign
+          cargo build --locked --release -p bolttorrent-desktop -p bolttorrent-services \
+            --bin bolttorrent --bin bolttorrent-sign
           wait "$setup"
 
   macos:

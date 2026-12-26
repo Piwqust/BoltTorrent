@@ -105,7 +105,7 @@ FILES = [(re.compile(p), l) for p, l in [
      r"^crates/librqbit/src/storage/", "area: downloads"),
     (r"^crates/(dht|dualstack_sockets|i2p_sam|librqbit_lsd|peer_binary_protocol|tracker_comms|upnp)/|^vendor/librqbit-utp/|"
      r"/(adapter|netx|route|i2p|blocklist|tracker_server|speed_rules)\.rs$", "area: network"),
-    (r"^crates/bolttorrent(_desktop)?/", "area: window"),
+    (r"^crates/bolttorrent_desktop/", "area: window"),
 ]]
 SYSTEM_FILES = {"macos": re.compile(r"^tools/mac/|/mac/|/mac(_\w+)?\.rs$"),
                 "windows": re.compile(r"^crates/bolttorrent_(setup|winint)/|/windows(_\w+)?\.rs$|\.ps1$")}

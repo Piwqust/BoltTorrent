@@ -70,7 +70,7 @@ function Invoke-Pack([string]$version, [string]$out) {
 
 if (-not $Reuse) {
     Write-Host "== building $from"
-    Invoke-Cargo @("build", "--release", "-p", "bolttorrent-desktop", "-p", "bolttorrent", "-p", "bolttorrent-services", "--bins")
+    Invoke-Cargo @("build", "--release", "-p", "bolttorrent-desktop", "-p", "bolttorrent-services", "--bins")
     Invoke-Cargo @("build", "--profile", "setup", "-p", "bolttorrent-setup")
     Invoke-Pack $from $oldSetup
     Write-Host "== building the same as $To"
@@ -261,7 +261,7 @@ try {
     Write-Host "== locked: another program holds a file"
     Reset-Box
     $old = Get-AppHash
-    $hold = [IO.File]::Open((Join-Path $box "Programs\BoltTorrent\bolttorrent-classic.exe"), "Open", "Read", "None")
+    $hold = [IO.File]::Open((Join-Path $box "Programs\BoltTorrent\NOTICE"), "Open", "Read", "None")
     try {
         Start-App "--shot `"$shots\3-before.png`" --shot-delay-ms 9000"
         $r = Wait-Result

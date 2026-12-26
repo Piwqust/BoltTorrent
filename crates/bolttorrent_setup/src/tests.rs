@@ -14,7 +14,7 @@ use crate::{
     perform, plan::{self, Step},
     selfremove::{self, Start},
     state::{
-        self, APP_EXE, CLASSIC_EXE, LEGACY_UNINSTALL, RECORD, SETUP_EXE, SHORTCUT, UNINSTALL_KEY,
+        self, APP_EXE, LEGACY_UNINSTALL, OLD_WINDOW_EXE, RECORD, SETUP_EXE, SHORTCUT, UNINSTALL_KEY,
     },
     sys::{
         Procs as _, Shell as _,
@@ -25,6 +25,8 @@ use crate::{
 
 const V1: &str = "2.0.0+aaa1111";
 const V2: &str = "2.0.0+bbb2222";
+/// The second file of the test setups.
+const NOTICES: &str = "THIRD-PARTY-NOTICES.md";
 
 struct Bench {
     t: TestSys,
@@ -142,7 +144,7 @@ fn a_first_install_puts_everything_in_place() {
     .unwrap();
     let dir = b.dir();
     assert_eq!(b.read(APP_EXE), format!("app {V1}").repeat(1000));
-    assert!(dir.join(CLASSIC_EXE).exists());
+    assert!(dir.join(NOTICES).exists());
     // the installed setup is this setup, payload and all (Repair needs it)
     assert_eq!(
         std::fs::read(dir.join(SETUP_EXE)).unwrap(),
@@ -233,7 +235,7 @@ fn an_update_replaces_the_files_and_keeps_the_options() {
     // nothing moved aside is left
     assert_eq!(
         b.files(),
-        vec!["LICENSE", CLASSIC_EXE, SETUP_EXE, APP_EXE, RECORD]
+        vec!["LICENSE", NOTICES, SETUP_EXE, APP_EXE, RECORD]
             .into_iter()
             .map(String::from)
             .collect::<Vec<_>>()
@@ -306,7 +308,7 @@ fn an_old_deploy_script_install_is_taken_over() {
     let dir = b.dir();
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(APP_EXE), b"old app").unwrap();
-    std::fs::write(dir.join(CLASSIC_EXE), b"old classic").unwrap();
+    std::fs::write(dir.join(OLD_WINDOW_EXE), b"old window").unwrap();
     std::fs::write(dir.join(LEGACY_UNINSTALL), b"# script").unwrap();
     let key = b.t.sys.root.at(UNINSTALL_KEY);
     b.reg().set(&key, "DisplayVersion", "2.0.0+0ld0000-dirty").unwrap();
@@ -326,6 +328,7 @@ fn an_old_deploy_script_install_is_taken_over() {
     b.install(&b.v1.clone(), crate::starting_options(&b.t.sys))
         .unwrap();
     assert!(!dir.join(LEGACY_UNINSTALL).exists());
+    assert!(!dir.join(OLD_WINDOW_EXE).exists(), "the first window comes along no more");
     assert_eq!(b.read(APP_EXE), format!("app {V1}").repeat(1000));
     assert!(b.entry("UninstallString").unwrap().contains(SETUP_EXE));
     assert!(b.reg().get_dword(&key, "NoModify").is_none());
@@ -357,7 +360,7 @@ fn a_running_bolttorrent_is_asked_to_quit() {
     let exe = b.dir().join(APP_EXE);
     b.t.procs.add(501, &exe, Behaviour::QuitsWhenAsked);
     b.t.procs
-        .add(502, &b.dir().join(CLASSIC_EXE), Behaviour::ClosesOnWmClose);
+        .add(502, &b.dir().join(OLD_WINDOW_EXE), Behaviour::ClosesOnWmClose);
     b.install(&b.v2.clone(), crate::starting_options(&b.t.sys))
         .unwrap();
     let log = b.t.procs.log();
@@ -500,7 +503,7 @@ fn preparing_an_update_leaves_all_or_nothing() {
     b.install(&b.v1.clone(), Options::default()).unwrap();
     let before = b.files();
     b.t.sys.paths.setup_exe = v2.clone();
-    b.t.fs.fail_write_after("bolttorrent-classic.exe.new", 10, 112);
+    b.t.fs.fail_write_after(&format!("{NOTICES}.new"), 10, 112);
     assert!(crate::prepare(&b.t.sys, Some(&p), &req, &mut |_| {}).is_err());
     assert_eq!(b.files(), before);
 }
@@ -587,10 +590,10 @@ fn a_locked_file_rolls_the_update_back() {
     b.install(&b.v1.clone(), Options::default()).unwrap();
     let before_files = b.files();
     let before_reg = values(b.t.reg.dump());
-    // bolttorrent.exe is swapped first, then the classic window's exe is held by another program
-    b.t.fs.fail(Op::Rename, CLASSIC_EXE, 32);
+    // bolttorrent.exe is swapped first, then a file beside it is held by another program
+    b.t.fs.fail(Op::Rename, NOTICES, 32);
     let r = b.install(&b.v2.clone(), crate::starting_options(&b.t.sys));
-    assert!(matches!(&r, Err(SetupError::Locked { path }) if path.ends_with(CLASSIC_EXE)), "{r:?}");
+    assert!(matches!(&r, Err(SetupError::Locked { path }) if path.ends_with(NOTICES)), "{r:?}");
     assert_eq!(r.unwrap_err().exit_code(), crate::error::code::LOCKED);
     assert_eq!(b.read(APP_EXE), format!("app {V1}").repeat(1000));
     assert_eq!(b.files(), before_files, "no .new or .old file is left");
@@ -604,7 +607,7 @@ fn a_locked_file_rolls_the_update_back() {
 #[test]
 fn a_disk_that_fills_up_leaves_no_half_folder() {
     let mut b = Bench::new();
-    b.t.fs.fail_write_after(CLASSIC_EXE, 100, 112);
+    b.t.fs.fail_write_after(NOTICES, 100, 112);
     let r = b.install(&b.v1.clone(), Options::default());
     assert!(matches!(r, Err(SetupError::NoSpace { .. })), "{r:?}");
     assert!(!b.dir().exists());
@@ -674,7 +677,7 @@ fn a_shortcut_that_cannot_be_written_rolls_back() {
 fn repair_puts_back_only_what_changed() {
     let mut b = Bench::new();
     b.install(&b.v1.clone(), Options::default()).unwrap();
-    std::fs::write(b.dir().join(CLASSIC_EXE), b"scribbled").unwrap();
+    std::fs::write(b.dir().join(NOTICES), b"scribbled").unwrap();
     std::fs::remove_file(b.t.sys.paths.start_menu.join(SHORTCUT)).unwrap();
     b.reg().delete_tree(&b.t.sys.root.at(UNINSTALL_KEY)).unwrap();
     // bolttorrent.exe is intact: unpacking it again would hit this fault
@@ -683,8 +686,8 @@ fn repair_puts_back_only_what_changed() {
     let out = b
         .run(&v1, &Request::new(Action::Repair, no_options()))
         .unwrap();
-    assert_eq!(out.replaced, vec![CLASSIC_EXE.to_owned()], "the window says what it put back");
-    assert_eq!(b.read(CLASSIC_EXE), format!("classic {V1}").repeat(700));
+    assert_eq!(out.replaced, vec![NOTICES.to_owned()], "the window says what it put back");
+    assert_eq!(b.read(NOTICES), format!("notices {V1}").repeat(700));
     assert!(b.t.sys.paths.start_menu.join(SHORTCUT).exists());
     assert_eq!(b.entry("DisplayVersion").as_deref(), Some(V1));
     // the options stay as Windows has them, whatever was passed
@@ -972,7 +975,7 @@ fn the_maintenance_page_sees_what_is_in_place() {
         }
     );
     assert_eq!(state::installed_on(&b.t.sys, &inst), Some(state::today()));
-    std::fs::write(b.dir().join(CLASSIC_EXE), b"scribbled").unwrap();
+    std::fs::write(b.dir().join(NOTICES), b"scribbled").unwrap();
     std::fs::remove_file(b.t.sys.paths.start_menu.join(SHORTCUT)).unwrap();
     let s = state::status(&b.t.sys, &state::detect(&b.t.sys).unwrap());
     assert_eq!(s.files, Some(false));
