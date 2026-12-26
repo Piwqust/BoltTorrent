@@ -314,6 +314,8 @@ pub struct AppState {
     pub updates: crate::update::Updates,
     /// One import of settings at a time (`backup`).
     pub importing: Arc<tokio::sync::Mutex<()>>,
+    /// Torrents done and all of them, while qBittorrent's list is brought in (`qb_import`).
+    pub qb_running: Mutex<Option<(usize, usize)>>,
 }
 
 fn default_download_dir() -> String {
@@ -439,6 +441,7 @@ impl AppState {
             remote: crate::remote::Remote::new(&data_dir, route.clone()),
             plugins: crate::plugins::Plugins::load(&data_dir).with_route(route),
             importing: Arc::default(),
+            qb_running: Mutex::default(),
         }
     }
 
