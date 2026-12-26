@@ -285,10 +285,15 @@ fn raise_open_files() {
 /// Where several of these locks are held at once, they are taken in this order, or two threads
 /// wait for each other for good: `options_lock`, `moves_in_flight`, `op_lock`, `commits`,
 /// `peer_upload_samples`, `last_list`, `view`, `store`, `share_watch`, `metadata`, `seed_errors`,
-/// `telemetry`, `peer_detail_samples` or `rotation`, then `notice` and `blocklist`, or the
-/// queues of finished downloads (`placing`, `motw`, `move_failures`, `pending_moves`,
-/// `moving_soon`, `moving`, `move_shares`). `magnets` goes before `urls`; the others
-/// (`intake_load` too) are held alone.
+/// `telemetry`, `peer_detail_samples` or `rotation`, then `notice` and `blocklist`, or what is known
+/// of the checks (`verified`, `check_first`, `paused_checks`, `absent_files`, `has_fastresume`,
+/// `rechecks_due`, the two of `file_checks`), or the queues of finished downloads (`placing`,
+/// `motw`, `move_failures`, `pending_moves`, `moving_soon`, `moving`, `move_shares`). `magnets` goes
+/// before `urls`; the others (`intake_load` too) are held alone.
+///
+/// The looks over the whole list hold the most: `collect` has `store`, `metadata` and `telemetry`
+/// and takes one of the checks or of the queues at a time, `check_line` has five of the checks at
+/// once. Whoever holds one of those two groups takes nothing from before it (issue #88).
 ///
 /// The first four are waited for without a thread, and may be held while the disk works. From
 /// `peer_upload_samples` on nobody waits for the disk with one of them in hand (issue #87):

@@ -27,7 +27,7 @@ runtime, and goes on to its end also when nobody waits. `Shared`, behind it, is 
 | moving files | `engine/moves.rs`; finished downloads that wait `engine/moves/waiting.rs`; file by file `engine/moves/files.rs`; the journal `engine/moves/journal.rs` |
 | whose a file is (Air's are never a download's) | `engine/paths.rs` |
 | what is on the disk of a download | `disk.rs` (`DiskLayout`): names and endings `disk/naming.rs`, drives `disk/volume.rs`, reading and writing `disk/storage.rs` |
-| `seeds.json` and what it holds | `store.rs` (`Seed`, `EngineSettings`) |
+| `seeds.json` and what it holds | `store.rs` (`Seed`, `EngineSettings`); its way to the disk `store/writer.rs`, how a command changes it `engine/commits.rs`. Why it is one JSON file: [the decision](../../docs/decisions/0001-the-list-on-disk.md) |
 | charts, days, events | `telemetry.rs`, `trend.rs` |
 | the journal of torrents and peers | `engine/journal_api.rs` |
 | files from ordinary links | `engine/direct.rs`, `direct.rs` |
@@ -42,7 +42,8 @@ runtime, and goes on to its end also when nobody waits. `Shared`, behind it, is 
 | `moves_in_flight` | Read while files move or are deleted; the shutdown takes it for writing and so waits for them |
 | `view` | The sessions, the adapter's state. Changed only with `op_lock` held |
 | `store` | The list and the settings (`seeds.json`) |
-| `metadata`, `seed_errors`, `telemetry` and the rest | A piece of state each, held for a moment, never over `await` |
+| `commits` | One change of the list at a time, from the change until the disk has it, or until it is taken back. Held over `await` |
+| `metadata`, `seed_errors`, `telemetry` and the rest | A piece of state each, held for a moment, never over `await` and never while the disk is written |
 
 The order in which several are taken stands above `struct Shared`. Two traps:
 
@@ -54,8 +55,9 @@ The order in which several are taken stands above `struct Shared`. Two traps:
 
 * **Air never leaks.** Its session is bound to the adapter, and everything it asks (names, trackers, .torrent links) goes through
   that session. Its files are never renamed, moved or deleted.
-* **A change is saved or taken back.** `edit_settings` and `edit_seed` do it: change, save, and the old value again when the save
-  fails. `finish_action` ends a command: counters, queue, save, snapshot.
+* **A change is saved or taken back, and nobody waits for the disk with the list in hand.** `commit` (`engine/commits.rs`) does it,
+  and `edit_settings` and `edit_seed` on top of it: change, let go of the list, wait for the disk, and the old value again when the
+  save fails. Never `store.save()` in a command. `finish_action` ends a command: counters, queue, save, snapshot.
 * **`seeds.json` is flushed before it takes the old one's place** (`write_atomic`), and it is what decides after a cut-off move:
   the journal (`moves/journal.rs`) is written before the first file moves and deleted after the list is saved.
 * A new field of a saved record has `#[serde(default)]`; a saved field is never renamed.
