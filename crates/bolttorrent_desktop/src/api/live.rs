@@ -210,7 +210,7 @@ impl Backend for LiveBackend {
     }
 
     fn hide_events(&self, ids: Vec<u64>, hidden: bool) -> Call<u64> {
-        self.call(async move |s| s.hide_events(&ids, hidden))
+        self.call(async move |s| s.hide_events(&ids, hidden).await)
     }
 
     fn daily(&self) -> Call<DailyHistory> {

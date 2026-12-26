@@ -123,14 +123,14 @@ mod tests {
         let start = || Engine::start_offline(cfg.clone(), tun.clone(), tokio::runtime::Handle::current()).unwrap();
         let engine = start();
         let sh = &engine.shared;
-        let may = |sh: &Shared| sh.may_go_through(&tun.probe().unwrap());
-        assert!(may(sh), "the first one is the one that was chosen");
+        let may = async |sh: &Shared| sh.may_go_through(&tun.probe().unwrap()).await;
+        assert!(may(sh).await, "the first one is the one that was chosen");
         *tun.0.lock() = ([10, 8, 0, 77].into(), Some("Mullvad"));
-        assert!(may(sh));
+        assert!(may(sh).await);
 
         *tun.0.lock() = ([172, 16, 4, 9].into(), Some("Work"));
         for _ in 0..3 {
-            assert!(!may(sh));
+            assert!(!may(sh).await);
         }
         sh.publish();
         let snap = engine.snapshot();
@@ -144,20 +144,20 @@ mod tests {
         // An answer about one that is no longer there counts for nobody.
         *tun.0.lock() = ([172, 16, 4, 10].into(), Some("Other"));
         assert!(engine.allow_air_vpn(question.now.clone()).await.is_err());
-        assert!(!may(sh));
+        assert!(!may(sh).await);
         *tun.0.lock() = ([172, 16, 4, 9].into(), Some("Work"));
-        sh.remember_air_vpn(question.now).unwrap();
-        assert!(may(sh));
+        sh.remember_air_vpn(question.now).await.unwrap();
+        assert!(may(sh).await);
         assert_eq!(sh.view.lock().air_question, None);
         engine.shutdown().await;
         drop(engine);
 
         let engine = start();
-        assert!(may(&engine.shared), "it is remembered");
+        assert!(may(&engine.shared).await, "it is remembered");
         *tun.0.lock() = ([10, 8, 0, 6].into(), Some("Mullvad"));
-        assert!(may(&engine.shared), "and so is the first");
+        assert!(may(&engine.shared).await, "and so is the first");
         *tun.0.lock() = ([10, 8, 0, 6].into(), Some("Third"));
-        assert!(!may(&engine.shared));
+        assert!(!may(&engine.shared).await);
         engine.shutdown().await;
     }
 }

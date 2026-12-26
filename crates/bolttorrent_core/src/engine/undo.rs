@@ -474,11 +474,17 @@ impl Shared {
                 self.attach_ready(session, seed, Some(prepared), Vec::new(), false).await;
             }
         }
-        // They never left, as far as the journal is concerned.
-        self.telemetry.lock().hide_removals(&back);
+        self.hide_removals(back.clone()).await;
         batch.done.extend(back);
         self.settle(&sessions).await;
         Ok(())
+    }
+
+    /// They never left, as far as the journal is concerned.
+    pub(super) async fn hide_removals(&self, back: Vec<String>) {
+        let telemetry = self.telemetry.clone();
+        let hide = move || crate::telemetry::hide_removals(&telemetry, &back);
+        let _ = tokio::task::spawn_blocking(hide).await;
     }
 
     /// Whether a kept torrent can come back now, its names `taken` then; its files of ours are in
@@ -525,7 +531,7 @@ impl Engine {
     /// back: their time is over, they were added again, another download has their files.
     pub fn bring_back(&self, hashes: Vec<String>) -> Answer<Batch> {
         self.run(|sh| async move {
-            let (back, rest) = sh.bring_directs_back(hashes);
+            let (back, rest) = sh.bring_directs_back(hashes).await;
             let mut batch = Batch { done: back, ..Batch::default() };
             if !rest.is_empty() {
                 batch.join(sh.bring_torrents_back(rest).await?);

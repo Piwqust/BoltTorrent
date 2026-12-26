@@ -292,7 +292,9 @@ fn raise_open_files() {
 ///
 /// The first four are waited for without a thread, and may be held while the disk works. From
 /// `peer_upload_samples` on nobody waits for the disk with one of them in hand (issue #87):
-/// `commit` hands the list over and lets go of `store` before it waits.
+/// `commit` hands the list over and lets go of `store` before it waits. Whoever writes the chart's
+/// history or the journal holds `trend_file` or the journal's own lock (`telemetry::save_events`)
+/// and takes `telemetry` inside it, for a copy alone.
 struct Shared {
     cfg: Config,
     data_dir: PathBuf,
@@ -348,7 +350,8 @@ struct Shared {
     /// Full metainfo downloaded from each URL, including its tracker fields: from a preview to
     /// its add, so a one-time link is asked once.
     urls: Mutex<VecDeque<FetchedUrl>>,
-    telemetry: Mutex<Telemetry>,
+    /// Shared with the threads that write its journal to the disk.
+    telemetry: Arc<Mutex<Telemetry>>,
     /// Issue #37: what happened to the torrents and their peers, in both sessions; it outlives
     /// their restarts (`journal_api`).
     journal: Arc<librqbit::Journal>,
@@ -577,7 +580,7 @@ impl Engine {
             intake_magnet_slots: tokio::sync::Semaphore::new(MAGNET_LOOKUPS),
             magnets: Mutex::new(VecDeque::new()),
             urls: Mutex::new(VecDeque::new()),
-            telemetry: Mutex::new(telemetry),
+            telemetry: Arc::new(Mutex::new(telemetry)),
             journal,
             peer_memory,
             more_peers: Mutex::default(),

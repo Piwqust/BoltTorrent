@@ -41,8 +41,10 @@ impl Shared {
         self.look_for_more_peers(sessions.get(Kind::Intake));
         if changed {
             self.save_logged().await;
-        } else {
-            self.save_events();
+        } else if self.telemetry.lock().waits_for_a_save() {
+            // Not waited for: a slow disk would hold up whoever wants `op_lock`. What comes meanwhile is
+            // written by the next look.
+            self.write_events();
         }
         self.start_recoveries();
         self.start_pending_moves();
@@ -318,16 +320,26 @@ impl Shared {
 
     pub(super) async fn save(&self) -> anyhow::Result<()> {
         self.save_list().await?;
-        self.save_events();
+        self.save_events().await;
         Ok(())
     }
 
-    /// The journal is written again with the next change or second: that it could not be written
-    /// now (an antivirus holds the file) fails no command that worked.
-    pub(super) fn save_events(&self) {
-        if let Err(e) = self.telemetry.lock().save_events() {
-            tracing::warn!("Could not save events.json: {e:#}");
+    /// The journal is on the disk after this, or written again with the next change or second: that it
+    /// could not be written now (an antivirus holds the file) fails no command that worked.
+    pub(super) async fn save_events(&self) {
+        if self.telemetry.lock().is_unsaved() {
+            let _ = self.write_events().await;
         }
+    }
+
+    /// On a thread that may wait for the disk.
+    fn write_events(&self) -> JoinHandle<()> {
+        let telemetry = self.telemetry.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Err(e) = crate::telemetry::save_events(&telemetry) {
+                tracing::warn!("Could not save events.json: {e:#}");
+            }
+        })
     }
 
     /// Writes the chart's long history; blocks, so never on the tick.
@@ -440,5 +452,37 @@ mod tests {
         assert!(free && !tick.is_finished(), "the lock of the commands is held for the rows");
         drop(held);
         tick.await.unwrap();
+    }
+
+    /// Issue #87: the disk does not answer while events.json is written. The look of each second goes on and lets go of
+    /// `op_lock`; who has to know that the journal is saved, as the end of the process does, waits for the last of it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_journal_on_its_way_to_the_disk_holds_nobody_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = offline_in(dir.path());
+        let sh = engine.shared.clone();
+        let disk = crate::store::stalled::Stalled::writes_of(&dir.path().join("events.json"));
+        let look = async || {
+            let look = tokio::time::timeout(Duration::from_secs(10), sh.tick()).await;
+            look.expect("the look waited for the disk");
+            assert!(sh.op_lock.try_lock().is_ok());
+        };
+        sh.link_event(EventKind::AdapterLost, Kind::Air, "gone");
+        look().await;
+        disk.wait_for_a_write();
+        sh.link_event(EventKind::AdapterBack, Kind::Air, "back");
+        look().await;
+        assert_eq!(engine.events().len(), 2);
+        let last = tokio::spawn({
+            let sh = sh.clone();
+            async move { sh.save().await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!last.is_finished(), "the journal is not on the disk yet");
+        drop(disk);
+        last.await.unwrap().unwrap();
+        let saved = Telemetry::load(dir.path()).unwrap().events();
+        let texts: Vec<_> = saved.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, ["back", "gone"]);
     }
 }

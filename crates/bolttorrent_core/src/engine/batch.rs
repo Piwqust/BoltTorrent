@@ -377,7 +377,7 @@ impl Shared {
         self.decide(&sessions).await;
         // What the window hears next is what came of it.
         drop(ticket);
-        self.save_events();
+        self.save_events().await;
         self.publish();
         Ok(batch)
     }
@@ -478,7 +478,7 @@ impl Shared {
     /// After a command that has saved its change: the queue decides, the window hears of it.
     pub(super) async fn settle(&self, sessions: &Sessions) {
         self.decide(sessions).await;
-        self.save_events();
+        self.save_events().await;
         self.publish();
     }
 

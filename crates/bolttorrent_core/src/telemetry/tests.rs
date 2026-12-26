@@ -1,5 +1,7 @@
 use super::*;
+use crate::store::stalled::Stalled;
 use chrono::TimeZone;
+use std::{fs, thread, time::Duration};
 
 #[test]
 fn a_tick_tells_airs_part_and_the_peers_that_exchanged_data() {
@@ -178,17 +180,17 @@ fn a_download_stands_until_a_byte_comes_or_it_is_stopped() {
 #[test]
 fn clearing_journal_rows_hides_exactly_them_and_keeps_them_counted() {
     let dir = tempfile::tempdir().unwrap();
-    let mut t = Telemetry::load(dir.path()).unwrap();
+    let t = Mutex::new(Telemetry::load(dir.path()).unwrap());
     for _ in 0..2 {
-        t.record_event_at(EventKind::AdapterLost, None, "same", 10);
+        t.lock().record_event_at(EventKind::AdapterLost, None, "same", 10);
     }
-    let (before, rows) = t.journal();
-    t.record_event_at(EventKind::AdapterBack, None, "back", 11);
-    let after = t.hide_events(&[rows[0].0], true).unwrap();
+    let (before, rows) = t.lock().journal();
+    t.lock().record_event_at(EventKind::AdapterBack, None, "back", 11);
+    let after = hide_events(&t, &[rows[0].0], true).unwrap();
     assert!(after > before);
-    let (rev, kept) = t.journal();
+    let (rev, kept) = t.lock().journal();
     assert_eq!(rev, after);
-    assert_eq!(t.events().len(), 3);
+    assert_eq!(t.lock().events().len(), 3);
     let hidden: Vec<u64> = kept
         .iter()
         .filter(|(_, e)| e.hidden)
@@ -196,17 +198,17 @@ fn clearing_journal_rows_hides_exactly_them_and_keeps_them_counted() {
         .collect();
     assert_eq!(hidden, [rows[0].0]);
     // Only the return is news to the programs; the cleared row is not.
-    assert_eq!(t.events_since(before).1.len(), 1);
+    assert_eq!(t.lock().events_since(before).1.len(), 1);
     let back = Telemetry::load(dir.path()).unwrap().events();
     assert_eq!(back.len(), 3);
     assert_eq!(back.iter().filter(|e| e.hidden).count(), 1);
 
     // Cleared again: nothing to write, no new revision.
-    assert_eq!(t.hide_events(&[rows[0].0], true).unwrap(), after);
+    assert_eq!(hide_events(&t, &[rows[0].0], true).unwrap(), after);
     // «Отменить»: shown again, and the file is as an older BoltTorrent writes it.
-    t.hide_events(&[rows[0].0], false).unwrap();
-    assert!(t.events().iter().all(|e| !e.hidden));
-    assert!(t.events_since(after).1.is_empty());
+    hide_events(&t, &[rows[0].0], false).unwrap();
+    assert!(t.lock().events().iter().all(|e| !e.hidden));
+    assert!(t.lock().events_since(after).1.is_empty());
     let file = std::fs::read_to_string(dir.path().join("events.json")).unwrap();
     assert!(!file.contains("hidden"));
 }
@@ -214,14 +216,96 @@ fn clearing_journal_rows_hides_exactly_them_and_keeps_them_counted() {
 #[test]
 fn a_failed_clear_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let mut t = Telemetry::load(dir.path()).unwrap();
-    t.record_event_at(EventKind::CheckDone, None, "keep", 10);
-    let rev = t.events_rev();
-    std::fs::create_dir(&t.path).unwrap();
-    assert!(t.hide_events(&[rev], true).is_err());
-    assert_eq!(t.events_rev(), rev);
-    assert!(t.events().iter().all(|e| !e.hidden));
-    assert!(t.dirty);
+    let t = Mutex::new(Telemetry::load(dir.path()).unwrap());
+    t.lock().record_event_at(EventKind::CheckDone, None, "keep", 10);
+    let rev = t.lock().events_rev();
+    std::fs::create_dir(&t.lock().path).unwrap();
+    assert!(hide_events(&t, &[rev], true).is_err());
+    assert_eq!(t.lock().events_rev(), rev);
+    assert!(t.lock().events().iter().all(|e| !e.hidden));
+    assert!(t.lock().dirty);
+}
+
+/// Issue #87: the disk does not answer while the journal is written. It goes on: rows are read and come, and whoever
+/// writes or clears next waits for the first. The last copy taken is the one in the file.
+#[test]
+fn the_journal_goes_on_while_it_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = Arc::new(Mutex::new(Telemetry::load(dir.path()).unwrap()));
+    t.lock().record_event_at(EventKind::Added, None, "first", 10);
+    let first_row = t.lock().events_rev();
+    let disk = Stalled::writes_of(&dir.path().join("events.json"));
+    let save = || {
+        let t = t.clone();
+        thread::spawn(move || save_events(&t))
+    };
+    let first = save();
+    disk.wait_for_a_write();
+    {
+        let free = t.try_lock_for(Duration::from_secs(10));
+        let mut t = free.expect("the journal is locked for the disk");
+        assert!(t.is_unsaved() && !t.waits_for_a_save(), "somebody writes it already");
+        t.record_event_at(EventKind::CheckDone, None, "meanwhile", 11);
+        assert_eq!(t.events().len(), 2);
+    }
+    let cleared = {
+        let t = t.clone();
+        thread::spawn(move || hide_events(&t, &[first_row], true))
+    };
+    let last = save();
+    thread::sleep(Duration::from_millis(30));
+    assert!(!first.is_finished() && !cleared.is_finished() && !last.is_finished());
+    drop(disk);
+    first.join().unwrap().unwrap();
+    last.join().unwrap().unwrap();
+    assert!(cleared.join().unwrap().unwrap() > first_row + 1);
+    assert!(!t.lock().is_unsaved());
+    let back = Telemetry::load(dir.path()).unwrap().events();
+    let rows: Vec<_> = back.iter().map(|e| (e.text.as_str(), e.hidden)).collect();
+    assert_eq!(rows, [("meanwhile", false), ("first", true)]);
+}
+
+/// The disk refuses the journal in the end: what came meanwhile stays, nothing is cleared, and all of it is written
+/// when the disk works again.
+#[test]
+fn a_journal_the_disk_refuses_is_written_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("events.json");
+    let t = Arc::new(Mutex::new(Telemetry::load(dir.path()).unwrap()));
+    t.lock().record_event_at(EventKind::Added, None, "first", 10);
+    save_events(&t).unwrap();
+    let row = t.lock().events_rev();
+    for clears in [false, true] {
+        t.lock().dirty |= !clears;
+        let disk = Stalled::writes_of(&path);
+        let refused = {
+            let t = t.clone();
+            thread::spawn(move || match clears {
+                true => hide_events(&t, &[row], true).map(drop),
+                false => save_events(&t),
+            })
+        };
+        disk.wait_for_a_write();
+        t.lock().record_event_at(EventKind::CheckDone, None, "meanwhile", 11);
+        let rev = t.lock().events_rev();
+        // No file takes the place of a folder.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        drop(disk);
+        assert!(refused.join().unwrap().is_err());
+        assert_eq!(t.lock().events_rev(), rev);
+        assert!(t.lock().events().iter().all(|e| !e.hidden));
+        assert!(t.lock().waits_for_a_save(), "it is written again");
+        fs::remove_dir(&path).unwrap();
+        save_events(&t).unwrap();
+        let back = Telemetry::load(dir.path()).unwrap().events();
+        assert_eq!(back.len(), t.lock().events().len());
+    }
+    // One that was saved, and whose clearing was refused, is saved still.
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(hide_events(&t, &[row], true).is_err());
+    assert!(!t.lock().is_unsaved());
 }
 
 #[test]
@@ -255,7 +339,9 @@ fn dead_trackers_and_checks_do_not_empty_the_journal() {
     assert!(telemetry.events_since(u64::MAX).1.is_empty());
 
     // Read back in the same order.
-    telemetry.save_events().unwrap();
+    let telemetry = Mutex::new(telemetry);
+    save_events(&telemetry).unwrap();
+    let telemetry = telemetry.into_inner();
     let back = Telemetry::load(dir.path()).unwrap();
     let order = |t: &Telemetry| -> Vec<_> {
         let events = t.events();

@@ -44,7 +44,7 @@ impl Engine {
         if let Err(e) = on_its_way.and_then(|wait| wait()) {
             tracing::warn!("Could not save seeds.json: {e:#}");
         }
-        if let Err(e) = self.shared.telemetry.lock().save_events() {
+        if let Err(e) = crate::telemetry::save_events(&self.shared.telemetry) {
             tracing::warn!("Could not save events.json: {e:#}");
         }
         self.shared.save_trend();
