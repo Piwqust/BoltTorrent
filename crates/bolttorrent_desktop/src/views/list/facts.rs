@@ -5,7 +5,7 @@
 
 use crate::{
     api::{CheckPhase, Kind, StateName, Torrent},
-    format::{NB, bytes, clock, duration, percent, ratio, speed},
+    format::{NB, TimeLeft, bytes, clock, duration, percent, ratio, speed},
     i18n::{L, Lf, count},
     mark::{Mark, capital, mark},
     miles::{self, mile},
@@ -141,7 +141,8 @@ fn said(t: &Torrent) -> Option<Said> {
     if t.state == StateName::Error {
         // The whole of it where it fits, or its first sentence: never the beginning of a sentence whose end says what
         // to do.
-        let whole = line(t, None);
+        // Nothing is left to wait for: no time stands in it.
+        let whole = line(t, None, TimeLeft::default());
         let first = whole.split_once(". ").map(|(first, _)| first.to_owned());
         let brief = t.error.as_deref().map(error_brief);
         let forms = [Some(whole), first, brief].into_iter().flatten().map(|s| capital(&s)).collect();
@@ -236,9 +237,9 @@ pub(super) fn filled(t: &Torrent) -> f32 {
 
 /// What the bar goes to, at its right end: the time a download still takes, a seed's own limit, else its next
 /// milestone.
-pub(super) fn goal(t: &Torrent) -> Option<String> {
+pub(super) fn goal(t: &Torrent, left: TimeLeft) -> Option<String> {
     if t.state == StateName::Downloading {
-        let time = crate::format::eta(t.eta_secs.filter(|_| t.down_bps > 0)?);
+        let time = left.text(t.eta_secs.filter(|_| t.down_bps > 0)?);
         return Some(Lf!("{time} left", "ещё {time}"));
     }
     if !bar::whole(t) || t.ratio_limit == Some(0.) {
@@ -261,14 +262,14 @@ fn trimmed(limit: f64) -> String {
 }
 
 /// What the figure and the bar say in words.
-pub(super) fn bar_hint(t: &Torrent, now: u64) -> String {
+pub(super) fn bar_hint(t: &Torrent, now: u64, time_left: TimeLeft) -> String {
     if t.state != StateName::Downloading && (bar::whole(t) || !comes(t) || t.state.on_files() || share_unknown(t)) {
-        return super::row::bar_words(t);
+        return super::row::bar_words(t, time_left);
     }
     let left = t.selected_bytes.saturating_sub(t.progress_bytes);
     let (left, here, all) = (bytes(left), bytes(t.progress_bytes), bytes(t.selected_bytes));
     let how_much = match t.direct.as_ref().is_some_and(|d| !d.size_known) {
-        true => super::row::bar_words(t),
+        true => super::row::bar_words(t, time_left),
         false => Lf!("{here} of {all} is here, {left} to go", "Скачано {here} из {all}, осталось {left}"),
     };
     // A clock says it better than a count of hours.
@@ -441,6 +442,14 @@ mod tests {
         i18n::{Lang, own_lang, set_lang},
         views::list::sort::tests::torrent,
     };
+
+    fn goal(t: &Torrent) -> Option<String> {
+        super::goal(t, TimeLeft::default())
+    }
+
+    fn bar_hint(t: &Torrent, now: u64) -> String {
+        super::bar_hint(t, now, TimeLeft::default())
+    }
 
     const GB: u64 = 1 << 30;
 

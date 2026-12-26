@@ -1,6 +1,7 @@
 //! A torrent's state in a line: what it does, what it waits for, how it goes on.
 
 use super::*;
+use crate::format::TimeLeft;
 
 /// What was asked of a torrent and has not begun (issue #50): the engine is still at something else.
 /// As the details and Classic's Status column say it.
@@ -383,9 +384,9 @@ pub fn check_now(t: &Torrent) -> Option<(&'static str, String)> {
 }
 
 /// The second line of a list row. `queue_no` is the place in line among queued torrents.
-pub fn line(t: &Torrent, queue_no: Option<u32>) -> String {
+pub fn line(t: &Torrent, queue_no: Option<u32>, left: TimeLeft) -> String {
     if let Some(d) = t.direct.as_ref().filter(|_| t.state != StateName::Error) {
-        return file_line(t, d);
+        return file_line(t, d, left);
     }
     if let Some(asked) = t.asked {
         return format!("{} · {}", asked_low(asked), asked_after());
@@ -456,7 +457,7 @@ pub fn line(t: &Torrent, queue_no: Option<u32>) -> String {
             parts.push(of(t.progress_bytes, t.selected_bytes));
             parts.extend(rest_words(t));
             if let Some(eta) = t.eta_secs.filter(|_| t.down_bps > 0) {
-                let d = crate::format::eta(eta);
+                let d = left.text(eta);
                 parts.push(Lf!("{d} left", "ещё {d}"));
             }
             parts.push(peers(t));
@@ -522,7 +523,7 @@ pub fn line(t: &Torrent, queue_no: Option<u32>) -> String {
 }
 
 /// The line of a file from a link (issue #46): how much is here, and where it comes from.
-fn file_line(t: &Torrent, d: &DirectRow) -> String {
+fn file_line(t: &Torrent, d: &DirectRow, left: TimeLeft) -> String {
     let mut parts: Vec<String> = Vec::new();
     match t.state {
         StateName::Paused => parts.extend(Stop::of(t).filter(|s| *s != Stop::ByHand).map(|s| s.low().to_owned())),
@@ -537,7 +538,7 @@ fn file_line(t: &Torrent, d: &DirectRow) -> String {
     if let Some(again) = &d.retry {
         parts.push(asked_again(again));
     } else if let Some(eta) = t.eta_secs.filter(|_| t.state == StateName::Downloading && t.down_bps > 0) {
-        let time = crate::format::eta(eta);
+        let time = left.text(eta);
         parts.push(Lf!("{time} left", "ещё {time}"));
     }
     parts.push(d.host.clone());

@@ -133,9 +133,10 @@ impl DetailsView {
         if let Some(at) = t.finished_unix {
             link.push(Fact::new("pane-finished", L("Downloaded", "Скачан"), ago(at, now)));
         }
+        let time_left = self.model.read(cx).time_left();
         let left = match &d.retry {
             Some(r) => crate::present::asked_again(r),
-            None => t.eta_secs.filter(|_| running).map_or_else(dash, crate::format::eta),
+            None => t.eta_secs.filter(|_| running).map_or_else(dash, |secs| time_left.text(secs)),
         };
         let groups = vec![
             vec![

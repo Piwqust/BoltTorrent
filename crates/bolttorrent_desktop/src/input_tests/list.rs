@@ -705,7 +705,7 @@ fn a_download_says_that_its_files_are_moved(cx: &mut TestAppContext) {
     });
     let row = w.read(|m| m.torrent(&done).unwrap().clone());
     assert_eq!(row.state, StateName::Moving);
-    assert_eq!(crate::present::line(&row, None), "moving files · 43%");
+    assert_eq!(crate::present::line(&row, None, Default::default()), "moving files · 43%");
     assert!(crate::views::list::sort::passes(Kind::Intake, Filter::Done, &row));
     let share = crate::views::list::sort::share_of(&row).0;
     assert!((share - 0.43).abs() < 0.001, "the bar is the move's: {share}");

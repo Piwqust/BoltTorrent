@@ -21,7 +21,7 @@ use gpui_kit::{
 use crate::views::{popup::RightMenu as _, right};
 use crate::{
     api::{ContentHint, Kind, StateName, Torrent},
-    format::{bytes, decimal, duration, percent_sign, speed, when},
+    format::{TimeLeft, bytes, decimal, duration, percent_sign, speed, when},
     i18n::{L, Lf, lang},
     layout::{self, COL_GAP as GAP, COL_PAD as PAD, ClassicLayout, GroupBy, NAME_MIN, PaneDock, RowOpen},
     model::{Gate, SettingsSection, SortKey},
@@ -256,8 +256,8 @@ fn coarse_duration(secs: u64) -> String {
 
 /// A time left in a cell `w` px wide, as the details pane says it; a column too narrow for both
 /// units keeps the larger one.
-pub(crate) fn eta_in(secs: u64, w: f32, window: &Window) -> String {
-    let full = crate::format::eta(secs);
+pub(crate) fn eta_in(secs: u64, left: TimeLeft, w: f32, window: &Window) -> String {
+    let full = left.text(secs);
     if ui::figures_w(window, &full, theme::fs(12.5).as_f32()) <= w {
         full
     } else {
@@ -518,6 +518,7 @@ pub(crate) fn cell_text_of(
     c: Col,
     t: &Torrent,
     status: &str,
+    time_left: TimeLeft,
 ) -> (String, f32) {
     let running = matches!(t.state, StateName::Downloading | StateName::Seeding);
     match c {
@@ -565,7 +566,7 @@ pub(crate) fn cell_text_of(
         Col::Up if running => (speed(t.up_bps), 0.),
         Col::Down | Col::Up => ("—".to_owned(), 0.),
         Col::Eta => (
-            eta(t).map_or_else(|| no_eta(t).to_owned(), crate::format::eta),
+            eta(t).map_or_else(|| no_eta(t).to_owned(), |secs| time_left.text(secs)),
             0.,
         ),
         Col::Ratio => (two(crate::present::copies(t)), 0.),
@@ -1019,7 +1020,7 @@ impl ClassicView {
             let mut texts: Vec<(String, f32)> = m
                 .list_torrents()
                 .into_iter()
-                .map(|t| cell_text_of(&self.numbers, c, t, &ui::state_text(t, &look_of(t, &p))))
+                .map(|t| cell_text_of(&self.numbers, c, t, &ui::state_text(t, &look_of(t, &p)), m.time_left()))
                 .collect();
             // The widest is among the longest: thousands of rows are not measured for it.
             texts.sort_by_key(|x| std::cmp::Reverse(x.0.chars().count()));
@@ -1322,6 +1323,7 @@ impl ClassicView {
     ) -> AnyElement {
         let tk = tok(p);
         let now = super::unix_now();
+        let time_left = self.model.read(cx).time_left();
         let h = t.info_hash.clone();
         let id = |what: &str| SharedString::from(format!("cl-{what}-{h}"));
         let hov = anim::fade(
@@ -1521,7 +1523,7 @@ impl ClassicView {
                 }
                 Col::Eta => match eta(t) {
                     Some(s) => {
-                        div().min_w_0().truncate().child(eta_in(s, w, window)).into_any_element()
+                        div().min_w_0().truncate().child(eta_in(s, time_left, w, window)).into_any_element()
                     }
                     None => muted(no_eta(t).into()).into_any_element(),
                 },
@@ -1551,7 +1553,7 @@ impl ClassicView {
                     .children(t.tags.iter().map(|x| tag_chip(x, p)))
                     .into_any_element(),
                 Col::Left | Col::Downloaded | Col::Uploaded => {
-                    self.amount((c, &h), cell_text_of(&self.numbers, c, t, "").0, w, p, window)
+                    self.amount((c, &h), cell_text_of(&self.numbers, c, t, "", time_left).0, w, p, window)
                 }
                 Col::Tags
                 | Col::Tracker
@@ -1560,7 +1562,7 @@ impl ClassicView {
                 | Col::Finished
                 | Col::Seeding
                 | Col::Limits => {
-                    let text = cell_text_of(&self.numbers, c, t, "").0;
+                    let text = cell_text_of(&self.numbers, c, t, "", time_left).0;
                     let nothing = text == "—";
                     div()
                         .min_w_0()
@@ -2372,6 +2374,10 @@ mod tests {
     use crate::i18n::Lang;
     use super::*;
     use crate::views::list::sort::tests::torrent;
+
+    fn cell_text_of(numbers: &HashMap<String, usize>, c: Col, t: &Torrent, status: &str) -> (String, f32) {
+        super::cell_text_of(numbers, c, t, status, TimeLeft::default())
+    }
 
     #[test]
     fn every_column_measures_as_text() {

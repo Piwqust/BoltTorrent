@@ -21,7 +21,7 @@ use gpui_kit::{
 
 use crate::{
     api::{Kind, StateName, Torrent},
-    format::{NB, bytes, percent},
+    format::{NB, TimeLeft, bytes, percent},
     i18n::{L, Lf},
     layout::Column,
     model::SortKey,
@@ -169,7 +169,7 @@ impl ListView {
         if let Some(side) = plan.pic {
             self.ask_pictures(&f.rows[shown.clone()], side, window, cx);
         }
-        let look = Look { p, tips: !self.menu_open(), come: self.come(window, cx), holds: f.holds };
+        let look = Look { p, tips: !self.menu_open(), come: self.come(window, cx), holds: f.holds, left: self.model.read(cx).time_left() };
         let travel = self.travel(shown.start, &f.rows[shown.clone()], window, cx);
         self.shown.clear();
         let spare = |h: f32| (h > 0.).then(|| div().flex_shrink_0().h(px(h)));
@@ -493,7 +493,7 @@ impl ListView {
         // A hint says what the row could not, and why one stands (issue #39).
         let short = said.is_some_and(|s| shown.is_none_or(|(on, _)| on != s.forms[0]));
         let hint = match (short, crate::stops::hint(t)) {
-            (true, why) => Some([Some(line(t, None)), why].into_iter().flatten().collect::<Vec<_>>().join("\n")),
+            (true, why) => Some([Some(line(t, None, look.left)), why].into_iter().flatten().collect::<Vec<_>>().join("\n")),
             (false, why) => why,
         };
         let said = said.zip(shown);
@@ -575,7 +575,7 @@ impl ListView {
         };
         let taken = width(window, &num, FIGURE, FontWeight::SEMIBOLD) + SIGN_GAP + width(window, &sign, UNIT, FontWeight::MEDIUM);
         // What it goes to says less than how far it is: a narrow bar has the figure alone.
-        let goal = facts::goal(t).filter(|s| taken + 8. + width(window, s, UNIT, FontWeight::NORMAL) <= plan.way);
+        let goal = facts::goal(t, look.left).filter(|s| taken + 8. + width(window, s, UNIT, FontWeight::NORMAL) <= plan.way);
         let grown_to = look.come.map_or(1., |c| c.bar(nth));
         div()
             .id(SharedString::from(format!("row-bar-{h}")))
@@ -585,7 +585,7 @@ impl ListView {
             .flex_shrink_0()
             .col()
             .pb(px(BAR_AIR))
-            .when(look.tips, |d| d.tooltip(tip(facts::bar_hint(t, told.at))))
+            .when(look.tips, |d| d.tooltip(tip(facts::bar_hint(t, told.at, look.left))))
             .child(
                 div()
                     .flex()
@@ -816,6 +816,7 @@ struct Look<'a> {
     tips: bool,
     come: Option<Come>,
     holds: Holds,
+    left: TimeLeft,
 }
 
 /// The widest things of the list so far, which `list` it is.
@@ -981,19 +982,19 @@ fn total(t: &Torrent, told: &Told, w: f32, look: &Look) -> Stateful<Div> {
 }
 
 /// What the bar of a torrent says in words, in the table too.
-pub(super) fn bar_words(t: &Torrent) -> String {
+pub(super) fn bar_words(t: &Torrent, left: TimeLeft) -> String {
     if bar::whole(t) && t.state != StateName::Error {
         crate::miles::title(t, crate::model::unix_now())
     } else {
-        progress_title(t)
+        progress_title(t, left)
     }
 }
 
 /// How much of a download is here, or what its check or its error says.
-fn progress_title(t: &Torrent) -> String {
+fn progress_title(t: &Torrent, left: TimeLeft) -> String {
     // A check is no share of the pieces here: its line says how far it is, or why it waits.
     if t.state.on_files() || share_unknown(t) {
-        return line(t, None);
+        return line(t, None, left);
     }
     let share = percent(share_of(t).0);
     Lf!("{share} of it is here", "Скачано {share}")
