@@ -45,10 +45,10 @@ items into the signed update file. -->
 
 - The signs of pause, play and fast forward are solid everywhere: the outlined pause was four thin lines.
 - The marks of the milestones are alive: point at the sprout, the tree, the grove or the flag, and it sways as in a light wind that comes
-  from the side of your pointer. The trees of a grove sway one after the other.
+  from the side of your pointer. The trees of a grove sway one after the other, and now and then a leaf comes down.
 - Icons no longer jump one after another as the pointer goes over them. Only a few move, softly and each in its own way, when you stop on
-  them: the needle of the speed gauge swings over, the gear turns by a tooth, the telescope looks up, something falls into the tray of
-  Downloads. With animations off nothing moves.
+  them: the needle of the speed gauge swings over, the gear turns, waves run out from the RSS sign, the telescope looks up, something
+  falls into the tray of Downloads. With animations off nothing moves.
 - On Windows an update no longer takes the window away. It stays where it is while the files change, and the new version takes its place:
   the same size, tab, torrent, filters, search and scroll, the same page of Settings. A window in the tray stays in the tray. You will see it
   from the update after this one.
