@@ -1565,7 +1565,7 @@ impl Backend for DemoBackend {
                 .iter()
                 .map(|f| (f.id.clone(), f.url.clone()))
                 .collect();
-            bolttorrent_services::rules_from_qb(&json, &feeds)
+            bolttorrent_services::rules_from_qb(&json, &feeds, &Default::default())
         })
     }
 

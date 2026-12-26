@@ -1,5 +1,12 @@
 use super::*;
-use crate::rss::{PreviewItem, RssOptions, rule_preview};
+use crate::rss::{PreviewItem, RssOptions};
+
+/// One for all of these: a name takes a while to make ready, and they make many.
+static NAMES: std::sync::LazyLock<RuleNames> = std::sync::LazyLock::new(RuleNames::default);
+
+fn rule_preview(rule: &Rule, options: &RssOptions, items: &[PreviewItem]) -> anyhow::Result<Vec<String>> {
+    crate::rss::rule_preview(rule, options, items, &NAMES)
+}
 
 /// The kind in a few letters: "s1e4", "s1e4-6", "S1", "S1-3", "w1:1-8", "n5", "date", "version", "-".
 fn short(k: Kind) -> String {
@@ -123,7 +130,7 @@ fn a_rule_takes_the_title_it_was_made_of() {
         let r = parse(title);
         for on in [true, false] {
             for from in r.starts().into_iter().filter(|s| *s != Start::Next) {
-                let rule = r.rule(&r.name, &vec![on; r.marks.len()], from);
+                let rule = r.rule(&r.name, &vec![on; r.marks.len()], from, &NAMES);
                 if rule.must_contain.is_empty() {
                     continue;
                 }
@@ -144,7 +151,7 @@ fn a_rule_takes_the_title_it_was_made_of() {
 fn a_rule_takes_the_next_ones_and_nothing_else() {
     let check = |title: &str, from: Start, yes: &[&str], no: &[&str]| {
         let r = parse(title);
-        let rule = r.rule(&r.name, &r.usual_marks(&[]), from);
+        let rule = r.rule(&r.name, &r.usual_marks(&[]), from, &NAMES);
         for t in yes {
             assert!(takes(&rule, t), "{title:?} takes {t:?}: {:?} {:?}", rule.must_contain, rule.episode_filter);
         }
@@ -245,7 +252,7 @@ fn a_rule_leaves_what_only_contains_its_name() {
     let mut wrong = Vec::new();
     for (title, from, yes, no) in table {
         let r = parse(title);
-        let rule = r.rule(&r.name, &r.usual_marks(&[]), *from);
+        let rule = r.rule(&r.name, &r.usual_marks(&[]), *from, &NAMES);
         let said = format!("{title:?}: {:?} {:?}", rule.must_contain, rule.episode_filter);
         wrong.extend(yes.iter().chain([title]).filter(|t| !takes(&rule, t)).map(|t| format!("{said}\n   leaves {t:?}")));
         wrong.extend(no.iter().filter(|t| takes(&rule, t)).map(|t| format!("{said}\n   takes {t:?}")));
@@ -257,7 +264,7 @@ fn a_rule_leaves_what_only_contains_its_name() {
 #[test]
 fn an_episode_of_another_series_is_not_remembered() {
     let r = parse("Ted.S01E04.1080p.WEB-DL");
-    let rule = r.rule(&r.name, &r.usual_marks(&[]), Start::Next);
+    let rule = r.rule(&r.name, &r.usual_marks(&[]), Start::Next, &NAMES);
     let item = |id, title, when| PreviewItem { id, feed_id: "f", title, when };
     let feed = [item("1", "Wanted.S01E05.1080p.WEB-DL", 1), item("2", "Ted.S01E05.1080p.WEB-DL", 2)];
     assert_eq!(rule_preview(&rule, &RssOptions::default(), &feed).unwrap(), ["2"]);
@@ -268,7 +275,7 @@ fn an_episode_of_another_series_is_not_remembered() {
 fn a_rule_has_a_name() {
     let r = parse("Ted.S01E04.1080p.WEB-DL");
     for name in ["", "  ", "...", "\""] {
-        let rule = r.rule(name, &r.usual_marks(&[]), Start::This);
+        let rule = r.rule(name, &r.usual_marks(&[]), Start::This, &NAMES);
         assert_eq!((rule.name.as_str(), rule.must_contain.as_str(), rule.enabled), ("", "", false), "{name:?}");
     }
 }
@@ -282,13 +289,13 @@ fn an_episode_is_taken_once() {
         ("The Daily Thing 2026.12.11 1080p WEB", "The Daily Thing 2026.12.11 1080p HDTV"),
     ] {
         let r = parse(a);
-        let rule = r.rule(&r.name, &r.usual_marks(&[]), Start::This);
+        let rule = r.rule(&r.name, &r.usual_marks(&[]), Start::This, &NAMES);
         assert!(rule.smart_filter);
         let item = |id, title, when| PreviewItem { id, feed_id: "f", title, when };
         let got = rule_preview(&rule, &options, &[item("1", a, 1), item("2", b, 2)]).unwrap();
         assert_eq!(got, ["1"], "{a}");
     }
-    assert!(!parse("Open Movie 1920x1080 x264").rule("Open Movie", &[], Start::All).smart_filter);
+    assert!(!parse("Open Movie 1920x1080 x264").rule("Open Movie", &[], Start::All, &NAMES).smart_filter);
 }
 
 /// A mark counts from the start when the feed gives the same episode with it and without it.
@@ -315,12 +322,12 @@ fn marks_that_tell_twins_apart_are_on() {
 #[test]
 fn a_name_changed_by_hand_is_looked_for_as_typed() {
     let r = parse("Open Movie S01E04 1080p WEB");
-    let rule = r.rule(" Open ", &[true, false], Start::Next);
+    let rule = r.rule(" Open ", &[true, false], Start::Next, &NAMES);
     assert_eq!((rule.name.as_str(), rule.must_contain.as_str()), ("Open", "\"Open\" 1080p"));
     assert_eq!(rule.episode_filter, "1x5-;");
     // The end of the title's own name: what the site wrote before it stays with it.
     let r2 = parse("www.site.org - Ted.S01E04.1080p");
-    let rule = r2.rule("Ted", &[true], Start::This);
+    let rule = r2.rule("Ted", &[true], Start::This, &NAMES);
     assert_eq!((rule.name.as_str(), takes(&rule, "www.site.org - Ted.S01E05.1080p")), ("Ted", true));
     assert!(!takes(&rule, "www.site.org - Wanted.S01E05.1080p"));
     assert_eq!(r.episode(Start::This).as_deref(), Some("S01E04"));
@@ -340,7 +347,7 @@ fn odd_titles_do_no_harm() {
     for t in odd {
         let r = parse(t);
         for from in r.starts() {
-            let rule = r.rule(&r.name, &vec![true; r.marks.len()], from);
+            let rule = r.rule(&r.name, &vec![true; r.marks.len()], from, &NAMES);
             let _ = takes(&rule, t);
         }
         r.usual_marks(std::slice::from_ref(&r));

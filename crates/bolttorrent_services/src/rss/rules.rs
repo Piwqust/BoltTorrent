@@ -62,18 +62,18 @@ impl Rule {
 }
 
 /// Checks a "must contain" / "must not contain" box (plain words or `/regex/`).
-pub fn validate_pattern(text: &str, what: &str) -> anyhow::Result<()> {
-    Expr::new(text, false, what).map(|_| ())
+pub fn validate_pattern(text: &str, what: &str, names: &RuleNames) -> anyhow::Result<()> {
+    Expr::new(text, false, what, names).map(|_| ())
 }
 
 /// Checks a box as the rule reads it.
-pub fn validate_expr(text: &str, use_regex: bool, what: &str) -> anyhow::Result<()> {
-    Expr::new(text, use_regex, what).map(|_| ())
+pub fn validate_expr(text: &str, use_regex: bool, what: &str, names: &RuleNames) -> anyhow::Result<()> {
+    Expr::new(text, use_regex, what, names).map(|_| ())
 }
 
 /// Checks everything a rule says: its boxes and its episode filter.
-pub fn validate_rule(rule: &Rule) -> anyhow::Result<()> {
-    Matcher::new(rule).map(|_| ())
+pub fn validate_rule(rule: &Rule, names: &RuleNames) -> anyhow::Result<()> {
+    Matcher::new(rule, names).map(|_| ())
 }
 
 pub(super) struct Matcher {
@@ -84,14 +84,14 @@ pub(super) struct Matcher {
 }
 
 impl Matcher {
-    pub(super) fn new(rule: &Rule) -> anyhow::Result<Self> {
+    pub(super) fn new(rule: &Rule, names: &RuleNames) -> anyhow::Result<Self> {
         if !rss_match::valid_episode_filter(&rule.episode_filter) {
             bail!("The episode filter is not valid: write it like 1x2;8-15;5;30-;");
         }
         Ok(Self {
             feeds: rule.feeds.clone(),
-            contain: Expr::new(&rule.must_contain, rule.use_regex, "Must contain")?,
-            not_contain: Expr::new(&rule.must_not_contain, rule.use_regex, "Must not contain")?,
+            contain: Expr::new(&rule.must_contain, rule.use_regex, "Must contain", names)?,
+            not_contain: Expr::new(&rule.must_not_contain, rule.use_regex, "Must not contain", names)?,
             episodes: rule.episode_filter.trim().to_owned(),
         })
     }
@@ -116,10 +116,10 @@ pub(super) struct Judge<'a> {
 }
 
 impl<'a> Judge<'a> {
-    pub(super) fn new(rule: &'a Rule) -> anyhow::Result<Self> {
+    pub(super) fn new(rule: &'a Rule, names: &RuleNames) -> anyhow::Result<Self> {
         Ok(Self {
             rule,
-            m: Matcher::new(rule)?,
+            m: Matcher::new(rule, names)?,
             last: rule.last_match,
             prev: rule.previously_matched.clone(),
         })
@@ -181,7 +181,7 @@ impl Rss {
                 r.name = format!("Rule {}", n + 1);
             }
             if r.enabled {
-                Matcher::new(&r).with_context(|| format!("Rule \"{}\"", r.name))?;
+                Matcher::new(&r, &self.names).with_context(|| format!("Rule \"{}\"", r.name))?;
             }
             if !r.has_no_feeds() {
                 r.feeds.retain(|f| f != NO_FEEDS);
@@ -264,7 +264,7 @@ impl Rss {
                 when: i.when(),
             })
             .collect();
-        rule_preview(rule, &d.options, &items)
+        rule_preview(rule, &d.options, &items, &self.names)
     }
 
     pub(super) fn enabled_ids(&self) -> Vec<String> {
@@ -284,9 +284,10 @@ pub fn rule_preview(
     rule: &Rule,
     options: &RssOptions,
     items: &[PreviewItem],
+    names: &RuleNames,
 ) -> anyhow::Result<Vec<String>> {
     let smart = SmartFilter::new(&options.smart_filters)?;
-    let mut judge = Judge::new(rule)?;
+    let mut judge = Judge::new(rule, names)?;
     let mut sorted: Vec<&PreviewItem> = items.iter().collect();
     sorted.sort_by_key(|i| i.when);
     let mut hits: Vec<String> = sorted

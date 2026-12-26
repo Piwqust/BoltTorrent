@@ -94,7 +94,7 @@ pub use rss::{
 };
 pub use rss::{NO_FEEDS, RssCarried, RssFeed, RssItem, Rule, validate_pattern};
 pub use rss_match::{
-    DEFAULT_SMART_FILTERS, has_name as rule_has_name, matches_episode_filter,
+    DEFAULT_SMART_FILTERS, RuleNames, has_name as rule_has_name, matches_episode_filter,
     name_of as rule_name_of, valid_episode_filter, validate_smart_filters, words_of as rule_words,
 };
 pub use rss_qb::{export as rules_to_qb, import as rules_from_qb};

@@ -11,7 +11,7 @@ use regex::Regex;
 
 use crate::{
     rss::{RULE_SYNTAX, Rule},
-    rss_match::{Expr, SmartFilter, default_smart_filters, matches_episode_filter, quoted},
+    rss_match::{Expr, RuleNames, SmartFilter, default_smart_filters, matches_episode_filter, quoted},
 };
 
 /// What a mark of a title is about.
@@ -567,7 +567,7 @@ impl Release {
     }
 
     /// The words of a rule that hold it to the name `typed`.
-    fn held(&self, typed: &str) -> Vec<String> {
+    fn held(&self, typed: &str, names: &RuleNames) -> Vec<String> {
         // The end of the title's own name: a site wrote something before it, which stays.
         let own = words(&self.name).ends_with(&words(typed));
         let name = quoted(if own { &self.name } else { typed });
@@ -578,7 +578,7 @@ impl Release {
             None => vec![name],
         };
         // A title whose name could not be told from the rest is still what the rule is made of.
-        let reads = |w: &String| Expr::new(w, false, "").is_ok_and(|e| e.any(&self.title));
+        let reads = |w: &String| Expr::new(w, false, "", names).is_ok_and(|e| e.any(&self.title));
         match own && !held.iter().all(reads) {
             true => vec![mask(typed)],
             false => held,
@@ -588,12 +588,12 @@ impl Release {
     /// The rule that takes the releases like this one. `name`: as the user left it (this one's
     /// name: the title's own words); `picked`: the marks it keeps to, by their places in `marks`.
     /// Without a name it is no rule: it has neither a name nor words, and is off.
-    pub fn rule(&self, name: &str, picked: &[bool], from: Start) -> Rule {
+    pub fn rule(&self, name: &str, picked: &[bool], from: Start, names: &RuleNames) -> Rule {
         let name = name.trim();
         if quoted(name).is_empty() {
             return Rule { syntax: RULE_SYNTAX, ..Default::default() };
         }
-        let mut words = self.held(name);
+        let mut words = self.held(name, names);
         let season = if from == Start::All { &self.season_any } else { &self.season };
         words.extend(season.clone().or_else(|| self.season_any.clone()));
         let on = self.marks.iter().zip(picked.iter().chain(std::iter::repeat(&false)));

@@ -53,7 +53,7 @@ impl RssView {
             let call = this.update(cx, |this, cx| {
                 let d = this.draft.as_ref().filter(|_| this.asked == n)?;
                 let feeds = if d.search.is_some() { vec!["new".into()] } else { d.rule.feeds.clone() };
-                let bad = validate(&crate::api::RssRule { enabled: true, name: "x".into(), feeds, ..d.rule.clone() });
+                let bad = validate(&crate::api::RssRule { enabled: true, name: "x".into(), feeds, ..d.rule.clone() }, &this.names);
                 // What cannot be read, and what would take everything, is not asked.
                 if bad.any() || d.nameless() {
                     this.matches = Some((d.rule.clone(), Vec::new()));
@@ -74,7 +74,7 @@ impl RssView {
                         .collect();
                     let rule = crate::api::RssRule { feeds: Vec::new(), ..d.rule.clone() };
                     let options = this.options.clone().unwrap_or_default();
-                    let ids = bolttorrent_services::rule_preview(&rule, &options, &items).unwrap_or_default();
+                    let ids = bolttorrent_services::rule_preview(&rule, &options, &items, &this.names).unwrap_or_default();
                     this.matches = Some((d.rule.clone(), ids));
                     cx.notify();
                     return None;
@@ -135,7 +135,7 @@ impl RssView {
             let e = match d.search {
                 _ if d.nameless() => return true,
                 Some(_) => return false,
-                None => validate(&d.rule),
+                None => validate(&d.rule, &self.names),
             };
             e.must.is_some() || e.not.is_some() || e.episodes.is_some()
         });

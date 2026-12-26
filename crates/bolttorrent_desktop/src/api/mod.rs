@@ -19,7 +19,7 @@ use std::{path::PathBuf, sync::Arc};
 use futures::future::BoxFuture;
 
 pub use bolttorrent_core::{Batch, CompleteFile, CompleteReport, TorrentMeta};
-pub use bolttorrent_services::SearchScope;
+pub use bolttorrent_services::{RuleNames, SearchScope};
 pub use dir_look::DirLook;
 pub use remote::{RemoteApi, RemoteCall};
 pub use types::*;
@@ -440,6 +440,10 @@ pub trait Backend: Send + Sync + 'static {
     fn rss_rules_to_qb(&self, rules: Vec<RssRule>) -> Call<String>;
     /// Rules read from qBittorrent's JSON (not saved until the rules are).
     fn rss_rules_from_qb(&self, json: String) -> Call<Vec<RssRule>>;
+    /// What reads the names in quotation marks of the rules: the engine's own, so that none is made ready twice.
+    fn rule_names(&self) -> Arc<RuleNames> {
+        Arc::default()
+    }
     // ---- search plugins (qBittorrent's search engine) ----------------------------------------
     /// Python, the installed plugins and the search settings (`fresh_python` looks for Python
     /// again).

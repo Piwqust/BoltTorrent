@@ -2,7 +2,7 @@
 //! written, which has a page of its own (`rule_editor`, `more_like`) and is kept only with that
 //! page's button: a rule that is kept starts downloading at once.
 
-use bolttorrent_services::release::Release;
+use bolttorrent_services::{RuleNames, release::Release};
 use gpui_kit::{
     AnyElement, AsyncApp, ClickEvent, Context, Div, FontWeight, InteractiveElement as _,
     IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _, PathPromptOptions,
@@ -142,7 +142,7 @@ impl RuleErr {
 
 /// What keeps a rule from being kept. One that is off may keep an expression that cannot be read
 /// here (it came from qBittorrent): its box says so.
-pub(super) fn validate(r: &RssRule) -> RuleErr {
+pub(super) fn validate(r: &RssRule, names: &RuleNames) -> RuleErr {
     let wide = r.enabled && r.feeds.is_empty() && r.must_contain.trim().is_empty() && r.episode_filter.trim().is_empty();
     RuleErr {
         name: r.name.trim().is_empty().then(|| {
@@ -152,7 +152,7 @@ pub(super) fn validate(r: &RssRule) -> RuleErr {
             )
             .to_owned()
         }),
-        must: expr_error(&r.must_contain, r.use_regex).filter(|_| r.enabled).or_else(|| {
+        must: expr_error(&r.must_contain, r.use_regex, names).filter(|_| r.enabled).or_else(|| {
             wide.then(|| {
                 L(
                     "Without words it would download everything from every feed. Write a word or choose the feeds.",
@@ -161,15 +161,15 @@ pub(super) fn validate(r: &RssRule) -> RuleErr {
                 .to_owned()
             })
         }),
-        not: expr_error(&r.must_not_contain, r.use_regex).filter(|_| r.enabled),
+        not: expr_error(&r.must_not_contain, r.use_regex, names).filter(|_| r.enabled),
         episodes: episode_error(&r.episode_filter).filter(|_| r.enabled),
     }
 }
 
 /// An expression or an episode filter of the rule cannot be read here.
-fn unreadable(r: &RssRule) -> bool {
-    expr_error(&r.must_contain, r.use_regex).is_some()
-        || expr_error(&r.must_not_contain, r.use_regex).is_some()
+fn unreadable(r: &RssRule, names: &RuleNames) -> bool {
+    expr_error(&r.must_contain, r.use_regex, names).is_some()
+        || expr_error(&r.must_not_contain, r.use_regex, names).is_some()
         || episode_error(&r.episode_filter).is_some()
 }
 
@@ -319,7 +319,7 @@ impl RssView {
     fn turn_rule(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
         let Some(r) = self.rule_by(id) else { return };
         let next = RssRule { enabled: on, ..r.clone() };
-        let err = validate(&next);
+        let err = validate(&next, &self.names);
         if on && err.any() {
             let mut d = Draft::new(next, Some(r));
             d.err = err;
@@ -433,7 +433,7 @@ impl RssView {
     /// The page's button: the rule is kept, and what it takes now is downloaded.
     pub(super) fn save_draft(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.draft.as_mut() else { return };
-        d.err = validate(&d.rule);
+        d.err = validate(&d.rule, &self.names);
         // Without a name nothing else of the page counts, and its box is on it.
         if d.err.name.is_some() && d.like.is_some() {
             self.focus_next = Some(Field::Like);
@@ -643,7 +643,7 @@ impl RssView {
     fn take_imported(&mut self, on: bool, cx: &mut Context<Self>) {
         let Some(mut rules) = self.imported.take() else { return };
         for r in &mut rules {
-            let whole = !validate(&RssRule { enabled: true, ..r.clone() }).any();
+            let whole = !validate(&RssRule { enabled: true, ..r.clone() }, &self.names).any();
             r.enabled &= on && whole;
         }
         let mut next = self.rules.clone().unwrap_or_default();
@@ -814,7 +814,7 @@ impl RssView {
 
     fn rule_row(&self, i: usize, r: &RssRule, window: &mut Window, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (a, b, c, d) = (r.id.clone(), r.id.clone(), r.id.clone(), r.id.clone());
-        let (on, broken) = (r.enabled, unreadable(r));
+        let (on, broken) = (r.enabled, unreadable(r, &self.names));
         let (hover, press) = (p.raise, p.raise_3);
         let name = match r.name.trim() {
             "" => L("Unnamed rule", "Правило без названия").to_owned(),
@@ -960,7 +960,7 @@ impl RssView {
         let free = |x: &&crate::api::RssItem| {
             let episode = matches!(release(&x.title).kind, bolttorrent_services::release::Kind::Episodes { .. });
             let feeds = [x.feed_id.clone()];
-            episode && !x.downloaded && !self.rules.iter().flatten().any(|r| takes(r, &x.title, &feeds))
+            episode && !x.downloaded && !self.rules.iter().flatten().any(|r| takes(r, &x.title, &feeds, &self.names))
         };
         let found = self.items.iter().find(free);
         if let Some(id) = found.map(|x| x.id.clone()) {
@@ -1007,6 +1007,10 @@ pub(super) fn note(color: gpui_kit::Hsla, g: char, text: impl Into<SharedString>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn validate(r: &RssRule) -> RuleErr {
+        super::validate(r, &RuleNames::default())
+    }
     use crate::i18n::{Lang, own_lang, set_lang};
 
     fn rule(name: &str, must: &str, not: &str) -> RssRule {
@@ -1033,7 +1037,7 @@ mod tests {
         assert!(!validate(&RssRule { feeds: vec!["f".into()], ..rule("Mine", "", "") }).any());
         // Switched off, it keeps its expression.
         let off = RssRule { enabled: false, ..broken };
-        assert!(!validate(&off).any() && unreadable(&off));
+        assert!(!validate(&off).any() && unreadable(&off, &RuleNames::default()));
         assert!(validate(&RssRule { episode_filter: "s1e2".into(), ..rule("E", "x", "") }).episodes.is_some());
     }
 

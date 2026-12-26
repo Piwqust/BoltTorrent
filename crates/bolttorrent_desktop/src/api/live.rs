@@ -1125,6 +1125,10 @@ impl Backend for LiveBackend {
         self.call(async move |s| s.rss_rules_from_qb(&json))
     }
 
+    fn rule_names(&self) -> Arc<RuleNames> {
+        self.services.rule_names()
+    }
+
     fn search_plugins(&self, fresh_python: bool) -> Call<PluginsView> {
         self.call(async move |s| Ok(s.search_plugins(fresh_python).await))
     }
