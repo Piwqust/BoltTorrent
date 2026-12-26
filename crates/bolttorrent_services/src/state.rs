@@ -217,7 +217,8 @@ struct Saved {
     behaviour: Option<crate::behaviour::WindowBehaviour>,
 }
 
-/// Serialises every read-modify-write of `window.json` across `AppState` and `Prefs`.
+/// Serialises every read-modify-write of `window.json` across `AppState` and `Prefs`. One for the process: the file has
+/// two writers, the services and the window, and two `Services` with a file each only wait here for one another's write.
 static WINDOW_JSON_LOCK: Mutex<()> = Mutex::new(());
 
 /// Atomically updates `window.json` while keeping every unknown key intact. Fails instead of
