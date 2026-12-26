@@ -102,7 +102,7 @@ impl ClassicView {
         let mut items = vec![Pop::Title(L("Search with conditions", "Поиск с условиями"))];
         for (what, q) in query::examples() {
             items.push(Pop::item(format!("{what}   {q}"), None, move |this, window, cx| {
-                let now = this.model.read(cx).search.trim_end().to_owned();
+                let now = this.model.read(cx).list.search.trim_end().to_owned();
                 // One that waits for its word keeps the caret right after the colon.
                 let end = if q.ends_with(':') { "" } else { " " };
                 let gap = if now.is_empty() { "" } else { " " };
@@ -530,7 +530,7 @@ impl ClassicView {
         if let Some(s) = &self.search {
             return s.clone();
         }
-        let initial = self.model.read(cx).search.clone();
+        let initial = self.model.read(cx).list.search.clone();
         let state = cx.new(|cx| {
             let mut s = InputState::new(window, cx).placeholder(placeholder());
             if !initial.is_empty() {
@@ -543,7 +543,7 @@ impl ClassicView {
                 if matches!(ev, InputEvent::Change) {
                     let v = state.read(cx).value().to_string();
                     this.model.update(cx, |m, cx| {
-                        if m.search != v {
+                        if m.list.search != v {
                             m.set_search(v, cx)
                         }
                     });
@@ -558,7 +558,7 @@ impl ClassicView {
                 let Some(state) = this.search.clone() else {
                     return;
                 };
-                let want = model.read(cx).search.clone();
+                let want = model.read(cx).list.search.clone();
                 let relabel = this.search_lang != Some(lang());
                 this.search_lang = Some(lang());
                 state.update(cx, |s, cx| {

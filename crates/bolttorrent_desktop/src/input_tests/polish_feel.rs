@@ -265,7 +265,7 @@ fn a_removal_is_taken_back(cx: &mut TestAppContext) {
     w.keys("escape");
     w.keys("ctrl-z");
     w.tick_until("both are back", |w| w.read(list) == before);
-    w.tick_until("picked", |w| w.read(|m| m.picked.len() == 2));
+    w.tick_until("picked", |w| w.read(|m| m.list.picked.len() == 2));
     w.keys("ctrl-z");
     w.run_ms(300);
     assert_eq!(w.read(list), before, "nothing is left to bring back");

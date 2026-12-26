@@ -11,7 +11,7 @@ use crate::{
 };
 
 fn picked(w: &mut Win) -> Vec<String> {
-    w.read(|m| m.picked.clone())
+    w.read(|m| m.list.picked.clone())
 }
 
 pub(super) fn populate(w: &mut Win, count: usize) {
@@ -232,7 +232,7 @@ fn filtering_keeps_commands_on_visible_rows_only(cx: &mut TestAppContext) {
         w.keys("escape");
         w.keys("ctrl-f");
         w.type_text("no such torrent here");
-        assert_eq!(w.read(|m| m.search.clone()), "no such torrent here");
+        assert_eq!(w.read(|m| m.list.search.clone()), "no such torrent here");
         assert!(picked(&mut w).is_empty());
         assert!(selected(&mut w).is_none());
         w.keys("alt-enter");
@@ -352,7 +352,7 @@ fn search_in_a_short_list_selects_the_first_match_on_enter(cx: &mut TestAppConte
         w.keys("ctrl-f");
         w.type_text("no such torrent");
         w.keys("enter");
-        assert_eq!(w.read(|m| m.search.clone()), "no such torrent", "{look:?}");
+        assert_eq!(w.read(|m| m.list.search.clone()), "no such torrent", "{look:?}");
         w.keys("ctrl-a");
         w.type_text(&hashes[1]);
         w.keys("enter ctrl-c");
@@ -361,7 +361,7 @@ fn search_in_a_short_list_selects_the_first_match_on_enter(cx: &mut TestAppConte
         assert_eq!(w.clipboard(), Some(name));
         w.keys("ctrl-f");
         w.type_text(&hashes[0]);
-        assert_eq!(w.read(|m| m.search.clone()), hashes[0]);
+        assert_eq!(w.read(|m| m.list.search.clone()), hashes[0]);
     }
 }
 
@@ -393,7 +393,7 @@ fn a_dialog_losing_its_last_torrent_releases_the_window(cx: &mut TestAppContext)
     assert!(!w.read(|m| m.modal_open()));
     w.keys("ctrl-f");
     w.type_text("back");
-    assert_eq!(w.read(|m| m.search.clone()), "back");
+    assert_eq!(w.read(|m| m.list.search.clone()), "back");
 }
 
 #[gpui_kit::test]
@@ -763,7 +763,7 @@ fn a_torrent_shown_from_elsewhere_gets_through_the_filters(cx: &mut TestAppConte
         let h = hash.clone();
         w.update_model(|m, cx| m.open_details(Some(h), None, cx));
         assert_eq!(selected(&mut w).as_ref(), Some(&hash), "{look:?}");
-        assert!(w.read(|m| m.search.is_empty() && m.reveal_row.is_none()));
+        assert!(w.read(|m| m.list.search.is_empty() && m.list.reveal_row.is_none()));
         row_center(&mut w, &hash);
         // A filter that does not hide it stays.
         let name = w.read(|m| m.torrent(&hash).unwrap().name.clone());
@@ -771,6 +771,6 @@ fn a_torrent_shown_from_elsewhere_gets_through_the_filters(cx: &mut TestAppConte
         w.update_model(|m, cx| m.set_search(n, cx));
         let h = hash.clone();
         w.update_model(|m, cx| m.show_in_list(h, cx));
-        assert_eq!(w.read(|m| m.search.clone()), name, "{look:?}");
+        assert_eq!(w.read(|m| m.list.search.clone()), name, "{look:?}");
     }
 }

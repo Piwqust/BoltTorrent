@@ -349,7 +349,7 @@ fn a_chips_menu_works_on_what_it_shows(cx: &mut TestAppContext) {
     w.frames(2);
     let (picked, all) = w.read(|m| {
         let these = m.list_torrents().into_iter().filter(|t| crate::views::list::sort::passes_in(m.scope(), crate::model::Filter::Active, t));
-        (m.picked.clone(), these.map(|t| t.info_hash.clone()).collect::<Vec<_>>())
+        (m.list.picked.clone(), these.map(|t| t.info_hash.clone()).collect::<Vec<_>>())
     });
     assert!(!picked.is_empty() && picked.len() == all.len() && picked.iter().all(|h| all.contains(h)));
 }

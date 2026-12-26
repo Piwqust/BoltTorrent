@@ -432,7 +432,7 @@ fn corner(m: &AppModel, window: &Window, cx: &gpui_kit::App) -> Spot {
         Look::Tablo => {
             let tl = &m.prefs.layout.tablo;
             // As `AppView::tablo_main` shows it.
-            let side = match m.view {
+            let side = match m.list.view {
                 crate::model::ViewMode::Rows => tl.inspector == InspectorDock::Right,
                 crate::model::ViewMode::Table => {
                     m.side_open && tl.inspector != InspectorDock::Left

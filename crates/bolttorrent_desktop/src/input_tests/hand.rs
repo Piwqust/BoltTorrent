@@ -201,11 +201,11 @@ fn the_switch_of_the_view_slides_and_then_rests(cx: &mut TestAppContext) {
     let (mut w, _) = thirty(cx, ViewMode::Rows);
     rest(&mut w);
     w.click_at("list-table");
-    assert!(w.read(|m| m.view) == ViewMode::Table);
+    assert!(w.read(|m| m.list.view) == ViewMode::Table);
     assert!(rest(&mut w) > 0, "it is on its way");
     assert_eq!(rest(&mut w), 0);
     w.click_at("list-rows");
-    assert!(w.read(|m| m.view) == ViewMode::Rows);
+    assert!(w.read(|m| m.list.view) == ViewMode::Rows);
 }
 
 /// The chart of the day and the total go before a name is cut, at every width of the list.

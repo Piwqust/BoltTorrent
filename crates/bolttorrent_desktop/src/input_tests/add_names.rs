@@ -317,7 +317,7 @@ fn the_finder_and_the_ticks_go_with_the_new_names(cx: &mut TestAppContext) {
     w.keys("enter");
     let added = w.added("Film.2026");
     assert_eq!(added[..3], ["S/s.mkv", "film.mkv", "notes.txt"]);
-    let hash = w.read(|m| m.selected.get(Kind::Intake).clone()).expect("the added one");
+    let hash = w.read(|m| m.list.selected.get(Kind::Intake).clone()).expect("the added one");
     let files = block_on(w.read(|m| m.backend()).files().rows(&hash)).unwrap();
     let taken: Vec<u32> = files.iter().filter(|f| f.included).map(|f| f.index).collect();
     assert_eq!(taken, [0, 2]);

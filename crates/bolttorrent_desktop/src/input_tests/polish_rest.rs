@@ -103,7 +103,7 @@ fn the_best_torrent_opens_from_statistics(cx: &mut TestAppContext) {
     w.frames(2);
     w.click_at("stats-best-0");
     w.frames(2);
-    assert!(w.read(|m| !m.stats_open && m.selected.get(m.mode).is_some()));
+    assert!(w.read(|m| !m.stats_open && m.list.selected.get(m.mode).is_some()));
 }
 
 // ---- the journal --------------------------------------------------------------------------------
@@ -143,7 +143,7 @@ fn an_entry_of_the_journal_leads_to_its_torrent(cx: &mut TestAppContext) {
     w.click_at("ev-0");
     w.frames(2);
     assert!(w.read(|m| !m.dialogs.logs_open), "the journal makes way");
-    assert_eq!(w.read(|m| m.selected.get(m.mode).clone()), Some(hash));
+    assert_eq!(w.read(|m| m.list.selected.get(m.mode).clone()), Some(hash));
 }
 
 /// One tracker that failed for four torrents is one line; its number unfolds them, and each leads
@@ -163,7 +163,7 @@ fn a_tracker_that_failed_for_many_is_one_line(cx: &mut TestAppContext) {
     w.frames(2);
     w.click_at(first);
     w.frames(2);
-    assert!(w.read(|m| !m.dialogs.logs_open && m.selected.get(m.mode).is_some()));
+    assert!(w.read(|m| !m.dialogs.logs_open && m.list.selected.get(m.mode).is_some()));
 }
 
 /// Clearing under a filter takes what the filter shows and nothing else.

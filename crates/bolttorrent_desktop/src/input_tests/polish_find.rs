@@ -159,7 +159,7 @@ fn a_result_taken_at_once_is_in_the_list(cx: &mut TestAppContext) {
     // Enter on it now shows it in the list instead of adding it again.
     w.keys("enter");
     w.frames(2);
-    let (open, picked) = w.read(|m| (m.dialogs.search_open, m.selected.get(m.mode).clone()));
+    let (open, picked) = w.read(|m| (m.dialogs.search_open, m.list.selected.get(m.mode).clone()));
     assert!(!open, "the window gives way to the list");
     let hash = w.read(|m| m.added_links.values().next().cloned());
     assert_eq!(picked.map(|h| h.to_ascii_lowercase()), hash);
@@ -178,7 +178,7 @@ fn a_result_in_the_list_shows_the_torrent(cx: &mut TestAppContext) {
         w.click_at(format!("sx-dl-{i}").leak());
         w.frames(2);
         if w.read(|m| !m.dialogs.search_open) {
-            assert_eq!(w.read(|m| m.selected.get(m.mode).clone()), hash);
+            assert_eq!(w.read(|m| m.list.selected.get(m.mode).clone()), hash);
             return;
         }
         w.keys("escape");

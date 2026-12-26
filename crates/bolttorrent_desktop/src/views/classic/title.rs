@@ -110,7 +110,7 @@ impl ClassicView {
     pub(crate) fn now(&self, cx: &gpui_kit::App) -> Now {
         let m = self.model.read(cx);
         let targets = row_actions::targets(m, None);
-        let sel = m.selected.get(m.mode).clone();
+        let sel = m.list.selected.get(m.mode).clone();
         let cursor = targets
             .iter()
             .find(|t| Some(&t.info_hash) == sel.as_ref())

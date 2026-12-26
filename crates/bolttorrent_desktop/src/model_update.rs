@@ -406,7 +406,7 @@ impl AppModel {
     /// of Settings, what a search found, a question), things that wait for the password, words
     /// typed into the filter.
     fn half_done(&self) -> bool {
-        self.gate.is_some() || self.modal_open() || !self.win.held.is_empty() || !self.search.is_empty()
+        self.gate.is_some() || self.modal_open() || !self.win.held.is_empty() || !self.list.search.is_empty()
     }
 
     /// Whether the window, out of sight for `unseen`, may restart to update: nothing comes in,

@@ -384,7 +384,7 @@ fn open_folder(dir: String, model: &Entity<AppModel>) -> Act {
 /// Where the list has no row, and where it is empty.
 pub fn list_ground(model: &Entity<AppModel>, cx: &App) -> Vec<Line> {
     let m = model.read(cx);
-    let (kind, view, some) = (m.mode, m.view, !m.list_torrents().is_empty());
+    let (kind, view, some) = (m.mode, m.list.view, !m.list_torrents().is_empty());
     let mut out: Vec<Line> = vec![
         on("r-add", glyph::ADD, L("Add torrent or link…", "Добавить торрент или ссылку…"), model, move |m, cx| {
             m.open_gate(Some(Gate { kind, source: None }), cx)

@@ -387,7 +387,7 @@ fn a_download_is_dragged_to_another_place_in_the_queue(cx: &mut TestAppContext) 
         pull(&mut w, from, over);
         drop_at(&mut w, over);
         assert_eq!(queue(&mut w)[..5], ["Fedora", "Cosmos", "Open", "Sintel", "Freesound"], "{view:?}");
-        assert_eq!(w.read(|m| m.picked.len()), 2, "they stay picked");
+        assert_eq!(w.read(|m| m.list.picked.len()), 2, "they stay picked");
 
         // Let go where it was, and outside the list: nothing moves. The first is a click.
         w.update_model(|m, cx| m.set_picked(Vec::new(), cx));
@@ -501,7 +501,7 @@ fn the_bar_of_the_picked_takes_the_headers_place(cx: &mut TestAppContext) {
     w.frames(1);
     assert!(w.drawn("menu-Check"));
     w.keys("escape");
-    assert_eq!(w.read(|m| m.picked.len()), 2, "Esc closed the menu, not the picked");
+    assert_eq!(w.read(|m| m.list.picked.len()), 2, "Esc closed the menu, not the picked");
     w.click_at("bulk-remove");
     assert_eq!(w.read(|m| m.dialogs.removing.clone().map(|v| v.len())), Some(2));
     w.keys("escape escape");
@@ -522,7 +522,7 @@ fn the_view_is_switched_over_the_list(cx: &mut TestAppContext) {
         for (id, view) in [("list-table", ViewMode::Table), ("list-rows", ViewMode::Rows)] {
             w.click_at(id);
             w.frames(2);
-            assert_eq!(w.read(|m| m.view), view);
+            assert_eq!(w.read(|m| m.list.view), view);
             assert!(w.drawn("list-rows") && w.drawn("list-table"));
         }
     }
@@ -537,7 +537,7 @@ fn the_order_is_one_menu(cx: &mut TestAppContext) {
         w.click_at("list-sort");
         w.frames(1);
         let i = w.read(|m| {
-            crate::views::list::menu::order_menu(m.scope(), m.cur_order(), m.view, m.side_open)
+            crate::views::list::menu::order_menu(m.scope(), m.cur_order(), m.list.view, m.side_open)
                 .iter()
                 .position(|e| e.item().is_some_and(|i| i.label == label))
                 .unwrap_or_else(|| panic!("no {label}"))
@@ -623,7 +623,7 @@ fn typing_goes_to_a_name_and_pages_by_the_screen(cx: &mut TestAppContext) {
         let (row, list) = (w.row(&format!("Archive {far:03}")), w.at("list-scroll".into()).unwrap());
         assert!(row.bottom() <= list.bottom() + px(1.));
         w.keys("shift-pagedown");
-        assert_eq!(w.read(|m| m.picked.len()), far + 1);
+        assert_eq!(w.read(|m| m.list.picked.len()), far + 1);
         w.keys("pageup pageup pageup");
         assert_eq!(on(&mut w), "Archive 000");
     }
@@ -642,7 +642,7 @@ fn a_name_that_is_not_in_the_list_goes_to_search(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.open_search(false, cx));
     w.frames(1);
     w.click_at("list-show-all");
-    assert!(w.read(|m| m.search.is_empty()));
+    assert!(w.read(|m| m.list.search.is_empty()));
     w.frames(1);
     assert!(!w.names().is_empty());
     // It is in the list, only not under this filter: no word of the internet, and the way to it.

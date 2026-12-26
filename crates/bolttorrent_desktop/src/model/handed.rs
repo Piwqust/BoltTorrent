@@ -34,9 +34,9 @@ impl AppModel {
         let adding = first.into_iter().chain(self.inbox.iter().map(|(k, s)| (*k, s)));
         Open {
             stats: self.stats_open,
-            search: self.search.clone(),
-            filters: [self.filter.air, self.filter.intake, self.merged_filter],
-            picked: self.picked.clone(),
+            search: self.list.search.clone(),
+            filters: [self.list.filter.air, self.list.filter.intake, self.list.merged_filter],
+            picked: self.list.picked.clone(),
             panel_tab: self.panel_tab,
             drawer: self.details.clone(),
             side: self.side_open,
@@ -71,9 +71,9 @@ impl AppModel {
             self.snap.iter().flat_map(|s| &s.torrents).map(|t| t.info_hash.as_str()).collect();
         let picked: Vec<String> = open.picked.into_iter().filter(|h| here.contains(h.as_str())).collect();
         let drawer = open.drawer.filter(|h| here.contains(h.as_str()));
-        self.picked = picked;
-        [self.filter.air, self.filter.intake, self.merged_filter] = open.filters;
-        self.search = open.search;
+        self.list.picked = picked;
+        [self.list.filter.air, self.list.filter.intake, self.list.merged_filter] = open.filters;
+        self.list.search = open.search;
         self.panel_tab = open.panel_tab;
         self.side_open = open.side;
         self.pane_folded = open.pane_folded;

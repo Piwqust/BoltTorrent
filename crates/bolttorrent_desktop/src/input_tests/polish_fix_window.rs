@@ -104,7 +104,7 @@ fn a_question_is_answered_before_an_incoming_torrent(cx: &mut TestAppContext) {
     w.frames(3);
     w.keys("enter");
     w.frames(3);
-    assert!(w.read(|m| m.win.confirm.is_none() && m.search == "answered" && m.gate.is_some()));
+    assert!(w.read(|m| m.win.confirm.is_none() && m.list.search == "answered" && m.gate.is_some()));
     assert_eq!(w.read(|m| m.snap.as_ref().unwrap().torrents.len()), n);
     w.keys("escape");
     assert!(w.read(|m| m.gate.is_none()), "then the keys are the add dialog's");
@@ -240,7 +240,7 @@ fn classics_downloads_are_dragged_in_the_queue(cx: &mut TestAppContext) {
     pull(&mut w, from, over);
     drop_at(&mut w, over);
     assert_eq!(queue(&mut w)[..5], ["Sintel", "Tears", "OpenStreetMap", "Cosmos", "Open"]);
-    assert_eq!(w.read(|m| m.picked.len()), 2, "they stay picked");
+    assert_eq!(w.read(|m| m.list.picked.len()), 2, "they stay picked");
 
     w.update_model(|m, cx| m.set_picked(Vec::new(), cx));
     let was = queue(&mut w);

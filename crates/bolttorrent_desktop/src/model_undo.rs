@@ -47,11 +47,11 @@ impl AppModel {
             return;
         }
         let now = cx.background_executor().now();
-        self.gone.retain(|g| now.saturating_duration_since(g.at) < OFFERED);
+        self.list.gone.retain(|g| now.saturating_duration_since(g.at) < OFFERED);
         let out = |m: &Self, id: u64| m.toasts.iter().any(|t| t.id == id);
-        let joined = self.gone.last().is_some_and(|g| out(self, g.toast));
+        let joined = self.list.gone.last().is_some_and(|g| out(self, g.toast));
         if !joined {
-            self.gone.push(Gone { of: Vec::new(), at: now, toast: 0 });
+            self.list.gone.push(Gone { of: Vec::new(), at: now, toast: 0 });
         }
         let mut id = 0;
         for (hash, name) in of {
@@ -63,11 +63,11 @@ impl AppModel {
             });
             let (tone, words) = (ToastTone::Info, removed_words);
             id = self.toast_joined(TOPIC, name.clone(), tone, Some(STANDS), Some(back), words, cx);
-            if let Some(g) = self.gone.last_mut() {
+            if let Some(g) = self.list.gone.last_mut() {
                 g.of.push((hash, name));
             }
         }
-        if let Some(g) = self.gone.last_mut() {
+        if let Some(g) = self.list.gone.last_mut() {
             (g.at, g.toast) = (now, id);
         }
         if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
@@ -78,8 +78,8 @@ impl AppModel {
         cx.after_time(OFFERED, move |m, cx| {
             let now = cx.background_executor().now();
             let over = |g: &Gone| now.saturating_duration_since(g.at) >= OFFERED;
-            if m.gone.iter().any(|g| g.toast == id && over(g)) {
-                m.gone.retain(|g| !over(g));
+            if m.list.gone.iter().any(|g| g.toast == id && over(g)) {
+                m.list.gone.retain(|g| !over(g));
                 m.dismiss(id, cx);
             }
         }).detach();
@@ -89,7 +89,7 @@ impl AppModel {
     /// it.
     pub fn last_gone(&self, cx: &gpui_kit::App) -> Option<&Gone> {
         let now = cx.background_executor().now();
-        (self.gone.last()).filter(|g| now.saturating_duration_since(g.at) < OFFERED)
+        (self.list.gone.last()).filter(|g| now.saturating_duration_since(g.at) < OFFERED)
     }
 
     /// Brings the last removal back. False: there is none.
@@ -97,7 +97,7 @@ impl AppModel {
         if self.last_gone(cx).is_none() {
             return false;
         }
-        let Some(g) = self.gone.pop() else { return false };
+        let Some(g) = self.list.gone.pop() else { return false };
         self.dismiss(g.toast, cx);
         let call = self.backend().torrents().bring_back(g.of.iter().map(|(h, _)| h.clone()).collect());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -139,7 +139,7 @@ impl AppModel {
             [one] => self.select(Some(one.clone()), cx),
             many => self.set_picked(many.to_vec(), cx),
         }
-        self.reveal_row = Some(first.clone());
+        self.list.reveal_row = Some(first.clone());
         cx.notify();
         true
     }

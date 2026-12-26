@@ -632,7 +632,7 @@ fn ctrl_v_pastes_into_the_list_search_tablo(cx: &mut TestAppContext) {
     w.clip("ubuntu");
     w.keys("ctrl-v");
     assert_eq!(search.value(&mut w.cx), "ubuntu");
-    assert_eq!(w.read(|m| m.search.clone()), "ubuntu");
+    assert_eq!(w.read(|m| m.list.search.clone()), "ubuntu");
     // A magnet link on the clipboard is still text in a text box: no add dialog.
     w.keys("ctrl-a");
     w.clip(MAGNET);
@@ -740,10 +740,10 @@ fn ctrl_v_pastes_into_the_classic_filter(cx: &mut TestAppContext) {
     assert!(find.focused(&mut w.cx));
     w.clip("fedora");
     w.keys("ctrl-v");
-    assert_eq!(w.read(|m| m.search.clone()), "fedora");
+    assert_eq!(w.read(|m| m.list.search.clone()), "fedora");
     // Esc empties it and goes back to the table.
     w.keys("escape");
-    assert_eq!(w.read(|m| m.search.clone()), "");
+    assert_eq!(w.read(|m| m.list.search.clone()), "");
     assert!(!find.focused(&mut w.cx));
 }
 
@@ -753,9 +753,9 @@ fn escape_in_the_list_search_empties_it(cx: &mut TestAppContext) {
     let search = w.find(&["Find in the list", "Найти в списке"]);
     w.click(&search);
     w.type_text("arch");
-    assert_eq!(w.read(|m| m.search.clone()), "arch");
+    assert_eq!(w.read(|m| m.list.search.clone()), "arch");
     w.keys("escape");
-    assert_eq!(w.read(|m| m.search.clone()), "");
+    assert_eq!(w.read(|m| m.list.search.clone()), "");
 }
 
 #[gpui_kit::test]
@@ -925,9 +925,9 @@ fn tab_stays_in_the_lock_screen(cx: &mut TestAppContext) {
         }
     }
     // Keys of the list under it change nothing either.
-    let before = w.read(|m| m.search.clone());
+    let before = w.read(|m| m.list.search.clone());
     w.type_text("abc");
-    assert_eq!(w.read(|m| m.search.clone()), before);
+    assert_eq!(w.read(|m| m.list.search.clone()), before);
 }
 
 fn first_hash(w: &mut Win) -> String {
@@ -2270,7 +2270,7 @@ fn what_windows_hands_over_comes_before_the_remembered_torrent(cx: &mut TestAppC
         });
         w.update_model(|m, cx| m.on_event(opened(), cx));
         w.wait(|m| !m.toasts.is_empty());
-        let now = w.read(|m| m.selected.get(Kind::Intake).clone()).unwrap();
+        let now = w.read(|m| m.list.selected.get(Kind::Intake).clone()).unwrap();
         if picked {
             assert_eq!(now, intake[0], "the user's own choice stays");
         } else {

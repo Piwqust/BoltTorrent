@@ -106,7 +106,7 @@ impl AppModel {
         }
         // «Сбросить раскладку» brings the rows back too.
         if self.prefs.layout.tablo.view != l.tablo.view {
-            self.view = l.tablo.view;
+            self.list.view = l.tablo.view;
         }
         self.prefs.layout = l;
         if !self.is_demo() {

@@ -54,7 +54,7 @@ fn the_panel_speaks_of_all_the_picked_and_acts_on_them(cx: &mut TestAppContext) 
     });
     // A press of a name leaves that one alone.
     w.click_at(format!("many-{}", three[1]).leak());
-    assert_eq!(w.read(|m| (m.picked.len(), m.selected_torrent().map(|t| t.info_hash.clone()))),
+    assert_eq!(w.read(|m| (m.list.picked.len(), m.selected_torrent().map(|t| t.info_hash.clone()))),
         (0, Some(three[1].clone())));
     w.frames(1);
     assert!(!w.drawn("panel-many") && w.drawn("panel-tab-Peers"));
@@ -83,7 +83,7 @@ fn a_mixed_pick_offers_both_and_its_cross_lets_go(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.ask_remove(None, cx));
     w.frames(1);
     w.click_at("many-clear");
-    assert!(w.read(|m| m.picked.is_empty()));
+    assert!(w.read(|m| m.list.picked.is_empty()));
 }
 
 fn slow(cx: &mut TestAppContext, look: Look) -> Win {

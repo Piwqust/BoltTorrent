@@ -846,7 +846,7 @@ impl ClassicView {
         }))
         .into_any_element();
         // A tag lives on torrents: it is made for the picked ones.
-        let has_rows = !m.picked.is_empty() || m.selected.get(m.mode).is_some();
+        let has_rows = !m.list.picked.is_empty() || m.list.selected.get(m.mode).is_some();
         let add_tag = has_rows.then(|| {
             add(
                 "cl-side-add-tag",

@@ -310,7 +310,7 @@ impl PaletteView {
             PaletteAction::Chart(s) => m.set_chart(ChartAt::Tile, Some(s), cx),
             PaletteAction::ToggleMini => cx.defer(super::super::mini::toggle),
             PaletteAction::ToggleView => {
-                let next = match m.view {
+                let next = match m.list.view {
                     ViewMode::Rows => ViewMode::Table,
                     ViewMode::Table => ViewMode::Rows,
                 };
@@ -332,7 +332,7 @@ impl PaletteView {
             }
             PaletteAction::OpenTorrent(k, hash) => {
                 m.set_mode(k, cx);
-                *m.selected.get_mut(k) = Some(hash.clone());
+                *m.list.selected.get_mut(k) = Some(hash.clone());
                 m.open_details(Some(hash), None, cx);
             }
             PaletteAction::SetLook(l) => m.set_look(l, cx),
@@ -406,7 +406,7 @@ fn window_commands(m: &AppModel, cx: &App) -> Vec<PaletteItem> {
         .is_some_and(|s| s.settings.speed_mode == SpeedMode::Quiet);
     let compact = m.hero_compact();
     let arrangement = &m.prefs.layout;
-    let table = m.view == ViewMode::Table;
+    let table = m.list.view == ViewMode::Table;
 
     // The tabs by the names the user gave them, with the key of their place in the bar.
     let tabs = m.tabs();

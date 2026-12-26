@@ -257,10 +257,10 @@ impl AppModel {
             self.gate_apart = true;
         }
         if let Some(v) = o.view {
-            self.view = v;
+            self.list.view = v;
         }
         if !bulk.is_empty() {
-            self.picked = bulk;
+            self.list.picked = bulk;
         }
         if o.chart.is_some() {
             self.prefs.charts.tile = o.chart.unwrap_or_default();

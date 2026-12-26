@@ -37,13 +37,13 @@ const NAMED: usize = 8;
 /// Whether Tablo's panel speaks of all the picked rows now, with the commands for them: the list
 /// needs no bar of its own then.
 pub(crate) fn panel_speaks_of_many(m: &AppModel) -> bool {
-    m.picked.len() > 1 && !m.stats_open && m.tablo_panel() && m.selected_torrent().is_some()
+    m.list.picked.len() > 1 && !m.stats_open && m.tablo_panel() && m.selected_torrent().is_some()
 }
 
 /// The places in the snapshot of the torrents picked in the open list. Thousands may be: they are
 /// read where they lie, not copied for each frame.
 fn picked(m: &AppModel, s: &Snapshot) -> Vec<usize> {
-    let of: HashSet<&String> = m.picked.iter().collect();
+    let of: HashSet<&String> = m.list.picked.iter().collect();
     let scope = m.scope();
     let ours = |t: &Torrent| scope.is_none_or(|k| t.kind == k) && of.contains(&t.info_hash);
     s.torrents.iter().enumerate().filter(|(_, t)| ours(t)).map(|(i, _)| i).collect()

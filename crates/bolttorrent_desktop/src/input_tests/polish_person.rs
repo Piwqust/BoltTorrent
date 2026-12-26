@@ -309,13 +309,13 @@ fn down_leaves_the_find_box(cx: &mut TestAppContext) {
         w.frames(2);
         w.keys("down");
         w.frames(2);
-        let first = w.read(|m| m.selected.get(m.mode).clone());
+        let first = w.read(|m| m.list.selected.get(m.mode).clone());
         assert!(first.is_some(), "{look:?}");
         w.keys("down");
         w.frames(2);
-        let second = w.read(|m| m.selected.get(m.mode).clone());
+        let second = w.read(|m| m.list.selected.get(m.mode).clone());
         assert!(second.is_some() && second != first, "{look:?}: the list has the keys");
-        assert_eq!(w.read(|m| m.search.clone()), "a", "{look:?}");
+        assert_eq!(w.read(|m| m.list.search.clone()), "a", "{look:?}");
     }
 }
 

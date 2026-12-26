@@ -52,6 +52,7 @@ use crate::{
 };
 
 use crate::model_chart::ChartsState;
+use tabs::ListState;
 use types::{PerKind, cleared_text, power_message};
 pub use types::{
     Brush, DetailsTab, Filter, Gate, LikeFrom, NewFeed, Order, PaneTab, RaisePanel, SettingsFile,
@@ -83,15 +84,11 @@ pub struct AppModel {
 
     pub mode: Kind,
     pub stats_open: bool,
-    pub selected: PerKind<Option<String>>,
+    pub list: ListState,
     /// The torrent whose details drawer is open.
     pub details: Option<String>,
     /// The tab the drawer opens at next (the row menu asks for Options).
     pub details_tab: Option<DetailsTab>,
-    /// A torrent just shown from anywhere: its row must be in the list, so the list on screen
-    /// drops the search and the filters that hide it, at its next draw.
-    pub reveal_row: Option<String>,
-    pub search: String,
     pub gate: Option<Gate>,
     /// It has a window of its own (`model_gate.rs`).
     pub gate_apart: bool,
@@ -102,17 +99,8 @@ pub struct AppModel {
     pub gate_at: usize,
     pub prefs_file: PrefsFile,
     pub dialogs: Dialogs,
-    /// Rows picked with Ctrl/Shift for an action on several at once.
-    pub picked: Vec<String>,
-    /// Fixed end of a Shift range. A hash survives a reorder, a row number would not.
-    range_anchor: Option<String>,
     /// Files picked in the Files tab of a torrent, for the palette (issue #42).
     pub files_picked: Option<(String, Vec<crate::views::check_files::Named>)>,
-    pub filter: PerKind<Filter>,
-    /// The merged tab's own filter (`cur_filter`).
-    pub merged_filter: Filter,
-    /// «Строки» or «Таблица»: the layout's, unless the command line asked for one.
-    pub view: ViewMode,
     /// The side column in the table view, opened on demand.
     pub side_open: bool,
     /// A remote server is saved: Tablo's bar shows the way to it.
@@ -133,8 +121,6 @@ pub struct AppModel {
     pub journal_focus: Option<(String, EngineEvent)>,
     pub toasts: Vec<Toast>,
     pub(crate) next_toast: u64,
-    /// Torrents just removed from the list that can come back (`model_undo.rs`).
-    pub gone: Vec<crate::model_undo::Gone>,
     /// The time of the toasts (`model_toasts.rs`).
     pub toast_clock: crate::model_toasts::ToastClock,
     /// The toast of the after-done countdown, to replace when it is cancelled.
@@ -207,23 +193,16 @@ impl AppModel {
             opens: Default::default(),
             mode: start.mode.or(prefs.last.tab).unwrap_or(Kind::Intake),
             stats_open: false,
-            selected: PerKind::default(),
+            list: ListState { view: start.view.unwrap_or(prefs.layout.tablo.view), ..Default::default() },
             details: None,
             details_tab: None,
-            reveal_row: None,
-            search: String::new(),
             gate: None,
             gate_apart: false,
             inbox: Vec::new(),
             gate_at: 1,
             prefs_file: PrefsFile::at(prefs_path),
             dialogs: Default::default(),
-            picked: Vec::new(),
             files_picked: None,
-            range_anchor: None,
-            filter: PerKind::default(),
-            merged_filter: Filter::All,
-            view: start.view.unwrap_or(prefs.layout.tablo.view),
             side_open: false,
             remote_saved,
             added_links: HashMap::new(),
@@ -235,7 +214,6 @@ impl AppModel {
             toasts: Vec::new(),
             next_toast: 0,
             toast_clock: Default::default(),
-            gone: Vec::new(),
             countdown: None,
             after_toast: None,
             lost_toast: None,
@@ -592,13 +570,13 @@ impl AppModel {
         if self.dialogs.add_peers_for.as_ref().is_some_and(|h| !here(h)) {
             self.dialogs.add_peers_for = None;
         }
-        if !self.picked.is_empty()
+        if !self.list.picked.is_empty()
             || self.dialogs.removing.is_some()
             || self.dialogs.editing.is_some()
             || self.dialogs.replacing_trackers.is_some()
         {
             let live: HashSet<_> = s.torrents.iter().map(|t| &t.info_hash).collect();
-            self.picked.retain(|h| live.contains(h));
+            self.list.picked.retain(|h| live.contains(h));
             for dialog in [&mut self.dialogs.removing, &mut self.dialogs.editing, &mut self.dialogs.replacing_trackers] {
                 if let Some(hashes) = dialog {
                     hashes.retain(|h| live.contains(h));
@@ -611,20 +589,20 @@ impl AppModel {
         // A newly added torrent may be selected before its first snapshot arrives.
         for kind in [Kind::Air, Kind::Intake] {
             if self
-                .selected
+                .list.selected
                 .get(kind)
                 .as_ref()
                 .is_some_and(|h| !here(h) && self.torrent(h).is_some())
             {
-                *self.selected.get_mut(kind) = if self.merged() || kind == self.mode {
-                    self.picked.first().cloned()
+                *self.list.selected.get_mut(kind) = if self.merged() || kind == self.mode {
+                    self.list.picked.first().cloned()
                 } else {
                     None
                 };
             }
         }
-        if self.range_anchor.as_ref().is_some_and(|h| !here(h)) {
-            self.range_anchor = None;
+        if self.list.anchor.as_ref().is_some_and(|h| !here(h)) {
+            self.list.anchor = None;
         }
     }
 

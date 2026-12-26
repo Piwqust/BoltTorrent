@@ -52,7 +52,7 @@ fn enter_downloads(cx: &mut TestAppContext) {
         w.click_on("g-file-2");
         w.keys("enter");
         w.wait(|m| m.gate.is_none());
-        let hash = w.read(|m| m.selected.get(Kind::Intake).clone()).expect("the added one");
+        let hash = w.read(|m| m.list.selected.get(Kind::Intake).clone()).expect("the added one");
         let files = futures::executor::block_on(w.read(|m| m.backend()).files().rows(&hash)).unwrap();
         let taken: Vec<u32> = files.iter().filter(|f| f.included).map(|f| f.index).collect();
         assert_eq!(taken, [0, 1], "{look:?}");
@@ -284,7 +284,7 @@ fn seasons_are_ticked_and_episodes_found(cx: &mut TestAppContext) {
     assert!(w.here("g-dir-Season 3") && !w.here("g-file-2"), "closed again");
     w.click_at("g-start");
     w.wait(|m| m.gate.is_none());
-    let hash = w.read(|m| m.selected.get(Kind::Intake).clone()).expect("the added one");
+    let hash = w.read(|m| m.list.selected.get(Kind::Intake).clone()).expect("the added one");
     let files = futures::executor::block_on(w.read(|m| m.backend()).files().rows(&hash)).unwrap();
     let taken = files.iter().filter(|f| f.included).count();
     assert_eq!(taken, 14, "two seasons without their third episodes");
@@ -315,7 +315,7 @@ fn a_torrent_of_the_list_is_shown_there(cx: &mut TestAppContext) {
         assert!(!w.drawn("g-trackers"), "{look:?}");
         w.keys("enter");
         w.wait(|m| m.gate.is_none());
-        assert_eq!(w.read(|m| m.selected.get(Kind::Intake).clone()), Some(hash), "{look:?}");
+        assert_eq!(w.read(|m| m.list.selected.get(Kind::Intake).clone()), Some(hash), "{look:?}");
     }
 }
 
@@ -504,7 +504,7 @@ fn a_folder_is_shared_by_link(cx: &mut TestAppContext) {
         assert!(w.has("Summer"), "{look:?}: it is seeded");
         assert_eq!(w.kind_of("Summer"), Some(Kind::Intake), "{look:?}");
         w.click_at("cr-show-made");
-        assert!(w.read(|m| !m.dialogs.create_open && m.selected.get(Kind::Intake).is_some()), "{look:?}");
+        assert!(w.read(|m| !m.dialogs.create_open && m.list.selected.get(Kind::Intake).is_some()), "{look:?}");
 
         w.update_model(|m, cx| m.open_create(true, cx));
         w.click_at("cr-tracker");

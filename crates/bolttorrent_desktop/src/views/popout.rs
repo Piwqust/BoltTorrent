@@ -559,7 +559,7 @@ impl PopView {
     /// peers, files, HTTP sources.
     fn tab_count(&self, tab: PaneTab, cx: &App) -> Option<usize> {
         let m = self.model.read(cx);
-        let t = m.selected.get(m.mode).as_deref().and_then(|h| m.torrent(h))?;
+        let t = m.list.selected.get(m.mode).as_deref().and_then(|h| m.torrent(h))?;
         match tab {
             PaneTab::Trackers => Some(t.trackers.len()),
             PaneTab::Peers => Some(t.peers_connected as usize),
@@ -669,7 +669,7 @@ impl Render for PopView {
         let sub: Option<String> = match panel {
             Panel::Stats => None,
             Panel::Details => m
-                .selected
+                .list.selected
                 .get(m.mode)
                 .as_deref()
                 .and_then(|h| m.torrent(h))

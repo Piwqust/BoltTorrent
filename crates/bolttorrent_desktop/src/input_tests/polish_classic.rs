@@ -19,7 +19,7 @@ fn row(hash: &str) -> String {
 /// The rows of the table, in its order.
 fn shown(w: &mut Win) -> Vec<String> {
     w.keys("ctrl-a");
-    let rows = w.read(|m| m.picked.clone());
+    let rows = w.read(|m| m.list.picked.clone());
     w.keys("escape");
     rows
 }
@@ -59,7 +59,7 @@ fn compact_rows_are_as_low_as_their_text_and_still_exact(cx: &mut TestAppContext
             let edge = gpui_kit::point(third.left() + px(300.), third.bottom() - px(2.));
             w.cx.simulate_click(edge, Modifiers::none());
             w.frames(1);
-            assert_eq!(w.read(|m| m.selected.get(m.mode).clone()).as_ref(), Some(&rows[2]), "{at}");
+            assert_eq!(w.read(|m| m.list.selected.get(m.mode).clone()).as_ref(), Some(&rows[2]), "{at}");
             // The bar, and the buttons over the row under the pointer.
             w.frames(1);
             let third = bounds(&mut w, &row(&rows[2]));
@@ -125,7 +125,7 @@ fn filters_that_narrow_each_other_are_said_and_let_go(cx: &mut TestAppContext) {
     w.click_at("cl-filters-reset");
     w.frames(2);
     assert!(!w.drawn("cl-filters") && !w.drawn("cl-find-clear"));
-    assert_eq!(w.read(|m| m.search.clone()), "");
+    assert_eq!(w.read(|m| m.list.search.clone()), "");
     assert_eq!(shown(&mut w).len(), all);
 }
 
@@ -156,7 +156,7 @@ fn the_filter_line_counts_what_passes(cx: &mut TestAppContext) {
     w.frames(2);
     w.click_at("cl-find-clear");
     w.frames(2);
-    assert_eq!(w.read(|m| m.search.clone()), "");
+    assert_eq!(w.read(|m| m.list.search.clone()), "");
     assert!(w.box_in_focus().is_some(), "other words can be typed at once");
 }
 
@@ -195,12 +195,12 @@ fn the_view_menus_change_the_table(cx: &mut TestAppContext) {
         w.cx.dispatch_action(crate::views::classic::ResetFilters);
         w.frames(2);
         assert_eq!(shown(&mut w).len(), rows.len());
-        assert_eq!(w.read(|m| m.search.clone()), "");
+        assert_eq!(w.read(|m| m.list.search.clone()), "");
     });
 }
 
 fn current(w: &mut Win) -> Option<String> {
-    w.read(|m| m.selected.get(m.mode).as_deref().and_then(|h| m.torrent(h)).map(|t| t.name.clone()))
+    w.read(|m| m.list.selected.get(m.mode).as_deref().and_then(|h| m.torrent(h)).map(|t| t.name.clone()))
 }
 
 /// Letters typed over the table go to a name, in either alphabet; a Space inside a name belongs to
@@ -220,7 +220,7 @@ fn typing_goes_to_a_name(cx: &mut TestAppContext) {
     // The search box takes its own letters.
     w.keys("ctrl-f");
     w.type_text("s");
-    assert_eq!(w.read(|m| m.search.clone()), "s");
+    assert_eq!(w.read(|m| m.list.search.clone()), "s");
 }
 
 #[gpui_kit::test]
@@ -234,7 +234,7 @@ fn page_keys_go_through_the_table(cx: &mut TestAppContext) {
         w.frames(2);
         let rows = shown(&mut w);
         let at = |w: &mut Win| {
-            let h = w.read(|m| m.selected.get(m.mode).clone()).unwrap();
+            let h = w.read(|m| m.list.selected.get(m.mode).clone()).unwrap();
             rows.iter().position(|x| *x == h).unwrap()
         };
         w.keys("home pagedown");
@@ -248,7 +248,7 @@ fn page_keys_go_through_the_table(cx: &mut TestAppContext) {
         assert_eq!(at(&mut w), rows.len() - 1 - page);
         // With Shift the rows between are picked.
         w.keys("home shift-pagedown");
-        assert_eq!(w.read(|m| m.picked.len()), page + 1);
+        assert_eq!(w.read(|m| m.list.picked.len()), page + 1);
     });
 }
 
@@ -259,7 +259,7 @@ fn shift_delete_asks_with_the_files_ticked(cx: &mut TestAppContext) {
     let mut w = plain(cx);
     w.frames(2);
     click_first_row(&mut w, Look::Classic);
-    let hash = w.read(|m| m.selected.get(m.mode).clone()).unwrap();
+    let hash = w.read(|m| m.list.selected.get(m.mode).clone()).unwrap();
     w.keys("shift-delete");
     w.frames(2);
     assert_eq!(w.read(|m| (m.dialogs.removing.clone(), m.dialogs.remove_ticked)), (Some(vec![hash.clone()]), true));
@@ -289,9 +289,9 @@ fn a_press_under_the_rows_lets_the_picked_go(cx: &mut TestAppContext) {
     let mut w = plain(cx);
     w.frames(2);
     w.keys("ctrl-a");
-    assert_eq!(w.read(|m| m.picked.len()), 8);
+    assert_eq!(w.read(|m| m.list.picked.len()), 8);
     w.click_at("cl-void");
-    assert!(w.read(|m| m.picked.is_empty() && m.selected.get(m.mode).is_some()));
+    assert!(w.read(|m| m.list.picked.is_empty() && m.list.selected.get(m.mode).is_some()));
 }
 
 /// Alt lights the menu bar, the arrows walk it, Esc and Alt leave; with Shift it is the keyboard's

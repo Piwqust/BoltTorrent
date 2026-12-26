@@ -127,7 +127,7 @@ impl AppModel {
         if self.resume.start.is_some() {
             return;
         }
-        let torrent = self.selected.get(self.mode);
+        let torrent = self.list.selected.get(self.mode);
         if self.resume.remembered.is_some() && self.resume.remembered != *torrent {
             self.resume.remembered = None;
         }
@@ -244,7 +244,7 @@ impl AppModel {
             journal_cleared: now.journal_cleared,
             ..came
         };
-        self.view = self.prefs.layout.tablo.view;
+        self.list.view = self.prefs.layout.tablo.view;
         self.pane_tab = self.prefs.layout.classic.pane_tab;
         self.settle_mode();
         self.relist(was);

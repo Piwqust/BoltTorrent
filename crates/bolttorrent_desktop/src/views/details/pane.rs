@@ -121,7 +121,7 @@ impl DetailsView {
         let m = self.model.read(cx);
         let tab = m.pane_tab;
         let t = m
-            .selected
+            .list.selected
             .get(m.mode)
             .as_deref()
             .and_then(|h| m.torrent(h))
@@ -161,7 +161,7 @@ impl DetailsView {
             let m = self.model.clone();
             let picked: Vec<Torrent> = {
                 let m = m.read(cx);
-                let of: std::collections::HashSet<&String> = m.picked.iter().collect();
+                let of: std::collections::HashSet<&String> = m.list.picked.iter().collect();
                 if of.len() > 1 {
                     let all = m.list_torrents().into_iter();
                     all.filter(|t| of.contains(&t.info_hash)).cloned().collect()

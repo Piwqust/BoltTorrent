@@ -19,7 +19,7 @@ impl AppModel {
     /// Tablo keeps a right column for the details: the inspector is not hidden (in the rows
     /// view), or the table view's column can open. Without it the details are the drawer.
     pub fn tablo_panel_column(&self) -> bool {
-        match self.view {
+        match self.list.view {
             ViewMode::Rows => {
                 self.prefs.layout.tablo.inspector != crate::layout::InspectorDock::Hidden
             }
@@ -32,7 +32,7 @@ impl AppModel {
     pub fn tablo_panel(&self) -> bool {
         self.look() == Look::Tablo
             && !self.prefs.layout.windows.details.open
-            && match self.view {
+            && match self.list.view {
                 ViewMode::Rows => self.tablo_panel_column(),
                 ViewMode::Table => self.side_open,
             }
@@ -41,7 +41,7 @@ impl AppModel {
     /// Tablo's column beside the list is on screen: the details, or what it tells with nothing
     /// selected. In the table view it opens on demand, wherever it is docked.
     pub fn column_shown(&self) -> bool {
-        match self.view {
+        match self.list.view {
             // Before the first torrent it has nothing to tell: the first screen has the window to
             // itself.
             ViewMode::Rows => self.tablo_panel_column() && !self.nothing_yet(),
@@ -81,14 +81,14 @@ impl AppModel {
                 self.details_called += 1;
             }
             self.set_selected(Some(h.clone()));
-            self.reveal_row = Some(h.clone());
+            self.list.reveal_row = Some(h.clone());
         }
         let detached = self.prefs.layout.windows.details.open;
         if self.look() == Look::Tablo && !detached && self.tablo_panel_column() {
             // Tablo: the details are the right column whenever a torrent is selected, so
             // "open the details" picks the row, shows the column and turns to the tab.
             if hash.is_some() {
-                if self.view == ViewMode::Table {
+                if self.list.view == ViewMode::Table {
                     self.side_open = true;
                 }
                 if let Some(t) = tab {

@@ -190,7 +190,7 @@ pub fn wire<E: InteractiveElement, V: 'static>(
         SetLocation => |m: &Entity<AppModel>, cx: &mut Context<V>| {
             let air = m
                 .read(cx)
-                .selected
+                .list.selected
                 .get(m.read(cx).mode)
                 .as_deref()
                 .and_then(|h| m.read(cx).kind_of(h))
@@ -252,8 +252,8 @@ pub(crate) fn targets(m: &AppModel, hash: Option<&str>) -> Vec<Torrent> {
     }
     pick(
         m.list_torrents(),
-        &m.picked,
-        m.selected.get(m.mode).as_deref(),
+        &m.list.picked,
+        m.list.selected.get(m.mode).as_deref(),
         hash,
     )
 }
@@ -290,7 +290,7 @@ fn pick(
 fn anchor(m: &AppModel, hash: Option<&str>, all: &[Torrent]) -> Option<Torrent> {
     let want = hash
         .map(str::to_owned)
-        .or_else(|| m.selected.get(m.mode).clone());
+        .or_else(|| m.list.selected.get(m.mode).clone());
     want.and_then(|h| all.iter().find(|t| t.info_hash == h).cloned())
         .or_else(|| all.first().cloned())
 }

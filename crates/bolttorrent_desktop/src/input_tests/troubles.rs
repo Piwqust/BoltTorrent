@@ -165,7 +165,7 @@ fn a_line_leads_to_its_torrent(cx: &mut TestAppContext) {
         assert!(!w.drawn("fixes"));
         assert_eq!(w.read(|m| m.mode), Kind::Intake, "{look:?}");
         assert_eq!(
-            w.read(|m| m.selected.get(Kind::Intake).clone()),
+            w.read(|m| m.list.selected.get(Kind::Intake).clone()),
             Some(hash),
             "{look:?}"
         );

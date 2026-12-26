@@ -769,7 +769,7 @@ impl ClassicView {
 
     fn selected(&self, cx: &gpui_kit::App) -> Option<String> {
         let m = self.model.read(cx);
-        m.selected.get(m.mode).clone()
+        m.list.selected.get(m.mode).clone()
     }
 
     fn select(&self, hash: Option<String>, cx: &mut Context<Self>) {
@@ -1463,7 +1463,7 @@ impl ClassicView {
                             crate::views::health_mark::sign(id("health"), m, true, cursor, p)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
-                                    if !this.model.read(cx).picked.contains(&hk) {
+                                    if !this.model.read(cx).list.picked.contains(&hk) {
                                         this.set_picked(Vec::new(), cx);
                                     }
                                     this.select(Some(hk.clone()), cx);
@@ -2064,7 +2064,7 @@ impl ClassicView {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                                if !ev.modifiers.modified() && !this.model.read(cx).picked.is_empty() {
+                                if !ev.modifiers.modified() && !this.model.read(cx).list.picked.is_empty() {
                                     this.set_picked(Vec::new(), cx);
                                 }
                             }),
@@ -2212,7 +2212,7 @@ impl ClassicView {
                     cx.notify();
                     return;
                 }
-                if this.model.read(cx).picked.is_empty() {
+                if this.model.read(cx).list.picked.is_empty() {
                     cx.propagate();
                 } else {
                     this.set_picked(Vec::new(), cx);
