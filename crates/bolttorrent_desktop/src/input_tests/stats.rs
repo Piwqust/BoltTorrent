@@ -290,6 +290,8 @@ fn the_card_changes_sides_without_crossing_the_day(cx: &mut TestAppContext) {
         a.motion = MotionPref::Full;
         m.set_appearance(a, cx);
     });
+    // A busy computer would find the card there already.
+    crate::motion::set_slow(6.);
     let page = page(&mut w);
     let side = |w: &mut Win| w.cx.update(|_, cx| page.read(cx).card_side(cx));
     let mut turned = None;
@@ -303,6 +305,7 @@ fn the_card_changes_sides_without_crossing_the_day(cx: &mut TestAppContext) {
         assert_eq!(seen, 1.);
     }
     assert!(turned.expect("it turns before the last day") < 0.7, "{turned:?}: it goes out first");
+    crate::motion::set_slow(1.);
     for _ in 0..40 {
         std::thread::sleep(std::time::Duration::from_millis(10));
         w.frames(1);

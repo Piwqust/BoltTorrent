@@ -157,7 +157,7 @@ impl Render for WipeView {
         if waits {
             self.wait(cx);
         }
-        let (p, room) = (theme::colors(cx), window.viewport_size());
+        let (p, room) = (theme::colors(cx), crate::chrome::room(window));
         let t = since.map_or(0., |s| s.elapsed().as_secs_f32() / motion::d(LASTS).as_secs_f32());
         if t >= 1. || motion::reduced() {
             // Its pictures go with it.

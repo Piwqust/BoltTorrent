@@ -7,7 +7,7 @@ use crate::i18n::L;
 
 /// The views `AppView` draws over the window that `--open` calls by another name, or that come
 /// with another option.
-const OTHER_NAMES: [(&str, &str); 4] = [
+const OTHER_NAMES: [(&str, &str); 5] = [
     // `--toast`, each kind of them.
     ("toasts", ""),
     ("picker", "look"),
@@ -15,6 +15,8 @@ const OTHER_NAMES: [(&str, &str); 4] = [
     ("settings_file", "importsettings"),
     // `--look`.
     ("classic", ""),
+    // The light of an update has no words.
+    ("wipe", ""),
 ];
 
 #[test]
