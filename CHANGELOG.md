@@ -62,6 +62,7 @@ items into the signed update file. -->
 
 - **Peers** can be selected: click one, hold Ctrl or Shift for several, press Ctrl+A for all, go on with the arrows. Ctrl+C copies their
   addresses, and the menu copies or bans all of them at once. The line under the pointer is lighter.
+- In **Classic** you can drag the columns of **Trackers** too, as those of Peers and Files. A double click on the edge puts a column back.
 
 ### VPN
 

@@ -222,7 +222,7 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
 ## The details of a torrent
 
 - Time left, speed, folder and files first; pieces and technical facts last
-- Files with their percent and priority, sorted by any column; in Classic the columns of Files and Peers are dragged to the width
+- Files with their percent and priority, sorted by any column; in Classic the columns of Files, Peers and Trackers are dragged to the width
   you like
 - Peers with client, address, country (DB-IP Lite) and host name if you switch them on, TCP or uTP, encryption,
   progress, the files a peer has, what came from it and went to it, and qBittorrent's flags with a legend. One that dropped

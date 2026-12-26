@@ -254,14 +254,15 @@ impl DetailsView {
             .children(ask);
         let editor = self.render_tracker_editor(t, &shown, window, p, cx);
         // Classic's pane, where there is room for the numbers under one another.
-        let wide = self.docked && !self.panel && self.pane_width(window, cx) >= tracker_table::least_width();
+        let pane = self.pane_width(window, cx);
+        let wide = self.docked && !self.panel && pane >= tracker_table::least_width();
         if wide && !t.trackers.is_empty() {
             return div()
                 .pt(px(14.))
                 .pb(px(20.))
                 .col()
                 .child(top.px(px(16.)).pb(px(6.)))
-                .child(self.tracker_table(t, &own, p, cx))
+                .child(self.tracker_table(t, &own, pane, p, cx))
                 .child(div().px(px(16.)).child(editor))
                 .into_any_element();
         }

@@ -26,7 +26,7 @@ use crate::{
 
 use super::{
     DetailsView,
-    pane::text_scale,
+    pane::{edges::Edge, text_scale},
     trackers::{short_error, sign, status_hint},
     ui,
 };
@@ -42,6 +42,12 @@ const WORDS: f32 = 150.;
 /// The room they share: a trouble in words is longer than a host.
 const NAME_SHARE: f32 = 1.;
 const STATUS_SHARE: f32 = 1.4;
+/// The least the name and the status are dragged to, and a number, which is never cut.
+const LEAST_WORDS: f32 = 90.;
+const LEAST_NUMBER: f32 = 60.;
+/// The columns with a width of their own, as the layout keeps them (`ClassicLayout::pane_widths`).
+const NAME_KEY: &str = "trackers-name";
+const NUMBER_KEYS: [&str; 3] = ["trackers-seeds", "trackers-peers", "trackers-next"];
 
 /// The widths of the seeds, the peers and the next announce, before the user's text size.
 fn widths() -> [f32; 3] {
@@ -141,12 +147,27 @@ impl DetailsView {
         &self,
         t: &Torrent,
         own: &[Option<(usize, TrackerRow)>],
+        pane: f32,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
         let order = self.model.read(cx).prefs.layout.trackers;
         let s = text_scale();
-        let [seeds_w, peers_w, next_w] = widths().map(|w| w * s);
+        // What the user made them (issue #92); the status has what is left. In a pane too narrow for
+        // that each is as wide as by itself again.
+        let usual = widths().map(|w| w * s);
+        let words = pane - BIN - 5. * GAP - 2. * PAD;
+        let mut numbers = usual;
+        for (w, key) in numbers.iter_mut().zip(NUMBER_KEYS) {
+            *w = self.own_width(key, cx).map_or(*w, |own| own.max(LEAST_NUMBER * s));
+        }
+        if words - numbers.iter().sum::<f32>() < 2. * LEAST_WORDS * s {
+            numbers = usual;
+        }
+        let [seeds_w, peers_w, next_w] = numbers;
+        let words = words - numbers.iter().sum::<f32>();
+        let name = self.own_width(NAME_KEY, cx).map(|w| w.min(words - LEAST_WORDS * s).max(LEAST_WORDS * s));
+        let name_w = name.map_or(Width::Share(NAME_SHARE), Width::Of);
         let cell = |w: Width, right: bool| {
             div()
                 .h_full()
@@ -171,7 +192,7 @@ impl DetailsView {
         };
         let mut head = line(div()).text_size(theme::fs(11.5)).text_color(p.text_3).font_weight(FontWeight::NORMAL);
         for (key, w, right) in [
-            (TrackerKey::Tracker, Width::Share(NAME_SHARE), false),
+            (TrackerKey::Tracker, name_w, false),
             (TrackerKey::Status, Width::Share(STATUS_SHARE), false),
             (TrackerKey::Seeds, Width::Of(seeds_w), true),
             (TrackerKey::Peers, Width::Of(peers_w), true),
@@ -203,6 +224,17 @@ impl DetailsView {
             );
         }
         head = head.child(cell(Width::Of(BIN), false));
+        // The name is dragged by its right edge, a number by its left one: the status gives the difference.
+        let name = name.unwrap_or(words * NAME_SHARE / (NAME_SHARE + STATUS_SHARE));
+        let room = words - name - LEAST_WORDS * s;
+        let mut edges =
+            vec![Edge { key: NAME_KEY, x: PAD + name + GAP / 2., sign: 1., w: name, least: LEAST_WORDS * s, room }];
+        let mut x = PAD + words + 2. * GAP;
+        for (key, w) in NUMBER_KEYS.into_iter().zip(numbers) {
+            edges.push(Edge { key, x: x - GAP / 2., sign: -1., w, least: LEAST_NUMBER * s, room });
+            x += w + GAP;
+        }
+        let head = self.with_edges(head, "dt-tr-th", edges, p, cx);
 
         let rows: Vec<AnyElement> = sorted(&t.trackers, order)
             .into_iter()
@@ -232,7 +264,7 @@ impl DetailsView {
                     .right_menu(menu)
                     .font_features(theme::tnum())
                     .child(
-                        cell(Width::Share(NAME_SHARE), false).child(
+                        cell(name_w, false).child(
                             div()
                                 .id(SharedString::from(format!("dt-tr-host-{i}")))
                                 .min_w_0()
