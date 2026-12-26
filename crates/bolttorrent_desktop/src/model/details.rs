@@ -174,7 +174,7 @@ impl AppModel {
                 self.open_details(Some(h), Some(DetailsTab::Journal), cx);
             }
             None => {
-                self.events_focus = Some(e.clone());
+                self.opens.events_focus = Some(e.clone());
                 self.open_events(cx);
             }
         }

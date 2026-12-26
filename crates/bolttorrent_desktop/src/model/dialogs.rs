@@ -56,7 +56,7 @@ impl AppModel {
     /// without one the words wait in the box.
     pub fn search_for(&mut self, query: String, cx: &mut Context<Self>) {
         let query = query.trim();
-        self.search_words = (!query.is_empty()).then(|| query.to_owned());
+        self.opens.search_words = (!query.is_empty()).then(|| query.to_owned());
         self.open_search(true, cx);
     }
 
@@ -84,7 +84,7 @@ impl AppModel {
 
     /// The create dialog with this file or folder already chosen, to be seeded at once.
     pub fn open_create_from(&mut self, path: String, cx: &mut Context<Self>) {
-        self.create_path = Some(path);
+        self.opens.create_path = Some(path);
         self.open_create(true, cx);
     }
 
@@ -208,7 +208,7 @@ impl AppModel {
 
     /// The log window on its Events page.
     pub fn open_events(&mut self, cx: &mut Context<Self>) {
-        self.logs_events = true;
+        self.opens.logs_events = true;
         self.logs_open = true;
         cx.notify();
     }
@@ -427,13 +427,13 @@ impl AppModel {
         row: &str,
         cx: &mut Context<Self>,
     ) {
-        self.settings_start = Some(format!("jump:{row}"));
+        self.opens.settings = Some(format!("jump:{row}"));
         self.open_settings(true, Some(section), cx);
     }
 
     /// A WireGuard file dropped on the window: Settings opens at the VPNs and takes it.
     pub fn take_vpn_file(&mut self, file: PathBuf, cx: &mut Context<Self>) {
-        self.vpn_file = Some(file);
+        self.opens.vpn_file = Some(file);
         self.open_settings(true, Some(SettingsSection::Vpn), cx);
     }
 

@@ -74,7 +74,7 @@ fn the_torrents_of_a_category_follow_it_again(cx: &mut TestAppContext) {
             w.update_model(|m, _| drop(m.backend().torrents().set_share_limits(&t.info_hash, SeedLimits::default())));
         }
         w.update_model(|m, cx| {
-            m.settings_start = Some("cat:Linux".into());
+            m.opens.settings = Some("cat:Linux".into());
             m.open_settings(true, Some(SettingsSection::Downloads), cx)
         });
         w.tick_until("the options of Linux", |w| w.drawn("set-catrule-ratio-row"));

@@ -189,7 +189,7 @@ impl FixesView {
             }),
             Act::VpnSettings => model.update(cx, |m, cx| m.open_settings(true, Some(SettingsSection::Vpn), cx)),
             Act::GuardSettings => model.update(cx, |m, cx| {
-                m.settings_start = Some("jump:set-num-DiskGuardMinGb".into());
+                m.opens.settings = Some("jump:set-num-DiskGuardMinGb".into());
                 m.open_settings(true, Some(SettingsSection::Downloads), cx)
             }),
             Act::RestorePort(net) => {

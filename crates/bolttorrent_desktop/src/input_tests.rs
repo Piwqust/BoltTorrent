@@ -1957,7 +1957,7 @@ fn a_first_start_without_an_adapter_shows_the_bar_until_one_is_chosen(cx: &mut T
             crate::model::SettingsSection::Network
         );
         assert!(
-            w.read(|m| m.settings_start.is_none()),
+            w.read(|m| m.opens.settings.is_none()),
             "{look:?}: Settings took the jump to the adapter's row"
         );
         w.update_model(|m, cx| m.open_settings(false, None, cx));

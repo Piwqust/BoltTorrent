@@ -53,6 +53,37 @@ pub struct StartOptions {
     pub settings_show: Option<String>,
 }
 
+/// What a page or a dialog begins with when it next shows, left for it by the command line or by
+/// whoever led there. Each is taken by the one it is for, once.
+#[derive(Default)]
+pub struct OpensWith {
+    /// `--rss rules|test`: the RSS window.
+    pub rss: Option<String>,
+    /// A search result whose next episodes are wanted: the RSS window.
+    pub rss_like: Option<LikeFrom>,
+    /// `--stats-hover`: where Statistics is pointed at.
+    pub stats_hover: Option<String>,
+    /// `--folder-name`: what the add dialog's «Имя папки» says once its torrent is known.
+    pub gate_folder_name: Option<String>,
+    /// `--folder`: the folder the add dialog starts with.
+    pub gate_folder: Option<String>,
+    /// `--rename`: the names given in the add dialog's tree once its files are known.
+    pub gate_names: Option<String>,
+    /// `--settings-show`, or the row it was led to (`AppModel::open_settings_at`): Settings.
+    pub settings: Option<String>,
+    /// The file of a VPN that was dropped on the window: Settings takes it.
+    pub vpn_file: Option<PathBuf>,
+    /// Words Search opens with and looks for at once (`AppModel::search_for`).
+    pub search_words: Option<String>,
+    /// The file or folder the create dialog opens with (dropped on «Раздать свои файлы»).
+    pub create_path: Option<String>,
+    /// The log window opens on the engine's event journal.
+    pub logs_events: bool,
+    /// An event picked over the Air or Intake chart (`AppModel::show_event`): that journal lights and
+    /// scrolls to it. One with a torrent of its own goes to the torrent's (`DetailsPanes`).
+    pub events_focus: Option<EngineEvent>,
+}
+
 impl AppModel {
     /// What `--mode/--open/--pick/...` asked for, once the first snapshot is here.
     pub fn apply_start(&mut self, o: StartOptions, cx: &mut Context<Self>) {
@@ -88,8 +119,8 @@ impl AppModel {
         if let Some(flow) = o.stats_flow {
             self.prefs.stats.flow = flow;
         }
-        self.stats_hover = o.stats_hover.clone();
-        self.settings_start = o.settings_show.clone();
+        self.opens.stats_hover = o.stats_hover.clone();
+        self.opens.settings = o.settings_show.clone();
         // «gate-window» and the like: the add dialog in a window of its own, as from the tray.
         let own = o.open.as_deref().and_then(|name| name.strip_suffix("-window"));
         let own = own.filter(|name| matches!(*name, "gate" | "several" | "links"));
@@ -97,9 +128,9 @@ impl AppModel {
             Some("stats") => self.open_stats(cx),
             Some("details") if pick.is_some() => self.open_details(pick.clone(), tab, cx),
             Some("gate") => {
-                self.gate_folder_name = o.folder_name.clone();
-                self.gate_folder = o.folder.clone();
-                self.gate_names = o.rename.clone();
+                self.opens.gate_folder_name = o.folder_name.clone();
+                self.opens.gate_folder = o.folder.clone();
+                self.opens.gate_names = o.rename.clone();
                 self.gate = Some(Gate {
                     kind: self.mode,
                     source: (!o.src_none).then(|| {
@@ -119,7 +150,7 @@ impl AppModel {
             Some("rss") => {
                 self.rss_open = true;
                 // The demo opens on its feeds, whatever page was open before.
-                self.rss_start = o.rss.clone().or_else(|| self.is_demo().then(|| "items".to_owned()));
+                self.opens.rss = o.rss.clone().or_else(|| self.is_demo().then(|| "items".to_owned()));
             }
             // The words are looked for in the demo only: a real search goes out on a press.
             Some("search") => self.search_for(o.q.clone().filter(|_| self.is_demo()).unwrap_or_default(), cx),
@@ -194,7 +225,7 @@ impl AppModel {
             }
             Some("events") => {
                 self.logs_open = true;
-                self.logs_events = true;
+                self.opens.logs_events = true;
             }
             Some("keys") => self.keys_open = true,
             Some("palette") => self.palette_open = true,

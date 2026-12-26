@@ -698,7 +698,7 @@ impl Render for CreateView {
         }
         // Dropped on «Раздать свои файлы», or on this dialog: that folder or file, seeded at once.
         if open
-            && let Some(path) = self.model.update(cx, |m, _| m.create_path.take())
+            && let Some(path) = self.model.update(cx, |m, _| m.opens.create_path.take())
             && !self.busy
         {
             if self.done.is_some() {

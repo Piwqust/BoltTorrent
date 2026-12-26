@@ -62,8 +62,8 @@ impl Render for RssView {
             self.like_first_item(cx);
         }
         // «Качать новые серии» of a search result.
-        if open && self.feeds.is_some() && self.rules.is_some() && self.model.read(cx).rss_like.is_some() {
-            let from = self.model.update(cx, |m, _| m.rss_like.take());
+        if open && self.feeds.is_some() && self.rules.is_some() && self.model.read(cx).opens.rss_like.is_some() {
+            let from = self.model.update(cx, |m, _| m.opens.rss_like.take());
             if let Some(f) = from {
                 self.greet = false;
                 self.from_search = true;

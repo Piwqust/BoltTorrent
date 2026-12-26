@@ -837,7 +837,7 @@ impl Render for StatsView {
         self.guard_focus(window, cx);
 
         if !self.start_hover_taken
-            && let Some(hover) = self.model.read(cx).stats_hover.as_deref()
+            && let Some(hover) = self.model.read(cx).opens.stats_hover.as_deref()
         {
             let (column, hour) = start_hover(hover);
             self.hours_hover = hour;

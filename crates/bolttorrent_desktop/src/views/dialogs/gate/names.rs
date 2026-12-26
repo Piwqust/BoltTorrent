@@ -415,11 +415,11 @@ impl GateView {
     /// before the name leaves it in its box, "!" tries to take it from there.
     pub(super) fn names_for_pictures(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let m = self.model.read(cx);
-        if self.one.preview.is_none() || m.gate_names.is_none() && m.gate_folder_name.is_none() {
+        if self.one.preview.is_none() || m.opens.gate_names.is_none() && m.opens.gate_folder_name.is_none() {
             return;
         }
         let (given, folder) =
-            self.model.update(cx, |m, _| (m.gate_names.take(), m.gate_folder_name.take()));
+            self.model.update(cx, |m, _| (m.opens.gate_names.take(), m.opens.gate_folder_name.take()));
         // `--folder-name`: its own folder's, the line without a path.
         let folder = folder.map(|name| (String::new(), name));
         let given = given.unwrap_or_default();

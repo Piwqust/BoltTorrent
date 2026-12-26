@@ -99,7 +99,7 @@ impl AppModel {
 
     /// «Перенести…»: Settings → General, brought to the row that does it and lit.
     pub fn open_qb_import(&mut self, cx: &mut Context<Self>) {
-        self.settings_start = Some(format!("jump:{QB_ROW}"));
+        self.opens.settings = Some(format!("jump:{QB_ROW}"));
         self.open_settings(true, Some(SettingsSection::General), cx);
     }
 

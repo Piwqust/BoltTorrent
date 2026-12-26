@@ -391,7 +391,7 @@ impl GateView {
         self.link_len = 0;
         self.air_folder = None;
         // `--folder`: chosen already, for pictures.
-        let given = self.model.update(cx, |m, _| m.gate_folder.take());
+        let given = self.model.update(cx, |m, _| m.opens.gate_folder.take());
         self.by_hand = given.is_some();
         self.folder = given.unwrap_or(dir);
         self.category.clear();

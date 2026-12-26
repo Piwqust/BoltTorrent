@@ -488,14 +488,14 @@ impl Render for LogsView {
             self.events_mark = None;
         }
         // "Events" from a menu, the palette or Ctrl+Shift+E: the journal page, once.
-        if self.model.read(cx).logs_events {
-            self.model.update(cx, |m, _| m.logs_events = false);
+        if self.model.read(cx).opens.logs_events {
+            self.model.update(cx, |m, _| m.opens.logs_events = false);
             self.events = true;
             self.peers = false;
         }
         // A mark over the chart: the journal at its event, lit, with nothing filtered out.
-        if self.model.read(cx).events_focus.is_some() {
-            self.events_mark = self.model.update(cx, |m, _| m.events_focus.take());
+        if self.model.read(cx).opens.events_focus.is_some() {
+            self.events_mark = self.model.update(cx, |m, _| m.opens.events_focus.take());
             self.events = true;
             self.peers = false;
             self.events_to = true;

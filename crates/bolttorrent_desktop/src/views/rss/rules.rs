@@ -242,7 +242,7 @@ pub(super) fn rule_line(r: &RssRule) -> String {
 
 impl RssView {
     pub(super) fn load_rules(&mut self, cx: &mut Context<Self>) {
-        let start = self.model.update(cx, |m, _| m.rss_start.take());
+        let start = self.model.update(cx, |m, _| m.opens.rss.take());
         let api = self.model.read(cx).backend().rss();
         let call = Box::pin(futures::future::try_join(api.rules(), api.options()));
         let era = self.era;
@@ -269,7 +269,7 @@ impl RssView {
                 }
                 (Some("more"), _) => this.like_first = true,
                 (Some(way @ ("found" | "unanswered")), _) => this.model.update(cx, |m, _| {
-                    m.rss_like = Some(LikeFrom {
+                    m.opens.rss_like = Some(LikeFrom {
                         title: "The Lighthouse S01E04 1080p WEB".into(),
                         search: Some(NewFeed {
                             url: format!("http://127.0.0.1:9117/{way}?t=search&q=The+Lighthouse"),

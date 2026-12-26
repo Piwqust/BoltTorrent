@@ -153,7 +153,7 @@ impl DetailsView {
             Act::CommonLimit => settings(SettingsSection::Speed, "set-num-Down", cx),
             Act::ScheduleLimit => settings(SettingsSection::Speed, "set-num-SchDown", cx),
             Act::CategoryLimit(name) => model.update(cx, |m, cx| {
-                m.settings_start = Some(format!("cat:{name}@set-catrule-down-row"));
+                m.opens.settings = Some(format!("cat:{name}@set-catrule-down-row"));
                 m.open_settings(true, Some(SettingsSection::Downloads), cx);
             }),
             Act::OwnLimit => {

@@ -353,7 +353,7 @@ pub fn bar_log(model: &Entity<AppModel>, _: &App) -> Vec<Line> {
             .keys("Ctrl+Shift+E")
             .into(),
         on("r-logs", glyph::LOGS, L("Open the technical log", "Открыть технический журнал"), model, |m, cx| {
-            m.logs_events = false;
+            m.opens.logs_events = false;
             m.open_logs(true, cx)
         })
         .keys("Ctrl+L")

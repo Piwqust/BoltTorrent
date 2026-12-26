@@ -84,7 +84,7 @@ impl SearchView {
         };
         self.save_session(cx);
         self.model.update(cx, |m, cx| {
-            m.rss_like = Some(LikeFrom { title: r.title, had, feeds, search });
+            m.opens.rss_like = Some(LikeFrom { title: r.title, had, feeds, search });
             m.open_search(false, cx);
             m.open_rss(true, cx);
         });

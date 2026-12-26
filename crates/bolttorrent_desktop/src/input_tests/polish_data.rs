@@ -74,7 +74,7 @@ fn fitting(w: &mut Win) -> usize {
 fn the_page_of_a_search_result_counts_what_its_feed_has(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     w.update_model(|m, cx| {
-        m.rss_start = Some("found".into());
+        m.opens.rss = Some("found".into());
         m.open_rss(true, cx);
     });
     until(&mut w, "the page", |w| w.drawn("rr-looking"));
@@ -112,7 +112,7 @@ fn the_page_of_a_search_result_counts_what_its_feed_has(cx: &mut TestAppContext)
 fn a_silent_source_makes_no_rule(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     w.update_model(|m, cx| {
-        m.rss_start = Some("unanswered".into());
+        m.opens.rss = Some("unanswered".into());
         m.open_rss(true, cx);
     });
     until(&mut w, "it is silent", |w| w.drawn("rr-silent"));

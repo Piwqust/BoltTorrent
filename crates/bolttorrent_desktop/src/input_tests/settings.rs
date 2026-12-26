@@ -135,7 +135,7 @@ fn a_row_is_found_linked_to_and_listed(cx: &mut TestAppContext) {
     assert!(w.drawn("set-rss-repack"), "the search leads to its page");
 
     // A link (a fix elsewhere in the window, «Часто нужно»).
-    w.update_model(|m, _| m.settings_start = Some("jump:set-dl-merge".into()));
+    w.update_model(|m, _| m.opens.settings = Some("jump:set-dl-merge".into()));
     w.section(SettingsSection::Downloads);
     w.frames(4);
     let vp = w.cx.update(|window, _| window.viewport_size());

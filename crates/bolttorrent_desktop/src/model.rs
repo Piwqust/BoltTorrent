@@ -57,7 +57,7 @@ pub use types::{
     Brush, DetailsTab, Filter, Gate, LikeFrom, NewFeed, Order, PaneTab, RaisePanel, SettingsFile,
     SettingsSection, SortKey, SpeedAsk, SpeedList, Toast, ToastAction, ToastRun, ToastTone, UiEvent, ViewMode, failed_text,
 };
-pub use start::StartOptions;
+pub use start::{OpensWith, StartOptions};
 pub use settings::{Lane, Saving};
 use journal::{JournalState, RanksState};
 use settings::SettingsSaves;
@@ -76,24 +76,7 @@ pub struct AppModel {
     pub saves: SettingsSaves,
     /// Bumped when feeds or their items change: the RSS window reloads them.
     pub rss_rev: u64,
-    /// `--rss rules|test`: what the RSS window opens on, taken by it once.
-    pub rss_start: Option<String>,
-    /// A search result whose next episodes are wanted; taken by the RSS window once.
-    pub rss_like: Option<LikeFrom>,
-    /// `--stats-hover`: where Statistics is pointed at when it first shows.
-    pub stats_hover: Option<String>,
-    /// `--folder-name`: what the add dialog's «Имя папки» says once its torrent is known, taken
-    /// by it once.
-    pub gate_folder_name: Option<String>,
-    /// `--folder`: the folder the add dialog starts with, taken by it once.
-    pub gate_folder: Option<String>,
-    /// `--rename`: the names given in the add dialog's tree once its files are known, taken by it
-    /// once.
-    pub gate_names: Option<String>,
-    /// `--settings-show`: what Settings shows when it first opens, taken by it once.
-    pub settings_start: Option<String>,
-    /// The file of a VPN that was dropped on the window: Settings takes it.
-    pub vpn_file: Option<PathBuf>,
+    pub opens: OpensWith,
 
     pub mode: Kind,
     pub stats_open: bool,
@@ -144,16 +127,11 @@ pub struct AppModel {
     pub remote_open: bool,
     /// A remote server is saved: Tablo's bar shows the way to it.
     pub remote_saved: bool,
-    /// Words Search opens with and looks for at once (`search_for`), taken by it.
-    pub search_words: Option<String>,
     /// Links added in this run and the torrents they gave (`views::have`).
     pub added_links: HashMap<String, String>,
     /// What a search plugin fetched and the link it was offered under.
     pub fetched_links: HashMap<String, String>,
     pub create_open: bool,
-    /// The file or folder the create dialog opens with (dropped on «Раздать свои файлы»), taken
-    /// by it once.
-    pub create_path: Option<String>,
     /// The list «Что починить» (`views::fixes`) is open, over whatever tab is.
     /// Goes up when the details are asked for while they already show: the panel lights up for a
     /// moment, so that the command does not look like nothing.
@@ -195,12 +173,9 @@ pub struct AppModel {
     pub settings_file: Option<SettingsFile>,
     /// Which opening of it this is: the same file chosen again is read again.
     pub settings_file_turn: u64,
-    /// The log window opens on the engine's event journal (taken by it once).
-    pub logs_events: bool,
     /// An event picked over the Air or Intake chart (`show_event`): this torrent's journal
     /// lights and scrolls to it, or the window's event journal does (each takes it once).
     pub journal_focus: Option<(String, EngineEvent)>,
-    pub events_focus: Option<EngineEvent>,
     pub toasts: Vec<Toast>,
     pub(crate) next_toast: u64,
     /// Torrents just removed from the list that can come back (`model_undo.rs`).
@@ -294,14 +269,7 @@ impl AppModel {
             app: None,
             saves: Default::default(),
             rss_rev: 0,
-            rss_start: None,
-            rss_like: None,
-            stats_hover: None,
-            gate_folder_name: None,
-            gate_folder: None,
-            gate_names: None,
-            settings_start: None,
-            vpn_file: None,
+            opens: Default::default(),
             mode: start.mode.or(prefs.last.tab).unwrap_or(Kind::Intake),
             stats_open: false,
             selected: PerKind::default(),
@@ -332,11 +300,9 @@ impl AppModel {
             search_open: false,
             remote_open: false,
             remote_saved,
-            search_words: None,
             added_links: HashMap::new(),
             fetched_links: HashMap::new(),
             create_open: false,
-            create_path: None,
             details_called: 0,
             fixes_open: false,
             fixes_hidden: false,
@@ -357,9 +323,7 @@ impl AppModel {
             replacing_trackers: None,
             settings_file: None,
             settings_file_turn: 0,
-            logs_events: false,
             journal_focus: None,
-            events_focus: None,
             toasts: Vec::new(),
             next_toast: 0,
             toast_clock: Default::default(),

@@ -31,7 +31,7 @@ fn words_from_elsewhere_are_searched_at_once(cx: &mut TestAppContext) {
     until_drawn(&mut w, "sx-r-4");
     let b = w.find(&["e.g. ubuntu 24.04"]);
     assert_eq!(b.value(&mut w.cx), "ubuntu");
-    assert!(w.read(|m| m.search_open && m.search_words.is_none()));
+    assert!(w.read(|m| m.search_open && m.opens.search_words.is_none()));
     w.update_model(|m, cx| m.search_for("netinst".into(), cx));
     w.frames(2);
     assert_eq!(b.value(&mut w.cx), "netinst");
@@ -39,7 +39,7 @@ fn words_from_elsewhere_are_searched_at_once(cx: &mut TestAppContext) {
     // Nothing named: it only opens.
     w.update_model(|m, cx| m.open_search(false, cx));
     w.update_model(|m, cx| m.search_for(" ".into(), cx));
-    assert!(w.read(|m| m.search_open && m.search_words.is_none()));
+    assert!(w.read(|m| m.search_open && m.opens.search_words.is_none()));
 }
 
 /// `views::have`: an offer is known by its hash, by the link it was added from, or by its name and

@@ -125,7 +125,7 @@ fn the_folder_says_whether_the_ticked_files_fit(cx: &mut TestAppContext) {
         let folder = folder.to_owned();
         w.update_model(|m, cx| {
             m.open_gate(None, cx);
-            m.gate_folder = Some(folder);
+            m.opens.gate_folder = Some(folder);
         });
         w.frames(2);
         w.add_dialog(Kind::Intake, source.clone(), "g-file-0");

@@ -307,7 +307,7 @@ fn the_adapters_mark_opens_a_journal_that_has_it(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.select(None, cx));
     w.click_mark(|w| w.drawn("events-lit"));
     assert!(w.read(|m| m.logs_open));
-    assert!(w.read(|m| m.events_focus.is_none()), "taken once");
+    assert!(w.read(|m| m.opens.events_focus.is_none()), "taken once");
     // Opened again from the menu: nothing is lit.
     w.update_model(|m, cx| m.open_logs(false, cx));
     w.settle();

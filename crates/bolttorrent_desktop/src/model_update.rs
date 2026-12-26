@@ -169,7 +169,7 @@ impl AppModel {
 
     /// Settings → General, brought to a row of «Обновления».
     pub fn show_updates(&mut self, row: &str, cx: &mut Context<Self>) {
-        self.settings_start = Some(format!("jump:{row}"));
+        self.opens.settings = Some(format!("jump:{row}"));
         self.open_settings(true, Some(SettingsSection::General), cx);
     }
 

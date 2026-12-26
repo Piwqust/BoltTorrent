@@ -620,7 +620,7 @@ impl ClassicView {
                         Pop::item(L("Options…", "Параметры…"), Some("settings-2"), move |this, _, cx| {
                             let show = format!("cat:{name}");
                             this.model.update(cx, |m, cx| {
-                                m.settings_start = Some(show);
+                                m.opens.settings = Some(show);
                                 m.open_settings(true, Some(SettingsSection::Downloads), cx)
                             });
                         }),

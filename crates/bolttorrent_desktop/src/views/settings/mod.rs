@@ -730,12 +730,12 @@ impl Render for SettingsView {
             });
         }
         // A file of a VPN was dropped on the window.
-        if ready && let Some(file) = self.model.update(cx, |m, _| m.vpn_file.take()) {
+        if ready && let Some(file) = self.model.update(cx, |m, _| m.opens.vpn_file.take()) {
             cx.defer_in(window, move |this, _, cx| this.add_vpn_file(file, cx));
         }
         // `--settings-show` (for pictures): «Изменено вами», a row's «?» card (the row brought
         // into sight first), a «Часто нужно» jump, or the whole page at once. Taken once.
-        if ready && let Some(show) = self.model.update(cx, |m, _| m.settings_start.take()) {
+        if ready && let Some(show) = self.model.update(cx, |m, _| m.opens.settings.take()) {
             if show == "changed" {
                 cx.defer_in(window, |this, window, cx| this.open_changed_view(window, cx));
             } else if let Some(id) = show.strip_prefix("help:") {

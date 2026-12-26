@@ -58,7 +58,7 @@ fn a_categorys_options_open_under_its_row_and_are_saved(cx: &mut TestAppContext)
 fn classics_sidebar_opens_a_categorys_options(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Classic);
     w.update_model(|m, cx| {
-        m.settings_start = Some("cat:Linux".into());
+        m.opens.settings = Some("cat:Linux".into());
         m.open_settings(true, Some(SettingsSection::Downloads), cx)
     });
     w.frames(3);
