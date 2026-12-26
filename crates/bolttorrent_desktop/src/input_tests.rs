@@ -1498,7 +1498,7 @@ fn the_torrents_of_qbittorrent_come_over_from_settings(cx: &mut TestAppContext) 
     w.click_at("set-qb-go");
     w.settle();
     assert!(!w.drawn("set-qb-go"), "one import at a time");
-    let said = |m: &AppModel| m.toasts.iter().any(|t| t.text.contains("Brought over: 86"));
+    let said = |m: &AppModel| m.toaster.toasts.iter().any(|t| t.text.contains("Brought over: 86"));
     w.tick_until("the toast says how it went", |w| w.read(said));
     assert!(!w.drawn("set-qb-go"), "nothing is left to bring over");
     assert!(w.drawn("set-qb-import"), "the row still says how it went");
@@ -1561,7 +1561,7 @@ fn countdown_keeps_a_live_cancel_button_even_among_action_toasts(cx: &mut TestAp
             },
             cx,
         );
-        let timer = m.toasts.iter_mut().find(|t| t.power.is_some()).unwrap();
+        let timer = m.toaster.toasts.iter_mut().find(|t| t.power.is_some()).unwrap();
         let id = timer.id;
         let action = timer.action.clone();
         timer.born -= std::time::Duration::from_secs(17);
@@ -1569,10 +1569,10 @@ fn countdown_keeps_a_live_cancel_button_even_among_action_toasts(cx: &mut TestAp
         for _ in 0..6 {
             m.toast("Another action", ToastTone::Info, None, action.clone(), cx);
         }
-        assert_eq!(m.toasts.len(), crate::model_toasts::MOST);
-        assert!(m.toasts.iter().any(|t| t.id == id && t.action.is_some()));
+        assert_eq!(m.toaster.toasts.len(), crate::model_toasts::MOST);
+        assert!(m.toaster.toasts.iter().any(|t| t.id == id && t.action.is_some()));
         m.on_event(BackendEvent::AfterDoneCancelled, cx);
-        assert!(!m.toasts.iter().any(|t| t.id == id));
+        assert!(!m.toaster.toasts.iter().any(|t| t.id == id));
     });
 }
 
@@ -1593,7 +1593,7 @@ fn a_used_or_cancelled_power_action_goes_back_to_nothing(cx: &mut TestAppContext
     w.update_model(|m, cx| m.on_event(count.clone(), cx));
     w.update_model(|m, cx| m.on_event(BackendEvent::AfterDoneOver, cx));
     assert_eq!(w.read(after_done), AfterDone::Nothing);
-    assert!(w.read(|m| !m.toasts.iter().any(|t| t.power.is_some())));
+    assert!(w.read(|m| !m.toaster.toasts.iter().any(|t| t.power.is_some())));
 }
 
 /// Issue #20: «Выйти из BoltTorrent» is the fourth choice of «когда всё ▾». It comes with
@@ -1618,13 +1618,13 @@ fn when_done_quit_closes_the_app_and_leaves_the_computer(cx: &mut TestAppContext
         seconds: 60,
     };
     w.update_model(|m, cx| m.on_event(count.clone(), cx));
-    let timer = w.read(|m| m.toasts.iter().find(|t| t.power.is_some()).map(|t| t.message()));
+    let timer = w.read(|m| m.toaster.toasts.iter().find(|t| t.power.is_some()).map(|t| t.message()));
     let timer = timer.expect("the countdown is on screen");
     assert!(timer.contains("BoltTorrent") && !computer(&timer), "{timer}");
     w.update_model(|m, cx| m.on_event(BackendEvent::AfterDoneCancelled, cx));
     let open_still = |t: &str| t.contains("stays open") || t.contains("останется открытым");
-    assert!(w.read(|m| m.toasts.iter().any(|t| open_still(&t.text))));
-    assert!(w.read(|m| !m.toasts.iter().any(|t| t.power.is_some())));
+    assert!(w.read(|m| m.toaster.toasts.iter().any(|t| open_still(&t.text))));
+    assert!(w.read(|m| !m.toaster.toasts.iter().any(|t| t.power.is_some())));
     // the countdown ran out: the service asks the window to leave and the choice is spent
     w.update_model(|m, cx| m.on_event(count, cx));
     w.update_model(|m, cx| m.on_event(BackendEvent::AfterDoneOver, cx));
@@ -1666,7 +1666,7 @@ fn when_done_is_a_menu_and_sleep_comes_with_undo(cx: &mut TestAppContext) {
     let id2 = w.read(|m| m.after_toast().map(|t| t.id)).unwrap();
     assert_ne!(id, id2);
     assert_eq!(
-        w.read(|m| m.toasts.iter().filter(|t| t.action.is_some()).count()),
+        w.read(|m| m.toaster.toasts.iter().filter(|t| t.action.is_some()).count()),
         1,
         "one toast at a time"
     );
@@ -1919,7 +1919,7 @@ fn the_toast_of_a_lost_adapter_goes_when_it_is_back(cx: &mut TestAppContext) {
         StartOptions::default(),
     );
     let up = w.read(|m| m.snap.as_deref().expect("a snapshot").link.clone());
-    let before = w.read(|m| m.toasts.len());
+    let before = w.read(|m| m.toaster.toasts.len());
     with_link(
         &mut w,
         crate::api::Link::Waiting {
@@ -1927,9 +1927,9 @@ fn the_toast_of_a_lost_adapter_goes_when_it_is_back(cx: &mut TestAppContext) {
             adapter: "TorrentVPN".into(),
         },
     );
-    assert_eq!(w.read(|m| m.toasts.len()), before + 1);
+    assert_eq!(w.read(|m| m.toaster.toasts.len()), before + 1);
     with_link(&mut w, up);
-    assert_eq!(w.read(|m| m.toasts.len()), before);
+    assert_eq!(w.read(|m| m.toaster.toasts.len()), before);
 }
 
 /// A first start without an adapter: the bar over Air's list in both looks, its button opens
@@ -2006,7 +2006,7 @@ fn airs_adapter_is_picked_from_a_list(cx: &mut TestAppContext) {
     w.click_at("set-air-adapter-list-opt-2");
     assert_eq!(w.read(bound), "TorrentVPN", "asked first");
     let use_it = w
-        .read(|m| m.toasts.last().and_then(|t| t.action.clone()))
+        .read(|m| m.toaster.toasts.last().and_then(|t| t.action.clone()))
         .expect("the toast has a button");
     w.update_model(|m, cx| (use_it.run)(m, cx));
     w.wait(|m| m.snap.as_ref().unwrap().link.adapter() == "Wi-Fi");
@@ -2153,7 +2153,7 @@ fn the_empty_intake_shows_the_download_folder_and_changes_it(cx: &mut TestAppCon
         w.settle();
         assert_eq!(dir(&mut w).as_deref(), Some("E:\\New"));
         let undo = w.read(|m| {
-            m.toasts
+            m.toaster.toasts
                 .iter()
                 .rev()
                 .find(|t| t.action.is_some())
@@ -2269,7 +2269,7 @@ fn what_windows_hands_over_comes_before_the_remembered_torrent(cx: &mut TestAppC
             }
         });
         w.update_model(|m, cx| m.on_event(opened(), cx));
-        w.wait(|m| !m.toasts.is_empty());
+        w.wait(|m| !m.toaster.toasts.is_empty());
         let now = w.read(|m| m.list.selected.get(Kind::Intake).clone()).unwrap();
         if picked {
             assert_eq!(now, intake[0], "the user's own choice stays");
@@ -2364,7 +2364,7 @@ fn quitting_waits_in_sight_while_files_are_moved(cx: &mut TestAppContext) {
     assert!(question.text.contains("moved") || question.text.contains("переносятся"));
     w.update_model(|m, cx| (question.run)(m, cx));
     assert_eq!(w.read(|m| m.win.leaving), ctl::Leaving::AfterMoves);
-    assert!(w.read(|m| ctl::title_text(m) != "BoltTorrent" && !m.toasts.is_empty()));
+    assert!(w.read(|m| ctl::title_text(m) != "BoltTorrent" && !m.toaster.toasts.is_empty()));
     w.cx.executor().advance_clock(Duration::from_secs(60));
     w.settle();
     assert_eq!(w.read(|m| m.win.leaving), ctl::Leaving::AfterMoves);
@@ -2391,7 +2391,7 @@ fn files_left_by_a_removal_are_told_as_they_are(cx: &mut TestAppContext) {
         let ok = Some("Removed".to_owned());
         crate::views::list::actions::report_batch(m, "Couldn't remove", Ok(batch), ok, cx);
     });
-    let said = w.read(|m| m.toasts.iter().map(|t| t.text.clone()).collect::<Vec<_>>());
+    let said = w.read(|m| m.toaster.toasts.iter().map(|t| t.text.clone()).collect::<Vec<_>>());
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(!said[0].contains("Couldn't remove") && said[0].contains("a.mkv"), "{said:?}");
     assert!(said[0].ends_with(": 1."), "one more torrent: {said:?}");

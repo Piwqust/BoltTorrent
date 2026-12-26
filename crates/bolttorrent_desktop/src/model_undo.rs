@@ -48,7 +48,7 @@ impl AppModel {
         }
         let now = cx.background_executor().now();
         self.list.gone.retain(|g| now.saturating_duration_since(g.at) < OFFERED);
-        let out = |m: &Self, id: u64| m.toasts.iter().any(|t| t.id == id);
+        let out = |m: &Self, id: u64| m.toaster.toasts.iter().any(|t| t.id == id);
         let joined = self.list.gone.last().is_some_and(|g| out(self, g.toast));
         if !joined {
             self.list.gone.push(Gone { of: Vec::new(), at: now, toast: 0 });
@@ -70,7 +70,7 @@ impl AppModel {
         if let Some(g) = self.list.gone.last_mut() {
             (g.at, g.toast) = (now, id);
         }
-        if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
+        if let Some(t) = self.toaster.toasts.iter_mut().find(|t| t.id == id) {
             t.icon = Some("trash");
         }
         // The toast's clock stands still while the window is away or the pointer is over it, the

@@ -264,7 +264,7 @@ impl Glass {
             m.win.locked = false;
             m.win.logs_peers = false;
             m.opens.logs_events = false;
-            m.toasts.clear();
+            m.toaster.toasts.clear();
             m.panes.panel_tab = DetailsTab::ALL[0];
             m.panes.pane_tab = PaneTab::ALL[0];
             m.mode = mode.unwrap_or(Kind::Intake);

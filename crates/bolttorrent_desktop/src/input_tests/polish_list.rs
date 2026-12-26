@@ -447,7 +447,7 @@ fn in_another_order_the_list_says_where_the_queue_is(cx: &mut TestAppContext) {
     assert!(w.at("queue-landing".into()).is_none());
     drop_at(&mut w, to);
     assert_eq!(queue(&mut w), QUEUE);
-    let show = w.read(|m| m.toasts.iter().find_map(|t| t.action.clone())).expect("the way to the queue");
+    let show = w.read(|m| m.toaster.toasts.iter().find_map(|t| t.action.clone())).expect("the way to the queue");
     assert_eq!(show.label, "Show the queue");
     w.update_model(|m, cx| (show.run)(m, cx));
     assert_eq!(w.read(|m| m.cur_order().by), SortKey::State);

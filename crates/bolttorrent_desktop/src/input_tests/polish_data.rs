@@ -101,7 +101,7 @@ fn the_page_of_a_search_result_counts_what_its_feed_has(cx: &mut TestAppContext)
     // «Отменить» takes the feed along: nothing goes on asking the source.
     let feeds = || futures::executor::block_on(rss.feeds()).unwrap().iter().filter(|f| f.url.contains("found")).count();
     assert_eq!(feeds(), 1);
-    let undo = w.read(|m| m.toasts.iter().rev().find_map(|t| t.action.clone())).expect("«Отменить»");
+    let undo = w.read(|m| m.toaster.toasts.iter().rev().find_map(|t| t.action.clone())).expect("«Отменить»");
     w.update_model(|m, cx| (undo.run)(m, cx));
     until(&mut w, "the rule is gone", |w| rules(w).len() == before);
     until(&mut w, "its feed too", |_| feeds() == 0);
@@ -394,7 +394,7 @@ fn a_held_enter_answers_no_question(cx: &mut TestAppContext) {
 fn bring_back_is_not_offered_past_its_time(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     let hash = w.read(|m| m.snap.as_ref().unwrap().torrents[0].info_hash.clone());
-    let offers = |w: &mut Win| w.read(|m| m.toasts.iter().filter(|t| t.action.is_some()).count());
+    let offers = |w: &mut Win| w.read(|m| m.toaster.toasts.iter().filter(|t| t.action.is_some()).count());
     let remove = |w: &mut Win, hash: &str| {
         let h = hash.to_owned();
         w.update_model(|m, cx| crate::views::list::actions::remove_now(m, vec![h], cx));

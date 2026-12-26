@@ -298,7 +298,7 @@ impl AppModel {
             return;
         }
         self.store_after_done(v, cx);
-        if let Some(id) = self.after_toast.take() {
+        if let Some(id) = self.toaster.after_toast.take() {
             self.dismiss(id, cx);
         }
         let text = match v {
@@ -317,11 +317,11 @@ impl AppModel {
             ),
         };
         let undo = ToastAction::undo(move |m, cx| {
-            m.after_toast = None;
+            m.toaster.after_toast = None;
             m.store_after_done(before, cx);
         });
         let id = self.toast(text, ToastTone::Info, Some(8), Some(undo), cx);
-        self.after_toast = Some(id);
+        self.toaster.after_toast = Some(id);
     }
 
     fn store_after_done(&mut self, v: AfterDone, cx: &mut Context<Self>) {
@@ -338,8 +338,8 @@ impl AppModel {
     /// The after-done toast on screen, if any (tests).
     #[cfg(test)]
     pub fn after_toast(&self) -> Option<&Toast> {
-        self.after_toast
-            .and_then(|id| self.toasts.iter().find(|t| t.id == id))
+        self.toaster.after_toast
+            .and_then(|id| self.toaster.toasts.iter().find(|t| t.id == id))
     }
 
     fn flush_app_settings(&mut self, cx: &mut Context<Self>) {

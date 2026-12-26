@@ -367,7 +367,7 @@ fn download_follows_the_add_dialog_setting(cx: &mut TestAppContext) {
     // step: with the machine busy the note goes before twenty of them are over.
     let said = (0..60).any(|_| {
         ui.wait_engine(cx, 100);
-        model.read_with(cx, |m, _| !m.toasts.is_empty())
+        model.read_with(cx, |m, _| !m.toaster.toasts.is_empty())
     });
     assert!(said, "a note says the download was added");
 }

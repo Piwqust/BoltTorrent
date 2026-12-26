@@ -200,5 +200,5 @@ fn the_report_names_nobody(cx: &mut TestAppContext) {
     for own in names.iter().chain(&hosts).map(String::as_str).chain(["192.0.2.4", "10.8.0.6", "Users"]) {
         assert!(!text.contains(own), "{own} is in it:\n{text}");
     }
-    assert!(w.read(|m| m.toasts.iter().any(|t| t.action.is_some())), "the toast leads to GitHub");
+    assert!(w.read(|m| m.toaster.toasts.iter().any(|t| t.action.is_some())), "the toast leads to GitHub");
 }

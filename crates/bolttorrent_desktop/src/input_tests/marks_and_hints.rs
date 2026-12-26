@@ -99,7 +99,7 @@ fn events_shown(m: &AppModel) -> Vec<u64> {
 
 /// The newest toast that offers to undo something.
 fn last_undo(m: &AppModel) -> u64 {
-    m.toasts
+    m.toaster.toasts
         .iter()
         .rev()
         .find(|t| t.action.is_some())

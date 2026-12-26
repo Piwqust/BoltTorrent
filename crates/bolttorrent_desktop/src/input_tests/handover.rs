@@ -103,7 +103,7 @@ fn a_window_that_stands_shows_what_was(cx: &mut TestAppContext) {
         m.failed("Couldn't pause", &anyhow::anyhow!("no engine"), cx);
     });
     w.frames(2);
-    assert_eq!(w.read(|m| (m.snap.as_deref().unwrap().torrents.len(), m.toasts.len())), (was, 0));
+    assert_eq!(w.read(|m| (m.snap.as_deref().unwrap().torrents.len(), m.toaster.toasts.len())), (was, 0));
     assert!(w.cx.debug_bounds("veil").is_some(), "nothing under it answers");
     assert!(w.cx.debug_bounds("veil-line").is_none(), "a moment needs no words");
     w.update_model(|m, cx| {

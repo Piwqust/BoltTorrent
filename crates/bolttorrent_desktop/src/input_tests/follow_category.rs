@@ -23,7 +23,7 @@ fn bring_over(w: &mut Win, press: bool) {
     }
     w.scroll_to("set-qb-go");
     w.click_at("set-qb-go");
-    let said = |m: &AppModel| m.toasts.iter().any(|t| t.text.contains("Brought over: 86"));
+    let said = |m: &AppModel| m.toaster.toasts.iter().any(|t| t.text.contains("Brought over: 86"));
     w.tick_until("they are here", |w| w.read(said));
 }
 

@@ -42,7 +42,7 @@ impl Win {
     }
 
     fn toasts(&mut self) -> Vec<(String, bool)> {
-        self.read(|m| m.toasts.iter().map(|t| (t.text.clone(), t.action.is_some())).collect())
+        self.read(|m| m.toaster.toasts.iter().map(|t| (t.text.clone(), t.action.is_some())).collect())
     }
 }
 

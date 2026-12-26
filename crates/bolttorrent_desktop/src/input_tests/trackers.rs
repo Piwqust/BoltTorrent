@@ -87,7 +87,7 @@ fn replacing_the_start_of_tracker_addresses_counts_what_changed(cx: &mut TestApp
     w.type_text("https://bt.example.org");
     w.keys("enter");
     w.wait(|m| m.dialogs.replacing_trackers.is_none());
-    let said: Vec<String> = w.read(|m| m.toasts.iter().map(|t| t.text.clone()).collect());
+    let said: Vec<String> = w.read(|m| m.toaster.toasts.iter().map(|t| t.text.clone()).collect());
     let n = private.len();
     assert!(
         said.iter().any(|t| t.contains(&format!("{n} torrents")) || t.contains(&format!("раздач: {n}"))),

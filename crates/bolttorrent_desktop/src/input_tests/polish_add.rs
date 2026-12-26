@@ -209,7 +209,7 @@ fn the_last_folders_are_offered(cx: &mut TestAppContext) {
     w.click_at("g-folder");
     w.click_at("fm-clear");
     assert!(recent(&mut w).is_empty());
-    let undo = w.read(|m| m.toasts.iter().rev().find_map(|t| t.action.clone())).expect("a way back");
+    let undo = w.read(|m| m.toaster.toasts.iter().rev().find_map(|t| t.action.clone())).expect("a way back");
     w.update_model(|m, cx| (undo.run)(m, cx));
     assert_eq!(recent(&mut w), now);
     w.click_at("g-folder");
@@ -309,7 +309,7 @@ fn a_torrent_of_the_list_is_shown_there(cx: &mut TestAppContext) {
         w.click_at("g-trackers");
         w.wait(|m| m.adding.gate.is_none());
         assert_eq!(w.in_list().len(), count, "{look:?}");
-        assert!(w.read(|m| m.toasts.iter().any(|t| t.action.is_some())), "{look:?}");
+        assert!(w.read(|m| m.toaster.toasts.iter().any(|t| t.action.is_some())), "{look:?}");
         // The demo's one is known now: only the way to it is left, and Enter takes it.
         w.add_dialog(Kind::Intake, magnet("&dn=x"), "g-twin");
         assert!(!w.drawn("g-trackers"), "{look:?}");
@@ -376,7 +376,7 @@ fn several_torrents_are_one_list(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn links_go_on_after_the_window(cx: &mut TestAppContext) {
     let link = |n: u8| Source::Magnet(format!("magnet:?xt=urn:btih:{n:040x}&dn=Torrent+{n}"));
-    let notes = |m: &AppModel| m.toasts.iter().filter(|t| t.tone == ToastTone::Info).count();
+    let notes = |m: &AppModel| m.toaster.toasts.iter().filter(|t| t.tone == ToastTone::Info).count();
     for called_off in [false, true] {
         let mut w = open(cx, Look::Tablo);
         let had = w.in_list().len();
@@ -389,7 +389,7 @@ fn links_go_on_after_the_window(cx: &mut TestAppContext) {
         assert_eq!(w.read(notes), 1);
         if called_off {
             w.update_model(|m, cx| {
-                let stop = m.toasts.iter().find_map(|t| t.action.clone()).expect("«Отменить»");
+                let stop = m.toaster.toasts.iter().find_map(|t| t.action.clone()).expect("«Отменить»");
                 (stop.run)(m, cx);
             });
         }

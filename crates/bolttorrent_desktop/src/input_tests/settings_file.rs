@@ -145,9 +145,9 @@ fn an_import_goes_on_without_its_dialog(cx: &mut TestAppContext) {
     w.keys("escape");
     assert!(w.read(|m| m.dialogs.settings_file.is_none()));
     w.tick_until("the toast", |w| {
-        w.read(|m| m.toasts.iter().any(|t| t.text.contains("45")))
+        w.read(|m| m.toaster.toasts.iter().any(|t| t.text.contains("45")))
     });
-    let said = w.read(|m| m.toasts.last().unwrap().text.clone());
+    let said = w.read(|m| m.toaster.toasts.last().unwrap().text.clone());
     assert!(!said.contains("..") && said.matches(". ").count() >= 3, "{said}");
 }
 

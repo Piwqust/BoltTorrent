@@ -804,7 +804,7 @@ mod tests {
             let before = installed(cx);
             ui.act(cx, |_, cx| view.update(cx, |v, cx| v.remove(first.clone(), cx)));
             let toast = model
-                .read_with(cx, |m, _| m.toasts.last().filter(|t| t.action.is_some()).map(|t| t.id))
+                .read_with(cx, |m, _| m.toaster.toasts.last().filter(|t| t.action.is_some()).map(|t| t.id))
                 .expect("a toast with «Undo»");
             assert!(view.read_with(cx, |v, _| v.going.is_some()), "hidden from the list");
             ui.act(cx, |_, cx| model.update(cx, |m, cx| m.run_toast_action(toast, cx)));

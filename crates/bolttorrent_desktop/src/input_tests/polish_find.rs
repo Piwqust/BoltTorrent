@@ -331,7 +331,7 @@ fn the_parts_of_a_title_are_switched(cx: &mut TestAppContext) {
     assert!(w.read(|m| m.dialogs.rss_open), "Esc leaves the page, not the window");
     assert!(w.drawn("rss-it-0") && !w.drawn("rl-chip-0"));
     assert_eq!(kept(&mut w).len(), before);
-    assert!(w.read(|m| m.toasts.iter().any(|t| t.action.is_some())), "«Вернуть»");
+    assert!(w.read(|m| m.toaster.toasts.iter().any(|t| t.action.is_some())), "«Вернуть»");
 }
 
 /// The rules' list: the switch acts at once, a rule opens as a page, one without words from every
@@ -364,7 +364,7 @@ fn rules_are_switched_written_and_removed(cx: &mut TestAppContext) {
     w.click_at("rr-m-del");
     w.frames(3);
     assert_eq!(kept(&mut w).len(), 1);
-    let back = w.read(|m| m.toasts.iter().rev().find_map(|t| t.action.clone())).expect("«Вернуть»");
+    let back = w.read(|m| m.toaster.toasts.iter().rev().find_map(|t| t.action.clone())).expect("«Вернуть»");
     w.update_model(|m, cx| (back.run)(m, cx));
     w.frames(3);
     let rules = kept(&mut w);

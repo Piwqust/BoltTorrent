@@ -129,7 +129,7 @@ fn what_is_mended_leaves_the_list(cx: &mut TestAppContext) {
         |a| matches!(a, Act::RemoveTracker(h, _) if h == "bt3.example.org"),
     );
     w.click_at(b);
-    w.wait(|m| m.toasts.iter().any(|t| t.text.contains("bt3.example.org")));
+    w.wait(|m| m.toaster.toasts.iter().any(|t| t.text.contains("bt3.example.org")));
     next_snapshot(&mut w);
     w.wait(|m| !keys(m).iter().any(|k| k.contains("bt3.example.org")));
     // The files that do not match are checked again.
@@ -263,7 +263,7 @@ fn a_folder_is_only_seeded(cx: &mut TestAppContext) {
             w.read(|m| m.adding.gate.is_none() && !m.dialogs.create_open),
             "{look:?}: nothing opens"
         );
-        assert_eq!(w.read(|m| m.toasts.len()), 1, "{look:?}: it says why");
+        assert_eq!(w.read(|m| m.toaster.toasts.len()), 1, "{look:?}: it says why");
 
         // A window without that toast, which lies over the dialog's corner.
         let mut w = open(cx, look);
@@ -333,7 +333,7 @@ fn a_folder_dropped_on_a_dialog(cx: &mut TestAppContext) {
     w.drag_in(&dir, left());
     assert!(w.drawn("drop-whole"));
     w.let_go(left());
-    assert!(w.read(|m| m.dialogs.create_open && m.toasts.is_empty()));
+    assert!(w.read(|m| m.dialogs.create_open && m.toaster.toasts.is_empty()));
     w.keys("enter");
     // Air is on in this window: it opens for a tracker, and Enter went on to the place to save.
     assert!(w.cx.did_prompt_for_new_path(), "the folder was taken");
@@ -343,7 +343,7 @@ fn a_folder_dropped_on_a_dialog(cx: &mut TestAppContext) {
     w.drag_in(&dir, left());
     assert!(w.drawn("drop-whole"));
     w.let_go(left());
-    assert!(w.read(|m| !m.dialogs.create_open && m.adding.gate.is_some() && m.toasts.len() == 1));
+    assert!(w.read(|m| !m.dialogs.create_open && m.adding.gate.is_some() && m.toaster.toasts.len() == 1));
 
     let mut w = open(cx, Look::Tablo);
     w.update_model(|m, cx| m.open_settings(true, None, cx));

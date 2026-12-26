@@ -26,7 +26,23 @@ const MOST_ERRORS: usize = 5;
 /// How often a clock that stands still is looked at.
 const HELD_LOOK: Duration = Duration::from_millis(250);
 
-/// What keeps the toasts' clock (`AppModel::toast_clock`).
+/// The toasts that are out, and which of them stand for something that may be over before them.
+#[derive(Default)]
+pub struct Toaster {
+    pub toasts: Vec<Toast>,
+    /// The id of the last one.
+    next: u64,
+    pub clock: ToastClock,
+    /// The toast of the after-done countdown, to replace when it is cancelled.
+    pub(crate) countdown: Option<u64>,
+    /// The toast that says sleep or shut down was chosen, with its «Отменить»: a newer choice
+    /// replaces it.
+    pub(crate) after_toast: Option<u64>,
+    /// The toast of a lost adapter: it goes when the adapter is back.
+    pub(crate) lost_toast: Option<u64>,
+}
+
+/// What keeps the toasts' clock (`Toaster::clock`).
 #[derive(Default)]
 pub struct ToastClock {
     /// The pointer is over them.
@@ -77,7 +93,7 @@ impl AppModel {
     ) -> u64 {
         let text = text.into();
         if action.is_none()
-            && let Some(t) = self.toasts.iter_mut().find(|t| t.same(&text, tone))
+            && let Some(t) = self.toaster.toasts.iter_mut().find(|t| t.same(&text, tone))
         {
             t.times += 1;
             t.since = cx.background_executor().now();
@@ -109,7 +125,7 @@ impl AppModel {
     ) -> u64 {
         let item = item.into();
         let now = cx.background_executor().now();
-        let out = self.toasts.iter_mut().find(|t| t.topic == Some(topic) && t.tone == tone);
+        let out = self.toaster.toasts.iter_mut().find(|t| t.topic == Some(topic) && t.tone == tone);
         if let Some(t) = out {
             t.items.push(item);
             t.text = say(&t.items);
@@ -121,7 +137,7 @@ impl AppModel {
         }
         let items = vec![item];
         let id = self.new_toast(say(&items), tone, ttl, action, cx);
-        if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
+        if let Some(t) = self.toaster.toasts.iter_mut().find(|t| t.id == id) {
             t.topic = Some(topic);
             t.items = items;
         }
@@ -146,7 +162,7 @@ impl AppModel {
     /// What was said of the topic is not so any more.
     pub fn dismiss_topic(&mut self, topic: &'static str, cx: &mut Context<Self>) {
         let of: Vec<u64> =
-            self.toasts.iter().filter(|t| t.topic == Some(topic)).map(|t| t.id).collect();
+            self.toaster.toasts.iter().filter(|t| t.topic == Some(topic)).map(|t| t.id).collect();
         for id in of {
             self.dismiss(id, cx);
         }
@@ -160,14 +176,14 @@ impl AppModel {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) -> u64 {
-        self.next_toast += 1;
-        let id = self.next_toast;
+        self.toaster.next += 1;
+        let id = self.toaster.next;
         let ttl = ttl.unwrap_or(match tone {
             ToastTone::Error => 0,
             _ if action.is_some() => 8,
             _ => 4,
         });
-        self.toasts.push(Toast {
+        self.toaster.toasts.push(Toast {
             id,
             text,
             tone,
@@ -194,8 +210,8 @@ impl AppModel {
     /// error goes only for other errors, a countdown with its Cancel never, and neither does the
     /// one that has just come.
     fn make_room(&mut self) {
-        while self.toasts.len() > MOST {
-            let old = &self.toasts[..self.toasts.len() - 1];
+        while self.toaster.toasts.len() > MOST {
+            let old = &self.toaster.toasts[..self.toaster.toasts.len() - 1];
             let note = |t: &Toast| t.tone != ToastTone::Error && t.power.is_none();
             let i = (old.iter())
                 .position(|t| note(t) && t.action.is_none())
@@ -206,7 +222,7 @@ impl AppModel {
                         .flatten()
                 });
             let Some(i) = i else { return };
-            self.toasts.remove(i);
+            self.toaster.toasts.remove(i);
         }
     }
 
@@ -228,17 +244,17 @@ impl AppModel {
 
     /// What is left of a toast's time; None once it is gone.
     fn toast_left(&self, id: u64, cx: &App) -> Option<Duration> {
-        let t = self.toasts.iter().find(|t| t.id == id)?;
+        let t = self.toaster.toasts.iter().find(|t| t.id == id)?;
         let left =
-            Duration::from_secs(u64::from(t.ttl)).saturating_sub(t.spent(&self.toast_clock, cx));
-        let held = self.toast_clock.since.is_some() && t.power.is_none();
+            Duration::from_secs(u64::from(t.ttl)).saturating_sub(t.spent(&self.toaster.clock, cx));
+        let held = self.toaster.clock.since.is_some() && t.power.is_none();
         Some(if held { HELD_LOOK } else { left })
     }
 
     /// The pointer came over the toasts, or left them.
     pub fn toasts_under_pointer(&mut self, over: bool, cx: &mut Context<Self>) {
-        if self.toast_clock.over != over {
-            self.toast_clock.over = over;
+        if self.toaster.clock.over != over {
+            self.toaster.clock.over = over;
             self.set_toast_clock(cx);
         }
     }
@@ -246,12 +262,12 @@ impl AppModel {
     /// Stops the clock or lets it go on, as the pointer and the window say now.
     pub(crate) fn set_toast_clock(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
-        let hold = self.toast_clock.over || !self.shown;
-        match (hold, self.toast_clock.since) {
-            (true, None) => self.toast_clock.since = Some(now),
+        let hold = self.toaster.clock.over || !self.shown;
+        match (hold, self.toaster.clock.since) {
+            (true, None) => self.toaster.clock.since = Some(now),
             (false, Some(held)) => {
-                self.toast_clock.since = None;
-                for t in self.toasts.iter_mut().filter(|t| t.power.is_none()) {
+                self.toaster.clock.since = None;
+                for t in self.toaster.toasts.iter_mut().filter(|t| t.power.is_none()) {
                     t.since += now.saturating_duration_since(held.max(t.since));
                 }
             }
@@ -261,12 +277,12 @@ impl AppModel {
     }
 
     pub fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.toasts.retain(|t| t.id != id);
-        if self.countdown == Some(id) {
-            self.countdown = None;
+        self.toaster.toasts.retain(|t| t.id != id);
+        if self.toaster.countdown == Some(id) {
+            self.toaster.countdown = None;
         }
-        if self.after_toast == Some(id) {
-            self.after_toast = None;
+        if self.toaster.after_toast == Some(id) {
+            self.toaster.after_toast = None;
         }
         cx.notify();
     }
@@ -274,7 +290,7 @@ impl AppModel {
     /// Esc with nothing else to close: the newest toast goes. Not a power countdown: without its
     /// Cancel the computer would go down unannounced.
     pub(crate) fn dismiss_newest(&mut self, cx: &mut Context<Self>) -> bool {
-        let newest = self.toasts.iter().rev().find(|t| t.power.is_none()).map(|t| t.id);
+        let newest = self.toaster.toasts.iter().rev().find(|t| t.power.is_none()).map(|t| t.id);
         if let Some(id) = newest {
             self.dismiss(id, cx);
         }
@@ -284,7 +300,7 @@ impl AppModel {
     /// Runs a toast's button and closes the toast.
     pub fn run_toast_action(&mut self, id: u64, cx: &mut Context<Self>) {
         let action = self
-            .toasts
+            .toaster.toasts
             .iter()
             .find(|t| t.id == id)
             .and_then(|t| t.action.clone());

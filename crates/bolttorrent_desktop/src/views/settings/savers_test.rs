@@ -85,7 +85,7 @@ impl Card {
         self.cx.run_until_parked();
         self.cx.update(|cx| {
             let m = self.model.read(cx);
-            m.toasts
+            m.toaster.toasts
                 .iter()
                 .filter(|t| t.tone == crate::model::ToastTone::Error)
                 .count()

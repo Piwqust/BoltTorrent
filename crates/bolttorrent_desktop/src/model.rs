@@ -52,7 +52,7 @@ use crate::{
     views::update::news::NewsOf,
 };
 
-use crate::model_chart::ChartsState;
+use crate::{model_chart::ChartsState, model_toasts::Toaster};
 use tabs::ListState;
 use types::{PerKind, cleared_text, power_message};
 pub use types::{
@@ -97,17 +97,7 @@ pub struct AppModel {
     pub fixes: FixesList,
     /// The window is low (`theme::size::low_window`): Tablo's tiles fold.
     pub low: bool,
-    pub toasts: Vec<Toast>,
-    pub(crate) next_toast: u64,
-    /// The time of the toasts (`model_toasts.rs`).
-    pub toast_clock: crate::model_toasts::ToastClock,
-    /// The toast of the after-done countdown, to replace when it is cancelled.
-    pub(crate) countdown: Option<u64>,
-    /// The toast that says sleep or shut down was chosen, with its «Отменить»: a newer choice
-    /// replaces it.
-    pub(crate) after_toast: Option<u64>,
-    /// The toast of a lost adapter: it goes when the adapter is back.
-    lost_toast: Option<u64>,
+    pub toaster: Toaster,
     /// Every achievement and its progress (`views::achievements`).
     pub achievements: Vec<AwardState>,
     /// Unlocks whose toast was shown in this run.
@@ -171,12 +161,7 @@ impl AppModel {
             remote_saved,
             fixes: Default::default(),
             low: false,
-            toasts: Vec::new(),
-            next_toast: 0,
-            toast_clock: Default::default(),
-            countdown: None,
-            after_toast: None,
-            lost_toast: None,
+            toaster: Default::default(),
             achievements: Vec::new(),
             achievements_shown: HashSet::new(),
             prefs,
@@ -438,7 +423,7 @@ impl AppModel {
                 {
                     self.adapter_lost(s.link.adapter().to_owned(), cx);
                 } else if s.link.is_up()
-                    && let Some(id) = self.lost_toast.take()
+                    && let Some(id) = self.toaster.lost_toast.take()
                 {
                     // It is back: the word of its loss is not true any more.
                     self.dismiss(id, cx);
@@ -476,7 +461,7 @@ impl AppModel {
             }
             BackendEvent::AfterDone { action, seconds } => self.countdown(action, seconds, cx),
             BackendEvent::AfterDoneOver => {
-                if let Some(id) = self.countdown.take() {
+                if let Some(id) = self.toaster.countdown.take() {
                     self.dismiss(id, cx);
                 }
                 // The saved ones too: the same choice made again differs from them.
@@ -487,8 +472,8 @@ impl AppModel {
             }
             BackendEvent::AfterDoneCancelled => {
                 let mut was = None;
-                if let Some(id) = self.countdown.take() {
-                    was = self.toasts.iter().find(|t| t.id == id).and_then(|t| t.power);
+                if let Some(id) = self.toaster.countdown.take() {
+                    was = self.toaster.toasts.iter().find(|t| t.id == id).and_then(|t| t.power);
                     self.dismiss(id, cx);
                 }
                 self.toast(
@@ -572,7 +557,7 @@ impl AppModel {
                     .detach();
             }),
         };
-        if let Some(id) = self.countdown.take() {
+        if let Some(id) = self.toaster.countdown.take() {
             self.dismiss(id, cx);
         }
         let id = self.toast(
@@ -582,8 +567,8 @@ impl AppModel {
             Some(cancel),
             cx,
         );
-        self.countdown = Some(id);
-        if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
+        self.toaster.countdown = Some(id);
+        if let Some(t) = self.toaster.toasts.iter_mut().find(|t| t.id == id) {
             t.power = Some(action);
         }
     }

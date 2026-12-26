@@ -165,7 +165,7 @@ fn a_download_starts_from_the_small_window(cx: &mut TestAppContext) {
     w.tick_a_little();
     assert!(w.others().is_empty());
     assert_ne!(w.in_front(), Some(w.main()));
-    assert!(w.read(|m| m.toasts.is_empty()), "nobody was there to read it");
+    assert!(w.read(|m| m.toaster.toasts.is_empty()), "nobody was there to read it");
     assert_eq!(TOLD.take(), Vec::<String>::new(), "Settings say whether to tell of a new torrent");
 }
 
@@ -183,7 +183,7 @@ fn a_refusal_is_said_in_the_small_window(cx: &mut TestAppContext) {
     demo.refuse_next("The disk is full");
     small.keys("enter");
     small.tick_until("it says why", |s| s.here("g-trouble"));
-    assert!(w.read(|m| m.adding.gate.is_some() && m.toasts.is_empty()));
+    assert!(w.read(|m| m.adding.gate.is_some() && m.toaster.toasts.is_empty()));
     small.cx.simulate_keystrokes("enter");
     w.tick_until("the second time it goes", |w| w.read(|m| m.adding.gate.is_none()));
 }

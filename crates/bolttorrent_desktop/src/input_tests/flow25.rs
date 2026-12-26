@@ -123,9 +123,9 @@ fn a_magnet_is_downloaded_before_its_files_are_found(cx: &mut TestAppContext) {
     // A link whose files nobody has comes back.
     w.update_model(|m, cx| m.receive(link("nobody"), cx));
     w.click_at("g-start");
-    let failed = |m: &AppModel| m.toasts.iter().find(|t| t.tone == ToastTone::Error).cloned();
+    let failed = |m: &AppModel| m.toaster.toasts.iter().find(|t| t.tone == ToastTone::Error).cloned();
     w.wait(|m| failed(m).is_some());
-    let notes = |m: &AppModel| m.toasts.iter().filter(|t| t.tone == ToastTone::Info).count();
+    let notes = |m: &AppModel| m.toaster.toasts.iter().filter(|t| t.tone == ToastTone::Info).count();
     assert_eq!(w.read(notes), 0, "the note about the search has gone");
     w.update_model(|m, cx| {
         let back = failed(m).and_then(|t| t.action).unwrap();

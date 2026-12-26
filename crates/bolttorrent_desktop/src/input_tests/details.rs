@@ -274,7 +274,7 @@ fn a_removed_tracker_comes_back(cx: &mut TestAppContext) {
         w.frames(2);
     }
     assert_eq!(block_on(swarm.trackers(&h)).unwrap(), before[1..], "one went");
-    let undo = w.read(|m| m.toasts.iter().find(|t| t.action.is_some()).map(|t| t.id));
+    let undo = w.read(|m| m.toaster.toasts.iter().find(|t| t.action.is_some()).map(|t| t.id));
     w.update_model(|m, cx| m.run_toast_action(undo.expect("a toast offers it back"), cx));
     w.frames(2);
     assert_eq!(block_on(swarm.trackers(&h)).unwrap(), before, "in its place");
@@ -303,7 +303,7 @@ fn removed_http_sources_do_not_return_by_themselves(cx: &mut TestAppContext) {
     w.click_at("dt-src-rm-0");
     w.frames(2);
     assert_eq!(block_on(swarm.web_seeds(&t.info_hash)).unwrap(), all[2..]);
-    let undo = w.read(|m| m.toasts.last().unwrap().id);
+    let undo = w.read(|m| m.toaster.toasts.last().unwrap().id);
     w.update_model(|m, cx| m.run_toast_action(undo, cx));
     w.frames(2);
     assert_eq!(block_on(swarm.web_seeds(&t.info_hash)).unwrap(), all[1..]);
@@ -405,21 +405,21 @@ fn an_award_waits_for_the_window(cx: &mut TestAppContext) {
     (one.seen, one.past) = (false, false);
     w.update_model(|m, cx| {
         m.achievements_shown.clear();
-        m.toasts.clear();
+        m.toaster.toasts.clear();
         m.set_shown(false, cx);
         m.set_achievements(vec![one.clone()], cx);
     });
     w.frames(1);
-    assert_eq!(w.read(|m| m.toasts.len()), 0, "nobody would see it");
+    assert_eq!(w.read(|m| m.toaster.toasts.len()), 0, "nobody would see it");
     w.update_model(|m, cx| m.set_shown(true, cx));
     w.frames(1);
-    assert_eq!(w.read(|m| m.toasts.iter().filter(|t| t.awards == [one.award]).count()), 1);
+    assert_eq!(w.read(|m| m.toaster.toasts.iter().filter(|t| t.awards == [one.award]).count()), 1);
     // And only once.
     w.update_model(|m, cx| {
         m.set_shown(false, cx);
         m.set_shown(true, cx);
     });
-    assert_eq!(w.read(|m| m.toasts.iter().filter(|t| t.awards == [one.award]).count()), 1);
+    assert_eq!(w.read(|m| m.toaster.toasts.iter().filter(|t| t.awards == [one.award]).count()), 1);
 }
 
 /// The demo's private torrents carry a comment: the page of their release on the tracker.

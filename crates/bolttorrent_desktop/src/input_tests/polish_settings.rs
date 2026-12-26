@@ -342,11 +342,11 @@ fn the_folder_for_parts_is_chosen_and_asked_for_when_it_is_gone(cx: &mut TestApp
         let gone = PartsGone { folder: "D:\\Parts".into(), torrents: 48, pieces: 210 };
         for _ in 0..2 {
             demo.lose_parts(Some(gone.clone()));
-            w.tick_until("the note", |w| w.read(|m| m.toasts.iter().any(|t| t.text.contains("48"))));
+            w.tick_until("the note", |w| w.read(|m| m.toaster.toasts.iter().any(|t| t.text.contains("48"))));
         }
         let notes = w.read(|m| {
             let about = |t: &&crate::model::Toast| t.text.contains("D:\\Parts");
-            m.toasts.iter().filter(about).map(|t| (t.id, t.ttl, t.text.clone())).collect::<Vec<_>>()
+            m.toaster.toasts.iter().filter(about).map(|t| (t.id, t.ttl, t.text.clone())).collect::<Vec<_>>()
         });
         let [(id, ttl, text)] = &notes[..] else { panic!("{notes:?}") };
         assert!(text.contains("48") && text.contains("210") && *ttl == 0, "{text}");
@@ -356,7 +356,7 @@ fn the_folder_for_parts_is_chosen_and_asked_for_when_it_is_gone(cx: &mut TestApp
         w.frames(3);
         assert_eq!(folder(&mut w).as_deref(), Some("E:\\Moved"), "{look:?}");
         w.tick_until("the note goes", |w| {
-            w.read(|m| m.toasts.iter().all(|t| !t.text.contains("D:\\Parts")))
+            w.read(|m| m.toaster.toasts.iter().all(|t| !t.text.contains("D:\\Parts")))
         });
     }
 }
@@ -440,7 +440,7 @@ fn the_offer_of_qbittorrent_is_declined_once(cx: &mut TestAppContext) {
         assert!(w.read(|m| m.prefs.qb_declined));
         w.frames(3);
         assert!(!w.drawn(go));
-        let undo = w.read(|m| m.toasts.last().and_then(|t| t.action.clone())).expect("«Отменить»");
+        let undo = w.read(|m| m.toaster.toasts.last().and_then(|t| t.action.clone())).expect("«Отменить»");
         w.update_model(|m, cx| (undo.run)(m, cx));
         w.tick_until("it is back", |w| w.drawn(go));
     }

@@ -329,7 +329,7 @@ fn a_dht_search_tells_what_it_found(cx: &mut TestAppContext) {
         w.frames(1);
         w.click_at("menu-SearchDht");
     };
-    let says = |w: &mut Win, text: &str| w.read(|m| m.toasts.iter().any(|t| t.text.contains(text)));
+    let says = |w: &mut Win, text: &str| w.read(|m| m.toaster.toasts.iter().any(|t| t.text.contains(text)));
     search(&mut w);
     assert!(says(&mut w, "Searching the DHT for peers"));
     w.tick_until("the search ends", |w| says(w, "DHT search finished: "));

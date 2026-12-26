@@ -540,7 +540,7 @@ fn resume_all_keeps_the_limits_of_finished_downloads(cx: &mut TestAppContext) {
         assert_eq!(now[0], StateName::Done, "{look:?}");
         assert_ne!(now[1], StateName::Paused, "{look:?}");
         assert_eq!(limit(&mut w), before);
-        let toasts = |w: &mut Win| w.read(|m| m.toasts.iter().map(|t| t.text.clone()).collect::<Vec<_>>());
+        let toasts = |w: &mut Win| w.read(|m| m.toaster.toasts.iter().map(|t| t.text.clone()).collect::<Vec<_>>());
         assert!(toasts(&mut w).iter().all(|t| !t.contains("no limit")));
 
         assert_eq!(asked(&mut w), None, "nothing was asked for the ones at their limits");

@@ -53,7 +53,7 @@ impl Win {
     }
 
     fn told(&mut self) -> Vec<String> {
-        self.read(|m| m.toasts.iter().map(|t| t.text.clone()).collect())
+        self.read(|m| m.toaster.toasts.iter().map(|t| t.text.clone()).collect())
     }
 
     fn fill(&mut self, names: &[&str], text: &str) {

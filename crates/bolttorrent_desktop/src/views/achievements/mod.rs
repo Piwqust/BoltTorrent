@@ -167,7 +167,7 @@ impl AppModel {
     }
 
     fn badge_toast(&mut self, id: u64, awards: Vec<Award>) {
-        if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
+        if let Some(t) = self.toaster.toasts.iter_mut().find(|t| t.id == id) {
             t.awards = awards;
         }
     }

@@ -67,7 +67,7 @@ impl AppModel {
             ).to_owned(),
         };
         let pick = ToastAction::new(L("Choose adapter", "Выбрать адаптер"), |m, cx| m.pick_adapter(cx));
-        self.lost_toast = Some(self.toast(text, ToastTone::Error, Some(12), Some(pick), cx));
+        self.toaster.lost_toast = Some(self.toast(text, ToastTone::Error, Some(12), Some(pick), cx));
     }
 
     /// Air has an adapter the user set up: it is up now, or was up once (window.json, the

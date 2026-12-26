@@ -141,7 +141,7 @@ fn one_button_of_the_news_leads_to_the_new_version(cx: &mut TestAppContext) {
     assert_eq!(w.read(|m| (m.dialogs.news, m.update.current.clone())), (None, new.clone()));
     let said = w.toasts_said();
     assert!(said.len() == 1 && said[0].contains(&new), "{said:?}");
-    let id = w.read(|m| m.toasts[0].id);
+    let id = w.read(|m| m.toaster.toasts[0].id);
     w.update_model(|m, cx| m.run_toast_action(id, cx));
     assert_eq!(w.read(|m| m.dialogs.news), Some(NewsOf::Current), "«Что нового» of the note");
     assert!(w.on_screen("news-page-scroll") && !w.on_screen("news-line"), "nothing is left to do there");
@@ -295,7 +295,7 @@ fn the_tray_does_not_restart_over_a_form(cx: &mut TestAppContext) {
 
 impl Win {
     fn toasts_said(&mut self) -> Vec<String> {
-        self.read(|m| m.toasts.iter().map(|t| t.text.clone()).collect())
+        self.read(|m| m.toaster.toasts.iter().map(|t| t.text.clone()).collect())
     }
 
     /// Asks for a check and answers it in the same breath: the notes, each with whether it has a button, and
@@ -307,7 +307,7 @@ impl Win {
             let mut v = m.update.clone();
             (v.phase, v.fault) = (UpdatePhase::Fresh, fault);
             m.on_event(BackendEvent::Update(Box::new(v)), cx);
-            (m.toasts.iter().map(|t| (t.text.clone(), t.action.is_some())).collect(), m.dialogs.news.is_some())
+            (m.toaster.toasts.iter().map(|t| (t.text.clone(), t.action.is_some())).collect(), m.dialogs.news.is_some())
         })
     }
 }

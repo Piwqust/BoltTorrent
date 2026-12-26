@@ -125,7 +125,7 @@ fn an_unsaved_look_is_told_once(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
     // The same said again is one toast that counts.
     let errors = |w: &mut Win| {
-        w.read(|m| (m.toasts.iter().filter(|t| t.tone == ToastTone::Error)).map(|t| t.times).sum::<u32>())
+        w.read(|m| (m.toaster.toasts.iter().filter(|t| t.tone == ToastTone::Error)).map(|t| t.times).sum::<u32>())
     };
     let save = |w: &mut Win, ok: bool| {
         let r = if ok { Ok(()) } else { Err(anyhow::anyhow!("The disk is full")) };
@@ -193,7 +193,7 @@ fn a_refused_value_is_told_when_settings_closes(cx: &mut TestAppContext) {
     let said = if en { "Not saved: Upload limit" } else { "Не сохранено: Предел отдачи" };
     // The same said again is one toast that counts.
     let told = |w: &mut Win| {
-        w.read(|m| (m.toasts.iter().filter(|t| t.text.starts_with(said))).map(|t| t.times).sum::<u32>())
+        w.read(|m| (m.toaster.toasts.iter().filter(|t| t.text.starts_with(said))).map(|t| t.times).sum::<u32>())
     };
     type_in(&mut w, "12x");
     w.update_model(|m, cx| m.open_settings(false, None, cx));
@@ -246,7 +246,7 @@ fn reset_all_is_finished_and_undone_after_settings_closed(cx: &mut TestAppContex
         (s.0, s.1) == (true, false)
     });
     let undo = w
-        .read(|m| m.toasts.iter().rev().find_map(|t| t.action.clone()))
+        .read(|m| m.toaster.toasts.iter().rev().find_map(|t| t.action.clone()))
         .expect("the window offers to take it back");
     w.update_model(|m, cx| (undo.run)(m, cx));
     w.tick_until("everything is as it was", |w| state(w) == changed);

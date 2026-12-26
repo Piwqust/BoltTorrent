@@ -273,7 +273,7 @@ fn classics_downloads_are_dragged_in_the_queue(cx: &mut TestAppContext) {
     assert!(!w.drawn("queue-landing"));
     drop_at(&mut w, to);
     assert_eq!(queue(&mut w), was);
-    assert!(w.read(|m| m.toasts.is_empty()));
+    assert!(w.read(|m| m.toaster.toasts.is_empty()));
 }
 
 /// Under headings: by status a waiting one goes over the running ones, though they stand under
@@ -331,7 +331,7 @@ fn in_another_order_classic_says_where_the_queue_is(cx: &mut TestAppContext) {
     assert!(!w.drawn("queue-landing"));
     drop_at(&mut w, to);
     assert_eq!(queue(&mut w), QUEUE);
-    let show = w.read(|m| m.toasts.iter().find_map(|t| t.action.clone())).expect("the way to the queue");
+    let show = w.read(|m| m.toaster.toasts.iter().find_map(|t| t.action.clone())).expect("the way to the queue");
     assert_eq!(show.label, "Show the queue");
     w.update_model(|m, cx| (show.run)(m, cx));
     w.frames(1);

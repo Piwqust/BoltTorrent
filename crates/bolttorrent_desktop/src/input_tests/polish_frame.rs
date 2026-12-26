@@ -78,7 +78,7 @@ fn nothing_goes_without_a_tick_and_an_answer(cx: &mut TestAppContext) {
             })
         });
         assert!(w.read(|m| m.dialogs.space_open), "{look:?}: it stays for more");
-        assert!(w.read(|m| m.toasts.is_empty()), "{look:?}: the window tells what it gave");
+        assert!(w.read(|m| m.toaster.toasts.is_empty()), "{look:?}: the window tells what it gave");
         w.keys("escape");
         assert!(!w.read(|m| m.dialogs.space_open), "{look:?}");
         // Opened again it begins anew.
@@ -115,7 +115,7 @@ fn the_bin_promises_no_room(cx: &mut TestAppContext) {
     w.click_at("confirm-ok");
     w.tick_until("it is gone", |w| names(w).len() == n - 1);
     w.tick_until("the toast leads to the bin", |w| {
-        w.read(|m| m.toasts.iter().any(|t| t.action.is_some() && t.text.contains(": 1")))
+        w.read(|m| m.toaster.toasts.iter().any(|t| t.action.is_some() && t.text.contains(": 1")))
     });
     w.frames(3);
     let state = |w: &mut Win| {

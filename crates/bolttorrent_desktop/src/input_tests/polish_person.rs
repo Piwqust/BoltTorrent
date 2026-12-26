@@ -114,7 +114,7 @@ fn resume_all_leaves_what_was_paused_by_hand(cx: &mut TestAppContext) {
         w.keys("ctrl-alt-r");
         w.tick_until("the others go on", |w| by_hand(w) == others + 1);
         assert_eq!(w.read(|m| m.torrent(&mine).unwrap().state), StateName::Paused, "{look:?}");
-        let note = w.read(|m| m.toasts.iter().find(|t| t.action.is_some()).map(|t| t.text.clone()));
+        let note = w.read(|m| m.toaster.toasts.iter().find(|t| t.action.is_some()).map(|t| t.text.clone()));
         assert!(note.is_some_and(|t| t.ends_with(&format!(": {}", others + 1))), "{look:?}");
         // Pressed again there is nothing of «Приостановить все» left: those that wait are meant.
         w.keys("ctrl-alt-r");
@@ -172,7 +172,7 @@ fn a_page_added_without_the_dialog_is_told(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.act("", call, cx).detach());
     w.wait(|m| !m.snap.as_ref().unwrap().settings.adding.show_dialog);
     w.update_model(|m, cx| m.receive(vec![Source::Url("https://example.org/a-page".into())], cx));
-    let told = |m: &AppModel| m.toasts.iter().find(|t| t.action.is_some()).cloned();
+    let told = |m: &AppModel| m.toaster.toasts.iter().find(|t| t.action.is_some()).cloned();
     w.tick_until("a note", |w| w.read(|m| told(m).is_some()));
     let note = w.read(told).unwrap();
     assert!(note.text.starts_with("This is a web page"), "{}", note.text);

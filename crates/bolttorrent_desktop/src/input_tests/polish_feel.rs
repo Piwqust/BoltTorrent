@@ -25,7 +25,7 @@ impl Feel for Win {
     }
 
     fn toast_texts(&mut self) -> Vec<String> {
-        self.read(|m| m.toasts.iter().map(|t| t.text.clone()).collect())
+        self.read(|m| m.toaster.toasts.iter().map(|t| t.text.clone()).collect())
     }
 
     /// Where the only toast is, once it has been measured and has come in.
@@ -57,8 +57,8 @@ fn what_is_said_again_joins_the_toast_that_is_out(cx: &mut TestAppContext) {
     for _ in 0..3 {
         w.update_model(|m, cx| m.failed("Couldn't pause", &anyhow::anyhow!("no"), cx));
     }
-    assert_eq!(w.read(|m| m.toasts.iter().map(|t| t.times).collect::<Vec<_>>()), [3]);
-    w.update_model(|m, _| m.toasts.clear());
+    assert_eq!(w.read(|m| m.toaster.toasts.iter().map(|t| t.times).collect::<Vec<_>>()), [3]);
+    w.update_model(|m, _| m.toaster.toasts.clear());
     let mut ids = Vec::new();
     for name in ["Ubuntu", "Debian", "Arch"] {
         ids.push(w.update_model_ret(|m, cx| {
@@ -239,9 +239,9 @@ fn a_removal_is_taken_back(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.ask_remove(Some(vec![one]), cx));
     w.keys("enter");
     w.tick_until("it is gone", |w| w.read(list).len() == before.len() - 1);
-    w.tick_until("the toast", |w| w.read(|m| m.toasts.iter().any(|t| t.action.is_some())));
+    w.tick_until("the toast", |w| w.read(|m| m.toaster.toasts.iter().any(|t| t.action.is_some())));
     assert!(w.toast_texts()[0].contains(&name), "{:?}", w.toast_texts());
-    let id = w.read(|m| m.toasts[0].id);
+    let id = w.read(|m| m.toaster.toasts[0].id);
     w.update_model(|m, cx| m.run_toast_action(id, cx));
     w.tick_until("it is back", |w| w.read(list) == before);
     w.tick_until("picked", |w| {
@@ -255,7 +255,7 @@ fn a_removal_is_taken_back(cx: &mut TestAppContext) {
         w.tick_until("it is gone", |w| !w.read(list).contains(&before[i]));
     }
     w.tick_until("one toast", |w| {
-        w.read(|m| m.toasts.iter().map(|t| t.items.len()).collect::<Vec<_>>() == [2])
+        w.read(|m| m.toaster.toasts.iter().map(|t| t.items.len()).collect::<Vec<_>>() == [2])
     });
     // Not from a text box: there it is the box's own.
     w.keys("ctrl-f");

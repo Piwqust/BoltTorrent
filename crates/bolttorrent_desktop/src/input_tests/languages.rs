@@ -15,7 +15,7 @@ fn translation(settings: &str) -> String {
 }
 
 fn told(w: &mut Win) -> Vec<String> {
-    w.read(|m| m.toasts.iter().map(|t| t.message()).collect())
+    w.read(|m| m.toaster.toasts.iter().map(|t| t.message()).collect())
 }
 
 #[gpui_kit::test]

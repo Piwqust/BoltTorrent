@@ -244,7 +244,7 @@ impl AppModel {
 
     pub(super) fn grown_note(&mut self, news: Vec<Grown>, cx: &mut Context<Self>) {
         let mut list = match self.ranks.told.take() {
-            Some((id, told)) if self.toasts.iter().any(|t| t.id == id) => {
+            Some((id, told)) if self.toaster.toasts.iter().any(|t| t.id == id) => {
                 self.dismiss(id, cx);
                 told
             }
@@ -267,7 +267,7 @@ impl AppModel {
         let text = crate::miles::grown_text(&list);
         let top = list.iter().map(|g| g.rank).max();
         let id = self.toast(text, ToastTone::Ok, Some(9), open, cx);
-        if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
+        if let Some(t) = self.toaster.toasts.iter_mut().find(|t| t.id == id) {
             t.icon = top.map(Rank::icon);
         }
         self.ranks.told = Some((id, list));
