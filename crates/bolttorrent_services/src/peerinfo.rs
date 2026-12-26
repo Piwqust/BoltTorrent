@@ -13,11 +13,11 @@
 //! Intake's get none while it uses a proxy, which such a lookup would go around.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     sync::{
-        Arc, OnceLock,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant, SystemTime},
@@ -27,7 +27,7 @@ use parking_lot::{Mutex, RwLock};
 use bolttorrent_core::{Kind, PeerDetail, Snapshot};
 use tracing::{debug, info, warn};
 
-use crate::state::AppState;
+use crate::{recent::Recent, state::AppState};
 
 /// The database is fetched again once it is this old.
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 3600);
@@ -36,6 +36,14 @@ const RETRY: Duration = Duration::from_secs(6 * 3600);
 const FILE: &str = "dbip-country-lite.mmdb";
 /// Largest download taken for the database (it is about 5 MB packed).
 const MAX_DOWNLOAD: usize = 64 * 1024 * 1024;
+
+/// What was found out about peers in this run.
+#[derive(Default)]
+pub struct PeerInfo {
+    geo: GeoIp,
+    /// By itself: a lookup may go on for long after the services are gone, and must not hold them.
+    names: Arc<Rdns>,
+}
 
 /// Fills `country` and `host` of the peers of torrent `hash` as the settings ask.
 pub(crate) fn enrich(state: &Arc<AppState>, hash: &str, rows: &mut [PeerDetail]) {
@@ -48,7 +56,7 @@ pub(crate) fn enrich(state: &Arc<AppState>, hash: &str, rows: &mut [PeerDetail])
         )
     };
     if countries {
-        let geo = geo();
+        let geo = &state.peers.geo;
         geo.refresh(state, Path::new(&data_dir));
         for r in rows.iter_mut() {
             if let Some(ip) = ip_of(&r.addr) {
@@ -57,7 +65,7 @@ pub(crate) fn enrich(state: &Arc<AppState>, hash: &str, rows: &mut [PeerDetail])
         }
     }
     if hosts && may_ask_dns(&state.engine.snapshot(), hash) {
-        let names = rdns();
+        let names = &state.peers.names;
         for r in rows.iter_mut() {
             if let Some(ip) = ip_of(&r.addr) {
                 r.host = names.name(state, ip);
@@ -86,22 +94,13 @@ fn ip_of(addr: &str) -> Option<IpAddr> {
 
 // ---- countries ---------------------------------------------------------------------------
 
-pub(crate) struct GeoIp {
+#[derive(Default)]
+struct GeoIp {
     reader: RwLock<Option<maxminddb::Reader<Vec<u8>>>>,
     /// The file's time when it was read last, so a new one is read again.
     read_at: Mutex<Option<SystemTime>>,
     fetching: AtomicBool,
     last_try: Mutex<Option<Instant>>,
-}
-
-fn geo() -> &'static GeoIp {
-    static GEO: OnceLock<GeoIp> = OnceLock::new();
-    GEO.get_or_init(|| GeoIp {
-        reader: RwLock::new(None),
-        read_at: Mutex::new(None),
-        fetching: AtomicBool::new(false),
-        last_try: Mutex::new(None),
-    })
 }
 
 pub(crate) fn db_path(data_dir: &Path) -> PathBuf {
@@ -170,7 +169,7 @@ impl GeoIp {
                 Ok(()) => info!("The country database is up to date"),
                 Err(e) => warn!("Could not fetch the country database: {e:#}"),
             }
-            geo().fetching.store(false, Ordering::SeqCst);
+            state.peers.geo.fetching.store(false, Ordering::SeqCst);
         });
     }
 }
@@ -239,21 +238,19 @@ const MAX_LOOKUPS: usize = 8;
 
 struct Rdns {
     /// None: the address has no name.
-    names: Mutex<HashMap<IpAddr, Option<String>>>,
+    names: Mutex<Recent<IpAddr, Option<String>>>,
     pending: Mutex<HashSet<IpAddr>>,
 }
 
-fn rdns() -> &'static Rdns {
-    static RDNS: OnceLock<Rdns> = OnceLock::new();
-    RDNS.get_or_init(|| Rdns {
-        names: Mutex::new(HashMap::new()),
-        pending: Mutex::new(HashSet::new()),
-    })
+impl Default for Rdns {
+    fn default() -> Self {
+        Self { names: Mutex::new(Recent::new(MAX_NAMES)), pending: Mutex::default() }
+    }
 }
 
 impl Rdns {
     /// The name when it is known; otherwise starts a lookup (the next call shows it).
-    fn name(&'static self, state: &Arc<AppState>, ip: IpAddr) -> Option<String> {
+    fn name(self: &Arc<Self>, state: &Arc<AppState>, ip: IpAddr) -> Option<String> {
         if let Some(known) = self.names.lock().get(&ip) {
             return known.clone();
         }
@@ -263,15 +260,11 @@ impl Rdns {
                 return None;
             }
         }
+        let this = self.clone();
         state.rt.spawn_blocking(move || {
             let name = reverse_lookup(ip);
-            let mut names = self.names.lock();
-            if names.len() >= MAX_NAMES {
-                names.clear();
-            }
-            names.insert(ip, name);
-            drop(names);
-            self.pending.lock().remove(&ip);
+            this.names.lock().put(ip, name);
+            this.pending.lock().remove(&ip);
         });
         None
     }
@@ -284,9 +277,9 @@ fn reverse_lookup(ip: IpAddr) -> Option<String> {
         AF_INET, AF_INET6, GetNameInfoW, NI_NAMEREQD, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6, WSADATA,
         WSAStartup,
     };
-    static STARTED: OnceLock<()> = OnceLock::new();
-    STARTED.get_or_init(|| {
-        // Winsock counts its users; this one stays for the life of the process.
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        // Winsock counts its users by the process; this one stays for its whole life.
         let mut data: WSADATA = unsafe { std::mem::zeroed() };
         unsafe { WSAStartup(0x0202, &mut data) };
     });

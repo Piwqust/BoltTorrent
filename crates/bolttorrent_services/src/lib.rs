@@ -35,6 +35,7 @@ mod remote;
 mod route;
 mod power;
 mod programs;
+mod recent;
 mod rss;
 mod rss_match;
 mod rss_qb;
