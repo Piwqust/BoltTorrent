@@ -410,7 +410,7 @@ impl ChunkTracker {
         let chunk_info = self.lengths.chunk_info_from_received_data(
             self.lengths.validate_piece_index(piece.index)?,
             piece.begin,
-            piece.len().try_into().unwrap(),
+            piece.len().try_into().ok()?,
         )?;
         if self.is_piece_have(chunk_info.piece_index) {
             return Some(ChunkMarkingResult::PreviouslyCompleted);
