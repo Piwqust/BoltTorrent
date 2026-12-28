@@ -130,6 +130,7 @@ pub(super) fn section_often(
             ("set-blocklist", L("IP blocklist", "Чёрный список")),
             ("set-net-anon", L("Anonymous mode", "Анонимный режим")),
         ],
+        Plugins => Vec::new(),
         Search => vec![
             ("set-plug-row", L("Where to search", "Где искать")),
             ("set-plug-py-row", L("Python", "Python")),
@@ -166,6 +167,7 @@ pub(crate) fn section_svg(s: SettingsSection) -> &'static str {
         SettingsSection::Network => "network",
         SettingsSection::Vpn => "shield-check",
         SettingsSection::Privacy => "spy",
+        SettingsSection::Plugins => "puzzle",
         SettingsSection::Search => "telescope",
         SettingsSection::Rss => "rss",
         SettingsSection::Access => "monitor-smartphone",
@@ -218,6 +220,10 @@ pub(super) fn section_desc(s: SettingsSection) -> &'static str {
             "Who not to connect to, proxy and anonymous mode",
             "С\u{a0}кем не соединяться, прокси и анонимный режим",
         ),
+        SettingsSection::Plugins => L(
+            "Install, remove and switch on add-ons; search the marketplace",
+            "Установка, удаление и включение дополнений; поиск по каталогу",
+        ),
         SettingsSection::Search => L(
             "Where to search, Python, Jackett and Prowlarr, search tabs",
             "Где искать, Python, Jackett и Prowlarr, вкладки поиска",
@@ -269,6 +275,9 @@ fn section_keywords(s: SettingsSection) -> &'static str {
         SettingsSection::Privacy => {
             "blocklist proxy socks anonymous ban range cidr прокси приватность анонимный блокировка диапазон"
         }
+        SettingsSection::Plugins => {
+            "plugins extensions marketplace install remove search cards addons дополнения плагины расширения каталог маркетплейс установить удалить поиск карточки"
+        },
         SettingsSection::Search => {
             "torznab jackett prowlarr indexers индексаторы поиск plugins python history tabs middle плагины питон история вкладки"
         }
@@ -305,7 +314,12 @@ pub(super) fn nav_groups() -> [(&'static str, &'static [SettingsSection]); 4] {
         ),
         (
             L("More", "Ещё"),
-            &[SettingsSection::Search, SettingsSection::Rss, SettingsSection::Advanced],
+            &[
+                SettingsSection::Plugins,
+                SettingsSection::Search,
+                SettingsSection::Rss,
+                SettingsSection::Advanced,
+            ],
         ),
     ]
 }
@@ -352,6 +366,7 @@ impl SettingsView {
                 self.load_plugin_settings(cx);
                 self.load_indexers(window, cx)
             }
+            SettingsSection::Plugins => self.load_plugins(cx),
             SettingsSection::Downloads => {
                 self.cat_folder = None;
                 self.cat_error = None;
@@ -443,6 +458,10 @@ impl SettingsView {
             SettingsSection::Search => {
                 self.plug.settled() && !matches!(self.idx, None | Some(Load::Loading))
             }
+            SettingsSection::Plugins => {
+                !matches!(self.ext, None | Some(Load::Loading))
+                    && !matches!(self.catalog, None | Some(Load::Loading))
+            }
             _ => true,
         }
     }
@@ -469,6 +488,7 @@ impl SettingsView {
             SettingsSection::Network => self.network(app, snap, es, p, window, cx),
             SettingsSection::Vpn => self.vpn(es, snap, p, window, cx),
             SettingsSection::Privacy => self.privacy(es, p, window, cx),
+            SettingsSection::Plugins => self.plugins_page(p, window, cx),
             SettingsSection::Search => self.search_page(p, window, cx),
             SettingsSection::Rss => self.rss_settings(app, p, window, cx),
             SettingsSection::Access => self.access(app, p, window, cx),

@@ -330,6 +330,8 @@ pub struct AppState {
     pub alerts: crate::alerts::AlertStore,
     /// Search plugins in qBittorrent's format (`plugins`).
     pub plugins: crate::plugins::Plugins,
+    /// Event-driven extensions (`extensions`).
+    pub extensions: crate::extensions::Extensions,
     /// The remote qBittorrent of the window's «Remote server» screen (`remote`).
     pub remote: crate::remote::Remote,
     /// The VPNs the torrents can go through (`vpn`).
@@ -468,6 +470,7 @@ impl AppState {
             alerts: crate::alerts::AlertStore::load(&data_dir, &safe),
             remote: crate::remote::Remote::new(&data_dir, route.clone(), &safe),
             plugins: crate::plugins::Plugins::load(&data_dir).with_route(route),
+            extensions: crate::extensions::Extensions::load(&data_dir),
             safe,
             importing: Arc::default(),
             peers: Default::default(),

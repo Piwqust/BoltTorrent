@@ -3,15 +3,16 @@
 
 use super::*;
 use crate::api::{
-    CompleteReport, SearchScope, AchievementsApi, AlertsApi, BackupApi, DisksApi, FilesApi,
-    JournalApi, NetworkApi, RssApi, SearchApi, SettingsApi, StatsApi, SwarmApi, TorrentsApi,
-    UpdatesApi, VpnApi,
+    CatalogEntry, CompleteReport, ExtensionsApi, SearchScope, AchievementsApi, AlertsApi, BackupApi, DisksApi,
+    FilesApi, JournalApi, NetworkApi, RssApi, SearchApi, SettingsApi, StatsApi, SwarmApi,
+    TorrentsApi, UpdatesApi, VpnApi,
 };
 
 mod achievements;
 mod alerts;
 mod backup;
 mod disks;
+mod extensions;
 mod files;
 mod journal;
 mod network;
@@ -90,6 +91,10 @@ impl Backend for DemoBackend {
     }
 
     fn search(&self) -> Arc<dyn SearchApi> {
+        self.calls.clone()
+    }
+
+    fn extensions(&self) -> Arc<dyn ExtensionsApi> {
         self.calls.clone()
     }
 

@@ -171,12 +171,13 @@ pub enum SettingsSection {
     Search,
     Rss,
     Access,
+    Plugins,
     Advanced,
     Keys,
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 15] = [
+    pub const ALL: [SettingsSection; 16] = [
         SettingsSection::General,
         SettingsSection::Appearance,
         SettingsSection::Layout,
@@ -188,6 +189,7 @@ impl SettingsSection {
         SettingsSection::Vpn,
         SettingsSection::Privacy,
         SettingsSection::Access,
+        SettingsSection::Plugins,
         SettingsSection::Search,
         SettingsSection::Rss,
         SettingsSection::Advanced,
@@ -206,6 +208,7 @@ impl SettingsSection {
             SettingsSection::Network => "network",
             SettingsSection::Vpn => "vpn",
             SettingsSection::Privacy => "privacy",
+            SettingsSection::Plugins => "plugins",
             SettingsSection::Search => "search",
             SettingsSection::Rss => "rss",
             SettingsSection::Access => "access",
@@ -224,6 +227,7 @@ impl SettingsSection {
             "peers" => Some(SettingsSection::Network),
             "proxy" => Some(SettingsSection::Privacy),
             "remote" | "webui" => Some(SettingsSection::Access),
+            "extensions" | "marketplace" => Some(SettingsSection::Plugins),
             "logs" | "log" => Some(SettingsSection::Advanced),
             other => Self::ALL.into_iter().find(|x| x.key() == other),
         }
@@ -241,6 +245,7 @@ impl SettingsSection {
             SettingsSection::Network => L("Network", "Сеть"),
             SettingsSection::Vpn => "VPN",
             SettingsSection::Privacy => L("Privacy", "Приватность"),
+            SettingsSection::Plugins => L("Plugins", "Плагины"),
             SettingsSection::Search => L("Search", "Поиск"),
             SettingsSection::Rss => L("RSS", "RSS"),
             SettingsSection::Access => L("Remote access", "Удалённый доступ"),

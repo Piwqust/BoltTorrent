@@ -8615,6 +8615,7 @@ msgstr "尚未选择"
 #: crates/bolttorrent_desktop/src/views/dialogs/create/draw.rs
 #: crates/bolttorrent_desktop/src/views/dialogs/gate.rs
 #: crates/bolttorrent_desktop/src/views/dialogs/settings_file.rs
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
 #: crates/bolttorrent_desktop/src/views/settings/privacy.rs
 #: crates/bolttorrent_desktop/src/views/settings/ui/controls.rs
 #: crates/bolttorrent_setup/src/ui/screens/problem.rs
@@ -10152,6 +10153,7 @@ msgstr "{n}（始于 {when}）"
 #. Russian: События
 #: crates/bolttorrent_desktop/src/views/dialogs/health.rs
 #: crates/bolttorrent_desktop/src/views/dialogs/logs/draw.rs
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
 msgid "Events"
 msgstr "事件"
 
@@ -16730,6 +16732,7 @@ msgstr "请等前面的插件安装完"
 
 #. Russian: Не удалось установить плагин
 #: crates/bolttorrent_desktop/src/views/search_plugins.rs
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
 msgid "Couldn't install the plugin"
 msgstr "无法安装插件"
 
@@ -19322,6 +19325,106 @@ msgstr "移除"
 msgid "What “Delete the files too” does. Only a download's own files go"
 msgstr "“同时删除文件”会做什么。只删除下载任务自己的文件"
 
+#. Russian: Поиск плагинов
+#. Russian: Поисковые плагины
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+#: crates/bolttorrent_desktop/src/views/settings/help.rs
+msgid "Search plugins"
+msgstr "搜索插件"
+
+#. Russian: Не удалось переключить плагин
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Couldn't switch the plugin"
+msgstr "无法切换插件"
+
+#. Russian: Не удалось удалить плагин
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Couldn't remove the plugin"
+msgstr "无法删除插件"
+
+#. Russian: Установлен из папки или по ссылке
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Installed from a folder or a link"
+msgstr "已从文件夹或链接安装"
+
+#. Russian: Ничего не найдено по запросу «{q}»
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+#, python-brace-format
+msgid "Nothing matches “{q}”"
+msgstr "没有匹配“{q}”的插件"
+
+#. Russian: Попробуйте поискать короче или установите по ссылке ниже.
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Try a shorter word, or install from a link below."
+msgstr "试试更短的关键词，或通过下方链接安装。"
+
+#. Russian: Не удалось прочитать плагины
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Couldn't read the plugins"
+msgstr "无法读取插件列表"
+
+#. Russian: Установить плагин
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Install plugin"
+msgstr "安装插件"
+
+#. Russian: Установить по ссылке
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Install from a link"
+msgstr "通过链接安装"
+
+#. Russian: Ссылка https на .zip с extension.json внутри — например, упакованный репозиторий GitHub.
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "An https link to a .zip with extension.json inside — a repository packed by GitHub, for one."
+msgstr "指向内含 extension.json 的 .zip 文件的 https 链接——例如 GitHub 打包的仓库。"
+
+#. Russian: Установить из папки
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Install from a folder"
+msgstr "从文件夹安装"
+
+#. Russian: Выберите папку с extension.json и программой, которую он запускает.
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Pick a folder that holds extension.json and the program it starts."
+msgstr "选择包含 extension.json 及其启动程序的文件夹。"
+
+#. Russian: Установить своё
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Install your own"
+msgstr "安装自定义插件"
+
+#. Russian: С этого компьютера или по ссылке
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "From this computer, or from a link"
+msgstr "来自本机或链接"
+
+#. Russian: https://…/extension.zip
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "https://…/extension.zip"
+msgstr "https://…/extension.zip"
+
+#. Russian: Раскладывает готовую загрузку по папкам Linux, Films или Books по её названию и говорит, куда положила.
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Files a finished download under Linux, Films or Books by what its name says, and tells you where it went."
+msgstr "根据名称把已完成的下载归类到 Linux、电影或书籍，并告诉你放到了哪里。"
+
+#. Russian: Уведомление на экране, когда загрузка готова.
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "A desktop notification whenever a download finishes."
+msgstr "下载完成时显示桌面通知。"
+
+#. Russian: Права
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Permissions"
+msgstr "权限"
+
+#. Russian: Удалить
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+#: crates/bolttorrent_setup/src/ui/screens/maintenance.rs
+#: crates/bolttorrent_setup/src/ui/screens/uninstall.rs
+msgid "Uninstall"
+msgstr "卸载"
+
 #. Russian: Целое число от 1 до {max}. Пусто: без предела
 #: crates/bolttorrent_desktop/src/views/settings/fields.rs
 #, python-brace-format
@@ -20579,11 +20682,6 @@ msgstr "能同时搜索几十个种子网站的免费程序。装一个，在里
 #: crates/bolttorrent_desktop/src/views/settings/help.rs
 msgid "A password for programs: Jackett or Prowlarr answers only those who send it. Copy it from their page."
 msgstr "给程序用的密码：Jackett 或 Prowlarr 只回应附带它的请求。请从它们的页面复制。"
-
-#. Russian: Поисковые плагины
-#: crates/bolttorrent_desktop/src/views/settings/help.rs
-msgid "Search plugins"
-msgstr "搜索插件"
 
 #. Russian: Небольшие программы на Python, те же, что у qBittorrent; каждая ищет по одному сайту. BoltTorrent запускает их через Python на этом компьютере.
 #: crates/bolttorrent_desktop/src/views/settings/help.rs
@@ -23615,6 +23713,11 @@ msgstr "你的种子通过什么上网"
 #: crates/bolttorrent_desktop/src/views/settings/sections.rs
 msgid "Who not to connect to, proxy and anonymous mode"
 msgstr "屏蔽名单、代理和匿名模式"
+
+#. Russian: Установка, удаление и включение дополнений; поиск по каталогу
+#: crates/bolttorrent_desktop/src/views/settings/sections.rs
+msgid "Install, remove and switch on add-ons; search the marketplace"
+msgstr "安装、卸载和启用扩展；搜索插件市场"
 
 #. Russian: Где искать, Python, Jackett и Prowlarr, вкладки поиска
 #: crates/bolttorrent_desktop/src/views/settings/sections.rs
@@ -28473,6 +28576,11 @@ msgstr "队列与做种"
 msgid "Privacy"
 msgstr "隐私"
 
+#. Russian: Плагины
+#: crates/bolttorrent_desktop/src/model/types.rs
+msgid "Plugins"
+msgstr "插件"
+
 #. Russian: Удалённый доступ
 #: crates/bolttorrent_desktop/src/model/types.rs
 msgid "Remote access"
@@ -31071,12 +31179,6 @@ msgstr "撤销更改"
 #: crates/bolttorrent_setup/src/ui/screens/maintenance.rs
 msgid "Repair"
 msgstr "修复"
-
-#. Russian: Удалить
-#: crates/bolttorrent_setup/src/ui/screens/maintenance.rs
-#: crates/bolttorrent_setup/src/ui/screens/uninstall.rs
-msgid "Uninstall"
-msgstr "卸载"
 
 #. Russian: Всё, что успели изменить, вернули как было
 #: crates/bolttorrent_setup/src/ui/screens/problem.rs

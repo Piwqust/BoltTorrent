@@ -14,6 +14,7 @@ mod achievements;
 mod alerts;
 mod backup;
 mod disks;
+mod extensions;
 mod files;
 mod journal;
 mod network;
@@ -229,6 +230,10 @@ impl Backend for LiveBackend {
     }
 
     fn search(&self) -> Arc<dyn SearchApi> {
+        self.calls.clone()
+    }
+
+    fn extensions(&self) -> Arc<dyn ExtensionsApi> {
         self.calls.clone()
     }
 

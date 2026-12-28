@@ -280,6 +280,19 @@ pub(crate) fn show(state: &AppState, title: &'static str, text: String) {
         .spawn_blocking(move || toast(title, &text, icon.exists().then_some(icon.as_path()), sound));
 }
 
+/// A notification whose title was chosen elsewhere (an extension).
+pub(crate) fn show_text(state: &AppState, title: &str, text: String) {
+    if state.background || cfg!(test) {
+        return;
+    }
+    let icon = icon_file(state.engine.data_dir());
+    let sound = state.alerts.get().sound;
+    let title = title.to_owned();
+    state.rt.spawn_blocking(move || {
+        toast(&title, &text, icon.exists().then_some(icon.as_path()), sound)
+    });
+}
+
 /// The picture shown in notifications, written next to the data when notifications are turned on.
 fn icon_file(data_dir: &Path) -> PathBuf {
     data_dir.join("notify-icon.png")

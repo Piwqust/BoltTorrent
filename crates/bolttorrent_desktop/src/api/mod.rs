@@ -19,6 +19,7 @@ mod achievements;
 mod alerts;
 mod backup;
 mod disks;
+mod extensions;
 mod files;
 mod journal;
 mod network;
@@ -36,12 +37,15 @@ use std::sync::Arc;
 use futures::future::BoxFuture;
 
 pub use bolttorrent_core::{Batch, CompleteFile, CompleteReport, TorrentMeta};
-pub use bolttorrent_services::{RuleNames, SearchScope, sys::Shown};
+pub use bolttorrent_services::{
+    CatalogEntry, ExtensionManifest, ExtensionRow, RuleNames, SearchScope, sys::Shown,
+};
 pub use dir_look::DirLook;
 pub use achievements::AchievementsApi;
 pub use alerts::AlertsApi;
 pub use backup::BackupApi;
 pub use disks::DisksApi;
+pub use extensions::ExtensionsApi;
 use disks::already_there;
 pub use files::FilesApi;
 pub use journal::{Journal, JournalApi};
@@ -140,6 +144,8 @@ pub trait Backend: Send + Sync + 'static {
     fn rss(&self) -> Arc<dyn RssApi>;
     /// The search plugins, the indexers and the searches.
     fn search(&self) -> Arc<dyn SearchApi>;
+    /// Extensions: programs in the data folder that react to the torrents' events.
+    fn extensions(&self) -> Arc<dyn ExtensionsApi>;
     /// Notifications, sounds and e-mail.
     fn alerts(&self) -> Arc<dyn AlertsApi>;
     fn achievements(&self) -> Arc<dyn AchievementsApi>;

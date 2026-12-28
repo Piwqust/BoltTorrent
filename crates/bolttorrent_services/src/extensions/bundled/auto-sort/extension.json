@@ -1,0 +1,9 @@
+{
+  "id": "auto-sort",
+  "name": "Auto Sort",
+  "version": "0.1.0",
+  "api": 1,
+  "entry": ["python", "main.py"],
+  "events": ["torrent.completed"],
+  "permissions": ["torrent.modify", "notify"]
+}

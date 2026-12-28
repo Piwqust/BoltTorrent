@@ -1046,6 +1046,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bolttorrent-extensions"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "bolttorrent-lang"
 version = "2.9.2"
 dependencies = [
@@ -1068,10 +1082,12 @@ name = "bolttorrent-services"
 version = "2.9.2"
 dependencies = [
  "anyhow",
+ "async-trait",
  "aws-lc-rs",
  "base64 0.23.1",
  "block2 0.6.2",
  "bolttorrent-core",
+ "bolttorrent-extensions",
  "bolttorrent-lang",
  "bolttorrent-vpn",
  "bolttorrent-winint",

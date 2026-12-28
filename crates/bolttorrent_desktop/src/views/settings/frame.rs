@@ -4,10 +4,11 @@
 use super::*;
 use crate::theme::Words as _;
 
-/// The height of an item of the menu: 28 px, 25 on a Mac, whose window is lower and text tighter; more
-/// with larger text. All of them fit the window as it opens for the first time (`nav_height`).
+/// The height of an item of the menu: 26 px, 23 on a Mac, whose window is lower and text tighter; more
+/// with larger text. Sixteen sections and the pinned «Клавиши» fit the window as it opens for the
+/// first time (`nav_height`).
 fn nav_item_h() -> f32 {
-    let (line, least) = if theme::on_mac() { (16., 25.) } else { (18., 28.) };
+    let (line, least) = if theme::on_mac() { (16., 23.) } else { (18., 26.) };
     (f32::from(theme::fs(line)) + least - line).max(least)
 }
 

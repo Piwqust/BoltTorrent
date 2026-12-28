@@ -38,6 +38,86 @@ impl Services {
         self.state.engine.snapshot()
     }
 
+    /// The extensions found in the data folder and which of them are switched on.
+    pub fn extensions(&self) -> Vec<crate::ExtensionRow> {
+        self.state.extensions.rows()
+    }
+
+    /// Switches one on or off; a manifest's permissions are granted with it.
+    pub fn set_extension_enabled(&self, id: &str, on: bool) -> Result<()> {
+        self.state.extensions.set_enabled(id, on)
+    }
+
+    /// Where the extensions' folders live.
+    pub fn extensions_dir(&self) -> PathBuf {
+        self.state.extensions.dir().to_path_buf()
+    }
+
+    /// Installs an extension from a folder's path or a link to a .zip. The manifest is checked
+    /// first; the installed one comes back as the window lists it.
+    pub async fn install_extension(&self, source: &str) -> Result<crate::ExtensionRow> {
+        let source = source.trim();
+        if source.is_empty() {
+            anyhow::bail!("no folder or link was given");
+        }
+        let manifest = if source.starts_with("http://") || source.starts_with("https://") {
+            let bytes = self.fetch_zip(source).await?;
+            self.state.extensions.install_zip(&bytes)?
+        } else {
+            self.state.extensions.install_folder(Path::new(source))?
+        };
+        self.extensions()
+            .into_iter()
+            .find(|r| r.manifest.id == manifest.id)
+            .context("the installed extension could not be read back")
+    }
+
+    async fn fetch_zip(&self, url: &str) -> Result<Vec<u8>> {
+        let reply = self.state.http().get(url).send().await?.error_for_status()?;
+        let bytes = reply.bytes().await?;
+        if bytes.len() > crate::extensions::MAX_ARCHIVE {
+            anyhow::bail!(
+                "the archive is larger than {} MB",
+                crate::extensions::MAX_ARCHIVE / (1024 * 1024)
+            );
+        }
+        Ok(bytes.to_vec())
+    }
+
+    /// The extensions the Plugins page lists as cards.
+    pub fn extension_catalog(&self) -> Vec<crate::extensions::CatalogEntry> {
+        self.state.extensions.catalog()
+    }
+
+    /// Installs a card of the Plugins page: bundled ones need no network, the others fetch
+    /// their .zip.
+    pub async fn install_catalog_extension(&self, id: &str) -> Result<crate::ExtensionRow> {
+        let entry = self
+            .state
+            .extensions
+            .catalog()
+            .into_iter()
+            .find(|e| e.id == id)
+            .with_context(|| format!("no extension {id} on offer"))?;
+        let manifest = if entry.bundled {
+            self.state.extensions.install_bundled(id)?
+        } else if let Some(url) = &entry.url {
+            let bytes = self.fetch_zip(url).await?;
+            self.state.extensions.install_zip(&bytes)?
+        } else {
+            anyhow::bail!("{} has nowhere to install from", entry.name);
+        };
+        self.extensions()
+            .into_iter()
+            .find(|r| r.manifest.id == manifest.id)
+            .context("the installed extension could not be read back")
+    }
+
+    /// Removes an extension: switches it off, ends its process and deletes its folder.
+    pub fn uninstall_extension(&self, id: &str) -> Result<()> {
+        self.state.extensions.uninstall(id)
+    }
+
     pub fn history(&self, span: ChartSpan) -> History {
         self.state.engine.history(span)
     }

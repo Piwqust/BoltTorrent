@@ -8646,6 +8646,7 @@ msgstr "Nincs kiválasztva"
 #: crates/bolttorrent_desktop/src/views/dialogs/create/draw.rs
 #: crates/bolttorrent_desktop/src/views/dialogs/gate.rs
 #: crates/bolttorrent_desktop/src/views/dialogs/settings_file.rs
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
 #: crates/bolttorrent_desktop/src/views/settings/privacy.rs
 #: crates/bolttorrent_desktop/src/views/settings/ui/controls.rs
 #: crates/bolttorrent_setup/src/ui/screens/problem.rs
@@ -10187,6 +10188,7 @@ msgstr "{when} óta {n}"
 #. Russian: События
 #: crates/bolttorrent_desktop/src/views/dialogs/health.rs
 #: crates/bolttorrent_desktop/src/views/dialogs/logs/draw.rs
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
 msgid "Events"
 msgstr "Események"
 
@@ -16783,6 +16785,7 @@ msgstr "Várd meg, amíg az előző modulok települnek"
 
 #. Russian: Не удалось установить плагин
 #: crates/bolttorrent_desktop/src/views/search_plugins.rs
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
 msgid "Couldn't install the plugin"
 msgstr "Nem sikerült telepíteni a modult"
 
@@ -19378,6 +19381,106 @@ msgstr "Eltávolítás"
 msgid "What “Delete the files too” does. Only a download's own files go"
 msgstr "Mit tesz „A fájlok törlése is”. Csak a letöltés saját fájljai törlődnek"
 
+#. Russian: Поиск плагинов
+#. Russian: Поисковые плагины
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+#: crates/bolttorrent_desktop/src/views/settings/help.rs
+msgid "Search plugins"
+msgstr "Keresőmodulok"
+
+#. Russian: Не удалось переключить плагин
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Couldn't switch the plugin"
+msgstr ""
+
+#. Russian: Не удалось удалить плагин
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Couldn't remove the plugin"
+msgstr ""
+
+#. Russian: Установлен из папки или по ссылке
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Installed from a folder or a link"
+msgstr ""
+
+#. Russian: Ничего не найдено по запросу «{q}»
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+#, python-brace-format
+msgid "Nothing matches “{q}”"
+msgstr ""
+
+#. Russian: Попробуйте поискать короче или установите по ссылке ниже.
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Try a shorter word, or install from a link below."
+msgstr ""
+
+#. Russian: Не удалось прочитать плагины
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Couldn't read the plugins"
+msgstr ""
+
+#. Russian: Установить плагин
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Install plugin"
+msgstr ""
+
+#. Russian: Установить по ссылке
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Install from a link"
+msgstr ""
+
+#. Russian: Ссылка https на .zip с extension.json внутри — например, упакованный репозиторий GitHub.
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "An https link to a .zip with extension.json inside — a repository packed by GitHub, for one."
+msgstr ""
+
+#. Russian: Установить из папки
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Install from a folder"
+msgstr ""
+
+#. Russian: Выберите папку с extension.json и программой, которую он запускает.
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Pick a folder that holds extension.json and the program it starts."
+msgstr ""
+
+#. Russian: Установить своё
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Install your own"
+msgstr ""
+
+#. Russian: С этого компьютера или по ссылке
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "From this computer, or from a link"
+msgstr ""
+
+#. Russian: https://…/extension.zip
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "https://…/extension.zip"
+msgstr ""
+
+#. Russian: Раскладывает готовую загрузку по папкам Linux, Films или Books по её названию и говорит, куда положила.
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Files a finished download under Linux, Films or Books by what its name says, and tells you where it went."
+msgstr ""
+
+#. Russian: Уведомление на экране, когда загрузка готова.
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "A desktop notification whenever a download finishes."
+msgstr ""
+
+#. Russian: Права
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+msgid "Permissions"
+msgstr ""
+
+#. Russian: Удалить
+#: crates/bolttorrent_desktop/src/views/settings/extensions.rs
+#: crates/bolttorrent_setup/src/ui/screens/maintenance.rs
+#: crates/bolttorrent_setup/src/ui/screens/uninstall.rs
+msgid "Uninstall"
+msgstr "Eltávolítás"
+
 #. Russian: Целое число от 1 до {max}. Пусто: без предела
 #: crates/bolttorrent_desktop/src/views/settings/fields.rs
 #, python-brace-format
@@ -20635,11 +20738,6 @@ msgstr "Ingyenes programok, amelyek egyszerre tucatnyi torrentoldalon keresnek. 
 #: crates/bolttorrent_desktop/src/views/settings/help.rs
 msgid "A password for programs: Jackett or Prowlarr answers only those who send it. Copy it from their page."
 msgstr "Jelszó programoknak: a Jackett vagy a Prowlarr csak annak válaszol, aki elküldi. Másold ki az oldalukról."
-
-#. Russian: Поисковые плагины
-#: crates/bolttorrent_desktop/src/views/settings/help.rs
-msgid "Search plugins"
-msgstr "Keresőmodulok"
 
 #. Russian: Небольшие программы на Python, те же, что у qBittorrent; каждая ищет по одному сайту. BoltTorrent запускает их через Python на этом компьютере.
 #: crates/bolttorrent_desktop/src/views/settings/help.rs
@@ -23675,6 +23773,11 @@ msgstr "Min át érik el a torrentjeid az internetet"
 #: crates/bolttorrent_desktop/src/views/settings/sections.rs
 msgid "Who not to connect to, proxy and anonymous mode"
 msgstr "Kikhez ne kapcsolódjon, proxy és névtelen mód"
+
+#. Russian: Установка, удаление и включение дополнений; поиск по каталогу
+#: crates/bolttorrent_desktop/src/views/settings/sections.rs
+msgid "Install, remove and switch on add-ons; search the marketplace"
+msgstr ""
 
 #. Russian: Где искать, Python, Jackett и Prowlarr, вкладки поиска
 #: crates/bolttorrent_desktop/src/views/settings/sections.rs
@@ -28538,6 +28641,11 @@ msgstr "Várólista, seedelés"
 msgid "Privacy"
 msgstr "Adatvédelem"
 
+#. Russian: Плагины
+#: crates/bolttorrent_desktop/src/model/types.rs
+msgid "Plugins"
+msgstr ""
+
 #. Russian: Удалённый доступ
 #: crates/bolttorrent_desktop/src/model/types.rs
 msgid "Remote access"
@@ -31138,12 +31246,6 @@ msgstr "Visszavonás"
 #: crates/bolttorrent_setup/src/ui/screens/maintenance.rs
 msgid "Repair"
 msgstr "Javítás"
-
-#. Russian: Удалить
-#: crates/bolttorrent_setup/src/ui/screens/maintenance.rs
-#: crates/bolttorrent_setup/src/ui/screens/uninstall.rs
-msgid "Uninstall"
-msgstr "Eltávolítás"
 
 #. Russian: Всё, что успели изменить, вернули как было
 #: crates/bolttorrent_setup/src/ui/screens/problem.rs

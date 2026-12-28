@@ -14,6 +14,8 @@ mod dpapi;
 mod feed;
 mod find;
 mod files;
+/// Event-driven extensions in the data folder (`extensions`).
+pub mod extensions;
 mod limits;
 mod logs;
 #[cfg(target_os = "macos")]
@@ -78,6 +80,10 @@ pub use backup::{
 };
 pub use commands::TorrentExport;
 pub use content::MainFile;
+pub use extensions::{
+    CatalogEntry, ExtensionRow, Extensions, DIR as EXTENSIONS_DIR, catalog_entries as extension_catalog,
+};
+pub use bolttorrent_extensions::{Command as ExtensionCommand, Manifest as ExtensionManifest, Permission as ExtensionPermission};
 pub use find::{ARCHIVE, SearchScope, archive_on};
 pub use logs::{LogLine, Logging};
 pub use notify::{APP_ID, ICON_PNG, check_program, program_warning, set_notification_localizer};
@@ -320,6 +326,7 @@ async fn start_tasks(state: &Arc<AppState>) -> anyhow::Result<()> {
         }
     }
     automation::start(state);
+    extensions::start(state);
     webui::sync(state).await;
     webui::start_jobs(state);
     // A server keeps the computer awake and minds the free space as the window does.

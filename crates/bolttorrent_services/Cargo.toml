@@ -8,6 +8,8 @@ description = "BoltTorrent's app services without a window toolkit: settings, lo
 
 [dependencies]
 bolttorrent-core = { path = "../bolttorrent_core" }
+# Extensions: the manifest and the JSON-RPC host (`extensions`).
+bolttorrent-extensions = { path = "../bolttorrent_extensions" }
 bolttorrent-lang = { path = "../bolttorrent_lang" }
 bolttorrent-winint = { path = "../bolttorrent_winint" }
 # The tunnel and the proxy that the torrents can go through (`vpn`), and the list the engine finds them in.
@@ -17,6 +19,7 @@ futures.workspace = true
 # `signal`: the server (`server_mode`) ends on Ctrl+C, the console's close and SIGTERM.
 tokio = { workspace = true, features = ["rt-multi-thread", "time", "sync", "macros", "net", "io-util", "process", "signal"] }
 anyhow.workspace = true
+async-trait.workspace = true
 serde = { workspace = true, features = ["derive"] }
 # `raw_value`: the parts of a copy of the settings are checked as they are written (`backup`).
 serde_json = { workspace = true, features = ["raw_value"] }

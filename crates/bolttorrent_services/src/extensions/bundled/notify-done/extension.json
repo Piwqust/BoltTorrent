@@ -1,0 +1,9 @@
+{
+  "id": "notify-done",
+  "name": "Notify on complete",
+  "version": "0.1.0",
+  "api": 1,
+  "entry": ["python", "main.py"],
+  "events": ["torrent.completed"],
+  "permissions": ["notify"]
+}

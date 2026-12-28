@@ -37,6 +37,7 @@ mod connections;
 mod defaults;
 mod disk;
 mod downloads;
+mod extensions;
 mod form;
 pub(in crate::views) mod found;
 mod general;
@@ -96,7 +97,8 @@ use ask::Ask;
 use crate::format::grouped as fmt_num;
 use crate::{
     api::{
-        AdapterInfo, AppSettings, Associations, EngineOptions, EngineSettings, Indexer, Snapshot,
+        AdapterInfo, AppSettings, Associations, CatalogEntry, EngineOptions, EngineSettings,
+        ExtensionRow, Indexer, Snapshot,
     },
     i18n::{L, Lf, Lang, lang},
     model::{AppModel, Lane, Saving, SettingsSection, ToastAction, ToastTone},
@@ -204,6 +206,15 @@ pub struct SettingsView {
     adapters: Option<Vec<AdapterInfo>>,
     assoc: Option<Load<Associations>>,
     idx: Option<Load<Vec<IdxRow>>>,
+    /// «Плагины»: the extensions installed in the data folder.
+    ext: Option<Load<Vec<ExtensionRow>>>,
+    /// «Плагины»: what the marketplace offers.
+    catalog: Option<Load<Vec<CatalogEntry>>>,
+    /// The marketplace's search words, its box and the box for a link.
+    market_query: String,
+    market_input: Option<Entity<InputState>>,
+    market_link: Option<Entity<InputState>>,
+    _market_sub: Option<Subscription>,
     idx_saved: Vec<Indexer>,
     idx_reveal: Vec<usize>,
     /// (row, which box: false name, true address) → what is wrong.
@@ -318,6 +329,12 @@ impl SettingsView {
             adapters: None,
             assoc: None,
             idx: None,
+            ext: None,
+            catalog: None,
+            market_query: String::new(),
+            market_input: None,
+            market_link: None,
+            _market_sub: None,
             idx_saved: Vec::new(),
             idx_reveal: Vec::new(),
             idx_errors: HashMap::new(),
@@ -776,7 +793,12 @@ impl Render for SettingsView {
             - NAV_W
             - 2. * BODY_X;
         let looks = section == SettingsSection::Appearance && q.is_empty() && !self.changed_view;
-        self.aside = looks.then(|| appearance::aside_width(page_w)).flatten();
+        let plugins = section == SettingsSection::Plugins;
+        self.aside = if looks || plugins {
+            appearance::aside_width(page_w)
+        } else {
+            None
+        };
         let toc = if looks { None } else { toc_width(page_w) };
 
         // «Справка рядом»: which card is out, and what the «?» of the rows do.
@@ -944,6 +966,9 @@ impl Render for SettingsView {
             div().col().children(often).child(div().mt(px(-lift)).child(page));
         let parts = self.toc(toc, &p, cx);
         let aside = match self.aside {
+            Some(w) if plugins => {
+                Some((w, self.plugins_aside(&p, window, cx).into_any_element()))
+            }
             Some(w) => {
                 let h = card_size(vp.width.as_f32(), vp.height.as_f32(), false).1;
                 Some((w, self.look_aside(w, h, &p, cx).into_any_element()))

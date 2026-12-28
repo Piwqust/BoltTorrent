@@ -23,6 +23,7 @@ members = [
     "crates/bolttorrent_setup",
     "crates/i2p_sam",
     "crates/bolttorrent_vpn",
+    "crates/bolttorrent_extensions",
 ]
 exclude = ["vendor"]
 

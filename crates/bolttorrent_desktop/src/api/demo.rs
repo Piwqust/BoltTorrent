@@ -21,6 +21,7 @@ mod feeds;
 mod awards;
 mod network;
 mod backend;
+mod extensions;
 #[cfg(test)]
 mod tests;
 
@@ -37,7 +38,8 @@ use futures_timer::Delay;
 use parking_lot::Mutex;
 
 use super::{
-    Backend, BackendEvent, Batch, Call, DirLook, Journal, RemoteApi, TorrentMeta, ready, types::*,
+    Backend, BackendEvent, Batch, Call, DirLook, ExtensionManifest, ExtensionRow, Journal,
+    RemoteApi, TorrentMeta, ready, types::*,
 };
 
 mod qb;
@@ -347,6 +349,8 @@ struct DemoCalls {
     net: Arc<Mutex<NetExtrasView>>,
     /// Search plugins, their searches and the saved search tabs.
     plugins: Arc<Mutex<search_plugins::DemoPlugins>>,
+    /// Extensions: the made-up ones the Settings page lists.
+    extensions: Arc<Mutex<Vec<ExtensionRow>>>,
     /// How many times the peers were asked for.
     #[cfg(test)]
     peers_asked: std::sync::atomic::AtomicUsize,
@@ -384,6 +388,7 @@ impl DemoBackend {
             net: Arc::new(Mutex::new(net)),
             web: Arc::new(Mutex::new(web)),
             plugins: Arc::new(Mutex::new(search_plugins::DemoPlugins::new())),
+            extensions: Arc::new(Mutex::new(extensions::demo_rows())),
             #[cfg(test)]
             peers_asked: Default::default(),
         };
