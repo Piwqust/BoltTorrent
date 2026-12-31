@@ -514,3 +514,44 @@ async fn an_idle_list_costs_little() {
         engine.shutdown().await;
     }
 }
+
+/// How long a list of finished downloads with many small files each takes to open again, with their folders in the
+/// memory of the system (issue #205). Made by the first run in the empty folder BOLT_LIST_AT, opened by the next ones:
+/// `BOLT_BIG_LIST=300 BOLT_LIST_AT=C:/t/list cargo test --release --test big_list opens_again -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "a measurement, not a check"]
+async fn a_list_of_many_files_opens_again() {
+    init_logs();
+    let at = PathBuf::from(std::env::var("BOLT_LIST_AT").expect("BOLT_LIST_AT is the folder of the list"));
+    let cfg = test_config(&at);
+    let is_new = !at.join("downloads").exists();
+    if is_new {
+        let made = make_many(&at.join("downloads"), list_size(300), 400, |_| true).await;
+        write_list(&cfg, &made, |_| true);
+        let mut store = Store::load(cfg.data_dir().join("seeds.json")).unwrap();
+        store.settings.behaviour.verify_on_upload = true;
+        store.save().unwrap();
+    }
+    let (cpu, began) = (cpu_time(), Instant::now());
+    let engine = start(&cfg);
+    let end = began + Duration::from_secs(900);
+    let mut loaded = None;
+    loop {
+        let snap = engine.snapshot();
+        if loaded.is_none() && snap.intake_link.is_up() && unloaded(&engine) == 0 {
+            loaded = Some(began.elapsed());
+        }
+        if loaded.is_some() && snap.torrents.iter().all(|r| r.state == SeedState::Seeding) {
+            break;
+        }
+        assert!(Instant::now() < end, "the list did not open");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    eprintln!(
+        "opened, new {is_new}: the list is in after {:.2} s, all seed after {:.2} s, {:.2} s of processor",
+        loaded.unwrap().as_secs_f64(),
+        began.elapsed().as_secs_f64(),
+        (cpu_time() - cpu).as_secs_f64()
+    );
+    engine.shutdown().await;
+}

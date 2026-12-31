@@ -540,11 +540,12 @@ pub(crate) fn files_of_piece(meta: &TorrentMetadata, piece: ValidPieceIndex) -> 
 /// one may be longer: what stands after its end stays there (issue #100), and is no reason to read
 /// everything at each start. One that is not among the `chosen` ones is there only for the pieces it
 /// shares with them, and may be as short as those let it (issue #54), but no longer than it should be.
-/// `by_hand`: the map was made by hand, from the lengths of the files alone: another length, another file. Asks the storage for lengths only; nothing is created,
+/// `by_hand`: the map was made by hand, from the lengths of the files alone: another length, another file.
+/// `length_on_disk` is [`TorrentStorage::length_on_disk`], or what it said a moment ago: nothing is created,
 /// opened for writing or resized. The error says what does not fit.
 pub(crate) fn trustworthy_bitfield(
     meta: &TorrentMetadata,
-    files: &dyn TorrentStorage,
+    length_on_disk: impl Fn(usize) -> anyhow::Result<Option<u64>>,
     have: &[u8],
     chosen: Option<&[usize]>,
     by_hand: bool,
@@ -578,7 +579,7 @@ pub(crate) fn trustworthy_bitfield(
             (end.min(file.offset_in_torrent + file.len) - file.offset_in_torrent, file.len)
         };
         let name = &file.relative_filename;
-        match files.length_on_disk(index)? {
+        match length_on_disk(index)? {
             Some(len) if (needed..=most).contains(&len) => {}
             Some(len) => anyhow::bail!("{name:?} has {len} bytes, not {}", file.len),
             None => anyhow::bail!("{name:?} is missing"),

@@ -22,7 +22,7 @@ use std::{
     any::TypeId,
     borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashSet},
-    fs::{File, OpenOptions},
+    fs::{File, Metadata, OpenOptions},
     io::IoSlice,
     path::{Path, PathBuf},
     sync::{
@@ -111,6 +111,17 @@ enum Slot {
 }
 
 type Slots = Vec<RwLock<Slot>>;
+
+/// What lies at `path`, asked with one question; None when nothing does.
+fn what_is_at(path: &Path) -> std::io::Result<Option<Metadata>> {
+    #[cfg(test)]
+    tests::ASKED.with(|asked| asked.set(asked.get() + 1));
+    match std::fs::metadata(path) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
 
 /// Where each file of one download is, shared by the engine and the download's storage.
 pub(crate) struct DiskLayout {
@@ -327,40 +338,45 @@ impl DiskLayout {
 
     /// Whichever of its names the file has on disk, if any. What is kept of a deleted one has one.
     fn find(&self, place: &Place) -> anyhow::Result<Option<PathBuf>> {
+        Ok(self.find_with_size(place)?.map(|(path, _)| path))
+    }
+
+    /// `find`, with what the same question said of the file (issue #205).
+    fn find_with_size(&self, place: &Place) -> anyhow::Result<Option<(PathBuf, Metadata)>> {
         if place.kept.is_some() {
             let full = place.full();
-            let there = full.try_exists();
+            let there = what_is_at(&full);
             // A drive that is away has none of the parts; the chosen files need not wait for it.
-            let there = if place.apart { there.unwrap_or(false) } else { there? };
-            return Ok(there.then_some(full));
+            let there = if place.apart { there.unwrap_or(None) } else { there? };
+            return Ok(there.map(|meta| (full, meta)));
         }
-        let mut found: Option<PathBuf> = None;
+        let mut found: Option<(PathBuf, Metadata)> = None;
         for name in names_of(&place.full(), &self.endings.lock()) {
-            if !name.try_exists()? {
+            let Some(meta) = what_is_at(&name)? else {
                 continue;
-            }
-            if let Some(first) = &found {
+            };
+            if let Some((first, _)) = &found {
                 bail!(
                     "Both {} and {} exist. Move one of them away first",
                     first.display(),
                     name.display()
                 );
             }
-            found = Some(name);
+            found = Some((name, meta));
         }
         Ok(found)
     }
 
-    /// `find`, for a file that may have been found before: one a rename left with a name nobody would look
+    /// `find_with_size`, for a file that may have been found before: one a rename left with a name nobody would look
     /// by (`engine/rename.rs`) stays known where it is, as long as it is there.
-    fn find_again(&self, place: &Place) -> anyhow::Result<Option<PathBuf>> {
+    fn find_again(&self, place: &Place) -> anyhow::Result<Option<(PathBuf, Metadata)>> {
         if let Some(at) = place.on_disk().filter(|_| place.kept.is_none() && !place.has_its_name()) {
             let is_strange = ending_of(&at, &place.full(), &self.endings.lock()).is_none();
-            if is_strange && at.try_exists()? {
-                return Ok(Some(at.into_owned()));
+            if is_strange && let Some(meta) = what_is_at(&at)? {
+                return Ok(Some((at.into_owned(), meta)));
             }
         }
-        self.find(place)
+        self.find_with_size(place)
     }
 
     /// Issue #116: the drive the download was on is not mounted, and none of its files is there: they are on
@@ -391,29 +407,34 @@ impl DiskLayout {
         let is_with = is_beside(place.folder().parent().unwrap_or(place.folder()))
             && place.folder().ancestors().nth(2).is_some_and(|base| self.folder.starts_with(base));
         if let Some(kept) = place.kept.filter(|_| place.apart && !is_with) {
-            let found = self.find(place)?;
-            place.found(found.as_deref());
-            let there = found.and_then(|p| std::fs::metadata(p).ok());
-            return Ok(there.map(|m| OnDisk {
+            let found = self.find_with_size(place)?;
+            place.found(found.as_ref().map(|(path, _)| path.as_path()));
+            return Ok(found.map(|(_, m)| OnDisk {
                 length: kept.whole_length(place.length, m.len()),
                 stamp: Some(FileStamp::of_metadata(&m)),
             }));
         }
-        ensure!(
-            volume_is_there(&volume_root(place.folder())),
-            "Could not open {}. Is its drive connected?",
-            place.folder().display()
-        );
-        let found = self.find_again(place)?;
-        place.found(found.as_deref());
-        let Some(path) = found else {
+        // Where there is a file there is its drive. On Linux the folder of a drive that is away may have files of its
+        // own, which are not the ones asked about.
+        let found = if cfg!(target_os = "linux") { Ok(None) } else { self.find_again(place) };
+        let found = match found {
+            Ok(Some(found)) => Some(found),
+            not_found => {
+                ensure!(
+                    volume_is_there(&volume_root(place.folder())),
+                    "Could not open {}. Is its drive connected?",
+                    place.folder().display()
+                );
+                if cfg!(target_os = "linux") { self.find_again(place)? } else { not_found? }
+            }
+        };
+        place.found(found.as_ref().map(|(path, _)| path.as_path()));
+        let Some((path, meta)) = found else {
             let full = place.full();
             self.ensure_drive(&places)?;
             ensure_reachable(&full)?;
             return Ok(None);
         };
-        let meta = std::fs::metadata(&path)
-            .with_context(|| format!("Could not check {}", path.display()))?;
         ensure!(meta.is_file(), "{} is not a file", path.display());
         Ok(Some(OnDisk {
             length: match place.kept {

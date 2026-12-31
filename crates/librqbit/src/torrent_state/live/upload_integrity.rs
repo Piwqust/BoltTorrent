@@ -371,7 +371,8 @@ async fn a_saved_bitfield_is_trusted_only_with_its_length_tail_and_file_sizes() 
     let dir = tempfile::tempdir().unwrap();
     let meta = fixture(dir.path(), TorrentFormat::V1).await;
     let trust = |have: &[u8]| {
-        upload_gate::trustworthy_bitfield(&meta, &open_files(&meta, dir.path()), have, None, false)
+        let files = open_files(&meta, dir.path());
+        upload_gate::trustworthy_bitfield(&meta, |i| files.length_on_disk(i), have, None, false)
     };
     trust(&[0b1100_0000]).unwrap();
     trust(&[0]).unwrap();

@@ -28,8 +28,11 @@ const HOUR: Duration = Duration::from_secs(3600);
 /// The offsets in the torrent anybody read from, and the most bytes at once from each.
 type Reads = Arc<parking_lot::Mutex<BTreeMap<u64, usize>>>;
 
+/// How often the storage was asked what of a file is on the disk.
+type Looks = Arc<std::sync::atomic::AtomicUsize>;
+
 #[derive(Clone)]
-struct Counted(Reads);
+struct Counted(Reads, Looks);
 
 impl StorageFactory for Counted {
     type Storage = CountedFiles;
@@ -37,6 +40,7 @@ impl StorageFactory for Counted {
     fn create(&self, shared: &ManagedTorrentShared, meta: &TorrentMetadata) -> anyhow::Result<CountedFiles> {
         Ok(CountedFiles {
             reads: self.0.clone(),
+            looks: self.1.clone(),
             offsets: meta.file_infos.iter().map(|f| f.offset_in_torrent).collect(),
             inner: Box::new(FilesystemStorageFactory::default().create(shared, meta)?),
         })
@@ -53,6 +57,7 @@ impl StorageFactory for Counted {
 
 struct CountedFiles {
     reads: Reads,
+    looks: Looks,
     offsets: Vec<u64>,
     inner: Box<dyn TorrentStorage>,
 }
@@ -81,9 +86,11 @@ impl TorrentStorage for CountedFiles {
         self.inner.ensure_file_length(file_id, length)
     }
     fn length_on_disk(&self, file_id: usize) -> anyhow::Result<Option<u64>> {
+        self.looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.inner.length_on_disk(file_id)
     }
     fn look_on_disk(&self, file_id: usize) -> anyhow::Result<Option<crate::storage::OnDisk>> {
+        self.looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.inner.look_on_disk(file_id)
     }
     fn file_stamp(&self, file_id: usize) -> Option<crate::storage::FileStamp> {
@@ -95,6 +102,7 @@ impl TorrentStorage for CountedFiles {
     fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
         Ok(Box::new(CountedFiles {
             reads: self.reads.clone(),
+            looks: self.looks.clone(),
             offsets: self.offsets.clone(),
             inner: self.inner.take()?,
         }))
@@ -116,6 +124,7 @@ struct Run {
     handle: ManagedTorrentHandle,
     live: Arc<TorrentStateLive>,
     reads: Reads,
+    looks: Looks,
 }
 
 impl Case {
@@ -193,18 +202,18 @@ impl Case {
     }
 
     async fn run_in(&self, session: Arc<Session>) -> Run {
-        let reads = Reads::default();
+        let (reads, looks) = (Reads::default(), Looks::default());
         let options = AddTorrentOptions {
             overwrite: true,
             output_folder: Some(self.root.path().join("data").to_str().unwrap().to_owned()),
-            storage_factory: Some(Counted(reads.clone()).boxed()),
+            storage_factory: Some(Counted(reads.clone(), looks.clone()).boxed()),
             verify_on_upload: true,
             ..Default::default()
         };
         let added = session.add_torrent(AddTorrent::from_bytes(self.torrent.clone()), Some(options));
         let handle = added.await.unwrap().into_handle().unwrap();
         let live = handle.live_wait_initializing(Duration::from_secs(20)).await.unwrap();
-        Run { session, handle, live, reads }
+        Run { session, handle, live, reads, looks }
     }
 
     /// A bitfield with every piece and nothing known of any hash, as an older version left it.
@@ -240,6 +249,17 @@ impl Run {
     async fn stop(self) {
         self.session.stop().await;
     }
+}
+
+/// Issue #205: a start with saved pieces asks once about each file, and not again before it takes them on trust.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_looks_at_each_file_once() {
+    let case = Case::new(TorrentFormat::V1).await;
+    case.as_before().await;
+    let run = case.run().await;
+    assert_eq!(run.handle.unverified_pieces(), case.pieces);
+    assert_eq!(run.looks.load(std::sync::atomic::Ordering::SeqCst), 2);
+    run.stop().await;
 }
 
 /// The pieces hashed for an upload are not read again after a restart; the others are, once.
@@ -388,7 +408,7 @@ async fn a_peer_costs_no_more_reads_than_it_gets_blocks() {
         let options = AddTorrentOptions {
             overwrite: true,
             output_folder: Some(data.to_str().unwrap().to_owned()),
-            storage_factory: Some(Counted(reads.clone()).boxed()),
+            storage_factory: Some(Counted(reads.clone(), Looks::default()).boxed()),
             verify_on_upload: true,
             ..Default::default()
         };
@@ -577,7 +597,7 @@ async fn a_finished_download_is_not_hashed_again() {
             let options = AddTorrentOptions {
                 overwrite: true,
                 output_folder: Some(out.to_str().unwrap().to_owned()),
-                storage_factory: Some(Counted(reads.clone()).boxed()),
+                storage_factory: Some(Counted(reads.clone(), Looks::default()).boxed()),
                 verify_on_upload: true,
                 ..Default::default()
             };
