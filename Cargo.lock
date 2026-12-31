@@ -1101,6 +1101,7 @@ dependencies = [
  "regex",
  "reqwest 0.13.5",
  "rustls",
+ "rustls-native-certs",
  "rustls-pki-types",
  "rustls-platform-verifier",
  "serde",
@@ -1115,6 +1116,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "webpki-root-certs",
  "windows-sys 0.61.2",
  "zbus 5.19.0",
 ]

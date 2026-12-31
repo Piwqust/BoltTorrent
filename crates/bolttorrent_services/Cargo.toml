@@ -73,6 +73,9 @@ socket2.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 # The signals of D-Bus come as a stream (`futures`); those of the system as tokio's.
 zbus = { version = "5", default-features = false, features = ["tokio"] }
+# The certificate authorities of the system, and Mozilla's for one that has none (`server_mode::roots`).
+rustls-native-certs = "0.8"
+webpki-root-certs = "1"
 tokio = { workspace = true, features = ["signal"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
