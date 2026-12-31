@@ -8,6 +8,9 @@ in the words of the person using BoltTorrent. What is not released yet stands un
 commit that makes the change; tools/release.ps1 gives it the version and the date. A released version starts with
 its cover and a link to its story (docs/releases), then the items under "###" headings. bolttorrent-sign puts the
 items into the signed update file. -->
+
+## Next
+
 - The page you open in a browser can take trackers for new downloads from a list on the web: **Settings → Network → Add trackers from a list on the
   web**. It says how many came and when, or why it failed, and **Load now** fetches the list again
 - **Settings → Privacy → Banned peers** has **Unban all** when there is more than one address. **Undo** bans them all again
@@ -17,9 +20,6 @@ items into the signed update file. -->
 - **Play in your player** gives a complete file to the player as the file on your disk, no longer as a stream, so jumping to another place depends on
   your player and your disk alone. In the playlist of a whole torrent the complete files stand by their paths, and the others are still streamed
 - You can choose the player: **Settings → General → File associations → Player**. **The system's choice** goes back to the program your system uses
-
-## Next
-
 - With "Move finished downloads to" on, a finished download goes to the folder of its category when the category has one. Until now all of them went to
   the one folder, whatever their categories said
 - A download filed under a category that has a folder of its own says so when its files stay where they are, and moves them there at a press
