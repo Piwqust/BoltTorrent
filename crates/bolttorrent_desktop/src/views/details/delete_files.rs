@@ -15,7 +15,7 @@ use crate::views::dialogs::rename_files;
 use crate::{
     api::{DeletedFiles, FileDeletion, FileRow, Kind, Priority, StateName, Torrent},
     format::{bytes, count},
-    i18n::{L, Lf, here, has_trash, plural},
+    i18n::{L, Lf, comma, here, has_trash, plural},
     model::{AppModel, ToastRun, ToastTone},
     present::{after_colon, engine_text},
     theme::{Palette, glyph},
@@ -72,8 +72,9 @@ fn may_be_there(f: &FileRow) -> bool {
 }
 
 /// The question before the files go: how many, what room comes back, whether they can be
-/// restored, and what becomes of the others. `name`: of the only file; `rest`: what stays.
-fn question(d: &FileDeletion, name: Option<&str>, rest: Rest, run: ToastRun) -> Confirm {
+/// restored, and what becomes of the others. `name`: of the only file; `theirs`: the names of those that may be
+/// files of the user's own (`FileDeletion::not_known`); `rest`: what stays.
+fn question(d: &FileDeletion, name: Option<&str>, theirs: &[&str], rest: Rest, run: ToastRun) -> Confirm {
     let n = d.files.len();
     if d.on_disk == 0 {
         return question_of_none(d, name, rest, run);
@@ -121,6 +122,9 @@ fn question(d: &FileDeletion, name: Option<&str>, rest: Rest, run: ToastRun) -> 
             there_are = count(there as u64, ["is", "are"], ["", "", ""]),
         ));
     }
+    if let Some(warning) = may_be_yours(theirs) {
+        say(&warning);
+    }
     say(&what_stays(d, rest));
     Confirm {
         title,
@@ -130,6 +134,25 @@ fn question(d: &FileDeletion, name: Option<&str>, rest: Rest, run: ToastRun) -> 
         danger: !d.to_bin,
         run,
         other: None,
+    }
+}
+
+/// Said of files that may be the user's own, by name: three of them at most, and how many more there are.
+fn may_be_yours(names: &[&str]) -> Option<String> {
+    let quoted = |name: &&str| Lf!("“{name}”", "«{name}»");
+    let list = names.iter().take(3).map(quoted).collect::<Vec<_>>().join(comma());
+    let n = names.len().saturating_sub(3);
+    let list = if n > 0 { Lf!("{list} and {n} more", "{list} и\u{a0}ещё {n}") } else { list };
+    match names.len() {
+        0 => None,
+        1 => Some(Lf!(
+            "Not all that is in {list} is known to come from this torrent: it may be a file of yours.",
+            "Не\u{a0}всё, что лежит в\u{a0}{list}, точно скачано этой раздачей: это может быть ваш файл.",
+        )),
+        _ => Some(Lf!(
+            "Some may be files of yours, for not all that is in them is known to come from this torrent: {list}.",
+            "Среди них могут быть ваши файлы, не\u{a0}всё в\u{a0}них точно скачано этой раздачей: {list}.",
+        )),
     }
 }
 
@@ -588,6 +611,9 @@ impl DetailsView {
                 true => Rest::Unticked,
                 false => Rest::Nothing,
             });
+            let is_theirs = |f: &&FileRow| d.not_known.contains(&(f.index as usize));
+            let theirs: Vec<String> =
+                this.files.iter().flatten().filter(is_theirs).filter_map(|f| f.path.last().cloned()).collect();
             // The question is the main window's: it comes up from under this one.
             if own_window {
                 cx.defer(crate::views::mini::show_main);
@@ -600,7 +626,8 @@ impl DetailsView {
                 let run: ToastRun = Rc::new(move |m, cx| {
                     delete(m, hash.clone(), asked.clone(), ticks.clone(), view.clone(), cx)
                 });
-                session_ctl::ask(m, question(&d, name.as_deref(), rest, run), cx);
+                let theirs: Vec<&str> = theirs.iter().map(String::as_str).collect();
+                session_ctl::ask(m, question(&d, name.as_deref(), &theirs, rest, run), cx);
             });
         });
     }
@@ -638,7 +665,10 @@ fn delete(
         let is_first = told.none_chosen && ticks.as_ref().is_some_and(|ticks| !ticks.to.is_empty());
         if let Some(ticks) = &ticks {
             // The choice can be another one by now: made in another window, or by the Web API.
-            let Ok(rows) = api.rows(&hash).await else { return };
+            let rows = match api.rows(&hash).await {
+                Ok(rows) => rows,
+                Err(e) => return drop(model.update(cx, |m, cx| m.failed(failed(), &e, cx))),
+            };
             if rows.iter().filter(|f| f.included).map(|f| f.index).collect::<HashSet<u32>>() != ticks.were {
                 let _ = model.update(cx, |m, cx| {
                     let text = L(
@@ -702,7 +732,7 @@ mod tests {
     }
 
     fn asked_of(d: FileDeletion, name: Option<&str>, rest: Rest) -> (String, String, bool) {
-        let c = question(&d, name, rest, Rc::new(|_, _| {}));
+        let c = question(&d, name, &[], rest, Rc::new(|_, _| {}));
         (c.title, c.text.replace('\u{a0}', " "), c.danger)
     }
 
@@ -798,6 +828,25 @@ mod tests {
         set_lang(Lang::Ru);
         let (_, text, _) = asked_of(all, None, Rest::Nothing);
         assert!(text.contains("Сама раздача останется в списке"), "{text}");
+        set_lang(Lang::En);
+    }
+
+    /// Files that may be the user's own are named before the yes.
+    #[test]
+    fn the_question_names_files_that_may_be_the_users() {
+        let _lock = own_lang();
+        set_lang(Lang::En);
+        assert_eq!(may_be_yours(&[]), None);
+        let one = may_be_yours(&["notes.txt"]).unwrap();
+        assert_eq!(one, "Not all that is in “notes.txt” is known to come from this torrent: it may be a file of yours.");
+        let many = may_be_yours(&["a", "b", "c", "d", "e"]).unwrap();
+        assert!(many.ends_with(": “a”, “b”, “c” and 2 more."), "{many}");
+        let d = FileDeletion { files: vec![0, 1], on_disk: 2, not_known: vec![1], ..Default::default() };
+        let c = question(&d, None, &["notes.txt"], Rest::Wanted, Rc::new(|_, _| {}));
+        assert!(c.text.contains(&one), "{}", c.text);
+        set_lang(Lang::Ru);
+        let one = may_be_yours(&["notes.txt"]).unwrap().replace('\u{a0}', " ");
+        assert_eq!(one, "Не всё, что лежит в «notes.txt», точно скачано этой раздачей: это может быть ваш файл.");
         set_lang(Lang::En);
     }
 

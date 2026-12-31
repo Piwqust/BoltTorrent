@@ -89,6 +89,7 @@ impl State {
             bytes,
             on_disk: on_disk as u32,
             not_there,
+            not_known: Vec::new(),
             freed_bytes: if on_disk > 0 { have - kept_bytes } else { 0 },
             kept_bytes: if on_disk > 0 { kept_bytes } else { 0 },
             to_bin: to_bin && on_disk > 0,

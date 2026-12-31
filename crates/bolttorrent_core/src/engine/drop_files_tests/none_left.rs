@@ -525,3 +525,61 @@ async fn one_that_was_never_chosen_does_not_go_along() {
     assert_eq!(tree(&w.home()), ["c.bin"], "and the folder stays for it");
     w.close().await;
 }
+
+/// Ticked and checked, and not a byte of it is the torrent's: that is told by name, and it goes only with a yes to that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_ticked_file_that_is_somebodys_is_told_of() {
+    let mut w = World::listed(PACK, Make::default()).await;
+    fs::create_dir_all(w.home()).unwrap();
+    w.put("a.bin", w.data("a.bin"));
+    w.put("c.bin", w.data("c.bin"));
+    let path = w.put("b.bin", b"my own notes");
+    w.open().await;
+    w.settle().await;
+    for none in [false, true] {
+        if none {
+            w.tick_files(&[]).await;
+        }
+        let asked = w.engine().file_deletion(&w.hash, vec![0, 1, 2]).await.unwrap();
+        assert_eq!(asked.not_known, [0, 1], "a.bin has no piece without b: none: {none}");
+        let error = w.refused(&["b.bin"]).await;
+        assert!(error.contains(NOT_OURS), "{error}");
+        let untold = FileDeletion { not_known: vec![0], ..asked.clone() };
+        let error = w.engine().delete_files_told(&w.hash, untold).await.unwrap_err();
+        assert!(format!("{error:#}").contains(NOT_OURS), "{error:#}");
+        assert_eq!(fs::read(&path).unwrap(), b"my own notes");
+    }
+    let asked = w.engine().file_deletion(&w.hash, vec![0, 1, 2]).await.unwrap();
+    assert_eq!(w.engine().delete_files_told(&w.hash, asked).await.unwrap().deleted, 3);
+    w.stands_empty().await;
+    w.close().await;
+}
+
+/// It was whole when it was left out, and somebody put another file there since.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_put_in_place_of_a_whole_one_is_told_of() {
+    let mut w = World::new(PACK).await;
+    w.tick_files(&[]).await;
+    assert!(w.engine().file_deletion(&w.hash, vec![0, 1, 2]).await.unwrap().not_known.is_empty());
+    let path = w.put("b.bin", b"my own notes");
+    assert_eq!(w.engine().file_deletion(&w.hash, vec![0, 1, 2]).await.unwrap().not_known, [1]);
+    let error = w.refused(&["b.bin"]).await;
+    assert!(error.contains(NOT_OURS), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), b"my own notes");
+    w.close().await;
+}
+
+/// Left out before a piece of its own was whole: the bytes that came are not known for sure, and nobody is stopped by them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_came_of_an_unfinished_file_goes_with_a_yes() {
+    let mut w = World::with_only(&["a.bin"]).await;
+    w.put("a.bin", w.data("a.bin"));
+    let path = w.put("b.bin", &w.data("b.bin")[..HEAD_OF_B + 8000]);
+    w.open().await;
+    w.settle().await;
+    let asked = w.engine().file_deletion(&w.hash, vec![1]).await.unwrap();
+    assert_eq!((asked.on_disk, &asked.not_known[..]), (1, &[1][..]));
+    assert_eq!(w.engine().delete_files_told(&w.hash, asked).await.unwrap().deleted, 1);
+    assert!(!path.exists());
+    w.close().await;
+}

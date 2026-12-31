@@ -78,6 +78,10 @@ pub struct FileDeletion {
     /// The others, by index: whoever says yes to this says yes to noting these, not to deleting them
     /// (`Engine::delete_files_told`).
     pub not_there: Vec<usize>,
+    /// Those on the disk of which not all is known to come from this torrent, by index: one may be somebody's own file under
+    /// the name of the torrent's, or have the beginning of a piece. They go only with a yes of somebody who was told of them
+    /// (`Engine::delete_files_told`).
+    pub not_known: Vec<usize>,
     /// The room they take on the drive now (a sparse file less than its size), less what is kept.
     pub freed_bytes: u64,
     /// Kept in small hidden files: parts of pieces that files that stay need.
@@ -152,6 +156,16 @@ struct Doomed {
     kept: KeptEnds,
 }
 
+/// What somebody was told before they said yes.
+#[derive(Debug, Clone, Default)]
+struct Told {
+    /// These are not on the disk: none of them is deleted.
+    gone: BTreeSet<usize>,
+    /// These may be files of their own (`FileDeletion::not_known`): no other such file is deleted. None: it is only looked
+    /// what there is to tell.
+    not_known: Option<BTreeSet<usize>>,
+}
+
 /// What is known without looking at the files.
 struct Plan {
     seed: Seed,
@@ -162,8 +176,7 @@ struct Plan {
     /// The files off the disk once this is done, those of earlier deletions included.
     gone: BTreeSet<usize>,
     mode: RemoveMode,
-    /// Those of `files` somebody was told are not on the disk before they said yes: none of them is deleted.
-    told_gone: BTreeSet<usize>,
+    told: Told,
     /// No file is chosen once they are gone, so nothing is kept of them (issue #201).
     none_chosen: bool,
 }
@@ -224,18 +237,8 @@ fn on_disk(
     Ok(found)
 }
 
-/// So much of a file that takes all of its room is looked through for data of somebody else.
+/// A file that takes all of its room is looked through for data of somebody else when it is no larger than this.
 const LOOK_THROUGH: u64 = 64 << 20;
-
-/// Beside `ends`, which are the torrent's, the file at `path` has only zeros: a download made it, for those or to have its
-/// room. Read as far as `LOOK_THROUGH` goes, which is far enough: no file of somebody's begins with so many zeros.
-fn has_nothing_else(path: &Path, ends: &KeptEnds, length: u64) -> bool {
-    let most = ends.head + LOOK_THROUGH;
-    if length <= most || parts::is_hollow(path, ends) {
-        return parts::has_only_ends(path, ends, length, &|| false);
-    }
-    parts::has_only_ends(path, &KeptEnds { head: ends.head, tail: 0 }, most, &|| false)
-}
 
 /// Refuses a file another program has open in a way that does not let it be deleted, before
 /// anything is changed. A Mac deletes open files.
@@ -272,43 +275,53 @@ impl Plan {
             .collect()
     }
 
-    /// The file at `path`, one of those to delete, holds data of this torrent. One of the same name may be somebody's:
-    /// the torrent never wanted it, or was never checked. What counts is what is known of this very file, not that a
-    /// piece reaching into it is there: that part may be in the folder for parts, or be all the two have in common.
-    fn is_of_torrent(&self, file: &Doomed, path: &Path, have: &[u8]) -> bool {
+    /// Whether all that is in the file at `path`, one of those to delete, is known to come from this torrent. What counts is
+    /// what is known of this very file: that it is ticked says nothing by itself, for a file of somebody's may lie there under
+    /// its name, nor does a piece that only reaches into it, for that part may be in the folder for parts or be all the two
+    /// have in common. No piece is read again: a file put there since is told by its length alone.
+    fn is_known(&self, file: &Doomed, path: &Path, have: &[u8]) -> bool {
         // An ending of unfinished files: a download made it.
         if file.length == 0 || path != file.folder.join(&file.rel) {
             return true;
         }
-        let is_among = |files: &Option<Vec<usize>>| files.as_ref().is_none_or(|files| files.contains(&file.index));
-        let is_wanted = match &self.seed.before_none {
-            // It was, and had been looked at by then.
-            Some(had) if self.seed.has_no_files() => is_among(&had.files) && !(have.is_empty() && had.have.is_empty()),
-            _ => is_among(&self.seed.only_files),
-        };
+        let length = std::fs::metadata(path).map_or(0, |m| m.len());
+        // Nobody has read the files yet (issue #32), which is so with none chosen alone (`pieces_now`): one that was ticked
+        // and has just the length of the torrent's is that. Once they were read the length says nothing, for a download
+        // gives it to any file it is to write to.
+        let was_ticked = |had: &crate::store::BeforeNone| had.files.as_ref().is_none_or(|files| files.contains(&file.index));
+        if have.is_empty() && length == file.length && self.seed.before_none.as_deref().is_some_and(was_ticked) {
+            return true;
+        }
         let pieces = self.layout.pieces_of_file(file.index);
         let is_own = |piece: u32| self.layout.files_of_piece(piece).all(|other| other == file.index);
-        if is_wanted || pieces.clone().any(|piece| is_own(piece) && has(have, piece)) {
+        let has_own = pieces.clone().any(|piece| is_own(piece) && has(have, piece));
+        // The ends that are in the folder for parts are not in this file.
+        let is_here = |piece: u32| has(have, piece) && (is_own(piece) || self.seed.part_of(file.index).is_none());
+        let begins = self.layout.files.get(file.index).map_or(0, |f| f.offset_in_torrent);
+        let reaches = pieces.clone().filter(|piece| is_here(*piece)).last().map_or(0, |piece| {
+            ((u64::from(piece) + 1) * u64::from(self.layout.piece_length)).saturating_sub(begins).min(file.length)
+        });
+        if length < reaches {
+            return false;
+        }
+        if has_own || pieces.clone().all(is_here) {
             return true;
         }
-        // Its ends are the torrent's where the pieces they lie in are there, and are not kept in the folder for parts.
-        let is_here = self.seed.part_of(file.index).is_none();
-        if is_here && pieces.clone().all(|piece| has(have, piece)) {
-            return true;
-        }
-        let end = |bytes: u64, piece: u32| if is_here && has(have, piece) { bytes } else { 0 };
+        let end = |bytes: u64, piece: u32| if is_here(piece) { bytes } else { 0 };
         let ends = KeptEnds {
             head: end(file.kept.head, pieces.start),
             tail: end(file.kept.tail, pieces.end.saturating_sub(1)),
         };
-        has_nothing_else(path, &ends, file.length)
+        // Beside them only zeros: a download made it, for those or to have its room.
+        (file.length <= LOOK_THROUGH || parts::is_hollow(path, &ends))
+            && parts::has_only_ends(path, &ends, file.length, &|| false)
     }
 
     /// Looks at each file on the disk. Changes nothing; blocks.
     fn look(&self, have: &[u8]) -> anyhow::Result<(FileDeletion, Found)> {
         let mut found =
             Found { there: Vec::new(), parts: BTreeMap::new(), lost: BTreeSet::new(), have: have.to_vec() };
-        let mut freed = 0;
+        let (mut freed, mut not_known) = (0, Vec::new());
         let room = |path: &Path| crate::disk::room_taken(path, std::fs::metadata(path).map_or(0, |m| m.len()));
         for file in &self.files {
             let own = on_disk(&file.folder, &file.rel, &self.meta.endings, file.length)?;
@@ -317,12 +330,15 @@ impl Plan {
                 found.lost.insert(file.index);
             }
             if let Some(path) = own {
-                ensure!(!self.told_gone.contains(&file.index), "{} changed meanwhile. Try again", path.display());
-                ensure!(
-                    self.is_of_torrent(file, &path, have),
-                    "Nothing in {} is known to come from this torrent, so it may be a file of yours. Delete it by hand if you do not need it",
-                    path.display()
-                );
+                ensure!(!self.told.gone.contains(&file.index), "{} changed meanwhile. Try again", path.display());
+                if !self.is_known(file, &path, have) {
+                    ensure!(
+                        self.told.not_known.as_ref().is_none_or(|told| told.contains(&file.index)),
+                        "Not all that is in {} is known to come from this torrent, so it may be a file of yours. Delete it by hand if you do not need it",
+                        path.display()
+                    );
+                    not_known.push(file.index);
+                }
                 ensure_not_in_use(&path)?;
                 if self.mode == RemoveMode::RecycleBin {
                     adding::ensure_recycle_bin(&file.folder)?;
@@ -354,6 +370,7 @@ impl Plan {
             bytes: self.files.iter().map(|f| f.length).sum(),
             on_disk: u32::try_from(found.there.len()).unwrap_or(u32::MAX),
             not_there,
+            not_known,
             freed_bytes: freed.saturating_sub(kept_bytes),
             kept_bytes,
             to_bin: self.mode == RemoveMode::RecycleBin && !found.there.is_empty(),
@@ -556,7 +573,7 @@ impl Plan {
 impl Shared {
     /// Everything about deleting `files` of `hash` that can be told without looking at them.
     /// Call with `op_lock` held.
-    fn plan_drop(&self, hash: &str, files: Vec<usize>, told_gone: BTreeSet<usize>) -> anyhow::Result<Plan> {
+    fn plan_drop(&self, hash: &str, files: Vec<usize>, told: Told) -> anyhow::Result<Plan> {
         ensure!(!self.shutdown.is_cancelled(), "Engine stopped");
         let seed = self.seed(hash)?;
         ensure!(
@@ -629,7 +646,7 @@ impl Shared {
             files,
             gone: wanted,
             mode,
-            told_gone,
+            told,
             none_chosen,
         })
     }
@@ -724,12 +741,12 @@ impl Shared {
         &self,
         hash: &str,
         files: Vec<usize>,
-        told_gone: BTreeSet<usize>,
+        told: Told,
     ) -> anyhow::Result<FileDeletion> {
         let (plan, have) = {
             let _guard = self.op_lock.lock().await;
             self.finish_drop_of_none(hash).await?;
-            let plan = self.plan_drop(hash, files, told_gone)?;
+            let plan = self.plan_drop(hash, files, told)?;
             let (_, have) = self.pieces_now(hash).await?;
             (plan, have)
         };
@@ -742,16 +759,16 @@ impl Shared {
         &self,
         hash: &str,
         files: Vec<usize>,
-        told_gone: BTreeSet<usize>,
+        told: Told,
         attended: bool,
     ) -> anyhow::Result<DeletedFiles> {
         // What can be refused is, before the download is stopped for it.
-        self.file_deletion(hash, files.clone(), told_gone.clone()).await.context(NOTHING)?;
+        self.file_deletion(hash, files.clone(), told.clone()).await.context(NOTHING)?;
         // Closing the program waits for it, as for a move.
         let _in_flight = self.moves_in_flight.read().await;
         let (plan, have) = {
             let _guard = self.op_lock.lock().await;
-            let plan = self.plan_drop(hash, files, told_gone)?;
+            let plan = self.plan_drop(hash, files, told)?;
             self.end_file_check(hash, FilesCheckEnd::Interrupted).await;
             let have = match self.pieces_now(hash).await? {
                 (Some((session, handle)), have) => self.take_out(&session, &handle).await?.unwrap_or(have),
@@ -1100,23 +1117,29 @@ impl Engine {
     /// refuses what `delete_files` refuses.
     pub fn file_deletion(&self, hash: &str, files: Vec<usize>) -> Answer<FileDeletion> {
         let hash = hash.to_owned();
-        self.run(|sh| async move { sh.file_deletion(&hash, files, BTreeSet::new()).await })
+        self.run(|sh| async move { sh.file_deletion(&hash, files, Told::default()).await })
     }
 
     /// Deletes files of a download from the disk, for good or into the Recycle Bin as the
     /// settings say for a torrent removed with its files; they are not downloaded any more, and
-    /// the rest is seeded on. `attended`: somebody is there to answer a question of Windows.
+    /// the rest is seeded on. `attended`: somebody is there to answer a question of Windows. Nobody was asked about files that
+    /// may be somebody's own (`FileDeletion::not_known`): with one of them it is refused.
     pub fn delete_files(&self, hash: &str, files: Vec<usize>, attended: bool) -> Answer<DeletedFiles> {
         let hash = hash.to_owned();
-        self.run(|sh| async move { sh.delete_files(&hash, files, BTreeSet::new(), attended).await })
+        let told = Told { gone: BTreeSet::new(), not_known: Some(BTreeSet::new()) };
+        self.run(|sh| async move { sh.delete_files(&hash, files, told, attended).await })
     }
 
     /// `delete_files` for somebody who has just said yes to `asked` (`file_deletion`). Refused when a file they were told
-    /// is not on the disk is there by now: it came back while the question stood open.
+    /// is not on the disk is there by now: it came back while the question stood open. So it is when one may be their own file
+    /// and they were not told.
     pub fn delete_files_told(&self, hash: &str, asked: FileDeletion) -> Answer<DeletedFiles> {
         let hash = hash.to_owned();
-        let told_gone = asked.not_there.into_iter().collect();
-        self.run(|sh| async move { sh.delete_files(&hash, asked.files, told_gone, true).await })
+        let told = Told {
+            gone: asked.not_there.into_iter().collect(),
+            not_known: Some(asked.not_known.into_iter().collect()),
+        };
+        self.run(|sh| async move { sh.delete_files(&hash, asked.files, told, true).await })
     }
 }
 
