@@ -665,6 +665,26 @@ fn an_end_nobody_downloaded_takes_no_room() {
     assert!(back.len() as u64 == length && back[..head.len()] == head && back[head.len()..].iter().all(|b| *b == 0));
 }
 
+/// Issue #201: the last files go, and with no file left the ends kept for them in the folder are of no use.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parts_go_with_the_last_files() {
+    let mut case = Case::new(|w| leftover(w, LEFT)).await;
+    case.turn_on(&case.folder).await;
+    assert!(case.part().exists());
+    // One stays on the disk, not chosen: so do the ends.
+    case.w.engine().set_only_files(&case.w.hash, vec![0]).await.unwrap();
+    case.w.settle().await;
+    assert_eq!(case.w.delete(&["a.bin"]).await.unwrap().deleted, 1);
+    assert_eq!(fs::read(case.part()).unwrap(), case.ends());
+    assert_eq!(tree(&case.w.home()), ["c.bin"]);
+    assert_eq!(case.w.delete(&["c.bin"]).await.unwrap().deleted, 1);
+    assert!(!case.part().exists() && !case.w.home().exists());
+    let seed = case.w.seed();
+    assert!(seed.has_no_files() && seed.parts.is_none_or(|p| p.files.is_empty()));
+    case.w.no_record();
+    case.w.close().await;
+}
+
 /// A torrent is removed and added again at once: its small files, on their way out, are the new one's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_torrent_that_is_back_at_once_keeps_its_parts() {

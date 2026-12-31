@@ -27,6 +27,10 @@
 //! piece out of the map before anything is sent, and remembers that the parts in the files that stay were whole
 //! (issue #54): so they are not downloaded again for it. Only a file whose folder and drive are there is gone. One
 //! of which only the ends are there, in the folder for parts (issue #55), loses nothing: they are kept as any other's.
+//!
+//! The last chosen file may go as well (issue #201). The download stays in the list as one with no file chosen
+//! (`Seed::leave_all_out`), and files of such a one can be deleted too. Nothing needs the ends of what goes then, so
+//! none are written; to the map of pieces these files are as ones that were gone before.
 
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,6 +47,7 @@ use record::{Entry, Record};
 mod back;
 mod record;
 pub(super) use back::{is_same_file, rebuild};
+use record::bytes_had;
 pub(super) use record::{
     UNFINISHED, forget_hashed, forget_pieces, has_unread, is_whole as is_kept_whole, saved_pieces, side_of as kept_file, write_side,
 };
@@ -79,6 +84,8 @@ pub struct FileDeletion {
     pub kept_bytes: u64,
     /// They go to the Recycle Bin (the Trash on a Mac), not for good.
     pub to_bin: bool,
+    /// No file is chosen in the torrent once they are gone: it stays in the list and stands (`Seed::has_no_files`).
+    pub none_chosen: bool,
 }
 
 /// What `delete_files` did.
@@ -157,6 +164,8 @@ struct Plan {
     mode: RemoveMode,
     /// Those of `files` somebody was told are not on the disk before they said yes: none of them is deleted.
     told_gone: BTreeSet<usize>,
+    /// No file is chosen once they are gone, so nothing is kept of them (issue #201).
+    none_chosen: bool,
 }
 
 /// The files to delete as they are on the disk.
@@ -241,14 +250,37 @@ fn ensure_not_in_use(path: &Path) -> anyhow::Result<()> {
 impl Plan {
     /// The files whose ends a file that stays needs.
     fn with_sides(&self, have: &[u8]) -> Vec<&Doomed> {
+        if self.none_chosen {
+            return Vec::new();
+        }
         self.files
             .iter()
             .filter(|f| !shared_pieces(&self.layout, f.index, &self.gone, have).is_empty())
             .collect()
     }
 
+    /// One with no file chosen may never have had any: a file of the same name is somebody's then. It has those it
+    /// downloaded before they were left out, and those of which it has a piece.
+    fn ensure_had(&self, have: &[u8]) -> anyhow::Result<()> {
+        if !self.seed.has_no_files() {
+            return Ok(());
+        }
+        let had = self.seed.before_none.as_deref();
+        let is_had = |file: &Doomed| {
+            had.is_some_and(|had| {
+                had.files.as_ref().is_none_or(|files| files.contains(&file.index))
+                    || had.have_of(file.index, file.length) > 0
+            }) || self.layout.pieces_of_file(file.index).any(|piece| has(have, piece))
+        };
+        if let Some(file) = self.files.iter().find(|file| !is_had(file)) {
+            bail!("{} was never downloaded by this torrent", file.folder.join(&file.rel).display());
+        }
+        Ok(())
+    }
+
     /// Looks at each file on the disk. Changes nothing; blocks.
     fn look(&self, have: &[u8]) -> anyhow::Result<(FileDeletion, Found)> {
+        self.ensure_had(have)?;
         let mut found =
             Found { there: Vec::new(), parts: BTreeMap::new(), lost: BTreeSet::new(), have: have.to_vec() };
         let mut freed = 0;
@@ -295,6 +327,7 @@ impl Plan {
             freed_bytes: freed.saturating_sub(kept_bytes),
             kept_bytes,
             to_bin: self.mode == RemoveMode::RecycleBin && !found.there.is_empty(),
+            none_chosen: self.none_chosen,
         };
         Ok((out, found))
     }
@@ -362,7 +395,9 @@ impl Plan {
                         volume: journal::volume(&f.folder)?,
                         kept: f.kept,
                         gone: found.own(f.index).is_none(),
-                        lost: found.lost.contains(&f.index),
+                        // One in the folder for parts keeps its small file, as `keep_shared` has it.
+                        lost: found.lost.contains(&f.index)
+                            || self.none_chosen && !found.parts.contains_key(&f.index),
                     })
                 })
                 .collect::<anyhow::Result<_>>()?,
@@ -443,6 +478,11 @@ impl Plan {
         }
         #[cfg(test)]
         tests::reached(&self.seed.info_hash, tests::At::SidesWritten);
+        if self.none_chosen {
+            // No piece of a file that is wanted hangs on them.
+            crate::disk::hide_kept_folder(&record.home);
+            return Ok(());
+        }
         if pieces.is_empty() {
             return Ok(());
         }
@@ -495,11 +535,6 @@ impl Shared {
         );
         self.ensure_not_moving(hash)?;
         self.ensure_drop_over(hash)?;
-        // It is out of its session, which knows what pieces there are.
-        ensure!(
-            !seed.has_no_files(),
-            "No file of this download is chosen, so it stands and none can be deleted alone. Tick a file that is to stay first, or remove the torrent with its files"
-        );
         ensure!(
             !self.held_moves.lock().contains_key(hash)
                 && !journal::path_of(&self.data_dir, hash).try_exists().unwrap_or(true),
@@ -516,13 +551,9 @@ impl Shared {
         }
         wanted.retain(|index| !seed.deleted_files.contains_key(index));
         ensure!(!wanted.is_empty(), "These files are deleted already");
-        ensure!(
-            meta.files.iter().any(|f| {
-                !wanted.contains(&f.index)
-                    && seed.only_files.as_ref().is_none_or(|chosen| chosen.contains(&f.index))
-            }),
-            "At least one file must stay. To delete all of them, remove the torrent with its files"
-        );
+        let none_chosen = !meta.files.iter().any(|f| {
+            !wanted.contains(&f.index) && seed.only_files.as_ref().is_none_or(|chosen| chosen.contains(&f.index))
+        });
         let mode = self.store.lock().settings.adding.remove_mode;
         let mut after = (*meta).clone();
         let (torrent, _) = read_seed_metainfo(&seed)?;
@@ -569,6 +600,7 @@ impl Shared {
             gone: wanted,
             mode,
             told_gone,
+            none_chosen,
         })
     }
 
@@ -593,10 +625,19 @@ impl Shared {
     /// shared one is hashed anyway). Refused while it is checked, and while some of its pieces
     /// were not read yet (issue #32): what is saved after a deletion is a plain map, in which
     /// those would be missing, and be downloaded over what may be there.
+    ///
+    /// One with no file chosen is out of its session (None), and what it saved is taken. That may be nothing: no piece
+    /// hangs on it then, and all are read once files are chosen (`forget_unread`).
     async fn pieces_now(
         &self,
         hash: &str,
-    ) -> anyhow::Result<(Arc<Session>, Arc<ManagedTorrent>, Vec<u8>)> {
+    ) -> anyhow::Result<(Option<(Arc<Session>, Arc<ManagedTorrent>)>, Vec<u8>)> {
+        if self.seed(hash)?.has_no_files() {
+            let id = Id20::from_str(hash).map_err(|e| anyhow!("{e}"))?;
+            let data = self.data_dir.clone();
+            let have = tokio::task::spawn_blocking(move || saved_pieces(&data, id)).await?;
+            return Ok((None, have.unwrap_or_default()));
+        }
         let session = self.require_session(Kind::Intake)?;
         let handle = torrent_handle(Some(&session), hash).with_context(|| self.not_open(hash))?;
         let have = match handle.stats().state {
@@ -619,7 +660,34 @@ impl Shared {
             }
             _ => bail!("Its files are being checked. Try again when that is done"),
         };
-        Ok((session, handle, have))
+        Ok((Some((session, handle)), have))
+    }
+
+    /// Finishes a deletion that was cut off of one with no file chosen: nothing opens it, which would do that for
+    /// another. Call with `op_lock` held.
+    pub(super) async fn finish_drop_of_none(&self, hash: &str) -> anyhow::Result<()> {
+        if self.seed(hash).is_ok_and(|seed| seed.has_no_files()) && self.drops.lock().contains_key(hash) {
+            self.finish_left_drop(hash).await?;
+        }
+        Ok(())
+    }
+
+    /// How much of each file is on the disk by its saved pieces. Empty: that is not known.
+    pub(super) async fn have_by_saved_pieces(&self, seed: Seed) -> Vec<u64> {
+        let data = self.data_dir.clone();
+        let look = move || {
+            let have = saved_pieces(&data, Id20::from_str(&seed.info_hash).ok()?)?;
+            let layout = TorrentLayout::of(read_seed_metainfo(&seed).ok()?.0, seed.name_rules()).ok()?;
+            Some(bytes_had(&layout, &have))
+        };
+        tokio::task::spawn_blocking(look).await.ok().flatten().unwrap_or_default()
+    }
+
+    /// Files are gone, and the saved pieces are of a download with some that nobody has read (issue #32): they say
+    /// nothing any more, and every file is read when it is opened next.
+    async fn forget_unread(&self, hash: &str) -> anyhow::Result<()> {
+        self.verified.lock().remove(hash);
+        self.forget_pieces(Kind::Intake, hash).await
     }
 
     async fn file_deletion(
@@ -630,8 +698,9 @@ impl Shared {
     ) -> anyhow::Result<FileDeletion> {
         let (plan, have) = {
             let _guard = self.op_lock.lock().await;
+            self.finish_drop_of_none(hash).await?;
             let plan = self.plan_drop(hash, files, told_gone)?;
-            let (_, _, have) = self.pieces_now(hash).await?;
+            let (_, have) = self.pieces_now(hash).await?;
             (plan, have)
         };
         tokio::task::spawn_blocking(move || Ok(plan.look(&have)?.0))
@@ -654,8 +723,10 @@ impl Shared {
             let _guard = self.op_lock.lock().await;
             let plan = self.plan_drop(hash, files, told_gone)?;
             self.end_file_check(hash, FilesCheckEnd::Interrupted).await;
-            let (session, handle, have) = self.pieces_now(hash).await?;
-            let have = self.take_out(&session, &handle).await?.unwrap_or(have);
+            let have = match self.pieces_now(hash).await? {
+                (Some((session, handle)), have) => self.take_out(&session, &handle).await?.unwrap_or(have),
+                (None, have) => have,
+            };
             // Nothing else may touch its files, and their names stay taken.
             self.drops.lock().insert(hash.to_owned(), DropState::Working);
             self.moving.lock().insert(hash.to_owned(), plan.seed.folder.clone());
@@ -767,18 +838,27 @@ impl Shared {
                 self.verified.lock().remove(&record.hash);
                 self.forget_pieces(Kind::Intake, &record.hash).await?;
             }
+        } else if !outcome.gone.is_empty() && record::has_unread(&self.data_dir, record.id()?) {
+            self.forget_unread(&record.hash).await?;
         }
         #[cfg(test)]
         tests::reached(&record.hash, tests::At::PiecesSaved);
         let done = self.commit_drop(record, &outcome).await?;
         #[cfg(test)]
         tests::reached(&record.hash, tests::At::ListSaved);
-        let (record, data) = (record.clone(), self.data_dir.clone());
-        let cleaned = tokio::task::spawn_blocking(move || record.clean(&data, &outcome)).await;
+        let (record, data, own) = (record.clone(), self.data_dir.clone(), self.leaves_its_folder(&record.hash));
+        let cleaned = tokio::task::spawn_blocking(move || record.clean(&data, &outcome, own)).await;
         if let Err(e) = cleaned {
             tracing::warn!("Could not clear up after a deletion of files: {e}");
         }
         Ok(done)
+    }
+
+    /// It has no file chosen, and a folder made for it: once that is empty it goes, as with a torrent that is removed.
+    fn leaves_its_folder(&self, hash: &str) -> bool {
+        self.seed(hash).is_ok_and(|seed| {
+            seed.has_no_files() && self.metainfo(hash).is_ok_and(|meta| seed.owns_folder(meta.multi_file))
+        })
     }
 
     /// The list says which files are deleted and chooses only the others.
@@ -798,14 +878,42 @@ impl Shared {
                 Some(chosen) => chosen.clone(),
                 None => meta.files.iter().map(|f| f.index).collect(),
             };
-            seed.only_files = Some(chosen.into_iter().filter(|i| !skipped(*i)).collect());
+            let chosen: Vec<usize> = chosen.into_iter().filter(|i| !skipped(*i)).collect();
             seed.high_files.retain(|i| !skipped(*i));
+            let is_none_chosen = chosen.is_empty();
+            if !is_none_chosen {
+                seed.only_files = Some(chosen);
+            } else if !seed.has_no_files() {
+                // Issue #201: it stands from now on, as when all of its files are unticked (issue #178).
+                seed.leave_all_out(outcome.left.clone().unwrap_or_default());
+            }
+            if let Some(had) = seed.before_none.as_mut().filter(|_| is_none_chosen) {
+                had.leave_out(meta.files.iter().map(|f| f.index), skipped);
+                for (index, have) in had.have.iter_mut().enumerate() {
+                    if outcome.gone.contains_key(&index) {
+                        *have = 0;
+                    }
+                }
+            }
             // What is kept of them is in the torrent's own folder, wherever the files were.
             let home = seed.folder.clone();
             seed.put_files(&outcome.gone.keys().copied().collect(), &home)?;
             seed.deleted_files.extend(&outcome.gone);
             if let Some(parts) = &mut seed.parts {
                 parts.files.retain(|index, _| !outcome.gone.contains_key(index));
+                // With no other file on the disk the ends of those left out are of no use to anybody.
+                let had = seed.before_none.as_ref().filter(|had| is_none_chosen && !had.have.is_empty());
+                let is_there = |had: &crate::store::BeforeNone| {
+                    meta.files.iter().any(|f| {
+                        !outcome.gone.contains_key(&f.index)
+                            && !seed.deleted_files.contains_key(&f.index)
+                            && !parts.files.contains_key(&f.index)
+                            && had.have_of(f.index, f.length) > 0
+                    })
+                };
+                if had.is_some_and(|had| !is_there(had)) {
+                    parts.files.clear();
+                }
             }
             if outcome.complete == Some(false) {
                 seed.finished_unix = None;
@@ -817,7 +925,13 @@ impl Shared {
         })
         .await?;
         self.refresh_metainfo(&seed);
-        if let Some(parts) = seed.parts.as_ref().filter(|_| record.files.iter().any(|f| f.gone)) {
+        if seed.has_no_files() {
+            // What was wrong with files that are not wanted is no trouble (`leave_all_out`).
+            self.seed_errors.lock().remove(hash);
+            self.passing.over(hash);
+        }
+        let are_parts_less = seed.has_no_files() || record.files.iter().any(|f| f.gone);
+        if let Some(parts) = seed.parts.as_ref().filter(|_| are_parts_less) {
             // The ends of those in the folder for parts are in the torrent's own folder now.
             parts::sweep(&parts.folder, hash, |index| parts.files.contains_key(&index));
             self.parts_folder_over(&parts.folder);
@@ -869,7 +983,7 @@ impl Shared {
             self.commit_back(&record, &came, &self.data_dir).await?;
         } else {
             let id = Id20::from_str(hash).map_err(|e| anyhow!("{e}"))?;
-            let have = record::saved_pieces(&self.data_dir, id);
+            let have = saved_pieces(&self.data_dir, id);
             self.finish_drop(&record, have).await?;
         }
         self.drops.lock().remove(hash);
@@ -906,13 +1020,15 @@ impl Shared {
     /// `finish_drop` at the start, no session being there.
     async fn finish_drop_now(&self, record: &Record, seed: &Seed) -> anyhow::Result<()> {
         let id = Id20::from_str(&record.hash).map_err(|e| anyhow!("{e}"))?;
-        let outcome = record.outcome(seed, record::saved_pieces(&self.data_dir, id))?;
+        let outcome = record.outcome(seed, saved_pieces(&self.data_dir, id))?;
         if let Some(have) = &outcome.have {
             record::forget_hashed(&self.data_dir, id)?;
             crate::store::write_atomic(&record::pieces_path(&self.data_dir, id), have)?;
+        } else if !outcome.gone.is_empty() && record::has_unread(&self.data_dir, id) {
+            record::forget_pieces(&self.data_dir, id)?;
         }
         self.commit_drop(record, &outcome).await?;
-        record.clean(&self.data_dir, &outcome);
+        record.clean(&self.data_dir, &outcome, self.leaves_its_folder(&record.hash));
         Ok(())
     }
 

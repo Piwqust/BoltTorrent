@@ -311,9 +311,12 @@ impl Returning {
             seed.finished_unix = None;
         }
         seed.before_none = seed.before_none.take().filter(|_| seed.has_no_files()).and_then(|mut had| {
+            if had.files.is_some() || !seed.deleted_files.is_empty() {
+                let all = meta.files.iter().map(|f| f.index);
+                had.leave_out(all, |i| seed.deleted_files.contains_key(&i));
+            }
             if let Some(files) = &mut had.files {
-                files.retain(|i| !seed.deleted_files.contains_key(i));
-                meta.validate_selection(files).ok()?;
+                meta.validate_indices(files).ok()?;
             }
             Some(had)
         });

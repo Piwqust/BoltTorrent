@@ -3,10 +3,11 @@
 //!
 //! `POST torrents/deleteFiles` with `hash` and `id` (`|` between them, as `filePrio` takes them):
 //! the files leave the disk, for good or into the Recycle Bin as `torrents/delete` does it, they
-//! are not downloaded any more, and the torrent seeds the rest. The answer says how many went
+//! are not downloaded any more, and the torrent seeds the rest; without a chosen file left it stays in the list and
+//! stands (issue #201). The answer says how many went
 //! (`deleted`), how many were not on the disk any more and are only noted as deleted (`were_gone`, issue #191),
 //! and which stayed, with the reason (`kept`). Refused (409, and nothing is deleted):
-//! a torrent of Air, every file of a torrent, a file another torrent has too, one a program has
+//! a torrent of Air, a file another torrent has too, one a program has
 //! open, one that is not the torrent's. In `torrents/files` such a file has `bolttorrent_deleted`;
 //! `filePrio` with a priority above 0 downloads it again.
 

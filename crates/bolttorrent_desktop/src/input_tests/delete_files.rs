@@ -155,7 +155,7 @@ fn files_just_unticked_can_leave_the_disk(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_folder_goes_whole_but_never_the_last_file(cx: &mut TestAppContext) {
+fn a_folder_goes_whole(cx: &mut TestAppContext) {
     let _lang = crate::i18n::own_lang();
     crate::i18n::set_lang(Lang::Ru);
     for look in [Look::Classic, Look::Tablo] {
@@ -176,14 +176,6 @@ fn a_folder_goes_whole_but_never_the_last_file(cx: &mut TestAppContext) {
         assert_eq!(said(&mut w, ToastTone::Ok), "Удалено с диска: 7 файлов", "{look:?}");
         assert_eq!(skipped(&mut w, &hash), (cd1.clone(), cd1), "{look:?}");
     }
-    let mut w = open(cx, Look::Classic);
-    let hash = files_of(&mut w, Look::Classic, sintel);
-    let all: Vec<u32> = rows(&mut w, &hash).iter().map(|r| r.index).collect();
-    let why = block_on(w.read(|m| m.backend()).files().file_deletion(&hash, all)).unwrap_err();
-    assert_eq!(
-        crate::present::engine_text(&why.to_string()),
-        "Хотя бы один файл должен остаться. Чтобы удалить все, уберите раздачу вместе с файлами"
-    );
     crate::i18n::set_lang(Lang::En);
 }
 
