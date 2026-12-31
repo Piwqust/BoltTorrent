@@ -626,6 +626,45 @@ fn a_hole_is_not_read() {
     assert!(!has_only_ends(&path, &ends, length, &|| true), "stopped, nothing is known");
 }
 
+/// Issue #209: an end nobody downloaded takes no room in a small file, wherever that comes from, and every byte reads
+/// as before.
+#[test]
+fn an_end_nobody_downloaded_takes_no_room() {
+    const MIB: usize = 1 << 20;
+    let dir = tempfile::tempdir().unwrap();
+    let at = |name: &str| dir.path().join(name);
+    let room = |path: &Path| crate::disk::room_taken(path, fs::metadata(path).unwrap().len());
+    // The head was downloaded, with 1 MiB of zeros of its own in it, the tail was not.
+    let mut head: Vec<u8> = (0..3 * MIB).map(|i| (i % 251) as u8 + 1).collect();
+    head[MIB..2 * MIB].fill(0);
+    let ends = KeptEnds { head: (3 * MIB) as u64, tail: (5 * MIB + 123) as u64 };
+    let whole = [head.clone(), vec![0; 5 * MIB + 123]].concat();
+    let length = 40 * MIB as u64;
+    let from = at("from.mkv.!qB");
+    let file = fs::File::create(&from).unwrap();
+    crate::disk::set_hollow(&file, length).unwrap();
+    use librqbit::storage::filesystem::OurFileExt as _;
+    file.pwrite_all(0, &head).unwrap();
+    drop(file);
+
+    let (side, copy, plain, back) = (at("s/1.part"), at("c/1.part"), at("plain.part"), at("back.mkv"));
+    drop_files::write_side(&from, &side, &ends, length).unwrap();
+    record::copy(&side, &copy).unwrap();
+    // One from before, with all of its room.
+    fs::write(&plain, &whole).unwrap();
+    assert_eq!(room(&plain), whole.len() as u64);
+    record::copy(&plain, &at("p/1.part")).unwrap();
+    for path in [side, copy.clone(), at("p/1.part")] {
+        assert!(fs::read(&path).unwrap() == whole, "{path:?}");
+        println!("{}: {} bytes, takes {}", path.display(), whole.len(), room(&path));
+        // A Mac's drive makes no hole in a file under 16 MB.
+        assert!(cfg!(target_os = "macos") || room(&path) <= (2 * MIB + 128 * 1024) as u64, "{}", room(&path));
+    }
+    drop_files::rebuild(&copy, &back, &back, &ends, length).unwrap();
+    let back = fs::read(&back).unwrap();
+    assert!(back.len() as u64 == length && back[..head.len()] == head && back[head.len()..].iter().all(|b| *b == 0));
+}
+
 /// A torrent is removed and added again at once: its small files, on their way out, are the new one's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_torrent_that_is_back_at_once_keeps_its_parts() {

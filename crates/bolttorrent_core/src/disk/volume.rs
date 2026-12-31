@@ -1,6 +1,8 @@
 //! What is asked of the system about a drive and a file on it: whether it is there, the room, data sent
 //! to the drive, a rename that never replaces.
 
+use std::io::{Read, Seek as _, SeekFrom, Write as _};
+
 use super::*;
 
 /// The root of the drive `folder` is on, as far as its path tells: `D:\`, `\\server\share\`, a
@@ -268,6 +270,39 @@ pub(crate) fn is_sparse(meta: &std::fs::Metadata) -> bool {
         use std::os::unix::fs::MetadataExt as _;
         meta.blocks() * 512 < meta.len()
     }
+}
+
+/// A file just made gets its length, and takes room only for what is written to it (issue #209). A drive that knows
+/// no such files gives it all of its room, and it reads the same.
+pub(crate) fn set_hollow(file: &File, length: u64) -> std::io::Result<()> {
+    #[cfg(windows)]
+    librqbit::storage::filesystem::mark_file_sparse(file);
+    file.set_len(length)
+}
+
+/// NTFS gives a file with holes its room by so much, counted from its beginning.
+const HOLE: u64 = 64 * 1024;
+
+/// Copies `len` bytes of `from`, from where it stands, to `at` of `to`, which reads as zeros there (`set_hollow`):
+/// blocks of zeros are not written. Returns how many there were, fewer when `from` ends before.
+pub(crate) fn copy_hollow(from: &mut impl Read, to: &mut File, at: u64, len: u64) -> std::io::Result<u64> {
+    let mut buf = vec![0; HOLE as usize];
+    let mut done = 0;
+    while done < len {
+        let place = at + done;
+        let most = (HOLE - place % HOLE).min(len - done);
+        let n = std::io::copy(&mut from.by_ref().take(most), &mut &mut buf[..])?;
+        let block = &buf[..n as usize];
+        if block.iter().any(|b| *b != 0) {
+            to.seek(SeekFrom::Start(place))?;
+            to.write_all(block)?;
+        }
+        done += n;
+        if n < most {
+            break;
+        }
+    }
+    Ok(done)
 }
 
 /// The first byte of the file from `from` on that its drive has room for. What is before it was never

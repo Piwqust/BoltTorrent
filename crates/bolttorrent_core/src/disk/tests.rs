@@ -655,6 +655,26 @@ fn a_file_in_another_folder_stays_in_it() {
     assert!(!home.path().join("d.bin").exists());
 }
 
+/// Issue #209: the small file with the ends of one left out takes room only for the end that is downloaded.
+#[test]
+fn a_small_file_takes_room_for_what_is_downloaded() {
+    let home = tempfile::tempdir().unwrap();
+    let layout = DiskLayout::new(home.path(), &meta(&["a.bin", "b.bin"]), false, true);
+    let ends = KeptEnds { head: 4 << 20, tail: 4 << 20 };
+    let length = 100 << 20;
+    {
+        let mut places = layout.places.lock();
+        let place = places[1].as_mut().unwrap();
+        (place.kept, place.apart, place.length) = (Some(ends), true, length);
+    }
+    let at = layout.open_for_writing(1, false).unwrap();
+    at.pwrite_all(5 << 20, &[7; 1000]).unwrap();
+    drop(at);
+    let path = layout.on_disk(1).unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), ends.stored());
+    assert!(cfg!(target_os = "macos") || room_taken(&path, ends.stored()) <= 128 * 1024);
+}
+
 #[test]
 fn a_layout_puts_the_files_kept_apart_in_their_folder() {
     let m = meta(&["a.bin", "b.bin"]);

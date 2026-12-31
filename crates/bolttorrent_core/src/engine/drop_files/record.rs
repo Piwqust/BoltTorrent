@@ -6,7 +6,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs::{File, OpenOptions},
-    io::{Read as _, Seek as _, SeekFrom, Write as _},
+    io::{Seek as _, SeekFrom, Write as _},
     path::{Path, PathBuf},
 };
 
@@ -131,12 +131,12 @@ fn copy_ends(from: &Path, side: &Path, kept: &KeptEnds, ranges: &[(u64, u64, u64
             .write(true)
             .create_new(true)
             .open(&unfinished)?;
-        dst.set_len(kept.stored())?;
+        // An end that was never downloaded, a hole there, takes no room here either (issue #209).
+        disk::set_hollow(&dst, kept.stored())?;
         for &(offset, at, len) in ranges {
             let there = len.min(has.saturating_sub(offset));
             src.seek(SeekFrom::Start(offset))?;
-            dst.seek(SeekFrom::Start(at))?;
-            let copied = std::io::copy(&mut (&mut src).take(there), &mut dst)?;
+            let copied = disk::copy_hollow(&mut src, &mut dst, at, there)?;
             ensure!(copied == there, "the file got shorter meanwhile");
         }
         dst.flush()?;

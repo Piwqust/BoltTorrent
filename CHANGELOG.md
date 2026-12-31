@@ -13,6 +13,8 @@ items into the signed update file. -->
 
 - The buttons over the files (**Delete unticked**, **Rename files…**, the tick for all of them, the search) stay in sight while the list scrolls. In a very
   low pane they still scroll away, so that there is room for the files
+- Parts of files left out, kept for the files beside them, take less room: an end that was never downloaded takes none on a drive that can do it (NTFS, APFS,
+  ext4). Those that are there already stay as they are
 
 ## 2.9.4 — 2026-12-30
 

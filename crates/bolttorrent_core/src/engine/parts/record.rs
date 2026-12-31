@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -63,7 +63,9 @@ pub(super) fn copy(from: &Path, to: &Path) -> anyhow::Result<()> {
         }
         let mut src = File::open(from)?;
         let mut dst = OpenOptions::new().write(true).create_new(true).open(&unfinished)?;
-        std::io::copy(&mut src, &mut dst)?;
+        let length = src.metadata()?.len();
+        disk::set_hollow(&dst, length)?;
+        ensure!(disk::copy_hollow(&mut src, &mut dst, 0, length)? == length, "the file got shorter meanwhile");
         dst.flush()?;
         librqbit::sync::sync_all(&dst)?;
         drop(dst);
