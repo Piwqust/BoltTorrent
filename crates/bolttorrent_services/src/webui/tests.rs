@@ -2663,6 +2663,67 @@ async fn delete_files_of_a_torrent_that_seeds() {
     t.state.engine.shutdown().await;
 }
 
+/// Issue #198: Play hands a whole file over as the file, and one that is not here yet by its address; the playlist other
+/// devices get has addresses only, and none of it can choose the player.
+#[tokio::test(flavor = "multi_thread")]
+async fn play_opens_whole_files_from_the_disk() {
+    use crate::player::{Play, look};
+    let mut t = start_engine(|_| {}, true).await;
+    t.login().await;
+    let files = [
+        ("one.mkv", vec![1u8; 32 * 1024]),
+        ("sub/two.mp3", vec![2; 32 * 1024]),
+        ("three.mkv", vec![3; 32 * 1024]),
+        ("setup.exe", vec![4; 16 * 1024]),
+    ];
+    let (torrent, hash) = make_folder_torrent("Show", &files);
+    let home = t.dir.path().join("downloads").join("Show");
+    std::fs::create_dir_all(home.join("sub")).unwrap();
+    for (name, data) in files.iter().filter(|f| f.0 != "three.mkv") {
+        std::fs::write(home.join(name), data).unwrap();
+    }
+    let (status, body) = t.add_files(&[("show.torrent", torrent)], &[]).await;
+    assert_eq!(status, 200, "{body}");
+    let state = t.state.clone();
+    until("the files are known", || {
+        state.engine.files(&hash).is_ok_and(|f| f.iter().map(|f| f.have_bytes).sum::<u64>() == 80 * 1024)
+            && state.engine.whole_file(&hash, 0).is_some()
+    })
+    .await;
+    let port = crate::server::start_player(state.clone(), "secret".into()).await.unwrap();
+    *state.streams.lock() = Some(crate::server::Streams { port, token: "secret".into() });
+    let url = |i: usize| format!("http://127.0.0.1:{port}/t/secret/stream/{hash}/{i}");
+
+    assert_eq!(look(&state, &hash, Some(0)).await.unwrap(), Play::File(home.join("one.mkv")));
+    assert_eq!(look(&state, &hash, Some(2)).await.unwrap(), Play::List(format!("#EXTM3U\n{}\n", url(2))));
+    // A program is never opened, however whole it is.
+    assert!(state.engine.whole_file(&hash, 3).is_some());
+    assert_eq!(look(&state, &hash, Some(3)).await.unwrap(), Play::List(format!("#EXTM3U\n{}\n", url(3))));
+    let (one, two) = (home.join("one.mkv"), home.join("sub").join("two.mp3"));
+    let all = format!(
+        "#EXTM3U\n#EXTINF:-1,one.mkv\n{}\n#EXTINF:-1,two.mp3\n{}\n#EXTINF:-1,three.mkv\n{}\n",
+        one.display(),
+        two.display(),
+        url(2)
+    );
+    assert_eq!(look(&state, &hash, None).await.unwrap(), Play::List(all));
+    let served = reqwest::Client::builder().no_proxy().build().unwrap();
+    let served = served.get(format!("http://127.0.0.1:{port}/t/secret/playlist/{hash}.m3u8")).send().await.unwrap();
+    let served = served.text().await.unwrap();
+    assert_eq!(served.matches("http://127.0.0.1").count(), 3, "{served}");
+    assert!(!served.contains("downloads"), "{served}");
+    // Taken away behind the program's back: not a path to nothing.
+    std::fs::remove_file(&one).unwrap();
+    assert_eq!(look(&state, &hash, Some(0)).await.unwrap(), Play::List(format!("#EXTM3U\n{}\n", url(0))));
+
+    // Nobody chooses the player from outside.
+    let set = serde_json::json!({ "player": "C:\\evil.exe", "bolttorrent_player": "C:\\evil.exe" }).to_string();
+    assert_eq!(t.post("app/setPreferences", &[("json", &set)]).await.0, 200);
+    assert_eq!(state.settings.lock().player, None);
+    assert!(!t.get("app/preferences").await.1.contains("player"));
+    t.state.engine.shutdown().await;
+}
+
 /// Issue #157: whoever connects from this computer says nothing about the router's port.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connection_from_this_computer_does_not_open_the_port() {

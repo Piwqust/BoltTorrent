@@ -283,24 +283,14 @@ pub fn is_media(name: &str) -> bool {
     mime(name) != "application/octet-stream"
 }
 
-/// A playlist of a torrent's playable files, for VLC and similar players.
+/// A playlist of a torrent's playable files by their addresses, for a player on this or another device.
 pub fn playlist(
     state: &AppState,
     hash: &str,
     url: impl Fn(usize) -> String,
 ) -> anyhow::Result<String> {
-    playlist_of(state, hash, |_| true, url)
-}
-
-/// `playlist` of those files for which `plays` says yes.
-pub fn playlist_of(
-    state: &AppState,
-    hash: &str,
-    plays: impl Fn(usize) -> bool,
-    url: impl Fn(usize) -> String,
-) -> anyhow::Result<String> {
     let mut out = String::from("#EXTM3U\n");
-    for (index, name) in media_files(state, hash)?.into_iter().filter(|(i, _)| plays(*i)) {
+    for (index, name) in media_files(state, hash)? {
         out.push_str(&format!("#EXTINF:-1,{name}\n{}\n", url(index)));
     }
     Ok(out)

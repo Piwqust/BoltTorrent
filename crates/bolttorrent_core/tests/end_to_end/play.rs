@@ -165,6 +165,15 @@ async fn a_whole_file_of_an_unfinished_download_plays() {
         assert!(read(&engine, &hash, 0).await.unwrap() == t.original("a.mkv"));
         assert_eq!(row(&engine, &hash).pause_reason, Some(PauseReason::Manual), "nothing is started for it");
         assert_eq!(engine.stream(&hash, 2).err().unwrap().to_string(), "File is not selected for download");
+        // Issue #198: the whole one can be opened as a file, the others cannot.
+        let on_disk = engine.whole_file(&hash, 0).expect("it is whole");
+        assert!(std::fs::read(&on_disk).unwrap() == t.original("a.mkv"));
+        assert_eq!((engine.whole_file(&hash, 1), engine.whole_file(&hash, 2)), (None, None));
+        if again {
+            // Cut short by somebody else: when in doubt, no path.
+            std::fs::OpenOptions::new().write(true).open(&on_disk).unwrap().set_len(10).unwrap();
+            assert_eq!(engine.whole_file(&hash, 0), None);
+        }
         engine.shutdown().await;
     }
 }

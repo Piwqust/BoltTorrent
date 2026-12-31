@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use bolttorrent_core::{
     AdapterRow, AddRequest, Batch, Category, ChartSpan, CreateRequest, Created, DailyArchive,
     DayTotals, DeletedFiles, EncryptionMode, EngineOptions, Event, FileDeletion, FilePriority,
@@ -851,53 +851,10 @@ impl Services {
         Ok(s.stream_url(hash, file_index))
     }
 
-    /// Writes a playlist to the temporary files and opens it in the default player. A download that
-    /// is not complete is started for it; when nothing of it can play, the reason is the answer and no
-    /// player opens (issue #174).
+    /// Opens a file of a torrent, or all its films and music, in the player that was chosen or the system's
+    /// (`player.rs`).
     pub async fn open_in_player(&self, hash: &str, file_index: Option<usize>) -> Result<()> {
-        // A file from a link (issue #46) is whole when this is offered: it is opened as it is.
-        if let Some(file) = self.state.engine.direct_file(hash) {
-            return Ok(sys::shell_open(&file)?);
-        }
-        let streams = self
-            .state
-            .streams
-            .lock()
-            .clone()
-            .context("Player is still starting. Try again in a second")?;
-        let url = |i: usize| streams.stream_url(hash, i);
-        let files = match file_index {
-            Some(i) => vec![i],
-            None => crate::server::media_files(&self.state, hash)?.into_iter().map(|(i, _)| i).collect(),
-        };
-        if files.is_empty() {
-            bail!("None of the files chosen for download is a video or audio file");
-        }
-        let ready = self.state.engine.ready_to_play(hash, files).await?;
-        let body = match file_index {
-            Some(i) => format!("#EXTM3U\n{}\n", url(i)),
-            None => crate::server::playlist_of(&self.state, hash, |i| ready.contains(&i), url)?,
-        };
-        let file = std::env::temp_dir().join(format!(
-            "bolttorrent-{}-{}.m3u8",
-            &hash[..8.min(hash.len())],
-            file_index.map_or("all".to_owned(), |i| i.to_string())
-        ));
-        std::fs::write(&file, body).map_err(|e| anyhow!("Could not write playlist: {e}"))?;
-        sys::shell_open(&file).map_err(|e| {
-            if cfg!(target_os = "macos") {
-                anyhow!(
-                    "macOS could not find an app for .m3u8 files ({e}). Install a player such as VLC or IINA"
-                )
-            } else if cfg!(target_os = "linux") {
-                tracing::info!("No player for {}: {e}", file.display());
-                anyhow!("No program is set to open .m3u8 files. Install a player such as VLC or mpv")
-            } else {
-                anyhow!(
-                    "Windows could not find an app for .m3u8 files ({e}). Install a player such as VLC"
-                )
-            }
-        })
+        crate::player::play(&self.state, hash, file_index).await
     }
 
     pub fn logs(&self) -> Vec<LogLine> {

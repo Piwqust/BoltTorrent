@@ -869,6 +869,15 @@ const SAYS: &[(&str, &str)] = &[
         "the desktop's list still names another program",
         "в списке рабочего стола по-прежнему другая программа",
     ),
+    (
+        "The player {} is not there any more. Choose another one in Settings → General → File associations",
+        "Плеера {} больше нет на месте. Выберите другой в\u{a0}«Настройки → Общие → Связь с\u{a0}файлами»",
+    ),
+    ("Could not start the player {}", "Не удалось запустить плеер {}"),
+    (
+        "No program on this computer opens this file ({}). Install a player such as VLC",
+        "Этот файл нечем открыть ({}). Установите плеер, например VLC",
+    ),
     ("Could not write playlist", "Не удалось записать плейлист"),
     ("This file was deleted from the disk", "Этот файл удалён с\u{a0}диска"),
     (

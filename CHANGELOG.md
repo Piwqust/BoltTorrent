@@ -14,6 +14,9 @@ items into the signed update file. -->
 - Classic's **Peers** tab: right-click a column heading to hide it or to show others, and drag a heading to move it. The button with three columns
   over the table opens the same menu and says which columns have no room. With **Scroll sideways, hide nothing**, or once you moved or showed a
   column yourself, a narrow table keeps them all and has a scroll bar. **Reset the columns** brings the usual ones back
+- **Play in your player** gives a complete file to the player as the file on your disk, no longer as a stream, so jumping to another place depends on
+  your player and your disk alone. In the playlist of a whole torrent the complete files stand by their paths, and the others are still streamed
+- You can choose the player: **Settings → General → File associations → Player**. **The system's choice** goes back to the program your system uses
 
 ## 2.9.4 — 2026-12-30
 

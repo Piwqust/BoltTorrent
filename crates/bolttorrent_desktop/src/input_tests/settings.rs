@@ -361,3 +361,32 @@ fn the_tracker_list_comes_on_before_its_address(cx: &mut TestAppContext) {
     assert!(extras(&mut w).add_trackers_url_enabled);
     assert!(!w.drawn("set-net-Url-error"));
 }
+
+/// Issue #198: the program Play opens films in is picked, one that is no program is refused and says why, and one press
+/// goes back to the system's choice.
+#[gpui_kit::test]
+fn the_player_is_chosen_and_given_back(cx: &mut TestAppContext) {
+    for look in [Look::Classic, Look::Tablo] {
+        let mut w = open(cx, look);
+        w.update_model(|m, cx| m.open_settings(true, Some(SettingsSection::General), cx));
+        w.frames(3);
+        let player = |w: &mut Win| w.read(|m| m.app.as_ref().unwrap().player.clone());
+        w.scroll_to("set-player-pick");
+        assert!(!w.drawn("set-player-system"));
+        let pick = |w: &mut Win, path: std::path::PathBuf| {
+            w.scroll_to("set-player-pick");
+            w.click_at("set-player-pick");
+            w.cx.simulate_path_prompt_response(move |_| Some(vec![path]));
+            w.frames(3);
+        };
+        pick(&mut w, std::env::temp_dir().join("no such player.exe"));
+        assert_eq!(player(&mut w), None);
+        assert!(w.read(|m| m.toaster.toasts.iter().any(|t| t.text.contains("no such player.exe"))), "{look:?}");
+        let exe = std::env::current_exe().unwrap();
+        pick(&mut w, exe.clone());
+        w.tick_until("it is chosen", |w| player(w) == Some(exe.display().to_string()));
+        w.scroll_to("set-player-system");
+        w.click_at("set-player-system");
+        w.tick_until("the system's again", |w| player(w).is_none());
+    }
+}

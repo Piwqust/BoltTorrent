@@ -58,12 +58,14 @@ const MAX_FILE: u64 = 2 << 30;
 const KEEP_BEFORE: usize = 10;
 
 /// The window's own keys (`window.json`) that belong to this computer or to the moment.
-pub const OWN_WINDOW: [&str; 19] = [
+pub const OWN_WINDOW: [&str; 20] = [
     "after_done",
     "interface",
     "config_path",
     "data_dir",
     "start_with_windows",
+    // A program that is started: chosen by hand on each computer, never taken from a file.
+    "player",
     // Made from `watch_dirs`.
     "watch_dir",
     // A part of its own.
