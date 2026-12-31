@@ -566,6 +566,7 @@ impl DetailsView {
             false,
             p,
         )
+        .debug_selector(|| "dt-discard".into())
         .on_click(cx.listener(|this, _, _, cx| {
             this.dirty = false;
             this.sel = this

@@ -133,6 +133,15 @@ fn question(d: &FileDeletion, name: Option<&str>, rest: Rest, run: ToastRun) -> 
     }
 }
 
+/// The choice of files that is made with the same yes as a deletion.
+#[derive(Clone)]
+struct Ticks {
+    /// The files that were chosen as it was asked about.
+    were: HashSet<u32>,
+    /// Those that are from now on.
+    to: Vec<u32>,
+}
+
 /// What the torrent has beside the files that go.
 #[derive(Clone, Copy)]
 enum Rest {
@@ -565,6 +574,8 @@ impl DetailsView {
             _ => None,
         };
         let h = hash.clone();
+        let were = self.files.iter().flatten().filter(|f| f.included).map(|f| f.index).collect();
+        let ticks = ticks.map(|to| Ticks { were, to });
         let look = self.call(failed(), move |b| b.files().file_deletion(&h, files), cx);
         let own_window = self.always_docked;
         cx.after_ok(look, move |this, d, cx| {
@@ -572,7 +583,7 @@ impl DetailsView {
             let goes: HashSet<usize> = d.files.iter().copied().collect();
             let is_left = |f: &FileRow| is_there(f) && !goes.contains(&(f.index as usize));
             // Files ticked with it are wanted, whatever becomes of those that were.
-            let is_none_chosen = d.none_chosen && ticks.as_ref().is_none_or(Vec::is_empty);
+            let is_none_chosen = d.none_chosen && ticks.as_ref().is_none_or(|ticks| ticks.to.is_empty());
             let left = is_none_chosen.then(|| match this.files.iter().flatten().any(is_left) {
                 true => Rest::Unticked,
                 false => Rest::Nothing,
@@ -616,15 +627,46 @@ fn delete(
     m: &mut AppModel,
     hash: String,
     told: FileDeletion,
-    ticks: Option<Vec<u32>>,
+    ticks: Option<Ticks>,
     view: WeakEntity<DetailsView>,
     cx: &mut Context<AppModel>,
 ) {
     let api = m.backend().files();
-    let (asked, bin) = (told.files.clone(), told.to_bin);
-    let call = api.delete_files(&hash, told);
-    let task = m.act(failed(), call, cx);
     cx.spawn(async move |model: WeakEntity<AppModel>, cx: &mut AsyncApp| {
+        let (asked, bin) = (told.files.clone(), told.to_bin);
+        // Files are ticked in place of all that go: before the deletion, or it would keep nothing of the pieces they share.
+        let is_first = told.none_chosen && ticks.as_ref().is_some_and(|ticks| !ticks.to.is_empty());
+        if let Some(ticks) = &ticks {
+            // The choice can be another one by now: made in another window, or by the Web API.
+            let Ok(rows) = api.rows(&hash).await else { return };
+            if rows.iter().filter(|f| f.included).map(|f| f.index).collect::<HashSet<u32>>() != ticks.were {
+                let _ = model.update(cx, |m, cx| {
+                    let text = L(
+                        "The choice of files changed meanwhile. Nothing was deleted, look at it once more",
+                        "Выбор файлов за\u{a0}это время изменился. Ничего не\u{a0}удалено, посмотрите ещё раз",
+                    );
+                    m.say(text, ToastTone::Error, cx)
+                });
+                let _ = view.update(cx, |this, cx| {
+                    if this.hash.as_deref() == Some(hash.as_str()) {
+                        this.files_deleted(&[], rows, cx);
+                    }
+                });
+                return;
+            }
+        }
+        let choose = async |cx: &mut AsyncApp| {
+            let Some(ticks) = &ticks else { return true };
+            let what = L("Couldn't change the file selection", "Не удалось сменить выбор файлов");
+            let chosen = api.set_files(&hash, ticks.to.clone());
+            let Ok(task) = model.update(cx, |m, cx| m.act(what, chosen, cx)) else { return false };
+            task.await.is_some()
+        };
+        if is_first && !choose(cx).await {
+            return;
+        }
+        let call = api.delete_files(&hash, told);
+        let Ok(task) = model.update(cx, |m, cx| m.act(failed(), call, cx)) else { return };
         if let Some(done) = task.await {
             let _ = model.update(cx, |m, cx| {
                 let (text, tone) = said(&done, bin);
@@ -632,11 +674,8 @@ fn delete(
             });
         }
         // Also when nothing could be deleted: then they are only unticked, and the reason was said.
-        if let Some(ticks) = ticks {
-            let what = L("Couldn't change the file selection", "Не удалось сменить выбор файлов");
-            let chosen = api.set_files(&hash, ticks);
-            let Ok(task) = model.update(cx, |m, cx| m.act(what, chosen, cx)) else { return };
-            task.await;
+        if !is_first {
+            choose(cx).await;
         }
         let Ok(rows) = api.rows(&hash).await else { return };
         let _ = view.update(cx, |this, cx| {

@@ -273,6 +273,20 @@ fn ticks_are_applied_and_files_deleted_at_once(cx: &mut TestAppContext) {
         said(&mut w, ToastTone::Error);
         w.tick_until("it is unticked", |w| skipped(w, &hash) == (vec![2, 3], vec![2]) && !w.drawn("dt-apply"));
 
+        // Chosen otherwise while the question stands, by the Web API: nothing is done, and that is said.
+        w.update_model(|m, _| m.toaster.toasts.clear());
+        tick(&mut w, 1);
+        w.click_at("dt-delete-files");
+        asked(&mut w);
+        let b = w.read(|m| m.backend());
+        let all_but = |skip: u32| (0..9).filter(|i| ![2, skip].contains(i)).collect::<Vec<u32>>();
+        futures::executor::block_on(b.files().set_files(&hash, all_but(4))).unwrap();
+        w.click_at("confirm-ok");
+        said(&mut w, ToastTone::Error);
+        assert_eq!(skipped(&mut w, &hash), (vec![2, 4], vec![2]), "{look:?}");
+        w.click_at("dt-discard");
+        w.frames(2);
+
         // All of them.
         w.click_at("ft-all");
         w.frames(2);
