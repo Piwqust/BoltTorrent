@@ -198,7 +198,7 @@ impl DetailsView {
             DetailsTab::Sources => self.render_sources(t, window, p, cx),
         };
         let files_apply = (self.tab == DetailsTab::Files)
-            .then(|| self.render_files_apply(t, p, cx))
+            .then(|| self.render_files_apply(t, window, p, cx))
             .flatten();
         let head = self.log_head(p, window, cx);
         let scrolls = self.panel_scroll(body, p, cx);

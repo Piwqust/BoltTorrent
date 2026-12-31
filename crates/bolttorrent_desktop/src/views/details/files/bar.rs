@@ -5,7 +5,7 @@ use std::cell::Cell;
 use gpui_kit::{EntityId, canvas};
 
 use super::*;
-use crate::views::{check_files, dialogs::rename_files};
+use crate::views::{check_files, details::delete_files::apply_and_delete, dialogs::rename_files};
 
 /// The room of a button without words; it answers a little past it.
 const ICON_W: f32 = 26.;
@@ -501,6 +501,7 @@ impl DetailsView {
     pub(in crate::views::details) fn render_files_apply(
         &self,
         t: &Torrent,
+        window: &Window,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -575,8 +576,20 @@ impl DetailsView {
             this.reload_files(cx);
             cx.notify();
         }));
+        // Issue #202: the second button stands before Apply, which keeps its place at the end. Where the line has no
+        // room for it, it goes over that with its words.
+        let room = self.room.unwrap_or_else(|| self.pane_width(window, cx)) - 32.;
+        let width = |label: &str| {
+            let text = crate::views::tablo::text_width(window, label, crate::theme::fs(13.), FontWeight::SEMIBOLD);
+            text.ceil() + 28. + 8.
+        };
+        let three = [L("Apply", "Применить"), L("Discard", "Отменить"), apply_and_delete()].map(width);
+        let is_wide = room >= three.iter().sum::<f32>() + 260. * scale();
+        let unticked = self.unticked_part(!is_wide, p, cx);
         // Issue #178: none at all is a choice too, and what becomes of the torrent is said before it.
-        let selected = if empty {
+        let selected = if empty && unticked.is_some() {
+            L("Nothing ticked: the torrent will stop", "Ничего не отмечено: раздача остановится").to_owned()
+        } else if empty {
             L(
                 "Nothing ticked: the torrent will stop, and its files stay on the disk",
                 "Ничего не отмечено: раздача остановится, а\u{a0}файлы останутся на\u{a0}диске",
@@ -585,7 +598,19 @@ impl DetailsView {
         } else {
             Lf!("{n} selected, {s}", "Выбрано {n}, {s}")
         };
-        let buttons = div().flex().gap(px(8.)).child(discard).child(apply);
+        let least = if empty { 240. } else { 110. };
+        let buttons = div().flex().gap(px(8.)).child(discard);
+        let (over, line) = match unticked {
+            Some((words, delete)) if is_wide => {
+                let buttons = buttons.child(delete).child(apply);
+                (None, self.apply_part(selected, Some(words), least, buttons, p))
+            }
+            Some((words, delete)) => {
+                let over = self.apply_part(words, None, 110., div().child(delete), p);
+                (Some(over), self.apply_part(selected, None, least, buttons.child(apply), p))
+            }
+            None => (None, self.apply_part(selected, None, least, buttons.child(apply), p)),
+        };
         Some(
             div()
                 .flex()
@@ -598,16 +623,16 @@ impl DetailsView {
                 .border_t_1()
                 .border_color(p.line)
                 .text_size(crate::theme::fs(13.))
-                .children(self.unticked_part(p, cx))
-                .child(self.apply_part(selected, if empty { 240. } else { 110. }, buttons, p))
+                .children(over)
+                .child(line)
                 .into_any_element(),
         )
     }
 
     /// Words and their buttons in the bar with Apply. Two such parts stand side by side, or one
     /// under the other where there is no room; in a narrow panel the buttons go under the words, which have
-    /// `least` of room beside them.
-    pub(in crate::views::details) fn apply_part(&self, words: String, least: f32, buttons: Div, p: &Palette) -> Div {
+    /// `least` of room beside them. `more`: a quieter line under the words.
+    fn apply_part(&self, words: String, more: Option<String>, least: f32, buttons: Div, p: &Palette) -> Div {
         let w = self.room.map_or(300., |r| (r - 32.).min(300.));
         div()
             .flex_1()
@@ -616,7 +641,12 @@ impl DetailsView {
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(div().flex_1().min_w(px(least * scale())).text_color(p.text_2).child(words))
-            .child(buttons.flex_shrink_0().ml_auto())
+            .child(
+                div().flex_1().min_w(px(least * scale())).text_color(p.text_2).child(words).children(
+                    more.map(|more| div().text_size(crate::theme::fs(12.)).text_color(p.text_3).child(more)),
+                ),
+            )
+            // At the bottom, so Apply does not move when the words take a second line.
+            .child(buttons.flex_shrink_0().ml_auto().self_end())
     }
 }

@@ -6,7 +6,7 @@ use std::{cell::Cell, collections::HashSet, path::PathBuf, rc::Rc};
 
 use gpui_kit::{
     AnyElement, AsyncApp, ClipboardItem, Context, Div, FocusHandle, InteractiveElement as _, IntoElement as _,
-    MouseDownEvent, ParentElement as _, Pixels, Point, StatefulInteractiveElement as _, Styled as _,
+    MouseDownEvent, ParentElement as _, Pixels, Point, Stateful, StatefulInteractiveElement as _, Styled as _,
     WeakEntity, Window, div, px,
 };
 
@@ -51,6 +51,11 @@ fn delete_label() -> &'static str {
     L("Delete from disk…", "Удалить с\u{a0}диска…")
 }
 
+/// The second button of the bar with Apply.
+pub(super) fn apply_and_delete() -> &'static str {
+    L("Apply and delete…", "Применить и\u{a0}удалить…")
+}
+
 fn files_n(n: usize) -> String {
     count(n as u64, ["file", "files"], ["файл", "файла", "файлов"])
 }
@@ -67,12 +72,11 @@ fn may_be_there(f: &FileRow) -> bool {
 }
 
 /// The question before the files go: how many, what room comes back, whether they can be
-/// restored, and what becomes of the others. `name`: of the only file; `seeding`: the torrent is
-/// giving its files away now.
-fn question(d: &FileDeletion, name: Option<&str>, seeding: bool, run: ToastRun) -> Confirm {
+/// restored, and what becomes of the others. `name`: of the only file; `rest`: what stays.
+fn question(d: &FileDeletion, name: Option<&str>, rest: Rest, run: ToastRun) -> Confirm {
     let n = d.files.len();
     if d.on_disk == 0 {
-        return question_of_none(d, name, seeding, run);
+        return question_of_none(d, name, rest, run);
     }
     let title = match name.filter(|_| n == 1) {
         Some(name) => Lf!("Delete “{name}” from the disk?", "Удалить «{name}» с\u{a0}диска?"),
@@ -117,7 +121,7 @@ fn question(d: &FileDeletion, name: Option<&str>, seeding: bool, run: ToastRun) 
             there_are = count(there as u64, ["is", "are"], ["", "", ""]),
         ));
     }
-    say(&what_stays(d, seeding));
+    say(&what_stays(d, rest));
     Confirm {
         title,
         about: None,
@@ -129,8 +133,20 @@ fn question(d: &FileDeletion, name: Option<&str>, seeding: bool, run: ToastRun) 
     }
 }
 
+/// What the torrent has beside the files that go.
+#[derive(Clone, Copy)]
+enum Rest {
+    /// Files that are wanted, and it gives them away now.
+    Seeding,
+    Wanted,
+    /// None is ticked: it stands from now on (issue #201). Unticked ones stay on the disk.
+    Unticked,
+    /// Nor is there one on the disk.
+    Nothing,
+}
+
 /// The end of both questions: what is kept, that the others stay, and how a file comes back.
-fn what_stays(d: &FileDeletion, seeding: bool) -> String {
+fn what_stays(d: &FileDeletion, rest: Rest) -> String {
     let mut text = String::new();
     if d.kept_bytes > 0 {
         let kept = bytes(d.kept_bytes);
@@ -140,10 +156,19 @@ fn what_stays(d: &FileDeletion, seeding: bool) -> String {
         );
         text.push(' ');
     }
-    text.push_str(if seeding {
-        L("The other files stay and keep seeding.", "Остальные файлы останутся и\u{a0}продолжат раздаваться.")
-    } else {
-        L("The other files stay.", "Остальные файлы останутся.")
+    text.push_str(match rest {
+        Rest::Seeding => {
+            L("The other files stay and keep seeding.", "Остальные файлы останутся и\u{a0}продолжат раздаваться.")
+        }
+        Rest::Wanted => L("The other files stay.", "Остальные файлы останутся."),
+        Rest::Unticked => L(
+            "The other files stay on the disk, but none of them is ticked: the torrent stays in the list, stopped.",
+            "Остальные файлы останутся на\u{a0}диске, но\u{a0}ни один из\u{a0}них не\u{a0}отмечен: раздача останется в\u{a0}списке остановленной.",
+        ),
+        Rest::Nothing => L(
+            "No file of the torrent will be left on the disk. The torrent itself stays in the list, stopped, with no files chosen.",
+            "На\u{a0}диске не\u{a0}останется ни одного файла раздачи. Сама раздача останется в\u{a0}списке: остановленной, без выбранных файлов.",
+        ),
     });
     text.push(' ');
     text.push_str(L("To download a deleted file again, tick it.", "Чтобы снова скачать удалённый файл, отметьте его."));
@@ -152,7 +177,7 @@ fn what_stays(d: &FileDeletion, seeding: bool) -> String {
 
 /// The question when none of the files is on the disk (issue #191): there is nothing to delete, and a yes only marks
 /// them, so that they are not offered for deletion again.
-fn question_of_none(d: &FileDeletion, name: Option<&str>, seeding: bool, run: ToastRun) -> Confirm {
+fn question_of_none(d: &FileDeletion, name: Option<&str>, rest: Rest, run: ToastRun) -> Confirm {
     let n = d.files.len();
     let title = match name.filter(|_| n == 1) {
         Some(name) => Lf!("“{name}” is not on the disk", "«{name}» нет на\u{a0}диске"),
@@ -175,7 +200,7 @@ fn question_of_none(d: &FileDeletion, name: Option<&str>, seeding: bool, run: To
             L("Mark them as deleted", "Отметить удалёнными"),
         )
     };
-    let text = format!("{what} {}", what_stays(d, seeding));
+    let text = format!("{what} {}", what_stays(d, rest));
     Confirm { title, about: None, text, ok: ok.to_owned(), danger: false, run, other: None }
 }
 
@@ -404,8 +429,7 @@ impl DetailsView {
         for line in self.check_items(t, &menu.files, menu.folder, p, cx) {
             card = card.child(line);
         }
-        // One file at least stays: with none chosen there is nothing to delete beside it.
-        if t.kind == Kind::Intake && !t.no_files {
+        if t.kind == Kind::Intake {
             let these = self.deletable(Some(&menu.files));
             let unticked = self.deletable(None);
             let all = (unticked.len() > 1 && unticked != these).then(|| {
@@ -454,7 +478,7 @@ impl DetailsView {
 
     /// Files unticked now, not applied yet, with data on the disk: the bar with Apply asks about them.
     fn just_unticked(&self) -> Vec<&FileRow> {
-        let Some(sel) = self.sel.as_ref().filter(|s| self.dirty && !s.is_empty()) else {
+        let Some(sel) = self.sel.as_ref().filter(|_| self.dirty) else {
             return Vec::new();
         };
         (self.files.iter().flatten())
@@ -474,7 +498,7 @@ impl DetailsView {
             .peekable();
         there.peek()?;
         let n = there.filter(|f| !sel.contains(&f.index)).count();
-        let shown = n > 0 && !sel.is_empty() && self.just_unticked().is_empty();
+        let shown = n > 0 && self.just_unticked().is_empty();
         let label = Lf!("Delete unticked ({n})…", "Удалить неотмеченные ({n})…");
         let words = label.clone();
         let button = button("dt-delete-unticked", Variant::Quiet, true, Some(glyph::DELETE), label, !shown, p);
@@ -493,9 +517,10 @@ impl DetailsView {
         Some((button, words))
     }
 
-    /// Beside Apply: files unticked now, with data on the disk, stay there unless they are deleted
-    /// too. None when nothing of them is there, or nothing would be left in the torrent.
-    pub(super) fn unticked_part(&self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
+    /// Beside Apply: files unticked now, with data on the disk, stay there unless they are deleted too. What is
+    /// said of them, and the button that applies the ticks and deletes them, in one step (issue #202). None when
+    /// nothing of them is there. `small`: it stands with its words, not among the bar's buttons.
+    pub(super) fn unticked_part(&self, small: bool, p: &Palette, cx: &mut Context<Self>) -> Option<(String, Stateful<Div>)> {
         let gone = self.just_unticked();
         if gone.is_empty() {
             return None;
@@ -510,17 +535,26 @@ impl DetailsView {
         );
         let stay = plural(n, ["stays", "stay"], ["останется", "останутся", "останутся"]);
         let words = Lf!("{what} ({size}) {stay} on the disk", "{what} ({size}) {stay} на\u{a0}диске");
-        let delete =
-            button("dt-delete-files", Variant::Ghost, true, None, delete_label(), false, p)
-                .debug_selector(|| "dt-delete-files".into())
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.ask_delete_files(files.clone(), cx)),
-                );
-        Some(self.apply_part(words, 110., div().child(delete), p))
+        let delete = button("dt-delete-files", Variant::Ghost, small, None, apply_and_delete(), false, p)
+            .debug_selector(|| "dt-delete-files".into())
+            .tooltip(ui::tip(L(
+                "Applies the ticks and deletes the files unticked just now from the disk. You will be asked first",
+                "Применит отметки и\u{a0}удалит с\u{a0}диска файлы, с\u{a0}которых они сняты. Сначала будет вопрос",
+            )))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let ticks = this.sel.iter().flatten().copied().collect();
+                this.ask_delete(files.clone(), Some(ticks), cx)
+            }));
+        Some((words, delete))
     }
 
     /// Looks at the files on the disk, then asks; yes deletes them.
     fn ask_delete_files(&mut self, files: Vec<u32>, cx: &mut Context<Self>) {
+        self.ask_delete(files, None, cx)
+    }
+
+    /// The same; `ticks`: these files are chosen with the same yes, whether or not the others can be deleted.
+    fn ask_delete(&mut self, files: Vec<u32>, ticks: Option<Vec<u32>>, cx: &mut Context<Self>) {
         let Some(hash) = self.hash.clone() else {
             return;
         };
@@ -535,6 +569,14 @@ impl DetailsView {
         let own_window = self.always_docked;
         cx.after_ok(look, move |this, d, cx| {
             let view = cx.entity().downgrade();
+            let goes: HashSet<usize> = d.files.iter().copied().collect();
+            let is_left = |f: &FileRow| is_there(f) && !goes.contains(&(f.index as usize));
+            // Files ticked with it are wanted, whatever becomes of those that were.
+            let is_none_chosen = d.none_chosen && ticks.as_ref().is_none_or(Vec::is_empty);
+            let left = is_none_chosen.then(|| match this.files.iter().flatten().any(is_left) {
+                true => Rest::Unticked,
+                false => Rest::Nothing,
+            });
             // The question is the main window's: it comes up from under this one.
             if own_window {
                 cx.defer(crate::views::mini::show_main);
@@ -542,11 +584,12 @@ impl DetailsView {
             this.model.update(cx, |m, cx| {
                 let seeding =
                     m.torrent(&hash).is_some_and(|t| t.state == StateName::Seeding);
+                let rest = left.unwrap_or(if seeding { Rest::Seeding } else { Rest::Wanted });
                 let asked = d.clone();
                 let run: ToastRun = Rc::new(move |m, cx| {
-                    delete(m, hash.clone(), asked.clone(), view.clone(), cx)
+                    delete(m, hash.clone(), asked.clone(), ticks.clone(), view.clone(), cx)
                 });
-                session_ctl::ask(m, question(&d, name.as_deref(), seeding, run), cx);
+                session_ctl::ask(m, question(&d, name.as_deref(), rest, run), cx);
             });
         });
     }
@@ -573,6 +616,7 @@ fn delete(
     m: &mut AppModel,
     hash: String,
     told: FileDeletion,
+    ticks: Option<Vec<u32>>,
     view: WeakEntity<DetailsView>,
     cx: &mut Context<AppModel>,
 ) {
@@ -586,6 +630,13 @@ fn delete(
                 let (text, tone) = said(&done, bin);
                 m.say(text, tone, cx)
             });
+        }
+        // Also when nothing could be deleted: then they are only unticked, and the reason was said.
+        if let Some(ticks) = ticks {
+            let what = L("Couldn't change the file selection", "Не удалось сменить выбор файлов");
+            let chosen = api.set_files(&hash, ticks);
+            let Ok(task) = model.update(cx, |m, cx| m.act(what, chosen, cx)) else { return };
+            task.await;
         }
         let Ok(rows) = api.rows(&hash).await else { return };
         let _ = view.update(cx, |this, cx| {
@@ -608,7 +659,11 @@ mod tests {
     }
 
     fn asked(d: FileDeletion, name: Option<&str>, seeding: bool) -> (String, String, bool) {
-        let c = question(&d, name, seeding, Rc::new(|_, _| {}));
+        asked_of(d, name, if seeding { Rest::Seeding } else { Rest::Wanted })
+    }
+
+    fn asked_of(d: FileDeletion, name: Option<&str>, rest: Rest) -> (String, String, bool) {
+        let c = question(&d, name, rest, Rc::new(|_, _| {}));
         (c.title, c.text.replace('\u{a0}', " "), c.danger)
     }
 
@@ -677,6 +732,34 @@ mod tests {
             "There is nothing to delete. The file is only marked as deleted and is not downloaded. The other files \
              stay and keep seeding. To download a deleted file again, tick it."
         );
+    }
+
+    /// Issue #201: no file is chosen once they are gone, and the question says what becomes of the torrent.
+    #[test]
+    fn the_question_about_the_last_files_says_that_the_torrent_stays() {
+        let _lock = own_lang();
+        let all = FileDeletion {
+            files: vec![0, 1],
+            bytes: 3 << 30,
+            on_disk: 2,
+            freed_bytes: 3 << 30,
+            none_chosen: true,
+            ..Default::default()
+        };
+        set_lang(Lang::En);
+        let (title, text, danger) = asked_of(all.clone(), None, Rest::Nothing);
+        assert_eq!((title.as_str(), danger), ("Delete 2 files from the disk?", true));
+        assert_eq!(
+            text,
+            "This frees 3.0 GB. The files can't be restored. No file of the torrent will be left on the disk. The torrent \
+             itself stays in the list, stopped, with no files chosen. To download a deleted file again, tick it."
+        );
+        let (_, text, _) = asked_of(all.clone(), None, Rest::Unticked);
+        assert!(text.contains("The other files stay on the disk, but none of them is ticked"), "{text}");
+        set_lang(Lang::Ru);
+        let (_, text, _) = asked_of(all, None, Rest::Nothing);
+        assert!(text.contains("Сама раздача останется в списке"), "{text}");
+        set_lang(Lang::En);
     }
 
     /// Issue #191: a file left out of which only the ends are kept apart is not offered for deletion.

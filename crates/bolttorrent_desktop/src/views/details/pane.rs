@@ -244,7 +244,7 @@ impl DetailsView {
                 .into_any_element(),
         };
         let footer = (tab == PaneTab::Files)
-            .then(|| self.render_files_apply(&t, &p, cx))
+            .then(|| self.render_files_apply(&t, window, &p, cx))
             .flatten();
         let head = self.log_head(&p, window, cx);
         // In a pane too low for all that stands over the files, their header alone stays while they scroll.

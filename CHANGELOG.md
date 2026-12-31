@@ -15,6 +15,9 @@ items into the signed update file. -->
   low pane they still scroll away, so that there is room for the files
 - Parts of files left out, kept for the files beside them, take less room: an end that was never downloaded takes none on a drive that can do it (NTFS, APFS,
   ext4). Those that are there already stay as they are
+- You can delete the last files of a torrent from the disk, and the torrent stays: stopped, with no files chosen, with its category, tags and history. Tick a
+  file later and it downloads again. **Delete from disk…** and **Delete unticked** also work in a torrent with no files chosen
+- **Apply and delete…** beside **Apply** unticks files and deletes them from the disk in one step, after one question
 
 ## 2.9.4 — 2026-12-30
 
