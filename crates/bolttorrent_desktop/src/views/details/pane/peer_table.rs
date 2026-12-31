@@ -86,6 +86,10 @@ impl DetailsView {
                     }),
             );
         let shown = sorted(rows.iter().filter(|x| ask.finds(x)), self.peer_sort, self.peer_back, all);
+        if shown.is_empty() {
+            // Without headings there is no menu of them, and it does not come back with the peers.
+            self.extra.peer_columns.close();
+        }
         if shown.is_empty() && !ask.is_empty() {
             let nobody = self.nobody_found(&ask, p, cx).px(px(16.)).py(px(8.));
             return body.child(head).child(nobody).into_any_element();

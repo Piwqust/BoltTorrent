@@ -414,10 +414,12 @@ fn press_right(w: &mut Win, selector: &str) {
 
 /// The columns of the peers that are drawn, from left to right.
 fn headings(w: &mut Win) -> Vec<crate::layout::PeerColumn> {
-    let mut seen: Vec<_> = crate::layout::PeerColumn::ALL
-        .into_iter()
-        .filter_map(|c| w.drawn(format!("pane-th-{c:?}").leak()).then(|| (at(w, &format!("pane-th-{c:?}")).left(), c)))
-        .collect();
+    let mut seen = Vec::new();
+    for c in crate::layout::PeerColumn::ALL {
+        if w.drawn(format!("pane-th-{c:?}").leak()) {
+            seen.push((at(w, &format!("pane-th-{c:?}")).left(), c));
+        }
+    }
     seen.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
     seen.into_iter().map(|x| x.1).collect()
 }
