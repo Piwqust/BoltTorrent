@@ -47,8 +47,9 @@ jobs:
           [[ $TAG =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { echo "::error::$TAG is no version"; exit 1; }
           major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} version=${TAG#v}
           [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false ] || { echo "::error::$TAG is a draft: publish it first"; exit 1; }
-          gh release download "$TAG" --dir archives --pattern 'bolttorrent-server-linux-*.tar.gz' --pattern SHA256SUMS.txt
-          (cd archives; tr -d '\r' < SHA256SUMS.txt | grep ' bolttorrent-server-linux-' > sums; [ "$(wc -l < sums)" = 2 ]; sha256sum -c sums)
+          gh release download "$TAG" --dir archives --pattern 'bolttorrent-server-linux-x86_64.tar.gz' \
+            --pattern 'bolttorrent-server-linux-arm64.tar.gz' --pattern SHA256SUMS.txt
+          (cd archives; tr -d '\r' < SHA256SUMS.txt | grep -E ' bolttorrent-server-linux-(x86_64|arm64)\.tar\.gz$' > sums; [ "$(wc -l < sums)" = 2 ]; sha256sum -c sums)
           for file in archives/*.tar.gz; do gh attestation verify "$file" --repo "$GH_REPO"; done
           tools/linux/build-image.sh --dir archives --layout image
 

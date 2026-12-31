@@ -58,10 +58,17 @@ const UNPACK: &str = "APPIMAGE_EXTRACT_AND_RUN";
 // ---- the computer ----------------------------------------------------------------------------------
 
 /// The version of glibc: what decides whether a program made for Linux starts.
+#[cfg(target_env = "gnu")]
 pub fn glibc() -> (u32, u32) {
     // SAFETY: a text of the C library that ends with a zero and is never freed.
     let text = unsafe { std::ffi::CStr::from_ptr(libc::gnu_get_libc_version()) };
     text.to_str().ok().and_then(super::manifest::system_version).unwrap_or((0, 0))
+}
+
+/// The static server has its C library inside, so it asks for no version, and is never too old to hear of a new one.
+#[cfg(not(target_env = "gnu"))]
+pub fn glibc() -> (u32, u32) {
+    (u32::MAX, 0)
 }
 
 fn c_path(p: &Path) -> CString {

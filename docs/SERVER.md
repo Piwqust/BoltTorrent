@@ -6,7 +6,7 @@ BoltTorrent without its window, for a computer that stays on: a NAS, a mini PC, 
 manage it from a browser, from VueTorrent or a phone app, and Sonarr, Radarr and Prowlarr connect to it as to qBittorrent.
 
 [With Docker](#with-docker) · [All of it behind a VPN](#all-of-it-behind-a-vpn) · [On Linux without Docker](#on-linux-without-docker) ·
-[On Windows or a Mac](#on-windows-or-a-mac) · [The password](#the-password) · [From other devices](#from-other-devices) ·
+[On a router](#on-a-router) · [On Windows or a Mac](#on-windows-or-a-mac) · [The password](#the-password) · [From other devices](#from-other-devices) ·
 [Behind a reverse proxy](#behind-a-reverse-proxy) · [Incoming peers](#incoming-peers) · [Options](#options) ·
 [How much memory](#how-much-memory) · [What is different from the window](#what-is-different-from-the-window) ·
 [When something goes wrong](#when-something-goes-wrong)
@@ -136,6 +136,36 @@ A new version: put the new file over the old one, then `sudo systemctl restart b
 serve the window's list, quit the window and start `bolttorrent-server --config ~/.config/bolttorrent/config.toml`
 (`~/.local/share/bolttorrent/config.toml` if yours is still there). Two of them never open one list.
 
+## On a router
+
+A router seldom has the C library of a desktop, and no Docker. For it there is the same server as one static file, which needs nothing but the
+Linux kernel: for [64-bit ARM](https://github.com/Piwqust/BoltTorrent/releases/latest/download/bolttorrent-server-linux-arm64-static.tar.gz)
+(`uname -m` says `aarch64`) and [x86-64](https://github.com/Piwqust/BoltTorrent/releases/latest/download/bolttorrent-server-linux-x86_64-static.tar.gz).
+It also starts on Alpine and on systems older than the ones above. There is none for 32-bit processors.
+
+Put it on a USB drive, with its list, its settings and the downloads beside it. The drive needs a file system of Linux, such as ext4: on FAT a file
+ends at 4 GB. Here the drive is `/mnt/usb`:
+
+```sh
+cd /mnt/usb
+tar xzf bolttorrent-server-linux-arm64-static.tar.gz
+mv bolttorrent-server-*/bolttorrent-server .
+./bolttorrent-server --data-dir /mnt/usb/bolttorrent --download-dir /mnt/usb/downloads --webui-address 192.168.1.1
+```
+
+`192.168.1.1` stands for the router's address at home. The Web UI then answers there on port 8080, and not on the side of the internet. The first start
+shows the password. To start it with the router, put the last line into its start script with `>/dev/null 2>&1 &` at the end, once you have
+[set a password](#the-password). `kill` with its number stops it in order: the list is saved.
+
+- **Memory.** It takes what [the table](#how-much-memory) says. On a router with 512 MB keep the list short
+- **Incoming peers.** Nothing has to be forwarded, BoltTorrent is on the router itself. Choose a port with `--peer-port` and open it in the router's
+  firewall for TCP and UDP
+- **Names of sites** are asked of the servers in `/etc/resolv.conf`. Every router has that file
+- **Certificates.** If the system has no list of certificate authorities, BoltTorrent takes the one it carries, Mozilla's, and says so in the log. For another
+  one: `SSL_CERT_FILE=<file>`
+- **The clock** has to be right before trackers with https answer. A router without a battery gets the time from the internet a little after its start
+- **The time zone.** Without a table of time zones a name like `Europe/Berlin` means UTC. Write the rule itself: `TZ=CET-1CEST,M3.5.0,M10.5.0/3`
+
 ## On Windows or a Mac
 
 The app is the server too. In a terminal:
@@ -227,7 +257,7 @@ Each option of the program has a variable for compose files and services. The op
 | `BOLTTORRENT_PEER_PORT` | `--peer-port` | [Incoming peers](#incoming-peers). The image: 51413, elsewhere a free port that stays the same |
 | `BOLTTORRENT_UMASK` | `--umask` | Rights that new files do not get: `022`, `002` |
 | `BOLTTORRENT_STOP_TIMEOUT` | `--stop-timeout` | The most seconds a stop takes, 7 |
-| `TZ` | | Your time zone, for the speed schedule: `Europe/Berlin` |
+| `TZ` | | Your time zone, for the speed schedule: `Europe/Berlin`. [On a router](#on-a-router) it is written otherwise |
 
 An option works at the first start and when you change it. What you change on the page later stays, even though the old value still stands in your
 compose file.

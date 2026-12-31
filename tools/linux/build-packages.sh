@@ -1,25 +1,28 @@
 #!/bin/bash
 # BoltTorrent for Linux as people get it: an AppImage, an archive with install.sh, a .deb, an .rpm and a Flatpak bundle, and the server
-# without a window as an archive of its own, in dist/linux. The image for Docker is made of that one (build-image.sh).
+# without a window as an archive of its own, in dist/linux. The image for Docker is made of that one (build-image.sh). The server
+# comes a second time as `-static`, for routers and other systems with another C library or none.
 #
 #   tools/linux/build-packages.sh                       # for this computer's processor (x86-64 or 64-bit ARM)
 #   tools/linux/build-packages.sh --local               # quicker to build, larger, for a look (the profile "local")
 #   tools/linux/build-packages.sh --no-build            # packs what was compiled last
-#   tools/linux/build-packages.sh --only appimage,deb   # some of them: appimage, tar, deb, rpm, flatpak, server
+#   tools/linux/build-packages.sh --only appimage,deb   # some of them: appimage, tar, deb, rpm, flatpak, server,
+#                                                       # server-static
 #   tools/linux/build-packages.sh --out <dir>
 #   tools/linux/build-packages.sh --for-checks <key>    # tools/linux/update-test.sh: trusts this public key too, and
 #                                                       # BOLTTORRENT_BUILD_VERSION is its version. Never for people
 #
 # It compiles in a container of an old distribution (pack/base.Containerfile, with podman or docker), so that the
-# program starts on others as well, and stops if it asks for more than they have (pack/needs.sh). What comes from
-# the network is pinned by checksum. Needs: podman or docker, mksquashfs with zstd, desktop-file-validate, appstreamcli,
+# program starts on others as well, and stops if it asks for more than they have (pack/needs.sh). The static server is compiled
+# in Alpine (pack/static.Containerfile). What comes from the network is pinned by checksum. Needs: podman or docker,
+# mksquashfs with zstd, desktop-file-validate, appstreamcli,
 # dpkg-deb, rpmbuild, flatpak (Ubuntu: podman squashfs-tools desktop-file-utils appstream rpm flatpak librsvg2-common).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 pack=$root/tools/linux/pack
 out=$root/dist/linux
-build=1 profile=release only=appimage,tar,deb,rpm,flatpak,server key=
+build=1 profile=release only=appimage,tar,deb,rpm,flatpak,server,server-static key=
 while [ $# -gt 0 ]; do
     case $1 in
         --local) profile=local ;;
@@ -62,7 +65,8 @@ export SOURCE_DATE_EPOCH=$stamp
 # Its own folder beside cargo's: another compiler, other libraries.
 target=${CARGO_TARGET_DIR:-$root/target}/linux-packages
 stage=$target/stage
-mkdir -p "$target" "$out"
+static=${CARGO_TARGET_DIR:-$root/target}/linux-static
+mkdir -p "$target" "$static" "$out"
 
 # ---- compile ---------------------------------------------------------------------------------------
 if [ -n "$build" ]; then
@@ -81,35 +85,50 @@ if [ -n "$build" ]; then
     else
         stop "needs podman or docker"
     fi
-    image=bolttorrent-base:$(sha256sum "$pack/base.Containerfile" | cut -c1-12)
-    if ! "${engine[@]}" image inspect "$image" >/dev/null 2>&1; then
-        say "the old distribution it is compiled in"
-        "${engine[@]}" build -q -t "$image" -f "$pack/base.Containerfile" "$pack"
-    fi
-    say "BoltTorrent $version for $arch, $profile"
     registry=${CARGO_HOME:-$HOME/.cargo}/registry
     mkdir -p "$registry"
     [ -z "$key" ] || options+=(-e "BOLTTORRENT_BUILD_CHECK_KEY=$key" -e "BOLTTORRENT_BUILD_VERSION=$version")
-    "${engine[@]}" run "${options[@]}" --user "$(id -u):$(id -g)" \
-        -v "$registry:/cargo/registry" -v "$target:/target" \
-        -e HOME=/tmp -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target -e PROFILE="$profile" -e PARTS="$parts" \
-        -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" -e CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}" -e CARGO_INCREMENTAL=0 \
-        "$image" tools/linux/pack/build.sh
+    # compile <name of the container> <where cargo builds> <script>
+    compile() {
+        local image
+        image=bolttorrent-$1:$(sha256sum "$pack/$1.Containerfile" | cut -c1-12)
+        if ! "${engine[@]}" image inspect "$image" >/dev/null 2>&1; then
+            say "the distribution it is compiled in ($1)"
+            "${engine[@]}" build -q -t "$image" -f "$pack/$1.Containerfile" "$pack"
+        fi
+        say "BoltTorrent $version for $arch, $profile ($1)"
+        "${engine[@]}" run "${options[@]}" --user "$(id -u):$(id -g)" \
+            -v "$registry:/cargo/registry" -v "$2:/target" \
+            -e HOME=/tmp -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target -e PROFILE="$profile" -e PARTS="$parts" \
+            -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" -e CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}" -e CARGO_INCREMENTAL=0 \
+            "$image" "tools/linux/pack/$3"
+    }
+    [ -z "${parts// /}" ] || compile base "$target" build.sh
+    ! wants server-static || compile static "$static" build-static.sh
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 made() { say "$1  $(du -h --apparent-size "$1" | cut -f1)"; }
 
 # ---- the server without a window ------------------------------------------------------------------------
+# pack_server <where it was compiled> <end of the archive's name> [another file for it]
+pack_server() {
+    local dir=$work/server$2/bolttorrent-server-$version to=$out/bolttorrent-server-linux-$arch$2.tar.gz
+    install -Dm755 -t "$dir" "$1/bolttorrent-server"
+    install -Dm644 -t "$dir" "${@:3}" "$root/docs/SERVER.md" "$root"/{LICENSE,NOTICE,THIRD-PARTY-NOTICES.md}
+    tar -C "$work/server$2" --sort=name --mtime="@$stamp" --owner=0 --group=0 --numeric-owner -cf - "bolttorrent-server-$version" | gzip -n9 > "$to"
+    made "$to"
+}
 if wants server; then
     [ -x "$stage/bolttorrent-server" ] || stop "the server is not compiled yet ($stage)"
     "$pack/needs.sh" --server "$glibc" "$stage/bolttorrent-server"
-    dir=$work/server/bolttorrent-server-$version
-    install -Dm755 -t "$dir" "$stage/bolttorrent-server"
-    install -Dm644 -t "$dir" "$pack/bolttorrent-server.service" "$root/docs/SERVER.md" "$root"/{LICENSE,NOTICE,THIRD-PARTY-NOTICES.md}
-    to=$out/bolttorrent-server-linux-$arch.tar.gz
-    tar -C "$work/server" --sort=name --mtime="@$stamp" --owner=0 --group=0 --numeric-owner -cf - "bolttorrent-server-$version" | gzip -n9 > "$to"
-    made "$to"
+    pack_server "$stage" "" "$pack/bolttorrent-server.service"
+fi
+# Without the unit of systemd: where that is, the other one starts as well.
+if wants server-static; then
+    [ -x "$static/stage/bolttorrent-server" ] || stop "the static server is not compiled yet ($static/stage)"
+    "$pack/needs.sh" --static "$static/stage/bolttorrent-server"
+    pack_server "$static/stage" -static
 fi
 [[ $parts == *window* ]] || exit 0
 

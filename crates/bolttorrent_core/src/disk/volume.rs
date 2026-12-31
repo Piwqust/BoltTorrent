@@ -514,10 +514,11 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
     // SAFETY: both paths end with a 0 and live through the call.
     #[cfg(target_os = "macos")]
     let done = unsafe { libc::renamex_np(c_from.as_ptr(), c_to.as_ptr(), libc::RENAME_EXCL) };
-    // SAFETY: as above.
+    // SAFETY: as above. Through `syscall`: the C library of the static server (musl) has no name for it.
     #[cfg(target_os = "linux")]
     let done = unsafe {
-        libc::renameat2(
+        libc::syscall(
+            libc::SYS_renameat2,
             libc::AT_FDCWD,
             c_from.as_ptr(),
             libc::AT_FDCWD,

@@ -437,6 +437,10 @@ jobs:
       - name: Run it
         run: sudo tools/linux/check-image.py
 
+      # For routers: compiled on each processor for itself, so this is also where the one for ARM is tried.
+      - name: Try the static server with nothing around it
+        run: sudo tools/linux/check-static.py
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
