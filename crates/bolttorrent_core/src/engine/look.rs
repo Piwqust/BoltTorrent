@@ -46,9 +46,9 @@ impl Entry {
 
 /// The names of one folder.
 struct Listing {
-    /// By the name as the drive compares it (`fold`): the name as it is on disk and what it is.
-    /// None: two names on disk compare alike (a folder that keeps case apart).
-    names: HashMap<String, Option<(OsString, Entry)>>,
+    /// By the name as the drive compares it (`fold`): the name as it is on disk, what it is and, when lengths
+    /// were asked for, how long a file is. None: two names on disk compare alike (a folder that keeps case apart).
+    names: HashMap<String, Option<(OsString, Entry, Option<u64>)>>,
     /// A name on disk the drive may take for an ASCII name spelt otherwise (`ſ` is `S` to NTFS,
     /// the Kelvin sign is `k` to a Mac), or one that is no text: an ASCII name not found may
     /// still be there.
@@ -114,12 +114,13 @@ impl Placed {
 /// about one by one. A folder of thousands of single-file downloads is not read for one of them.
 const READ_FROM: usize = 4;
 
-/// The names in a folder. None: it could not be read.
-fn list(dir: &Path) -> Option<Arc<Listing>> {
+/// The names in a folder, `with_lengths` when Windows tells them in the same answer, and elsewhere for one more
+/// question about each file. None: it could not be read.
+fn list(dir: &Path, with_lengths: bool) -> Option<Arc<Listing>> {
     #[cfg(test)]
     super::attach::slow::list(dir);
     std::fs::read_dir(dir).ok().map(|entries| {
-        let mut names: HashMap<String, Option<(OsString, Entry)>> = HashMap::new();
+        let mut names: HashMap<String, Option<(OsString, Entry, Option<u64>)>> = HashMap::new();
         let mut risky = false;
         for entry in entries {
             let Ok(entry) = entry else {
@@ -134,13 +135,22 @@ fn list(dir: &Path) -> Option<Arc<Listing>> {
             };
             risky |= text.chars().any(passes_for_ascii);
             let kind = Entry::of(kind);
+            let length = (with_lengths && kind == Entry::File).then(|| entry.metadata().ok().map(|m| m.len())).flatten();
             names
                 .entry(fold(text))
                 .and_modify(|seen| *seen = None)
-                .or_insert(Some((name.clone(), kind)));
+                .or_insert(Some((name.clone(), kind, length)));
         }
         Arc::new(Listing { names, risky })
     })
+}
+
+/// `Look::files` for one torrent, its folders listed several at once.
+pub(super) fn files_of(folder: &Path, meta: &Metainfo) -> anyhow::Result<Vec<Placed>> {
+    let mut look = Look::default();
+    look.plan(folder, meta);
+    look.begin(|| false);
+    look.files(folder, meta)
 }
 
 /// The looks at the disk of one batch of downloads: a folder several of them share (a folder of
@@ -157,6 +167,7 @@ pub(super) struct Look {
     order: Vec<(PathBuf, Vec<PathBuf>)>,
     /// Those of them that are listed before they are asked for (`begin`).
     ahead: Option<Ahead>,
+    with_lengths: bool,
     /// Single questions (`symlink_metadata`): None when nothing is there.
     asked: HashMap<PathBuf, Result<Option<Entry>, String>>,
     /// Folders read and names asked about, for the record.
@@ -164,6 +175,11 @@ pub(super) struct Look {
 }
 
 impl Look {
+    /// One that can say how long the files are (`length_of`).
+    pub(super) fn with_lengths() -> Self {
+        Self { with_lengths: true, ..Self::default() }
+    }
+
     /// The names `files(folder, meta)` will look for: the folders that hold enough of them are
     /// read whole. Call for every download of the batch first.
     pub(super) fn plan(&mut self, folder: &Path, meta: &Metainfo) {
@@ -201,7 +217,7 @@ impl Look {
             dirs.retain(|dir| self.want.get(dir).is_some_and(|n| *n >= READ_FROM));
         }
         if drives.iter().any(|(_, dirs)| dirs.len() > 1) {
-            self.ahead = Some(Ahead::begin(drives, is_left));
+            self.ahead = Some(Ahead::begin(drives, self.with_lengths, is_left));
         }
     }
 
@@ -213,7 +229,7 @@ impl Look {
             return None;
         }
         self.reads += 1;
-        let read = self.ahead.as_ref().and_then(|ahead| ahead.take(dir)).unwrap_or_else(|| list(dir));
+        let read = self.ahead.as_ref().and_then(|ahead| ahead.take(dir)).unwrap_or_else(|| list(dir, self.with_lengths));
         self.listings.insert(dir.to_owned(), read.clone());
         read
     }
@@ -227,11 +243,23 @@ impl Look {
         };
         match listing.names.get(&fold(text)) {
             // The very name: whatever else the drive compares alike, this is the one it opens.
-            Some(Some((disk, entry))) if disk == name => Seen::Here(*entry),
+            Some(Some((disk, entry, _))) if disk == name => Seen::Here(*entry),
             // There by another spelling, or two alike: the drive decides.
             Some(_) => Seen::Unsure,
             None if plain(text) && !listing.risky => Seen::Absent,
             None => Seen::Unsure,
+        }
+    }
+
+    /// How long the file at this path is, as the list of its folder has it. None: that does not say, or there is no
+    /// such file. Windows brings the list up to date late for a file that is open or has several names, so this is for
+    /// what is looked at once more before anything is done to the file.
+    pub(super) fn length_of(&mut self, path: &Path) -> Option<u64> {
+        let (dir, name) = (path.parent()?, path.file_name()?);
+        let listing = self.listing(dir)?;
+        match listing.names.get(&fold(name.to_str()?))? {
+            Some((disk, Entry::File, length)) if disk == name => *length,
+            _ => None,
         }
     }
 
@@ -514,6 +542,25 @@ pub(super) mod tests {
         if cfg!(any(windows, target_os = "macos")) {
             assert!(same_as_single_questions(&folder, &twice).is_err());
         }
+    }
+
+    /// Issue #210: the list of a folder says how long a file is, by its very name, and nothing of anything else.
+    #[test]
+    fn a_list_with_lengths_says_how_long_a_file_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Pack");
+        let meta = meta_of(&["a.bin", "sub/b.bin", "sub/c.bin", "d.bin"]);
+        fs::create_dir_all(folder.join("sub")).unwrap();
+        fs::write(folder.join("a.bin"), b"four").unwrap();
+        fs::write(folder.join("sub/b.bin.!qB"), b"twelve bytes").unwrap();
+        fs::write(folder.join("D.BIN"), b"x").unwrap();
+        let of = |mut look: Look| {
+            look.plan(&folder, &meta);
+            look.begin(|| false);
+            ["a.bin", "sub/b.bin", "sub/b.bin.!qB", "sub/c.bin", "sub", "d.bin"].map(|f| look.length_of(&folder.join(f)))
+        };
+        assert_eq!(of(Look::with_lengths()), [Some(4), None, Some(12), None, None, None]);
+        assert_eq!(of(Look::default()), [None; 6]);
     }
 
     /// A link inside a download's folder is refused as before; the folder itself may be one.

@@ -108,6 +108,33 @@ fn left_of(data: &Path, hash: &str) -> Vec<String> {
     names.filter(|n| n.contains(hash)).collect()
 }
 
+/// Issue #210: the files that stay are looked up in the list of their folder, read once for the files and once for their
+/// places. One that is shorter there is not known to be whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_folders_are_listed_not_each_file_asked_for() {
+    let _turn = ONE_BY_ONE.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let engine = offline(root);
+    let (session, hash) = complete(&engine, root).await;
+    let (torrent, _) = next(root).await;
+    let folder = engine.shared.seed(&hash).unwrap().folder;
+    crate::engine::attach::slow::watch(&folder);
+    let plan = async || engine.update_plan(&hash, Source::File(torrent.clone())).await.unwrap();
+    let whole = plan().await;
+    assert_eq!((whole.stays.len(), whole.new.len(), whole.read_bytes), (3, 1, 0));
+    // The new file, and the end of c.bin that shares its piece.
+    assert_eq!(whole.fetch_bytes, PIECE as u64 + 100);
+    assert_eq!(crate::engine::attach::slow::listed(&folder), [folder.clone(), folder.clone()]);
+    let cut = fs::OpenOptions::new().write(true).open(folder.join("a.bin")).unwrap();
+    cut.set_len(PIECE as u64).unwrap();
+    drop(cut);
+    let short = plan().await;
+    assert_eq!(short.known_bytes + PIECE as u64, whole.known_bytes);
+    assert_eq!(short.read_bytes + short.fetch_bytes, whole.fetch_bytes + PIECE as u64);
+    session.stop().await;
+}
+
 /// It fails after each step before the list is saved, and when the list cannot be saved: the old torrent is in the list and
 /// in its session as it was, with nothing to read again, and nothing is left of the new one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

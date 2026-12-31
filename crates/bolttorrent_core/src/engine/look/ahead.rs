@@ -73,6 +73,7 @@ struct Folders {
     /// One of them is `Busy` no more.
     news: Condvar,
     over: AtomicBool,
+    with_lengths: bool,
     /// Nobody waits for what the look finds any more.
     is_left: Box<dyn Fn() -> bool + Send + Sync>,
 }
@@ -118,7 +119,7 @@ impl Folders {
         while !self.over.load(Ordering::Acquire) && !(self.is_left)() {
             let Some(dir) = dirs.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
             if let Some(mut reading) = self.begin(dir) {
-                reading.read = Some(list(dir));
+                reading.read = Some(list(dir, self.with_lengths));
             }
         }
     }
@@ -128,6 +129,7 @@ impl Ahead {
     /// Begins to list these folders, each drive's in their order, until `is_left`.
     pub(super) fn begin(
         drives: Vec<(PathBuf, Vec<PathBuf>)>,
+        with_lengths: bool,
         is_left: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
         let all = drives.iter().flat_map(|(_, dirs)| dirs).map(|dir| (dir.clone(), Folder::Waits)).collect();
@@ -135,6 +137,7 @@ impl Ahead {
             all: Mutex::new(all),
             news: Condvar::new(),
             over: AtomicBool::new(false),
+            with_lengths,
             is_left: Box::new(is_left),
         });
         for (drive, dirs) in drives {
