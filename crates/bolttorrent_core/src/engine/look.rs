@@ -10,9 +10,15 @@
 //! The answers are those of the single questions (`check_output_paths`,
 //! `ensure_files_in_place`, `path_key`). A name the folder's list cannot answer for sure (the
 //! drive may take another spelling of it for the same name) is asked about on its own, as before.
+//!
+//! The folders to be read whole are known beforehand (`plan`), and are listed several at once (`ahead.rs`).
 
 use super::*;
 use std::ffi::{OsStr, OsString};
+
+mod ahead;
+
+use ahead::Ahead;
 
 /// What a name in a folder is, links not followed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +114,35 @@ impl Placed {
 /// about one by one. A folder of thousands of single-file downloads is not read for one of them.
 const READ_FROM: usize = 4;
 
+/// The names in a folder. None: it could not be read.
+fn list(dir: &Path) -> Option<Arc<Listing>> {
+    #[cfg(test)]
+    super::attach::slow::list(dir);
+    std::fs::read_dir(dir).ok().map(|entries| {
+        let mut names: HashMap<String, Option<(OsString, Entry)>> = HashMap::new();
+        let mut risky = false;
+        for entry in entries {
+            let Ok(entry) = entry else {
+                // A name that could not be read could be any name.
+                risky = true;
+                continue;
+            };
+            let name = entry.file_name();
+            let (Some(text), Ok(kind)) = (name.to_str(), entry.file_type()) else {
+                risky = true;
+                continue;
+            };
+            risky |= text.chars().any(passes_for_ascii);
+            let kind = Entry::of(kind);
+            names
+                .entry(fold(text))
+                .and_modify(|seen| *seen = None)
+                .or_insert(Some((name.clone(), kind)));
+        }
+        Arc::new(Listing { names, risky })
+    })
+}
+
 /// The looks at the disk of one batch of downloads: a folder several of them share (a folder of
 /// single-file downloads) is read once.
 #[derive(Default)]
@@ -118,6 +153,10 @@ pub(super) struct Look {
     listings: HashMap<PathBuf, Option<Arc<Listing>>>,
     /// `path_key` of the download folders.
     roots: HashMap<PathBuf, Result<PathBuf, String>>,
+    /// The folders `plan` named, each once, by the root of their drive and in their order.
+    order: Vec<(PathBuf, Vec<PathBuf>)>,
+    /// Those of them that are listed before they are asked for (`begin`).
+    ahead: Option<Ahead>,
     /// Single questions (`symlink_metadata`): None when nothing is there.
     asked: HashMap<PathBuf, Result<Option<Entry>, String>>,
     /// Folders read and names asked about, for the record.
@@ -128,16 +167,41 @@ impl Look {
     /// The names `files(folder, meta)` will look for: the folders that hold enough of them are
     /// read whole. Call for every download of the batch first.
     pub(super) fn plan(&mut self, folder: &Path, meta: &Metainfo) {
+        let drive = crate::disk::volume_root(folder);
+        let at = self.order.iter().position(|(d, _)| *d == drive).unwrap_or_else(|| {
+            self.order.push((drive, Vec::new()));
+            self.order.len() - 1
+        });
+        let (want, order) = (&mut self.want, &mut self.order[at].1);
+        let mut names_in = |dir: &Path, names: usize| match want.get_mut(dir) {
+            Some(n) => *n += names,
+            None => {
+                want.insert(dir.to_owned(), names);
+                order.push(dir.to_owned());
+            }
+        };
         for file in &meta.files {
             let parents = &file.path[..file.path.len().saturating_sub(1)];
             let mut dir = folder.to_owned();
             for part in parents {
                 // Each folder on the way is a name in the one above it.
-                *self.want.entry(dir.clone()).or_default() += 1;
+                names_in(&dir, 1);
                 dir.push(part);
             }
             // Its own name and the one with the ending of unfinished files.
-            *self.want.entry(dir).or_default() += 2;
+            names_in(&dir, 2);
+        }
+    }
+
+    /// Everything is planned: the folders to be read whole are listed from now on, several at once, before `files`
+    /// asks for them. Until all are, this is dropped, or `is_left` says that nobody waits for it.
+    pub(super) fn begin(&mut self, is_left: impl Fn() -> bool + Send + Sync + 'static) {
+        let mut drives = std::mem::take(&mut self.order);
+        for (_, dirs) in &mut drives {
+            dirs.retain(|dir| self.want.get(dir).is_some_and(|n| *n >= READ_FROM));
+        }
+        if drives.iter().any(|(_, dirs)| dirs.len() > 1) {
+            self.ahead = Some(Ahead::begin(drives, is_left));
         }
     }
 
@@ -149,29 +213,7 @@ impl Look {
             return None;
         }
         self.reads += 1;
-        let read = std::fs::read_dir(dir).ok().map(|entries| {
-            let mut names: HashMap<String, Option<(OsString, Entry)>> = HashMap::new();
-            let mut risky = false;
-            for entry in entries {
-                let Ok(entry) = entry else {
-                    // A name that could not be read could be any name.
-                    risky = true;
-                    continue;
-                };
-                let name = entry.file_name();
-                let (Some(text), Ok(kind)) = (name.to_str(), entry.file_type()) else {
-                    risky = true;
-                    continue;
-                };
-                risky |= text.chars().any(passes_for_ascii);
-                let kind = Entry::of(kind);
-                names
-                    .entry(fold(text))
-                    .and_modify(|seen| *seen = None)
-                    .or_insert(Some((name.clone(), kind)));
-            }
-            Arc::new(Listing { names, risky })
-        });
+        let read = self.ahead.as_ref().and_then(|ahead| ahead.take(dir)).unwrap_or_else(|| list(dir));
         self.listings.insert(dir.to_owned(), read.clone());
         read
     }
@@ -334,12 +376,12 @@ impl Look {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::fs;
 
     /// A torrent of one-byte files at these paths ("sub/b.bin"), named "n".
-    fn meta_of(files: &[&str]) -> Metainfo {
+    pub(in crate::engine) fn meta_of(files: &[&str]) -> Metainfo {
         let text = |s: &str| format!("{}:{s}", s.len());
         let mut list = String::new();
         for file in files {
@@ -357,13 +399,28 @@ mod tests {
     /// `Look::files` says what the single questions say: the same error, or for every name of
     /// every file whether it is there and the name `path_key` gives it.
     fn same_as_single_questions(folder: &Path, meta: &Metainfo) -> anyhow::Result<()> {
-        // Every folder read whole, then none.
+        // Every folder read whole, then none, then whole and ahead (issue #205).
         let mut look = Look::default();
         for _ in 0..READ_FROM {
             look.plan(folder, meta);
         }
         let read = look.files(folder, meta);
         let asked = Look::default().files(folder, meta);
+        let mut look = Look::default();
+        for _ in 0..READ_FROM {
+            look.plan(folder, meta);
+        }
+        look.begin(|| false);
+        let ahead = look.files(folder, meta);
+        assert_eq!(
+            read.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")),
+            ahead.as_ref().map(|_| ()).map_err(|e| format!("{e:#}"))
+        );
+        if let (Ok(read), Ok(ahead)) = (&read, &ahead) {
+            for (a, b) in read.iter().zip(ahead) {
+                assert_eq!((&a.paths, &a.there, &a.keys), (&b.paths, &b.there, &b.keys));
+            }
+        }
         assert_eq!(
             read.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")),
             asked.as_ref().map(|_| ()).map_err(|e| format!("{e:#}"))

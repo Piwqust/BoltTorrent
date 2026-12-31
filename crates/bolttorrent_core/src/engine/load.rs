@@ -721,6 +721,46 @@ mod tests {
         session.stop().await;
     }
 
+    /// Issue #205: the lane is over when all of its downloads were looked at, although a thread that lists folders
+    /// still waits for one that nobody needs any more.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_folder_nobody_needs_holds_up_no_lane() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        crate::disk::MORE_DRIVES.lock().push(root.to_owned());
+        let engine = offline(root);
+        let mut seed = listed(&engine, root, "refused", 1);
+        let files = ["a/1", "a/2", "b/1", "b/2"];
+        let of = |s: &str| format!("{}:{s}", s.len());
+        let list: String = files.iter().map(|f| format!("d6:lengthi1e4:pathl{}ee", f.split('/').map(of).collect::<String>())).collect();
+        let mut torrent = format!("d4:infod5:filesl{list}e4:name1:n12:piece lengthi16384e6:pieces20:").into_bytes();
+        torrent.extend([0; 20]);
+        torrent.extend(b"ee");
+        std::fs::write(&seed.torrent_file, &torrent).unwrap();
+        seed.info_hash = Metainfo::parse(&torrent).unwrap().info_hash;
+        seed.folder = root.join("refused");
+        // A file where a folder belongs: refused at the first of its files.
+        std::fs::create_dir_all(seed.folder.join("b")).unwrap();
+        std::fs::write(seed.folder.join("a"), b"x").unwrap();
+        attach::slow::watch(&seed.folder);
+        let _stands = attach::slow::busy(&seed.folder.join("b"));
+        // The look begins when a thread is at the folder that does not answer.
+        let first = attach::slow::busy(&seed.folder);
+        let mut lane = engine.shared.prepare_lane(vec![seed.clone()]);
+        let end = Instant::now() + Duration::from_secs(20);
+        while !attach::slow::listed(&seed.folder).contains(&seed.folder.join("b")) {
+            assert!(Instant::now() < end, "listed: {:?}", attach::slow::listed(&seed.folder));
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        drop(first);
+        let mut next = async || tokio::time::timeout(Duration::from_secs(20), lane.recv()).await.expect("the lane stands");
+        let (_, looked) = next().await.unwrap();
+        let error = looked.err().unwrap();
+        assert!(format!("{error:#}").contains("Unsafe download path"), "{error:#}");
+        assert!(next().await.is_none());
+        crate::disk::MORE_DRIVES.lock().retain(|d| d != root);
+    }
+
     /// A session of its own, for nothing but taking torrents: no ports, no DHT; its saved piece
     /// data where Intake's is.
     async fn quiet_session(root: &Path) -> Arc<Session> {
