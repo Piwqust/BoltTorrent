@@ -224,6 +224,19 @@ fn on_disk(
     Ok(found)
 }
 
+/// So much of a file that takes all of its room is looked through for data of somebody else.
+const LOOK_THROUGH: u64 = 64 << 20;
+
+/// Beside `ends`, which are the torrent's, the file at `path` has only zeros: a download made it, for those or to have its
+/// room. Read as far as `LOOK_THROUGH` goes, which is far enough: no file of somebody's begins with so many zeros.
+fn has_nothing_else(path: &Path, ends: &KeptEnds, length: u64) -> bool {
+    let most = ends.head + LOOK_THROUGH;
+    if length <= most || parts::is_hollow(path, ends) {
+        return parts::has_only_ends(path, ends, length, &|| false);
+    }
+    parts::has_only_ends(path, &KeptEnds { head: ends.head, tail: 0 }, most, &|| false)
+}
+
 /// Refuses a file another program has open in a way that does not let it be deleted, before
 /// anything is changed. A Mac deletes open files.
 fn ensure_not_in_use(path: &Path) -> anyhow::Result<()> {
@@ -259,28 +272,40 @@ impl Plan {
             .collect()
     }
 
-    /// One with no file chosen may never have had any: a file of the same name is somebody's then. It has those it
-    /// downloaded before they were left out, and those of which it has a piece.
-    fn ensure_had(&self, have: &[u8]) -> anyhow::Result<()> {
-        if !self.seed.has_no_files() {
-            return Ok(());
+    /// The file at `path`, one of those to delete, holds data of this torrent. One of the same name may be somebody's:
+    /// the torrent never wanted it, or was never checked. What counts is what is known of this very file, not that a
+    /// piece reaching into it is there: that part may be in the folder for parts, or be all the two have in common.
+    fn is_of_torrent(&self, file: &Doomed, path: &Path, have: &[u8]) -> bool {
+        // An ending of unfinished files: a download made it.
+        if file.length == 0 || path != file.folder.join(&file.rel) {
+            return true;
         }
-        let had = self.seed.before_none.as_deref();
-        let is_had = |file: &Doomed| {
-            had.is_some_and(|had| {
-                had.files.as_ref().is_none_or(|files| files.contains(&file.index))
-                    || had.have_of(file.index, file.length) > 0
-            }) || self.layout.pieces_of_file(file.index).any(|piece| has(have, piece))
+        let is_among = |files: &Option<Vec<usize>>| files.as_ref().is_none_or(|files| files.contains(&file.index));
+        let is_wanted = match &self.seed.before_none {
+            // It was, and had been looked at by then.
+            Some(had) if self.seed.has_no_files() => is_among(&had.files) && !(have.is_empty() && had.have.is_empty()),
+            _ => is_among(&self.seed.only_files),
         };
-        if let Some(file) = self.files.iter().find(|file| !is_had(file)) {
-            bail!("{} was never downloaded by this torrent", file.folder.join(&file.rel).display());
+        let pieces = self.layout.pieces_of_file(file.index);
+        let is_own = |piece: u32| self.layout.files_of_piece(piece).all(|other| other == file.index);
+        if is_wanted || pieces.clone().any(|piece| is_own(piece) && has(have, piece)) {
+            return true;
         }
-        Ok(())
+        // Its ends are the torrent's where the pieces they lie in are there, and are not kept in the folder for parts.
+        let is_here = self.seed.part_of(file.index).is_none();
+        if is_here && pieces.clone().all(|piece| has(have, piece)) {
+            return true;
+        }
+        let end = |bytes: u64, piece: u32| if is_here && has(have, piece) { bytes } else { 0 };
+        let ends = KeptEnds {
+            head: end(file.kept.head, pieces.start),
+            tail: end(file.kept.tail, pieces.end.saturating_sub(1)),
+        };
+        has_nothing_else(path, &ends, file.length)
     }
 
     /// Looks at each file on the disk. Changes nothing; blocks.
     fn look(&self, have: &[u8]) -> anyhow::Result<(FileDeletion, Found)> {
-        self.ensure_had(have)?;
         let mut found =
             Found { there: Vec::new(), parts: BTreeMap::new(), lost: BTreeSet::new(), have: have.to_vec() };
         let mut freed = 0;
@@ -293,6 +318,11 @@ impl Plan {
             }
             if let Some(path) = own {
                 ensure!(!self.told_gone.contains(&file.index), "{} changed meanwhile. Try again", path.display());
+                ensure!(
+                    self.is_of_torrent(file, &path, have),
+                    "Nothing in {} is known to come from this torrent, so it may be a file of yours. Delete it by hand if you do not need it",
+                    path.display()
+                );
                 ensure_not_in_use(&path)?;
                 if self.mode == RemoveMode::RecycleBin {
                     adding::ensure_recycle_bin(&file.folder)?;

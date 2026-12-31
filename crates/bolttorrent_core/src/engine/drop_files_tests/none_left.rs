@@ -6,7 +6,32 @@ use super::*;
 /// Pieces: 0 a b | 1 b | 2 b c | 3 c d | 4 d | 5 d e | 6 e.
 const FIVE: &[(&str, usize)] = &[("a", 5000), ("b", 40000), ("c", 9000), ("d", 40000), ("e", 9000)];
 
+const NOT_OURS: &str = "may be a file of yours";
+
+/// Piece 0 has 11384 bytes of b.
+const HEAD_OF_B: usize = PIECE - 5000;
+
 impl World {
+    /// The whole torrent is in the list, and only these files were ever chosen.
+    async fn with_only(rels: &[&str]) -> Self {
+        let w = Self::listed(PACK, Make::default()).await;
+        let files = rels.iter().map(|rel| w.index(rel)).collect();
+        w.sh().edit_seed(&w.hash, |s| {
+            s.only_files = Some(files);
+            Ok(())
+        })
+        .await
+        .unwrap();
+        fs::create_dir_all(w.home()).unwrap();
+        w
+    }
+
+    fn put(&self, rel: &str, data: &[u8]) -> PathBuf {
+        let path = self.home().join(rel);
+        fs::write(&path, data).unwrap();
+        path
+    }
+
     async fn tick_files(&self, rels: &[&str]) {
         let files = rels.iter().map(|rel| self.index(rel)).collect();
         self.engine().set_only_files(&self.hash, files).await.unwrap();
@@ -379,7 +404,7 @@ async fn what_it_never_had_is_not_deleted() {
     .unwrap();
     w.open().await;
     let error = w.refused(&["a.bin", "b.bin"]).await;
-    assert!(error.contains("was never downloaded by this torrent"), "{error}");
+    assert!(error.contains(NOT_OURS), "{error}");
     // One was chosen for a while: that one, and the pieces it has.
     w.tick_files(&["c.bin"]).await;
     w.engine().set_paused(&w.hash, false).await.unwrap();
@@ -408,5 +433,95 @@ async fn an_unfinished_one_goes_too() {
     assert_eq!((done.deleted + done.were_gone, done.kept.len()), (3, 0), "{done:?}");
     w.stands_empty().await;
     assert!(!w.home().exists());
+    w.close().await;
+}
+
+/// Of b the torrent has the part it shares with a. Whether there is more in the file tells whose it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_that_only_begins_as_the_torrents_is_not_deleted() {
+    for mine in [true, false] {
+        let mut w = World::with_only(&["a.bin"]).await;
+        w.put("a.bin", w.data("a.bin"));
+        let mut data = w.data("b.bin")[..HEAD_OF_B].to_vec();
+        data.extend(if mine { noise(99, 20000) } else { vec![0; 20000] });
+        let path = w.put("b.bin", &data);
+        w.open().await;
+        assert_eq!(w.have().await, [true, false, false, false]);
+        if mine {
+            let error = w.refused(&["b.bin"]).await;
+            assert!(error.contains(NOT_OURS), "a.bin is chosen: {error}");
+        }
+        w.tick_files(&[]).await;
+        if mine {
+            let error = w.refused(&["a.bin", "b.bin"]).await;
+            assert!(error.contains(NOT_OURS), "{error}");
+            assert!(fs::read(&path).unwrap() == data);
+            assert_eq!(w.delete(&["a.bin"]).await.unwrap().deleted, 1);
+        } else {
+            assert_eq!(w.delete(&["a.bin", "b.bin"]).await.unwrap().deleted, 2);
+        }
+        assert_eq!(path.exists(), mine);
+        w.close().await;
+    }
+}
+
+/// The part b shares with a is in the folder for parts, and the file named b is somebody's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_whose_part_is_kept_elsewhere_is_not_deleted() {
+    let mut w = World::with_only(&["a.bin"]).await;
+    w.put("a.bin", w.data("a.bin"));
+    let path = w.put("b.bin", b"my own notes");
+    let b = w.index("b.bin");
+    let (ends, folder) = (w.layout.kept_ends(b), disk::parts_beside(&w.root().join("dl")));
+    let part = disk::part_path(&folder, &w.hash, b);
+    fs::create_dir_all(part.parent().unwrap()).unwrap();
+    let data = w.data("b.bin");
+    fs::write(&part, [&data[..ends.head as usize], &data[data.len() - ends.tail as usize..]].concat()).unwrap();
+    w.sh().edit_seed(&w.hash, |s| {
+        s.parts = Some(crate::store::Parts { folder: folder.clone(), files: [(b, ends)].into(), ..Default::default() });
+        Ok(())
+    })
+    .await
+    .unwrap();
+    w.open().await;
+    assert!(w.have().await[0]);
+    for none in [false, true] {
+        if none {
+            w.tick_files(&[]).await;
+        }
+        let error = w.refused(&["b.bin"]).await;
+        assert!(error.contains(NOT_OURS), "none: {none}: {error}");
+    }
+    assert_eq!(fs::read(&path).unwrap(), b"my own notes");
+    w.close().await;
+}
+
+/// It was chosen, but nobody has ever looked at the files: they were there before the torrent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn files_of_one_that_was_never_checked_are_not_deleted() {
+    let mut w = World::listed(PACK, Make::default()).await;
+    fs::create_dir_all(w.home()).unwrap();
+    let path = w.put("b.bin", b"my own notes");
+    w.tick_files(&[]).await;
+    let error = w.refused(&["b.bin"]).await;
+    assert!(error.contains(NOT_OURS), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), b"my own notes");
+    w.close().await;
+}
+
+/// One call with the last chosen file and one that was never chosen: neither goes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_that_was_never_chosen_does_not_go_along() {
+    let mut w = World::with_only(&["a.bin", "b.bin"]).await;
+    w.put("a.bin", w.data("a.bin"));
+    w.put("b.bin", w.data("b.bin"));
+    let path = w.put("c.bin", b"my own notes");
+    w.open().await;
+    w.settle().await;
+    let error = w.refused(&["a.bin", "b.bin", "c.bin"]).await;
+    assert!(error.contains(NOT_OURS), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), b"my own notes");
+    assert_eq!(w.delete(&["a.bin", "b.bin"]).await.unwrap().deleted, 2);
+    assert_eq!(tree(&w.home()), ["c.bin"], "and the folder stays for it");
     w.close().await;
 }

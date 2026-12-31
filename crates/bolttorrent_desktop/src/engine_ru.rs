@@ -1096,7 +1096,10 @@ const SAYS: &[(&str, &str)] = &[
     ("Choose the files to delete", "Выберите файлы, которые нужно удалить"),
     ("There is no file {} in this torrent", "Файла {} в этой раздаче нет"),
     ("These files are deleted already", "Эти файлы уже удалены"),
-    ("{} was never downloaded by this torrent", "{} эта раздача никогда не скачивала"),
+    (
+        "Nothing in {} is known to come from this torrent, so it may be a file of yours. Delete it by hand if you do not need it",
+        "В {} нет ничего, что скачала эта раздача: возможно, это ваш файл. Если он не нужен, удалите его сами",
+    ),
     ("{} is a file of \"{}\" too", "{} нужен ещё и раздаче «{}»"),
     ("{} is a file of \"{}\" now", "{} теперь принадлежит раздаче «{}»"),
     ("{} is not a plain file", "{} — не обычный файл"),
