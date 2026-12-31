@@ -13,6 +13,8 @@ use crate::{
     views::details::lies_in,
 };
 
+const TOPIC: &str = "category-folder";
+
 /// The folder of `category` or of a parent of it, and those of `list` that neither are in it nor go there by themselves.
 /// `for_all`: there is a folder for finished downloads.
 fn left_out(list: &[Torrent], category: &str, known: &[Category], for_all: bool) -> Option<(PathBuf, Vec<String>)> {
@@ -29,9 +31,12 @@ fn left_out(list: &[Torrent], category: &str, known: &[Category], for_all: bool)
     (!left.is_empty()).then_some((to, left))
 }
 
-/// Call as `list` is filed under `category`, with the torrents as they were.
-pub(crate) fn offer<V: 'static>(model: &Entity<AppModel>, list: &[Torrent], category: &str, cx: &mut Context<V>) {
+/// Call as `list` is filed under `category` or under none, with the torrents as they were.
+pub(crate) fn offer<V: 'static>(model: &Entity<AppModel>, list: &[Torrent], category: Option<&str>, cx: &mut Context<V>) {
     model.update(cx, |m, cx| {
+        // What was offered before may be of a category they are not in any more.
+        m.dismiss_topic(TOPIC, cx);
+        let Some(category) = category else { return };
         let left = |s: &EngineSettings| left_out(list, category, &s.categories, s.move_completed_to.is_some());
         let Some((to, hashes)) = m.snap.as_deref().and_then(|s| left(&s.settings)) else { return };
         let to = to.display().to_string();
@@ -39,12 +44,19 @@ pub(crate) fn offer<V: 'static>(model: &Entity<AppModel>, list: &[Torrent], cate
             "The files stay where they are. The category “{category}” has a folder of its own: {to}",
             "Файлы остались на месте. У\u{a0}категории «{category}» есть своя папка: {to}",
         );
-        let run = move |_: &mut AppModel, cx: &mut Context<AppModel>| {
-            let (model, hashes, to) = (cx.entity(), hashes.clone(), to.clone());
+        let category = category.to_owned();
+        let run = move |m: &mut AppModel, cx: &mut Context<AppModel>| {
+            // Those filed elsewhere since then, by whatever way, stay where they are.
+            let is_in = |h: &&String| m.torrent(h).is_some_and(|t| t.category.as_ref() == Some(&category));
+            let hashes: Vec<String> = hashes.iter().filter(is_in).cloned().collect();
+            if hashes.is_empty() {
+                return;
+            }
+            let (model, to) = (cx.entity(), to.clone());
             cx.spawn(async move |_, cx| crate::views::dialogs::move_to(&model, hashes, to, cx).await).detach();
         };
         let action = ToastAction { label: L("Move there", "Перенести туда").to_owned(), run: Rc::new(run) };
-        m.toast_instead("category-folder", text, ToastTone::Info, Some(12), Some(action), cx);
+        m.toast_instead(TOPIC, text, ToastTone::Info, Some(12), Some(action), cx);
     });
 }
 

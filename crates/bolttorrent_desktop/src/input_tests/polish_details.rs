@@ -490,8 +490,17 @@ fn a_category_with_a_folder_offers_it(cx: &mut TestAppContext) {
     w.frames(1);
     let now = at_the_engine(&mut w, &hash);
     assert!(!now.folder.starts_with("E:\\Video"), "not before the word: {}", now.folder);
-    let (id, text) = offer(&mut w).expect("it says that the files stay");
-    assert!(text.contains("E:\\Video"), "{text}");
+    assert!(offer(&mut w).expect("it says that the files stay").1.contains("E:\\Video"));
+    // Taken out of it again, the offer is no more.
+    w.click_at("to-cat");
+    w.click_at("to-cat-pop-0");
+    w.frames(1);
+    assert_eq!(offer(&mut w), None);
+    w.click_at("to-cat");
+    w.click_at("to-cat-pop-2");
+    let h = hash.clone();
+    w.tick_until("it is filed", |w| w.read(|m| m.torrent(&h).unwrap().category.is_some()));
+    let (id, _) = offer(&mut w).unwrap();
     w.update_model(|m, cx| m.run_toast_action(id, cx));
     let h = hash.clone();
     w.tick_until("the files are there", |w| w.read(|m| m.torrent(&h).unwrap().folder.starts_with("E:\\Video")));

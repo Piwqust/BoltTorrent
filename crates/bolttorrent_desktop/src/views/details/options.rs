@@ -434,9 +434,7 @@ impl DetailsView {
 
     fn save_category(&mut self, t: &Torrent, to: Option<String>, cx: &mut Context<Self>) {
         let mut m = self.edit.meta.clone().unwrap_or_else(|| meta_of(t));
-        if let Some(category) = &to {
-            crate::views::list::category_folder::offer(&self.model, std::slice::from_ref(t), category, cx);
-        }
+        crate::views::list::category_folder::offer(&self.model, std::slice::from_ref(t), to.as_deref(), cx);
         m.1 = to;
         self.send_meta(t, m, Field::Category, cx);
     }
