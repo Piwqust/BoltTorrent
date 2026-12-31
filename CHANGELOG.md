@@ -11,6 +11,9 @@ items into the signed update file. -->
 - The page you open in a browser can take trackers for new downloads from a list on the web: **Settings → Network → Add trackers from a list on the
   web**. It says how many came and when, or why it failed, and **Load now** fetches the list again
 - **Settings → Privacy → Banned peers** has **Unban all** when there is more than one address. **Undo** bans them all again
+- Classic's **Peers** tab: right-click a column heading to hide it or to show others, and drag a heading to move it. The button with three columns
+  over the table opens the same menu and says which columns have no room. With **Scroll sideways, hide nothing**, or once you moved or showed a
+  column yourself, a narrow table keeps them all and has a scroll bar. **Reset the columns** brings the usual ones back
 
 ## 2.9.4 — 2026-12-30
 

@@ -6,11 +6,12 @@
 //!
 //! ClassicView draws the tab strip; the open tab is `DetailsPanes::pane_tab`.
 //!
-//! In `pane/`: `general` and `summary` (the two ways of «Общее», `layout::General`), `peer_table`, `speed`: the pages that are drawn
-//! otherwise than in the panel.
+//! In `pane/`: `general` and `summary` (the two ways of «Общее», `layout::General`), `peer_table` with `peer_columns`, `speed`: the pages
+//! that are drawn otherwise than in the panel.
 
 pub(super) mod edges;
 mod general;
+pub(super) mod peer_columns;
 mod peer_table;
 mod speed;
 mod summary;
@@ -202,6 +203,7 @@ impl DetailsView {
                 .update(cx, |s, cx| s.set_value(String::new(), window, cx));
         }
 
+        self.peers_wide_w = None;
         let body = match tab {
             _ if t.direct.is_some() && !super::direct::has_tab(tab) => Self::no_tab_of_a_file(&p),
             PaneTab::General if t.direct.is_some() => {
@@ -246,6 +248,11 @@ impl DetailsView {
         let pinned = (tab == PaneTab::Files)
             .then(|| self.files_pinned_head(&t, window, &p, cx))
             .flatten();
+        // The peers wider than the pane: their thumb stays at its foot, however long the list is.
+        let sideways = self.peers_wide_w.and_then(|w| {
+            let view = self.pane_width(window, cx);
+            crate::views::drag::wide_thumb("pane-wide-thumb", &self.peers_wide, (view, w - view), p.line_2)
+        });
         // Tabs are switched often: the new one is simply there (the owner's rule: no motion
         // on tab switches).
         let body = div().child(body).into_any_element();
@@ -274,6 +281,7 @@ impl DetailsView {
                     )
                     .children(pinned)
                     .children(crate::views::dialogs::scroll_thumb(&self.scroll, p.line_2))
+                    .children(sideways)
                     .children(self.log_newest(&p, cx)),
             )
             .children(footer)

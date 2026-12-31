@@ -301,6 +301,8 @@ pub struct ClassicLayout {
     pub pane_tab: PaneTab,
     /// The widths the user gave the columns of the pane's tables, by their names.
     pub pane_widths: BTreeMap<String, f32>,
+    /// The columns of its table of peers.
+    pub peer_table: PeerTable,
     /// The toolbar's buttons say what they do.
     pub labels: bool,
     /// The menu bar shows; when not, Alt shows it.
@@ -339,6 +341,7 @@ impl Default for ClassicLayout {
             pane_w: PANE_W,
             pane_tab: PaneTab::General,
             pane_widths: BTreeMap::new(),
+            peer_table: PeerTable::default(),
             labels: true,
             menu_bar: true,
             status_hidden: Vec::new(),
@@ -383,6 +386,7 @@ impl From<Value> for ClassicLayout {
                 l.set_pane_width(name, w.as_f64().map(|w| w as f32));
             }
         }
+        pick(&m, "peer_table", &mut l.peer_table);
         pick(&m, "labels", &mut l.labels);
         pick(&m, "menu_bar", &mut l.menu_bar);
         pick_list(&m, "status_hidden", &mut l.status_hidden);
@@ -447,6 +451,12 @@ impl ClassicLayout {
                 self.pane_widths.remove(name);
             }
         }
+    }
+
+    /// The peers' columns as they are by themselves: order, widths, all of them.
+    pub fn reset_peer_columns(&mut self) {
+        self.peer_table = PeerTable::default();
+        self.pane_widths.retain(|name, _| !name.starts_with("peers-"));
     }
 
     pub fn width_of(&self, c: Column) -> f32 {

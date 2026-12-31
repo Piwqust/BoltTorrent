@@ -3,8 +3,8 @@
 //! The values dragged are the views' own (`ColumnMove`, `TileMove`, …); this module only draws.
 
 use gpui_kit::{
-    App, AppContext as _, BoxShadow, Context, Div, Entity, FontWeight, Hsla, IntoElement,
-    ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Window, div, point, px,
+    App, AppContext as _, BoxShadow, Context, Div, DragMoveEvent, Entity, FontWeight, Hsla, IntoElement,
+    ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Styled as _, Window, div, point, px,
 };
 
 use crate::theme::Words as _;
@@ -110,6 +110,49 @@ pub fn grip(id: impl Into<SharedString>, vertical: bool, color: Hsla) -> gpui_ki
                     .group_hover("grip", |s| s.opacity(1.)),
             )
     }
+}
+
+/// The thumb of a sideways scroll, held; its number tells whose it is.
+struct WideDrag(&'static str);
+
+/// The thumb of a table that scrolls sideways (`view` px of it in sight, `max` more), along the bottom of the box
+/// it fills. None when all of it is in sight.
+pub fn wide_thumb(
+    id: &'static str,
+    handle: &ScrollHandle,
+    (view, max): (f32, f32),
+    color: Hsla,
+) -> Option<gpui_kit::Stateful<Div>> {
+    use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
+    (max > 1. && view > 0.).then(|| {
+        let len = (view * view / (view + max)).max(40.).min(view);
+        let left = (-handle.offset().x.as_f32() / max).clamp(0., 1.) * (view - len);
+        let handle = handle.clone();
+        div()
+            .id(id)
+            .debug_selector(move || id.to_owned())
+            .absolute()
+            .bottom(px(1.))
+            .left(px(left))
+            .w(px(len))
+            .h(px(8.))
+            .flex()
+            .items_center()
+            .child(div().w_full().h(px(5.)).rounded_full().bg(color))
+            .on_drag(WideDrag(id), |_, _, _, cx| cx.new(|_| gpui_kit::EmptyView))
+            .on_drag_move(move |ev: &DragMoveEvent<WideDrag>, window, cx| {
+                if ev.drag(cx).0 != id {
+                    return;
+                }
+                let b = handle.bounds();
+                let room = (b.size.width.as_f32() - len).max(1.);
+                let x = (ev.event.position.x - b.left()).as_f32() - len / 2.;
+                let mut at = handle.offset();
+                at.x = px(-(x / room).clamp(0., 1.) * handle.max_offset().x.as_f32());
+                handle.set_offset(at);
+                window.refresh();
+            })
+    })
 }
 
 #[cfg(test)]

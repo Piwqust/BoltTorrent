@@ -69,10 +69,6 @@ pub(super) struct ColumnMove(Col);
 #[derive(Clone, Copy)]
 pub(super) struct ColumnResize;
 
-/// The sideways thumb of a table with every column, dragged.
-#[derive(Clone, Copy)]
-struct WideDrag;
-
 /// Where a column's resize began: the column, which way widens it, the pointer's x, the width
 /// and how much the name had above its minimum.
 #[derive(Clone, Copy, Debug)]
@@ -2350,31 +2346,7 @@ impl ClassicView {
     fn render_wide(&self, w: f32, head: AnyElement, body: AnyElement, p: &Palette) -> AnyElement {
         let h = &self.wide_scroll;
         let (view, max) = (h.bounds().size.width.as_f32(), h.max_offset().x.as_f32());
-        let thumb = (max > 1. && view > 0.).then(|| {
-            let len = (view * view / (view + max)).max(40.).min(view);
-            let left = (-h.offset().x.as_f32() / max).clamp(0., 1.) * (view - len);
-            let handle = h.clone();
-            div()
-                .id("cl-wide-thumb")
-                .absolute()
-                .bottom(px(1.))
-                .left(px(left))
-                .w(px(len))
-                .h(px(8.))
-                .flex()
-                .items_center()
-                .child(div().w_full().h(px(5.)).rounded_full().bg(p.line_2))
-                .on_drag(WideDrag, |_, _, _, cx| cx.new(|_| gpui_kit::EmptyView))
-                .on_drag_move(move |ev: &DragMoveEvent<WideDrag>, window, _| {
-                    let b = handle.bounds();
-                    let room = (b.size.width.as_f32() - len).max(1.);
-                    let x = (ev.event.position.x - b.left()).as_f32() - len / 2.;
-                    let mut at = handle.offset();
-                    at.x = px(-(x / room).clamp(0., 1.) * handle.max_offset().x.as_f32());
-                    handle.set_offset(at);
-                    window.refresh();
-                })
-        });
+        let thumb = drag::wide_thumb("cl-wide-thumb", h, (view, max), p.line_2);
         div()
             .relative()
             .flex_1()

@@ -214,6 +214,9 @@ pub struct DetailsView {
     peer_name_w: f32,
     /// The edge of a column of Classic's pane that is being dragged.
     pane_edge: Option<pane::edges::EdgeHeld>,
+    /// How far the peers are scrolled sideways, and how wide they are where they are wider than the pane.
+    peers_wide: gpui_kit::ScrollHandle,
+    peers_wide_w: Option<f32>,
     /// The point of the Speed tab's graph under the pointer.
     speed_at: Option<usize>,
 
@@ -388,6 +391,8 @@ impl DetailsView {
             peers_all: false,
             peer_name_w: 0.,
             pane_edge: None,
+            peers_wide: gpui_kit::ScrollHandle::new(),
+            peers_wide_w: None,
             speed_at: None,
             tracker_rows: None,
             clear_trackers_box: false,

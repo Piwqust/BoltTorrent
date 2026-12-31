@@ -8,12 +8,13 @@
 //! loses only the values it got wrong. Lists skip names they do not know.
 //!
 //! In `layout/`: `columns` (every column there is), `classic`, `tablo`, `lists` (the orders of files and
-//! trackers), `windows`.
+//! trackers), `peers` (the columns of the pane's peers), `windows`.
 
 mod columns;
 mod classic;
 mod tablo;
 mod lists;
+mod peers;
 mod windows;
 #[cfg(test)]
 mod tests;
@@ -40,6 +41,7 @@ pub use tablo::{
     INSPECTOR_W, LIST_MIN,
 };
 pub use lists::{FileKey, FileOrder, TrackerKey, TrackerOrder};
+pub use peers::{PeerColumn, PeerTable};
 pub use windows::{Panel, Windows};
 
 // ---- reading leniently ----------------------------------------------------------------------
