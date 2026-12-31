@@ -179,6 +179,7 @@ impl DetailsView {
         }
 
         let cause = if self.tab == DetailsTab::Overview { self.cause(t, cx) } else { None };
+        let mut files_head = None;
         let body = match self.tab {
             DetailsTab::Overview if t.direct.is_some() => {
                 let d = t.direct.clone().unwrap_or_default();
@@ -186,7 +187,11 @@ impl DetailsView {
             }
             DetailsTab::Overview => self.panel_overview(t, cause.as_ref(), p, window, cx),
             DetailsTab::Journal => self.render_log(t, p, window, cx),
-            DetailsTab::Files => self.render_files(t, window, p, cx),
+            DetailsTab::Files => {
+                let (head, lines) = self.render_files(t, window, p, cx);
+                files_head = head;
+                lines
+            }
             DetailsTab::Peers => self.panel_peers(t, window, p, cx),
             DetailsTab::Trackers => self.render_trackers(t, window, p, cx),
             DetailsTab::Options => self.render_options(t, window, p, cx),
@@ -196,11 +201,14 @@ impl DetailsView {
             .then(|| self.render_files_apply(t, p, cx))
             .flatten();
         let head = self.log_head(p, window, cx);
+        let scrolls = self.panel_scroll(body, p, cx);
+        let scrolls =
+            if self.tab == DetailsTab::Files { self.files_area(files_head, scrolls, cx) } else { scrolls };
         frame
             .child(self.panel_top(t, cause.is_some(), p, window, cx))
             .child(self.panel_tabs(t, tabs, window, p, cx))
             .children(head)
-            .child(self.panel_scroll(body, p, cx))
+            .child(scrolls)
             .children(files_apply)
             // Nothing can be done with it before the engine has it (issue #113).
             .children((!t.is_coming()).then(|| self.panel_foot(t, p, window, cx)))

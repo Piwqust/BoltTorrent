@@ -1,10 +1,56 @@
 //! What stands over the files: the search, the order, the ticks and what they do.
 
+use std::cell::Cell;
+
+use gpui_kit::{EntityId, canvas};
+
 use super::*;
 use crate::views::{check_files, dialogs::rename_files};
 
 /// The room of a button without words; it answers a little past it.
 const ICON_W: f32 = 26.;
+
+/// The least of the lines that has to be left under what stays over them: two.
+const LINES_LEFT: f32 = 60.;
+
+/// How high the Files tab is, without the bar with Apply, and how high what stands over its lines: as they were
+/// last drawn, 0 before.
+#[derive(Clone, Default)]
+pub(in crate::views::details) struct HeadRoom(Rc<Cell<(f32, f32)>>);
+
+impl HeadRoom {
+    /// What stands over the lines stays while they scroll. In a pane that would show next to nothing but it, it
+    /// scrolls away with them, and only Classic's columns stay (`files_pinned_head`). Where the lines stand is the
+    /// same either way.
+    pub(super) fn stays(&self) -> bool {
+        let (tab, head) = self.0.get();
+        tab <= 0. || tab - head >= LINES_LEFT
+    }
+
+    fn measure(&self, view: EntityId, put: fn(&mut (f32, f32), f32)) -> AnyElement {
+        let room = self.clone();
+        canvas(
+            move |b, window, _| {
+                let (was, mut now) = (room.stays(), room.0.get());
+                put(&mut now, b.size.height.as_f32());
+                room.0.set(now);
+                if room.stays() != was {
+                    window.on_next_frame(move |_, cx| cx.notify(view));
+                }
+            },
+            |_, _, _, _| (),
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .into_any_element()
+    }
+
+    pub(super) fn measure_head(&self, view: EntityId) -> AnyElement {
+        self.measure(view, |room, high| room.1 = high)
+    }
+}
 
 fn text_w(text: &str, weight: FontWeight, window: &Window) -> f32 {
     crate::views::tablo::text_width(window, text, crate::theme::fs(12.), weight).ceil()
@@ -133,7 +179,18 @@ impl DetailsView {
         self.with_edges(head, id, edges, p, cx).into_any_element()
     }
 
-    /// Classic's header pinned over the top of the pane while the one over the lines is
+    /// The Files tab between the tabs and the bar with Apply: `head`, which stays, over what scrolls.
+    pub(in crate::views::details) fn files_area(
+        &self,
+        head: Option<AnyElement>,
+        lines: Div,
+        cx: &Context<Self>,
+    ) -> Div {
+        let measure = self.files_room.measure(cx.entity_id(), |room, high| room.0 = high);
+        div().relative().flex_1().min_h_0().col().child(measure).children(head).child(lines)
+    }
+
+    /// Classic's header pinned over the top of a low pane while the one over the lines is
     /// scrolled out of sight; None while it is in sight (or in Tablo, which has none).
     pub(in crate::views::details) fn files_pinned_head(
         &self,
@@ -142,7 +199,7 @@ impl DetailsView {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if p.look == crate::prefs::Look::Tablo {
+        if p.look == crate::prefs::Look::Tablo || self.files_room.stays() {
             return None;
         }
         let tree = self.file_tree.as_ref()?;
