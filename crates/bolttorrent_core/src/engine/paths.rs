@@ -561,17 +561,31 @@ impl Shared {
         folder: &Path,
         meta: &Metainfo,
     ) -> anyhow::Result<()> {
-        self.check_paths_but(folder, meta, None)
+        off_workers(|| {
+            check_output_paths(folder, meta)?;
+            self.ensure_apart_from_air(folder, meta)?;
+            self.compare_with_all(folder, meta, None)
+        })
     }
 
-    /// The same, `but` one torrent of the list, whose files these are now (`update_torrent.rs`).
-    pub(super) fn check_paths_but(&self, folder: &Path, meta: &Metainfo, but: Option<&str>) -> anyhow::Result<()> {
-        off_workers(|| self.compare_with_all(folder, meta, but))
+    /// The same, `but` one torrent of the list, whose files these are now (`update_torrent.rs`): they are many, and
+    /// most of them are there, so their folders are listed (issue #205).
+    pub(super) fn check_paths_but(&self, folder: &Path, meta: &Metainfo, but: &str) -> anyhow::Result<()> {
+        off_workers(|| {
+            let files = look::files_of(folder, meta)?;
+            let air = self.air_files();
+            if !air.is_empty() {
+                for (path, key) in files.into_iter().flat_map(|f| f.paths.into_iter().zip(f.keys)) {
+                    if let Some(name) = air.owner(&key.map_err(|e| anyhow!(e))?) {
+                        return Err(Taken { path, by: name.to_owned(), air: true }.into());
+                    }
+                }
+            }
+            self.compare_with_all(folder, meta, Some(but))
+        })
     }
 
     fn compare_with_all(&self, folder: &Path, meta: &Metainfo, but: Option<&str>) -> anyhow::Result<()> {
-        check_output_paths(folder, meta)?;
-        self.ensure_apart_from_air(folder, meta)?;
         self.ensure_not_deleting(folder, meta)?;
         let root = path_key(folder)?;
         let wanted: HashSet<_> = download_names(&root, meta).collect();

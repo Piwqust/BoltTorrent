@@ -261,14 +261,25 @@ impl TorrentStateInitializing {
     }
 
     /// Issue #21: whether `have` can be taken for this run with its pieces hashed before upload
-    /// (`upload_gate::trustworthy_bitfield`). Asks the disk for file lengths only.
-    async fn trustworthy(&self, have: &dyn BitV, chosen: Option<&[usize]>) -> anyhow::Result<()> {
+    /// (`upload_gate::trustworthy_bitfield`). By the lengths this check has found (`on_disk`): asked for each file a
+    /// second time, they took a good part of the start of a long list (issue #205). None: the disk did not say all of
+    /// them, and is asked now.
+    async fn trustworthy(
+        &self,
+        have: &dyn BitV,
+        chosen: Option<&[usize]>,
+        on_disk: Option<&[Option<u64>]>,
+    ) -> anyhow::Result<()> {
         let bytes = have.as_bytes().to_vec();
         let by_hand = self.unchecked.load(Ordering::Acquire);
         self.shared
             .spawner
             .block_in_place_with_semaphore(|| {
-                super::upload_gate::trustworthy_bitfield(&self.metadata, &*self.files, &bytes, chosen, by_hand)
+                let length = |index: usize| match on_disk {
+                    Some(lengths) => Ok(lengths[index]),
+                    None => self.files.length_on_disk(index),
+                };
+                super::upload_gate::trustworthy_bitfield(&self.metadata, length, &bytes, chosen, by_hand)
             })
             .await
     }
@@ -754,7 +765,10 @@ impl TorrentStateInitializing {
                 }
                 // Only one whose files fit: a bitfield with pieces of absent files is gone
                 // already (issue #32).
-                Some(hp) if verify_on_upload => match self.trustworthy(&*hp, only_files.as_deref()).await {
+                Some(hp) if verify_on_upload => match self
+                    .trustworthy(&*hp, only_files.as_deref(), all_asked.then_some(&on_disk[..]))
+                    .await
+                {
                     Ok(()) => {
                         info!(
                             id = ?self.shared.id,

@@ -36,6 +36,7 @@ pub(super) struct Prepared {
 pub(super) fn prepare(seed: &Seed, data_dir: &Path, look: &mut Look) -> anyhow::Result<Prepared> {
     let (bytes, meta) = read_seed_metainfo(seed)?;
     plan(look, seed, &meta);
+    look.begin(|| false);
     look_at(seed, data_dir, look, bytes, meta)
 }
 
@@ -43,19 +44,22 @@ pub(super) fn prepare(seed: &Seed, data_dir: &Path, look: &mut Look) -> anyhow::
 /// once.
 fn prepare_group(seeds: &[Seed], data_dir: &Path) -> Vec<anyhow::Result<Prepared>> {
     let mut out = Vec::with_capacity(seeds.len());
-    prepare_each(seeds, data_dir, |_, prepared| {
+    let told = |_, prepared| {
         out.push(prepared);
         true
-    });
+    };
+    prepare_each(seeds, data_dir, told, || false);
     out
 }
 
 /// `prepare_group`, each told as soon as it is looked at, by its place among `seeds`; until `told` says
-/// that nobody waits for the others any more.
+/// that nobody waits for the others any more. `is_left` says the same to the threads that list the folders
+/// meanwhile.
 fn prepare_each(
     seeds: &[Seed],
     data_dir: &Path,
     mut told: impl FnMut(usize, anyhow::Result<Prepared>) -> bool,
+    is_left: impl Fn() -> bool + Send + Sync + 'static,
 ) {
     let mut look = Look::default();
     let read: Vec<_> = seeds.iter().map(read_seed_metainfo).collect();
@@ -64,6 +68,7 @@ fn prepare_each(
             plan(&mut look, seed, meta);
         }
     }
+    look.begin(is_left);
     for (i, (seed, read)) in seeds.iter().zip(read).enumerate() {
         #[cfg(test)]
         slow::wait_for(&seed.folder);
@@ -261,8 +266,9 @@ impl Shared {
     }
 
     /// `prepare` for many torrents, in their order: those of one drive one after another on a
-    /// thread of their own (a hard disk asked two things at once answers both slower), the
-    /// drives at the same time.
+    /// thread of their own, the drives at the same time. Only their folders are listed several at
+    /// once (`look/ahead.rs`): what reads whole files goes one after another on a drive, for a hard
+    /// disk that reads two of them at once does both slower.
     pub(super) async fn prepare_many(&self, seeds: &[Seed]) -> Vec<anyhow::Result<Prepared>> {
         let mut drives: Vec<(PathBuf, Vec<usize>)> = Vec::new();
         for (i, seed) in seeds.iter().enumerate() {
@@ -307,7 +313,10 @@ impl Shared {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let data = self.data_dir.clone();
         tokio::task::spawn_blocking(move || {
-            prepare_each(&seeds, &data, |i, prepared| tx.send((seeds[i].clone(), prepared)).is_ok());
+            // Not a sender of its own: a thread that hangs would keep the lane waiting for one more.
+            let left = tx.downgrade();
+            let told = |i: usize, prepared| tx.send((seeds[i].clone(), prepared)).is_ok();
+            prepare_each(&seeds, &data, told, move || left.upgrade().is_none_or(|tx| tx.is_closed()));
         });
         rx
     }
@@ -687,6 +696,25 @@ pub(super) mod slow {
 
     static WAIT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     static OVER: Condvar = Condvar::new();
+    /// The folders listed so far under those a test watches.
+    static LISTED: Mutex<Vec<(PathBuf, Vec<PathBuf>)>> = Mutex::new(Vec::new());
+
+    /// Notes from now on which folders under `root` are listed.
+    pub(crate) fn watch(root: &Path) {
+        LISTED.lock().push((root.to_owned(), Vec::new()));
+    }
+
+    pub(crate) fn listed(root: &Path) -> Vec<PathBuf> {
+        LISTED.lock().iter().find(|(r, _)| r == root).map(|(_, dirs)| dirs.clone()).unwrap_or_default()
+    }
+
+    /// A folder is about to be listed.
+    pub(crate) fn list(dir: &Path) {
+        if let Some((_, dirs)) = LISTED.lock().iter_mut().find(|(root, _)| dir.starts_with(root)) {
+            dirs.push(dir.to_owned());
+        }
+        wait_for(dir);
+    }
 
     /// The look at this folder stands until the answer is let go.
     pub(crate) struct Busy(PathBuf);

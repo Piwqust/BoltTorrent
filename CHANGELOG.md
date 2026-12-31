@@ -29,6 +29,10 @@ items into the signed update file. -->
 - You can delete the last files of a torrent from the disk, and the torrent stays: stopped, with no files chosen, with its category, tags and history. Tick a
   file later and it downloads again. **Delete from disk…** and **Delete unticked** also work in a torrent with no files chosen
 - **Apply and delete…** beside **Apply** unticks files and deletes them from the disk in one step, after one question
+- A long list opens faster after a start: the folders of its torrents are listed several at once on each drive, and each file
+  is asked about once. With "Seed at once, check each piece on its first upload" on, 300 torrents of 400 small files each all seeded after 4 seconds
+  in our test, not after 18 to 20
+- **Update the torrent…** looks through the files of a large torrent sooner: it lists their folders and no longer asks the disk about each file
 
 ## 2.9.4 — 2026-12-30
 

@@ -378,6 +378,25 @@ fn the_length_on_the_disk_is_asked_under_both_names() {
     }
 }
 
+std::thread_local! {
+    /// The questions of `what_is_at` on this thread.
+    pub(super) static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Issue #205: whether a file is there, its size and its time are one question for each name it may have.
+#[test]
+fn a_look_at_a_file_asks_the_disk_once_for_each_name() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.bin"), b"0123456789").unwrap();
+    std::fs::write(dir.path().join("b.bin.!qB"), b"012").unwrap();
+    let layout = DiskLayout::new(dir.path(), &meta(&["a.bin", "b.bin"]), false, true);
+    let before = ASKED.get();
+    let looks = [0, 1].map(|i| layout.look_on_disk(i).unwrap().unwrap());
+    assert_eq!(ASKED.get() - before, 4);
+    let whole = |name: &str| FileStamp::of_metadata(&std::fs::metadata(dir.path().join(name)).unwrap());
+    assert_eq!(looks.map(|l| l.stamp.unwrap()), [whole("a.bin"), whole("b.bin.!qB")]);
+}
+
 /// Issue #32: a folder that is not there at all (a download moved away, or not begun) holds
 /// no file; a link to a folder that is gone (a junction, a drive mounted on a folder, then
 /// unplugged) or a folder that cannot be asked is an error, never an empty folder.

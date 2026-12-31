@@ -131,8 +131,18 @@ impl Look {
             named.multi_file == old_named.multi_file,
             "One of the two torrents is a single file and the other a folder of files. Add the new one as a separate torrent"
         );
+        let mut disk = look::Look::with_lengths();
+        disk.plan(&was.folder, &old_meta);
+        disk.begin(|| false);
         if was.finished_unix.is_some() {
-            paths::ensure_files_in_place(&was, &old_meta)?;
+            let names = |f: &PreviewFile| crate::disk::names_of(&was.folder.join(joined(&f.path)), &was.endings());
+            let files = old_meta.files.iter();
+            let listed: HashSet<usize> =
+                files.filter(|f| names(f).iter().any(|p| disk.length_of(p).is_some())).map(|f| f.index).collect();
+            // One that is in no list is asked about before it counts as gone.
+            again::ensure_there(&was, &old_meta, |f| {
+                listed.contains(&f.index) || names(f).iter().any(|p| p.try_exists().unwrap_or(false))
+            })?;
         }
         let (old, new) = (Side::of(&old_bytes, rules)?, Side::of(&resolved.bytes, rules)?);
 
@@ -189,7 +199,7 @@ impl Look {
         };
         look.give_names();
         look.leave_deleted();
-        look.see_the_disk()?;
+        look.see_the_disk(&mut disk)?;
         Ok(look)
     }
 
@@ -241,9 +251,12 @@ impl Look {
         crate::disk::apply_deleted(&mut self.meta, &self.deleted);
     }
 
-    fn see_the_disk(&mut self) -> anyhow::Result<()> {
+    /// The files that stay are looked up in the lists of their folders; one that is in none, or has another length
+    /// there, is asked about by itself, and so is the place of each new file. The lengths are looked at once more by the
+    /// first check of the new torrent.
+    fn see_the_disk(&mut self, disk: &mut look::Look) -> anyhow::Result<()> {
         let folder = &self.was.folder;
-        paths::check_output_paths(folder, &self.meta)?;
+        disk.files(folder, &self.meta)?;
         // A file that leaves the torrent stays what it is: nothing is written into it under a name it was given.
         let left: HashMap<PathBuf, usize> =
             self.gone.iter().filter_map(|i| Some((place(self.old_meta.own_path(self.old_file(*i)?)), *i))).collect();
@@ -269,7 +282,9 @@ impl Look {
                 continue;
             }
             let path = self.was.file_folder(*was).join(joined(&file.path));
-            if let Some(length) = on_disk(path) {
+            let names = crate::disk::names_of(&path, &self.meta.endings);
+            let listed = names.iter().find_map(|p| disk.length_of(p)).filter(|length| *length == file.length);
+            if let Some(length) = listed.or_else(|| on_disk(path)) {
                 self.on_disk.insert(*index, length);
             }
         }
@@ -550,7 +565,7 @@ impl Shared {
             ),
             Err(e) => e,
         };
-        self.check_paths_but(&look.was.folder, &look.meta, Some(&look.was.info_hash)).map_err(own)?;
+        self.check_paths_but(&look.was.folder, &look.meta, &look.was.info_hash).map_err(own)?;
         self.ensure_off_parts(&look.was.folder, &look.was.folder, &look.meta)
     }
 
