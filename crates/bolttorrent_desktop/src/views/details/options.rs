@@ -188,10 +188,9 @@ fn follows_to(
 /// Whether the files of `t` are in `base` already, in its own folder if it has one.
 pub(in crate::views) fn lies_in(t: &Torrent, base: &Path) -> bool {
     let there = t.root.as_ref().map_or_else(|| base.to_owned(), |root| base.join(root));
-    let same = |a: &str, b: &str| {
-        a.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(b.trim_end_matches(['\\', '/']))
-    };
-    same(&there.to_string_lossy(), &t.folder)
+    // With either separator: the folders of the demo are those of Windows on every system.
+    let plain = |s: &str| s.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase();
+    plain(&there.to_string_lossy()) == plain(&t.folder)
 }
 
 /// Where the files of `t` go once it is complete, as `Seed::done_folder` has it; None: they stay.
