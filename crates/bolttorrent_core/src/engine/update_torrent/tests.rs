@@ -195,6 +195,7 @@ async fn killed_at_any_step_the_list_has_one_of_the_two() {
 /// What the user set goes along, the counters too. The trackers added by hand stay, those of the old .torrent do not.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn what_was_set_stays() {
+    let _turn = ONE_BY_ONE.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let engine = offline(root);
@@ -297,6 +298,7 @@ async fn a_limit_set_in_the_middle_goes_along() {
 /// With no file chosen none is after it either, and what it had before that is remembered for the new files' indices.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn without_files_it_stays_without_files() {
+    let _turn = ONE_BY_ONE.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let engine = offline(root);
