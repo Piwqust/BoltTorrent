@@ -79,6 +79,10 @@ pub struct AppSettings {
     /// Started when a download finishes; %N name, %F folder, %H info hash.
     #[serde(default)]
     pub run_on_done: Option<String>,
+    /// The program that Play opens films and music in; None: the system's choice. Set in the window only: it is no
+    /// preference of the WebAPI and in no copy of the settings (`player.rs`).
+    #[serde(default)]
+    pub player: Option<String>,
     /// Watch folders; `watch_dir` above is the first of them, for older pages.
     #[serde(default)]
     pub watch_dirs: Vec<String>,
@@ -208,6 +212,7 @@ struct Saved {
     disk_guard: Option<bool>,
     disk_guard_min_gb: Option<u32>,
     run_on_done: Option<String>,
+    player: Option<String>,
     watch_dirs: Option<Vec<String>>,
     schedule: Option<Schedule>,
     rss_refresh_mins: Option<u32>,
@@ -399,6 +404,7 @@ impl AppState {
                 .unwrap_or_else(default_disk_guard_min_gb)
                 .max(1),
             run_on_done: saved.run_on_done,
+            player: saved.player,
             watch_dirs,
             schedule: saved
                 .schedule
@@ -551,6 +557,12 @@ impl AppState {
         {
             crate::notify::check_program(program).map_err(anyhow::Error::msg)?;
         }
+        let player = next.player.map(|p| p.trim().to_owned()).filter(|p| !p.is_empty());
+        if player != cur.player
+            && let Some(player) = &player
+        {
+            crate::player::check_player(player).map_err(anyhow::Error::msg)?;
+        }
         let switch_log = (behaviour.log_file != cur.behaviour.log_file)
             .then(|| {
                 self.logging
@@ -571,6 +583,7 @@ impl AppState {
         cur.notify_adapter = next.notify_adapter;
         let disk_guard_min_gb = next.disk_guard_min_gb.max(1);
         cur.run_on_done = run_on_done;
+        cur.player = player;
         cur.schedule = schedule;
         cur.rss_refresh_mins = next.rss_refresh_mins.clamp(1, MAX_RSS_MINS);
         cur.api_enabled = next.api_enabled;
@@ -598,6 +611,7 @@ impl AppState {
             disk_guard: Some(next.disk_guard),
             disk_guard_min_gb: Some(disk_guard_min_gb),
             run_on_done: cur.run_on_done.clone(),
+            player: cur.player.clone(),
             watch_dirs: Some(cur.watch_dirs.clone()),
             schedule: Some(cur.schedule.clone()),
             rss_refresh_mins: Some(cur.rss_refresh_mins),

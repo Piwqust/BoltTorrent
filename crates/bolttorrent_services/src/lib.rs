@@ -39,6 +39,7 @@ mod remote;
 /// The way of BoltTorrent's own web requests: straight, or the system proxy when asked.
 mod route;
 mod power;
+mod player;
 mod programs;
 mod recent;
 mod rss;
@@ -87,6 +88,7 @@ pub use plugins::{
     PluginSearchPage, PluginSettings, PluginUpdated, PluginsView, PythonState, PythonStatus,
     SavedFilter, SavedTab, SearchPlugin, SearchSession,
 };
+pub use player::check_player;
 pub use qb_import::{QbImported, QbLook, QbLost, QbTake};
 pub use remote::{
     CertTrouble, Remote, RemoteAct, RemoteAdd, RemoteAdded, RemoteAuth, RemoteCan, RemoteCategory,

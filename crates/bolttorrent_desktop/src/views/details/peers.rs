@@ -14,6 +14,7 @@ use crate::{
     api::PeerDetail,
     format::duration,
     i18n::{L, Lf},
+    layout::PeerColumn,
     theme::Palette,
     views::list::viewport::{Lines, line_key},
 };
@@ -73,22 +74,23 @@ pub enum PeerSort {
 }
 
 impl PeerSort {
-    /// Its name in the layout.
-    pub(super) fn width_key(self) -> &'static str {
-        match self {
-            Self::Addr => "peers-address",
-            Self::Client => "peers-client",
-            Self::Progress => "peers-progress",
-            Self::Down => "peers-down",
-            Self::Up => "peers-up",
-            Self::Got => "peers-got",
-            Self::Sent => "peers-sent",
-            Self::Country => "peers-country",
-            Self::Flags => "peers-flags",
-            Self::Relevance => "peers-relevance",
-            Self::Contribution => "peers-contribution",
-            Self::Files => "peers-files",
-        }
+    /// What the table goes by after a press on the heading of `c`.
+    pub(super) fn of(c: PeerColumn) -> Option<Self> {
+        Some(match c {
+            PeerColumn::Addr => Self::Addr,
+            PeerColumn::Client => Self::Client,
+            PeerColumn::Progress => Self::Progress,
+            PeerColumn::Down => Self::Down,
+            PeerColumn::Up => Self::Up,
+            PeerColumn::Got => Self::Got,
+            PeerColumn::Sent => Self::Sent,
+            PeerColumn::Country => Self::Country,
+            PeerColumn::Flags => Self::Flags,
+            PeerColumn::Relevance => Self::Relevance,
+            PeerColumn::Contribution => Self::Contribution,
+            PeerColumn::Files => Self::Files,
+            PeerColumn::Link => return None,
+        })
     }
 }
 

@@ -399,3 +399,167 @@ fn the_next_start_has_the_widths_of_the_files_columns(cx: &mut TestAppContext) {
     assert_eq!(now[1..], usual[1..]);
     std::fs::remove_file(&file).unwrap();
 }
+
+fn peer_table(w: &mut Win) -> crate::layout::PeerTable {
+    w.read(|m| m.prefs.layout.classic.peer_table.clone())
+}
+
+fn press_right(w: &mut Win, selector: &str) {
+    let position = at(w, selector).center();
+    let (button, modifiers) = (MouseButton::Right, Modifiers::none());
+    w.cx.simulate_event(MouseDownEvent { position, button, modifiers, click_count: 1, first_mouse: false });
+    w.cx.simulate_event(MouseUpEvent { position, button, modifiers, click_count: 1 });
+    w.frames(3);
+}
+
+/// The columns of the peers that are drawn, from left to right.
+fn headings(w: &mut Win) -> Vec<crate::layout::PeerColumn> {
+    let mut seen = Vec::new();
+    for c in crate::layout::PeerColumn::ALL {
+        if w.drawn(format!("pane-th-{c:?}").leak()) {
+            seen.push((at(w, &format!("pane-th-{c:?}")).left(), c));
+        }
+    }
+    seen.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    seen.into_iter().map(|x| x.1).collect()
+}
+
+/// Issue #199: a column of the peers is hidden and shown from the menu of the headings, and a heading is dragged to
+/// another place; the lines follow, the next start has it, and one press puts all of it back.
+#[gpui_kit::test]
+fn the_peers_columns_are_hidden_and_moved(cx: &mut TestAppContext) {
+    use crate::layout::PeerColumn as Col;
+    let mut w = on(cx, PaneTab::Peers);
+    w.cx.simulate_resize(gpui_kit::size(px(1900.), px(766.)));
+    w.frames(3);
+    let usual = headings(&mut w);
+    assert_eq!(usual, Col::ALL);
+    press_right(&mut w, "pane-th-Flags");
+    w.click_at("peer-columns-hide");
+    w.frames(3);
+    assert!(!w.drawn("peer-columns") && !headings(&mut w).contains(&Col::Flags));
+    assert!(!peer_table(&mut w).wide, "nothing was put in place");
+
+    // The upload to the left of the client, and the way it was sorted stays.
+    let (from, to) = (at(&mut w, "pane-th-Up").center(), at(&mut w, "pane-th-Client"));
+    w.drag(from, gpui_kit::point(to.left() + px(4.), to.center().y));
+    w.frames(3);
+    let now = headings(&mut w);
+    assert_eq!(now[..4], [Col::Country, Col::Addr, Col::Up, Col::Client], "{now:?}");
+    // Its edge is its right one now, for it stands left of the client.
+    let up = at(&mut w, "pane-th-Up");
+    pull(&mut w, "pane-th-edge-peers-up", 30.);
+    let wider = at(&mut w, "pane-th-Up");
+    assert!((wider.size.width - up.size.width - px(30.)).abs() < px(3.) && wider.left() == up.left(), "{up:?} {wider:?}");
+
+    let file = std::env::temp_dir().join(format!("bt-peer-columns-{}.json", std::process::id()));
+    w.read(|m| m.prefs.save_to(Some(&file))).unwrap();
+    let kept = peer_table(&mut w);
+    assert_eq!(Prefs::load_from(Some(&file)).layout.classic.peer_table, kept);
+    // A file of an older version, and one that somebody wrote nonsense into.
+    for (text, hidden) in [
+        (r#"{"layout":{"classic":{"pane_widths":{"peers-up":90}}}}"#, vec![]),
+        (r#"{"layout":{"classic":{"peer_table":{"columns":["up","what"],"hidden":["addr","flags","flags"]}}}}"#, vec![Col::Flags]),
+    ] {
+        std::fs::write(&file, text).unwrap();
+        let t = Prefs::load_from(Some(&file)).layout.classic.peer_table;
+        assert_eq!((t.columns.len(), t.hidden, t.wide), (Col::ALL.len(), hidden, false));
+    }
+    std::fs::remove_file(&file).unwrap();
+
+    // The button over the table opens the same menu; it stays while columns are ticked. The address stays always.
+    w.click_at("pane-peers-columns");
+    w.frames(3);
+    w.click_at("peer-column-Addr");
+    w.click_at("peer-column-Flags");
+    w.click_at("peer-column-Link");
+    w.frames(3);
+    assert!(w.drawn("peer-columns"));
+    assert_eq!(peer_table(&mut w).hidden, [Col::Link]);
+    w.click_at("peer-columns-reset");
+    w.frames(3);
+    assert!(!w.drawn("peer-columns"));
+    assert_eq!(headings(&mut w), usual);
+    assert!(w.read(|m| m.prefs.layout.classic.pane_widths.is_empty()));
+}
+
+/// Issue #199: in a narrow pane the least needed columns go quietly, as they did, and the button says which. Told to
+/// scroll sideways, or with a column put in place by hand, the table has them all and a thumb that is seen.
+#[gpui_kit::test]
+fn a_narrow_pane_scrolls_the_peers_sideways(cx: &mut TestAppContext) {
+    use crate::layout::PeerColumn as Col;
+    let mut w = on(cx, PaneTab::Peers);
+    w.cx.simulate_resize(gpui_kit::size(px(960.), px(700.)));
+    w.frames(3);
+    let few = headings(&mut w);
+    assert!(!few.contains(&Col::Files) && !w.drawn("pane-wide-thumb"), "{few:?}");
+    w.click_at("pane-peers-columns");
+    w.frames(3);
+    w.click_at("peer-columns-wide");
+    w.keys("escape");
+    w.frames(4);
+    assert!(!w.drawn("peer-columns"), "Esc closes it");
+    let end = at(&mut w, "pane-th-Link");
+    assert!(end.left() > px(960.), "{end:?}");
+    let thumb = at(&mut w, "pane-wide-thumb");
+    assert!(thumb.bottom() <= px(700.) && thumb.size.width < px(900.), "{thumb:?}");
+    // Dragged to the end, the last of them is in sight, over its lines.
+    w.drag(thumb.center(), gpui_kit::point(px(955.), thumb.center().y));
+    w.frames(3);
+    let now = at(&mut w, "pane-th-Link");
+    assert!(now.right() <= px(960.) && now.left() < end.left(), "{now:?}");
+    // The wheel turns the lines, never the columns.
+    let position = now.center();
+    let delta = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(200.)));
+    w.cx.simulate_event(gpui_kit::ScrollEvent { position, delta, ..Default::default() });
+    w.frames(2);
+    assert_eq!(at(&mut w, "pane-th-Link").left(), now.left());
+    // Any column can be as wide as it takes.
+    pull(&mut w, "pane-th-edge-peers-link", 15.);
+    assert!((w.read(|m| m.prefs.layout.classic.pane_widths["peers-link"]) - 79.).abs() < 3.);
+
+    // Off again, and a column that had no room is asked for by hand.
+    w.update_model(|m, cx| m.edit_layout(|l| l.classic.reset_peer_columns(), cx));
+    w.frames(3);
+    assert_eq!(headings(&mut w), few);
+    w.click_at("pane-peers-columns");
+    w.frames(3);
+    w.click_at("peer-column-Files");
+    w.click_at("peer-column-Files");
+    w.frames(3);
+    assert!(peer_table(&mut w).wide && w.drawn("pane-wide-thumb"));
+}
+
+/// A peer that is called back says when across the bar and the speeds: apart, in the widest place, and the cells of
+/// the line stay under their headings.
+#[gpui_kit::test]
+fn a_peer_called_back_says_so_in_any_order_of_the_columns(cx: &mut TestAppContext) {
+    use crate::layout::PeerColumn as Col;
+    let mut w = on(cx, PaneTab::Peers);
+    w.cx.simulate_resize(gpui_kit::size(px(1900.), px(766.)));
+    let call = |w: &mut Win| {
+        let of = (0..200).find_map(|i| w.cx.debug_bounds(format!("pane-call-{i}").leak()));
+        of.expect("nobody is called back")
+    };
+    for name in ["Arch", "Kdenlive", "Godot", "Sintel", "OpenStreetMap"] {
+        let hash = w.download(name);
+        w.update_model(move |m, cx| m.select(Some(hash), cx));
+        w.frames(6);
+        w.click_at("pane-peers-all");
+        w.frames(3);
+        if (0..200).any(|i| w.cx.debug_bounds(format!("pane-call-{i}").leak()).is_some()) {
+            break;
+        }
+        w.click_at("pane-peers-all");
+        w.frames(3);
+    }
+    assert_eq!(call(&mut w).left(), at(&mut w, "pane-th-Progress").left());
+    w.update_model(|m, cx| m.edit_layout(|l| l.classic.peer_table.move_column(Col::Progress, Col::Addr, false), cx));
+    w.frames(3);
+    assert_eq!(call(&mut w).left(), at(&mut w, "pane-th-Down").left(), "two speeds have more room than the bar");
+    w.update_model(|m, cx| {
+        m.edit_layout(|l| [Col::Down, Col::Up].into_iter().for_each(|c| l.classic.peer_table.toggle_column(c)), cx)
+    });
+    w.frames(3);
+    assert_eq!(call(&mut w).left(), at(&mut w, "pane-th-Progress").left());
+}

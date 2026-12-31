@@ -248,6 +248,19 @@
     "addList": ["Trackers to add", "Какие трекеры добавлять"],
     "addListHint": ["One address a line. An empty line starts a backup group, asked when the one before doesn't answer", "По адресу в строке. Пустая строка отделяет запасную группу: к ней обращаются, если не ответила предыдущая"],
     "notTrackerLine": ["Line {n} is not a tracker address: use http://, https:// or udp://", "В строке {n} не адрес трекера: нужен http://, https:// или udp://"],
+    "webList": ["Add trackers from a list on the web", "Добавлять трекеры из списка по ссылке"],
+    "webListWhen": ["The list is downloaded again every 6 hours.", "Список скачивается заново раз в 6 часов"],
+    "webListAddress": ["List address", "Адрес списка"],
+    "webListPlace": ["https://…/trackers.txt", "https://…/trackers.txt"],
+    "webListHint": ["A link to a text file with one tracker a line.", "Ссылка на текстовый файл с трекером в каждой строке."],
+    "webListWrong": ["An http:// or https:// link to a list of trackers", "Нужна ссылка http:// или https:// на список трекеров"],
+    "webListWaits": ["Loads once the network is up.", "Загрузится, когда появится сеть."],
+    "webListFailed": ["Couldn't load it: {e}. BoltTorrent will try again by itself.", "Не удалось загрузить: {e}. BoltTorrent попробует ещё раз сам."],
+    "webListCame": ["Loaded {n} {word}, {when}.", "Загружено: {n} {word}, {when}."],
+    "webListLoad": ["Load now", "Загрузить сейчас"],
+    "justNow": ["just now", "только что"],
+    "minsAgo": ["{mins} min ago", "{mins} мин назад"],
+    "hoursAgo": ["{h} h ago", "{h} ч назад"],
     "appearance": ["Appearance", "Оформление"],
     "appearanceHint": ["For this browser only: a phone and a computer can look different", "Только для этого браузера: на телефоне и на компьютере вид может быть разным"],
     "mode": ["Light or dark", "Светлая или тёмная"],
@@ -419,6 +432,7 @@
   "COUNTS": {
     "torrents": [["torrent", "torrents"], ["торрент", "торрента", "торрентов"]],
     "peers": [["peer", "peers"], ["пира", "пиров", "пиров"]],
-    "peersAre": [["peer", "peers"], ["пир", "пира", "пиров"]]
+    "peersAre": [["peer", "peers"], ["пир", "пира", "пиров"]],
+    "trackers": [["tracker", "trackers"], ["трекер", "трекера", "трекеров"]]
   }
 }

@@ -7,7 +7,7 @@ manage it from a browser, from VueTorrent or a phone app, and Sonarr, Radarr and
 
 [With Docker](#with-docker) · [All of it behind a VPN](#all-of-it-behind-a-vpn) · [On Linux without Docker](#on-linux-without-docker) ·
 [On Windows or a Mac](#on-windows-or-a-mac) · [The password](#the-password) · [From other devices](#from-other-devices) ·
-[Behind a reverse proxy](#behind-a-reverse-proxy) · [Incoming peers](#incoming-peers) · [Options](#options) ·
+[Behind a reverse proxy](#behind-a-reverse-proxy) · [Incoming peers](#incoming-peers) · [Trackers for new downloads](#trackers-for-new-downloads) · [Options](#options) ·
 [How much memory](#how-much-memory) · [What is different from the window](#what-is-different-from-the-window) ·
 [When something goes wrong](#when-something-goes-wrong)
 
@@ -209,6 +209,14 @@ downloads, but peers cannot find you, and seeding is slower. For another port ch
 The number has to be the same inside and outside, because it is the one the trackers are told.
 
 BoltTorrent cannot open the port on the router by itself from a container. Outside Docker it can (**Port forwarding** in the settings).
+
+## Trackers for new downloads
+
+**Settings → Network → Add trackers from a list on the web**, then the address of a text file with one tracker a line, for example
+`https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt`. BoltTorrent fetches the list at once, at every start and every
+6 hours, and adds its trackers to each new download; private torrents keep only their own. The page says how many came and when, or why it
+failed, and **Load now** fetches it again. Your own trackers go into the box above it. In the WebAPI this is `add_trackers_from_url_enabled` and
+`add_trackers_url`.
 
 ## Options
 

@@ -95,6 +95,23 @@ impl Engine {
         Ok((stream, length))
     }
 
+    /// Where file `index` lies when it is whole and nothing is being done with it: a player can open it by itself
+    /// (issue #198). None when in doubt: `stream` reads it then. Asks the disk.
+    pub fn whole_file(&self, hash: &str, index: usize) -> Option<PathBuf> {
+        let sh = &self.shared;
+        let (way, length) = sh.way_to_read(hash, index).ok()?;
+        sh.ensure_not_moving(hash).ok()?;
+        let path = match way {
+            Way::Disk(path) => path,
+            Way::Session { whole: false, .. } => return None,
+            // Its bytes were not all read since they came to be there (issue #32).
+            Way::Session { handle, .. } if handle.unread_files().get(index).is_some_and(|n| *n > 0) => return None,
+            Way::Session { .. } => off_workers(|| self.file_place(hash, index)).ok()?,
+        };
+        let there = off_workers(|| std::fs::metadata(&path)).is_ok_and(|m| m.is_file() && m.len() == length);
+        there.then_some(path)
+    }
+
     /// Before a player is opened: which of `files` it can read now. A download that is not complete is
     /// started for it, as Resume does, with the queue and the limits; one that has these files already
     /// stays as it is. When it can read none, the reason.

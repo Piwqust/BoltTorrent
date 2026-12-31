@@ -8,6 +8,15 @@ in the words of the person using BoltTorrent. What is not released yet stands un
 commit that makes the change; tools/release.ps1 gives it the version and the date. A released version starts with
 its cover and a link to its story (docs/releases), then the items under "###" headings. bolttorrent-sign puts the
 items into the signed update file. -->
+- The page you open in a browser can take trackers for new downloads from a list on the web: **Settings → Network → Add trackers from a list on the
+  web**. It says how many came and when, or why it failed, and **Load now** fetches the list again
+- **Settings → Privacy → Banned peers** has **Unban all** when there is more than one address. **Undo** bans them all again
+- Classic's **Peers** tab: right-click a column heading to hide it or to show others, and drag a heading to move it. The button with three columns
+  over the table opens the same menu and says which columns have no room. With **Scroll sideways, hide nothing**, or once you moved or showed a
+  column yourself, a narrow table keeps them all and has a scroll bar. **Reset the columns** brings the usual ones back
+- **Play in your player** gives a complete file to the player as the file on your disk, no longer as a stream, so jumping to another place depends on
+  your player and your disk alone. In the playlist of a whole torrent the complete files stand by their paths, and the others are still streamed
+- You can choose the player: **Settings → General → File associations → Player**. **The system's choice** goes back to the program your system uses
 
 ## Next
 

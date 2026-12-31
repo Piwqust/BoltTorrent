@@ -95,6 +95,17 @@ pub async fn call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
                 .map_err(|e| super::api::conflict(format!("{e:#}")))?;
             Ok(Reply::ok())
         }
+        // BoltTorrent's own: how the list of `add_trackers_url` came the last time.
+        "trackerList" => {
+            let st = ctx.state.engine.net_extras().status;
+            let age = st.url_fetched_unix.map(|at| super::qb::unix_now().saturating_sub(at));
+            Ok(Reply::json(&json!({ "trackers": st.url_trackers, "age": age, "error": st.url_error })))
+        }
+        "loadTrackerList" => {
+            let trackers = ctx.state.engine.load_tracker_list().await;
+            let trackers = trackers.map_err(|e| super::api::conflict(format!("{e:#}")))?;
+            Ok(Reply::json(&json!({ "trackers": trackers })))
+        }
         name if name.starts_with("vpn") => super::api_vpn::call(ctx, name).await,
         _ => Err(not_found("Endpoint does not exist")),
     }

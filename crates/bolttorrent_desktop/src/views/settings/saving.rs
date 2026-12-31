@@ -131,6 +131,7 @@ carry_fields!(carry_app, AppSettings {
     disk_guard,
     disk_guard_min_gb,
     run_on_done,
+    player,
     watch_dirs,
     schedule,
     rss_refresh_mins,

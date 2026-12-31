@@ -970,6 +970,8 @@ pub struct AppSettings {
     pub disk_guard_min_gb: u32,
     /// Runs when a download finishes: %N name, %F folder, %H info hash.
     pub run_on_done: Option<String>,
+    /// The program that Play opens films and music in; None: the system's choice.
+    pub player: Option<String>,
     pub watch_dirs: Vec<String>,
     pub schedule: Schedule,
     pub rss_refresh_mins: u32,

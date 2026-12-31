@@ -36,6 +36,8 @@ const EDIT: char = '\u{E70F}';
 pub struct Extra {
     /// The peer menu: where it opened and for which peer.
     menu: Option<PeerMenu>,
+    /// The headings of Classic's table of peers: one dragged, their menu (`pane/peer_columns.rs`).
+    pub(super) peer_columns: super::pane::peer_columns::Columns,
     /// The menu of a line of the file list (`delete_files.rs`).
     pub file_menu: Option<super::delete_files::FileMenu>,
     /// Its lines picked for a command on several (`check_files.rs`).
@@ -64,6 +66,7 @@ pub struct Extra {
 impl Extra {
     pub(super) fn leave_window(&mut self, cx: &App) {
         (self.menu, self.file_menu) = (None, None);
+        self.peer_columns.close();
         if let Some(s) = self.source_box.take() {
             self.fill_box = Some(s.read(cx).value().into());
         }

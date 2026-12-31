@@ -66,7 +66,8 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
 ## While it downloads
 
 - Watch a video or listen to audio before it is complete: the pieces it needs come first, seeking works, and there is an
-  `.m3u8` playlist for VLC and similar players. Play starts a paused download by itself; a complete file plays whatever state its torrent is in
+  `.m3u8` playlist for VLC and similar players. Play starts a paused download by itself; a complete file plays whatever state its torrent is in,
+  and your player gets the file itself, not a stream. Which player that is you choose in Settings → General → File associations, or leave to the system
 - Sequential order, or first and last pieces first: for one torrent, in the add dialog, or for every new download in Settings
   → Downloads
 - Each file can be skipped or have a normal or high priority
@@ -257,7 +258,7 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
 
 - Time left, speed, folder and files first; pieces and technical facts last
 - Files with their percent and priority, sorted by any column; in Classic the columns of Files, Peers and Trackers are dragged to the width
-  you like
+  you like, and those of Peers are also hidden and put in another order
 - Peers with client, address, country (DB-IP Lite) and host name if you switch them on, TCP or uTP, encryption,
   progress, the files a peer has, what came from it and went to it, and qBittorrent's flags with a legend. One that dropped
   off says when it is connected to again. A box finds them by address, client, country or flag. Add peers by hand, copy the addresses of those you select, or
@@ -376,7 +377,7 @@ All of it: [VPN](VPN.md).
   also carries DHT and uTP, if it can. RSS feeds, indexers and the search of archive.org go through the same proxy if you turn that on; an
   indexer on this computer is asked directly
 - An IP blocklist from a URL or a file (P2P or eMule format); bans of a peer, an address, a subnet or a range,
-  one or a pasted list, copied or saved as an `ipfilter.dat`
+  one or a pasted list, copied or saved as an `ipfilter.dat`, lifted one by one or all at once
 - Anonymous mode
 - Lock the window with a password, which is then also asked before BoltTorrent quits. Only its hash is kept
 - Saved passwords are encrypted: by Windows (DPAPI), on a Mac with a key from the login keychain

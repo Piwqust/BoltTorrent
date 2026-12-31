@@ -155,3 +155,25 @@ fn a_saved_file_is_pasted_back(cx: &mut TestAppContext) {
     w.tick_until("all are banned", |w| banned(w)[1..] == list);
     assert_eq!(field.value(&mut w.cx), "");
 }
+
+/// Issue #199: a long list is let in again in one press, one save, and one press brings it back.
+#[gpui_kit::test]
+fn all_are_unbanned_at_once_and_back(cx: &mut TestAppContext) {
+    for look in [Look::Classic, Look::Tablo] {
+        let mut w = on_privacy(cx, look);
+        let swarm = w.read(|m| m.backend().swarm());
+        block_on(swarm.set_bans(vec!["10.1.0.1".to_owned()], Vec::new())).unwrap();
+        w.tick_until("one is banned", |w| w.drawn("set-banned-copy"));
+        assert!(!w.drawn("set-unban-all"), "one has its own button");
+        let all: Vec<String> = (2..=150).map(|i| format!("10.1.0.{i}")).collect();
+        block_on(swarm.set_bans(all, Vec::new())).unwrap();
+        w.tick_until("all are banned", |w| banned(w).len() == 150 && w.drawn("set-unban-all"));
+        let before = banned(&mut w);
+        w.scroll_to("set-unban-all");
+        w.click_at("set-unban-all");
+        w.tick_until("all are let in", |w| banned(w).is_empty());
+        w.frames(2);
+        assert!(!w.drawn("set-banned-copy"));
+        w.undo_until("all are banned again", |w| banned(w) == before);
+    }
+}

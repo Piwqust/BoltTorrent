@@ -1954,6 +1954,59 @@ async fn trackers_are_given_to_several_torrents_and_to_new_ones() {
     assert_eq!(addresses(&t, &third).await, [own, "udp://c.example:80/announce", "https://d.example/announce"]);
 }
 
+/// Issue #211: the list from the web is fetched when its address is saved and when the page asks, and the page can say
+/// how that went.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_of_trackers_from_the_web_is_fetched_and_told() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/best.txt", listener.local_addr().unwrap());
+    let body = Arc::new(parking_lot::Mutex::new("udp://a.example:1/announce\n\nudp://b.example:1/announce\n"));
+    let served = body.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let _ = s.read(&mut [0; 4096]).await;
+            let body = *served.lock();
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = s.write_all((head + body).as_bytes()).await;
+        }
+    });
+    let mut t = start_engine(|_| {}, true).await;
+    t.login().await;
+    let none = serde_json::json!({ "trackers": 0, "age": null, "error": null });
+    assert_eq!(t.json("app/trackerList").await, none);
+    assert_eq!(t.post("app/loadTrackerList", &[]).await.0, 409, "there is no address");
+    let set = serde_json::json!({ "add_trackers_from_url_enabled": true, "add_trackers_url": url }).to_string();
+    assert_eq!(t.post("app/setPreferences", &[("json", &set)]).await.0, 200);
+    let mut told = none;
+    for _ in 0..100 {
+        told = t.json("app/trackerList").await;
+        if told["trackers"] == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!((&told["trackers"], &told["error"]), (&Value::from(2), &Value::Null));
+    assert!(told["age"].as_u64().unwrap() < 60);
+    let list = async |t: &T| t.json("app/preferences").await["add_trackers_url_list"].clone();
+    assert_eq!(list(&t).await, "udp://a.example:1/announce\n\nudp://b.example:1/announce");
+
+    *body.lock() = "udp://c.example:1/announce\n";
+    let (status, answer) = t.post("app/loadTrackerList", &[]).await;
+    assert_eq!((status, answer.as_str()), (200, r#"{"trackers":1}"#));
+    assert_eq!(list(&t).await, "udp://c.example:1/announce");
+    // A list with nothing in it is an error, and the one from before stays.
+    *body.lock() = "<html>";
+    assert_eq!(t.post("app/loadTrackerList", &[]).await.0, 409);
+    assert!(t.json("app/trackerList").await["error"].as_str().unwrap().contains("no tracker addresses"));
+    assert_eq!(list(&t).await, "udp://c.example:1/announce");
+    let off = r#"{"add_trackers_from_url_enabled":false}"#;
+    assert_eq!(t.post("app/setPreferences", &[("json", off)]).await.0, 200);
+    assert_eq!(list(&t).await, "");
+    t.state.engine.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn tracker_edits_keep_a_private_air_torrent_reachable() {
     let mut t = start(|_| {}).await;
@@ -2607,6 +2660,67 @@ async fn delete_files_of_a_torrent_that_seeds() {
     let listed = t.json(&format!("torrents/files?hash={hash}")).await;
     assert_eq!(listed[1]["priority"], 1);
     assert!(listed[1]["bolttorrent_deleted"].is_null());
+    t.state.engine.shutdown().await;
+}
+
+/// Issue #198: Play hands a whole file over as the file, and one that is not here yet by its address; the playlist other
+/// devices get has addresses only, and none of it can choose the player.
+#[tokio::test(flavor = "multi_thread")]
+async fn play_opens_whole_files_from_the_disk() {
+    use crate::player::{Play, look};
+    let mut t = start_engine(|_| {}, true).await;
+    t.login().await;
+    let files = [
+        ("one.mkv", vec![1u8; 32 * 1024]),
+        ("sub/two.mp3", vec![2; 32 * 1024]),
+        ("three.mkv", vec![3; 32 * 1024]),
+        ("setup.exe", vec![4; 16 * 1024]),
+    ];
+    let (torrent, hash) = make_folder_torrent("Show", &files);
+    let home = t.dir.path().join("downloads").join("Show");
+    std::fs::create_dir_all(home.join("sub")).unwrap();
+    for (name, data) in files.iter().filter(|f| f.0 != "three.mkv") {
+        std::fs::write(home.join(name), data).unwrap();
+    }
+    let (status, body) = t.add_files(&[("show.torrent", torrent)], &[]).await;
+    assert_eq!(status, 200, "{body}");
+    let state = t.state.clone();
+    until("the files are known", || {
+        state.engine.files(&hash).is_ok_and(|f| f.iter().map(|f| f.have_bytes).sum::<u64>() == 80 * 1024)
+            && state.engine.whole_file(&hash, 0).is_some()
+    })
+    .await;
+    let port = crate::server::start_player(state.clone(), "secret".into()).await.unwrap();
+    *state.streams.lock() = Some(crate::server::Streams { port, token: "secret".into() });
+    let url = |i: usize| format!("http://127.0.0.1:{port}/t/secret/stream/{hash}/{i}");
+
+    assert_eq!(look(&state, &hash, Some(0)).await.unwrap(), Play::File(home.join("one.mkv")));
+    assert_eq!(look(&state, &hash, Some(2)).await.unwrap(), Play::List(format!("#EXTM3U\n{}\n", url(2))));
+    // A program is never opened, however whole it is.
+    assert!(state.engine.whole_file(&hash, 3).is_some());
+    assert_eq!(look(&state, &hash, Some(3)).await.unwrap(), Play::List(format!("#EXTM3U\n{}\n", url(3))));
+    let (one, two) = (home.join("one.mkv"), home.join("sub").join("two.mp3"));
+    let all = format!(
+        "#EXTM3U\n#EXTINF:-1,one.mkv\n{}\n#EXTINF:-1,two.mp3\n{}\n#EXTINF:-1,three.mkv\n{}\n",
+        one.display(),
+        two.display(),
+        url(2)
+    );
+    assert_eq!(look(&state, &hash, None).await.unwrap(), Play::List(all));
+    let served = reqwest::Client::builder().no_proxy().build().unwrap();
+    let served = served.get(format!("http://127.0.0.1:{port}/t/secret/playlist/{hash}.m3u8")).send().await.unwrap();
+    let served = served.text().await.unwrap();
+    assert_eq!(served.matches("http://127.0.0.1").count(), 3, "{served}");
+    assert!(!served.contains("downloads"), "{served}");
+    // Taken away behind the program's back: not a path to nothing.
+    std::fs::remove_file(&one).unwrap();
+    assert_eq!(look(&state, &hash, Some(0)).await.unwrap(), Play::List(format!("#EXTM3U\n{}\n", url(0))));
+
+    // Nobody chooses the player from outside.
+    let set = serde_json::json!({ "player": "C:\\evil.exe", "bolttorrent_player": "C:\\evil.exe" }).to_string();
+    assert_eq!(t.post("app/setPreferences", &[("json", &set)]).await.0, 200);
+    assert_eq!(state.settings.lock().player, None);
+    assert!(!t.get("app/preferences").await.1.contains("player"));
     t.state.engine.shutdown().await;
 }
 

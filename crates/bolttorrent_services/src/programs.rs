@@ -201,7 +201,7 @@ fn check(template: &str, v: &Values) -> Result<Option<(String, Vec<String>)>, St
 
 /// Refuses a program that is a file of a torrent in the list. Asked only where the line says %D:
 /// torrents put their files there, and one named "tools" may bring a "tools\done.exe".
-fn not_brought(engine: &bolttorrent_core::Engine, program: &str) -> Result<(), String> {
+pub(crate) fn not_brought(engine: &bolttorrent_core::Engine, program: &str) -> Result<(), String> {
     // Windows starts "done.bat.exe" for "done.bat", if there is one, and "done.exe" for "done".
     if cfg!(windows) && !program.to_ascii_lowercase().ends_with(".exe") {
         not_brought(engine, &format!("{program}.exe"))?;

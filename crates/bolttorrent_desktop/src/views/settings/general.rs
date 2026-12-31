@@ -381,12 +381,13 @@ impl SettingsView {
         let files = ui::Group::new(L("File associations", "Связь с\u{a0}файлами"))
             .icon("file-input")
             .about(L(
-                "Whether .torrent files and magnet links open in BoltTorrent",
-                "Открываются ли .torrent и magnet-ссылки в BoltTorrent",
+                "Whether .torrent files and magnet links open in BoltTorrent, and which player films open in",
+                "Открываются ли .torrent и magnet-ссылки в BoltTorrent и в\u{a0}каком плеере открываются фильмы",
             ))
             .rows(self.associations(p, window, cx))
             // Only Windows has such a page: elsewhere the switches above are all there is.
-            .rows(cfg!(windows).then_some(default_apps));
+            .rows(cfg!(windows).then_some(default_apps))
+            .rows(self.player_row(app, p, cx));
 
         // ---- Moving in, a copy to keep, starting over
         let words = "backup restore copy transfer move computer резервная копия перенос сохранить восстановить другой компьютер";
@@ -653,6 +654,46 @@ impl SettingsView {
                     }))
             })
             .collect()
+    }
+
+    /// The program Play opens films and music in (issue #198). None in Flatpak: programs outside of its sandbox
+    /// cannot be started from it.
+    fn player_row(&mut self, app: &AppSettings, p: &Palette, cx: &mut Context<Self>) -> Option<ui::Row> {
+        #[cfg(target_os = "linux")]
+        if bolttorrent_core::flatpak::id().is_some() {
+            return None;
+        }
+        let chosen = app.player.clone();
+        let hint = match &chosen {
+            Some(path) => Lf!("Play opens films and music in {path}", "Кнопка «Смотреть» открывает фильмы и\u{a0}музыку в\u{a0}{path}"),
+            None => L(
+                "What Play opens films and music in. Now it is the program your system has for them.",
+                "В\u{a0}чём кнопка «Смотреть» открывает фильмы и\u{a0}музыку. Сейчас это программа, которая назначена для них в\u{a0}системе.",
+            )
+            .to_owned(),
+        };
+        let gone = chosen.as_ref().and_then(|path| self.program_gone(&format!("\"{path}\""), cx));
+        let pick = ui::button("set-player-pick", None, L("Choose a program…", "Выбрать программу…"), p).on_click(
+            cx.listener(|this, _, _, cx| {
+                this.pick_path(false, cx, |this, path, cx| match bolttorrent_services::check_player(&path) {
+                    Ok(()) => this.edit_app(cx, |a| a.player = Some(path)),
+                    Err(why) => this.toast_info(&why, cx),
+                });
+            }),
+        );
+        let back = |this: &mut Self, cx: &mut Context<Self>| this.edit_app(cx, |a| a.player = None);
+        let system = chosen.is_some().then(|| {
+            ui::button("set-player-system", None, L("The system's choice", "Как в\u{a0}системе"), p)
+                .on_click(cx.listener(move |this, _, _, cx| back(this, cx)))
+        });
+        Some(
+            ui::Row::new("set-player", L("Player", "Плеер"))
+                .hint(hint)
+                .keywords("play video film music vlc mpv mpc iina плеер видео фильм музыка смотреть воспроизвести")
+                .warn(gone)
+                .control(div().flex().flex_wrap().justify_end().gap(px(6.)).children(system).child(pick))
+                .changed(chosen.is_some(), cx.listener(move |this, _, _, cx| back(this, cx))),
+        )
     }
 
     /// Asks Windows for `next`; «Отменить» asks it for `prev` again.
