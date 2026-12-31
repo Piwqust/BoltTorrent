@@ -186,7 +186,7 @@ fn follows_to(
 }
 
 /// Whether the files of `t` are in `base` already, in its own folder if it has one.
-fn lies_in(t: &Torrent, base: &Path) -> bool {
+pub(in crate::views) fn lies_in(t: &Torrent, base: &Path) -> bool {
     let there = t.root.as_ref().map_or_else(|| base.to_owned(), |root| base.join(root));
     let same = |a: &str, b: &str| {
         a.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(b.trim_end_matches(['\\', '/']))
@@ -434,6 +434,9 @@ impl DetailsView {
 
     fn save_category(&mut self, t: &Torrent, to: Option<String>, cx: &mut Context<Self>) {
         let mut m = self.edit.meta.clone().unwrap_or_else(|| meta_of(t));
+        if let Some(category) = &to {
+            crate::views::list::category_folder::offer(&self.model, std::slice::from_ref(t), category, cx);
+        }
         m.1 = to;
         self.send_meta(t, m, Field::Category, cx);
     }

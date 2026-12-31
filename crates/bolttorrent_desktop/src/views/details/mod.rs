@@ -32,6 +32,7 @@ mod inputs;
 #[cfg(test)]
 pub(crate) use panel::status_words;
 pub(in crate::views) use share::{action_label, action_text};
+pub(in crate::views) use options::lies_in;
 mod peer_extra;
 mod peers;
 mod peers_picked;

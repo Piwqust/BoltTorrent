@@ -13,6 +13,7 @@ items into the signed update file. -->
 
 - With "Move finished downloads to" on, a finished download goes to the folder of its category when the category has one. Until now all of them went to
   the one folder, whatever their categories said
+- A download filed under a category that has a folder of its own says so when its files stay where they are, and moves them there at a press
 
 ## 2.9.4 — 2026-12-30
 

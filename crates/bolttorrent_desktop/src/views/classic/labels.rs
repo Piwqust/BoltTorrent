@@ -146,7 +146,13 @@ impl ClassicView {
     }
 
     pub(super) fn file_under(&self, list: &[Torrent], to: Option<&str>, cx: &mut Context<Self>) {
-        self.send_metas(filed(list, to), None, cx);
+        let edits = filed(list, to);
+        if let Some(category) = to {
+            let new = |t: &&Torrent| edits.iter().any(|e| e.hash == t.info_hash);
+            let new: Vec<Torrent> = list.iter().filter(new).cloned().collect();
+            crate::views::list::category_folder::offer(&self.model, &new, category, cx);
+        }
+        self.send_metas(edits, None, cx);
     }
 
     pub(super) fn set_tag(&self, list: &[Torrent], tag: &str, on: bool, cx: &mut Context<Self>) {

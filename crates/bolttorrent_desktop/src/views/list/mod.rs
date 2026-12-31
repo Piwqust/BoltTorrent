@@ -8,6 +8,7 @@
 pub(crate) mod actions;
 mod bar;
 pub(crate) mod calm;
+pub(crate) mod category_folder;
 mod header;
 mod columns;
 mod face;

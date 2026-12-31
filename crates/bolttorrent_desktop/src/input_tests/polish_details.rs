@@ -474,3 +474,33 @@ fn the_speed_tab_of_classic_is_about_the_torrent(cx: &mut TestAppContext) {
     w.update_model(|m, cx| m.set_pane_tab(crate::model::PaneTab::Speed, cx));
     w.tick_until("what went out is drawn", |w| w.drawn("panel-bar-29"));
 }
+
+/// Issue #208: a download in manual mode filed under a category that has a folder stayed where it was without a word.
+#[gpui_kit::test]
+fn a_category_with_a_folder_offers_it(cx: &mut TestAppContext) {
+    let mut w = plain(cx, Look::Tablo);
+    w.cx.update(|window, _| window.activate_window());
+    let hash = options(&mut w, "Arch");
+    let offer = |w: &mut Win| {
+        w.read(|m| m.toaster.toasts.iter().find(|t| t.topic == Some("category-folder")).map(|t| (t.id, t.text.clone())))
+    };
+    assert!(!at_the_engine(&mut w, &hash).auto_tmm);
+    w.click_at("to-cat");
+    w.click_at("to-cat-pop-2");
+    w.frames(1);
+    let now = at_the_engine(&mut w, &hash);
+    assert!(!now.folder.starts_with("E:\\Video"), "not before the word: {}", now.folder);
+    let (id, text) = offer(&mut w).expect("it says that the files stay");
+    assert!(text.contains("E:\\Video"), "{text}");
+    w.update_model(|m, cx| m.run_toast_action(id, cx));
+    let h = hash.clone();
+    w.tick_until("the files are there", |w| w.read(|m| m.torrent(&h).unwrap().folder.starts_with("E:\\Video")));
+    // In that folder now: taken out of the category and filed again, there is nothing to offer.
+    w.click_at("to-cat");
+    w.click_at("to-cat-pop-0");
+    w.frames(1);
+    w.click_at("to-cat");
+    w.click_at("to-cat-pop-2");
+    w.frames(1);
+    assert_eq!(offer(&mut w), None);
+}

@@ -1909,28 +1909,32 @@ pub fn to_folder_dialog<V: 'static>(
         return;
     }
     let rx = cx.prompt_for_paths(folder_prompt(None));
-    let api = model.read(cx).backend().files();
     cx.spawn(async move |_: WeakEntity<V>, cx: &mut AsyncApp| {
-        let Some(dir) = picked_folder(rx, &model, cx).await else {
-            return;
-        };
-        let mut errors = Vec::new();
-        for h in &hashes {
-            if let Err(e) = api.move_storage(h, dir.clone()).await {
-                errors.push(e);
-            }
+        if let Some(dir) = picked_folder(rx, &model, cx).await {
+            move_to(&model, hashes, dir, cx).await;
         }
-        let n = hashes.len() - errors.len();
-        let what = L("Couldn't move the files", "Не удалось перенести файлы");
-        let ok = Lf!("Moved {n} to {dir}", "Перенесено в {dir}: {n}");
-        model.update(cx, |m, cx| {
-            if n > 0 {
-                m.note_folder(&dir, cx);
-            }
-            crate::views::list::actions::report(m, what, hashes.len(), &errors, Some(ok), cx)
-        });
     })
     .detach();
+}
+
+/// Moves the downloads' files to `dir`, one after another, and says how that went.
+pub(crate) async fn move_to(model: &Entity<AppModel>, hashes: Vec<String>, dir: String, cx: &mut AsyncApp) {
+    let api = model.read_with(cx, |m, _| m.backend().files());
+    let mut errors = Vec::new();
+    for h in &hashes {
+        if let Err(e) = api.move_storage(h, dir.clone()).await {
+            errors.push(e);
+        }
+    }
+    let n = hashes.len() - errors.len();
+    let what = L("Couldn't move the files", "Не удалось перенести файлы");
+    let ok = Lf!("Moved {n} to {dir}", "Перенесено в {dir}: {n}");
+    model.update(cx, |m, cx| {
+        if n > 0 {
+            m.note_folder(&dir, cx);
+        }
+        crate::views::list::actions::report(m, what, hashes.len(), &errors, Some(ok), cx)
+    });
 }
 
 #[cfg(test)]
