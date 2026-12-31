@@ -11,7 +11,7 @@
 //! (`share::resolve`). Air seeds the owner's own releases: nothing of a category but its name
 //! applies to it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -204,6 +204,14 @@ pub fn incomplete_folder(settings: &EngineSettings, category: Option<&str>) -> O
         }
     }
     global
+}
+
+/// Where a finished download in `category` goes while "Move finished downloads to" is set (`for_all`): the folder the
+/// category or a parent of it has of its own, else that one (issue #208). None: the option is off.
+pub fn completed_folder(categories: &[Category], for_all: Option<&Path>, category: Option<&str>) -> Option<PathBuf> {
+    let for_all = for_all?;
+    let own = category.and_then(|name| crate::adding::category_folder(categories, name, None));
+    Some(own.unwrap_or_else(|| for_all.to_owned()))
 }
 
 /// The category whose masks a new torrent matches first, in the order of the list.

@@ -423,7 +423,7 @@ async fn a_folder_pointed_at_by_hand_stays_put() {
     let out = root.join("done");
     sh.store.lock().settings.move_completed_to = Some(out.clone());
     let seed = sh.seed(&hash).unwrap();
-    assert_eq!(seed.done_folder(Some(&out)), None);
+    assert_eq!(seed.done_folder(&sh.store.lock().settings), None);
     sh.pending_moves.lock().push_back(PendingMove {
         hash: hash.clone(),
         from: there.clone(),

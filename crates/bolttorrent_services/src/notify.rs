@@ -664,15 +664,14 @@ pub fn on_done(state: &Arc<AppState>, e: &Event) {
     if let Some(row) = row {
         crate::alerts::mail_done(state, row);
     }
-    let not_moved = match (row, snap.settings.move_completed_to.as_ref()) {
-        // A direct download stays in the folder that was chosen for it.
-        (Some(t), Some(target))
-            if t.kind == Kind::Intake && t.direct.is_none() && !t.folder.starts_with(target) =>
-        {
-            Some(target.clone())
-        }
-        _ => None,
-    };
+    // A direct download stays in the folder that was chosen for it, and so does one pointed at its folder by hand.
+    let not_moved = row
+        .filter(|t| t.kind == Kind::Intake && t.direct.is_none() && !t.folder_by_hand)
+        .and_then(|t| {
+            let s = &snap.settings;
+            let to = bolttorrent_core::category::completed_folder(&s.categories, s.move_completed_to.as_deref(), t.category.as_deref())?;
+            (!t.folder.starts_with(&to)).then_some(to)
+        });
     // A server has nobody to show anything to, but runs the program.
     if state.mode == crate::state::RunMode::Check || cfg!(test) {
         return;

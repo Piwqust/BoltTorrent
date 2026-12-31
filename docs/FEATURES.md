@@ -177,6 +177,7 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
   button lets them all follow it
 - A category can take new torrents by their name or files, such as “podcast” or `*.mkv`
 - Automatic management: a download lies in its category's folder and moves along when the category changes
+- A folder for finished downloads. A category with a folder of its own sends them there instead
 - Tags, as many as you like. In Classic, drag torrents onto a category or a tag
 
 ## Search

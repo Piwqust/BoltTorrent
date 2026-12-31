@@ -5,7 +5,7 @@
 //! left, by going to another torrent too, and a tick says so. Esc puts back what was there. Only
 //! what moves the files, or takes the torrent off the list (`share.rs`), waits for a word.
 
-use std::{path::PathBuf, rc::Rc, time::Duration};
+use std::{path::{Path, PathBuf}, rc::Rc, time::Duration};
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
@@ -182,11 +182,26 @@ fn follows_to(
         Some(c) => bolttorrent_core::adding::category_folder(&own, c, save)?,
         None => save?.to_owned(),
     };
-    let to = t.root.as_ref().map_or_else(|| base.clone(), |root| base.join(root));
+    (!lies_in(t, &base)).then_some(base)
+}
+
+/// Whether the files of `t` are in `base` already, in its own folder if it has one.
+fn lies_in(t: &Torrent, base: &Path) -> bool {
+    let there = t.root.as_ref().map_or_else(|| base.to_owned(), |root| base.join(root));
     let same = |a: &str, b: &str| {
         a.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(b.trim_end_matches(['\\', '/']))
     };
-    (!same(&to.to_string_lossy(), &t.folder)).then_some(base)
+    same(&there.to_string_lossy(), &t.folder)
+}
+
+/// Where the files of `t` go once it is complete, as `Seed::done_folder` has it; None: they stay.
+fn moves_when_done(t: &Torrent, s: &crate::api::EngineSettings) -> Option<String> {
+    let for_all = s.move_completed_to.as_deref().filter(|_| t.kind == Kind::Intake && !t.finished && !t.folder_by_hand);
+    let own: Vec<_> = s.categories.iter().map(crate::api::Category::to_core).collect();
+    match bolttorrent_core::category::completed_folder(&own, for_all.map(Path::new), t.category.as_deref()) {
+        Some(to) => (!lies_in(t, &to)).then(|| to.display().to_string()),
+        None => t.final_folder.clone(),
+    }
 }
 
 /// A switch beside its words; the whole row takes the press.
@@ -884,8 +899,7 @@ impl DetailsView {
             };
             col = col.child(small(super::rename::file_name_label(), p)).child(line);
         }
-        if let Some(to) = &t.final_folder {
-            // Kept in the folder for incomplete downloads until it is complete.
+        if let Some(to) = self.model.read(cx).snap.as_deref().and_then(|s| moves_when_done(t, &s.settings)) {
             col = col.child(small(
                 &Lf!("When it is complete, it moves to {to}", "Когда загрузится, переедет в {to}"),
                 p,

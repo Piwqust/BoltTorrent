@@ -82,8 +82,7 @@ impl Shared {
                 {
                     return Ok(());
                 }
-                let global = self.store.lock().settings.move_completed_to.clone();
-                let current = seed.done_folder(global.as_ref());
+                let current = seed.done_folder(&self.store.lock().settings);
                 if current.map(std::path::absolute).transpose()? != target
                     || self.moving.lock().contains_key(hash)
                 {

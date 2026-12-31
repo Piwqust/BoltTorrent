@@ -167,10 +167,10 @@ impl Shared {
     /// complete and elsewhere, and only once per folder. Call with `op_lock` held.
     pub(super) fn next_file_move(&self) -> Option<FileMove> {
         let session = self.session(Kind::Intake);
-        let (one_by_one, global, seeds) = {
+        let (one_by_one, seeds) = {
             let store = self.store.lock();
             let one_by_one = store.settings.move_completed_files;
-            let seeds: Vec<Seed> = store
+            let seeds: Vec<(Seed, Option<PathBuf>)> = store
                 .seeds
                 .iter()
                 .filter(|s| {
@@ -178,9 +178,9 @@ impl Shared {
                         && s.finished_unix.is_none()
                         && (s.split.is_some() || (one_by_one && s.final_folder.is_some()))
                 })
-                .cloned()
+                .map(|s| (s.clone(), s.completed_folder(&store.settings)))
                 .collect();
-            (one_by_one, store.settings.move_completed_to.clone(), seeds)
+            (one_by_one, seeds)
         };
         if seeds.is_empty() {
             return None;
@@ -189,7 +189,7 @@ impl Shared {
         let failures = self.placing.files.failures.lock().clone();
         let leftovers: HashSet<String> =
             self.placing.files.leftovers.lock().keys().cloned().collect();
-        for seed in seeds {
+        for (seed, completed) in seeds {
             let hash = &seed.info_hash;
             if self.moving.lock().contains_key(hash)
                 || self.held_moves.lock().contains_key(hash)
@@ -204,9 +204,7 @@ impl Shared {
                     .get(&(hash.clone(), file))
                     .is_some_and(|(next, _)| now < *next)
             };
-            // A folder pointed at by hand is not moved when finished: its files stay there too.
-            let global = global.as_deref().filter(|_| !seed.folder_by_hand);
-            match self.file_move_of(&seed, session.as_ref(), one_by_one, global, &waits)
+            match self.file_move_of(&seed, session.as_ref(), one_by_one, completed.as_deref(), &waits)
             {
                 Ok(Some(job)) => return Some(job),
                 Ok(None) => {}
@@ -222,12 +220,12 @@ impl Shared {
         seed: &Seed,
         session: Option<&Arc<Session>>,
         one_by_one: bool,
-        global: Option<&Path>,
+        completed: Option<&Path>,
         waits: &dyn Fn(Option<usize>) -> bool,
     ) -> anyhow::Result<Option<FileMove>> {
         // Where its files belong once it is finished: where the move then takes it.
-        let base = match (&seed.final_folder, global) {
-            (Some(folder), global) => Some(global.unwrap_or(folder)),
+        let base = match (&seed.final_folder, completed) {
+            (Some(folder), completed) => Some(completed.unwrap_or(folder)),
             // In its own folder, going to the folder for completed downloads at the end: its
             // files go there all at once then, straight from where they are.
             (None, Some(_)) => return Ok(None),

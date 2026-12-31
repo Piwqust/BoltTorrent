@@ -267,8 +267,8 @@ impl SettingsView {
             L("Move finished downloads to", "Переносить готовые загрузки в"),
             s.move_completed_to.clone(),
             L(
-                "A finished download moves here.",
-                "Готовая загрузка переезжает сюда",
+                "A finished download moves here, unless its category has a folder of its own: then it goes there.",
+                "Готовая загрузка переезжает сюда, а\u{a0}если у\u{a0}её категории есть своя папка, то туда",
             ),
             Some(L(
                 "Off: files stay where they were downloaded.",

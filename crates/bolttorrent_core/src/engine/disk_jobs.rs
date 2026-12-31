@@ -434,9 +434,9 @@ impl Shared {
                     _ => {}
                 }
                 if *to_base {
-                    let base = seed.done_folder(settings.move_completed_to.as_ref());
+                    let base = seed.done_folder(settings);
                     job.to = Some(match base {
-                        Some(base) => seed.content_in(meta.is_some_and(|m| m.multi_file), base),
+                        Some(base) => seed.content_in(meta.is_some_and(|m| m.multi_file), &base),
                         None => seed.folder.clone(),
                     });
                 }

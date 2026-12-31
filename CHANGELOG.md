@@ -9,6 +9,11 @@ commit that makes the change; tools/release.ps1 gives it the version and the dat
 its cover and a link to its story (docs/releases), then the items under "###" headings. bolttorrent-sign puts the
 items into the signed update file. -->
 
+## Next
+
+- With "Move finished downloads to" on, a finished download goes to the folder of its category when the category has one. Until now all of them went to
+  the one folder, whatever their categories said
+
 ## 2.9.4 — 2026-12-30
 
 ![BoltTorrent 2.9.4: a new Classic](docs/media/releases/2.9.4/cover.png)

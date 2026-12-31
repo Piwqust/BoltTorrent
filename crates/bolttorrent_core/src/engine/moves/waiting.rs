@@ -89,8 +89,7 @@ impl Shared {
             }
             // Look up the current setting for each item. A copy ahead of it may have
             // taken minutes, during which the user chose a different destination.
-            let global = self.store.lock().settings.move_completed_to.clone();
-            let target = seed.done_folder(global.as_ref()).cloned();
+            let target = seed.done_folder(&self.store.lock().settings);
             if target.is_none() && seed.split.is_none() {
                 // The user does not want it moved any more.
                 self.forget_move_due(hash);

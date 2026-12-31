@@ -967,12 +967,17 @@ impl Seed {
         }
     }
 
-    /// Where it goes once finished, if anywhere: `global`, the folder for completed downloads,
+    /// Where it goes once finished, if anywhere: the folder for completed downloads,
     /// or the folder it was added for while it downloads in the one for incomplete downloads.
+    pub fn done_folder(&self, settings: &EngineSettings) -> Option<PathBuf> {
+        self.completed_folder(settings).or_else(|| self.final_folder.clone())
+    }
+
+    /// The folder for completed downloads as it counts for this one: that of its category wins over the one for all.
     /// A folder pointed at by hand stays where it is.
-    pub fn done_folder<'a>(&'a self, global: Option<&'a PathBuf>) -> Option<&'a PathBuf> {
-        let global = global.filter(|_| !self.folder_by_hand);
-        global.or(self.final_folder.as_ref())
+    pub(crate) fn completed_folder(&self, settings: &EngineSettings) -> Option<PathBuf> {
+        let for_all = settings.move_completed_to.as_deref().filter(|_| !self.folder_by_hand);
+        crate::category::completed_folder(&settings.categories, for_all, self.category.as_deref())
     }
 
     /// The folder for parts of its files left out beside it (issue #180), in the folder it is saved in. A drive is

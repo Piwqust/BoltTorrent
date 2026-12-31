@@ -1018,6 +1018,52 @@ async fn unfinished_download_neither_moves_nor_reports_a_stale_completion() {
     );
 }
 
+/// Issue #208: with a folder for all finished downloads, those of a category that has a folder of its own go into
+/// that one. Both categories of the report ended in the folder for all, and a category made anew changed nothing.
+#[tokio::test]
+async fn finished_downloads_go_to_the_folder_of_their_category() {
+    let (dir, engine, hash) = setup().await;
+    let root = dir.path();
+    let sh = &engine.shared;
+    let mut all = vec![("file", hash, Some("Films"), "films")];
+    for (n, (name, category, to)) in
+        [("series", Some("Series"), "series"), ("old", Some("Films/Old"), "films/Old"), ("plain", Some("Plain"), "out"), ("none", None, "out")]
+            .into_iter()
+            .enumerate()
+    {
+        all.push((name, download(&engine, root, name, n as u8 + 2).await.unwrap(), category, to));
+    }
+    let categories = [("Films", Some(root.join("films"))), ("Series", Some(root.join("series"))), ("Films/Old", None), ("Plain", None)];
+    engine.set_categories(categories.map(|(name, folder)| Category::new(name, folder)).to_vec()).await.unwrap();
+    sh.store.lock().settings.move_completed_to = Some(root.join("out"));
+    for (name, hash, category, _) in &all {
+        fs::write(root.join("in").join(name), b"data").unwrap();
+        {
+            let mut store = sh.store.lock();
+            let seed = store.find_mut(hash).unwrap();
+            (seed.finished_unix, seed.category) = (Some(2), category.map(str::to_owned));
+        }
+        sh.pending_moves.lock().push_back(PendingMove {
+            hash: hash.clone(),
+            from: root.join("in"),
+            finished_unix: 2,
+            done_event: false,
+        });
+    }
+    sh.run_pending_moves().await;
+    for (name, hash, _, to) in &all {
+        assert_eq!(sh.seed(hash).unwrap().folder, root.join(to), "{name}");
+        assert!(root.join(to).join(name).is_file(), "{name}");
+    }
+
+    // Without a folder for all, the folder of a category moves nothing by itself: that is automatic mode.
+    let mut settings = sh.store.lock().settings.clone();
+    let seed = sh.seed(&all[0].1).unwrap();
+    assert_eq!(seed.done_folder(&settings), Some(root.join("films")));
+    settings.move_completed_to = None;
+    assert_eq!(seed.done_folder(&settings), None);
+}
+
 /// Quitting waits for the move that runs, not for all those behind it: they are made after the
 /// next start.
 #[tokio::test]
