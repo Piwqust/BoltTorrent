@@ -237,6 +237,12 @@ impl SettingsView {
             );
             let save = ui::button("set-banned-save", Some("file"), L("Save to a file…", "Сохранить в файл…"), p)
                 .on_click(cx.listener(move |this, _, _, cx| this.save_bans(of_file.list.clone(), cx)));
+            // One call for all of them, and one more with «Отменить».
+            let all = bans.clone();
+            let unban = (n > 1).then(|| {
+                ui::button("set-unban-all", Some("x"), L("Unban all", "Разблокировать всех"), p)
+                    .on_click(cx.listener(move |this, _, _, cx| this.unban(all.list.clone(), cx)))
+            });
             g = g.row(
                 ui::Row::new("set-banned-all", L("The whole list", "Весь список"))
                     .hint(Lf!(
@@ -244,8 +250,8 @@ impl SettingsView {
                         "Адресов и диапазонов: {n}. Файл в формате ipfilter.dat, для списка выше или другой программы",
                         n = fmt_num(n as u64),
                     ))
-                    .keywords("ban banned export copy save ipfilter dat блокировка экспорт скопировать сохранить")
-                    .control(div().flex().flex_wrap().justify_end().gap(px(6.)).child(copy).child(save)),
+                    .keywords("ban banned unban clear export copy save ipfilter dat блокировка экспорт скопировать сохранить разблокировать очистить")
+                    .control(div().flex().flex_wrap().justify_end().gap(px(6.)).child(copy).child(save).children(unban)),
             );
         }
         let folds = n > BANS_SHOWN + 2;

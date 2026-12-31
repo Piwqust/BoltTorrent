@@ -10,6 +10,7 @@ its cover and a link to its story (docs/releases), then the items under "###" he
 items into the signed update file. -->
 - The page you open in a browser can take trackers for new downloads from a list on the web: **Settings → Network → Add trackers from a list on the
   web**. It says how many came and when, or why it failed, and **Load now** fetches the list again
+- **Settings → Privacy → Banned peers** has **Unban all** when there is more than one address. **Undo** bans them all again
 
 ## 2.9.4 — 2026-12-30
 
