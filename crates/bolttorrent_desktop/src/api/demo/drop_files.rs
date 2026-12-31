@@ -75,10 +75,7 @@ impl State {
             .filter(|i| asked.contains(i) && !t.deleted(*i))
             .collect();
         anyhow::ensure!(!files.is_empty(), "Choose the files to delete");
-        anyhow::ensure!(
-            (0..t.files.len() as u32).any(|i| t.chosen(i) && !asked.contains(&i)),
-            "At least one file must stay. To delete all of them, remove the torrent with its files"
-        );
+        let none_chosen = !(0..t.files.len() as u32).any(|i| t.chosen(i) && !asked.contains(&i));
         let is_there = |i: &u32| rows[*i as usize].have_bytes > 0;
         #[cfg(test)]
         let is_there = |i: &u32| is_there(i) && !super::FOLDERS_GONE.get();
@@ -86,7 +83,7 @@ impl State {
         let on_disk = files.len() - not_there.len();
         let sum = |of: fn(&FileRow) -> u64| files.iter().map(|i| of(&rows[*i as usize])).sum();
         let (bytes, have): (u64, u64) = (sum(|f| f.length), sum(|f| f.have_bytes));
-        let kept_bytes = if files.len() > 1 { (3 << 20).min(have / 2) } else { 0 };
+        let kept_bytes = if files.len() > 1 && !none_chosen { (3 << 20).min(have / 2) } else { 0 };
         Ok(FileDeletion {
             files: files.into_iter().map(|i| i as usize).collect(),
             bytes,
@@ -95,6 +92,7 @@ impl State {
             freed_bytes: if on_disk > 0 { have - kept_bytes } else { 0 },
             kept_bytes: if on_disk > 0 { kept_bytes } else { 0 },
             to_bin: to_bin && on_disk > 0,
+            none_chosen,
         })
     }
 
@@ -112,6 +110,10 @@ impl State {
         let t = self.find(h)?;
         t.dropped.left.retain(|i| !gone.contains(i));
         t.dropped.gone.extend(&gone);
+        if let Some((_, had)) = t.before_none.as_deref_mut() {
+            let all = 0..t.files.len() as u32;
+            had.get_or_insert_with(|| all.collect()).retain(|i| !gone.contains(i));
+        }
         let prio = self.prio.entry(h.to_owned()).or_default();
         for i in gone {
             prio.insert(i, Priority::Skip);

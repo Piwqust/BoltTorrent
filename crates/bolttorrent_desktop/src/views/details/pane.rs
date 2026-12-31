@@ -204,6 +204,7 @@ impl DetailsView {
         }
 
         self.peers_wide_w = None;
+        let mut files_head = None;
         let body = match tab {
             _ if t.direct.is_some() && !super::direct::has_tab(tab) => Self::no_tab_of_a_file(&p),
             PaneTab::General if t.direct.is_some() => {
@@ -225,7 +226,11 @@ impl DetailsView {
             }
             PaneTab::Trackers => self.render_trackers(&t, window, &p, cx),
             PaneTab::Peers => self.render_peer_table(&t, &p, window, cx),
-            PaneTab::Files => self.render_files(&t, window, &p, cx),
+            PaneTab::Files => {
+                let (head, lines) = self.render_files(&t, window, &p, cx);
+                files_head = head;
+                lines
+            }
             PaneTab::Speed if self.model.read(cx).prefs.charts.pane_all => {
                 self.render_speed(&p, window, cx)
             }
@@ -241,10 +246,10 @@ impl DetailsView {
                 .into_any_element(),
         };
         let footer = (tab == PaneTab::Files)
-            .then(|| self.render_files_apply(&t, &p, cx))
+            .then(|| self.render_files_apply(&t, window, &p, cx))
             .flatten();
         let head = self.log_head(&p, window, cx);
-        // The files' header stays at the top while their lines scroll under it.
+        // In a pane too low for all that stands over the files, their header alone stays while they scroll.
         let pinned = (tab == PaneTab::Files)
             .then(|| self.files_pinned_head(&t, window, &p, cx))
             .flatten();
@@ -256,34 +261,34 @@ impl DetailsView {
         // Tabs are switched often: the new one is simply there (the owner's rule: no motion
         // on tab switches).
         let body = div().child(body).into_any_element();
+        let scrolls = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .col()
+            .child(
+                div()
+                    .id("pane-c")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .key_scroll(&self.scroll)
+                    .pb(px(16.))
+                    .child(body),
+            )
+            .children(pinned)
+            .children(crate::views::dialogs::scroll_thumb(&self.scroll, p.line_2))
+            .children(sideways)
+            .children(self.log_newest(&p, cx));
+        let scrolls = if tab == PaneTab::Files { self.files_area(files_head, scrolls, cx) } else { scrolls };
         div()
             .id("pane")
             .size_full()
             .col()
             .text_size(theme::fs(12.5))
             .children(head)
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .col()
-                    .child(
-                        div()
-                            .id("pane-c")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .key_scroll(&self.scroll)
-                            .pb(px(16.))
-                            .child(body),
-                    )
-                    .children(pinned)
-                    .children(crate::views::dialogs::scroll_thumb(&self.scroll, p.line_2))
-                    .children(sideways)
-                    .children(self.log_newest(&p, cx)),
-            )
+            .child(scrolls)
             .children(footer)
             .into_any_element()
     }

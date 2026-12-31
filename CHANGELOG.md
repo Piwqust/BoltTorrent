@@ -23,6 +23,12 @@ items into the signed update file. -->
 - With "Move finished downloads to" on, a finished download goes to the folder of its category when the category has one. Until now all of them went to
   the one folder, whatever their categories said
 - A download filed under a category that has a folder of its own says so when its files stay where they are, and moves them there at a press
+- The buttons over the files (**Delete unticked**, **Rename files…**, the tick for all of them, the search) stay in sight while the list scrolls. In a very
+  low pane they still scroll away, so that there is room for the files
+- Parts of files left out, kept for the files beside them, take less room: an end that was never downloaded takes none on a drive that can do it (NTFS, ext4). Those that are there already stay as they are
+- You can delete the last files of a torrent from the disk, and the torrent stays: stopped, with no files chosen, with its category, tags and history. Tick a
+  file later and it downloads again. **Delete from disk…** and **Delete unticked** also work in a torrent with no files chosen
+- **Apply and delete…** beside **Apply** unticks files and deletes them from the disk in one step, after one question
 
 ## 2.9.4 — 2026-12-30
 

@@ -45,6 +45,7 @@ use super::{
 };
 
 pub(in crate::views::details) use tree::FileTree;
+pub(super) use bar::HeadRoom;
 use tree::{Line, Ticked, TreeCtx};
 use lines::{file_share, scale};
 use cells::{
@@ -240,13 +241,15 @@ impl DetailsView {
         out.extend(node.files.iter().map(|f| Line::File(f, depth)));
     }
 
+    /// What stands over the lines, when it stays in sight while they scroll (issue #203), and what scrolls. In a
+    /// pane too low for both, all of it scrolls ([`HeadRoom`]).
     pub(super) fn render_files(
         &mut self,
         t: &Torrent,
         window: &mut Window,
         p: &Palette,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> (Option<AnyElement>, AnyElement) {
         self.ensure_inputs(window, cx);
         let q_box = self.inputs.as_ref().map(|i| i.files_q.clone());
         if std::mem::take(&mut self.clear_files_q)
@@ -267,15 +270,8 @@ impl DetailsView {
         self.group_files(&q, order, hold);
         let (Some(rows), Some(sel), Some(file_tree)) = (&self.files, &self.sel, &self.file_tree)
         else {
-            return div()
-                .pt(px(14.))
-                .px(px(16.))
-                .pb(px(20.))
-                .child(ui::note(
-                    L("Loading the file list…", "Загружаем список файлов…"),
-                    p,
-                ))
-                .into_any_element();
+            let note = ui::note(L("Loading the file list…", "Загружаем список файлов…"), p);
+            return (None, div().pt(px(14.)).px(px(16.)).pb(px(20.)).child(note).into_any_element());
         };
         let editable = t.kind == Kind::Intake;
         let any_media = file_tree.media;
@@ -399,14 +395,21 @@ impl DetailsView {
                 }
             }))
             .child(tree);
-        div()
-            .pt(px(4.))
-            .col()
-            .child(tools)
-            .children(columns)
-            .child(tree)
-            .children(self.file_menu_layer(t, &cols, window, p, cx))
-            .into_any_element()
+        let head = div().relative().flex_shrink_0().col().pt(px(4.)).child(tools).children(columns);
+        let head = head.child(self.files_room.measure_head(cx.entity_id()));
+        let body = div().col();
+        let (head, body) = if self.files_room.stays() {
+            // Classic's columns have a line under them; Tablo's bar gets one while lines are cut off under it.
+            let cut = compact && self.scroll.offset().y < px(0.);
+            let head = head.when(compact, |d| {
+                d.border_b_1().border_color(if cut { p.line } else { gpui_kit::transparent_black() })
+            });
+            (Some(head.into_any_element()), body)
+        } else {
+            (None, body.child(head))
+        };
+        let menu = self.file_menu_layer(t, &cols, window, p, cx);
+        (head, body.child(tree).children(menu).into_any_element())
     }
 
     /// Classic's columns in the pane as it is now. The name takes as much as the longest one asks for, or what

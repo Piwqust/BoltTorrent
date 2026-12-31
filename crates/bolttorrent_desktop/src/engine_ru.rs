@@ -1096,14 +1096,7 @@ const SAYS: &[(&str, &str)] = &[
     ("Choose the files to delete", "Выберите файлы, которые нужно удалить"),
     ("There is no file {} in this torrent", "Файла {} в этой раздаче нет"),
     ("These files are deleted already", "Эти файлы уже удалены"),
-    (
-        "At least one file must stay. To delete all of them, remove the torrent with its files",
-        "Хотя бы один файл должен остаться. Чтобы удалить все, уберите раздачу вместе с файлами",
-    ),
-    (
-        "No file of this download is chosen, so it stands and none can be deleted alone. Tick a file that is to stay first, or remove the torrent with its files",
-        "В этой раздаче не выбран ни один файл, она стоит, и удалить файлы по отдельности нельзя. Сначала отметьте файл, который останется, или уберите раздачу вместе с файлами",
-    ),
+    ("{} was never downloaded by this torrent", "{} эта раздача никогда не скачивала"),
     ("{} is a file of \"{}\" too", "{} нужен ещё и раздаче «{}»"),
     ("{} is a file of \"{}\" now", "{} теперь принадлежит раздаче «{}»"),
     ("{} is not a plain file", "{} — не обычный файл"),

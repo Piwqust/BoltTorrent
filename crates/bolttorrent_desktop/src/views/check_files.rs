@@ -45,8 +45,8 @@ fn failed() -> &'static str {
     L("Couldn't check the files", "Не удалось проверить файлы")
 }
 
-/// Whether chosen files of `t` can be checked now: it is in its session, and neither moved nor
-/// read whole at this time.
+/// Whether chosen files of `t` can be checked now: it is in its session, which one with no file chosen is not,
+/// and neither moved nor read whole at this time.
 pub fn can_check(t: &Torrent) -> bool {
     match t.state {
         StateName::Moving
@@ -55,7 +55,7 @@ pub fn can_check(t: &Torrent) -> bool {
         | StateName::WaitingAdapter
         | StateName::WaitingNetwork => false,
         StateName::Checking => t.check_waits(),
-        _ => true,
+        _ => !t.no_files,
     }
 }
 

@@ -237,13 +237,19 @@ async fn air_keeps_its_rule() {
     assert_eq!(w.seed().only_files, None);
 }
 
-/// Which pieces it has nobody knows while it stands out of its session: a file is deleted alone only once
-/// something is chosen, and the refusal says so.
+/// Left out before its session looked at it after a start: what is here is known by its saved pieces.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn with_nothing_chosen_no_file_is_deleted_alone() {
-    let mut w = World::new(PACK).await;
+async fn what_is_here_is_known_before_it_is_opened() {
+    let mut w = World::listed(PACK, Default::default()).await;
+    std::fs::create_dir_all(w.home()).unwrap();
+    std::fs::write(w.home().join("b.bin"), w.data("b.bin")).unwrap();
+    w.open().await;
+    w.settle().await;
+    let had = have(&w);
+    assert!(had[1] > 0);
+    w.close().await;
+    w.engine_again();
     choose(&w, &[]).await;
-    let refused = w.refused(&[PACK[0].0]).await;
-    assert!(refused.contains("Tick a file that is to stay"), "{refused}");
+    assert_eq!(have(&w), had);
     w.close().await;
 }

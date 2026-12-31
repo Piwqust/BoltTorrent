@@ -139,7 +139,8 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
 - **Use existing folder…** points a torrent at a folder that already has its files, under any name. They are checked by
   reading only, and nothing in the old folder is touched
 - Delete some files of a torrent from the disk and go on seeding the rest: from a file's menu, or with **Delete unticked**
-  over the list, which is there while unticked files are still on the disk
+  over the list, which is there while unticked files are still on the disk. **Apply and delete…** unticks and deletes in one step.
+  When all of them are deleted, the torrent stays in the list with its category, tags and history
 - From a file's menu on the Files tab, **Show in folder** opens the file manager with that file selected. A folder has **Open folder**
 - Check a whole torrent again (**Check files** over the list does it too), or only the files you pick: one film of a huge torrent is checked
   quickly. BoltTorrent offers to cut off what is extra at the end of a file

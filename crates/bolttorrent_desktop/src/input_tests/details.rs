@@ -551,12 +551,25 @@ fn classics_header_orders_the_files(cx: &mut TestAppContext) {
     assert_eq!(kept(&mut w), order(FileKey::Left, false));
     w.click_at("ft-th-Name");
     assert_eq!(kept(&mut w), FileOrder::default(), "the names from A");
-    // Scrolled down the list, the header stays at the top of the pane, and still orders.
+    // Scrolled down the list, the header stays where it is, and still orders.
     let before = w.cx.debug_bounds("ft-th-Name").unwrap();
+    scroll_files(&mut w);
+    assert_eq!(w.cx.debug_bounds("ft-th-Name"), Some(before));
+    w.click_at("ft-th-Size");
+    assert_eq!(kept(&mut w), order(FileKey::Size, false), "the header orders");
+    // A seed's files have no priority and nothing left: no such columns.
+    pane(&mut w, PaneTab::Files, |t| t.kind == Kind::Air && t.name.starts_with("Blender"));
+    w.tick_until("the seed's header is drawn", |w| w.drawn("ft-th-Size"));
+    assert!(!w.drawn("ft-th-Priority") && !w.drawn("ft-th-Left"));
+}
+
+/// The wheel over the lines of the files, down.
+fn scroll_files(w: &mut Win) {
+    let line = w.cx.debug_bounds("ft-line-0").expect("the lines are drawn");
     for _ in 0..4 {
         w.cx.simulate_event(gpui_kit::ScrollEvent {
-            position: point(before.center().x, before.bottom() + px(40.)),
-            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-80.))),
+            position: line.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-40.))),
             modifiers: Modifiers::none(),
             touch_phase: gpui_kit::TouchPhase::Moved,
             source: gpui_kit::ScrollSource::Pointer,
@@ -564,20 +577,49 @@ fn classics_header_orders_the_files(cx: &mut TestAppContext) {
         w.settle();
     }
     w.frames(2);
-    // The header over the lines went up out of the pane: the one drawn last is the pinned one,
-    // at the pane's top, under its tabs.
-    // It rose by what stood above it (the hint and the filter, about 90 px), not by all the
-    // pane scrolled (some 170 px): scrolled with the lines it would stand above the pane, under
-    // the torrents' table.
-    let pinned = w.cx.debug_bounds("ft-th-Name").unwrap();
-    assert!(pinned.top() < before.top(), "the lines scrolled: {before:?} → {pinned:?}");
-    assert!(before.top() - pinned.top() < px(120.), "{before:?} → {pinned:?}");
-    w.click_at("ft-th-Size");
-    assert_eq!(kept(&mut w), order(FileKey::Size, false), "the pinned header orders");
-    // A seed's files have no priority and nothing left: no such columns.
-    pane(&mut w, PaneTab::Files, |t| t.kind == Kind::Air && t.name.starts_with("Blender"));
-    w.tick_until("the seed's header is drawn", |w| w.drawn("ft-th-Size"));
-    assert!(!w.drawn("ft-th-Priority") && !w.drawn("ft-th-Left"));
+}
+
+/// Issue #203: what stands over the files stays while they scroll, and is there to press.
+#[gpui_kit::test]
+fn the_bar_over_the_files_stays_while_they_scroll(cx: &mut TestAppContext) {
+    for look in [Look::Classic, Look::Tablo] {
+        let mut w = open(cx, look);
+        w.cx.simulate_resize(gpui_kit::size(px(1200.), px(700.)));
+        match look {
+            Look::Classic => pane(&mut w, PaneTab::Files, lessons),
+            Look::Tablo => column(&mut w, DetailsTab::Files, lessons),
+        };
+        w.tick_until("the files are drawn", |w| w.drawn("ft-line-0"));
+        let at = |w: &mut Win, what: &'static str| w.cx.debug_bounds(what).unwrap().top();
+        let (bar, line) = (at(&mut w, "ft-all"), at(&mut w, "ft-line-0"));
+        scroll_files(&mut w);
+        assert_eq!(at(&mut w, "ft-all"), bar, "{look:?}");
+        assert!(!w.drawn("ft-line-0") || at(&mut w, "ft-line-0") < line, "{look:?}: the lines scrolled");
+        w.click_at("dt-rename-files");
+        w.tick_until("the names open", |w| w.read(|m| m.dialogs.rename_files.is_some()));
+    }
+}
+
+/// In a pane that would show next to no file under it, it scrolls away and the columns' names stay.
+#[gpui_kit::test]
+fn in_a_low_pane_the_bar_over_the_files_scrolls_away(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Classic);
+    w.update_model(|m, _| m.prefs.layout.classic.pane_h = crate::layout::PANE_MIN);
+    pane(&mut w, PaneTab::Files, lessons);
+    w.tick_until("the files are drawn", |w| w.drawn("ft-line-0"));
+    w.frames(2);
+    let at = |w: &mut Win, what: &'static str| w.cx.debug_bounds(what).unwrap().top();
+    let (bar, names) = (at(&mut w, "ft-all"), at(&mut w, "ft-th-Name"));
+    scroll_files(&mut w);
+    // The names went up to the pane's top, where the bar was.
+    let now = at(&mut w, "ft-th-Name");
+    assert!(now < names && now >= bar - px(20.), "{bar:?} {names:?} {now:?}");
+    let bar_now = at(&mut w, "ft-all");
+    assert!(bar_now < bar - px(26.), "{bar:?} {bar_now:?}");
+    // With room again it is back, without a line moving but by what the pane grew.
+    w.update_model(|m, _| m.prefs.layout.classic.pane_h = 400.);
+    w.frames(3);
+    assert!(at(&mut w, "ft-all") < at(&mut w, "ft-th-Name") && at(&mut w, "ft-th-Name") - at(&mut w, "ft-all") < px(60.));
 }
 
 fn checking(t: &Torrent) -> bool {

@@ -108,13 +108,10 @@ pub(in crate::engine) fn rebuild(
             .write(true)
             .create_new(true)
             .open(&unfinished)?;
-        #[cfg(windows)]
-        librqbit::storage::filesystem::mark_file_sparse(&dst);
-        dst.set_len(length)?;
+        disk::set_hollow(&dst, length)?;
         for (at, offset, len) in [(0, 0, kept.head), (kept.head, length - kept.tail, kept.tail)] {
             src.seek(SeekFrom::Start(at))?;
-            dst.seek(SeekFrom::Start(offset))?;
-            let copied = std::io::copy(&mut (&mut src).take(len), &mut dst)?;
+            let copied = disk::copy_hollow(&mut src, &mut dst, offset, len)?;
             ensure!(copied == len, "what was kept of it is not all there");
         }
         dst.flush()?;

@@ -6,7 +6,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs::{File, OpenOptions},
-    io::{Read as _, Seek as _, SeekFrom, Write as _},
+    io::{Seek as _, SeekFrom, Write as _},
     path::{Path, PathBuf},
 };
 
@@ -53,7 +53,7 @@ pub(super) struct Entry {
     /// It had no file under its name when this began (issue #191).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gone: bool,
-    /// Nor were its ends in the folder for parts: nothing of it is kept.
+    /// Nothing of it is kept: nor were its ends in the folder for parts, or no file that stays is chosen (issue #201).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lost: bool,
 }
@@ -131,12 +131,12 @@ fn copy_ends(from: &Path, side: &Path, kept: &KeptEnds, ranges: &[(u64, u64, u64
             .write(true)
             .create_new(true)
             .open(&unfinished)?;
-        dst.set_len(kept.stored())?;
+        // An end that was never downloaded, a hole there, takes no room here either (issue #209).
+        disk::set_hollow(&dst, kept.stored())?;
         for &(offset, at, len) in ranges {
             let there = len.min(has.saturating_sub(offset));
             src.seek(SeekFrom::Start(offset))?;
-            dst.seek(SeekFrom::Start(at))?;
-            let copied = std::io::copy(&mut (&mut src).take(there), &mut dst)?;
+            let copied = disk::copy_hollow(&mut src, &mut dst, at, there)?;
             ensure!(copied == there, "the file got shorter meanwhile");
         }
         dst.flush()?;
@@ -168,11 +168,29 @@ pub(super) struct Outcome {
     pub have: Option<Vec<u8>>,
     /// Every file still chosen is whole; None when that is not known.
     pub complete: Option<bool>,
+    /// How much of each file is there by those pieces.
+    pub left: Option<Vec<u64>>,
     /// The deleted files, of this and of earlier deletions, whose small file is still of use.
     sides: BTreeSet<usize>,
 }
 
+/// How much of each file, by index, lies in the pieces `have` names.
+pub(super) fn bytes_had(layout: &TorrentLayout, have: &[u8]) -> Vec<u64> {
+    let piece = u64::from(layout.piece_length);
+    let of = |index: usize| {
+        let file = &layout.files[index];
+        let (start, end) = (file.offset_in_torrent, file.offset_in_torrent + file.len);
+        let pieces = layout.pieces_of_file(index).filter(|p| has(have, *p));
+        pieces.map(|p| end.min((u64::from(p) + 1) * piece) - start.max(u64::from(p) * piece)).sum()
+    };
+    (0..layout.files.len()).map(of).collect()
+}
+
 impl Record {
+    pub fn id(&self) -> anyhow::Result<librqbit::dht::Id20> {
+        self.hash.parse().map_err(|e| anyhow::anyhow!("{e}"))
+    }
+
     /// Looks at the disk after the deletion, whatever stopped it. `have`: the pieces the torrent
     /// had before. Changes nothing, and may be asked again and again.
     pub fn outcome(&self, seed: &Seed, have: Option<Vec<u8>>) -> anyhow::Result<Outcome> {
@@ -259,14 +277,16 @@ impl Record {
                     .all(|i| layout.pieces_of_file(i).all(is_whole)),
             );
         }
+        out.left = after.as_ref().map(|have| bytes_had(&layout, have));
         out.have = after;
         Ok(out)
     }
 
     /// The deletion is in the list: what no file needs any more goes, then the folders left
     /// empty behind the files that are gone, then the record. Nothing here can fail for good:
-    /// a small file that stays takes little room, and the next deletion sweeps it.
-    pub fn clean(&self, data: &Path, outcome: &Outcome) {
+    /// a small file that stays takes little room, and the next deletion sweeps it. `own`: the folder of the files
+    /// goes too once it is empty.
+    pub fn clean(&self, data: &Path, outcome: &Outcome, own: bool) {
         sweep_sides(&self.home, &self.hash, |index| outcome.sides.contains(&index));
         let mut by_folder: HashMap<&Path, Vec<PathBuf>> = HashMap::new();
         for file in self.files.iter().filter(|f| outcome.gone.contains_key(&f.index)) {
@@ -274,6 +294,12 @@ impl Record {
         }
         for (folder, rels) in by_folder {
             disk::remove_empty_parents(folder, &rels);
+        }
+        for folder in self.files.iter().map(|f| &f.folder).chain([&self.home]).filter(|_| own) {
+            // Never a link to one: that is somebody's.
+            if std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()) {
+                let _ = std::fs::remove_dir(folder);
+            }
         }
         self.forget(data);
     }

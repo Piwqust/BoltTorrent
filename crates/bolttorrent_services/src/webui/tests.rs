@@ -2628,10 +2628,6 @@ async fn delete_files_of_a_torrent_that_seeds() {
     assert_eq!(ask("0|7").await.0, 409);
     assert_eq!(t.post("torrents/deleteFiles", &[("hash", hash)]).await.0, 400);
     assert_eq!(t.get(&format!("torrents/deleteFiles?hash={hash}&id=1")).await.0, 405);
-    let (status, body) = ask("0|1|2").await;
-    assert_eq!(status, 409, "{body}");
-    assert!(body.contains("At least one file must stay"), "{body}");
-    assert!(folder.join("b.bin").exists());
 
     let (status, body) = ask("1").await;
     let said: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -2660,6 +2656,19 @@ async fn delete_files_of_a_torrent_that_seeds() {
     let listed = t.json(&format!("torrents/files?hash={hash}")).await;
     assert_eq!(listed[1]["priority"], 1);
     assert!(listed[1]["bolttorrent_deleted"].is_null());
+
+    // Every file (issue #201): the torrent stays, with none chosen.
+    let (status, body) = loop {
+        let (status, body) = ask("0|1|2").await;
+        if !body.contains("are being checked") {
+            break (status, body);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    assert_eq!(status, 200, "{body}");
+    assert!(!folder.exists(), "the folder made for it goes with them");
+    let listed = t.json("torrents/info").await;
+    assert_eq!((&listed[0]["hash"], &listed[0]["stop_reason"]), (&serde_json::json!(hash), &serde_json::json!("no_files")), "{listed}");
     t.state.engine.shutdown().await;
 }
 

@@ -7,6 +7,8 @@ mod carried;
 mod endings;
 #[path = "drop_files_tests/gone.rs"]
 mod gone;
+#[path = "drop_files_tests/none_left.rs"]
+mod none_left;
 #[path = "drop_files_tests/undo.rs"]
 mod undo;
 
@@ -498,11 +500,9 @@ async fn a_file_goes_and_its_neighbours_stay_whole() {
     assert_eq!(tree(&w.home()), left);
     assert!(w.seed().deleted_files.contains_key(&b));
 
-    // A second time there is nothing to delete, and all of them cannot go.
+    // A second time there is nothing to delete.
     let error = w.refused(&["b.bin"]).await;
     assert!(error.contains("deleted already"), "{error}");
-    let error = w.refused(&["a.bin", "b.bin", "c.bin"]).await;
-    assert!(error.contains("At least one file must stay"), "{error}");
     w.close().await;
 }
 

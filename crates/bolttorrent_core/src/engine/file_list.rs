@@ -144,6 +144,7 @@ impl Shared {
 
     /// Changes the files a download fetches. Call with `op_lock` held.
     async fn select_files(&self, hash: &str, mut files: Vec<usize>) -> anyhow::Result<()> {
+        self.finish_drop_of_none(hash).await?;
         if files.is_empty() {
             return self.leave_all_out(hash).await;
         }
@@ -205,6 +206,10 @@ impl Shared {
                 have = stats.file_progress;
             }
             self.take_out(&session, &handle).await?;
+        }
+        if have.is_empty() {
+            // Its session had not looked yet.
+            have = self.have_by_saved_pieces(seed).await;
         }
         let left = self.edit_seed(hash, |seed| {
             seed.leave_all_out(have);

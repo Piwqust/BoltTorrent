@@ -378,6 +378,11 @@ impl Shared {
             };
             let prepared = if fresh.is_some() { None } else { prepared };
             let seed = fresh.as_ref().unwrap_or(seed);
+            if seed.has_no_files() {
+                // All it had went with that.
+                self.loaded(&seed.info_hash);
+                return;
+            }
             let attached = match prepared {
                 Some(Ok(prepared)) => {
                     self.attach_prepared(session, seed, prepared, peers, recheck)

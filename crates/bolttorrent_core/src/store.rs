@@ -627,6 +627,17 @@ pub struct BeforeNone {
 }
 
 impl BeforeNone {
+    /// The files `goes` names are none it had. `all`: every file of the torrent.
+    pub(crate) fn leave_out(&mut self, all: impl Iterator<Item = usize>, goes: impl Fn(usize) -> bool) {
+        let mut files = self.files.take().unwrap_or_else(|| all.collect());
+        files.retain(|index| !goes(*index));
+        if files.is_empty() {
+            // Nothing is left of what was finished.
+            self.finished_unix = None;
+        }
+        self.files = Some(files);
+    }
+
     /// How much of a file is on the disk, as far as is known.
     pub(crate) fn have_of(&self, index: usize, length: u64) -> u64 {
         let chosen = self.files.as_ref().is_none_or(|files| files.contains(&index));
@@ -1025,13 +1036,17 @@ impl Seed {
         self.only_files = had.files;
         self.finished_unix = had.finished_unix;
         self.forced = had.forced;
-        self.set_pause_reason(had.pause_reason);
+        // Also when none of the files it had is left: it is given others in the same step.
+        self.put_pause_reason(had.pause_reason);
     }
 
     /// The one place where a torrent starts, waits or stops. One with no file chosen stays paused,
     /// whatever is asked.
     pub(crate) fn set_pause_reason(&mut self, reason: Option<PauseReason>) {
-        let reason = if self.has_no_files() { Some(PauseReason::Manual) } else { reason };
+        self.put_pause_reason(if self.has_no_files() { Some(PauseReason::Manual) } else { reason });
+    }
+
+    fn put_pause_reason(&mut self, reason: Option<PauseReason>) {
         self.pause_reason = reason;
         self.paused = reason.is_some();
         self.session_paused = reason == Some(PauseReason::Session);

@@ -198,6 +198,8 @@ pub struct DetailsView {
     file_tree: Option<files::FileTree>,
     /// The rows of the files, the peers and the trackers as they were measured.
     file_lines: Lines,
+    /// Whether what stands over the files stays while they scroll.
+    files_room: files::HeadRoom,
     peer_lines: Lines,
     tracker_lines: Lines,
 
@@ -385,6 +387,7 @@ impl DetailsView {
             trackers_focus: cx.focus_handle(),
             file_tree: None,
             file_lines: Lines::default(),
+            files_room: Default::default(),
             peer_lines: Lines::default(),
             tracker_lines: Lines::default(),
             peer_sort: PeerSort::Up,

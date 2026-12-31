@@ -509,8 +509,9 @@ impl DiskLayout {
         };
         if let Some(kept) = place.kept {
             // Both ends have their place in it from the start: `length_on_disk` goes by its size.
+            // An end that is never downloaded takes no room (issue #209).
             if file.metadata()?.len() < kept.stored() {
-                file.set_len(kept.stored())?;
+                set_hollow(&file, kept.stored())?;
             }
             if !place.apart {
                 hide_kept_folder(place.folder());
