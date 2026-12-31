@@ -805,15 +805,16 @@ impl DetailsView {
             rounds.push(folder_btn(h.clone(), cx));
             // While it waits for a way out of its trouble there is nothing to play, and the check may help.
             let stuck = matches!(act, MainAct::Mend | MainAct::Rest);
-            rounds.push(if t.kind == Kind::Intake && playable && !stuck {
+            if t.kind == Kind::Intake && playable && !stuck {
                 let tip = match act {
                     MainAct::Pause => L("Play while it downloads", "Смотреть, пока качается"),
                     _ => L("Play in your player", "Смотреть в плеере"),
                 };
-                play_btn(h.clone(), tip, cx)
-            } else {
-                check_btn(h.clone(), cx)
-            });
+                rounds.push(play_btn(h.clone(), tip, cx));
+            } else if !t.no_files {
+                // With no file chosen it is out of its session: a check is refused.
+                rounds.push(check_btn(h.clone(), cx));
+            }
         }
 
         let whole = match act {
