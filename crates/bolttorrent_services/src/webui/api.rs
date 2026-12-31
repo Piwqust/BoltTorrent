@@ -183,6 +183,7 @@ const POST_ONLY: &[&str] = &[
     "app/setCookies",
     "app/sendTestEmail",
     "app/importSettings",
+    "app/loadTrackerList",
     "app/vpnUse",
     "app/vpnOff",
     "app/vpnUndo",

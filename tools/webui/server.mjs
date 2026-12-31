@@ -53,7 +53,8 @@ function world(lang, view) {
     lang, view, signed: !["login", "door"].includes(view), rid: 0, files: {}, trackers: {}, limits: { dl_limit: 0, up_limit: 0, alt_dl_limit: 2048 * KB, alt_up_limit: 512 * KB }, quiet: false,
     torrents: view === "empty" ? {} : torrents(many), categories: { Linux: {}, "Films and series": { ratio_limit: 2 } }, tags: ["iso", "private", "work"], calls: [],
     vpn: vpnsOf(),
-    prefs: { locale: lang, save_path: "D:\\Downloads", max_active_downloads: 3, max_ratio_enabled: true, max_ratio: 2, listen_port: 51413, dht: true, lsd: true, upnp: true, add_stopped_enabled: false, add_trackers_enabled: true, add_trackers: "udp://open.example.net:1337/announce\n\nhttps://backup.example.org/announce", web_ui_username: "admin", bolttorrent_one_time_password: view === "onetime" },
+    webList: { trackers: 20, age: 7500, error: null },
+    prefs: { locale: lang, save_path: "D:\\Downloads", max_active_downloads: 3, max_ratio_enabled: true, max_ratio: 2, listen_port: 51413, dht: true, lsd: true, upnp: true, add_stopped_enabled: false, add_trackers_enabled: true, add_trackers: "udp://open.example.net:1337/announce\n\nhttps://backup.example.org/announce", add_trackers_from_url_enabled: true, add_trackers_url: "https://lists.example.org/trackers_best.txt", web_ui_username: "admin", bolttorrent_one_time_password: view === "onetime" },
   };
 }
 const filesOf = (w, h) => (w.files[h] ||= SERIES.test(w.torrents[h].name)
@@ -89,6 +90,7 @@ const READS = {
   "app/version": () => "v5.3.1",
   "app/preferences": (w) => w.prefs,
   "app/vpn": (w) => w.vpn,
+  "app/trackerList": (w) => w.webList,
   "app/windowLook": () => ({ tablo_dark: "graphite", tablo_light: "chalk", tablo_accent: "#e4f21a" }),
   "sync/maindata": (w) => ({ rid: ++w.rid, full_update: true, torrents: w.torrents, categories: w.categories, tags: w.tags, server_state: state(w) }),
   "torrents/properties": (w, q) => { const x = w.torrents[q.get("hash")]; return x && { save_path: `${x.save_path}\\${x.name}`, total_size: x.size, pieces_have: Math.round(x.size * x.progress / 4 / MB), pieces_num: Math.round(x.size / 4 / MB), piece_size: 4 * MB, total_uploaded: x.uploaded, total_downloaded: x.size * x.progress, share_ratio: x.ratio, creation_date: now() - 400 * DAY, comment: "https://example.org/about" }; },
@@ -120,6 +122,7 @@ const WRITES = {
   "torrents/searchDht": (w, p) => Object.fromEntries(p.get("hashes").split("|").map((h) => [h, { result: "too_soon", wait_secs: 9 }])),
   "torrents/add": (w, p) => { const name = decodeURIComponent((p.get("urls") || "").match(/dn=([^&\n]+)/)?.[1] || "New torrent").replaceAll("+", " "), stop = p.get("stopped") === "true", i = Object.keys(w.torrents).length + 100; w.torrents[HASH(i)] = { ...Object.values(torrents())[1], name, category: p.get("category") || "", tags: "", state: stop ? "stoppedDL" : "downloading", stop_reason: stop ? "user" : "", progress: 0.001, dlspeed: stop ? 0 : 3.4 * MB, eta: 930, added_on: now() }; },
   "app/setPreferences": (w, p) => { const j = JSON.parse(p.get("json")); Object.assign(w.prefs, j); if (j.web_ui_password || j.web_ui_username) w.signed = false; delete w.prefs.web_ui_password; },
+  "app/loadTrackerList": (w) => { w.webList = { trackers: 21, age: 0, error: null }; return { trackers: 21 }; },
   "app/vpnUse": (w, p) => { w.vpnWas = structuredClone(w.vpn); through(w.vpn, p.get("way")); },
   "app/vpnOff": (w) => { w.vpnWas = structuredClone(w.vpn); through(w.vpn, null); },
   "app/vpnUndo": (w) => { w.vpn = w.vpnWas; },

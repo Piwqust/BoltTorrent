@@ -129,6 +129,30 @@ impl Engine {
         self.on_rt(async move { sh.set_net_extras(settings).await })
     }
 
+    /// Fetches the tracker list from the web now, without waiting for its hour; how many trackers it has.
+    pub fn load_tracker_list(&self) -> impl Future<Output = anyhow::Result<usize>> + Send + 'static + use<> {
+        let sh = self.shared.clone();
+        self.on_rt(async move {
+            let url = sh.list_wanted().ok_or_else(|| anyhow!("There is no address of a tracker list"))?;
+            let session = sh.require_session(Kind::Intake)?;
+            tokio::select! {
+                loaded = sh.load_tracker_list(&session, &url) => loaded,
+                _ = sh.shutdown.cancelled() => Err(anyhow!("Engine stopped")),
+            }
+        })
+    }
+
+    /// The trackers of the list from the web as they were fetched last, an empty line between its groups; empty
+    /// while the list is off or was never here.
+    pub fn web_tracker_list(&self) -> String {
+        let wanted = self.shared.list_wanted();
+        let list = self.shared.extras.url_trackers.lock();
+        match &*list {
+            Some((url, tiers)) if wanted.as_deref() == Some(url) => tiers_text(tiers),
+            _ => String::new(),
+        }
+    }
+
     /// TCP ports of the app's own servers (the Web UI) forwarded on the router with UPnP and
     /// NAT-PMP, like Intake's port: only while Intake's port forwarding is on, and never
     /// through a router behind Air's adapter. An empty list removes them.
@@ -326,6 +350,43 @@ impl Shared {
             && (self.extras.url_trackers.lock().as_ref()).is_none_or(|(url, _)| *url != net.add_trackers_url)
     }
 
+    /// The address of the list that is wanted now.
+    fn list_wanted(&self) -> Option<String> {
+        let store = self.store.lock();
+        let net = &store.settings.net;
+        (net.add_trackers_url_enabled && !net.add_trackers_url.is_empty()).then(|| net.add_trackers_url.clone())
+    }
+
+    /// Fetches the list from `url` and keeps it; how many trackers it has. What came for an address that is no
+    /// longer the wanted one is thrown away.
+    async fn load_tracker_list(self: &Arc<Self>, session: &Arc<Session>, url: &str) -> anyhow::Result<usize> {
+        let fetched = fetch_tracker_list(session, url).await;
+        ensure!(self.list_wanted().as_deref() == Some(url), "The address of the tracker list was changed meanwhile");
+        let tiers = match fetched {
+            Ok(tiers) => tiers,
+            Err(e) => {
+                let why = sanitize(&format!("{e:#}"));
+                tracing::warn!("Could not load the tracker list: {why}");
+                self.extras.status.lock().url_error = Some(why.clone());
+                return Err(anyhow!(why));
+            }
+        };
+        let count = tiers.iter().map(Vec::len).sum();
+        tracing::info!("Tracker list loaded: {count} tracker(s)");
+        if let Err(e) = keep_copy(&self.data_dir, url, &tiers) {
+            tracing::warn!("Could not save a copy of the tracker list: {e:#}");
+        }
+        *self.extras.url_trackers.lock() = Some((url.to_owned(), tiers));
+        // Beside the caller: it may have to wait for a long command.
+        let to = self.clone();
+        tokio::spawn(async move { to.give_the_list().await });
+        let mut status = self.extras.status.lock();
+        status.url_trackers = count;
+        status.url_fetched_unix = Some(unix_now());
+        status.url_error = None;
+        Ok(count)
+    }
+
     /// The list came: the downloads added before it get its trackers, as they would have.
     async fn give_the_list(&self) {
         // An add holds it from its look at the list until the download is in the store, so nothing
@@ -487,33 +548,17 @@ async fn run(sh: Weak<Shared>, shutdown: CancellationToken) {
             && tokio::time::Instant::now() >= next_url_fetch
         {
             // A server that does not answer must not hold the program when it quits (issue #78).
-            let fetched = tokio::select! {
-                fetched = fetch_tracker_list(session, url) => fetched,
+            let loaded = tokio::select! {
+                loaded = shared.load_tracker_list(session, url) => loaded,
                 _ = shutdown.cancelled() => break,
             };
             next_url_fetch = tokio::time::Instant::now()
-                + match fetched {
-                    Ok(tiers) => {
-                        let count = tiers.iter().map(Vec::len).sum();
-                        tracing::info!("Tracker list loaded: {count} tracker(s)");
-                        if let Err(e) = keep_copy(&shared.data_dir, url, &tiers) {
-                            tracing::warn!("Could not save a copy of the tracker list: {e:#}");
-                        }
-                        *shared.extras.url_trackers.lock() = Some((url.clone(), tiers));
-                        // Beside this loop: it may have to wait for a long command.
-                        let to = shared.clone();
-                        tokio::spawn(async move { to.give_the_list().await });
-                        let mut status = shared.extras.status.lock();
-                        status.url_trackers = count;
-                        status.url_fetched_unix = Some(unix_now());
-                        status.url_error = None;
+                + match loaded {
+                    Ok(_) => {
                         url_misses = 0;
                         URL_REFRESH
                     }
-                    Err(e) => {
-                        let why = sanitize(&format!("{e:#}"));
-                        tracing::warn!("Could not load the tracker list: {why}");
-                        shared.extras.status.lock().url_error = Some(why);
+                    Err(_) => {
                         let wait = url_retry(url_misses, !shared.waits_for_list());
                         url_misses += 1;
                         wait
@@ -874,14 +919,17 @@ fn url_retry(misses: u32, have_one: bool) -> Duration {
     Duration::from_secs(10).saturating_mul(1 << misses.min(8)).min(URL_RETRY)
 }
 
+fn tiers_text(tiers: &[Vec<String>]) -> String {
+    tiers.iter().map(|t| t.join("\n")).collect::<Vec<_>>().join("\n\n")
+}
+
 fn copy_header(url: &str) -> String {
     format!("# {url}\n")
 }
 
 /// Keeps a list that was fetched for the next start.
 fn keep_copy(data_dir: &Path, url: &str, tiers: &[Vec<String>]) -> anyhow::Result<()> {
-    let tiers: Vec<String> = tiers.iter().map(|t| t.join("\n")).collect();
-    let text = copy_header(url) + &tiers.join("\n\n") + "\n";
+    let text = copy_header(url) + &tiers_text(tiers) + "\n";
     crate::store::write_atomic(&data_dir.join(URL_COPY), text.as_bytes())
 }
 

@@ -222,6 +222,12 @@ and changes nothing.
 
 qBittorrent's `max_active_checking_torrents` is 1 to 4 here.
 
+### The tracker list from the web
+
+`add_trackers_from_url_enabled` and `add_trackers_url` are qBittorrent's, and `add_trackers_url_list` is the list as it came last. `app/trackerList` tells
+how that went: the number of `trackers`, the `age` in seconds (null before the first answer) and the `error` of the last try, or null.
+`app/loadTrackerList` (`POST`) fetches it now, waits for it and returns the number of `trackers`, or says why it failed (409).
+
 ### The VPN
 
 `app/vpn` returns what **Settings → VPN** shows: `ways`, those in use first, and whether the VPN can be turned off (`can_leave`) and

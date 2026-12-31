@@ -1954,6 +1954,59 @@ async fn trackers_are_given_to_several_torrents_and_to_new_ones() {
     assert_eq!(addresses(&t, &third).await, [own, "udp://c.example:80/announce", "https://d.example/announce"]);
 }
 
+/// Issue #211: the list from the web is fetched when its address is saved and when the page asks, and the page can say
+/// how that went.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_of_trackers_from_the_web_is_fetched_and_told() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/best.txt", listener.local_addr().unwrap());
+    let body = Arc::new(parking_lot::Mutex::new("udp://a.example:1/announce\n\nudp://b.example:1/announce\n"));
+    let served = body.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let _ = s.read(&mut [0; 4096]).await;
+            let body = *served.lock();
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = s.write_all((head + body).as_bytes()).await;
+        }
+    });
+    let mut t = start_engine(|_| {}, true).await;
+    t.login().await;
+    let none = serde_json::json!({ "trackers": 0, "age": null, "error": null });
+    assert_eq!(t.json("app/trackerList").await, none);
+    assert_eq!(t.post("app/loadTrackerList", &[]).await.0, 409, "there is no address");
+    let set = serde_json::json!({ "add_trackers_from_url_enabled": true, "add_trackers_url": url }).to_string();
+    assert_eq!(t.post("app/setPreferences", &[("json", &set)]).await.0, 200);
+    let mut told = none;
+    for _ in 0..100 {
+        told = t.json("app/trackerList").await;
+        if told["trackers"] == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!((&told["trackers"], &told["error"]), (&Value::from(2), &Value::Null));
+    assert!(told["age"].as_u64().unwrap() < 60);
+    let list = async |t: &T| t.json("app/preferences").await["add_trackers_url_list"].clone();
+    assert_eq!(list(&t).await, "udp://a.example:1/announce\n\nudp://b.example:1/announce");
+
+    *body.lock() = "udp://c.example:1/announce\n";
+    let (status, answer) = t.post("app/loadTrackerList", &[]).await;
+    assert_eq!((status, answer.as_str()), (200, r#"{"trackers":1}"#));
+    assert_eq!(list(&t).await, "udp://c.example:1/announce");
+    // A list with nothing in it is an error, and the one from before stays.
+    *body.lock() = "<html>";
+    assert_eq!(t.post("app/loadTrackerList", &[]).await.0, 409);
+    assert!(t.json("app/trackerList").await["error"].as_str().unwrap().contains("no tracker addresses"));
+    assert_eq!(list(&t).await, "udp://c.example:1/announce");
+    let off = r#"{"add_trackers_from_url_enabled":false}"#;
+    assert_eq!(t.post("app/setPreferences", &[("json", off)]).await.0, 200);
+    assert_eq!(list(&t).await, "");
+    t.state.engine.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn tracker_edits_keep_a_private_air_torrent_reachable() {
     let mut t = start(|_| {}).await;

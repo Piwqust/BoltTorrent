@@ -636,6 +636,42 @@ const checks = {
     assert.equal(box.value, "udp://a.example:1/a");
   },
 
+  // Issue #211.
+  async "the trackers from a list on the web have a switch, an address and how it went"() {
+    const p = page(three(), { prefs: { add_trackers_from_url_enabled: false, add_trackers_url: "" } });
+    let list = { trackers: 0, age: null, error: null };
+    p.server.answers = { get "app/trackerList"() { return list; } };
+    await p.settle(); await p.click("Settings");
+    const d = p.dialog(), last = () => JSON.parse(p.calls.filter(([c]) => c === "app/setPreferences").at(-1)[1].json);
+    const box = d.querySelectorAll("input").find((i) => i.attrs["aria-label"] === "List address"), row = box.closest(".opt"), on = d.querySelectorAll("label.opt").find((l) => /list on the web/.test(l.textContent)).querySelector("input");
+    assert.ok(row.hidden);
+    on.checked = true; await fire(on, "change"); await p.settle();
+    assert.deepEqual(last(), { add_trackers_from_url_enabled: true });
+    assert.ok(!row.hidden);
+    assert.match(row.textContent, /one tracker a line/);
+    assert.ok(p.button("Load now").disabled, "there is no address yet");
+    const type = async (v) => { box.value = v; await fire(box, "change"); await p.settle(); }, before = p.calls.length;
+    await type("lists.example/best.txt");
+    assert.match(row.textContent, /An http:\/\/ or https:\/\/ link/);
+    assert.equal(p.calls.length, before, "a wrong address goes nowhere");
+    await type(" https://lists.example/best.txt ");
+    assert.deepEqual(last(), { add_trackers_url: "https://lists.example/best.txt" });
+    assert.match(row.textContent, /once the network is up/);
+    // The server fetches it by itself, the page asks how it went.
+    list = { trackers: 1, age: 130, error: null };
+    await p.wait(700);
+    assert.match(row.textContent, /Loaded 1 tracker, 2 min ago/);
+    list = { trackers: 20, age: 2, error: null };
+    await p.click("Load now");
+    assert.equal(p.calls.at(-1)[0], "app/loadTrackerList");
+    assert.match(row.textContent, /Loaded 20 trackers, just now/);
+    list = { trackers: 20, age: 7200, error: "404 Not Found" };
+    p.server.status = { "app/loadTrackerList": 409 };
+    await p.click("Load now");
+    assert.match(row.textContent, /Couldn't load it: 404 Not Found\. BoltTorrent will try again/);
+    assert.ok(!p.button("Load now").disabled, "it can be tried again");
+  },
+
   async "the name and the password of the page are set in its settings"() {
     const p = page(three(), { prefs: { bolttorrent_one_time_password: true } });
     await p.settle();

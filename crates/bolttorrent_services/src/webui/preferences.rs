@@ -75,7 +75,7 @@ fn fixed(state: &AppState, s: &EngineSettings) -> Map<String, Value> {
         "confirm_torrent_deletion",
         "confirm_torrent_recheck",
     ];
-    const EMPTY: &[&str] = &["add_trackers_url_list", "web_ui_api_key", "current_interface_address"];
+    const EMPTY: &[&str] = &["web_ui_api_key", "current_interface_address"];
     const NUMBERS: &[(&str, u64)] = &[
         ("upnp_lease_duration", 0),
         ("async_io_threads", 10),
@@ -112,6 +112,8 @@ fn fixed(state: &AppState, s: &EngineSettings) -> Map<String, Value> {
         // The password was made for this run (issue #35): the page offers to set one that stays.
         ("bolttorrent_one_time_password", json!(one_time)),
         ("scan_dirs", scan_dirs::tell(&state.settings.lock(), &s.adding)),
+        // The list of `add_trackers_url` as it came last. Only told: a client that sends it back changes nothing.
+        ("add_trackers_url_list", json!(state.engine.web_tracker_list())),
         ("proxy_bittorrent", json!(proxied)),
         ("proxy_peer_connections", json!(proxied)),
         ("current_interface_name", {

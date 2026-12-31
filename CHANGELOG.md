@@ -8,6 +8,8 @@ in the words of the person using BoltTorrent. What is not released yet stands un
 commit that makes the change; tools/release.ps1 gives it the version and the date. A released version starts with
 its cover and a link to its story (docs/releases), then the items under "###" headings. bolttorrent-sign puts the
 items into the signed update file. -->
+- The page you open in a browser can take trackers for new downloads from a list on the web: **Settings → Network → Add trackers from a list on the
+  web**. It says how many came and when, or why it failed, and **Load now** fetches the list again
 
 ## 2.9.4 — 2026-12-30
 

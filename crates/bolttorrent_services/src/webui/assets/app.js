@@ -502,9 +502,37 @@ function vpnPart(first) {
   show(); watch();
   return el("section", { "data-part": "vpn" }, el("h3", {}, "VPN"), card);
 }
+// The trackers from a list on the web, as in the window (settings/netx.rs): its switch, its address, and how it came the last
+// time (`first`, `app/trackerList`), asked for again while it is on screen.
+function webListRows(P, send, sw, first) {
+  let v = first || {}, busy = false, wrong = false;
+  const ago = (mins) => (mins < 1 ? t("justNow") : mins < 60 ? t("minsAgo", { mins }) : t("hoursAgo", { h: Math.floor(mins / 60) }));
+  const say = el("small", { role: "status" }), show = () => {
+    const bad = wrong || (P.add_trackers_url && v.error);
+    row.hidden = !P.add_trackers_from_url_enabled; now.disabled = busy || wrong || !P.add_trackers_url;
+    put(say, wrong ? t("webListWrong") : !P.add_trackers_url ? t("webListHint") : v.error ? t("webListFailed", { e: v.error }) : typeof v.age === "number" ? t("webListCame", { n: v.trackers, word: form("trackers", v.trackers), when: ago(Math.floor(v.age / 60)) }) : t("webListWaits"));
+    say.classList.toggle("red", !!bad); address.classList.toggle("bad", wrong); box.setAttribute("aria-invalid", String(wrong));
+  };
+  const load = async () => { const x = await get("app/trackerList"); v = x; show(); }, soon = () => setTimeout(() => load().catch(() => {}), 700);
+  const watch = () => setTimeout(async () => { if (!row.isConnected) return; if (P.add_trackers_from_url_enabled && P.add_trackers_url && !busy) await load().catch(() => {}); watch(); }, 3000);
+  // The server fetches a new address by itself, at once.
+  const to = (x, undo) => act(async () => { const was = P.add_trackers_url || ""; await send({ add_trackers_url: x }); box.value = x; v = {}; show(); soon(); toast(t("saved"), undo ? () => to(was) : null); });
+  const address = field({ value: P.add_trackers_url || "", placeholder: t("webListPlace"), "aria-label": t("webListAddress"), inputmode: "url", enterkeyhint: "done", onchange: () => {
+    const x = box.value.trim();
+    wrong = !!x && !/^https?:\/\/[^\s/?#]+\S*$/i.test(x); show();
+    // Left together with the settings, the reason is said where it is still seen.
+    if (wrong) { if (box.closest("[data-closing]")) toast(t("webListWrong")); return; }
+    if (x !== (P.add_trackers_url || "")) to(x, true);
+  } }), box = address.querySelector("input");
+  // A list that did not come says why in its row; what stands nowhere else is said aloud.
+  const now = btn(t("webListLoad"), null, () => act(async () => { busy = true; show(); try { await api("app/loadTrackerList"); await load(); toast(say.textContent); } catch (e) { if (e.message === "signed out") throw e; await load(); if (!v.error) throw e; } finally { busy = false; show(); } }));
+  const row = el("div", { class: "opt tall" }, el("b", {}, t("webListAddress")), say, el("div", { class: "two" }, address, now));
+  show(); watch();
+  return [sw(t("webList"), t("webListWhen"), "add_trackers_from_url_enabled", () => { v = {}; show(); soon(); }), row];
+}
 async function settingsDialog(at) {
-  let vpn = null;
-  await act(async () => { [S.prefs, vpn] = await Promise.all([get("app/preferences"), get("app/vpn").catch(() => null)]); });
+  let vpn = null, webList = null;
+  await act(async () => { [S.prefs, vpn, webList] = await Promise.all([get("app/preferences"), get("app/vpn").catch(() => null), get("app/trackerList").catch(() => null)]); });
   const P = S.prefs, send = async (json) => { await api("app/setPreferences", { json: JSON.stringify(json) }); Object.assign(P, json); };
   // `then`: what follows the switch on the page.
   const sw = (word, hint, k, then = () => {}) => { const c = el("input", { type: "checkbox", class: "sw", role: "switch", checked: !!P[k], onchange: () => flip(c.checked, true) }); const flip = (v, undo) => act(async () => { try { await send({ [k]: v }); } catch (e) { c.checked = !!P[k]; throw e; } c.checked = v; then(); toast(t("saved"), undo ? () => flip(!v) : null); }); return opt(word, hint, c, "label"); };
@@ -537,7 +565,7 @@ async function settingsDialog(at) {
     el("section", { "data-part": "look" }, el("h3", {}, t("appearance")), el("p", { class: "t2" }, t("appearanceHint")), el("div", { class: "card" }, phone.matches && opt(t("viewWhich"), t("viewHint"), looks()), appearance(), textRows())),
     part1("load", t("downloads"), opt(t("downloadFolder"), t("folderHint"), folder), nums(t("maxActive"), t("othersWait"), { value: active, none: active === null, min: 1, max: 1000, whole: true, keep: async (v) => { if (v) await send({ max_active_downloads: v }); } }),
       nums(t("seedTo"), t("seedToHint"), { value: P.max_ratio_enabled ? P.max_ratio : null, none: true, max: 9999, unit: "×", keep: (v) => send({ max_ratio_enabled: v !== null, max_ratio: v === null ? -1 : v }) }), sw(t("addPaused"), t("addPausedHint"), "add_stopped_enabled")),
-    part1("net", t("network"), nums(t("port"), t("portHint"), { value: P.listen_port || null, min: 1, max: 65535, whole: true, keep: (v) => send({ listen_port: v }) }), sw(t("upnp"), "UPnP, NAT-PMP", "upnp"), sw(t("dht"), t("dhtHint"), "dht"), sw(t("pex"), t("pexHint"), "pex"), sw(t("lsd"), t("lsdHint"), "lsd"), sw(t("addToNew"), t("addToNewHint"), "add_trackers_enabled", listShown), listRow),
+    part1("net", t("network"), nums(t("port"), t("portHint"), { value: P.listen_port || null, min: 1, max: 65535, whole: true, keep: (v) => send({ listen_port: v }) }), sw(t("upnp"), "UPnP, NAT-PMP", "upnp"), sw(t("dht"), t("dhtHint"), "dht"), sw(t("pex"), t("pexHint"), "pex"), sw(t("lsd"), t("lsdHint"), "lsd"), sw(t("addToNew"), t("addToNewHint"), "add_trackers_enabled", listShown), listRow, webListRows(P, send, sw, webList)),
     vpn && vpn.ways && vpnPart(vpn),
     part1("sign", t("signInPart"), P.bolttorrent_one_time_password && el("p", { class: "opt t2" }, t("oneTime")), signs(t("user"), t("min3"), 3, user, "web_ui_username"), signs(t("pass"), t("min6"), 6, pass, "web_ui_password"), opt(t("thisDevice"), t("signedInAt", { address: location.host }), btn(t("logout"), "log-out", leave)))));
   opened(d);
