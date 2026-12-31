@@ -395,6 +395,11 @@ fn a_look_at_a_file_asks_the_disk_once_for_each_name() {
     assert_eq!(ASKED.get() - before, 4);
     let whole = |name: &str| FileStamp::of_metadata(&std::fs::metadata(dir.path().join(name)).unwrap());
     assert_eq!(looks.map(|l| l.stamp.unwrap()), [whole("a.bin"), whole("b.bin.!qB")]);
+    // One that is not there is asked about once more after its drive was: that may have come back in between.
+    std::fs::remove_file(dir.path().join("a.bin")).unwrap();
+    let before = ASKED.get();
+    assert_eq!(layout.look_on_disk(0).unwrap(), None);
+    assert_eq!(ASKED.get() - before, if cfg!(target_os = "linux") { 2 } else { 4 });
 }
 
 /// Issue #32: a folder that is not there at all (a download moved away, or not begun) holds

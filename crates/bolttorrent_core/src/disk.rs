@@ -416,16 +416,17 @@ impl DiskLayout {
         }
         // Where there is a file there is its drive. On Linux the folder of a drive that is away may have files of its
         // own, which are not the ones asked about.
-        let found = if cfg!(target_os = "linux") { Ok(None) } else { self.find_again(place) };
+        let found = if cfg!(target_os = "linux") { None } else { self.find_again(place).ok().flatten() };
         let found = match found {
-            Ok(Some(found)) => Some(found),
-            not_found => {
+            Some(found) => Some(found),
+            None => {
                 ensure!(
                     volume_is_there(&volume_root(place.folder())),
                     "Could not open {}. Is its drive connected?",
                     place.folder().display()
                 );
-                if cfg!(target_os = "linux") { self.find_again(place)? } else { not_found? }
+                // Asked again: the drive may have come back since, and what was not there then says nothing.
+                self.find_again(place)?
             }
         };
         place.found(found.as_ref().map(|(path, _)| path.as_path()));
