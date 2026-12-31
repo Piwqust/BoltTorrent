@@ -221,6 +221,9 @@ fn scroll_thumb_of_the_other_long_lists_is_dragged(cx: &mut TestAppContext) {
     let h = hash.clone();
     w.update_model(|m, cx| m.open_details(Some(h), Some(DetailsTab::Peers), cx));
     w.frames(3);
+    // The files began lower, under what stays over them.
+    thumb::forget();
+    w.frames(1);
     let at = first(&mut w, "panel-peer-0");
     the_thumb_works(&mut w, at, "Tablo peers");
 

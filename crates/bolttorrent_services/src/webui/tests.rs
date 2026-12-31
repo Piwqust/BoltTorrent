@@ -3861,7 +3861,15 @@ async fn a_torrent_with_no_file_chosen_waits_for_one() {
 
     // Issue #178: priority 0 for every file, as scripts do before they pick some. It stands, and goes on with them.
     let none = [("hash", hash.as_str()), ("id", "0|1"), ("priority", "0")];
-    let (status, body) = t.post("torrents/filePrio", &none).await;
+    let (mut status, mut body) = t.post("torrents/filePrio", &none).await;
+    for _ in 0..200 {
+        // The parts of the file that was left out are put into their folder for a moment after the choice before.
+        if status != 409 || !body.contains("being moved") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        (status, body) = t.post("torrents/filePrio", &none).await;
+    }
     assert_eq!(status, 200, "{body}");
     let x = t.json(&info).await[0].clone();
     assert_eq!((&x["state"], &x["stop_reason"]), (&json!("stoppedDL"), &json!("no_files")), "{x}");
