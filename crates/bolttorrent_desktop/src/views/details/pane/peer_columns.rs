@@ -148,7 +148,7 @@ impl DetailsView {
             .cursor_pointer()
             .key_stop()
             .hover(move |s| s.bg(hover).text_color(ink))
-            .child(theme::svg_icon_inherit("columns-3", 14.))
+            .child(theme::svg_icon_inherit("columns-3", 16.))
             .tooltip(ui::tip(tip))
             .on_click(cx.listener(|this, ev: &gpui_kit::ClickEvent, _, cx| {
                 this.open_peer_columns(None, ev.position(), cx);
