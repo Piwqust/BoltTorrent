@@ -27,12 +27,15 @@ items into the signed update file. -->
   low pane they still scroll away, so that there is room for the files
 - Parts of files left out, kept for the files beside them, take less room: an end that was never downloaded takes none on a drive that can do it (NTFS, ext4). Those that are there already stay as they are
 - You can delete the last files of a torrent from the disk, and the torrent stays: stopped, with no files chosen, with its category, tags and history. Tick a
-  file later and it downloads again. **Delete from disk…** and **Delete unticked** also work in a torrent with no files chosen
+  file later and it downloads again. **Delete from disk…** and **Delete unticked** also work in a torrent with no files chosen.
+  A file that may be your own, under the name of one of the torrent's, is named before you say yes
 - **Apply and delete…** beside **Apply** unticks files and deletes them from the disk in one step, after one question
 - A long list opens faster after a start: the folders of its torrents are listed several at once on each drive, and each file
   is asked about once. With "Seed at once, check each piece on its first upload" on, 300 torrents of 400 small files each all seeded after 4 seconds
   in our test, not after 18 to 20
 - **Update the torrent…** looks through the files of a large torrent sooner: it lists their folders and no longer asks the disk about each file
+- BoltTorrent runs on a router. The server without a window also comes as one file that needs nothing else on the system, for 64-bit ARM and x86-64. Start it
+  from a USB drive and manage it in the browser: [how](docs/SERVER.md#on-a-router)
 
 ## 2.9.4 — 2026-12-30
 

@@ -95,7 +95,7 @@ The runtime it needs comes from Flathub at the first install. It may use all you
 program that you let it start when a download is done runs inside Flatpak too, and finds only what is there.
 
 **On a server without a desktop** you want another program, `bolttorrent-server`, or the image for Docker:
-[BoltTorrent on a home server](SERVER.md).
+[BoltTorrent on a home server](SERVER.md). There is one for [routers](SERVER.md#on-a-router) too.
 
 **The archive.** Unpack it and run `./install.sh`. It puts BoltTorrent into `~/.local` for you alone, without administrator rights;
 `sudo ./install.sh --system` puts it into `/usr/local` for everybody. `bin/bolttorrent` in the unpacked folder also runs as it is.

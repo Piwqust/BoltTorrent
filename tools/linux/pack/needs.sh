@@ -3,11 +3,22 @@
 #
 #   needs.sh <glibc> <program> [library that travels with it]...
 #   needs.sh --server <glibc> <program>      a program without a window: the C library and nothing else
+#   needs.sh --static <program>              nothing at all: no library and nobody to load one
 #
 # glibc: the oldest one it has to start with. The libraries that may be asked for are those the AppImage project leaves
 # out of every AppImage, because each desktop brings them (https://github.com/AppImage/pkg2appimage/blob/master/excludelist),
 # as far as we use them; any other travels with the program or is a mistake.
 set -euo pipefail
+if [ "$1" = --static ]; then
+    asks=$(readelf -lW "$2" | grep -F INTERP || true; readelf -dW "$2" | grep -E 'NEEDED|RPATH|RUNPATH' || true)
+    [ -z "$asks" ] || { echo "$(basename "$2") is not static:" >&2; echo "$asks" >&2; exit 1; }
+    # Some 64-bit ARM kernels have pages of 16 or 64 KiB, and start nothing whose parts lie closer together.
+    if readelf -h "$2" | grep -q AArch64 && readelf -lW "$2" | awk '$1 == "LOAD" && $NF != "0x10000" { bad = 1 } END { exit !bad }'; then
+        echo "$(basename "$2") does not start where a page has 64 KiB:" >&2; readelf -lW "$2" | grep LOAD >&2; exit 1
+    fi
+    echo "$(basename "$2"): static, needs nothing"
+    exit 0
+fi
 server=; [ "$1" != --server ] || { server=1; shift; }
 oldest=$1; shift
 everywhere=" libc.so.6 libm.so.6 libdl.so.2 librt.so.1 libpthread.so.0 libgcc_s.so.1 ld-linux-x86-64.so.2 ld-linux-aarch64.so.1 \

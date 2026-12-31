@@ -35,6 +35,7 @@ BUNDLED = """\
 | libxkbcommon and libxkbcommon-x11 1.9.2, © 2009-2012 Daniel Stone, 2012 Ran Benita, Intel Corporation and others (https://github.com/xkbcommon/libxkbcommon) | the AppImage and the archive for Linux, `lib/bolttorrent/`, unchanged, compiled by `tools/linux/pack/base.Containerfile` | MIT (text beside them, `share/doc/bolttorrent/LICENSE-libxkbcommon.txt`) |
 | libxcb-xkb 1.13.1, © 2001-2006 Bart Massey, Jamey Sharp and Josh Triplett (https://gitlab.freedesktop.org/xorg/lib/libxcb) | the same | MIT (text in `tools/linux/pack/LICENSE-libxcb.txt`) |
 | The AppImage runtime 20251108 (https://github.com/AppImage/type2-runtime), with squashfuse, libfuse, zstd, zlib and musl in it | the first part of the AppImage: a program of its own, which mounts the rest and starts BoltTorrent | MIT; squashfuse and zstd BSD, libfuse LGPL-2.1, zlib zlib, musl MIT (sources and how it is built: the same address) |
+| musl, © 2005-2020 Rich Felker and others (https://musl.libc.org), and LLVM's libunwind, © the LLVM contributors, as Rust brings them | compiled into the static server for Linux (`bolttorrent-server-linux-….-static.tar.gz`) | musl MIT (https://git.musl-libc.org/cgit/musl/tree/COPYRIGHT); libunwind Apache-2.0 WITH LLVM-exception |
 
 Downloaded at run time, not part of the repository or the installer:
 

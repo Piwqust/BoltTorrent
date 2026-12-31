@@ -24,6 +24,8 @@
 
 pub mod args;
 mod health;
+#[cfg(target_os = "linux")]
+mod roots;
 mod setup;
 mod signals;
 #[cfg(test)]
@@ -191,8 +193,19 @@ fn serve(args: &ServerArgs) -> anyhow::Result<()> {
     // A user of a service or a container has no home, or none to write into.
     #[cfg(unix)]
     crate::sys::run_dir_or(&data_dir);
+    // Before the first thread, too.
+    #[cfg(target_os = "linux")]
+    let roots = roots::bring_if_missing(&data_dir);
     let logging = Logging::install(&crate::saved_log_level(&data_dir));
     logging.echo_to_stdout();
+    #[cfg(target_os = "linux")]
+    match roots {
+        Ok(true) => tracing::info!(
+            "This system has no list of certificate authorities: BoltTorrent takes the one it carries. Another one: SSL_CERT_FILE=<file>"
+        ),
+        Ok(false) => {}
+        Err(e) => return Err(e.context(cannot_write(&data_dir))),
+    }
     // The e-mails, when it is the window's folder that is served.
     crate::set_notification_localizer(bolttorrent_lang::L);
     let saved = crate::state::saved_lang(&data_dir);

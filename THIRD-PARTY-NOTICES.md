@@ -16,6 +16,7 @@ BoltTorrent is licensed under the GNU General Public License, version 3 or later
 | libxkbcommon and libxkbcommon-x11 1.9.2, © 2009-2012 Daniel Stone, 2012 Ran Benita, Intel Corporation and others (https://github.com/xkbcommon/libxkbcommon) | the AppImage and the archive for Linux, `lib/bolttorrent/`, unchanged, compiled by `tools/linux/pack/base.Containerfile` | MIT (text beside them, `share/doc/bolttorrent/LICENSE-libxkbcommon.txt`) |
 | libxcb-xkb 1.13.1, © 2001-2006 Bart Massey, Jamey Sharp and Josh Triplett (https://gitlab.freedesktop.org/xorg/lib/libxcb) | the same | MIT (text in `tools/linux/pack/LICENSE-libxcb.txt`) |
 | The AppImage runtime 20251108 (https://github.com/AppImage/type2-runtime), with squashfuse, libfuse, zstd, zlib and musl in it | the first part of the AppImage: a program of its own, which mounts the rest and starts BoltTorrent | MIT; squashfuse and zstd BSD, libfuse LGPL-2.1, zlib zlib, musl MIT (sources and how it is built: the same address) |
+| musl, © 2005-2020 Rich Felker and others (https://musl.libc.org), and LLVM's libunwind, © the LLVM contributors, as Rust brings them | compiled into the static server for Linux (`bolttorrent-server-linux-….-static.tar.gz`) | musl MIT (https://git.musl-libc.org/cgit/musl/tree/COPYRIGHT); libunwind Apache-2.0 WITH LLVM-exception |
 
 Downloaded at run time, not part of the repository or the installer:
 
@@ -50,7 +51,7 @@ Downloaded at run time, not part of the repository or the installer:
 | librqbit-tracker-comms 9.1.0 | Apache-2.0 | https://github.com/ikatson/rqbit |
 | librqbit-upnp 9.1.0 | Apache-2.0 | https://github.com/ikatson/rqbit |
 
-## Crates from crates.io (920)
+## Crates from crates.io (921)
 
 By licence expression (as each crate declares it):
 
@@ -95,6 +96,7 @@ By licence expression (as each crate declares it):
 | Apache-2.0 OR BSL-1.0 | 1 |
 | Apache-2.0 OR GPL-2.0-only | 1 |
 | (MIT OR Apache-2.0) AND Unicode-3.0 | 1 |
+| CDLA-Permissive-2.0 | 1 |
 | BSL-1.0 | 1 |
 | BSD-3-Clause AND BSD-2-Clause | 1 |
 
@@ -904,6 +906,7 @@ By licence expression (as each crate declares it):
 | wayland-scanner | 0.31.11 | MIT | https://github.com/smithay/wayland-rs |
 | wayland-sys | 0.31.11 | MIT | https://github.com/smithay/wayland-rs |
 | web-time | 1.1.0 | MIT OR Apache-2.0 | https://github.com/daxpedda/web-time |
+| webpki-root-certs | 1.0.11 | CDLA-Permissive-2.0 | https://github.com/rustls/webpki-roots |
 | weezl | 0.1.12 | MIT OR Apache-2.0 | https://github.com/image-rs/weezl |
 | wgpu | 31.0.1 | MIT OR Apache-2.0 | https://github.com/gfx-rs/wgpu |
 | wgpu-core | 31.0.1 | MIT OR Apache-2.0 | https://github.com/gfx-rs/wgpu |
@@ -10177,7 +10180,77 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 ```
 
-### 90. MIT License
+### 90. # Community Data License Agreement - Permissive - Version 2.0
+
+Used by 1 crate(s), with their copyright lines:
+
+- webpki-root-certs 1.0.11
+
+```text
+# Community Data License Agreement - Permissive - Version 2.0
+
+This is the Community Data License Agreement - Permissive, Version
+2.0 (the "agreement"). Data Provider(s) and Data Recipient(s) agree
+as follows:
+
+## 1. Provision of the Data
+
+1.1. A Data Recipient may use, modify, and share the Data made
+available by Data Provider(s) under this agreement if that Data
+Recipient follows the terms of this agreement.
+
+1.2. This agreement does not impose any restriction on a Data
+Recipient's use, modification, or sharing of any portions of the
+Data that are in the public domain or that may be used, modified,
+or shared under any other legal exception or limitation.
+
+## 2. Conditions for Sharing Data
+
+2.1. A Data Recipient may share Data, with or without modifications, so
+long as the Data Recipient makes available the text of this agreement
+with the shared Data.
+
+## 3. No Restrictions on Results
+
+3.1. This agreement does not impose any restriction or obligations
+with respect to the use, modification, or sharing of Results.
+
+## 4. No Warranty; Limitation of Liability
+
+4.1. All Data Recipients receive the Data subject to the following
+terms:
+
+THE DATA IS PROVIDED ON AN "AS IS" BASIS, WITHOUT REPRESENTATIONS,
+WARRANTIES OR CONDITIONS OF ANY KIND, EITHER EXPRESS OR IMPLIED
+INCLUDING, WITHOUT LIMITATION, ANY WARRANTIES OR CONDITIONS OF TITLE,
+NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
+
+NO DATA PROVIDER SHALL HAVE ANY LIABILITY FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING
+WITHOUT LIMITATION LOST PROFITS), HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE DATA OR RESULTS,
+EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+
+## 5. Definitions
+
+5.1. "Data" means the material received by a Data Recipient under
+this agreement.
+
+5.2. "Data Provider" means any person who is the source of Data
+provided under this agreement and in reliance on a Data Recipient's
+agreement to its terms.
+
+5.3. "Data Recipient" means any person who receives Data directly
+or indirectly from a Data Provider and agrees to the terms of this
+agreement.
+
+5.4. "Results" means any outcome obtained by computational analysis
+of Data, including for example machine learning models and models'
+insights.
+```
+
+### 91. MIT License
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -10207,7 +10280,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### 91. Redistribution and use in source and binary forms, with or without
+### 92. Redistribution and use in source and binary forms, with or without
 
 Used by 2 crate(s), with their copyright lines:
 
@@ -10238,7 +10311,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 92. Permission is hereby granted, free of charge, to any
+### 93. Permission is hereby granted, free of charge, to any
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -10274,7 +10347,7 @@ benchmark (`benches/broadcast.rs`) come from the async-broadcast crate
 (https://github.com/smol-rs/async-broadcast), under the license above and this notice:
 ```
 
-### 93. BSD 3-Clause License
+### 94. BSD 3-Clause License
 
 Used by 3 crate(s), with their copyright lines:
 
@@ -10312,7 +10385,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 94. The decoders for legacy formats, in zstd/lib/legacy/, include code und
+### 95. The decoders for legacy formats, in zstd/lib/legacy/, include code und
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -10348,7 +10421,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 95. The auto-generated bindings are under the 3-clause BSD license:
+### 96. The auto-generated bindings are under the 3-clause BSD license:
 
 Used by 1 crate(s), with their copyright lines:
 

@@ -335,6 +335,8 @@ All of it, step by step: [Web UI and API](WEB-API.md).
   `--server` in the app on every system
 - An image for Docker, `ghcr.io/piwqust/bolttorrent`, for x86-64 and 64-bit ARM: runs as an ordinary user, with nothing but its two
   folders to write to. A WireGuard file is all it needs to send every torrent through your VPN
+- One static file for [routers](SERVER.md#on-a-router) and other small systems, for the same two processors. It needs no C library, no
+  packages and no Docker, and starts from a USB drive
 - Prints a password for the first sign-in, or takes yours from a file. Answers its own computer only until you open it to the network
 - On Linux it needs no desktop and no other packages, and comes with a service file for systemd
 

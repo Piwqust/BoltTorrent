@@ -63,7 +63,8 @@ tools/linux/build-image.sh         # the server's archive as an image for Docker
 sudo tools/linux/check-image.py    # runs that image as a home server does
 ```
 
-`build-packages.sh --local --only appimage` is quicker and enough for a look, `--only server` leaves the window out. On Windows all of this runs in WSL:
+`build-packages.sh --local --only appimage` is quicker and enough for a look, `--only server` leaves the window out, and
+`--only server-static` makes the one for routers (`sudo tools/linux/check-static.py` tries it). On Windows all of this runs in WSL:
 `tools/linux/wsl.sh` sends the sources there and says how it is set up.
 
 ## Look at the window without a network

@@ -72,6 +72,7 @@ $install = @'
 | **bolttorrent-linux-….deb**, **….rpm**, **….tar.gz** | Linux as a package or an archive with `install.sh`. It tells you about new versions, you install them |
 | **bolttorrent-linux-x86_64.flatpak**, **…-arm64.flatpak** | Linux with Flatpak. It tells you about new versions, you install them |
 | **bolttorrent-server-linux-x86_64.tar.gz**, **…-arm64.tar.gz** | The server without a window, for a home server. With Docker: `ghcr.io/piwqust/bolttorrent` ([how](https://github.com/Piwqust/BoltTorrent/blob/main/docs/SERVER.md)) |
+| **bolttorrent-server-linux-x86_64-static.tar.gz**, **…-arm64-static.tar.gz** | The same server for [a router](https://github.com/Piwqust/BoltTorrent/blob/main/docs/SERVER.md#on-a-router) and other systems without glibc: one file that needs nothing else |
 
 Already have BoltTorrent 2.1 or later? It finds this version by itself: **Settings → General → Updates**.
 
@@ -103,7 +104,7 @@ changes, signed with BoltTorrent's key, and what a Mac downloads to update. You 
 $install = $install.Replace("`r`n", "`n").Replace("{VERSION}", $Version).Replace("{OWNER}", ($Repo -replace '^https://[^/]+/', ''))
 if ($WithoutArm) {
     # In the table and in words: whoever has such a computer looks for a file that is not there.
-    $install = [regex]::Replace($install, '(\*\*bolttorrent-(?:server-)?linux-x86_64\.[\w.]+\*\*), \*\*…-arm64\.[\w.]+\*\*', '$1')
+    $install = [regex]::Replace($install, '(\*\*bolttorrent-(?:server-)?linux-x86_64[-\w.]+\*\*), \*\*…-arm64[-\w.]+\*\*', '$1')
     $said = "**This version has no files for Linux on 64-bit ARM.** A BoltTorrent there stays at the version it has and will find the next one.`n`n"
     $install = $install.Replace("Linux with glibc", "$($said)Linux with glibc")
     if ($install -match '…-arm64' -or -not $install.Contains($said)) { throw "the page still promises files for Linux on ARM" }

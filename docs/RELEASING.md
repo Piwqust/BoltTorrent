@@ -288,6 +288,12 @@ same scripts as on your computer.
   the place its runtime comes from. The runtime is supported for two years: raise its number in the script once a year. In the sandbox the
   program's own data is elsewhere, while autostart, the menu, the Trash and qBittorrent's data are where they always are
   (`bolttorrent_core::flatpak`).
+- **The static server** (`bolttorrent-server-linux-….-static.tar.gz`, issue #212) is for routers and whatever else has no glibc. It is compiled in Alpine
+  (`pack/static.Containerfile`, by the image's checksum) for the C library musl, which goes into the program, and each processor compiles its own. The build
+  stops if it asks for a library after all (`pack/needs.sh --static`). `check-static.py` runs it beside a busybox and in a container with nothing but
+  the program. It is in no signed file and no image: `image.yml` takes the two other archives by their whole names. It keeps musl's own allocator: with 400
+  torrents it holds 22 MB, against 45 MB with glibc and 80 MB with mimalloc. Downloads and checks are as fast, only the Web UI's list costs more of the
+  processor (20 ms a request instead of 7 to 12).
 - **The checks** start every form in Ubuntu 22.04, Debian 12, AlmaLinux 9, Fedora and Arch without a network and look whether the window is
   drawn; that an AppImage mounts itself, and that the Flatpak bundle installs and starts, is tried on the computer itself. What they cannot show is a real graphics card. The images are
   pinned by digest in the script, which says how to raise them. They are other people's programs all the same: they get the packages to read,
@@ -305,7 +311,7 @@ files works on a download in a job of its own that `prepare`, `sign` and `draft`
 
 ## The image for Docker
 
-- **What it is made of.** The packages' job builds `bolttorrent-server-linux-….tar.gz` too, and `tools/linux/build-image.sh` puts the program out of it
+- **What it is made of.** The packages' job builds `bolttorrent-server-linux-….tar.gz` too (not the `-static` ones), and `tools/linux/build-image.sh` puts the program out of it
   on a bare base (`docker/Dockerfile`, Debian's C library by checksum). Nothing is compiled for the image. CI and the Release workflow make
   it and run `tools/linux/check-image.py`; neither sends it anywhere.
 - **When it goes out.** Pressing **Publish release** starts the [workflow of the image](../.github/workflows/image.yml). It takes the two archives of

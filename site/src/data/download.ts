@@ -5,7 +5,7 @@ import { builds, site } from './site';
 const mb = (n: number) => (n / 1e6).toFixed(1) + ' MB';
 const kinds: [RegExp, string][] = [[/setup\.exe$/, 'Windows, installer'], [/\.zip$/, 'Windows, portable'], [/macos-arm64/, 'Mac, Apple silicon'], [/macos-x86_64/, 'Mac, Intel'], [/universal/, 'Mac, both kinds in one'],
   [/^bolttorrent-linux-x86_64\.AppImage$/, 'Linux, AppImage'], [/^bolttorrent-linux-arm64\.AppImage$/, 'Linux, AppImage for ARM'], [/^bolttorrent-linux-x86_64\.deb$/, 'Linux, .deb'], [/^bolttorrent-linux-arm64\.deb$/, 'Linux, .deb for ARM'], [/^bolttorrent-linux-x86_64\.rpm$/, 'Linux, .rpm'], [/^bolttorrent-linux-arm64\.rpm$/, 'Linux, .rpm for ARM'], [/^bolttorrent-linux-x86_64\.flatpak$/, 'Linux, .flatpak'], [/^bolttorrent-linux-arm64\.flatpak$/, 'Linux, .flatpak for ARM'],
-  [/^bolttorrent-linux-x86_64\.tar\.gz$/, 'Linux, archive with install.sh'], [/^bolttorrent-linux-arm64\.tar\.gz$/, 'Linux, the archive for ARM'], [/^bolttorrent-server-linux-x86_64/, 'The server without a window'], [/^bolttorrent-server-linux-arm64/, 'The server for ARM']];
+  [/^bolttorrent-linux-x86_64\.tar\.gz$/, 'Linux, archive with install.sh'], [/^bolttorrent-linux-arm64\.tar\.gz$/, 'Linux, the archive for ARM'], [/^bolttorrent-server-linux-x86_64\.tar/, 'The server without a window'], [/^bolttorrent-server-linux-arm64\.tar/, 'The server for ARM']];
 /** Every file of the release, in the order of the table. */
 export const files = kinds.map(([re, kind]) => { const f = release.files.find((x) => re.test(x.name))!; return { ...f, kind, mb: mb(f.size), href: `${site.repo}/releases/download/v${release.version}/${f.name}` }; });
 
