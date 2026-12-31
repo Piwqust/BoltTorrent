@@ -298,7 +298,7 @@ impl Plan {
         // The ends that are in the folder for parts are not in this file.
         let is_here = |piece: u32| has(have, piece) && (is_own(piece) || self.seed.part_of(file.index).is_none());
         let begins = self.layout.files.get(file.index).map_or(0, |f| f.offset_in_torrent);
-        let reaches = pieces.clone().filter(|piece| is_here(*piece)).last().map_or(0, |piece| {
+        let reaches = pieces.clone().rev().find(|piece| is_here(*piece)).map_or(0, |piece| {
             ((u64::from(piece) + 1) * u64::from(self.layout.piece_length)).saturating_sub(begins).min(file.length)
         });
         if length < reaches {

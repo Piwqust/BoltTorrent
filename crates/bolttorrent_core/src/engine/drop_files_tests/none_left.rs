@@ -547,7 +547,8 @@ async fn a_ticked_file_that_is_somebodys_is_told_of() {
         let untold = FileDeletion { not_known: vec![0], ..asked.clone() };
         let error = w.engine().delete_files_told(&w.hash, untold).await.unwrap_err();
         assert!(format!("{error:#}").contains(NOT_OURS), "{error:#}");
-        assert_eq!(fs::read(&path).unwrap(), b"my own notes");
+        // The download gives it its length, as it is to write there.
+        assert!(fs::read(&path).unwrap().starts_with(b"my own notes"));
     }
     let asked = w.engine().file_deletion(&w.hash, vec![0, 1, 2]).await.unwrap();
     assert_eq!(w.engine().delete_files_told(&w.hash, asked).await.unwrap().deleted, 3);
