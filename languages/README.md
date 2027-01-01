@@ -14,6 +14,7 @@ has to change for a new language.
 | Italiano | [it.po](it.po) | 100 % |
 | Polski | [pl.po](pl.po) | 100 % |
 | Português (Brasil) | [pt-BR.po](pt-BR.po) | 100 % |
+| Українська | [uk.po](uk.po) | 100 % |
 | 简体中文 | [zh-Hans.po](zh-Hans.po) | 100 % |
 <!-- /the table -->
 
