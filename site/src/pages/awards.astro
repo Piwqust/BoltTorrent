@@ -1,134 +1,95 @@
 ---
+// Awards: the wall from which one trophy after the other comes to the middle, the visitor's own numbers, the wood that grows with the copies, and how all of it is counted.
 import Sheet from '../layouts/Sheet.astro';
-import Window from '../app/Window.astro';
+import Last from '../components/Last.astro';
+import { ic } from '../app/kit';
 import { awards, SECRET } from '../data/awards';
-import { ahead, apart, awardOf, bays, deeds, JUDGED, placeOf, rulers, ticks, words } from '../data/awards-cabinet';
+import { ahead, apart, awardOf, deeds, JUDGED, placeOf, rulers, words } from '../data/awards-cabinet';
+import cup from '../../../crates/bolttorrent_desktop/assets/icons/trophy.svg?raw';
+import '../styles/demo.css';
 import '../styles/awards.css';
 
-const first = awardOf.get('down_10t')!;
+const first = awardOf.get('down_10t')!, src = (id: string) => `/trophies/${id}.webp`;
 const say = (id: string) => { const a = awardOf.get(id)!; return `${a.name}. ${a.how}`; };
-let n = 0;
-// the types of an svg element do not know `hidden`; a spread carries it
-const away = { hidden: true };
+const judged = [...rulers.flatMap((r) => r.at.map(([id]) => id)), ...deeds.map(([id]) => id)];
 ---
 <Sheet title="Awards for seeding torrents" description={`BoltTorrent has ${awards.length + SECRET} animated awards for what the client really did. ${awards.length} stand open in this cabinet, ${SECRET} are covered.`}>
-<div class="p-awards">
-
-<section class="aw-top" id="cabinet">
-  <div class="cols aw-head">
-    <h1 class="ink">45 to look&nbsp;at, <span class="hl lit">19 to find.</span></h1>
-    <div class="ink aw-intro">
-      <p>The awards in BoltTorrent, all 64. <span class="more-words">Each is given for something the client did. <span class="by-key">Point at one, or walk the shelves with the arrow keys.</span><span class="by-touch">Tap one.</span></span></p>
-      <fieldset class="pair aw-mine" data-mine hidden><legend>What the cabinet shows</legend>
-        <label><input type="radio" name="aw-mine" value="all" checked /><span>All of them</span></label>
-        <label><input type="radio" name="aw-mine" value="mine" /><span data-live data-mine-count>Yours</span></label>
-      </fieldset>
+  <section class="intro mid wrap aw-intro" id="cabinet">
+    <h1>45 to look&nbsp;at, 19&nbsp;to&nbsp;find</h1>
+    <p class="lead">Each is given for something the client really did. Point at one, and it comes to you.</p>
+  </section>
+  <div class="wrap aw-at">
+    <div class="aw-wall" role="listbox" aria-label="The cabinet of awards">
+      <div class="aw-stage" role="presentation"><p class="aw-group sw"><span>{first.group}</span></p><div class="aw-big here"><img src={src(first.id)} alt="" width="320" height="320" draggable="false" /></div><div class="aw-words"><p class="aw-name sw"><span>{first.name}</span></p><p class="aw-how">{first.how}</p><button class="btn aw-lift" type="button" hidden>Lift the cloth</button></div></div>
+      {awards.map((a) => <button type="button" class="aw-cell" role="option" data-id={a.id} aria-selected={String(a === first) as 'true'} tabindex={a === first ? 0 : -1} aria-label={say(a.id)}><img src={src(a.id)} alt="" width="320" height="320" decoding="async" /></button>)}
+      {Array.from({ length: SECRET }, (_, i) => <button type="button" class="aw-cell" role="option" data-covered={i + 1} aria-selected="false" tabindex="-1" aria-label={`A covered one, ${i + 1} of ${SECRET}`}><img src={src('hidden')} alt="" width="320" height="320" decoding="async" /></button>)}
     </div>
+    <div class="aw-only" hidden><div class="seg" role="group" aria-label="What the cabinet shows"><button type="button" data-show="all" aria-pressed="true">All of them</button><button type="button" data-show="mine" aria-pressed="false"><span>Yours</span></button></div></div>
   </div>
-  <div class="cols aw-room">
-    <div class="aw-stage" data-stage>
-      <div class="aw-big" data-big><img src={`/trophies/${first.id}.webp`} alt="" width="320" height="320" draggable="false" /></div>
-      <svg class="aw-rope" data-rope viewBox="0 0 510 460" aria-hidden="true" {...away}>
-        <path class="shaft" d="M22 72h12V440H22zM476 72h12V440h-12z" /><path class="foot" d="M2 440h52v18H2zM456 440h52v18h-52z" /><path class="knob" d="M14 50h28v22H14zM468 50h28v22h-28z" />
-        <path class="cord" d="M34 84C120 236 390 236 476 84" /><path class="cord in" d="M34 84C120 236 390 236 476 84" />
-        <g class="sign" data-sign {...away}><path class="thread" d="M185 191L205 216M325 191L305 216" /><path class="card" d="M150 216h210v52H150z" /><text x="255" y="249" text-anchor="middle">Please do not touch</text></g>
-        <g class="sign small" data-sign {...away}><path class="thread" d="M185 191L205 216M325 191L305 216" /><path class="card" d="M140 216h230v76H140z" /><text x="255" y="268" text-anchor="middle">Hands off</text></g>
-      </svg>
-      <svg class="aw-slab" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M6 1H94L99.7 100H.3Z" /></svg>
-      <div class="aw-plinth" data-live>
-        <p class="aw-name" data-name>{first.name}</p>
-        <p class="aw-how" data-how>{first.how}</p>
-        <button class="btn" type="button" data-lift hidden>Lift the cloth</button>
-        <p class="note" data-tries role="status"></p>
-      </div>
-    </div>
-    <div class="aw-cab">
-      <div class="aw-case" role="listbox" aria-label="The cabinet of awards" data-cab>
-        {bays.map((b) => (
-          <div class:list={['aw-bay', { more: b.more, dense: b.on > b.span }]} role="group" aria-label={b.t === 'Secret' ? `${b.on} secret awards` : b.t} style={`--span:${b.span};--on:${b.on}`}>
-            {b.list.map((a) => a
-              ? <button type="button" class="aw-cell" role="option" data-id={a.id} aria-selected={String(a.id === first.id) as 'true'} tabindex={a.id === first.id ? 0 : -1} aria-label={say(a.id)}><img src={`/trophies/${a.id}.webp`} alt="" width="320" height="320" loading="lazy" decoding="async" /></button>
-              : <button type="button" class="aw-cell covered" role="option" data-covered={++n} aria-selected="false" tabindex="-1" aria-label={`A covered one, ${n} of ${SECRET}`}><img src="/trophies/hidden.webp" alt="" width="320" height="320" loading="lazy" decoding="async" /></button>)}
-            {!b.more && <span class="aw-tag" aria-hidden="true">{b.t}</span>}
+
+  <section class="part" id="yours">
+    <div class="wrap">
+      <div class="top2"><h2>Put in your numbers</h2><p class="lead">What would you hold by now? Drag the mark to where you are, or type. Rough is fine.</p></div>
+      <div class="aw-put">
+        <ul class="aw-asks" aria-label="Numbers">{rulers.map((r, k) => <li><button type="button" aria-pressed={String(!k) as 'true'}><b>{r.t}</b><span class="num" translate="no">{words(r, r.start)}</span></button></li>)}</ul>
+        <div class="aw-panels">{rulers.map((r, k) => (
+          <div class="aw-panel" hidden={k > 0} style={`--x:${placeOf(r, r.start).toFixed(4)}`}>
+            <div class="aw-ask"><label for={`n-${r.id}`}>{r.t}</label><input id={`n-${r.id}`} type="text" autocomplete="off" spellcheck="false" value={words(r, r.start)} translate="no" /><p class="aw-ahead">{ahead(r, r.start)}</p></div>
+            <div class="aw-line"><ul class="aw-on">{r.at.map(([id, v]) => <li data-id={id} data-v={v} style={`--at:${placeOf(r, v).toFixed(4)}`}><span class="film"><img src={src(id)} alt="" width="320" height="320" loading="lazy" decoding="async" /></span><b>{awardOf.get(id)!.name}</b><small>{words(r, v)}</small></li>)}</ul>
+              <div class="aw-track" aria-hidden="true"><i></i><u></u></div><input type="range" min="0" max="1000" step="1" value={Math.round(placeOf(r, r.start) * 1000)} aria-label={r.t} aria-valuetext={words(r, r.start)} /></div>
           </div>
-        ))}
-        <svg class="aw-cordon" data-cordon viewBox="0 0 1000 40" preserveAspectRatio="none" aria-hidden="true" {...away}><path d="M0.0 4Q71.4 44 142.9 4M142.9 4Q214.3 44 285.7 4M285.7 4Q357.1 44 428.6 4M428.6 4Q500.0 44 571.4 4M571.4 4Q642.9 44 714.3 4M714.3 4Q785.7 44 857.1 4M857.1 4Q928.6 44 1000.0 4" /><path class="in" d="M0.0 4Q71.4 44 142.9 4M142.9 4Q214.3 44 285.7 4M285.7 4Q357.1 44 428.6 4M428.6 4Q500.0 44 571.4 4M571.4 4Q642.9 44 714.3 4M714.3 4Q785.7 44 857.1 4M857.1 4Q928.6 44 1000.0 4" /></svg>
+        ))}</div>
       </div>
-    </div>
-  </div>
-</section>
-
-<section class="sheet aw-yours" id="yours">
-  <div class="cols">
-    <div class="ink aw-sum">
-      <div class="aw-stick">
-        <h2>Put in your numbers.</h2>
-        <p>What would you hold by now? The marks stand at an example. Drag them to where you are, or type. Rough is fine.</p>
-        <p class="huge aw-count" data-count data-live>0</p>
-        <p class="aw-of">of the {JUDGED} that numbers can tell</p>
-        <p class="note"><span data-kept data-live>Whatever you put in stays in this browser.</span> <button type="button" class="more" data-zero>Set all to nothing</button></p>
+      <div class="aw-hold">
+        <div class="aw-count"><p><b class="aw-sum_" translate="no">0</b><span>{`of the ${JUDGED} that numbers can tell`}</span></p><p class="fine"><span class="aw-kept">Whatever you put in stays in this browser.</span> <button type="button" class="aw-zero">Set all to nothing</button></p></div>
+        <ul class="aw-shelf" aria-label="The awards you would hold">{judged.map((id) => <li><button type="button" data-id={id} aria-pressed="false" aria-label={say(id)} title={awardOf.get(id)!.name}><img src={src(id)} alt="" width="320" height="320" loading="lazy" decoding="async" /></button></li>)}</ul>
       </div>
+      <fieldset class="aw-deeds"><legend>Done, or not done yet</legend>{deeds.map(([id, t]) => <label data-id={id}><input type="checkbox" value={id} /><span class="film"><img src={src(id)} alt="" width="320" height="320" loading="lazy" decoding="async" /></span><span>{t}</span><i set:html={ic('check', 16)} /></label>)}</fieldset>
+      <div class="aw-apart"><ul>{apart.map((id) => <li><img src={src(id)} alt={awardOf.get(id)!.name} width="320" height="320" loading="lazy" decoding="async" /></li>)}</ul><p>No number can tell these seven. Three depend on who else was seeding. Four are for people who seed through a VPN, and the program lists them only once you do.</p></div>
     </div>
-    <div class="aw-rulers">
-      <ul>
-        {rulers.map((r) => (
-          <li class="aw-ruler" data-ruler={r.id} style={`--x:${placeOf(r, r.start).toFixed(4)}`}>
-            <div class="aw-say"><div class="ink"><label for={`n-${r.id}`}>{r.t}</label><input id={`n-${r.id}`} type="text" autocomplete="off" spellcheck="false" value={words(r, r.start)} /></div></div>
-            <div class="aw-line">
-              <div class="aw-scale" aria-hidden="true"><i class="fill"></i><svg viewBox="0 0 1000 24" preserveAspectRatio="none">{ticks(r).map((t) => <path d={`M${(t.x * 1000).toFixed(1)} 24V${t.long ? 8 : 15}`} />)}</svg><i class="flag"></i></div>
-              <ul class="aw-on">
-                {r.at.map(([id, v]) => <li data-id={id} data-v={v} style={`--at:${placeOf(r, v).toFixed(4)}`}><span class="film"><img src={`/trophies/${id}.webp`} alt="" width="320" height="320" loading="lazy" decoding="async" /></span><b>{awardOf.get(id)!.name}</b><small>{words(r, v)}</small></li>)}
-              </ul>
-              <input type="range" min="0" max="1000" step="1" value={Math.round(placeOf(r, r.start) * 1000)} aria-label={r.t} aria-valuetext={words(r, r.start)} />
-              <p class="aw-ahead" data-ahead data-live>{ahead(r, r.start)}</p>
-            </div>
-          </li>
-        ))}
-      </ul>
-      <div class="aw-more">
-        <h3 class="ink">Done, or not done yet</h3>
-        <ul class="aw-deeds">
-          {deeds.map(([id, t]) => <li data-id={id}><label><input type="checkbox" value={id} /><span class="film"><img src={`/trophies/${id}.webp`} alt="" width="320" height="320" loading="lazy" decoding="async" /></span><b>{awardOf.get(id)!.name}</b><span class="t">{t}</span></label></li>)}
-        </ul>
-        <h3 class="ink">No number here can tell</h3>
-        <p class="ink">Three of these depend on who else was seeding. The other four are for people who seed through a VPN, and the program lists them only once you do.</p>
-        <ul class="aw-apart">
-          {apart.map((id) => <li><img src={`/trophies/${id}.webp`} alt="" width="320" height="320" loading="lazy" decoding="async" /><div class="ink"><b>{awardOf.get(id)!.name}</b><span>{awardOf.get(id)!.how}</span></div></li>)}
-        </ul>
-      </div>
-    </div>
-  </div>
-</section>
+  </section>
 
-<section class="grow" id="grow" aria-labelledby="h-grow">
-  <canvas aria-hidden="true"></canvas>
-  <div class="cols">
-    <div class="grow-text">
-      <h2 id="h-grow">Share it and it grows.</h2>
-      <p>BoltTorrent counts the whole copies you give away. A torrent starts as a sprout, and its details say what comes next and roughly when. In this forest every tree is one copy.</p>
-    </div>
-    <div class="grow-now" data-live><p class="drums huge" aria-hidden="true"></p><p class="rank-now" aria-hidden="true">Sprout</p></div>
-  </div>
-  <div class="grow-rule"><div class="ranks"></div><div class="rule"></div></div>
-</section>
+  <section class="part" id="grow">
+    <div class="mid wrap"><h2>Share it and it grows</h2><p class="lead">BoltTorrent counts the whole copies you give away. Each torrent starts as a sprout. Here every tree is one copy.</p></div>
+    <div class="wrap gr-at"><div class="fc gr-card"><canvas aria-hidden="true"></canvas>
+      <div class="gr-now" aria-hidden="true"><b class="gr-n num" translate="no">1</b><span class="gr-rank sw"></span></div>
+      <div class="gr-rule"><div class="gr-track" aria-hidden="true"><i></i><u></u></div><input type="range" min="0" max="400" step="1" value="0" aria-label="Copies you gave away" /></div>
+      <div class="gr-ranks">{([['Sprout', '1 copy'], ['Tree', '10 copies'], ['Grove', '100 copies'], ['Forest', '1,000 copies'], ['Taiga', '10,000 copies']]).map(([t, n], k) => <button type="button" data-go={k} aria-pressed="false"><b>{t}</b><span>{n}</span></button>)}</div>
+    </div></div>
+  </section>
 
-<section class="sheet aw-rules" id="counting">
-  <div class="cols">
-    <h2 class="ink">Counted from what the client did.</h2>
-    <div class="aw-shot"><Window view="stats" alt="Statistics in BoltTorrent, the Records panel: best day, best week, longest streak 24 days, most peers at once 187" lazy /></div>
-    <p class="ink note aw-cap">Records, on the Stats page of the program. The longest streak and the most peers at once are two of the rulers above.</p>
-    <dl class="facts">
-      <div><dt>What counts</dt><dd>What the client uploaded, downloaded and seeded, and a few things you set up in it. A value only goes up: what a removed torrent gave away still counts.</dd></div>
-      <div><dt>The first time</dt><dd>BoltTorrent goes through the history it already has, gives what you have earned so far and tells you once, in one note.</dd></div>
+  <section class="part" id="counting">
+    <div class="wrap"><div class="top2"><h2>Counted from what the client did</h2><p class="lead">A value only goes up: what a removed torrent gave away still counts.</p></div></div>
+    <div class="cards wrap">
+      <article class="fc c7" data-scene="news"><h3>It tells you in one line</h3><p>In Settings you can have a card instead, no news at all, or no awards.</p>
+        <div class="blk" data-s="none" translate="no"><div class="nw-rows" aria-hidden="true">{[['MKV', 'Blender Open Movies 4K', '64.0 GB', '↑ 2.0 MB/s'], ['ISO', 'Arch Linux', '1.3 GB', '↑ 1.1 MB/s'], ['FLAC', 'Forest birds', '1.4 GB', '↑ 310 KB/s']].map(([f, n, s, u]) => <div><i>{f}</i><span><b>{n}</b><small>{s}</small></span><em>{u}</em></div>)}</div>
+          <div class="nw-bar"><span>↓ 6.0 MB/s</span><span>↑ 2.0 MB/s</span><span class="nw-line"><img src={src('up_1t')} alt="" width="320" height="320" loading="lazy" /><span><span translate="yes">New award:</span> <b translate="yes">Terabyte</b></span></span><i class="nw-cup" set:html={cup.replace(/width="[^"]*" height="[^"]*"/, 'width="20" height="20"')} /></div>
+          <div class="nw-card"><span class="film"><img src={src('up_1t')} alt="" width="320" height="320" loading="lazy" /></span><b translate="yes">Terabyte</b><small translate="yes">Upload 1 TB in all</small></div></div>
+        <div class="foot"><span class="say sw"></span><div class="steps"><button type="button" data-go="earn">Earn one</button><button type="button" data-go="look">Look at it</button></div></div></article>
+      <article class="fc c5" data-scene="past"><h3>The past counts as well</h3><p>The first time BoltTorrent goes through the history it already has, and gives what you have earned so far.</p>
+        <div class="blk" aria-hidden="true">{[['first_copy', 14], ['up_100g', 46], ['streak_7', 80]].map(([id, at]) => <span class="ps-at" data-at={at} style={`left:${at}%`}><img src={src(String(id))} alt="" width="320" height="320" loading="lazy" /></span>)}<div class="ps-cols"></div></div>
+        <div class="foot"><span class="say sw"></span></div></article>
+    </div>
+    <div class="wrap"><dl class="facts aw-facts">
+      <div><dt>What counts</dt><dd>What the client uploaded, downloaded and seeded, and a few things you set up in it.</dd></div>
       <div><dt>From qBittorrent</dt><dd>The import brings what each torrent has uploaded and downloaded, so copies and ratios count from the first day. Gigabytes in all, days in a row and nights start with BoltTorrent’s own history. <a href="/from-qbittorrent/">What else comes over</a>.</dd></div>
-      <div><dt>Where they are</dt><dd>On the Stats page (<kbd data-key="2">Ctrl+2</kbd>), under Awards. Or press <kbd data-key="P">Ctrl+P</kbd> and choose Open awards. When you earn one, a note says so and has a button that opens it.</dd></div>
-      <div><dt>Ranks</dt><dd>A torrent has a rank of its own, by the copies you gave away: Sprout at 1, Tree at 10, Grove at 100, Forest at 1,000, Taiga at 10,000. <a href="#grow">Grow one here</a>.</dd></div>
+      <div><dt>Where they are</dt><dd>On the Stats page (<kbd data-key="2">Ctrl+2</kbd>), under Awards. Or press <kbd data-key="P">Ctrl+P</kbd> and choose Open awards.</dd></div>
+      <div><dt>Ranks</dt><dd>A torrent has a rank of its own, by the copies you gave away. Its details say what comes next and roughly when.</dd></div>
       <div><dt>The covered ones</dt><dd>In the program each of the {SECRET} gives you a hint. This page gives none.</dd></div>
-    </dl>
-    <p class="ink lead aw-next">The first one is near: give away one whole copy of a torrent. <a href="/how-it-works/">See how a swarm gets there</a>.</p>
-  </div>
-</section>
-
-</div>
-<script>import '../scripts/awards'; import { grow } from '../scripts/grow'; grow(document.querySelector<HTMLElement>('#grow')!);</script>
+    </dl></div>
+  </section>
+  <Last t="The first one is near" d="Give away one whole copy of a torrent." to="/how-it-works/" says="See how a swarm gets there" />
 </Sheet>
+<script>
+  import { numbers } from '../scripts/awards/numbers';
+  import { grow, history_, news } from '../scripts/awards/rest';
+  import { wall } from '../scripts/awards/wall';
+  import { $, $$, onMac } from '../scripts/util';
+  import { t } from '../i18n/t';
+  const shown = wall($('.aw-wall')), only = $('.aw-only'), all = $$('[data-show]', only); let mine = new Set<string>();
+  const show = (k: string) => { all.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.show === k))); shown.only(k === 'mine' ? mine : undefined); };
+  numbers($('#yours'), (has, own) => { mine = has; if (!own) return; only.hidden = false; $('span', all[1]).textContent = t('Yours, {n}', { n: has.size }); if (all[1].getAttribute('aria-pressed') === 'true') show('mine'); });
+  all.forEach((b) => b.addEventListener('click', () => show(b.dataset.show!)));
+  grow($('.gr-card')); news(); history_();
+  if (onMac) $$('.aw-facts [data-key]').forEach((k) => { k.textContent = `⌘${k.dataset.key}`; });
+</script>
