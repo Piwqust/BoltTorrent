@@ -36,4 +36,10 @@
   .fx-body { grid-template-columns: minmax(0, 1fr); } .fx-aside { display: none; } .fx-group .has::before { inset: 0 -.625rem; } .fx-group figure { position: relative; flex-basis: 100%; margin: .75rem 0 .5rem; } .fx-out { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 620px) { .fx-duo { grid-template-columns: minmax(0, 1fr); padding: 1.125rem; } .fx-wire { height: 9rem; } .fx-fold { height: 8.5rem; } .fx-link { top: calc(50% - 1.5rem); } .sent_ .fx-link { translate: 0; opacity: 0; } [data-scene="watch"] .blk { min-height: 0; } .fx-film { height: 14rem; flex: none; min-height: 0; } .fx-week button { gap: 2px; } .fx-week i { height: 1.375rem; } .fx-new { font-size: .9375rem; } .fx-find .num { display: none; } }
+@media (pointer: coarse) { .fx-week button { min-height: 2.25rem; } .fx-list .ref, .fx-group .ref { width: 2.5rem; height: 2.5rem; } }
+@media (max-width: 380px) { .fx-cat { gap: .5rem; padding-inline: 0; } .fx-cat :is(code, small) { font-size: .8125rem; } }
+/* what is further down is not laid out until it comes near; its height is a guess until then (content-visibility) */
+:is(#runs, #all) { content-visibility: auto; contain-intrinsic-size: auto var(--tall); } #runs { --tall: 106.438rem; } #all { --tall: 387.5rem; }
+@media (max-width: 1100px) { #runs { --tall: 182.312rem; } #all { --tall: 385.5rem; } }
+@media (max-width: 720px) { #runs { --tall: 185.562rem; } #all { --tall: 539.938rem; } }
 }
