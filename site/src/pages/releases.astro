@@ -1,109 +1,77 @@
 ---
+// Releases: every version is a column of squares, each square a change. Below the films of the newest one, and all changes in a list that one can search.
 import Sheet from '../layouts/Sheet.astro';
+import Last from '../components/Last.astro';
+import Reel from '../components/Reel.astro';
+import { ic } from '../app/kit';
 import { site } from '../data/site';
-import { after, changes, cut, day, newAwards, plain, secs, short, versions, word } from '../data/releases';
+import { changes, cut, day, versions, word, type Version } from '../data/releases';
 import '../styles/releases.css';
 
-const last = versions.length - 1, newest = [...versions].reverse(), gh = (v: string) => `${site.repo}/releases/tag/v${v}`;
-const change = (n: number) => `${n} ${n === 1 ? 'change' : 'changes'}`;
-const dm = (date: string) => day(date, false).split(' ');
-const feed = `${site.repo}/releases.atom`;
+const newest = [...versions].reverse(), now = newest[0], gh = (v: string) => `${site.repo}/releases/tag/v${v}`, feed = `${site.repo}/releases.atom`;
+const dm = (date: string) => new Date(date + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const groups = (v: Version) => v.groups.map((g) => ({ ...g, fixed: g.t === 'Fixed', items: g.items.map((i) => { const [a, b] = cut(i); return { a, b }; }) }));
+const title = (v: Version) => v.story?.title ?? v.intro.join(' ').replace(/[.:](\s.*)?$/, '');
 ---
 <Sheet title="Release notes of every version" description={`What each version of BoltTorrent brought: ${changes} changes in ${word(versions.length)} versions, with pictures, films and everything that was fixed.`}>
-  <div class="p-rel" style={`--n:${versions.length}`}>
-    <section class="rel-top" aria-labelledby="h1">
-      <div class="rel-fig"></div>
-      <div class="rel-words">
-        <h1 id="h1"><span class="hl" id="rel-count">{changes} changes</span> <br />in {word(versions.length)} versions.</h1>
-        <div class="rel-ask">
-          <div class="rel-now">
-            <p class="lead"><span class="rel-js">One sheet for each change. Pull one out to read it; the <span class="rel-black">black</span><span class="rel-grey">grey</span> ones are fixes. </span>The newest version is <a href={`#${site.version}`}>{site.version}</a>, of {site.releasedWords}.</p>
-            <p><a class="more" href="/download/">Download it</a> <a class="more" href={`${site.repo}/releases`}>The list on GitHub</a></p>
-          </div>
-          <div class="rel-have rel-js">
-            <label for="rel-own">Which version have you got?</label>
-            <select id="rel-own"><option value="">Choose</option>{newest.map((v) => <option value={v.v}>{v.v}</option>)}</select>
-            <p class="note" id="rel-own-says" role="status" data-live>Settings, General, Updates says it.</p>
-          </div>
-        </div>
-        <div class="rel-read" data-live hidden><p class="rel-where"></p><p class="rel-what"></p><button type="button" class="more">Find it in the list</button></div>
-      </div>
-    </section>
-
-    <div class="rel-view" id="versions">
-      <div class="rel-strip">
-        <div class="cols">
-          <div class="rel-step rel-js"><button type="button" data-by="-1" aria-label="The version before"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4M10 6l-6 6 6 6" /></svg></button><button type="button" data-by="1" aria-label="The version after"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M14 6l6 6-6 6" /></svg></button></div>
-          <nav aria-label="Versions">
-            <i class="rel-at" aria-hidden="true"></i>
-            {versions.map((v, i) => <a href={`#${v.v}`} data-v={v.v} data-n={v.changes} data-fixed={v.fixed} aria-current={i === last ? 'true' : undefined}><b>{v.v}</b><span>{dm(v.date)[0]} {dm(v.date)[1].slice(0, 3)}<i>{dm(v.date)[1].slice(3)}</i></span><small>{after(i)}</small></a>)}
-          </nav>
-        </div>
-      </div>
-
-      <div class="rel-all">
-        {newest.map((v, k) => {
-          const s = v.story;
-          return <article class:list={['rel-one', k === 0 && 'on']} id={v.v} aria-labelledby={`t-${v.v}`}>
-            {s
-              ? <header>
-                  <h2 class="vh" id={`t-${v.v}`}>{v.v}: {s.title}</h2>
-                  <img class="rel-cover" src={s.cover.src} width={s.cover.w} height={s.cover.h} alt={s.cover.alt} loading={k ? 'lazy' : 'eager'} />
-                  <div class="cols"><p class="rel-lead ink">{s.lead}</p>
-                    <p class="rel-meta ink"><b>{day(v.date)}</b>{change(v.changes)}{v.fixed === v.changes ? ', all of them fixes' : v.fixed ? `, ${v.fixed} of them fixes` : ''}. <a href={gh(v.v)}>Its files on GitHub</a></p></div>
-                </header>
-              : <header class="rel-bare cols">
-                  <h2 class="huge" id={`t-${v.v}`}>{short(v.v)}</h2>
-                  <div class="ink"><p class="lead" set:html={v.intro.join(' ')} />
-                    <p class="rel-meta"><b>{day(v.date)}</b>{change(v.changes)}. <a href={gh(v.v)}>Its files on GitHub</a></p></div>
-                </header>}
-
-            {s && <div class="rel-feats cols">
-              {s.features.map((f) => <section class="rel-feat">
-                {f.own
-                  ? <ul class="rel-cups" aria-label="The ten new awards that are not secret">{newAwards.map((id) => <li data-film={id}><span class="film"><img src={`/trophies/${id}.webp`} alt="" width="320" height="320" loading="lazy" /></span></li>)}</ul>
-                  : <div class="rel-pic" data-reel={f.film} data-ms={f.ms}>
-                      <img src={f.src} alt={f.alt} width={f.w} height={f.h} loading="lazy" decoding="async" />
-                      {f.film && <button type="button" class="rel-play rel-js" aria-pressed="false" aria-label={`Play the film, ${secs(f)}: ${plain(f.t)}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path class="go" d="M7 4.500v15l12.500-7.500z" /><path class="no" d="M7 5h3.500v14H7zM13.500 5H17v14h-3.500z" /></svg><span>{secs(f)}</span></button>}
-                    </div>}
-                <div class="ink"><h3 set:html={f.t} /><p set:html={f.d} /></div>
-              </section>)}
-            </div>}
-            {s?.also && <div class="cols"><p class="rel-also ink" set:html={`<b>Also:</b> ${s.also}`} /></div>}
-
-            <div class="rel-list cols">
-              <h3 class="ink">{s ? `Every change of ${v.v}` : `What ${v.v} brought`}</h3>
-              <div class="rel-groups folds">
-                {[...v.groups].sort((a, b) => +(b.t === 'Fixed') - +(a.t === 'Fixed')).map((g, first) => {
-                  const list = <ul>{g.items.map((i) => { const [a, b] = cut(i); return <li data-group={g.t}><p set:html={a} />{b && <p class="note" set:html={b} />}</li>; })}</ul>;
-                  return g.t ? <details open={first === 0 || undefined}><summary><b>{g.t === 'Fixed' ? 'What was fixed' : g.t}</b><span>{g.items.length}</span></summary>{list}</details> : list;
-                })}
-              </div>
-              {s && s.people.length > 0 && <p class="rel-people ink note">With thanks to {s.people.map((p, i) => <Fragment>{i > 0 && (i === s.people.length - 1 ? ' and ' : ', ')}<a href={`https://github.com/${p}`}>{p}</a></Fragment>)}, who reported, asked or sent code.</p>}
-            </div>
-          </article>;
-        })}
-      </div>
+  <section class="intro mid wrap rl-intro">
+    <h1>A new version every few days</h1>
+    <p class="lead">Each square is a change, and many began with a message on GitHub. Point at one to read it, press it to see the rest.</p>
+  </section>
+  <div class="wrap rl-scene">
+    <div class="rl-scroll"><div class="rl-sky" style={`--n:${versions.length}`}><canvas aria-hidden="true"></canvas>
+      <nav class="rl-axis" aria-label="Versions">{versions.map((v, i) => <a href={`#${v.v}`} class:list={[i === versions.length - 1 && 'newest']}><b translate="no">{v.v}</b><span>{dm(v.date)}</span></a>)}</nav></div></div>
+    <div class="rl-under">
+      <div class="rl-read"><p class="rl-where sw"><span><b translate="no">{now.v}</b> {now.groups[0].t}</span></p><p class="rl-what" set:html={`${cut(now.groups[0].items[0])[0].replace(/\.$/, '')}.`} /><button type="button" class="rl-see" hidden>Show it in the list</button></div>
+      <div class="rl-own"><label for="rl-own">Which one have you got?</label><div><span class="rl-sel"><select id="rl-own"><option value="">Choose</option>{newest.map((v) => <option value={v.v} translate="no">{v.v}</option>)}</select><Fragment set:html={ic('chevron-down', 16)} /></span><button type="button" class="btn rl-only" hidden>Show only those</button></div><p class="fine" id="rl-own-says" role="status">Settings, General, Updates says it.</p></div>
     </div>
-
-    <section class="rel-next sheet" aria-labelledby="h-next">
-      <div class="cols">
-        <h2 class="ink" id="h-next">The next one <br />finds you.</h2>
-        <div class="ink">
-          <p class="lead">BoltTorrent looks for a new version twice a day. It fetches it, checks its signature and puts it in when that is in nobody’s way. A portable copy and a Linux package tell you, and you replace the files.</p>
-          <p><a class="more" href="/help/#updates">How updates work, and how to switch them off</a></p>
-        </div>
-        <div class="ink rel-feed">
-          <p>Or let it read about itself. GitHub keeps a feed of these versions, and the RSS page of BoltTorrent takes any feed.</p>
-          <p><code>{feed.replace('https://', '')}</code></p>
-          <button type="button" class="btn rel-js" data-copy={feed}><span data-live>Copy the address</span></button>
-        </div>
-      </div>
-    </section>
   </div>
+
+  <section class="part" id={now.v}>
+    <div class="wrap">
+      <div class="top2 rl-now"><h2><span translate="no">{now.v}</span>: <span>{title(now)}</span></h2><p class="lead">{`Out on ${day(now.date)}.`} <a class="lnk" href={`#all-${now.v}`}>{`All ${now.changes} changes`}</a></p></div>
+      {now.story && <Reel list={now.story.features} eager />}
+      {now.story && <p class="rl-lead text" set:html={now.story.lead} />}
+    </div>
+  </section>
+
+  <section class="part" id="versions">
+    <div class="wrap">
+      <div class="top2"><h2>Find any change</h2><p class="lead">A word is enough: a folder, a tracker, a key. What is found lights up.</p></div>
+      <div class="rl-bar"><label class="field"><Fragment set:html={ic('search', 20)} /><span class="vh">Search all changes</span><input id="rl-find" type="text" autocomplete="off" spellcheck="false" placeholder={`Search ${changes} changes`} /></label>
+        <div class="seg" role="group" aria-label="Which changes"><button type="button" data-kind="all" aria-pressed="true">All</button><button type="button" data-kind="new" aria-pressed="false">New</button><button type="button" data-kind="fixed" aria-pressed="false">Fixed</button></div></div>
+      <div class="rl-told"><button type="button" class="tagb rl-since" hidden><span></span> <i aria-hidden="true">×</i></button><p class="rl-said" role="status"></p></div>
+      <div class="rl-list">
+        {newest.map((v, k) => (
+          <details class="rl-v" id={k ? v.v : `all-${v.v}`} data-v={v.v}>
+            <summary><b class="rl-n" translate="no">{v.v}</b><span class="rl-t">{title(v)}<small>{day(v.date, false)}</small></span><span class="rl-mini" aria-hidden="true">{groups(v).map((g) => g.items.map(() => <i class:list={[g.fixed && 'fx']}></i>))}</span><span class="rl-c">{`${v.changes} ${v.changes === 1 ? 'change' : 'changes'}`}</span></summary>
+            <div class="rl-body">
+              {k > 0 && (v.story ? <div class="rl-story"><p class="rl-lead text" set:html={v.story.lead} /><Reel list={v.story.features} /></div> : v.intro.length > 0 && <div class="rl-story"><p class="rl-lead text" set:html={v.intro.join(' ')} /></div>)}
+              <div class="rl-groups text">{groups(v).map((g) => <section>{g.t && <h3>{g.fixed ? 'What was fixed' : g.t}</h3>}<ul>{g.items.map((i) => <li data-c={g.fixed ? 'fixed' : 'new'}><b set:html={i.a} />{i.b && <p set:html={i.b} />}</li>)}</ul></section>)}</div>
+              <p class="fine rl-by">{v.story && v.story.people.length > 0 && <span>With thanks to {v.story.people.map((p, i, l) => <Fragment>{i > 0 && (i === l.length - 1 ? ' and ' : ', ')}<a href={`https://github.com/${p}`}>{p}</a></Fragment>)}, who reported, asked or sent code.</span>} <a class="lnk" href={gh(v.v)}>Its files on GitHub</a></p>
+            </div>
+          </details>
+        ))}
+      </div>
+      <div class="rl-none" hidden><p>Nothing here has that word.</p><button type="button" class="btn rl-clear">Show all again</button></div>
+    </div>
+  </section>
+
+  <section class="part" id="next">
+    <div class="mid wrap"><h2>The next one finds you</h2><p class="lead">The installed program, the Mac app and the AppImage renew themselves. A portable copy and a Linux package tell you, and you replace the files.</p></div>
+    <div class="cards wrap">
+      <article class="fc c7" data-scene="next"><h3>It updates when you don’t need it</h3><p>Nothing to press, and nothing in your way.</p>
+        <div class="blk" data-s="look"><div class="nx-top"><i class="nx-tile">{(['refresh-cw', 'download', 'shield-check', 'clock', 'check'] as const).map((i) => <span set:html={ic(i, 40)} />)}</i><div><b class="nx-v num" translate="no">{newest[1].v}</b><span class="nx-now sw"></span></div></div><div class="nx-way"><i></i><i><b class="nx-fill"></b></i><i></i><i></i></div></div>
+        <div class="foot"><span class="say sw"></span><div class="steps"><button type="button" data-go="run">Once more</button></div></div></article>
+      <article class="fc c5" data-scene="feed"><h3>Or follow it by RSS</h3><p>GitHub keeps a feed of the versions, and the RSS page of BoltTorrent takes any feed.</p>
+        <div class="blk"><ul class="fd" aria-hidden="true">{newest.slice(0, 6).map((v) => <li><i set:html={ic('rss', 20)} /><span><b><span translate="no">{v.v}</span> {title(v)}</b><small>{day(v.date, false)}</small></span></li>)}</ul></div>
+        <div class="foot"><button type="button" class="btn" data-copy={feed}><span class="sw"><span>Copy the address</span></span></button></div></article>
+    </div>
+    <p class="center"><a class="btn" href="/help/#updates">How updates work, and how to switch them off</a></p>
+  </section>
+  <Last t="Get the newest one" d="It keeps itself new from then on." to="/features/" says="Everything it does" />
 </Sheet>
 <script>
   import { releases } from '../scripts/releases/page';
-  import { $ } from '../scripts/util';
-  releases($('.p-rel'));
+  releases();
 </script>
