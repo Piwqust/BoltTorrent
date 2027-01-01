@@ -1,9 +1,10 @@
 // A small BitTorrent swarm. No drawing here: the page runs it on the table, the build runs it a hundred times for the numbers in the text.
 // What is left out on purpose: speeds that change, blocks inside a piece, and who is served first (real clients prefer those who give).
-import { dice } from '../../draw/iso';
 import { w } from '../../i18n/t';
 
 export const PIECES = 80;
+/** The same random numbers on every visit, so that a swarm with a number is always the same swarm */
+export const dice = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 /** What everybody asks for first: the piece fewest others have, or the next one from the front. */
 export type Order = 'rare' | 'row';
 export type Peer = {
@@ -49,10 +50,10 @@ export class Swarm {
   /** Lays pieces out before the start. */
   give(p: Peer, list: Iterable<number>) { for (const i of list) if (!p.has[i]) { p.has[i] = 1; p.n++; } this.count(); }
 
-  /** A peer comes to the first empty place. */
-  join(): Peer | null {
-    const k = NAMES.findIndex((n) => !this.peers.some((p) => p.name === n));
-    if (k < 0) return null;
+  /** A peer comes to an empty place, counted from one. */
+  join(seat: number): Peer | null {
+    const k = seat - 1;
+    if (!NAMES[k] || this.peers.some((p) => p.seat === seat)) return null;
     const p = this.make(NAMES[k], k + 1); this.peers.splice(-1, 0, p); this.wake(); return p;
   }
   turn(p: Peer, on: boolean) {
