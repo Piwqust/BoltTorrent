@@ -22,7 +22,7 @@ const title = (v: Version) => v.story?.title ?? v.intro.join(' ').replace(/[.:](
     <div class="rl-scroll"><div class="rl-sky" style={`--n:${versions.length}`}><canvas aria-hidden="true"></canvas>
       <nav class="rl-axis" aria-label="Versions">{versions.map((v, i) => <a href={`#${v.v}`} class:list={[i === versions.length - 1 && 'newest']}><b translate="no">{v.v}</b><span>{dm(v.date)}</span></a>)}</nav></div></div>
     <div class="rl-under">
-      <div class="rl-read"><p class="rl-where sw"><span><b translate="no">{now.v}</b> {now.groups[0].t}</span></p><p class="rl-what" set:html={`${cut(now.groups[0].items[0])[0].replace(/\.$/, '')}.`} /><button type="button" class="rl-see" hidden>Show it in the list</button></div>
+      <div class="rl-read"><p class="rl-where sw"><span><b translate="no">{now.v}</b> <div class="in_">{now.groups[0].t}</div></span></p><p class="rl-what" set:html={`${cut(now.groups[0].items[0])[0].replace(/\.$/, '')}.`} /><button type="button" class="rl-see" hidden>Show it in the list</button></div>
       <div class="rl-own"><label for="rl-own">Which one have you got?</label><div><span class="rl-sel"><select id="rl-own"><option value="">Choose</option>{newest.map((v) => <option value={v.v} translate="no">{v.v}</option>)}</select><Fragment set:html={ic('chevron-down', 16)} /></span><button type="button" class="btn rl-only" hidden>Show only those</button></div><p class="fine" id="rl-own-says" role="status">Settings, General, Updates says it.</p></div>
     </div>
   </div>
@@ -44,7 +44,7 @@ const title = (v: Version) => v.story?.title ?? v.intro.join(' ').replace(/[.:](
       <div class="rl-list">
         {newest.map((v, k) => (
           <details class="rl-v" id={k ? v.v : `all-${v.v}`} data-v={v.v}>
-            <summary><b class="rl-n" translate="no">{v.v}</b><span class="rl-t">{title(v)}<small>{day(v.date, false)}</small></span><span class="rl-mini" aria-hidden="true">{groups(v).map((g) => g.items.map(() => <i class:list={[g.fixed && 'fx']}></i>))}</span><span class="rl-c">{`${v.changes} ${v.changes === 1 ? 'change' : 'changes'}`}</span></summary>
+            <summary><b class="rl-n" translate="no">{v.v}</b><span class="rl-t"><div>{title(v)}</div><div class="sm_">{day(v.date, false)}</div></span><span class="rl-mini" aria-hidden="true">{groups(v).map((g) => g.items.map(() => <i class:list={[g.fixed && 'fx']}></i>))}</span><span class="rl-c">{`${v.changes} ${v.changes === 1 ? 'change' : 'changes'}`}</span></summary>
             <div class="rl-body">
               {k > 0 && (v.story ? <div class="rl-story"><p class="rl-lead text" set:html={v.story.lead} /><Reel list={v.story.features} /></div> : v.intro.length > 0 && <div class="rl-story"><p class="rl-lead text" set:html={v.intro.join(' ')} /></div>)}
               <div class="rl-groups text">{groups(v).map((g) => <section>{g.t && <h3>{g.fixed ? 'What was fixed' : g.t}</h3>}<ul>{g.items.map((i) => <li data-c={g.fixed ? 'fixed' : 'new'}><b set:html={i.a} />{i.b && <p set:html={i.b} />}</li>)}</ul></section>)}</div>
@@ -64,7 +64,7 @@ const title = (v: Version) => v.story?.title ?? v.intro.join(' ').replace(/[.:](
         <div class="blk" data-s="look"><div class="nx-top"><i class="nx-tile">{(['refresh-cw', 'download', 'shield-check', 'clock', 'check'] as const).map((i) => <span set:html={ic(i, 40)} />)}</i><div><b class="nx-v num" translate="no">{newest[1].v}</b><span class="nx-now sw"></span></div></div><div class="nx-way"><i></i><i><b class="nx-fill"></b></i><i></i><i></i></div></div>
         <div class="foot"><span class="say sw"></span><div class="steps"><button type="button" data-go="run">Once more</button></div></div></article>
       <article class="fc c5" data-scene="feed"><h3>Or follow it by RSS</h3><p>GitHub keeps a feed of the versions, and the RSS page of BoltTorrent takes any feed.</p>
-        <div class="blk"><ul class="fd" aria-hidden="true">{newest.slice(0, 6).map((v) => <li><i set:html={ic('rss', 20)} /><span><b><span translate="no">{v.v}</span> {title(v)}</b><small>{day(v.date, false)}</small></span></li>)}</ul></div>
+        <div class="blk"><ul class="fd" aria-hidden="true">{newest.slice(0, 6).map((v) => <li><i set:html={ic('rss', 20)} /><span><div class="in_" translate="no">{v.v}</div> <div class="in_">{title(v)}</div><div class="sm_">{day(v.date, false)}</div></span></li>)}</ul></div>
         <div class="foot"><button type="button" class="btn" data-copy={feed}><span class="sw"><span>Copy the address</span></span></button></div></article>
     </div>
     <p class="center"><a class="btn" href="/help/#updates">How updates work, and how to switch them off</a></p>
