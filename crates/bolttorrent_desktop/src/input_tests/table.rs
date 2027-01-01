@@ -14,6 +14,9 @@ use crate::{
 
 /// Downloads and seeds in one list, in the table.
 fn table(cx: &mut TestAppContext) -> Win {
+    // A day of last year is written with its year, and on New Year's Day most of the list is of last year: its column
+    // takes from the name the room that the tests below pull at.
+    crate::clock::stop(chrono::NaiveDate::from_ymd_opt(2026, 12, 23).unwrap().and_hms_opt(12, 0, 0).unwrap());
     let start = StartOptions::default();
     let mut w = open_with(cx, Look::Tablo, Scenario::Normal, air_on(), start);
     w.update_model(|m, cx| {
