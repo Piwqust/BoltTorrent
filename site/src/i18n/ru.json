@@ -3788,5 +3788,14 @@
  "Put the missing piece in": "Вставить недостающий кусок",
  "This one fits.": "Этот подходит.",
  "Take the piece out again": "Вынуть кусок обратно",
- "The field is whole. The page is still missing.": "Поле целое. А страницы всё равно нет."
+ "The field is whole. The page is still missing.": "Поле целое. А страницы всё равно нет.",
+ "Features: streaming, search, RSS, Web UI | BoltTorrent": "Возможности: просмотр при загрузке, поиск, RSS, веб-интерфейс | BoltTorrent",
+ "How a torrent works: seeds, peers and pieces | BoltTorrent": "Как работает торрент: сиды, пиры и куски | BoltTorrent",
+ "qBittorrent alternative that takes your list along | BoltTorrent": "Замена qBittorrent, которая заберёт ваш список | BoltTorrent",
+ "Keyboard shortcuts | BoltTorrent": "Сочетания клавиш | BoltTorrent",
+ "Awards for seeding torrents | BoltTorrent": "Награды за раздачу торрентов | BoltTorrent",
+ "Release notes of every version | BoltTorrent": "Что нового в каждой версии | BoltTorrent",
+ "Help with slow and stuck torrents | BoltTorrent": "Помощь, если торрент качает медленно или стоит | BoltTorrent",
+ "Reviews, posts and videos | BoltTorrent": "Отзывы, посты и видео | BoltTorrent",
+ "Download the torrent client for Windows, Mac and Linux | BoltTorrent": "Скачать торрент-клиент для Windows, Mac и Linux | BoltTorrent"
 }

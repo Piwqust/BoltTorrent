@@ -3785,5 +3785,14 @@
  "Put the missing piece in": "把缺的那块放进去",
  "This one fits.": "这块正合适。",
  "Take the piece out again": "再把它拿出来",
- "The field is whole. The page is still missing.": "图补全了，页面还是没有。"
+ "The field is whole. The page is still missing.": "图补全了，页面还是没有。",
+ "Features: streaming, search, RSS, Web UI | BoltTorrent": "功能：边下边播、搜索、RSS、网页界面 | BoltTorrent",
+ "How a torrent works: seeds, peers and pieces | BoltTorrent": "BT 下载的原理：做种者、用户和分块 | BoltTorrent",
+ "qBittorrent alternative that takes your list along | BoltTorrent": "qBittorrent 的替代品，列表一起带过来 | BoltTorrent",
+ "Keyboard shortcuts | BoltTorrent": "键盘快捷键 | BoltTorrent",
+ "Awards for seeding torrents | BoltTorrent": "做种的奖杯 | BoltTorrent",
+ "Release notes of every version | BoltTorrent": "每个版本的更新说明 | BoltTorrent",
+ "Help with slow and stuck torrents | BoltTorrent": "种子下载慢、卡住怎么办 | BoltTorrent",
+ "Reviews, posts and videos | BoltTorrent": "评测、帖子和视频 | BoltTorrent",
+ "Download the torrent client for Windows, Mac and Linux | BoltTorrent": "下载 BT 客户端：Windows、Mac 和 Linux | BoltTorrent"
 }

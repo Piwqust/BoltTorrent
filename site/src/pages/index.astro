@@ -121,7 +121,7 @@ const cell = (c: boolean | string | [boolean, string]) => (Array.isArray(c) ? { 
   <section class="part" id="mem">
     <div class="wrap split" data-mem={JSON.stringify(memory)}>
       <div><h2>Many torrents, little memory</h2><p class="lead">A torrent sleeps until somebody asks for it, and takes next to nothing.</p>
-        <div class="seg">{Object.keys(memory).map((n) => <button type="button" data-n={n} aria-pressed={String(n === '8')}>{n === '1000' ? '1,000 torrents' : n}</button>)}</div>
+        <div class="seg">{Object.keys(memory).map((n) => <button type="button" data-n={n} aria-pressed={n === '8' ? 'true' : 'false'}>{n === '1000' ? '1,000 torrents' : n}</button>)}</div>
         <div class="bars">{['BoltTorrent', 'Transmission', 'qBittorrent'].map((c) => <div><span translate="no">{c}</span><b class="num" translate="no"></b><i></i></div>)}</div>
         <p class="fine">Windows 11, the window open, five minutes after a start, 26 December 2026. With a short list Transmission is lighter than we are.</p></div>
       <div class="sleep"><canvas role="img" aria-label="Each square is a torrent. Nearly all of them sleep"></canvas><p class="fine"><i></i><span>sends something now</span><i></i><span>sleeps</span></p></div>

@@ -3785,5 +3785,14 @@
  "Put the missing piece in": "A hiányzó darab beillesztése",
  "This one fits.": "Ez beleillik.",
  "Take the piece out again": "A darab kivétele",
- "The field is whole. The page is still missing.": "A mező teljes. Az oldal még mindig hiányzik."
+ "The field is whole. The page is still missing.": "A mező teljes. Az oldal még mindig hiányzik.",
+ "Features: streaming, search, RSS, Web UI | BoltTorrent": "Funkciók: lejátszás letöltés közben, keresés, RSS, webes felület | BoltTorrent",
+ "How a torrent works: seeds, peers and pieces | BoltTorrent": "Hogyan működik egy torrent: seedek, peerek és darabok | BoltTorrent",
+ "qBittorrent alternative that takes your list along | BoltTorrent": "qBittorrent-alternatíva, amely a listádat is áthozza | BoltTorrent",
+ "Keyboard shortcuts | BoltTorrent": "Billentyűparancsok | BoltTorrent",
+ "Awards for seeding torrents | BoltTorrent": "Díjak a torrentek seedeléséért | BoltTorrent",
+ "Release notes of every version | BoltTorrent": "Minden verzió újdonságai | BoltTorrent",
+ "Help with slow and stuck torrents | BoltTorrent": "Segítség lassú és elakadt torrentekhez | BoltTorrent",
+ "Reviews, posts and videos | BoltTorrent": "Vélemények, posztok és videók | BoltTorrent",
+ "Download the torrent client for Windows, Mac and Linux | BoltTorrent": "A torrentkliens letöltése Windowsra, Macre és Linuxra | BoltTorrent"
 }

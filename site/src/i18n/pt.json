@@ -3785,5 +3785,14 @@
  "Put the missing piece in": "Colocar o pedaço que falta",
  "This one fits.": "Este encaixa.",
  "Take the piece out again": "Tirar o pedaço de novo",
- "The field is whole. The page is still missing.": "O campo está completo. A página continua faltando."
+ "The field is whole. The page is still missing.": "O campo está completo. A página continua faltando.",
+ "Features: streaming, search, RSS, Web UI | BoltTorrent": "Recursos: assistir baixando, busca, RSS, interface web | BoltTorrent",
+ "How a torrent works: seeds, peers and pieces | BoltTorrent": "Como funciona um torrent: seeds, peers e pedaços | BoltTorrent",
+ "qBittorrent alternative that takes your list along | BoltTorrent": "Alternativa ao qBittorrent que leva a sua lista junto | BoltTorrent",
+ "Keyboard shortcuts | BoltTorrent": "Atalhos de teclado | BoltTorrent",
+ "Awards for seeding torrents | BoltTorrent": "Conquistas por semear torrents | BoltTorrent",
+ "Release notes of every version | BoltTorrent": "Novidades de cada versão | BoltTorrent",
+ "Help with slow and stuck torrents | BoltTorrent": "Ajuda com torrents lentos ou parados | BoltTorrent",
+ "Reviews, posts and videos | BoltTorrent": "Resenhas, posts e vídeos | BoltTorrent",
+ "Download the torrent client for Windows, Mac and Linux | BoltTorrent": "Baixar o cliente de torrent para Windows, Mac e Linux | BoltTorrent"
 }

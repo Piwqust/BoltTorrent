@@ -23,7 +23,7 @@ const bolt = `<svg viewBox="0 0 64 64" width="24" height="24" aria-hidden="true"
         <div class="li-p"><div class="li-h"><i translate="no">qb</i><b translate="no">qBittorrent</b><span>{`${rows.length} torrents`}</span></div><div class="li-rows"></div></div>
         <div class="li-p b"><div class="li-h"><i set:html={bolt} /><b translate="no">BoltTorrent</b><span class="sw"></span></div><div class="li-rows"></div></div>
       </div>
-      <div class="li-bar"><span>What each one takes along</span><div class="steps" role="group" aria-label="What each one takes along">{things.map((t, i) => <button type="button" data-thing={t.id} aria-pressed={String(!i)}>{t.t}</button>)}</div></div>
+      <div class="li-bar"><span>What each one takes along</span><div class="steps" role="group" aria-label="What each one takes along">{things.map((t, i) => <button type="button" data-thing={t.id} aria-pressed={i ? 'false' : 'true'}>{t.t}</button>)}</div></div>
       <div class="foot"><span class="say sw" role="status"></span><div class="go"><button type="button" class="btn w" data-go="over">Bring over</button><button type="button" class="btn" data-go="stopped">Bring over stopped</button><button type="button" class="btn w" data-go="start" hidden>Start them</button><button type="button" class="btn" data-go="fresh" hidden>Once more</button></div></div>
     </article>
   </div>
@@ -62,7 +62,7 @@ const bolt = `<svg viewBox="0 0 64 64" width="24" height="24" aria-hidden="true"
 
   <section class="part" id="classic">
     <div class="mid wrap"><h2>You will find your way</h2><p class="lead">At the first start choose Classic. Menus, filters, table and tabs stand where you know them from.</p>
-      <div class="seg where_">{same.map((s, i) => <button type="button" aria-pressed={String(i === 1)} data-m={i}>{s.t}</button>)}</div><p class="fine at_ sw" role="status"></p></div>
+      <div class="seg where_">{same.map((s, i) => <button type="button" aria-pressed={i === 1 ? 'true' : 'false'} data-m={i}>{s.t}</button>)}</div><p class="fine at_ sw" role="status"></p></div>
     <figure class="wrap cl" tabindex="0" aria-label="The Classic window. On a narrow screen it scrolls sideways."><div><Window view="classic" side="dark" alt="BoltTorrent in the Classic look: menus and a toolbar on top, filters by status, category and tracker on the left, a table of eight torrents and tabs with the details of one below" lazy /></div></figure>
     <div class="cards wrap">
       <article class="fc c6"><h3>What is new to you</h3><ul class="plain"><li>A second look, Tablo, with large figures and a live graph. You can change over at any time.</li><li><b>What to fix</b> puts every problem in one list, with a button for each.</li><li>Statistics by the hour, day and month, and a log for each torrent and each peer.</li><li>It is a program of its own, written in Rust, and not a fork.</li></ul></article>
