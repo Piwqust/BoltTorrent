@@ -15,14 +15,14 @@ const why: Record<Sys, string> = { windows: 'BoltTorrent has no paid code signat
 ---
 <Sheet title="Download the torrent client for Windows, Mac and Linux" description={`BoltTorrent ${site.version} for Windows, Mac and Linux: the installer, the disk images, the AppImage and the packages, their checksums, and what to press at the first start.`}>
   <script is:inline>
-    // Before anything is drawn: which system is offered, and that a phone cannot run it
-    (function (h, n) { h.dataset.sys = h.dataset.os; if (/Android|iPhone|iPod|Mobile/.test(n.userAgent) || (/Mac/.test(n.userAgent) && n.maxTouchPoints > 2)) h.dataset.device = 'phone'; })(document.documentElement, navigator);
+    // Before anything is drawn: which system is offered
+    (function (h) { h.dataset.sys = h.dataset.os; })(document.documentElement);
   </script>
   <section class="intro mid wrap" id="take">
     <h1><span class="dl-pc">{systems.map((s) => <span class={`on-${s}`}>{s === 'server' ? 'BoltTorrent for your server' : `BoltTorrent for ${offers[s].t}`}</span>)}</span><span class="dl-ph">BoltTorrent runs on a computer</span></h1>
     <p class="lead"><span class="dl-pc">{`Version ${site.version} came out on ${site.releasedWords}.`} Free, no ads, no account.</span><span class="dl-ph">Windows, Mac or Linux. Send yourself this page and open it there.</span></p>
     <fieldset class="seg dl-pc dl-seg"><legend>System</legend>{systems.map((s) => <label><input type="radio" name="sys" value={s} /><span>{s === 'server' ? <Fragment set:html={ic('server', 20)} /> : <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d={signs[s]} fill="currentColor" /></svg>}{offers[s].t}</span></label>)}</fieldset>
-    <button type="button" class="btn k l dl-ph" id="dl-share"><span>Copy the link</span></button>
+    <button type="button" class="btn k l dl-ph send"><span>Send it to my computer</span></button>
   </section>
   <div class="wrap dl-pc dl-at">
     {systems.map((s) => { const o = offers[s]; return (

@@ -8,13 +8,14 @@ const path = Astro.url.pathname;
 ---
 <header class="bar">
   <div class="wrap">
+    <i class="plate" aria-hidden="true"></i>
     <a class="bar-logo" href="/" aria-label="BoltTorrent, the first page" aria-current={path === '/' ? 'page' : undefined}><Wordmark /></a>
     <nav aria-label="Main">{sheets.filter((s) => s.nav).map((s) => <a href={s.href} aria-current={path === s.href ? 'page' : undefined}>{s.t}</a>)}</nav>
     <div class="tools">
-      <button type="button" data-tool="find" aria-label="Find anything on this site" title="Find ( / )"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.25" /><path d="M15.2 15.2l5 5" /></svg></button>
+      <button type="button" data-tool="find" aria-label="Find anything on this site" title="Find ( / )"><svg class="lens_" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.25" /><path d="M15.2 15.2l5 5" /></svg></button>
       <Langs hang />
       <a class="stars" href={site.repo} title="BoltTorrent on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4l2.6 5.4 5.9.8-4.3 4.100 1.050 5.900L12 16.800 6.750 19.600 7.800 13.700 3.500 9.600l5.900-.8z" /></svg><span class="num" data-stars>{pulse.stars}</span></a>
-      <button type="button" data-tool="menu" class="menu" aria-label="All pages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16" /></svg></button>
+      <button type="button" data-tool="menu" class="menu" aria-label="All pages" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16" /></svg></button>
     </div>
     <a class="btn w" href="/download/" aria-current={path === '/download/' ? 'page' : undefined}>Download</a>
   </div>

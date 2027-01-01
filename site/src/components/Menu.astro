@@ -1,0 +1,13 @@
+---
+// The menu of a small screen: all pages with what is there, the languages and the download. It is a sheet of glass over the page (scripts/menu.ts).
+import Get from './Get.astro';
+import Langs from './Langs.astro';
+import Wordmark from './Wordmark.astro';
+import { sheets } from '../data/site';
+const path = Astro.url.pathname;
+---
+<dialog class="mn" id="menu" aria-label="All pages">
+  <div class="mn-top"><Wordmark /><button type="button" class="mn-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div>
+  <nav aria-label="All pages">{sheets.map((s) => <a href={s.href} aria-current={path === s.href ? 'page' : undefined}><b>{s.t}</b><span>{s.d}</span></a>)}</nav>
+  <div class="mn-end"><Langs /><Get /></div>
+</dialog>

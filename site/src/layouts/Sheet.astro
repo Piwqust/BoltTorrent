@@ -1,6 +1,7 @@
 ---
 import Head from '../components/Head.astro';
 import Foot from '../components/Foot.astro';
+import Menu from '../components/Menu.astro';
 import { faq } from '../data/faq';
 import { sheets, site } from '../data/site';
 import { faces, first } from '../i18n/fonts';
@@ -60,8 +61,8 @@ const jsonLd = { '@context': 'https://schema.org', '@graph': [
     <style is:inline set:html={faces} />
     {!noindex && jsonLd['@graph'].length > 0 && <script type="application/ld+json" set:html={JSON.stringify(jsonLd).replaceAll('<', '\\u003c')} />}
     <script is:inline>
-      // Before the first paint: whether there is a script at all, and which system this is
-      (function (h) { h.classList.add('js'); const n = navigator.userAgent; h.dataset.os = /Mac|iPhone|iPad/.test(n) ? 'mac' : /Linux|X11/.test(n) && !/Android|CrOS/.test(n) ? 'linux' : 'windows'; })(document.documentElement);
+      // Before the first paint: whether there is a script at all, which system this is, and whether it is a phone or a tablet, where the program cannot run
+      (function (h) { h.classList.add('js'); const n = navigator.userAgent; h.dataset.os = /Mac|iPhone|iPad/.test(n) ? 'mac' : /Linux|X11/.test(n) && !/Android|CrOS/.test(n) ? 'linux' : 'windows'; if (/Android|iPhone|iPod|Mobile/.test(n) || (/Mac/.test(n) && navigator.maxTouchPoints > 2)) h.dataset.device = 'phone'; })(document.documentElement);
     </script>
     <slot name="head" />
   </head>
@@ -70,6 +71,7 @@ const jsonLd = { '@context': 'https://schema.org', '@graph': [
     <Head />
     <main id="main" tabindex="-1"><slot /></main>
     <Foot />
+    <Menu />
     <dialog class="find" id="find" aria-label="Find anything on this site">
       <div class="find-top"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.25" /><path d="M15.2 15.2l5 5" /></svg><input type="text" role="combobox" aria-expanded="true" aria-controls="find-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="A feature, a key, a question" aria-label="Find" /><kbd>Esc</kbd></div>
       <div class="find-list" id="find-list" role="listbox" aria-label="Found"></div>

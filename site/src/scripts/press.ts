@@ -21,6 +21,11 @@ export function slide(row: HTMLElement, { on = '[aria-pressed="true"], [aria-sel
 }
 
 export function press(root: ParentNode = document) {
+  // a finger has no way to hover: the light spreads from where it comes down, and goes out again
+  root.addEventListener('pointerdown', (e) => {
+    const p = e as PointerEvent, b = p.pointerType === 'touch' ? (p.target as Element).closest?.<HTMLElement>('.btn') : null; if (!b) return; const r = b.getBoundingClientRect(), x = p.clientX - r.left, y = p.clientY - r.top;
+    b.style.setProperty('--x', `${x}px`); b.style.setProperty('--y', `${y}px`); b.style.setProperty('--far', String(Math.ceil(Math.hypot(Math.max(x, r.width - x), Math.max(y, r.height - y)) + 2))); b.classList.add('tap_'); setTimeout(() => b.classList.remove('tap_'), 460);
+  }, { passive: true });
   if (hover.matches) {
     const from = (b: HTMLElement, e: PointerEvent) => { const r = b.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; b.style.setProperty('--x', `${x}px`); b.style.setProperty('--y', `${y}px`); b.style.setProperty('--far', String(Math.ceil(Math.hypot(Math.max(x, r.width - x), Math.max(y, r.height - y)) + 2))); };
     root.addEventListener('pointerover', (e) => { const b = (e.target as Element).closest?.<HTMLElement>('.btn'); if (b && !b.contains((e as PointerEvent).relatedTarget as Node)) from(b, e as PointerEvent); }, { passive: true });

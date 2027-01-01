@@ -2,8 +2,11 @@
 import type { Entry } from '../data/find';
 import { base } from '../i18n/base';
 import { more, t } from '../i18n/t';
+import { here } from './here';
+import { menu } from './menu';
 import { press } from './press';
 import { begins, fold, known, opens, split } from './search';
+import { send } from './send';
 import { sign } from './sign';
 import { $, $$, latin, onMac } from './util';
 
@@ -21,12 +24,16 @@ if (HTMLScriptElement.supports?.('speculationrules')) {
 /* The scroll bar takes a little of the page's width */
 const bar = () => root.style.setProperty('--bar', innerWidth - root.clientWidth + 'px');
 bar(); addEventListener('resize', bar);
-/* The head gets its ground as soon as something goes under it */
-const top = $('.bar'), ground = () => top.classList.toggle('on', scrollY > 16); ground(); addEventListener('scroll', ground, { passive: true });
-press(); sign($('#sign'));
+/* The head gets its glass as soon as something goes under it. On a small screen it leaves while one reads on, and the first move upwards brings it back */
+const top = $('.bar'); let was = scrollY, turn = scrollY;
+const ground = () => { const y = scrollY; top.classList.toggle('on', y > 16); if ((y > was) !== (was > turn)) turn = was; if (y < 120) top.classList.remove('away'); else if (y - turn > 24) top.classList.add('away'); else if (turn - y > 12) top.classList.remove('away'); was = y; }; ground(); addEventListener('scroll', ground, { passive: true });
+/* Safari before 16 cannot measure a length by its box, and a drawn window is scaled by it */
+if (!CSS.supports('width: 1cqw')) { const fit = new ResizeObserver((r) => r.forEach((e) => (e.target as HTMLElement).style.setProperty('--fit', String(e.contentRect.width / 1345.6)))), see = () => $$('.win').forEach((w) => fit.observe(w)); see(); new MutationObserver(see).observe(document.body, { childList: true, subtree: true }); }
+press(); menu(); send(); here(); sign($('#sign'));
 
 /* The finder */
 const find = $<HTMLDialogElement>('#find'), ask = $<HTMLInputElement>('input', find), list = $('#find-list');
+const mark = document.createElement('i'); mark.className = 'find-mark'; mark.setAttribute('aria-hidden', 'true');
 let all: Entry[] | null = null, folded: { name: string; more: string }[] | null = null, shown: HTMLElement[] = [], at = 0;
 async function openFind(words = '') {
   if (!all) { const [finder] = await Promise.all([import('../data/find'), more()]); all ??= finder.entries(onMac); }
@@ -46,7 +53,7 @@ function look() {
   const hits = words.length ? all!.map((e, i) => ({ e, i, s: score(i) })).filter((h) => h.s > 0).sort((p, q) => q.s - p.s || p.i - q.i).slice(0, 40).map((h) => h.e) : all!.filter((e) => e.group === 'Pages');
   const by = new Map<string, Entry[]>();
   for (const h of hits) by.set(h.group, [...(by.get(h.group) ?? []), h]);
-  list.replaceChildren(); shown = [];
+  list.replaceChildren(mark); shown = [];
   for (const [group, es] of by) {
     const h = document.createElement('h3'); h.textContent = t(group); list.append(h);
     for (const e of es.slice(0, words.length ? 7 : 20)) {
@@ -68,6 +75,7 @@ function point(k: number, scroll = true) {
   shown[at]?.classList.remove('at'); shown[at]?.setAttribute('aria-selected', 'false');
   at = (k + shown.length) % shown.length;
   shown[at].classList.add('at'); shown[at].setAttribute('aria-selected', 'true'); ask.setAttribute('aria-activedescendant', shown[at].id);
+  mark.style.height = `${shown[at].offsetHeight}px`; mark.style.transform = `translateY(${shown[at].offsetTop}px)`;
   if (scroll) shown[at].scrollIntoView({ block: 'nearest', behavior: 'instant' });
 }
 ask.addEventListener('input', look);
@@ -77,7 +85,6 @@ find.addEventListener('keydown', (e) => {
 });
 find.addEventListener('click', (e) => { if (e.target === find) find.close(); });
 tool('find').addEventListener('click', () => openFind());
-tool('menu').addEventListener('click', () => openFind());
 
 addEventListener('keydown', (e) => {
   if (document.body.dataset.keys === 'taken' || e.defaultPrevented) return;

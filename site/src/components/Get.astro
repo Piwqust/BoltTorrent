@@ -1,10 +1,12 @@
 ---
 // The buttons of a download: the one of the visitor's own system is seen (styles/parts.css, by data-os of the page), the others are not.
+// On a phone, where the program cannot run, the button sends the link to the computer instead (scripts/send.ts).
 import { builds } from '../data/site';
 interface Props { other?: string }
 const { other } = Astro.props;
 ---
 <div class="go dl">
+  <button type="button" class="btn k l send"><svg class="i" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.500" width="18" height="12" rx="2.200" /><path d="M8.500 20h7M12 13.500v-5.500M9.500 10.200L12 7.700l2.500 2.500" /></svg><span>Send it to my computer</span></button>
   {(['windows', 'mac', 'linux'] as const).map((os) => { const b = { windows: builds.setup, mac: builds.arm, linux: builds.appimage }[os]; return <a class="btn k l" data-os={os} href={b.href}><svg class="i i-dl" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="drop" d="M12 4v10.500M7.500 10.500L12 15l4.500-4.500" /><path class="tray" d="M4.500 15.500v2.800A1.700 1.700 0 0 0 6.200 20h11.600a1.700 1.700 0 0 0 1.700-1.700v-2.800" /></svg><span>{`Download for ${b.label}`}</span> <small>{b.mb}</small></a>; })}
   {other ? <a class="btn l" href={other}>Other systems</a> : <slot />}
 </div>

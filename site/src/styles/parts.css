@@ -1,7 +1,9 @@
 /* Parts that more than one page is made of. What a page has alone is in its own file */
 @scope (:root) to (.app) {
 /* only the button of the visitor's own system (components/Get.astro) */
-.dl [data-os] { display: none; } :scope[data-os="windows"] .dl [data-os="windows"], :scope[data-os="mac"] .dl [data-os="mac"], :scope[data-os="linux"] .dl [data-os="linux"] { display: inline-flex; }
+.dl [data-os], .dl .send { display: none; } :scope[data-os="windows"] .dl [data-os="windows"], :scope[data-os="mac"] .dl [data-os="mac"], :scope[data-os="linux"] .dl [data-os="linux"] { display: inline-flex; }
+/* nothing of it runs on a phone: there the link is sent to the computer instead (scripts/send.ts) */
+:scope[data-device="phone"] .dl [data-os] { display: none; } :scope[data-device="phone"] .dl .send { display: inline-flex; } .only-phone { display: none; } :scope[data-device="phone"] .only-phone { display: revert; } :scope[data-device="phone"] .no-phone { display: none; }
 .center { display: flex; justify-content: center; margin-top: 3rem; }
 /* a picture that moves, a name and a line: three or four in a row */
 .three, .rest { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem clamp(1.875rem, 4vw, 4rem); margin-top: clamp(2.25rem, 5vh, 3.5rem); } .rest { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2.75rem 2rem; margin-top: clamp(2.5rem, 6vh, 4rem); }

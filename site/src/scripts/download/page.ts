@@ -1,5 +1,5 @@
 // Which system is meant: one answer for the whole page. And what happens after a file was pressed: the card says what to do with it.
-import { t, to } from '../../i18n/t';
+import { t } from '../../i18n/t';
 import { $, $$, OUT, still } from '../demo';
 import { copy } from '../util';
 
@@ -21,8 +21,5 @@ export function page() {
     if (e.detail === 0) next.focus({ preventScroll: true }); next.scrollIntoView({ block: 'nearest' });
   }));
 
-  /* On a phone: hand the link on, with the phone's own sheet where it has one */
-  const share = $('#dl-share'), word = $('span', share), here = new URL(to('/download/'), location.href).href, can = 'share' in navigator; if (can) word.textContent = t('Share the link');
-  share.addEventListener('click', async () => { if (can) { try { await navigator.share({ title: 'BoltTorrent', url: here }); return; } catch (e) { if ((e as Error).name === 'AbortError') return; } } await copy(here); word.textContent = t('Copied'); });
   $$('button[data-copy]').forEach((b) => { const was = b.textContent; let wait = 0; b.addEventListener('click', () => { void copy(b.dataset.copy!); b.textContent = t('Copied'); b.setAttribute('data-done', ''); clearTimeout(wait); wait = window.setTimeout(() => { b.textContent = was; b.removeAttribute('data-done'); }, 1600); }); });
 }
