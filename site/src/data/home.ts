@@ -42,7 +42,7 @@ export const table: [what: string, ...cells: Cell[]][] = [
 ];
 
 /* ---- all the rest ---- */
-/** The picture of each is drawn and moved by components/home/Sign.astro */
+/** The picture of each is drawn and moved by components/Sign.astro */
 export const more: [sign: string, t: string, d: string][] = [
   ['folder', 'Categories', 'Each with a folder, speed limits and tags of its own'],
   ['search', 'Search', 'Right in the window, with the plugins of qBittorrent'],
