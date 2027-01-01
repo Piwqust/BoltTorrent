@@ -1,0 +1,69 @@
+// The checksum: a file is read, piece by piece, and its 64 signs are laid beside the published ones, pair by pair. By itself it shows an example; a file of the visitor is read here and sent nowhere.
+import { site } from '../../data/site';
+import { join, num, t } from '../../i18n/t';
+import { $, $$, Hand, LEMON, clamp, demo, inside, outQ, put, sized, still, swap, white } from '../demo';
+import { Sha256 } from './sha';
+
+const CHUNK = 1e6, LARGE = 3e8, RED = '#ff7a70', size = (n: number) => (n < 1e5 ? t('{n} bytes', { n }) : t('{n} MB', { n: num(n / 1e6, 1) }));
+const agree = (a: string, b: string) => [...a].filter((c, i) => c === b[i]).length, plain = (n: string) => n.toLowerCase().replace(/\s*(\(\d+\)|[-–—]?\s*(copy|копия|cópia|másolat|副本))(?=\.\w+$)/, ''); // what a browser adds to a second download
+/** An installer carries its version inside, as Windows shows it under Properties */
+async function version(file: File) {
+  if (!/\.exe$/i.test(file.name)) return; const word = [...'ProductVersion'].flatMap((c) => [c.charCodeAt(0), 0]), d = new Uint8Array(await file.arrayBuffer());
+  for (let i = d.indexOf(80); i >= 0; i = d.indexOf(80, i + 1)) { if (d[i + 2] !== 114 || !word.every((b, k) => d[i + k] === b)) continue; let s = ''; for (let k = i + word.length; k < i + word.length + 40; k += 2) { const c = d[k] | (d[k + 1] << 8); if (c > 45 && c < 58) s += String.fromCharCode(c); else if (s) break; } const v = /^\d+\.\d+\.\d+/.exec(s)?.[0]; if (v) return v; }
+}
+interface Told { ok?: boolean; h: string; p: string; href?: string }
+
+export function sum() {
+  const card = $('[data-scene="sum"]'), list = $$('.ck-list li').map((l) => ({ name: l.dataset.name!, size: Number(l.dataset.size), sum: l.dataset.sum!, kind: l.dataset.kind!, href: $<HTMLAnchorElement>('a', l).href })), EX = JSON.parse(card.dataset.example!) as { name: string; size: number; sum: string }, BAD = '9c04e71fa8d35b620e7716cf4b8a2d935f01ce48b7a62e90d3185cf7046be2a1';
+  let take: (f: File, n?: number) => void = () => {}, paste: (hex: string) => void = () => {}, tell: (r: Told) => void = () => {};
+  demo(card, (d) => {
+    const tile = $('.ck-file', card), name = $('b', tile), much = $('small', tile), cv = $<HTMLCanvasElement>('.ck-read canvas', card), says = $('.ck-says', card), head = $('.sw', says), text = $('p', says), hand = new Hand(card), mine = $$('.ck-mine', card), ours = $$('.ck-ours', card); let g: CanvasRenderingContext2D, W = 0, H = 0, cols = 1, rows = 1, N = 1, age: Float32Array = new Float32Array(1);
+    const fit = () => { [g, W, H] = sized(cv); cols = Math.max(8, Math.round(W / 21)); rows = Math.max(3, Math.round(H / 21)); N = cols * rows; age = new Float32Array(N).fill(part > 0 ? 9 : 0); dirty = true; }; let part = 0, goal = 0, wrong = false, dirty = true, seen = 0, run = 0, me = '', our = '', done: (() => void) | undefined, turn = 0, flash = -1, held = false; // held: it is about a file of the visitor, and no example takes its place
+    fit(); new ResizeObserver(fit).observe(cv); const signs = (to: HTMLElement[], hex: string) => to.forEach((p, k) => { p.innerHTML = [...(hex ? hex.slice(k * 16, k * 16 + 16) : ' '.repeat(16))].map((c) => `<i>${c === ' ' ? '' : c}</i>`).join(''); }), cell = (row: HTMLElement[], i: number) => row[i >> 4].children[i % 16] as HTMLElement;
+    const clear = () => { turn++; part = goal = seen = run = 0; flash = -1; wrong = false; done = undefined; me = our = ''; age.fill(0); dirty = true; signs(mine, ''); signs(ours, ''); card.classList.remove('good_', 'bad_'); text.replaceChildren(); }, file = (n: string, s: string) => { put(name, n); put(much, s); tile.classList.add('in_'); if (!still.matches) tile.animate([{ translate: '0 -46px', opacity: 0 }, { translate: '0 0', opacity: 1 }], { duration: 520, easing: 'cubic-bezier(.3,1.35,.5,1)' }); };
+    const say = (r: Told) => { swap(head, r.h); card.classList.toggle('good_', r.ok === true); card.classList.toggle('bad_', r.ok === false); text.replaceChildren(...r.p.split(/<a>(.*?)<\/a>/).map((s, i) => { if (!(i % 2)) return s; const a = document.createElement('a'); a.className = 'lnk'; a.href = r.href!; a.textContent = s; return a; })); if (!still.matches) text.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 400, delay: 150, fill: 'backwards' }); };
+    /** Both rows are written, and then pair after pair is compared */
+    const lay = (hex: string, published: string, then: () => void) => { me = hex; our = published; signs(mine, hex); signs(ours, published); if (!still.matches) [...mine, ...ours].forEach((p, k) => [...p.children].forEach((c, i) => c.animate([{ opacity: 0, translate: `0 ${k < 4 ? -10 : 10}px` }, { opacity: 1, translate: '0 0' }], { duration: 320, delay: (k % 4) * 90 + i * 12, easing: 'cubic-bezier(.22,1,.3,1)', fill: 'backwards' }))); run = still.matches ? 1e9 : -14; seen = 0; done = () => { wrong = me !== our; if (!wrong && !still.matches) flash = 0; dirty = true; then(); }; };
+    const example = (bad: boolean) => { clear(); swap(head, t('Reading the file')); text.textContent = t('An example.'); file(EX.name, size(EX.size)); goal = 1; d.later(still.matches ? 0 : 2.5, () => { part = goal; lay(bad ? BAD : EX.sum, EX.sum, () => say(bad ? { ok: false, h: t('Do not run it'), p: t('One byte is another, and nearly all of the 64 signs are. Chance alone lets about four agree.') } : { ok: true, h: t('It is our file'), p: t('All 64 signs agree: not one byte was changed on the way.') })); swap(head, t('Comparing 64 signs')); text.textContent = ''; }); };
+    const own = () => { held = d.taken = true; d.clear(); d.mark(''); hand.show(false); clear(); says.setAttribute('aria-live', 'polite'); };
+    tell = (r) => { own(); tile.classList.remove('in_'); say(r); };
+    take = async (f, more = 0) => {
+      if (!f.size) return tell({ ok: false, h: t('An empty file'), p: t('{file} has no bytes in it. The download did not finish. Fetch it again.', { file: f.name }) }); if (f.size > LARGE) return tell({ h: t('Not one of ours'), p: t('{file} has {size}, more than any file of ours, so it was not even read.', { file: f.name, size: size(f.size) }) });
+      own(); const now = turn, s = new Sha256(); file(f.name, more ? t('{size}, one of the {n} you gave', { size: size(f.size), n: more + 1 }) : size(f.size)); swap(head, t('Reading the file')); text.textContent = t('Byte by byte, here in your browser.');
+      try { for (let at = 0; at < f.size; at += CHUNK) { s.add(new Uint8Array(await f.slice(at, at + CHUNK).arrayBuffer())); if (now !== turn) return; goal = clamp((at + CHUNK) / f.size); } } catch { if (now === turn) tell({ h: t('It would not open'), p: t('The browser was not allowed to read that file. It may have been moved since, or another program holds it.') }); return; }
+      void judge(s.hex(), f);
+    };
+    paste = (hex) => { own(); file(t('A pasted checksum'), ''); goal = part = 1; age.fill(9); void judge(hex); };
+    const judge = async (hex: string, f?: File) => {
+      const now = turn, hit = list.find((l) => l.sum === hex), named = f && list.find((l) => plain(f.name) === l.name), near = hit ?? named ?? list.reduce((a, b) => (agree(hex, b.sum) > agree(hex, a.sum) ? b : a)), n = agree(hex, near.sum), old = hit || !f ? undefined : /(\d+\.\d+\.\d+)/.exec(f.name)?.[1] ?? await version(f).catch(() => undefined); if (now !== turn) return;
+      const v = { file: f?.name ?? '', v: site.version, old: old ?? '' }, few = join(t('{n} of 64 signs agrees. | {n} of 64 signs agree.', { n }), t('Chance alone gives about four.'));
+      lay(hex, near.sum, () => { if (now !== turn) return; let r: Told;
+        if (hit) r = { ok: true, h: t('It is our file'), p: t('All 64 signs agree: this is {file}, {kind}, exactly as it was published with {v}. <a>Now start it</a>.', { file: hit.name, kind: hit.kind, v: site.version }), href: '#start' };
+        else if (!f) r = n > 16 ? { ok: false, h: t('Close, and still wrong'), p: t('{n} of 64 signs agree with {file}, so it was probably miscopied. Copy it again: only 64 of 64 counts.', { n, file: near.name }) } : { ok: false, h: t('No such checksum'), p: join(t('No file of {v} has it.', v), few) };
+        else if (old && old !== site.version && /bolt/i.test(f.name)) r = { h: t('Another version'), p: t('This file calls itself {old}, and the checksums here belong to {v}. Those of {old} stand <a>with its release</a>. A file can call itself anything, so do compare them.', v), href: `${site.repo}/releases/tag/v${old}` };
+        else if (named && f.size < named.size) r = { ok: false, h: t('Cut short'), p: t('It has {size} of {whole}, so the download stopped early. <a>Fetch it again</a>.', { size: size(f.size), whole: size(named.size) }), href: named.href };
+        else if (named) r = { ok: false, h: t('Do not run it'), p: join(t('It has the right name and other contents.'), few, t('<a>Fetch it again</a> and check once more.')), href: named.href };
+        else r = { ok: false, h: t('Not one of ours'), p: join(t('{file} is no file of {v}.', v), few) };
+        if (!isSecureContext) { r.p = join(r.p, t('This page came without encryption: <a>compare with the list on GitHub</a>.')); r.href ??= site.links.sums; } say(r); });
+    }; signs(mine, ''); signs(ours, ''); swap(head, t('Drop a file here'));
+    let n = 0;
+    return {
+      rest: 16,
+      auto() { if (held) return; const bad = n++ % 2 === 1; d.mark(bad ? 'bad' : 'good'); if (n > 1 || card.clientWidth < 700) { example(bad); d.again(10.5); return; } const p = inside($('.ck-spot', card), card), c = [p.x + p.w / 2, p.y + p.h / 2]; clear(); put(name, EX.name); put(much, size(EX.size)); tile.classList.add('in_'); tile.animate([{ translate: '240px -150px', rotate: '7deg', opacity: 0 }, { opacity: 1, offset: .2 }, { translate: '0 0', rotate: '0deg', opacity: 1 }], { duration: 1000, easing: 'cubic-bezier(.5,0,.15,1)' }); hand.at = [c[0] + 240, c[1] - 150]; hand.hold = true; hand.press.to = .85; hand.show(true); hand.to(c[0], c[1], 1); d.later(1.05, () => { hand.hold = false; hand.press.to = 1; swap(head, t('Reading the file')); text.textContent = t('An example.'); goal = 1; }); d.later(1.6, () => { hand.to(c[0] + 120, c[1] + 130, .8); hand.show(false); }); d.later(3.6, () => { part = 1; lay(EX.sum, EX.sum, () => say({ ok: true, h: t('It is our file'), p: t('All 64 signs agree: not one byte was changed on the way.') })); swap(head, t('Comparing 64 signs')); text.textContent = ''; }); d.again(12); },
+      go(k) { held = false; n = k === 'bad' ? 2 : 1; hand.show(false); example(k === 'bad'); }, still() { if (held) return; example(false); part = goal; age.fill(9); d.mark('good'); },
+      frame(dt) {
+        hand.step(dt); if (part < goal) { part = Math.min(goal, part + dt / (held ? .5 : 1.9)); dirty = true; } const full = Math.round(part * N);
+        if (run !== 0) { const to = Math.min(64, (run += dt * 44)); while (seen < to) { const ok = me[seen] === our[seen]; for (const r of [mine, ours]) cell(r, seen).className = ok ? 'ok' : 'no'; seen++; } if (seen >= 64) { run = 0; const f = done; done = undefined; f?.(); } }
+        if (flash >= 0) { flash += dt; dirty = true; if (flash > 1.3) flash = -1; } for (let i = 0; i < full; i++) if (age[i] < 1) { age[i] += dt * 2.6; dirty = true; } if (!dirty) return; dirty = false; g.clearRect(0, 0, W, H); const w = W / cols, h = H / rows, s = Math.min(w, h) - 4;
+        for (let i = 0; i < N; i++) { const x = (i % cols + .5) * w, y = (Math.floor(i / cols) + .5) * h, a = i < full ? outQ(age[i]) : 0, wave = flash < 0 ? 0 : Math.exp(-(((Math.hypot(x, y - H / 2) - flash * W * 1.1) / 60) ** 2)), z = s * (.5 + .5 * a + (a < 1 && a > 0 ? .25 * Math.sin(a * Math.PI) : 0) + .22 * wave); g.fillStyle = a ? (wrong ? RED : LEMON) : white(.09); g.globalAlpha = a ? .35 + .65 * (1 - Math.min(1, age[i]) * .55) + wave * .4 : 1; g.beginPath(); g.roundRect(x - z / 2, y - z / 2, z, z, z * .26); g.fill(); } g.globalAlpha = 1;
+      },
+    };
+  }, { delay: .3 });
+
+  /* The ways in: the button, a drop anywhere on the page, a paste */
+  const pick = $<HTMLInputElement>('#ck-pick'), best = (fs: File[]) => fs.find((f) => /bolt/i.test(f.name)) ?? fs[0], show = () => { const r = card.getBoundingClientRect(); if (r.top < 70 || r.bottom > innerHeight + 120) card.scrollIntoView({ block: 'center' }); }; let off = 0; const over = (on: boolean) => card.classList.toggle('over', on);
+  pick.addEventListener('change', () => { const fs = [...(pick.files ?? [])]; if (fs.length) take(best(fs), fs.length - 1); pick.value = ''; });
+  addEventListener('dragover', (e) => { if (!e.dataTransfer?.types.includes('Files')) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; clearTimeout(off); off = window.setTimeout(() => over(false), 260); if (!card.classList.contains('over')) { over(true); show(); } }); card.addEventListener('dragover', (e) => e.preventDefault()); // here even a link may be dropped, and is told what it is
+  addEventListener('drop', (e) => { const d = e.dataTransfer, fs = [...(d?.files ?? [])]; if (!fs.length && !card.contains(e.target as Node)) return; e.preventDefault(); clearTimeout(off); over(false); show(); if (!fs.length) return tell({ h: t('Nothing in it'), p: t('That was a link or a piece of text. Drop the file itself, from your Downloads folder.') }); if ([...d!.items].some((i) => i.webkitGetAsEntry?.()?.isDirectory)) return tell({ h: t('That is a folder'), p: t('Drop the file you downloaded, as it came: the installer, the .zip, the .dmg or the AppImage.') }); take(best(fs), fs.length - 1); });
+  addEventListener('paste', (e) => { if ((e.target as Element).closest?.('input:not([type="file"]):not([type="radio"]), textarea')) return; const fs = [...(e.clipboardData?.files ?? [])]; if (fs.length) { show(); return take(best(fs), fs.length - 1); } const hex = /(?:^|[^0-9a-f])([0-9a-f]{64})(?![0-9a-f])/i.exec(e.clipboardData?.getData('text') ?? '')?.[1].toLowerCase(); if (hex) { show(); paste(hex); } });
+}
