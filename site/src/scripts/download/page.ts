@@ -13,7 +13,7 @@ export function page() {
 
   /* A Mac with Chrome knows which chip it has. Safari and Firefox do not tell; there the two names in About This Mac do */
   type Data = { getHighEntropyValues?: (k: string[]) => Promise<{ architecture?: string }>; platform?: string }; const data = (navigator as Navigator & { userAgentData?: Data }).userAgentData;
-  if (data?.platform === 'macOS') data.getHighEntropyValues?.(['architecture']).then(({ architecture: a }) => { if (a !== 'arm' && a !== 'x86') return; $('#dl-chip').textContent = a === 'arm' ? t('Your browser says it is Apple silicon.') : t('Your browser says it is an Intel.'); if (a === 'x86') $$('.dl-card.on-mac .dl-big').forEach((b) => b.classList.toggle('k', b.dataset.kind === 'second')); }).catch(() => {});
+  if (data?.platform === 'macOS') data.getHighEntropyValues?.(['architecture']).then(({ architecture: a }) => { if (a !== 'arm' && a !== 'x86') return; $('#dl-chip').textContent = a === 'arm' ? t('Your browser says it is Apple silicon.') : t('Your browser says it is an Intel.'); if (a === 'x86') $$('.dl-card.on-mac .dl-big').forEach((b) => b.classList.toggle('k', b.dataset.place === 'second')); }).catch(() => {});
 
   $$<HTMLAnchorElement>('a[data-after]').forEach((a) => a.addEventListener('click', (e) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; const { after = '', name = '' } = a.dataset; $('[data-file]', next).textContent = name; $<HTMLAnchorElement>('[data-again]', next).href = a.href; $$('[data-steps]', next).forEach((o) => { o.hidden = o.dataset.steps !== after; }); $$('[data-cmd]', next).forEach((c) => { c.textContent = c.dataset.cmd!.replace('{file}', name); }); next.hidden = false;

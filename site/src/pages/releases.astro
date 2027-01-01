@@ -39,7 +39,7 @@ const title = (v: Version) => v.story?.title ?? v.intro.join(' ').replace(/[.:](
     <div class="wrap">
       <div class="top2"><h2>Find any change</h2><p class="lead">A word is enough: a folder, a tracker, a key. What is found lights up.</p></div>
       <div class="rl-bar"><label class="field"><Fragment set:html={ic('search', 20)} /><span class="vh">Search all changes</span><input id="rl-find" type="text" autocomplete="off" spellcheck="false" placeholder={`Search ${changes} changes`} /></label>
-        <div class="seg" role="group" aria-label="Which changes"><button type="button" data-kind="all" aria-pressed="true">All</button><button type="button" data-kind="new" aria-pressed="false">New</button><button type="button" data-kind="fixed" aria-pressed="false">Fixed</button></div></div>
+        <div class="seg" role="group" aria-label="Which changes"><button type="button" data-only="all" aria-pressed="true">All</button><button type="button" data-only="new" aria-pressed="false">New</button><button type="button" data-only="fixed" aria-pressed="false">Fixed</button></div></div>
       <div class="rl-told"><button type="button" class="tagb rl-since" hidden><span></span> <i aria-hidden="true">×</i></button><p class="rl-said" role="status"></p></div>
       <div class="rl-list">
         {newest.map((v, k) => (

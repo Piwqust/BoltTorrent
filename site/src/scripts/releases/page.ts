@@ -29,7 +29,7 @@ export function releases() {
   have.addEventListener('change', mine); only.addEventListener('click', () => { after = true; field.value = ''; look(); list.scrollIntoView({ behavior: still.matches ? 'instant' : 'smooth' }); });
 
   /* ---- the field over the list ---- */
-  const field = $<HTMLInputElement>('#rl-find'), kinds = $$('[data-kind]', list), status = $('.rl-said', list), none = $('.rl-none', list), since = $<HTMLButtonElement>('.rl-since', list), minis = rows.map((r) => $$('.rl-mini i', r)), first = rows.map((r) => r.open); let kind = 'all', was = false;
+  const field = $<HTMLInputElement>('#rl-find'), kinds = $$('[data-only]', list), status = $('.rl-said', list), none = $('.rl-none', list), since = $<HTMLButtonElement>('.rl-since', list), minis = rows.map((r) => $$('.rl-mini i', r)), first = rows.map((r) => r.open); let kind = 'all', was = false;
   function look() {
     const q = field.value.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean), on = !!q || kind !== 'all' || after, seek = q.length > 1, ranges: Range[] = []; let n = 0; list.classList.toggle('seeks', on);
     rows.forEach((r, i) => {
@@ -40,9 +40,9 @@ export function releases() {
     was = on; since.hidden = !after; if (after) $('span', since).textContent = t('After {v}', { v: names[own] }); none.hidden = n > 0; status.textContent = !on ? '' : n ? t('{n} change | {n} changes', { n }) : ''; if (kind === 'fixed' && n) status.textContent += `. ${t('Since 2.9.0 a fix stands with what it belongs to.')}`;
     if ('highlights' in CSS) { CSS.highlights.delete('found'); if (ranges.length) CSS.highlights.set('found', new Highlight(...ranges)); }
   }
-  function clear() { if (!was) return; field.value = ''; kind = 'all'; after = false; kinds.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.kind === 'all'))); look(); }
+  function clear() { if (!was) return; field.value = ''; kind = 'all'; after = false; kinds.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.only === 'all'))); look(); }
   let soon = 0; field.addEventListener('input', () => { clearTimeout(soon); soon = window.setTimeout(look, 90); }); field.addEventListener('keydown', (e) => { if (e.key === 'Escape' && field.value) { field.value = ''; look(); } });
-  kinds.forEach((b) => b.addEventListener('click', () => { kind = b.dataset.kind!; kinds.forEach((x) => x.setAttribute('aria-pressed', String(x === b))); look(); })); since.addEventListener('click', () => { after = false; look(); field.focus(); }); $('.rl-clear', list).addEventListener('click', () => { clear(); field.focus(); });
+  kinds.forEach((b) => b.addEventListener('click', () => { kind = b.dataset.only!; kinds.forEach((x) => x.setAttribute('aria-pressed', String(x === b))); look(); })); since.addEventListener('click', () => { after = false; look(); field.focus(); }); $('.rl-clear', list).addEventListener('click', () => { clear(); field.focus(); });
   // a press on a square of a row goes to that change, without closing the row
   rows.forEach((r, i) => $('.rl-mini', r).addEventListener('click', (e) => { const k = minis[i].indexOf(e.target as HTMLElement); if (k >= 0) { e.preventDefault(); open(i, k); } }));
 
