@@ -6351,7 +6351,7 @@ msgstr "{state}, залишилося {left}"
 #: crates/bolttorrent_desktop/src/views/details/pane/summary.rs
 #: crates/bolttorrent_desktop/src/views/hero.rs
 msgid "B/s"
-msgstr "B/s"
+msgstr "Б/с"
 
 #: crates/bolttorrent_desktop/src/views/details/pane/summary.rs
 #: crates/bolttorrent_desktop/src/views/details/pane.rs
@@ -6406,7 +6406,7 @@ msgstr "так: без DHT та обміну даними між пірами"
 
 #: crates/bolttorrent_desktop/src/views/details/panel/frame.rs
 msgid " · AIR"
-msgstr " · AIR"
+msgstr " · ЕФІР"
 
 #: crates/bolttorrent_desktop/src/views/details/panel/frame.rs
 #, python-brace-format
@@ -6508,7 +6508,7 @@ msgstr "Тут показані всі, кого враховує трекер, 
 
 #: crates/bolttorrent_desktop/src/views/details/panel/overview.rs
 msgid "Swarm"
-msgstr "Swarm"
+msgstr "Рій"
 
 #: crates/bolttorrent_desktop/src/views/details/panel/overview.rs
 #, python-brace-format
@@ -9905,7 +9905,7 @@ msgstr "DHT · завантаження"
 
 #: crates/bolttorrent_desktop/src/views/dialogs/session_stats.rs
 msgid "DHT · Air"
-msgstr "DHT · Air"
+msgstr "DHT · Ефір"
 
 #: crates/bolttorrent_desktop/src/views/dialogs/session_stats.rs
 #: crates/bolttorrent_desktop/src/views/settings/connections.rs
@@ -12151,7 +12151,7 @@ msgstr "ЗАВАНТАЖЕННЯ"
 
 #: crates/bolttorrent_desktop/src/views/mini.rs
 msgid "AIR · VPN"
-msgstr "AIR · VPN"
+msgstr "ЕФІР · VPN"
 
 #: crates/bolttorrent_desktop/src/views/mini.rs
 #: crates/bolttorrent_setup/src/ui/screens/problem.rs
@@ -16367,7 +16367,7 @@ msgstr "*.mkv; *.mp4"
 #: crates/bolttorrent_desktop/src/views/settings/category_rules.rs
 #, python-brace-format
 msgid "ratio {ratio}×"
-msgstr "ratio {ratio}×"
+msgstr "коефіцієнт роздавання {ratio}×"
 
 #: crates/bolttorrent_desktop/src/views/settings/category_rules.rs
 msgid "no ratio limit"
@@ -23815,7 +23815,7 @@ msgstr "бракує правила"
 
 #: crates/bolttorrent_desktop/src/health.rs
 msgid "Kill switch"
-msgstr "Kill switch"
+msgstr "Аварійне блокування"
 
 #: crates/bolttorrent_desktop/src/health.rs
 msgid "When a peer knocks at a closed port, Linux turns it away by itself, and that answer leaves over your ordinary connection: your provider sees the peer's address. A rule sends it through the VPN. Copy the command and run it in a terminal; it holds until the VPN connects again. How to keep it for good is in docs/VPN.md, “Only Air through the VPN”"
