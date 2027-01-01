@@ -17,7 +17,7 @@ export async function fill(win: HTMLElement, alive = false): Promise<(() => void
   if (!win.hasAttribute('data-lazy')) return;
   const app = document.importNode(await get(win.dataset.view!), true); if (!win.hasAttribute('data-lazy')) return;
   const live = win.getAttribute('role') === 'group'; // a window that answers, drawn late
-  app.classList.toggle('live', live); app.inert = !live; if (win.dataset.side) app.dataset.side = win.dataset.side;
+  app.classList.toggle('live', live); app.inert = !live; if (win.dataset.side) app.dataset.side = win.dataset.side; if (win.dataset.tone) app.dataset.tone = win.dataset.tone; else delete app.dataset.tone;
   if (!icons.at) app.querySelectorAll('use').forEach((u) => u.setAttribute('href', u.getAttribute('href')!.replace(/^[^#]+/, '')));
   win.removeAttribute('data-lazy'); win.append(app); if (live) return (await (await import('./live')).wake(win, { alive }))[0];
 }

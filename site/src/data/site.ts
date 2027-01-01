@@ -13,7 +13,7 @@ const day = new Date(release.released + 'T00:00:00Z');
 export const site = {
   name: 'BoltTorrent',
   title: 'BoltTorrent: a free torrent client for Windows, Mac and Linux',
-  description: 'It plays a film before it is done, says why a download is slow, and brings your qBittorrent list over in one go. Free and open source, with no ads, account or telemetry.',
+  description: 'A modern torrent client with a VPN built in and with what people have asked other clients for since 2012. Free and open source, with no ads, account or telemetry.',
   repo,
   version: release.version,
   released: release.released,
@@ -42,17 +42,17 @@ export const builds = {
   flatpak: build('flatpak', 'linux', 'Linux', '.flatpak', 'Any distribution with Flatpak', 'bolttorrent-linux-x86_64.flatpak'),
 };
 
-/** The sheets of the manual, in the order of the index at the foot of each page. nav: it stands in the head too. */
+/** The pages of the site, in the order of the finder. nav: it stands in the head too. */
 export type Sheet = { id: string; href: string; t: string; d: string; nav?: boolean };
 export const sheets: Sheet[] = [
   { id: 'home', href: '/', t: 'Overview', d: 'What it is and what it looks like' },
   { id: 'features', href: '/features/', t: 'Features', d: 'Everything it does, line by line', nav: true },
-  { id: 'how', href: '/how-it-works/', t: 'How it works', d: 'A swarm you can take the seed out of', nav: true },
-  { id: 'vpn', href: '/vpn/', t: 'VPN seeding', d: 'Through the adapter or not at all', nav: true },
+  { id: 'vpn', href: '/vpn/', t: 'VPN', d: 'One file, one press, and your address is hidden', nav: true },
   { id: 'from', href: '/from-qbittorrent/', t: 'From qBittorrent', d: 'What comes over, and what stays', nav: true },
+  { id: 'how', href: '/how-it-works/', t: 'How it works', d: 'A swarm you can take the seed out of', nav: true },
   { id: 'keyboard', href: '/keyboard/', t: 'Keyboard', d: 'Every shortcut, and a drill' },
   { id: 'awards', href: '/awards/', t: 'Awards', d: '45 to look at, 19 to find' },
-  { id: 'releases', href: '/releases/', t: 'Releases', d: 'What each version brought' },
+  { id: 'releases', href: '/releases/', t: 'Releases', d: 'What each version brought', nav: true },
   { id: 'help', href: '/help/', t: 'Help', d: 'First start, updates, answers', nav: true },
   { id: 'press', href: '/press/', t: 'Reviews', d: 'What others write about it' },
   { id: 'brand', href: '/brand/', t: 'Brand', d: 'The bolt, the name, the colours' },

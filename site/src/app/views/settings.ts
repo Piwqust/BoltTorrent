@@ -91,7 +91,7 @@ const presets: Theme[] = [...source.matchAll(/key: "([\w-]+)",\s+look: Look::(\w
     ['shadow', shadow(`0 2px 8px ${dark ? '#00000055' : '#0f17201a'}`, t.shadow)], ['shadow-sm', shadow(`0 1px 3px ${dark ? '#00000044' : '#0f172012'}`, t.shadow_sm)], ['seg-on', dark ? '#ffffff1c' : '#fff']];
   return { name: name === 'High contrast' ? 'Contrast' : name, classic, dark, css: all.map(([n, v]) => `--${n}:${v}`).join(';') };
 });
-if (presets.length !== 14 || tokens.size !== 14) throw new Error(`theme/presets.rs has ${presets.length} themes: look at app/views/settings.ts`);
+if (presets.length !== 16) throw new Error(`theme/presets.rs has ${presets.length} themes: look at app/views/settings.ts`);
 const badge = `<i class="sg-badge">${ic('check', 12)}</i>`;
 /** A theme on its tile, in its own colours: a window that answers takes them from here */
 const tile = ({ name, dark, css }: Theme, i: number) => `<span ${cx('sg-theme', !i && 'sg-on')} data-theme-of="${dark ? 'dark' : 'light'}"><span class="pic" style="${css}"><span class="in"><i></i><i></i><i><b></b></i></span><b>Aa</b><span class="dots"><i></i><i></i><i></i><i></i></span></span><span class="n"><span>${name}</span>${when(!i, badge)}</span></span>`;

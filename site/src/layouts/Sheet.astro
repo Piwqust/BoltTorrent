@@ -7,15 +7,12 @@ import { faces, first } from '../i18n/fonts';
 import { inLang, langs, type Lang } from '../i18n/langs';
 import '../styles/base.css';
 import '../styles/langs.css';
-import '../styles/motion.css';
-import '../styles/strike.css';
 
 interface Props { title?: string; description?: string; noindex?: boolean }
 const { title, description = site.description, noindex = false } = Astro.props;
 const fullTitle = title ? `${title} | ${site.name}` : site.title;
 // the page knows its language, but its words are English until the middleware has turned them
 const lang = (Astro.currentLocale ?? 'en') as Lang, path = Astro.url.pathname;
-const order = sheets.map((s) => s.href.split('/')[1]).filter(Boolean); // the first page is before them all
 const canonical = new URL(inLang(path, lang), Astro.site).href;
 const image = new URL('/og.png', Astro.site).href;
 // What search engines read besides the page. It is in English, so in the other languages only the first page has it.
@@ -34,7 +31,7 @@ const jsonLd = { '@context': 'https://schema.org', '@graph': [
 ] };
 ---
 <!doctype html>
-<html lang={langs[lang].tag}>
+<html lang={langs[lang].tag} data-theme="night">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -44,7 +41,7 @@ const jsonLd = { '@context': 'https://schema.org', '@graph': [
     {!noindex && <link rel="canonical" href={canonical} />}
     {!noindex && Object.entries(langs).map(([id, l]) => <link rel="alternate" hreflang={l.tag} href={new URL(inLang(path, id as Lang), Astro.site).href} />)}
     {!noindex && <link rel="alternate" hreflang="x-default" href={new URL(path, Astro.site).href} />}
-    <meta name="theme-color" content="#eeede8" />
+    <meta name="theme-color" content="#17181b" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="sitemap" href="/sitemap-index.xml" />
     <meta property="og:type" content="website" />
@@ -59,22 +56,11 @@ const jsonLd = { '@context': 'https://schema.org', '@graph': [
     <meta property="og:image:alt" content="A free torrent client for Windows, Mac and Linux, and its window beside the words: the download speed with a graph, the queue and a list of eight torrents" />
     <meta name="twitter:card" content="summary_large_image" />
     {first(lang).map((f) => <link rel="preload" href={`/fonts/${f}.woff2`} as="font" type="font/woff2" crossorigin />)}
-    <style is:inline set:html={faces[lang]} />
+    <style is:inline set:html={faces} />
     {!noindex && jsonLd['@graph'].length > 0 && <script type="application/ld+json" set:html={JSON.stringify(jsonLd).replaceAll('<', '\\u003c')} />}
     <script is:inline>
-      // Before the first paint: the side of the sheet you chose, and whether there is a script at all
-      (function (h) {
-        h.classList.add('js');
-        const n = navigator.userAgent; h.dataset.os = /Mac|iPhone|iPad/.test(n) ? 'mac' : /Linux|X11/.test(n) && !/Android|CrOS/.test(n) ? 'linux' : 'windows';
-        try { if (localStorage.getItem('side') === 'night') { h.dataset.theme = 'night'; document.querySelector('meta[name=theme-color]').content = '#0b0b0c'; } } catch (e) {}
-      })(document.documentElement);
-    </script>
-    <script is:inline define:vars={{ order }}>
-      // The new sheet slides in from its side of the row of tabs. In another language it is the same sheet and only fades.
-      addEventListener('pagereveal', (e) => {
-        const from = e.viewTransition && window.navigation?.activation?.from?.url, at = (url) => order.indexOf(new URL(url).pathname.split('/').filter(Boolean).pop());
-        if (from) document.documentElement.style.setProperty('--way', String(Math.sign(at(location.href) - at(from))));
-      });
+      // Before the first paint: whether there is a script at all, and which system this is
+      (function (h) { h.classList.add('js'); const n = navigator.userAgent; h.dataset.os = /Mac|iPhone|iPad/.test(n) ? 'mac' : /Linux|X11/.test(n) && !/Android|CrOS/.test(n) ? 'linux' : 'windows'; })(document.documentElement);
     </script>
     <slot name="head" />
   </head>
@@ -84,10 +70,10 @@ const jsonLd = { '@context': 'https://schema.org', '@graph': [
     <main id="main" tabindex="-1"><slot /></main>
     <Foot />
     <dialog class="find" id="find" aria-label="Find anything on this site">
-      <div class="find-top"><input type="text" role="combobox" aria-expanded="true" aria-controls="find-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="A feature, a key, a question" aria-label="Find" /><kbd>Esc</kbd></div>
+      <div class="find-top"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.25" /><path d="M15.2 15.2l5 5" /></svg><input type="text" role="combobox" aria-expanded="true" aria-controls="find-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="A feature, a key, a question" aria-label="Find" /><kbd>Esc</kbd></div>
       <div class="find-list" id="find-list" role="listbox" aria-label="Found"></div>
     </dialog>
-    <noscript><nav aria-label="All sheets, without scripts" class="vh">{sheets.map((s) => <a href={s.href}>{s.t}</a>)}</nav></noscript>
+    <noscript><nav aria-label="All pages, without scripts" class="vh">{sheets.map((s) => <a href={s.href}>{s.t}</a>)}</nav></noscript>
     <script>import '../scripts/core';</script>
   </body>
 </html>

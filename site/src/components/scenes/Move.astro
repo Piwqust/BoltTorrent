@@ -1,0 +1,12 @@
+---
+// The move from qBittorrent: what is copied flies over, what is there stays, and the files never move (scripts/scenes/move.ts).
+import { ic } from '../../app/kit';
+import { wordmark } from '../../data/letters';
+---
+<div class="fc move" data-scene="move">
+  <div class="side q"><div class="hd"><i class="lgo" translate="no">qb</i><b>qBittorrent</b><span>only read</span></div><div class="rows"></div></div>
+  <div class="gap"><button type="button" class="btn w" data-go="move">Bring over</button></div>
+  <div class="side b"><div class="hd"><i class="lgo"><svg viewBox="0 0 64 64" width="26" height="26"><path d={wordmark.bolt} fill="currentColor" transform={`translate(${32 - 298.4 * .52} 5.5) scale(.52)`} /></svg></i><b>BoltTorrent</b><span class="sw"></span></div><div class="rows"></div></div>
+  <svg class="wires" aria-hidden="true"></svg>
+  <div class="disk"><Fragment set:html={ic('hard-drive', 24)} /><b translate="no">D:\Torrents</b><span class="num">6.3 TB</span><span class="sw"></span></div>
+</div>

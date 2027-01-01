@@ -1,5 +1,6 @@
 {
- "taken": "2026-12-26",
+ "stars": 722,
+ "taken": "2027-01-01",
  "versions": [
   {
    "v": "2.1.0",
@@ -48,396 +49,1147 @@
   {
    "v": "2.9.0",
    "at": "2026-12-26T06:52:56Z"
+  },
+  {
+   "v": "2.9.1",
+   "at": "2026-12-27T18:57:00Z"
+  },
+  {
+   "v": "2.9.2",
+   "at": "2026-12-28T04:52:23Z"
+  },
+  {
+   "v": "2.9.3",
+   "at": "2026-12-29T10:42:20Z"
+  },
+  {
+   "v": "2.9.4",
+   "at": "2026-12-30T11:49:45Z"
+  },
+  {
+   "v": "2.9.5",
+   "at": "2027-01-01T13:11:48Z"
   }
  ],
- "asked": 82,
- "people": 17,
- "answered": 79,
+ "asked": 193,
+ "people": 24,
+ "answered": 190,
  "asks": [
   {
    "n": 1,
+   "t": "Move completed files out of the folder for incomplete downloads one by one",
    "asked": "2026-12-20T21:09:56Z",
    "v": "2.5.0"
   },
   {
    "n": 2,
+   "t": "Use the folder for incomplete downloads for newly selected files without moving the finish",
    "asked": "2026-12-20T21:09:57Z",
    "v": "2.5.0"
   },
   {
    "n": 6,
+   "t": "Verified torrents are read again and wait behind full checks after any network change or r",
    "asked": "2026-12-21T01:02:27Z",
    "v": "2.5.0"
   },
   {
    "n": 7,
+   "t": "Torrent comment: allow copying it and open links in the browser",
    "asked": "2026-12-21T02:26:32Z",
    "v": "2.5.0"
   },
   {
    "n": 8,
+   "t": "Sort a torrent's file list by name, size, progress or priority",
    "asked": "2026-12-21T02:26:33Z",
    "v": "2.5.0"
   },
   {
    "n": 9,
+   "t": "Show the hash check progress of each file",
    "asked": "2026-12-21T02:26:34Z",
    "v": "2.5.0"
   },
   {
    "n": 10,
+   "t": "Check a newly added torrent before the background checks",
    "asked": "2026-12-21T02:27:04Z",
    "v": "2.5.0"
   },
   {
    "n": 11,
+   "t": "Start each torrent as soon as it is ready instead of after the whole list is restored",
    "asked": "2026-12-21T03:02:53Z",
    "v": "2.5.0"
   },
   {
    "n": 12,
+   "t": "Show a status and a progress bar while starting",
    "asked": "2026-12-21T03:26:12Z",
    "v": "2.5.0"
   },
   {
    "n": 13,
+   "t": "Linux compatible",
    "asked": "2026-12-21T04:33:35Z",
    "v": "2.8.0"
   },
   {
    "n": 14,
+   "t": "Edit the top folder name before a torrent starts, and point a torrent to an existing folde",
    "asked": "2026-12-21T05:16:45Z",
    "v": "2.5.0"
   },
   {
    "n": 15,
+   "t": "Cyrillic torrent name decoded as Thai: name.utf-8 / path.utf-8 are ignored",
    "asked": "2026-12-21T05:18:20Z",
    "v": "2.5.0"
   },
   {
    "n": 16,
+   "t": "Feature Request: Remote qBittorrent Support",
    "asked": "2026-12-21T09:25:30Z",
    "v": "2.6.0"
   },
   {
    "n": 17,
+   "t": "Limit concurrent hash checks (e.g. one torrent at a time)",
    "asked": "2026-12-21T10:05:38Z",
    "v": "2.5.0"
   },
   {
    "n": 18,
+   "t": "[macOS] App hangs indefinitely on launch in _dyld_start (bouncing Dock icon)",
    "asked": "2026-12-21T11:13:34Z",
    "v": "2.8.1"
   },
   {
    "n": 19,
+   "t": "Recgonize filename pattern and assign a category automatically.",
    "asked": "2026-12-21T11:17:07Z",
    "v": "2.6.0"
   },
   {
    "n": 20,
+   "t": "Add \"Exit BoltTorrent\" option to \"when done\" actions",
    "asked": "2026-12-21T11:48:44Z",
    "v": "2.6.0"
   },
   {
    "n": 21,
+   "t": "Seed right after start and verify each piece the first time it is uploaded",
    "asked": "2026-12-21T14:25:22Z",
    "v": "2.6.0"
   },
   {
    "n": 23,
+   "t": "Number cut off by a long unit in Russian; please add tests and visual checks in all langua",
    "asked": "2026-12-21T14:35:40Z",
    "v": "2.6.0"
   },
   {
    "n": 24,
+   "t": "Russian: \"Загружаем торренты\" / \"Ждёт загрузки\" reads as downloading",
    "asked": "2026-12-21T14:39:21Z",
    "v": "2.6.0"
   },
   {
    "n": 26,
+   "t": "Check the smallest torrents first, so more of them seed sooner",
    "asked": "2026-12-21T14:43:58Z",
    "v": "2.6.0"
   },
   {
    "n": 27,
+   "t": "qBittorrent import drops category share limits; categories can't hold them",
    "asked": "2026-12-21T14:55:14Z",
    "v": "2.6.0"
   },
   {
    "n": 28,
+   "t": "Web API: editTracker/removeTrackers only accept the hidden address (\"?…\"), not the real on",
    "asked": "2026-12-21T15:18:27Z",
    "v": "2.6.0"
   },
   {
    "n": 29,
+   "t": "Mark a torrent already in the list as complete without a hash check",
    "asked": "2026-12-21T15:28:48Z",
    "v": "2.6.0"
   },
   {
    "n": 30,
+   "t": "qBittorrent import: packed piece map read as one byte per piece, so complete torrents get ",
    "asked": "2026-12-21T15:32:18Z",
    "v": "2.6.0"
   },
   {
    "n": 31,
+   "t": "Scrollbar thumb can't be grabbed with the mouse",
    "asked": "2026-12-21T15:41:22Z",
    "v": "2.6.0"
   },
   {
    "n": 32,
+   "t": "Don't wait for a check slot when the files aren't on the disk: start downloading at once",
    "asked": "2026-12-21T15:46:22Z",
    "v": "2.6.0"
   },
   {
    "n": 33,
+   "t": "Categories with their own rules, as in qBittorrent: folders, share limits, action, automat",
    "asked": "2026-12-21T16:18:04Z",
    "v": "2.6.0"
   },
   {
    "n": 34,
+   "t": "Delete some files of a torrent from the disk and keep seeding the rest (like Tixati)",
    "asked": "2026-12-21T16:19:39Z",
    "v": "2.6.0"
   },
   {
    "n": 35,
+   "t": "Add a docker version for home servers",
    "asked": "2026-12-21T16:21:19Z",
    "v": "2.8.0"
   },
   {
    "n": 36,
+   "t": "Tracker status column in the torrent list",
    "asked": "2026-12-21T16:24:08Z",
    "v": "2.6.0"
   },
   {
    "n": 37,
+   "t": "What I still miss from Tixati (6 items, in priority order)",
    "asked": "2026-12-21T16:35:44Z",
    "v": "2.6.0"
   },
   {
    "n": 39,
+   "t": "\"Paused\" vs \"Completed\" for a stopped torrent: show why it stopped",
    "asked": "2026-12-21T20:11:00Z",
    "v": "2.6.0"
   },
   {
    "n": 40,
+   "t": "renaming torrent data before downloading",
    "asked": "2026-12-21T21:11:49Z",
    "v": "2.6.0"
   },
   {
    "n": 41,
+   "t": "add option exit app when all download finished",
    "asked": "2026-12-21T22:41:24Z",
    "v": "2.6.0"
   },
   {
    "n": 42,
+   "t": "Check only the chosen files of a torrent, not the whole torrent",
    "asked": "2026-12-22T06:51:40Z",
    "v": "2.7.0"
   },
   {
    "n": 43,
+   "t": "Torrents added before 2.5.0 keep wrongly decoded names although name.utf-8 is there, and 2",
    "asked": "2026-12-22T06:57:26Z",
    "v": "2.7.0"
   },
   {
    "n": 44,
+   "t": "qBittorrent import: files saved with _ in place of non-UTF-8 bytes are not found and downl",
    "asked": "2026-12-22T06:57:29Z",
    "v": "2.7.0"
   },
   {
    "n": 45,
+   "t": "Hungarian language support",
    "asked": "2026-12-22T08:58:58Z",
    "v": "2.7.0"
   },
   {
    "n": 46,
+   "t": "Add direct HTTP/HTTPS download support",
    "asked": "2026-12-22T10:11:34Z",
    "v": "2.7.0"
   },
   {
    "n": 49,
+   "t": "Opening a .torrent from Explorer fails while BoltTorrent is open: the launch pipe answers ",
    "asked": "2026-12-22T17:52:19Z",
    "v": "2.7.0"
   },
   {
    "n": 50,
+   "t": "No reaction in the window to Pause / Start / Check: commands wait silently, up to minutes,",
    "asked": "2026-12-22T18:24:49Z",
    "v": "2.7.0"
   },
   {
    "n": 51,
+   "t": "Remember the last useful peers of a torrent and reconnect to them first when they drop off",
    "asked": "2026-12-22T20:50:22Z",
    "v": "2.8.0"
   },
   {
    "n": 52,
+   "t": "Cannot enable \"Add trackers from a list on the web\" due to empty List address error",
    "asked": "2026-12-22T21:30:05Z",
    "v": "2.8.0"
   },
   {
    "n": 53,
+   "t": "Look for more peers when a download is slower than its share of the channel",
    "asked": "2026-12-22T23:34:32Z",
    "v": "2.8.0"
   },
   {
    "n": 54,
+   "t": "qBittorrent import ignores the .unwanted folder: border pieces are downloaded again and th",
    "asked": "2026-12-22T23:42:34Z",
    "v": "2.8.0"
   },
   {
    "n": 55,
+   "t": "Option: keep the border pieces of unchosen files in one separate folder, not inside the to",
    "asked": "2026-12-22T23:45:51Z",
    "v": "2.8.0"
   },
   {
    "n": 56,
+   "t": "Trackers tab: separate columns for the seeds and peers each tracker reports",
    "asked": "2026-12-22T23:57:35Z",
    "v": "2.8.0"
   },
   {
    "n": 57,
+   "t": "Speed graph in the sidebar: upload spikes hide the download, make both readable",
    "asked": "2026-12-23T00:04:05Z",
    "v": "2.8.0"
   },
   {
    "n": 58,
+   "t": "shiw adding torrent dialogue windows only when it minimized in system tray",
    "asked": "2026-12-23T00:32:06Z",
    "v": "2.8.0"
   },
   {
    "n": 59,
+   "t": "Preallocation on NTFS: optionally skip the zero filling (SetFileValidData)",
    "asked": "2026-12-23T01:04:20Z",
    "v": "2.8.0"
   },
   {
    "n": 60,
+   "t": "Speed menu: let the user edit the ready-made speeds",
    "asked": "2026-12-23T02:11:28Z",
    "v": "2.8.0"
   },
   {
    "n": 61,
+   "t": "High CPU use with thousands of torrents: every incoming encrypted connection hashes all of",
    "asked": "2026-12-23T03:18:51Z",
    "v": "2.8.0"
   },
   {
    "n": 62,
+   "t": "Start with thousands of torrents: full checks caused by unchosen files hold up the loading",
    "asked": "2026-12-23T04:59:16Z",
    "v": "2.8.0"
   },
   {
    "n": 63,
+   "t": "With thousands of torrents, the once-a-second pass over the whole list takes a full core a",
    "asked": "2026-12-23T06:13:53Z",
    "v": "2.8.0"
   },
   {
    "n": 65,
+   "t": "Add dialog: put the category first, above the save folder",
    "asked": "2026-12-23T08:22:36Z",
    "v": "2.8.0"
   },
   {
    "n": 66,
+   "t": "Downloads crawl while seeding: received blocks wait in the same 8-place disk queue as the ",
    "asked": "2026-12-23T08:25:05Z",
    "v": "2.8.0"
   },
   {
    "n": 67,
+   "t": "Torrents imported from qBittorrent don't follow their category: \"Default\" share limits bec",
    "asked": "2026-12-23T18:12:47Z",
    "v": "2.8.1"
   },
   {
    "n": 69,
+   "t": "Changing \"Peers in total\" triggers false \"port in use\" warning and switches incoming port",
    "asked": "2026-12-23T18:50:17Z",
    "v": "2.8.1"
   },
   {
    "n": 70,
+   "t": "Add more options from the desktop version to the home server (Docker) version",
    "asked": "2026-12-23T20:32:09Z",
    "v": "2.8.1"
   },
   {
    "n": 72,
+   "t": "Remember pieces hashed before upload across restarts: on hard disks they are most of what ",
    "asked": "2026-12-23T21:52:49Z",
    "v": "2.8.1"
   },
   {
    "n": 74,
+   "t": "Install multiple search plugins at once (files and links)",
    "asked": "2026-12-24T04:04:17Z",
    "v": "2.8.1"
   },
   {
    "n": 75,
+   "t": "feat(windows): managed VPN tunnel lifecycle from config files (e.g. wg0.conf)",
    "asked": "2026-12-24T04:55:53Z",
    "v": "2.8.2"
   },
   {
    "n": 77,
+   "t": "UPnP port forwarding retries every 30s indefinitely and floods logs with opaque HTTP 500 e",
    "asked": "2026-12-24T12:26:03Z",
    "v": "2.8.2"
   },
   {
    "n": 78,
+   "t": "On macOS, quitting takes about a second even when nothing is downloading",
    "asked": "2026-12-24T17:46:16Z",
    "v": "2.8.2"
   },
   {
    "n": 79,
+   "t": "Trackers from URL list are skipped when adding a torrent on cold start",
    "asked": "2026-12-24T18:47:02Z",
    "v": "2.8.2"
   },
   {
    "n": 80,
+   "t": "Silent crash (0xc0000005) on Windows when closing BoltTorrent",
    "asked": "2026-12-24T19:10:52Z",
    "v": "2.8.2"
   },
   {
    "n": 81,
+   "t": "[UI] Peers tab columns aren't resizable; Files tab has excessive Name width and missing pe",
    "asked": "2026-12-24T22:30:01Z",
    "v": "2.8.2"
   },
   {
    "n": 82,
+   "t": "[UI] Active category filter chip is hidden when Status is set to \"All\"",
    "asked": "2026-12-24T22:45:44Z",
    "v": "2.8.2"
   },
   {
    "n": 83,
+   "t": "Allow system DNS for trackers while keeping the network adapter bound",
    "asked": "2026-12-25T03:59:26Z",
    "v": "2.9.0"
   },
   {
    "n": 85,
+   "t": "refactor(server): replace hand-rolled HTTP/1.1 parser with hyper/axum",
    "asked": "2026-12-25T18:38:26Z",
    "v": "2.9.0"
   },
   {
    "n": 86,
+   "t": "refactor(services): add unified CancellationToken and task tracking for shutdown",
    "asked": "2026-12-25T18:38:59Z",
    "v": "2.9.0"
   },
   {
    "n": 87,
+   "t": "refactor(core): remove blocking disk I/O under locks and optimize persistence",
    "asked": "2026-12-25T19:24:56Z",
    "v": "2.9.0"
   },
   {
    "n": 89,
+   "t": "refactor(config,services): split shared window.json and remove global mutable state",
    "asked": "2026-12-25T19:28:21Z",
    "v": "2.9.0"
   },
   {
    "n": 90,
+   "t": "refactor(desktop): split monolithic Backend trait and AppModel by domain",
    "asked": "2026-12-25T19:29:12Z",
    "v": "2.9.0"
   },
   {
    "n": 91,
+   "t": "chore: clean up legacy crate, reduce DTO duplication, and isolate librqbit boundary",
    "asked": "2026-12-25T19:29:42Z",
    "v": "2.9.0"
   },
   {
    "n": 92,
+   "t": "minor ui bug -- multiple  issues",
    "asked": "2026-12-26T03:21:15Z",
    "v": "2.9.0"
+  },
+  {
+   "n": 93,
+   "t": "Portable version is not portable",
+   "asked": "2026-12-26T12:12:09Z",
+   "v": "2.9.1"
+  },
+  {
+   "n": 94,
+   "t": "[UI] selection UI issue on tracker tab",
+   "asked": "2026-12-26T14:27:30Z",
+   "v": "2.9.1"
+  },
+  {
+   "n": 95,
+   "t": "banned peer list export/copy",
+   "asked": "2026-12-26T14:32:14Z",
+   "v": "2.9.1"
+  },
+  {
+   "n": 96,
+   "t": "Reduce CPU / UDP churn — configurable DHT_QUERIES_PER_SECOND and hot-path yield_now()",
+   "asked": "2026-12-26T19:42:36Z",
+   "v": "2.9.1"
+  },
+  {
+   "n": 97,
+   "t": "Remove remaining production .unwrap() calls in librqbit and dht",
+   "asked": "2026-12-26T19:43:16Z",
+   "v": "2.9.1"
+  },
+  {
+   "n": 100,
+   "t": "Separate counters file & audit sync std::fs on Tokio workers",
+   "asked": "2026-12-26T19:45:11Z",
+   "v": "2.9.1"
+  },
+  {
+   "n": 101,
+   "t": "Add a live reload_blocklist helper on Session",
+   "asked": "2026-12-26T19:45:50Z",
+   "v": "2.9.1"
+  },
+  {
+   "n": 102,
+   "t": "Displayed speed jumps wildly (and exceeds \"peak\") because per-torrent SpeedEstimator windo",
+   "asked": "2026-12-26T20:38:00Z",
+   "v": "2.9.1"
+  },
+  {
+   "n": 103,
+   "t": "Add torrent diagloue window follow the the monitor where the curosr located or active Wind",
+   "asked": "2026-12-26T22:41:23Z",
+   "v": "2.9.1"
+  },
+  {
+   "n": 104,
+   "t": "Allow adding a torrent paused with zero files selected (like qBittorrent)",
+   "asked": "2026-12-26T22:46:36Z",
+   "v": "2.9.1"
+  },
+  {
+   "n": 105,
+   "t": "Optional in-memory write-coalescing cache for downloads (HDD performance on gigabit)",
+   "asked": "2026-12-26T22:52:49Z",
+   "v": "2.9.1"
+  },
+  {
+   "n": 107,
+   "t": "Listed BoltTorrent on RustyStore — please check our card wording",
+   "asked": "2026-12-27T04:01:46Z",
+   "v": "2.9.1"
+  },
+  {
+   "n": 108,
+   "t": "Window focus (or rather, DO NOT focus)",
+   "asked": "2026-12-27T06:55:47Z",
+   "v": "2.9.1"
+  },
+  {
+   "n": 109,
+   "t": "Where deleted files go > Recycle bin > NOT",
+   "asked": "2026-12-27T14:14:55Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 110,
+   "t": "Experiment: adaptive write concurrency / offset ordering for slow HDDs (follow-up to #105)",
+   "asked": "2026-12-27T18:46:17Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 111,
+   "t": "Show a dedicated \"Delete unticked (N)…\" button on the Files tab",
+   "asked": "2026-12-27T18:53:40Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 112,
+   "t": "Add default settings for \"Download in sequential order\" and \"Download first and last piece",
+   "asked": "2026-12-27T19:05:10Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 113,
+   "t": "Add dialog stays on \"Starting…\" until the disk answers: accept the click at once, as for P",
+   "asked": "2026-12-27T19:26:06Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 114,
+   "t": "Identify as BoltTorrent (instead of rqbit 9.1.0) in client name / User-Agent",
+   "asked": "2026-12-27T19:40:19Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 115,
+   "t": "A check cuts a longer foreign file to the size in the torrent, although the torrent was ne",
+   "asked": "2026-12-27T20:22:29Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 116,
+   "t": "Linux: with the drive not mounted, a download makes its folder on the system disk and goes",
+   "asked": "2026-12-27T20:23:42Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 117,
+   "t": "Linux without IPv6: no download session starts at all (\"Could not find a free TCP and UDP ",
+   "asked": "2026-12-27T20:24:03Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 118,
+   "t": "The server does not start when the folder of the alternative Web UI is gone",
+   "asked": "2026-12-27T20:24:25Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 119,
+   "t": "Changing the category while the files are being moved: the new category is kept, the files",
+   "asked": "2026-12-27T20:24:46Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 120,
+   "t": "Watch folder: a .torrent that is still being written is taken for a broken one, and on Lin",
+   "asked": "2026-12-27T20:25:08Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 121,
+   "t": "Windows: another program holds a file for 3 seconds, and the download stops until it is st",
+   "asked": "2026-12-27T20:25:30Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 122,
+   "t": "PEX cannot be switched off: \"Find peers without a tracker (DHT, PEX)\" switches off DHT onl",
+   "asked": "2026-12-27T20:25:52Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 123,
+   "t": "A peer can be added by hand to a private torrent",
+   "asked": "2026-12-27T20:26:14Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 124,
+   "t": "Magnet link without trackers: the user's own trackers for new torrents are not asked, so i",
+   "asked": "2026-12-27T20:26:35Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 125,
+   "t": "A magnet link with an extra hash (sha1, ed2k, …) beside btih is refused whole",
+   "asked": "2026-12-27T20:26:57Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 126,
+   "t": "A magnet link with %3F instead of \"?\" is not added",
+   "asked": "2026-12-27T20:27:19Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 127,
+   "t": "A link that redirects to a magnet is not added: unsupported URL scheme \"magnet\"",
+   "asked": "2026-12-27T20:27:41Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 128,
+   "t": "With a network adapter chosen: incoming peers over IPv4 only, and IPv6 peers are skipped e",
+   "asked": "2026-12-27T20:28:03Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 129,
+   "t": "Web seed: a few bad pieces on it all but stop the download of the good ones",
+   "asked": "2026-12-27T20:28:24Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 130,
+   "t": "UPnP: a router that offers WANPPPConnection is not found",
+   "asked": "2026-12-27T20:28:46Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 131,
+   "t": "Anonymous mode: send an ordinary User-Agent to trackers instead of none",
+   "asked": "2026-12-27T20:29:08Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 132,
+   "t": "The name of the SOCKS5 proxy is looked up in DNS again for every single connection",
+   "asked": "2026-12-27T20:29:29Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 133,
+   "t": "RSS: after one failed fetch the feed waits the whole interval",
+   "asked": "2026-12-27T20:29:51Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 134,
+   "t": "RSS: all feeds are fetched at the same moment, also those of one site, which answers 429",
+   "asked": "2026-12-27T20:30:13Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 135,
+   "t": "RSS smart filter: the same date written in another way is downloaded again",
+   "asked": "2026-12-27T20:30:35Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 136,
+   "t": "RSS smart filter: a whole season is downloaded beside its episodes",
+   "asked": "2026-12-27T20:30:56Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 137,
+   "t": "Files that are already there are checked twice in a row when \"check on completion\" is on",
+   "asked": "2026-12-27T20:31:18Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 138,
+   "t": "The program for finished downloads is started before the check on completion is over",
+   "asked": "2026-12-27T20:31:40Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 139,
+   "t": "Stop condition \"Metadata received\" does nothing for a .torrent file: the download starts a",
+   "asked": "2026-12-27T20:32:02Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 140,
+   "t": "Web API: \"uploaded_session\" and \"downloaded_session\" of a torrent are the totals of all ti",
+   "asked": "2026-12-27T20:32:24Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 141,
+   "t": "Web API: \"scan_dirs\" is answered with 200 but not saved, although there are watch folders",
+   "asked": "2026-12-27T20:32:45Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 142,
+   "t": "Web API: a tracker with \"|\" in its address cannot be removed",
+   "asked": "2026-12-27T20:33:07Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 143,
+   "t": "Web UI behind a reverse proxy or a portal: 401 although the browser says \"same-origin\"",
+   "asked": "2026-12-27T20:33:29Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 144,
+   "t": "A settings file that is a symbolic link is replaced by an ordinary file",
+   "asked": "2026-12-27T20:33:51Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 145,
+   "t": "First start: the \"Downloads\" folder that the user has moved is not used",
+   "asked": "2026-12-27T20:34:13Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 146,
+   "t": "Windows: renaming a folder in a torrent by case only changes the list, not the disk",
+   "asked": "2026-12-27T20:34:35Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 147,
+   "t": "Renaming a file: spaces at the beginning of the new name are kept",
+   "asked": "2026-12-27T20:34:57Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 148,
+   "t": "The client name a peer sends is shown with line breaks and control characters",
+   "asked": "2026-12-27T20:35:19Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 149,
+   "t": "Windows: files moved to another folder on the same drive keep the rights of the old folder",
+   "asked": "2026-12-27T20:35:40Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 150,
+   "t": "A speed limit lets through twice as much in the first second",
+   "asked": "2026-12-27T20:36:02Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 151,
+   "t": "A torrent is made from a file that is still being written, without a warning, and it can n",
+   "asked": "2026-12-27T20:36:24Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 152,
+   "t": "\"Announce now\" within the tracker's minimum interval: say that it waits, and until when",
+   "asked": "2026-12-27T20:36:45Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 153,
+   "t": "Web API: a link that failed after \"pending\" shows up nowhere but in the log",
+   "asked": "2026-12-27T20:37:07Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 154,
+   "t": "Web API: an upload is refused when the file name has \"; name=\" in it",
+   "asked": "2026-12-27T20:37:29Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 155,
+   "t": "Web API: renaming an RSS rule to its own name answers 409",
+   "asked": "2026-12-27T20:37:51Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 156,
+   "t": "The port in the router is called \"rust UPnP\", not BoltTorrent",
+   "asked": "2026-12-27T20:38:13Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 157,
+   "t": "Web API: connection_status becomes \"connected\" after any incoming connection, also one fro",
+   "asked": "2026-12-27T20:38:35Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 158,
+   "t": "The download limit is not kept: it holds back the requests, not the data that comes in (ma",
+   "asked": "2026-12-27T20:56:07Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 159,
+   "t": "Windows: \"Start with Windows\" stays on but does nothing after the program is moved to anot",
+   "asked": "2026-12-27T21:25:36Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 160,
+   "t": "Search: a result with a download link longer than 2048 bytes (Prowlarr, Jackett) cannot be",
+   "asked": "2026-12-27T21:25:59Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 161,
+   "t": "Window locked with a password: \"Quit\" in the tray menu closes BoltTorrent without asking f",
+   "asked": "2026-12-27T21:26:22Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 162,
+   "t": "\"Open folder\" of a torrent whose folder is gone opens a folder above it without a word",
+   "asked": "2026-12-27T21:26:44Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 163,
+   "t": "\"Open folder\" of a torrent with one file: select the file in the file manager",
+   "asked": "2026-12-27T21:27:06Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 164,
+   "t": "Windows: \"Open folder\" always starts Explorer, also when another file manager is the defau",
+   "asked": "2026-12-27T21:27:29Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 165,
+   "t": "Web UI: the sign-in is lost when the browser is closed",
+   "asked": "2026-12-27T21:27:51Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 166,
+   "t": "The window cannot be made smaller than 960x640, also on a screen that is smaller than that",
+   "asked": "2026-12-27T21:28:14Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 167,
+   "t": "Sorted by the date of finishing, unfinished torrents count as the oldest and come first in",
+   "asked": "2026-12-27T21:28:36Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 168,
+   "t": "Names are sorted by character code: \"ё\" after \"я\", \"Č\" after \"Z\"",
+   "asked": "2026-12-27T21:28:59Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 169,
+   "t": "Peers: addresses are sorted as text, 10.0.0.10 before 10.0.0.2",
+   "asked": "2026-12-27T21:29:21Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 170,
+   "t": "Rename all files of a torrent at once by a mask, automatic (S01E01 for media servers) or t",
+   "asked": "2026-12-27T21:46:58Z",
+   "v": "2.9.3"
+  },
+  {
+   "n": 171,
+   "t": "Recent folders button",
+   "asked": "2026-12-27T22:01:06Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 172,
+   "t": "\"Check each piece on its first upload\" reads 30 to 60 times what is sent, when many slow p",
+   "asked": "2026-12-27T23:39:22Z",
+   "v": "2.9.2"
+  },
+  {
+   "n": 174,
+   "t": "file open problem in \"play in your player\"",
+   "asked": "2026-12-28T11:16:53Z",
+   "v": "2.9.3"
+  },
+  {
+   "n": 175,
+   "t": "FR] few features related to anti leaching, proxy and other",
+   "asked": "2026-12-28T11:29:21Z",
+   "v": "2.9.3"
+  },
+  {
+   "n": 176,
+   "t": "macOS APFS with preallocate=true appears stuck at \"100% Checking\" during F_PREALLOCATE (an",
+   "asked": "2026-12-28T12:55:26Z",
+   "v": "2.9.3"
+  },
+  {
+   "n": 178,
+   "t": "Allow unchecking all files on an existing torrent (Files tab)",
+   "asked": "2026-12-28T18:46:01Z",
+   "v": "2.9.3"
+  },
+  {
+   "n": 179,
+   "t": "Files tab: allow resizing all columns (not only Name), and widen Left so translations don'",
+   "asked": "2026-12-28T18:50:02Z",
+   "v": "2.9.3"
+  },
+  {
+   "n": 180,
+   "t": "Enable a default parts folder so unselected neighbor files don't clutter torrent folders",
+   "asked": "2026-12-28T20:02:37Z",
+   "v": "2.9.3"
+  },
+  {
+   "n": 181,
+   "t": "Show an active disk / file operations queue (creating, preallocating, moving, deleting, ch",
+   "asked": "2026-12-28T20:05:07Z",
+   "v": "2.9.3"
+  },
+  {
+   "n": 182,
+   "t": "Security: apply the STARTERS command-line guard on macOS as well (not only Linux)",
+   "asked": "2026-12-28T21:19:43Z",
+   "v": "2.9.3"
+  },
+  {
+   "n": 183,
+   "t": "Security: check_program runs on the unexpanded executable path before fill()",
+   "asked": "2026-12-28T21:20:24Z",
+   "v": "2.9.3"
+  },
+  {
+   "n": 184,
+   "t": "Security: enforce HTTPS-only redirects in plugins::fetch_text before following them",
+   "asked": "2026-12-28T21:21:05Z",
+   "v": "2.9.3"
+  },
+  {
+   "n": 185,
+   "t": "Show which installed search plugins that doesn't answer",
+   "asked": "2026-12-29T02:45:08Z",
+   "v": "2.9.3"
+  },
+  {
+   "n": 186,
+   "t": "Unable to download a torrent from aidoru-online.me [Error message: \"Torrent is damaged\"]",
+   "asked": "2026-12-29T09:09:51Z",
+   "v": "2.9.4"
+  },
+  {
+   "n": 187,
+   "t": "Linux: separate settings, state and cache from torrent data using XDG directories",
+   "asked": "2026-12-29T16:03:29Z",
+   "v": "2.9.4"
+  },
+  {
+   "n": 189,
+   "t": "Files tab: add \"Show in Finder / Open folder\" to the file/folder context menu",
+   "asked": "2026-12-29T18:02:02Z",
+   "v": "2.9.4"
+  },
+  {
+   "n": 190,
+   "t": "After unplugging a USB drive mid-download and restarting (2.9.3), BoltTorrent ignores alre",
+   "asked": "2026-12-29T19:21:53Z",
+   "v": "2.9.4"
+  },
+  {
+   "n": 191,
+   "t": "\"Delete unticked (N)…\" includes files no longer on disk and then aborts the whole deletion",
+   "asked": "2026-12-29T21:12:34Z",
+   "v": "2.9.4"
+  },
+  {
+   "n": 192,
+   "t": "Checking progress divides by total torrent size instead of selected/present files",
+   "asked": "2026-12-29T21:16:52Z",
+   "v": "2.9.4"
+  },
+  {
+   "n": 194,
+   "t": "Files tab: add a \"Check files\" button in the toolbar next to Delete unticked / Rename file",
+   "asked": "2026-12-29T21:23:44Z",
+   "v": "2.9.4"
+  },
+  {
+   "n": 195,
+   "t": "A new speed limit waits, up to half a minute, while a torrent is being added: split the co",
+   "asked": "2026-12-30T05:28:56Z",
+   "v": "2.9.4"
+  },
+  {
+   "n": 196,
+   "t": "Update a torrent: a new .torrent takes the place of the old one, and files that did not ch",
+   "asked": "2026-12-30T05:36:19Z",
+   "v": "2.9.4"
+  },
+  {
+   "n": 197,
+   "t": "Add dialog: allow adding with 0 files directly as paused instead of disabling the button w",
+   "asked": "2026-12-30T07:15:04Z",
+   "v": "2.9.4"
+  },
+  {
+   "n": 198,
+   "t": "[feature] few things related to \"play in ur player\"",
+   "asked": "2026-12-30T08:34:48Z",
+   "v": "2.9.5"
+  },
+  {
+   "n": 199,
+   "t": "[ui] few things related to peers",
+   "asked": "2026-12-30T08:51:14Z",
+   "v": "2.9.5"
+  },
+  {
+   "n": 201,
+   "t": "Allow deleting the last chosen file (or files of a \"No files chosen\" torrent) from disk",
+   "asked": "2026-12-30T20:56:18Z",
+   "v": "2.9.5"
+  },
+  {
+   "n": 202,
+   "t": "Keep \"Delete unticked\" active and working even when all files are unchecked (\"No files cho",
+   "asked": "2026-12-30T20:56:56Z",
+   "v": "2.9.5"
+  },
+  {
+   "n": 203,
+   "t": "Files tab: keep the toolbar (Delete unticked, Rename files…, etc.) pinned while scrolling",
+   "asked": "2026-12-30T21:02:03Z",
+   "v": "2.9.5"
+  },
+  {
+   "n": 205,
+   "t": "The list takes hours to open on hard disks: folders are listed one at a time for each driv",
+   "asked": "2026-12-30T21:51:54Z",
+   "v": "2.9.5"
+  },
+  {
+   "n": 208,
+   "t": "Categories Doesnt Seem to Move To The Appropriate Folder",
+   "asked": "2026-12-31T03:23:03Z",
+   "v": "2.9.5"
+  },
+  {
+   "n": 209,
+   "t": "Parts of files left out: make the small .part files sparse, 30 % of their room is zeros he",
+   "asked": "2026-12-31T04:15:53Z",
+   "v": "2.9.5"
+  },
+  {
+   "n": 210,
+   "t": "Update the torrent: with \"Use Everything\" on (#206), take names and sizes of its files fro",
+   "asked": "2026-12-31T04:21:38Z",
+   "v": "2.9.5"
+  },
+  {
+   "n": 211,
+   "t": "Support importing and auto-updating trackers from external URL lists for Docker container ",
+   "asked": "2026-12-31T17:01:38Z",
+   "v": "2.9.5"
+  },
+  {
+   "n": 212,
+   "t": "Feature Request: Pre-built static aarch64-unknown-linux-musl headless/server binary for ro",
+   "asked": "2026-12-31T17:16:07Z",
+   "v": "2.9.5"
   }
  ],
  "elsewhere": [
@@ -473,9 +1225,9 @@
   }
  ],
  "tests": {
-  "of": "2.9.0",
-  "windows": 3375,
-  "linux": 3311,
-  "mac": 3211
+  "of": "2.9.5",
+  "windows": 4019,
+  "linux": 3936,
+  "mac": 3831
  }
 }

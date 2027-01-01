@@ -1,66 +1,62 @@
-// What the first page tells. Its thread is what the others put off: wishes that are years old there and took hours here, what qBittorrent and Transmission leave to their users, and what is left of a download after a power cut.
-// Every number comes from GitHub (pulse.json, written by scripts/pulse.mjs) or from the source of the program it is about, and the page says which version that was.
+// The facts of the first page, each with its day. What GitHub knows (requests, versions, stars) comes from pulse.json, written by scripts/pulse.mjs.
 import pulse from './pulse.json';
 
-const hours = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 36e5;
-const out = (v: string) => pulse.versions.find((x) => x.v === v)!.at;
-const asks = pulse.asks.map((a) => ({ ...a, long: hours(a.asked, out(a.v)) }));
+const hours = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 36e5, out = new Map(pulse.versions.map((v) => [v.v, v.at]));
+/** Every request and bug report that is in a version now: its number, how many hours that took, the version, its title; the quickest first */
+export const answered = pulse.asks.map((a): [number, number, string, string] => [a.n, Math.round(hours(a.asked, out.get(a.v)!) * 10) / 10, a.v, a.t]).sort((a, b) => a[1] - b[1]);
+export const half = answered[Math.floor(answered.length / 2)][1], inDay = answered.filter((a) => a[1] <= 24).length;
 
-/* ---- old wishes ---- */
-/** The same wish in two places: its number here and at qBittorrent. One that is no longer open there is no longer told */
-export const wishes = [
-  { ours: 42, theirs: 257, t: 'Check one file, not the whole torrent' },
-  { ours: 16, theirs: 5191, t: 'See the client on another computer in this window' },
-  { ours: 19, theirs: 5779, t: 'Choose the category by the name of the torrent' },
-  { ours: 29, theirs: 13556, t: 'Call a torrent complete without checking it' },
-  { ours: 34, theirs: 18168, t: 'Delete some files and go on seeding the rest' },
-].flatMap((w) => { const a = asks.find((x) => x.n === w.ours)!, b = pulse.elsewhere.find((x) => x.n === w.theirs)!; return b.open ? [{ ...w, long: a.long, v: a.v, since: b.asked, votes: b.votes }] : []; });
-
-/* ---- what the others leave to you ---- */
-/** Looked up on 25 December 2026 in the menus and the source of qBittorrent 5.3.2 and Transmission 4.1.5, as they come, without plugins. BiglyBT has most of it too, so never write that nobody else does */
-export const others = { qb: '5.3.2', tr: '4.1.5', on: '26 December 2026' };
-interface Card { t: string; d: string; href: string; qb: string; tr: string }
-export const cards: Record<'watch' | 'why' | 'disk' | 'episodes' | 'undo', Card> = {
-  watch: { t: 'Watch it before it is done', d: 'Press play when a film is half here, and jump to any place. The pieces for that place come first, and it opens in the player you already have.', href: '/features/#adding', qb: 'Opens what has come in so far. A request to play it properly is open since 2012.', tr: 'Has no button for it. People ask for one since 2023.' },
-  why: { t: 'It says why it is slow', d: 'A limit, a full disk, no seeds: one sentence tells you, with a button beside it if one can help.', href: '/features/#seeing', qb: 'Says “Stalled”. You find out the rest.', tr: 'Shows the speed. You find out the rest.' },
-  disk: { t: 'It stops before the disk is full', d: 'At 2 GB left the downloads pause. Make room, and they go on by themselves.', href: '/features/#adding', qb: 'Asked for in 2019, still open.', tr: 'Asked for in 2021, still open.' },
-  episodes: { t: 'New episodes, and no rules to write', d: 'Find one in your feeds and press Download new episodes. The rest of the season comes by itself, and so does the next one.', href: '/features/#finding', qb: 'Can do it once you have written the rule.', tr: 'Has no feeds.' },
-  undo: { t: 'Removed the wrong one?', d: 'For ten minutes one key brings it back, with its progress and its settings, as long as you kept the files.', href: '/features/#seeing', qb: 'Has no undo. You add it again.', tr: 'Has no undo. You add it again.' },
-};
-/** true and false are a tick and a dash. The last row is one that we lose */
-type Cell = boolean | string;
-export const table: { t: string; us: Cell; qb: Cell; tr: Cell }[] = [
-  { t: 'Memory with a thousand torrents', us: '56 MB', qb: '101 MB', tr: '86 MB' },
-  { t: 'Connect your VPN by itself, from its file', us: true, qb: false, tr: false },
-  { t: 'Wait when the VPN is gone, and tell you', us: true, qb: 'Stops, if you tied it to the adapter', tr: false },
-  { t: 'Play a film before it is done, from any place', us: true, qb: 'What is there so far', tr: false },
-  { t: 'Say in words why a download is slow', us: true, qb: false, tr: false },
-  { t: 'Pause when the disk is nearly full, and go on', us: true, qb: false, tr: false },
-  { t: 'Check one file, not the whole torrent', us: true, qb: false, tr: false },
-  { t: 'Delete some files and go on seeding the rest', us: true, qb: false, tr: false },
-  { t: 'Take back a removal', us: 'For ten minutes', qb: false, tr: false },
-  { t: 'Fetch new episodes', us: 'With one press', qb: 'With rules you write', tr: false },
-  { t: 'Write progress down, in case the power goes', us: 'Every 16 MB', qb: 'Every hour', tr: 'Every 6 minutes' },
-  { t: 'Install new versions by itself', us: true, qb: 'Opens the web page', tr: 'On a Mac' },
-  { t: 'Show the client on another computer in its window', us: true, qb: 'In the browser', tr: true },
-  { t: 'Share with browsers over WebTorrent', us: false, qb: true, tr: false },
+/* ---- what qBittorrent is asked for ---- */
+/** The open requests of qBittorrent with the most votes, looked up on 1 January 2027: 20 of them, 10 are here; of the first 50 it is 17. [number, votes, since, what, how it is here] */
+export const ofFifty = 17;
+export const wishes: [n: number, votes: number, since: number, what: string, how: string][] = [
+  [10645, 112, 2019, 'Don’t download when the disk has no room', 'You see before the start how much room is missing. When a disk has 2 GB left, downloads stop, and they go on by themselves once there is room.'],
+  [9063, 98, 2018, 'Seed the rare ones first', 'When more torrents are done than may seed at once, the places go to those with the fewest seeds.'],
+  [439, 86, 2013, 'Say where the files have gone', 'Show a folder, and the torrent finds its files in it, under any names. It only reads them and touches nothing.'],
+  [6236, 83, 2017, 'Save all settings to one file', 'Settings, categories, tags, RSS and the schedule go into one file. Before it is loaded you see what will change.'],
+  [5191, 68, 2016, 'Open the client on another computer', 'A qBittorrent on a server, a NAS or a seedbox opens right in this window, on a page of its own.'],
+  [9746, 62, 2018, 'First and last pieces first, always', 'One switch for all new downloads.'],
+  [13789, 55, 2020, 'Take everything to a new computer', 'The file with the settings can hold the whole list of torrents too. That makes a full copy.'],
+  [164, 55, 2012, 'Download in order by default', 'For one torrent, in the add window, or for all new downloads.'],
+  [7486, 49, 2017, 'A speed limit for a category', 'A category has limits of its own for speed and ratio, a folder of its own and tags.'],
+  [72, 47, 2012, 'A blocklist from a link', 'Give it the link, and the list is brought up to date once a day.'],
 ];
 
-/* ---- after a power cut ---- */
-/** How much of the last hour of a download may have to come again, in minutes. Ours is written down after every 16 MB (librqbit, FLUSH_BITV_EVERY_BYTES): 1.6 seconds at 10 MB/s. The others by the clock: Transmission's
- *  SaveInterval is 360 s (libtransmission/session.cc), qBittorrent's SaveResumeDataInterval 60 minutes (sessionimpl.cpp). Both also save at some events, so this is the most, not the usual */
-export const lost = [{ name: 'BoltTorrent', again: '16 MB', min: 1.6 / 60 }, { name: 'Transmission', again: 'up to 6 minutes', min: 6 }, { name: 'qBittorrent', again: 'up to an hour', min: 60 }];
+/* ---- memory ---- */
+/** MB with so many torrents, measured on 26 December 2026 on Windows 11, the window open, five minutes after a start: BoltTorrent 2.9.0, Transmission 4.1.4, qBittorrent 5.3.0 */
+export const memory: Record<string, [us: number, transmission: number, qbittorrent: number]> = { 8: [21, 13, 17], 100: [31, 29, 35], 1000: [56, 86, 101] };
 
-/** For those who come from qBittorrent */
-export const moving = [
-  { t: 'Your list, in one go', d: 'Folders, trackers, categories, tags, limits and counters move in one go. The files stay where they are, and qBittorrent’s own list is only read.' },
-  { t: 'A window you know', d: 'Classic has the menus, the sidebar and the dense table. Tablo has big figures and a live graph. Both come light and dark.' },
-  { t: 'The tools you have', d: 'Sonarr, Radarr, Prowlarr, VueTorrent and phone apps connect to it as if it were qBittorrent 5.3.1.' },
+/* ---- beside the others ---- */
+/** Looked up in December 2026 in the documentation and the source of each, as they come, without plugins. A word in the place of a tick says how far it goes. The last row is one that we lose. Never write that nobody else has something */
+type Cell = boolean | string | [half: true, words: string] | [whole: false, words: string];
+export const clients = ['BoltTorrent', 'qBittorrent', 'Transmission', 'BiglyBT', 'µTorrent'];
+export const table: [what: string, ...cells: Cell[]][] = [
+  ['Connects your VPN from its file', true, false, false, false, 'not found'],
+  ['Waits when the disk is nearly full', true, false, false, true, true],
+  ['Brings back a removed torrent', [false, 'for 10 minutes'], false, false, [true, 'from the archive'], 'not found'],
+  ['Installs new versions by itself', true, [true, 'opens the website'], [true, 'on a Mac'], true, true],
+  ['No ads', true, true, true, true, false],
+  ['Open source', true, true, true, true, false],
+  ['Memory with 1,000 torrents', '56 MB', '101 MB', '86 MB', 'not checked', 'not checked'],
+  ['Seeds to browsers over WebTorrent', false, true, false, 'not checked', 'not checked'],
+];
+
+/* ---- all the rest ---- */
+/** The picture of each is drawn and moved by components/home/Sign.astro */
+export const more: [sign: string, t: string, d: string][] = [
+  ['folder', 'Categories', 'Each with a folder, speed limits and tags of its own'],
+  ['search', 'Search', 'Right in the window, with the plugins of qBittorrent'],
+  ['quiet', 'Quiet mode', 'One switch, so that games and calls keep the network'],
+  ['clock', 'Schedule', 'Another speed by the hour and the day of the week'],
+  ['link', 'Share with a friend', 'Drop a folder on the window and send the link'],
+  ['play', 'Watch at once', 'A film opens in your player before all of it is here'],
+  ['file', 'Ordinary files', 'A link to an archive or an installer downloads too'],
+  ['update', 'Updates itself', 'A new version goes in with one press'],
+  ['chart', 'Statistics', 'What came and what went, by day, month and torrent'],
+  ['lock', 'A lock on the window', 'It opens with your password'],
+  ['tongue', 'Eight languages', 'New ones are sent in by the people who use it'],
+  ['broom', 'Room on the disk', 'Shows what is old and takes the most space'],
 ];
 
 /** The answers that are asked for before a download. They live in faq.ts */
-export const asked = ['cost', 'legal', 'need-vpn', 'fork', 'smartscreen', 'gatekeeper'];
-
-/** The film of the player: how long it is, where it stands, and which of its pieces are here. 1.9 GB, a third still to come */
-const have = '11111111111110110100111001011000101100110111011011'.split('').map(Number);
-export const film = { long: 150, time: 18, size: 1.9, have, at: Math.floor((18 / 150) * have.length) };
+export const asked = ['smartscreen', 'need-vpn', 'cost', 'fork', 'legal'];

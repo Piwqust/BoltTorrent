@@ -1,22 +1,21 @@
 ---
+// The head of every page: the name, the pages in their order, and the tools. A light runs along the pages to the one that is pointed at (scripts/press.ts).
 import Langs from './Langs.astro';
 import Wordmark from './Wordmark.astro';
+import pulse from '../data/pulse.json';
 import { sheets, site } from '../data/site';
 const path = Astro.url.pathname;
 ---
-<header class="head">
-  <div class="head-in">
-    <a class="head-logo" href="/" aria-label="BoltTorrent, the first page" aria-current={path === '/' ? 'page' : undefined}><Wordmark /></a>
-    <nav aria-label="Main">
-      {sheets.filter((s) => s.nav).map((s) => <a href={s.href} aria-current={path === s.href ? 'page' : undefined}>{s.t}</a>)}
-    </nav>
-    <div class="tools" role="group" aria-label="Tools">
-      <button type="button" data-tool="find" aria-label="Find anything on this site" title="Find ( / )"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" /><path d="M15 15l5.5 5.5" /></svg></button>
-      <button type="button" data-tool="pen" class="pen" aria-pressed="false" aria-label="The marker" title="Marker ( M )"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4l5.5 5.5-8 8L6.5 12zM6.5 12L4 17.5 6.5 20l5.5-2.5M4 21h5" /></svg><span class="count" hidden></span></button>
-      <button type="button" data-tool="night" aria-pressed="false" aria-label="Night print" title="Night print ( N )"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" /></svg></button>
+<header class="bar">
+  <div class="wrap">
+    <a class="bar-logo" href="/" aria-label="BoltTorrent, the first page" aria-current={path === '/' ? 'page' : undefined}><Wordmark /></a>
+    <nav aria-label="Main">{sheets.filter((s) => s.nav).map((s) => <a href={s.href} aria-current={path === s.href ? 'page' : undefined}>{s.t}</a>)}</nav>
+    <div class="tools">
+      <button type="button" data-tool="find" aria-label="Find anything on this site" title="Find ( / )"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.25" /><path d="M15.2 15.2l5 5" /></svg></button>
       <Langs hang />
-      <button type="button" data-tool="menu" class="menu" aria-label="All sheets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg></button>
+      <a class="stars" href={site.repo} title="BoltTorrent on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4l2.6 5.4 5.9.8-4.3 4.100 1.050 5.900L12 16.800 6.750 19.600 7.800 13.700 3.500 9.600l5.900-.8z" /></svg><span class="num" data-stars>{pulse.stars}</span></a>
+      <button type="button" data-tool="menu" class="menu" aria-label="All pages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16" /></svg></button>
     </div>
-    <a class="head-get" href="/download/" aria-current={path === '/download/' ? 'page' : undefined}>Download <small>{site.version}</small></a>
+    <a class="btn w" href="/download/" aria-current={path === '/download/' ? 'page' : undefined}>Download</a>
   </div>
 </header>

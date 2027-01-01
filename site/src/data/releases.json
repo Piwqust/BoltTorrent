@@ -1,5 +1,5 @@
 {
- "changes": 390,
+ "changes": 533,
  "versions": [
   {
    "v": "2.1.0",
@@ -1485,6 +1485,716 @@
      "w": 1600,
      "h": 533,
      "alt": "BoltTorrent 2.9.0: a thousand torrents in 44 MB"
+    }
+   }
+  },
+  {
+   "v": "2.9.1",
+   "date": "2026-12-27",
+   "intro": [],
+   "groups": [
+    {
+     "t": "Links and adding",
+     "items": [
+      "On Windows and Linux, a magnet link or a .torrent opened from the browser no longer brings the main window over it. The add dialog comes alone, in a small window on the screen with the pointer, also when BoltTorrent is minimized, behind the browser or on another monitor. If you switched the dialog off, no window comes up at all: a notification says at once that the files of the link are looked for, and another what was added. On Windows, closing the small window takes you back to the browser. On a Mac the system itself may still bring BoltTorrent to the front.",
+      "With <b>Show notifications</b> off, BoltTorrent is silent about links opened from outside and about a failed “Pause all” from the tray, too.",
+      "A torrent can be added with no file ticked, to choose the files later: untick <b>Start now</b> under the options of the add dialog. It stands in the list as “No files chosen”, takes no room on the disk, and waits until you tick something on its <b>Files</b> tab and resume it."
+     ]
+    },
+    {
+     "t": "The window",
+     "items": [
+      "One press on <b>Update</b> in the title bar puts the new version in. Light gathers in the button while the files change, then bursts out of it through the whole window, and behind it is the new version. To see first what is new, right-click the button. Afterwards <b>What’s new in …</b> stands in its place until you have looked. The gathering light is drawn by the version you update from, so you will see all of it from the update after this one on.",
+      "On a Mac the window no longer goes away while an update goes in: the old one stays where it is until the new one stands in its place, as on Windows. You will see it from the update after this one on, because the version you update from has to know how.",
+      "The same on Linux, for the AppImage: the new version opens right over the old window, on GNOME, KDE and X11 in the very same place. Where the desktop tiles its windows, one takes the other’s place within a frame or two. This too begins with the update after this one.",
+      "Speeds hold steady. Each is the average of the last five seconds, where it used to be of half a second and jumped with every piece. The peak beside the speed graph is never lower than the speed itself, and a steady transfer no longer has drops to zero in the graph.",
+      "<b>Trackers</b> in the details can be selected as the peers can: click one, hold Ctrl or Shift for several, press Ctrl+A for all. Ctrl+C or the menu copies their addresses. The personal key in the address of a private tracker is not copied, and BoltTorrent says so.",
+      "The peers you banned stand in the order of their addresses in Settings → Privacy, so you see which ranges they come from. <b>Copy all</b> takes the whole list, and <b>Save to a file…</b> writes an <code>ipfilter.dat</code> for BoltTorrent or another program. A long list is folded, and the box for a new ban takes several addresses at once, or the lines of such a file.",
+      "<b>Ctrl+,</b> opens Settings in a Russian keyboard layout too, and in any other that has a letter on the comma’s key. On Windows nothing happened there until now.",
+      "BoltTorrent speaks French: the window, the notifications, the Web UI and the installer. If a phrase sounds wrong to you, tell us in an <a href=\"https://github.com/Piwqust/BoltTorrent/issues/new?template=translation.yml\">issue</a>."
+     ]
+    },
+    {
+     "t": "Speed and disks",
+     "items": [
+      "A download to a hard disk stands still much less. Now and then BoltTorrent has the disk write everything out, so that a power cut costs little, and Windows lets nobody write to the file meanwhile. On a hard disk that happens more seldom now. In our test, with 50 MB coming in every second, the download stood still for 5 seconds of a minute, not 17. After a power cut up to half a minute of it is downloaded again.",
+      "Fast transfers take less of the processor: about half as much as before in our test, where one copy downloaded from another on the same computer.",
+      "When a hard disk has to wake up before a file on it can be opened, the numbers in the window no longer stand still until it is awake."
+     ]
+    },
+    {
+     "t": "Portable, and the data folder",
+     "items": [
+      "The portable zip for Windows is portable: the list, the settings and everything else of BoltTorrent’s own are in the folder <code>bolttorrent-data</code> next to <code>bolttorrent.exe</code>. If you have used the zip until now, nothing changes by itself: BoltTorrent goes on with your list in <code>%APPDATA%\\bolttorrent</code>, and Settings, General, says how to move it. Only if BoltTorrent is installed on the computer as well, the portable one begins with a list of its own.",
+      "BoltTorrent’s data folder can be moved, to another folder, drive or computer: the torrents in the list are found there. Until now each of them said “File not found”, because the list remembered where the folder had been. If you moved it earlier, your torrents come back with this version.",
+      "On Linux two copies of BoltTorrent may have data folders whose names differ in capital letters alone, such as <code>Data</code> and <code>data</code>. The second one took them for one folder: it did not open, and what you opened it with went to the first."
+     ]
+    },
+    {
+     "t": "Your files",
+     "items": [
+      "A file that is whole and has something more after its end keeps it. A start of BoltTorrent, a check or an add used to cut those bytes off without a word. Now they go when you choose <b>Cut off the extra</b> on the <b>Files</b> tab. BoltTorrent itself still gives the right length to a file that its check finds unfinished or damaged, and to a longer one you had left out and tick later: it takes that for another file and downloads it.",
+      "When the check of a finished download finds other files under its names, nothing is done to them before you decide. In the second before the download stopped, such a file could be renamed, cut to another length or written over."
+     ]
+    }
+   ],
+   "changes": 19,
+   "fixed": 0,
+   "story": {
+    "title": "Out of your way",
+    "lead": "A link you click in the browser no longer pulls the whole program over the page. The zip for Windows is portable at last, speeds stopped jumping, and you can add a torrent now and pick its files later. Most of this came from your reports.",
+    "features": [
+     {
+      "alt": "Two monitors: a magnet link is pressed on a web page, and only a small add window opens over the page, while BoltTorrent’s main window stays on the other monitor. The browser is carried over the main window, then the main window is minimized, and each time the link opens just the small window",
+      "t": "Links stay out of your way",
+      "d": "A magnet link or a .torrent from the browser opens only the small add window, on the screen with the pointer. The main window stays where it was, and on Windows closing the small one takes you back to the page.",
+      "src": "/releases/2.9.1/links.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.1/links-film.webp",
+      "ms": 13500
+     },
+     {
+      "alt": "BoltTorrent is closed on a dark laptop, and the pictures of its three torrents drop into the folder bolttorrent-data on a USB stick. The stick goes over to a white laptop, bolttorrent.exe is opened there, and the same three torrents are in the list",
+      "t": "A portable copy you can carry",
+      "d": "The zip for Windows keeps your list and settings in the folder <code>bolttorrent-data</code>, next to <code>bolttorrent.exe</code>. Take the whole folder to another computer, and your list is there as you left it. <a href=\"https://github.com/Piwqust/BoltTorrent/blob/main/docs/INSTALL.md\">How to move an old one</a>",
+      "src": "/releases/2.9.1/portable.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.1/portable-film.webp",
+      "ms": 10733
+     },
+     {
+      "alt": "Pieces of 4 MB arrive in bursts, and measured over half a second the speed jumps between 0 and 24 MB/s. The frame around them widens to five seconds, and the speed holds at about 10 MB/s",
+      "t": "Speeds that hold steady",
+      "d": "Each figure is the average of the last five seconds, so it no longer jumps with every piece. The peak beside the graph is never lower than the speed.",
+      "src": "/releases/2.9.1/speed.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.1/speed-film.webp",
+      "ms": 12000
+     },
+     {
+      "alt": "The ticks are taken off four files in the add dialog, and the dialog folds into one row of the list: 0 B, No files chosen. Later the row opens into its files, one gets a tick, and it downloads",
+      "t": "Add now, choose later",
+      "d": "Untick <b>Start now</b> and a torrent goes in with no file ticked. It takes no room on the disk and waits until you tick something on its <b>Files</b> tab and resume it.",
+      "src": "/releases/2.9.1/later.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.1/later-film.webp",
+      "ms": 13000
+     },
+     {
+      "alt": "Three addresses are pasted into one box, and each lands at its own place in the list of banned peers, with the ranges they come from beside it. Then the list is copied and saved, and every address becomes a line of banned-peers.dat",
+      "t": "Banned peers in order",
+      "d": "They stand by address, so you see which ranges they come from. Copy them all, save them in the format of <code>ipfilter.dat</code>, or paste several at once. Trackers in the details can be selected and copied too.",
+      "src": "/releases/2.9.1/bans.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.1/bans-film.webp",
+      "ms": 10267
+     },
+     {
+      "alt": "Update is pressed in the title bar, the window goes dark, and threads of light run into the button. It bursts open in rings of blue, lime and lemon, and behind them stands the new version with the same filter and the same torrent",
+      "t": "One press, and it is new",
+      "d": "Press <b>Update</b>: light gathers in the button, bursts through the window, and behind it is the new version, with everything where you left it. You will see the light gather from the update after this one on.",
+      "src": "/releases/2.9.1/update.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.1/update-film.webp",
+      "ms": 8000
+     }
+    ],
+    "also": "a download to a hard disk stands still far less. In our test, with 50 MB/s coming in, it was 5 seconds of a minute, not 17. Fast transfers take about half as much of the processor. BoltTorrent speaks French. A finished file that has something after its end keeps it until you cut it off yourself, and when a check finds other files under the names of a download, nothing touches them before you decide. The data folder can be moved to another drive, and the torrents in it are found there. On a Mac and in the AppImage for Linux the window stays while an update goes in, from the next one on. <b>Ctrl+,</b> opens Settings in a Russian keyboard layout too.",
+    "people": [
+     "bluzername",
+     "f242",
+     "queensoft666",
+     "adrianmak",
+     "haasinc42",
+     "UkrZilla"
+    ],
+    "cover": {
+     "src": "/releases/2.9.1/cover.webp",
+     "w": 1600,
+     "h": 533,
+     "alt": "BoltTorrent 2.9.1: out of your way"
+    }
+   }
+  },
+  {
+   "v": "2.9.2",
+   "date": "2026-12-28",
+   "intro": [],
+   "groups": [
+    {
+     "t": "Speed limits",
+     "items": [
+      "BoltTorrent takes in no more than the download limit, whatever the peers do. Until now the limit held back only new requests, and what had been asked for before came as fast as the peers could send it: many times the limit for seconds. A limit you set or lower during a download holds within a few seconds, for web seeds too. If a limit felt right before, it may feel slower now: raise it.",
+      "With a speed limit, a download or an upload that starts or goes on after a rest no longer takes twice the limit in its first second."
+     ]
+    },
+    {
+     "t": "Your files",
+     "items": [
+      "Checking a stopped download no longer changes its files. Until now a check gave each unfinished file the length from the torrent, also when the download had never been started, and an unrelated longer file of the same name lost its end. Files get their length when you start the download.",
+      "If a longer file with nothing of the torrent in it lies in the place of a download’s file, the download does not start over it. BoltTorrent leaves the file as it is, names it in the events and waits: move it away and check again, or choose <b>Download the rest here</b> to write over it.",
+      "Removing a download that never finished offers to delete its files as well: when all of them came through BoltTorrent and go to the Recycle Bin, <b>Delete the files too</b> is ticked already. Take the tick off and they stay. The setting <b>Where deleted files go</b> now says that it is about that tick.",
+      "Unticked files that are still on the disk can be deleted with a button over the list on the <b>Files</b> tab, <b>Delete unticked</b>. Until now that was only in the menu of a right click.",
+      "If another program holds a file for a moment, or a network share does not answer in time, a download goes on by itself. It tries that file again for about a minute. If that does not help, it stops with the error as before and is started again every 5 minutes, without a new message each time.",
+      "On Linux and the Mac, a download whose drive is not mounted no longer makes its folder on the system disk and goes on there. BoltTorrent remembers the drive each download is on, and without it a download that has no files yet says <b>Is its drive connected?</b>, as one with files does. Connect the drive and resume it.",
+      "<b>Check every download again when it completes</b> reads the files a second time only when something of them was downloaded. A torrent whose files are all there already is read once.",
+      "With <b>Check every download again when it completes</b> on, the program for finished downloads, the notification and the e-mail wait until that check is over. If it finds damage, the download goes on, and they come when it is really complete.",
+      "When you change the category of a torrent in automatic mode while its files are being moved, they go on to the folder of the new category as soon as that move is over. Until now they stayed in the folder of the old one.",
+      "On Windows, a file that BoltTorrent moves to another folder on the same drive gets the rights of the new folder, as a copied file would: from a private folder for unfinished downloads into a shared one everybody there may read it, and the other way round no longer. Until now it kept those of the old folder. A file with rights of its own, or with a second name (a hard link), stays as it is, and so do files on a network share.",
+      "On Windows and on a Mac, renaming a folder of a torrent so that only capital and small letters change renames it on the disk too. Until now only the list had the new name.",
+      "Spaces at the beginning and the end of a new file or folder name are left out, in the window and in the Web API. Names that a torrent has itself stay as they are.",
+      "A torrent made from files that something still writes to, such as a recording that goes on, is refused: BoltTorrent names the file that changed and writes no .torrent. Until now it said the torrent was ready, though nobody could ever have downloaded it whole. The same goes for torrents made through the Web API.",
+      "On a Mac, a folder on another computer or a NAS works also when that share does not know the Mac’s own order to put a file safely on the disk. Moving finished files there or downloading a file by its link could fail, and the progress of a torrent there could be forgotten.",
+      "On a Mac, finished files can be moved to another drive or share that cannot itself promise not to write over a file, such as exFAT, FAT32 or a folder of another computer. Until now the copy was made and then the move failed at its last step.",
+      "“Seed at once, check each piece on its first upload” (Settings → Advanced) has a second switch under it, off by default: <b>Check only a few pieces of each torrent</b>. When these are right, the rest are sent without being read whole first. With big pieces on hard disks and slow peers it saves most of the reading. The price: a piece damaged where nobody can see it may be sent, and the other side throws it away. A file whose size or time changed is checked again. The statistics show what was read for this check in a line of its own, no longer as “Read in vain”.",
+      "If <code>seeds.json</code> or another file of BoltTorrent’s data folder is a symbolic link, saving writes the file it leads to, and the link stays. Until now the first save put an ordinary file in the place of the link, and the real one stayed old."
+     ]
+    },
+    {
+     "t": "Links and adding",
+     "items": [
+      "A slow disk no longer keeps you in the add dialog. If it has not answered in a quarter of a second, the dialog closes and the torrent stands in the list as “Adding…”, with what it waits for. This also holds for several torrents at once and for the small window of a link from the browser. If the torrent cannot be added after all, BoltTorrent says why, and <b>Retry</b> brings the dialog back with the files, names and options you had chosen.",
+      "If you quit while torrents are still being added, or while the files of a link are looked for, a notification says that they may be missing from the list.",
+      "The add dialog has two more options, for one torrent or several: <b>Download in sequential order</b> and <b>Download first and last pieces first</b>. In Settings → Downloads you can turn them on for every new download, also for those from links, watch folders, RSS and the Web UI. Both are off unless you want them: a download in order can be slower and helps the other peers less.",
+      "The folder menu in the add dialog also offers the folders your downloads are in already, the most used first. Until now, with a list brought over from qBittorrent or another computer and no folders set for categories, <b>Change…</b> opened only the system’s folder picker until you had chosen a folder once.",
+      "A magnet link that arrives with <code>%3F</code> in place of its question mark, as some browsers and Linux desktops pass it on, is understood, also when all of it is encoded that way.",
+      "A magnet link that has the hash of another network beside its own (<code>urn:sha1:</code>, <code>urn:ed2k:</code>) is added. It used to be refused.",
+      "A link to a site or an indexer such as Jackett that leads on to a magnet link is added as that magnet link, with the folder, the category and everything else you chose for it. This goes for the add dialog, RSS, the search and the Web UI. Until now such links were refused.",
+      "With <b>Add these trackers to new downloads</b> on, BoltTorrent also asks those trackers for the files of a magnet link that names no tracker. Until now it turned to them only once the files were known, and without the DHT that was never. A link with its own trackers is still asked of them alone, because its torrent may be private. A torrent from a link without trackers no longer has an empty line among them.",
+      "A search result or an RSS item with a very long download link, as Prowlarr and Jackett give them, is downloaded. Until now a link of more than 2048 characters was refused as no web address. One that is still too long says so.",
+      "<b>Pause after adding</b> set to <b>File list received</b> holds a .torrent file too, from every way of adding it, as qBittorrent does now. Until now only magnet links were paused, and a .torrent began to download at once.",
+      "Watch folders: a .torrent that arrives slowly, from a share, a sync program or a browser, is added once it is whole. Until now half of it was taken for a broken file, and on Linux and the Mac the torrent was lost. A file that does not read is renamed to <code>.error</code> only when it has not changed for a minute, and an empty one is left alone.",
+      "At its first start BoltTorrent downloads into the <b>Downloads</b> folder that the system names: on the other drive if you have moved it there in Windows, and under its own name on Linux. Where you have used BoltTorrent before, your folder stays as it is. The windows for saving a file open there too."
+     ]
+    },
+    {
+     "t": "The window",
+     "items": [
+      "<b>Open folder</b> says so when the folder is not there any more, or when a download has not made it yet, and opens the nearest one above it. Until now that one opened without a word.",
+      "<b>Open folder</b> of a torrent that is a single file opens its folder with the file selected, in the list, the details, the tray and the notification.",
+      "Windows: folders open in the file manager you have set for them, such as Directory Opus or Total Commander. Until now it was always Explorer.",
+      "While the window is locked, <b>Quit</b> in the tray, in the menus and by the keys asks for the password whatever <b>Ask before quitting</b> says. The right password quits at once; <b>Don’t quit</b> keeps BoltTorrent running. Signing out, updates and the installer never wait for it. On a Mac, <b>Quit</b> in the Dock’s menu does not ask yet.",
+      "Classic: with the details beside the list, the <b>Files</b> tab shows the names of the files. What is left, the priority and the play button give way to them there. The priority and <b>Play</b> are in the menu of a right click.",
+      "Sorted by the date completed, by the time left, by category or by any other column, torrents that have nothing in it stand last in both directions.",
+      "Names are sorted by the alphabet in every list: “ё” stands beside “е” and “č” beside “c”, no longer after the last letter. The files of a torrent follow the same order.",
+      "Peers sorted by address go by the numbers in it: 10.0.0.2 comes before 10.0.0.10.",
+      "On a small or strongly scaled screen the window fits: its smallest size is no longer more than the screen has room for, and a window left bigger than its screen opens at the screen’s size.",
+      "On Windows, <b>Start with Windows</b> goes on working after BoltTorrent was moved to another folder, as a portable copy may be: at its next start it puts its new place into the entry. Until now the setting stayed on and Windows started nothing. An entry for another copy that is still there, or one you switched off in Task Manager, stays as it is."
+     ]
+    },
+    {
+     "t": "Network",
+     "items": [
+      "BoltTorrent tells trackers and other peers its own name: <code>BoltTorrent/</code> and its version, and a peer id that begins with <code>-Bo</code>. Until now it said <code>rqbit 9.1.0</code>, the name of the engine it is built on. If a private tracker had allowed that name, ask it to allow the new one. <code>peer_id_prefix</code> in config.toml changes the peer id, now for downloads as well as for seeding through a VPN.",
+      "In the DHT, BoltTorrent no longer shows which program it is. Until now its number there began with the engine’s letters, in anonymous mode too.",
+      "Whether others can connect to you is told by peers from the internet now. Until now any connection counted, also one from the same computer or the home network, and a closed port on the router went unnoticed. This goes for <b>Incoming connections</b> in Settings → Network, for the hint at a download that stands, and for <code>connection_status</code> of the Web API. Behind a VPN, a proxy or in a container peers of the internet can look like local ones, so there all peers count as before.",
+      "<b>Announce now</b> says so when a tracker allows it only later: its line in the Trackers tab reads <b>Waits, the tracker allows it in 8 min</b>, and BoltTorrent asks it then by itself. If all trackers of the torrent hold back, a short message says it right after the press. In the Web API <code>next_announce</code> and <code>min_announce</code> are the true times now.",
+      "Peers can no longer be added by hand to a private torrent: its peers come from its trackers only, and a tracker may ban an account for others. <b>Add peers…</b> is grey there, and its hint says why. <code>torrents/addPeers</code> of the Web API refuses such a torrent, goes on with the others, and answers as qBittorrent does: how many peers each torrent took.",
+      "The name of a peer’s client is one line of plain text of up to 64 characters, whatever the peer sends. Line breaks and characters that turn the direction of the text used to spoil its row.",
+      "<b>Find peers without a tracker</b> in Settings → Network turned off the DHT only, though it named PEX too: peers went on telling BoltTorrent of other peers. There are two switches now, <b>DHT</b> and <b>Peer exchange (PEX)</b>, and off means that nothing is told and nothing taken, in I2P too. If you had the old switch off, both are off after the update. The Web UI has both, and <code>pex</code> of the Web API is read and set.",
+      "A web seed with a few damaged pieces gives all the others without a pause. A piece whose hash does not match is left for later and asked for less and less often. Until now BoltTorrent asked for the same one again and again and rested after each try, up to five minutes. A web seed that sends nothing but damaged pieces is still left alone for a while.",
+      "Opening the port works with more routers: those that dial in themselves (PPPoE) and offer the service <code>WANPPPConnection</code>, and those that offer version 2 of <code>WANIPConnection</code> only. When a router has two connections, the port is opened on the one that is connected.",
+      "In the router’s list of forwarded ports BoltTorrent’s entry is called <b>BoltTorrent</b>, with the protocol and the port. It used to be “rust UPnP”.",
+      "Downloads start on a Linux system where IPv6 is switched off in the kernel, as on some NAS boxes and in some containers. Until now BoltTorrent said “Could not find a free TCP and UDP port” again and again, and nothing was downloaded or seeded. When the system does not let it listen on any port for another reason, the message tells that reason.",
+      "Downloads tied to one network adapter take incoming peers over IPv6 too, at the same port, when the adapter has an IPv6 address. Until now only IPv4 was listened on there, and behind some providers IPv6 is the only way in. Air listens as before.",
+      "With a SOCKS5 proxy, downloads tied to an adapter without IPv6 no longer skip IPv6 peers: the proxy makes the connection, and it may well have IPv6.",
+      "A SOCKS5 proxy that is given by its name is looked up in DNS once in five minutes, not again for every peer. When it does not answer, its other addresses are tried and the name is looked up anew; a DNS server that is silent for a moment no longer stops new connections.",
+      "In anonymous mode HTTP trackers get an ordinary <code>User-Agent</code>, <code>curl/7.81.0</code>, the one libtorrent sends in that mode. Until now they got none, and some trackers refuse such a request. Peers, web seeds and other sites are still told no name."
+     ]
+    },
+    {
+     "t": "RSS",
+     "items": [
+      "An RSS feed that could not be reached, for example because the computer had just started and the network or the VPN was not up yet, is tried again after 1, 2, 5 and 10 minutes, not only after its whole interval. When the connection for downloads or for seeding comes up, such feeds are checked at once. A feed that its site does not have (404) still waits its interval.",
+      "RSS feeds of one site are checked two at a time, with a pause of two seconds between them; those of other sites go on beside them. Until now all went out at once, and a site with many feeds in your list refused some of them. If a site says that it is busy (429 or 503), BoltTorrent waits as long as the site asks and tries those feeds again; an indexer of Jackett or Prowlarr that is busy holds up no other. <b>Check all feeds now</b> can take a few minutes for a site with many feeds. The pause is <code>rss_fetch_delay</code> in the Web API, in seconds.",
+      "An RSS rule with <b>Each episode once</b> knows a day however it is written: <code>2026.12.11</code>, <code>2026-12-11</code>, <code>2026_12_11</code> and <code>2026 12 11</code> are one episode, also when the rule took it in an earlier version. Until now each of them was downloaded. Expressions you wrote yourself for the smart episode filter stay as they are.",
+      "<b>Each episode once</b> in an RSS rule means more now: it counts whole seasons too. If the rule took <code>S01E01</code>, it no longer downloads <code>S01</code>, the whole season, beside it, and once it took the season, it skips its episodes. Until now it took both. If you want the season as well, make a rule for it without this tick. Titles that name neither a season nor an episode are taken as before."
+     ]
+    },
+    {
+     "t": "Web UI and Web API",
+     "items": [
+      "The sign-in page of the Web UI has a box, <b>Stay signed in</b>. With it you are still signed in after the browser was closed, for as long as the session timeout in the settings says, counted from your last visit. Without it the sign-in ends with the browser, as before. After a restart of BoltTorrent you sign in again either way.",
+      "The Web UI works behind reverse proxies and in portals that change or hide <code>Origin</code> and <code>Referer</code>: when the browser itself says that the request comes from the Web UI’s own page (<code>Sec-Fetch-Site</code>), that decides, as in qBittorrent. Requests from other sites are refused as before. Browser extensions that were given access to the address are let in too, and need a sign-in like any other client.",
+      "The server starts also when the folder of the alternative Web UI is gone or its drive is not connected. Until now it ended with “Folder not found” and nothing was seeded. The log says that the page is missing, the setting stays, and the page is back with the folder.",
+      "A link sent through the Web UI, from Sonarr or a browser extension that could not be added after all is no longer lost in silence: the journal has a line with its name and the reason, a notification comes, and the built-in page says it. For other programs the last ten are in <code>bolt_failed_links</code> of <code>sync/maindata</code>.",
+      "The watched folders can be set over the Web API: <code>scan_dirs</code> of <code>app/setPreferences</code> is saved now, in qBittorrent’s terms (<code>0</code> the folder itself, <code>1</code> the usual download folder, or a full path). Until now it was answered with 200 and forgotten. What a folder has besides, such as its category, stays. <code>app/preferences</code> shows all the folders that are watched, not only those with options of their own.",
+      "In the Web API, <code>uploaded_session</code> and <code>downloaded_session</code> of a torrent are what it moved since BoltTorrent started. Until now they repeated the totals of all time, also right after a start. The same goes for both <code>…_session</code> fields of <code>torrents/properties</code>.",
+      "<code>torrents/removeTrackers</code> of the Web API, and with it the built-in page, removes a tracker with <code>|</code> in its address too, sent as it is or percent-encoded. Until now the answer was “All urls were not found”.",
+      "A .torrent whose file name has <code>; name=</code> in it can be uploaded over the Web API. Until now it was refused with “Missing required parameter”.",
+      "<code>rss/renameRule</code> of the Web API with the name the rule has already answers 200 and changes nothing, instead of “A rule with this name already exists”."
+     ]
+    }
+   ],
+   "changes": 69,
+   "fixed": 0,
+   "story": {
+    "title": "A limit is a limit",
+    "lead": "Set a download limit, and no more than that comes in. A check never cuts a file of yours any more, a slow disk does not keep you waiting, and links that used to be refused are taken. More than fifty problems are gone, nearly all of them found by one person.",
+    "features": [
+     {
+      "alt": "A limit of 1 MB/s is a line across the picture, and in 2.9.1 water falls through it as wide as the picture: 17 MB in one second. In 2.9.2 the water stands on the line, one thin thread runs down into the window, and the speed settles at 1.0 MB/s",
+      "t": "A limit is a limit",
+      "d": "What you set is now the most that comes in, and it holds within a few seconds, in the middle of a download too. Until now, data that had already been asked for came as fast as others could send it: 17 MB in one second at a limit of 1 MB/s.",
+      "src": "/releases/2.9.2/limit.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.2/limit-film.webp",
+      "ms": 12000
+     },
+     {
+      "alt": "A film of 16 MB lies where a torrent has a file of the same name with 8 MB, and in BoltTorrent 2.9.1 a check cuts it in half. In 2.9.2 the same check stops at that place, the film stays whole, and the window asks before anything is written over it",
+      "t": "A check is a question",
+      "d": "If a longer file of your own lies where a download should go, a check used to cut it to the torrent’s length. Now it stays as it is, and nothing is written over it until you choose <b>Download the rest here</b>.",
+      "src": "/releases/2.9.2/safe.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.2/safe-film.webp",
+      "ms": 9733
+     },
+     {
+      "alt": "Download is pressed in the add dialog, and the dialog closes at once, though the disk is asleep. The torrent stands in the list as &quot;Adding…, waiting for the disk&quot; while a clock on the disk goes round to 30 seconds, and then it downloads",
+      "t": "A slow disk is not your wait",
+      "d": "If the disk has not answered in a quarter of a second, the add dialog closes and the torrent stands in the list as “Adding…”. If it cannot be added after all, <b>Retry</b> brings the dialog back with all you had chosen.",
+      "src": "/releases/2.9.2/adding.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.2/adding-film.webp",
+      "ms": 11500
+     },
+     {
+      "alt": "Three unfinished downloads are removed, and &quot;Delete the files too, 1.7 GB&quot; is ticked already. The question folds into a bin, a sheet from each download falls in, and a note says that the files are in the Recycle Bin",
+      "t": "Leftovers go too",
+      "d": "Remove a download that never finished, and <b>Delete the files too</b> is ticked already, if all of them came through BoltTorrent and go to the Recycle Bin. Unticked files still on the disk have a button of their own on the <b>Files</b> tab: <b>Delete unticked</b>.",
+      "src": "/releases/2.9.2/delete.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.2/delete-film.webp",
+      "ms": 9000
+     },
+     {
+      "alt": "Four links with something odd about them are mended one after another: %3F becomes a question mark, a foreign hash falls out, a web link turns into the magnet link behind it, and your own trackers join a link that has none. All four then begin alike and become four downloads in the list",
+      "t": "Links that used to be refused",
+      "d": "A magnet link with <code>%3F</code> for its question mark, one with a hash of another network, and a web link that leads to a magnet link are all added now. With <b>Add these trackers to new downloads</b> on, a link without trackers asks yours.",
+      "src": "/releases/2.9.2/links.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.2/links-film.webp",
+      "ms": 9733
+     },
+     {
+      "alt": "In the list of peers of somebody else’s program one peer is called rqbit 9.1.0. A lemon bolt strikes its row, knocks the old name apart and becomes the T of the new one, BoltTorrent/2.9.2",
+      "t": "Its own name",
+      "d": "Other people and trackers now see <code>BoltTorrent/2.9.2</code>, where it said <code>rqbit 9.1.0</code>, the name of the engine inside. If a private tracker had allowed the old name, ask it to allow the new one.",
+      "src": "/releases/2.9.2/name.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.2/name-film.webp",
+      "ms": 9500
+     }
+    ],
+    "also": "a program that holds a file for a moment, such as an antivirus, no longer stops a download for good. On Linux a download writes nothing to the system’s own disk while its drive is away. RSS feeds are tried again a minute after the network was away, and a rule that took an episode no longer takes the whole season beside it. The Web UI has a <b>Stay signed in</b> box. Peer exchange (PEX) has a switch of its own. Ports open on more routers, and downloads tied to an adapter take peers over IPv6 too. On a Mac, finished files can be moved to exFAT and FAT32 drives. The folder menu of the add dialog knows the folders your downloads are in already. While the window is locked, quitting asks for the password too. Seeding at once from hard disks can check a few pieces of each torrent instead of every one, which saves most of the reading.",
+    "people": [
+     "1983lynx",
+     "UkrZilla",
+     "queensoft666",
+     "f242"
+    ],
+    "cover": {
+     "src": "/releases/2.9.2/cover.webp",
+     "w": 1620,
+     "h": 540,
+     "alt": "Dark streams shoot over a white line and over the words, then they stand at the line, and only one of them goes on"
+    }
+   }
+  },
+  {
+   "v": "2.9.3",
+   "date": "2026-12-29",
+   "intro": [],
+   "groups": [
+    {
+     "t": "Your files",
+     "items": [
+      "<b>Rename files…</b> gives a whole season names that Plex, Jellyfin and your TV understand, all at once. You see one name as an example and correct it like any text, and the others follow. BoltTorrent asks only where it is not sure: a file without a number, two files that would get one name, a name that is too long. Subtitles go with their video, and the torrent goes on seeding. It is in the torrent’s menu, on the Files tab and in a folder’s menu",
+      "<b>Undo</b> in the note after a rename brings back the names from right before it, those you typed yourself too. <b>Put the torrent’s own names back</b>, in the torrent’s menu, gives every file its first name at any time",
+      "Take one episode of a season, and the torrent’s folder has that episode only. The nearly empty files of its neighbours are gone: what BoltTorrent has to keep of them lies in a small hidden folder beside the download, <code>.bolttorrent-parts</code>, on the same drive. It moves with the download and goes when nobody needs it. This is for new downloads. Those already in your list stay as they are, and so does a folder you chose for such parts. <b>Settings → Downloads → Parts of unchosen files</b> has all three ways: beside the download, in a folder, or among the torrent’s files as before. To tidy up the old downloads too, choose another way there and then <b>Beside the download</b> again.",
+      "You can untick every file of a torrent that is in the list already, on its <b>Files</b> tab or in the Web API. It stops and says <b>No files chosen</b>, and what is downloaded stays on the disk. Tick some files again and it goes on as before, without downloading or checking again what it had.",
+      "On the <b>Files</b> tab, ticks you change while <b>Apply</b> is still at work are no longer lost. They stay as you set them and wait for an <b>Apply</b> of their own.",
+      "Settings → Downloads → When adding can now delete the original <code>.torrent</code> file after you open or drop it and a new download is added. This is off by default. Duplicates and files that could not be added stay in place, and so does a <code>.torrent</code> that is itself a file of a torrent in your list.",
+      "A torrent removed with its files can be added again at once, also when BoltTorrent was busy with the removal for long. Until now it could answer that the files were still being deleted.",
+      "A torrent can no longer have a folder or a file called <code>.bolttorrent</code> or <code>.bolttorrent-parts</code>, where BoltTorrent keeps files of its own. A new download gets such a name with <code>_</code> in front. Torrents already in your list keep their names and files"
+     ]
+    },
+    {
+     "t": "What the disk is doing",
+     "items": [
+      "The status bar says what the disk is busy with: a move, a check, a deletion, how far it is and how many wait. A click opens the list, with <b>Pause</b>, <b>Check first</b> and <b>Check again</b> where they help. Work that has stood still for a minute or waits for a drive turns amber, and a torrent’s row says its place in the queue.",
+      "With <b>Reserve disk space for whole files</b> on, a download that is getting its space says so, <b>Reserving disk space</b>, and how far it is. Until now it said “Checking 100%” for as long as that took. The browser page and the Web API (<code>allocating</code>) say it too.",
+      "Pausing or removing a download stops the reserving within moments. What is reserved stays, and resuming goes on from there. A file you unselect gets no more space.",
+      "On a Mac, a big download into reserved space no longer stands still after its first pieces while macOS fills the whole file with zeros. That is now done as the space is reserved, so the list shows how far it is.",
+      "Web API: <code>transfer/diskJobs</code> lists what BoltTorrent is doing with the disk now (checks, moves, deletions, reserved space) and what waits, with the torrent and the folder."
+     ]
+    },
+    {
+     "t": "The window",
+     "items": [
+      "<b>Play in your player</b> is there for every video or audio torrent, also for one that was added paused: it starts the download, within the queue and its limits, and the player gets the beginning first. A file that is complete plays whatever state its torrent is in: paused, right after a start, and one you seed through the VPN also while the VPN is off. Nothing is started or sent for that. When something cannot play yet, a message says why.",
+      "The <b>Peers</b> tab has a box to find a peer by address, client, country or flag. It is there from ten peers on, in both looks. The order stays, and <b>Ctrl+A</b>, copying and banning are about the peers it shows. A letter alone is a flag, as the table writes them: <code>D</code> finds those we download from.",
+      "In the classic look every column of the <b>Files</b> tab can be dragged wider or narrower by its edge: <b>Done</b>, <b>Priority</b>, <b>Size</b> and <b>Left</b> too, as on Peers and Trackers. A double click puts a width back. Each column is wide enough for its name in your language: the longer ones were cut at the start.",
+      "When a source of <b>Search</b> didn’t answer, a click on the yellow line at the bottom opens <b>Where to search</b> with that source first, marked, and says why. Until now it opened the plain list, and only the tooltip gave the names."
+     ]
+    },
+    {
+     "t": "Privacy and safety",
+     "items": [
+      "RSS feeds and indexers can go through the SOCKS5 proxy of your downloads: <b>Settings → Privacy → RSS and indexers through the proxy</b>, or on the <b>VPN</b> page when a program’s proxy was chosen there. It is off until you turn it on. If the proxy doesn’t answer, the feed says so and nothing goes around it. An indexer on this computer, such as Jackett or Prowlarr, is still asked directly. Search plugins and updates go as before. In the Web API it is qBittorrent’s <code>proxy_rss</code>.",
+      "<b>Run external program</b>: a torrent can no longer choose which program is started. <code>%N</code>, <code>%F</code>, <code>%R</code> and <code>%T</code> are refused in the path of the program itself; in its arguments nothing changes. <code>%D</code> there is now the folder you chose for the download, without the torrent’s own folder, so <code>\"%D\\tools\\done.exe\"</code> finds your program for torrents of several files too. A program that came with a torrent in your list is not started. The journal says the reason once.",
+      "<b>Run external program</b>: on a Mac, programs that start others, such as <code>sudo</code>, <code>ssh</code>, <code>nice</code> or <code>caffeinate</code>, no longer get a torrent’s name or paths in their arguments, as on Linux before. On every system the same goes for more shells and interpreters, such as <code>ksh</code>, <code>tcsh</code>, <code>nu</code>, <code>swift</code> and <code>irb</code>. A name written to do harm could have run as a command there. <code>ssh</code> belongs to them on Windows too, and so does a line that names a shell further on, such as <code>docker exec box sh -c \"…\"</code>. If your command line is one of these, the journal says so: let your script read <code>BOLTTORRENT_NAME</code> and the others instead.",
+      "Installing and updating search plugins never asks a plain <code>http://</code> address, also when an <code>https://</code> link redirects to one on its way. Until now such a request was sent first and refused after, or not noticed when the way ended at <code>https://</code> again."
+     ]
+    }
+   ],
+   "changes": 21,
+   "fixed": 0,
+   "story": {
+    "title": "Every file in its place",
+    "lead": "A whole season gets its names at once, a folder holds only the files you wanted, and a line at the bottom says what the disk is doing. Twelve requests and one pull request went into this version.",
+    "features": [
+     {
+      "alt": "In the window Rename files the beginning of one name is typed anew, &quot;Keeper of the North Spit - S01E01&quot;. A lemon slab then runs through the other names one after another, takes each number along, and the whole season is named the same way",
+      "t": "A whole season, renamed at once",
+      "d": "Correct one name as an example, and the others follow, in a form that Plex and Jellyfin understand. Subtitles go with their video, and the torrent goes on seeding. <b>Undo</b> brings the old names back.",
+      "src": "/releases/2.9.3/rename.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.3/rename-film.webp",
+      "ms": 10500
+     },
+     {
+      "alt": "Under two drives, D: and E:, the line at the bottom of the window says &quot;Moving · 39% · 3 waiting&quot;. A press, and it grows into a list: one torrent moves from D: to E:, three wait, and when the first is over the next rises out of the queue",
+      "t": "See what the disk is doing",
+      "d": "While files are moved, checked or deleted, or space is reserved, the line at the bottom of the window says so, and how far it is. Click it for the list: what is going on now, how fast, and what waits.",
+      "src": "/releases/2.9.3/disk.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.3/disk-film.webp",
+      "ms": 12500
+     },
+     {
+      "alt": "Only E02 of three episodes is ticked, and in BoltTorrent 2.9.2 the folder has E01 and E03 too, nearly empty. In 2.9.3 they fold up to two slivers, which slip out of the folder into a small hidden one beside it, .bolttorrent-parts",
+      "t": "One episode is one file",
+      "d": "Take one episode of a season, and its folder has that episode only. The nearly empty files of its neighbours are gone: what has to be kept of them lies in one small hidden folder beside the download, and goes when nobody needs it. This is for new downloads.",
+      "src": "/releases/2.9.3/parts.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.3/parts-film.webp",
+      "ms": 10000
+     },
+     {
+      "alt": "Play in your player is pressed on a paused torrent, and its thin bar becomes a map of its pieces as high as the picture. The first columns on the left fill and open into the window of a player, where a paper boat sails while the rest of the map is still empty",
+      "t": "Play before it is here",
+      "d": "<b>Play in your player</b> is there for every video or audio torrent now, also for one you added paused. One press starts the download, the beginning comes first, and your player opens. If something cannot play yet, a message says why.",
+      "src": "/releases/2.9.3/play.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.3/play-film.webp",
+      "ms": 10500
+     },
+     {
+      "alt": "D is typed into the box over the Peers tab, a lemon band runs down the Flags column, and the rows without a D fold away. Then nl leaves three peers from the Netherlands, and Ctrl+A picks only those three",
+      "t": "Find a peer",
+      "d": "From ten peers on, the <b>Peers</b> tab has a box that looks by address, client, country or flag. A letter alone is a flag, as the table writes them: <code>D</code> finds those you download from. <b>Ctrl+A</b>, copying and banning are only about the peers it shows.",
+      "src": "/releases/2.9.3/peers.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.3/peers-film.webp",
+      "ms": 10267
+     },
+     {
+      "alt": "The tick over five files is pressed and all of them go out; the window draws back, and what is downloaded of each file stays on the disk, 306 MB. Then two files are ticked again and go on from the very place they stood at, while the other three do not move",
+      "t": "Untick everything",
+      "d": "You can now take the tick off every file of a torrent in your list, on its <b>Files</b> tab. It stops and says <b>No files chosen</b>, and what is downloaded stays on the disk. Tick some files again, and they go on from where they were: nothing is downloaded or checked a second time.",
+      "src": "/releases/2.9.3/untick.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.3/untick-film.webp",
+      "ms": 9733
+     }
+    ],
+    "also": "RSS feeds and indexers can go through the SOCKS5 proxy of your downloads. The original <code>.torrent</code> file can be deleted after a new download is added; that is off until you turn it on. With space reserved for whole files, a big download on a Mac no longer stands still after its first pieces. In the classic look every column of the <b>Files</b> tab can be dragged wider. When a source of <b>Search</b> does not answer, a click on the yellow line shows which one, and why. A torrent can no longer choose which program <b>Run external program</b> starts, or run a command through its name.",
+    "people": [
+     "UkrZilla",
+     "1983lynx",
+     "haasinc42",
+     "salamaza",
+     "mor4ee"
+    ],
+    "cover": {
+     "src": "/releases/2.9.3/cover.webp",
+     "w": 1600,
+     "h": 533,
+     "alt": "Twelve files lie turned and in the wrong order, then the first one goes to its place and the others follow until all stand in line"
+    }
+   }
+  },
+  {
+   "v": "2.9.4",
+   "date": "2026-12-30",
+   "intro": [],
+   "groups": [
+    {
+     "t": "The new Classic",
+     "items": [
+      "<b>Classic has a new look.</b> The table and the details lie on a darker ground as sheets of their own, in lemon and blue. A row says only what there is to say: no dashes, a longer bar for what still downloads and none for what is complete, speeds in colour. Every column, button and section is where it was",
+      "The <b>General</b> tab of Classic’s details opens on a summary: the percentage in large figures, a graph of the speed, the peers and the ratio beside it. With nothing selected it shows all your torrents together. Two signs at the end of the tabs switch between the summary and all the figures in their old order. Where the window is too narrow for them, <b>Settings → Layout</b> has the same choice",
+      "Prefer it as it was? <b>View → Classic as before</b> brings back the old window, its order and its colours in one press, and the same press returns the new one. The blue and green colours are also a theme of their own in <b>Settings → Appearance</b>",
+      "The page you open in a browser follows: its Classic has the same sheets, colours and summary, and is as before where your window is"
+     ]
+    },
+    {
+     "t": "A new version of a torrent",
+     "items": [
+      "A tracker put out a new <code>.torrent</code> of a series with one more episode? <b>Update the torrent…</b>, in the torrent’s menu under <b>More</b> (in Classic also in the <b>Torrent</b> menu), puts it in the place of the old one. Choose the file or paste the link, and BoltTorrent says what stays, what is new, what is no longer in it and how much it has to read. The files stay where they are, under the names you gave them, with the category, tags, limits and counters. Only what is new is downloaded. Files that left the torrent stay on your disk",
+      "The add dialog says when a torrent looks like an update of one you have, with a button that updates that one. You can still add it separately"
+     ]
+    },
+    {
+     "t": "Your files",
+     "items": [
+      "Unplug a drive in the middle of a download or of a check, and BoltTorrent no longer takes the files on it for missing. Before, it could forget nearly everything it had downloaded and start again from 0 %. It now stops with an error and keeps what it knew. After a crash, a power cut or an unplugged drive it reads what it finds on the disk before it asks anybody for it, and downloads the rest meanwhile",
+      "The menu of a file on the Files tab has <b>Show in folder</b>: the file manager opens with that file selected, also while it still has the ending of an unfinished one. The menu of a folder has <b>Open folder</b>. If it is not on the disk, the nearest folder above it opens, and BoltTorrent says so",
+      "The Files tab has a <b>Check files</b> button beside <b>Delete unticked</b> and <b>Rename files…</b>. It checks every file of the torrent. In a narrow pane it is a drawing without words",
+      "<b>Delete unticked</b> on the Files tab does what its question says when some of the files are gone from the disk already. Those that are there are deleted, the others are only marked as deleted, and the files you keep stay complete. Until now nothing was deleted then. If none of them is there, BoltTorrent says so and offers to mark them. Files of which only the parts in the hidden folder are kept are no longer counted",
+      "The percentage of a check counts only what is really read. A torrent with one file of many on the disk stood at 1.6% while that file was at 36%, and then jumped to the end. The same goes for the check of chosen files, of a folder you point at, and for the list of what the disk does"
+     ]
+    },
+    {
+     "t": "Adding, limits and the window",
+     "items": [
+      "Press <b>None</b> in the add dialog and the button says <b>Add paused</b>, whatever <b>Start now</b> says: the torrent waits in the list until you tick files on its <b>Files</b> tab and press <b>Resume</b>. Before, the button was grey until you unticked <b>Start now</b> as well. <b>Start now</b> stays as you had it",
+      "<code>.torrent</code> files that some sites write a little wrong open now, those from aidoru-online.me among them. BoltTorrent called them damaged because of something it does not need, such as a list of trackers in the wrong form. It passes over that now and takes the main tracker",
+      "A new speed limit works at once, also while BoltTorrent is busy adding a torrent with many files on a slow disk. Before, it could wait for half a minute. The same goes for Quiet mode, the limits of a single torrent, the share limits and the rules for peers",
+      "On Windows, the window returns from the tray on the monitor where you left it even when the monitors use different scales.",
+      "Linux: a new installation keeps <code>config.toml</code> in <code>~/.config/bolttorrent</code> (or <code>$XDG_CONFIG_HOME</code>), apart from your list. One you have already stays where it is and works as before. Move it to the new folder if you like, or let Home Manager make it"
+     ]
+    }
+   ],
+   "changes": 16,
+   "fixed": 0,
+   "story": {
+    "title": "A new Classic",
+    "lead": "The classic look is laid out anew, with the way back one press away. A torrent that got one more episode can be updated in its place, and a drive that is pulled out costs you nothing. Ten requests and one pull request went into this version.",
+    "features": [
+     {
+      "alt": "Classic in its new look: the table and the details lie on a darker ground as two sheets, with a large 65.0% beside a graph of the speed. View, Classic as before turns the window into one plate with dashes and full bars, and the same press brings the new look back",
+      "t": "Classic has a new look",
+      "d": "The table and the details are sheets on a darker ground, and a row says only what there is to say. <b>General</b> opens on a summary: the percentage in large figures, a graph of the speed, the peers and the ratio. Prefer it as it was? <b>View → Classic as before</b> brings the old window back in one press, and the same press returns the new one.",
+      "src": "/releases/2.9.4/classic.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.4/classic-film.webp",
+      "ms": 10500
+     },
+     {
+      "alt": "Eight episodes stand in the case of the torrent &quot;Harbour sounds&quot;, and the dialog &quot;Update the torrent&quot; says: 8 files stay, 1 new file, nothing has to be read again. The old case goes away while the eight stay where they are, a new one with nine places comes up behind them, and only the ninth episode is downloaded",
+      "t": "A new episode, the same torrent",
+      "d": "The tracker has a new <code>.torrent</code> with one more episode? <b>Update the torrent…</b> puts it in the place of the old one. The files you have stay where they are, under the names you gave them, and only what is new is downloaded.",
+      "src": "/releases/2.9.4/update.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.4/update-film.webp",
+      "ms": 11267
+     },
+     {
+      "alt": "A drive with the pieces of a download on it is pulled out of BoltTorrent’s window at 65%, and the outline of every piece stays behind with the words &quot;Could not open E:\\. Is its drive connected?&quot;. The drive comes back, fits into the outlines, is checked, and only the missing pieces are downloaded",
+      "t": "Pull the drive out, lose nothing",
+      "d": "When a drive goes away in the middle of a download or a check, BoltTorrent stops with an error and keeps what it knew. Plug it in again and press <b>Check again</b>: it reads what is on the disk before it asks anybody for it. Before, it could start again from 0%.",
+      "src": "/releases/2.9.4/drive.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.4/drive-film.webp",
+      "ms": 12267
+     },
+     {
+      "alt": "In the menu of the third file on the Files tab, &quot;Show in folder&quot; is pressed, and the folder opens out of that line with the file selected among its neighbours. The folder closes back into the line, then &quot;Check files&quot; is pressed and all nine files are read one after another",
+      "t": "From the list to the file",
+      "d": "<b>Show in folder</b> in the menu of a file opens the file manager with that file selected; a folder has <b>Open folder</b>. The new <b>Check files</b> button over the list checks every file of the torrent.",
+      "src": "/releases/2.9.4/folder.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.4/folder-film.webp",
+      "ms": 10500
+     },
+     {
+      "alt": "While 1,000 files are being added, the download limit is drawn to 1 MB/s. In BoltTorrent 2.9.3 the speed stays at 7.9 MB/s until the last file is there; in 2.9.4 the knob pushes the speed back before it, and it is 1.0 MB/s at once",
+      "t": "A limit works the moment you pick it",
+      "d": "That holds even while BoltTorrent is adding a torrent of a thousand files on a slow disk. Before, a new limit could wait half a minute for its turn.",
+      "src": "/releases/2.9.4/limit.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.4/limit-film.webp",
+      "ms": 12000
+     },
+     {
+      "alt": "None is pressed in the add dialog: four ticks go out, and Download turns into Add paused. The window parts into the two bars of a pause sign and closes as the list, where the torrent waits with no files chosen until one is ticked on its Files tab",
+      "t": "Add now, choose later",
+      "d": "Press <b>None</b> in the add dialog, and the button says <b>Add paused</b>, whatever <b>Start now</b> says. The torrent waits in the list until you tick files on its <b>Files</b> tab and press <b>Resume</b>.",
+      "src": "/releases/2.9.4/later.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.4/later-film.webp",
+      "ms": 11500
+     }
+    ],
+    "also": "<code>.torrent</code> files that some sites write a little wrong open now. <b>Delete unticked</b> works when some of the files are gone from the disk already, and says so. The percentage of a check counts only what is really read. On Windows the window comes back from the tray on the monitor where you left it, at the same size, also when the monitors use different scales. The add dialog says when a torrent looks like an update of one you have. The page you open in a browser has the new Classic too. On Linux a new installation keeps <code>config.toml</code> in <code>~/.config/bolttorrent</code>; the one you have stays where it is and works as before.",
+    "people": [
+     "UkrZilla",
+     "1983lynx",
+     "otakutyrant",
+     "VINTSPECT",
+     "mor4ee"
+    ],
+    "cover": {
+     "src": "/releases/2.9.4/cover.webp",
+     "w": 1600,
+     "h": 533,
+     "alt": "One grey plate parts into three sheets on a dark ground: a lemon one with the words, a blue one with a graph of the speed, and the table"
+    }
+   }
+  },
+  {
+   "v": "2.9.5",
+   "date": "2027-01-01",
+   "intro": [],
+   "groups": [
+    {
+     "t": "Awards without the card",
+     "items": [
+      "A new award no longer puts a card over the window. The status bar tells of it in a line for five seconds, and a small cup stays there until you have looked, a day at most: point at it, and the trophy comes to life, larger than before. What you earned while the window was in the tray, and what your history already shows when you first start, is only the cup with a number",
+      "<b>Settings → Notifications → Awards</b> decides the rest: in the status bar, by a card as before, or not at all. Switch awards off, and they are gone from Statistics and the menus too. BoltTorrent goes on counting, so nothing is lost when you switch them on again. The note that a torrent has grown follows the same choice, no longer <b>Show notifications</b>",
+      "What was under the pointer no longer stays lit, and a note no longer stands still, when the pointer leaves the window quickly over its edge"
+     ]
+    },
+    {
+     "t": "The files of a torrent",
+     "items": [
+      "You can delete the last files of a torrent from the disk, and the torrent stays: stopped, with no files chosen, with its category, tags and history. Tick a file later and it downloads again. <b>Delete from disk…</b> and <b>Delete unticked</b> also work in a torrent with no files chosen. A file that may be your own, under the name of one of the torrent’s, is named before you say yes",
+      "<b>Apply and delete…</b> beside <b>Apply</b> unticks files and deletes them from the disk in one step, after one question",
+      "The buttons over the files (<b>Delete unticked</b>, <b>Rename files…</b>, the tick for all of them, the search) stay in sight while the list scrolls. In a very low pane they still scroll away, so that there is room for the files",
+      "Parts of files left out, kept for the files beside them, take less room: an end that was never downloaded takes none on a drive that can do it (NTFS, ext4). Those that are there already stay as they are"
+     ]
+    },
+    {
+     "t": "Downloads, folders and the player",
+     "items": [
+      "With “Move finished downloads to” on, a finished download goes to the folder of its category when the category has one. Until now all of them went to the one folder, whatever their categories said",
+      "A download filed under a category that has a folder of its own says so when its files stay where they are, and moves them there at a press",
+      "<b>Play in your player</b> gives a complete file to the player as the file on your disk, no longer as a stream, so jumping to another place depends on your player and your disk alone. In the playlist of a whole torrent the complete files stand by their paths, and the others are still streamed",
+      "You can choose the player: <b>Settings → General → File associations → Player</b>. <b>The system’s choice</b> goes back to the program your system uses",
+      "When the power goes, a download no longer risks asking again for pieces it had: the note of those not saved yet was empty for a moment each time it was written"
+     ]
+    },
+    {
+     "t": "Speed, peers and the server",
+     "items": [
+      "A long list opens faster after a start: the folders of its torrents are listed several at once on each drive, and each file is asked about once. With “Seed at once, check each piece on its first upload” on, 300 torrents of 400 small files each all seeded after 4 seconds in our test, not after 18 to 20",
+      "<b>Update the torrent…</b> looks through the files of a large torrent sooner: it lists their folders and no longer asks the disk about each file",
+      "Classic’s <b>Peers</b> tab: right-click a column heading to hide it or to show others, and drag a heading to move it. The button with three columns over the table opens the same menu and says which columns have no room. With <b>Scroll sideways, hide nothing</b>, or once you moved or showed a column yourself, a narrow table keeps them all and has a scroll bar. <b>Reset the columns</b> brings the usual ones back",
+      "<b>Settings → Privacy → Banned peers</b> has <b>Unban all</b> when there is more than one address. <b>Undo</b> bans them all again",
+      "BoltTorrent runs on a router. The server without a window also comes as one file that needs nothing else on the system, for 64-bit ARM and x86-64. Start it from a USB drive and manage it in the browser: <a href=\"https://github.com/Piwqust/BoltTorrent/blob/main/docs/SERVER.md#on-a-router\">how</a>",
+      "The page you open in a browser can take trackers for new downloads from a list on the web: <b>Settings → Network → Add trackers from a list on the web</b>. It says how many came and when, or why it failed, and <b>Load now</b> fetches the list again"
+     ]
+    }
+   ],
+   "changes": 18,
+   "fixed": 0,
+   "story": {
+    "title": "Quiet awards",
+    "lead": "<b>Happy New Year!</b> 🎄 Thank you to everyone who noticed BoltTorrent, and to everyone who keeps writing issues, sending pull requests, translating it and telling friends about it. Nearly everything below began with a message from one of you. Please keep them coming in 2027. New awards no longer cover the window, the files of a torrent are easier to handle, and the server now runs on a router. Eleven requests and one discussion went into this version.",
+    "features": [
+     {
+      "alt": "The status bar says &quot;New award: Terabyte&quot; while rows are picked in the list above it, then folds the words into a small cup. The pointer rests on the cup, a card opens, and a rocket flies out of a cloud",
+      "t": "Awards keep quiet",
+      "d": "A new award no longer puts a card over the window: the status bar says it for five seconds and leaves a small cup. Point at the cup, and the trophy comes to life, larger than before. <b>Settings → Notifications → Awards</b> brings the card back, stops the news, or switches awards off.",
+      "src": "/releases/2.9.5/awards.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.5/awards-film.webp",
+      "ms": 12000
+     },
+     {
+      "alt": "240 files of a torrent run up under the bar with the buttons, and the bar stays. Apply and delete asks once, the whole list is drawn up under the bar, and the torrent is still there: No files chosen",
+      "t": "Hundreds of files, buttons in reach",
+      "d": "<b>Delete unticked</b>, <b>Rename files…</b> and the search stay in sight while the list scrolls. <b>Apply and delete…</b> unticks files and deletes them from the disk after one question. Even the last ones can go: the torrent stays in your list with its history, and a file you tick later downloads again.",
+      "src": "/releases/2.9.5/files.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.5/files-film.webp",
+      "ms": 13500
+     },
+     {
+      "alt": "Each time a download is complete, the coloured square of its category falls out of its row and grows into a folder of its own beside D:\\Finished. The film goes to D:\\Films, the music to D:\\Audio, the photos to E:\\Photos, and the one without a category to D:\\Finished",
+      "t": "Every category has its folder",
+      "d": "With <b>Move finished downloads to</b> on, a finished download goes to the folder of its category, if the category has one. Before, all of them went to the one folder.",
+      "src": "/releases/2.9.5/category.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.5/category-film.webp",
+      "ms": 8000
+     },
+     {
+      "alt": "Play in your player is pressed on the torrent Slow trains, and its whole film runs out of the small picture to both sides, with a player over it. A press on the player’s line pulls the film to another place at once, and then the same film plays in another player",
+      "t": "Jump anywhere at once",
+      "d": "<b>Play in your player</b> now gives a complete file to the player as the file on your disk, no longer as a stream. You can also choose the player: <b>Settings → General → File associations → Player</b>.",
+      "src": "/releases/2.9.5/player.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.5/player-film.webp",
+      "ms": 12000
+     },
+     {
+      "alt": "A cabinet of sixteen drawers holds the folders of 300 torrents. In 2.9.4 the drawers open one after another and it takes 19 seconds; in 2.9.5 all sixteen open at once and it takes 4",
+      "t": "A long list opens faster",
+      "d": "BoltTorrent now lists several folders at once on each drive. With <b>Seed at once, check each piece on its first upload</b> on, 300 torrents of 400 small files each all seeded after 4 seconds in our test, not after 18 to 20. With the usual settings the gain is smaller.",
+      "src": "/releases/2.9.5/start.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.5/start-film.webp",
+      "ms": 12500
+     },
+     {
+      "alt": "One file, bolttorrent-server, goes onto a USB drive, and the drive goes into a router. The router opens into BoltTorrent’s page at 192.168.1.1:8080, and its lights become the signs of the torrents in the list",
+      "t": "BoltTorrent on your router",
+      "d": "The server without a window now also comes as one file that needs nothing else, for 64-bit ARM and x86-64. Start it from a USB drive and manage it in the browser: <a href=\"https://github.com/Piwqust/BoltTorrent/blob/main/docs/SERVER.md#on-a-router\">how</a>. We have not tried it on a real router yet, so tell us how it goes.",
+      "src": "/releases/2.9.5/router.webp",
+      "w": 720,
+      "h": 480,
+      "film": "/releases/2.9.5/router-film.webp",
+      "ms": 11500
+     }
+    ],
+    "also": "in Classic’s <b>Peers</b> tab you can hide, show and move the columns, and <b>Unban all</b> clears the list of banned peers. The page you open in a browser can take trackers for new downloads from a list on the web. Parts kept for files you left out take less room on the disk. <b>Update the torrent…</b> looks through a large torrent sooner. A download filed under a category says so when its files stay elsewhere, and moves them at a press. And what was under the pointer no longer stays lit when the pointer leaves the window.",
+    "people": [
+     "f242",
+     "UkrZilla",
+     "1983lynx",
+     "haasinc42",
+     "trevorlnelson",
+     "rohoal1012",
+     "Steve99-ux"
+    ],
+    "cover": {
+     "src": "/releases/2.9.5/cover.webp",
+     "w": 1600,
+     "h": 533,
+     "alt": "A card with a rocket, “New award, Terabyte”, lies over the word “awards”, then goes into the thin bar below as one line and folds into a small cup"
     }
    }
   }

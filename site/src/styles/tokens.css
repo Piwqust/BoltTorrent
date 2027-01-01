@@ -1,36 +1,21 @@
-
-/* Three colours: paper, ink and the lemon of the mark. Lemon is always a filled face or a stroke of the marker,
-   never a thin line and never text on paper: it cannot be read there. */
+/* The colours of the program's theme Graphite with the lemon of the sign. The site is dark and has one side only.
+   Lemon says "yours, on, chosen": a filled face, a tick, a short word. Amber says "it waits". */
 :root {
-  color-scheme: light;
-  /* the program's own: theme.rs, Paper */
-  --paper: #eeede8; --card: #f7f6f2; --lift: #fff; --ink: #131215; --grey: #5a5955; --line: #dbd9d2; --line-2: #c9c6bd; --tint: #e3e1da; --lemon: #e4f21a;
-  --on-lemon: #131215;
-  --solid: #131215; --on-solid: #e4f21a; --on-solid-2: #c9c7c0;
-  /* faces of a drawing: lit from above */
-  --f-top: #fffefb; --f-left: #faf9f5; --f-right: #dedbd3; --f-line: #131215; --f-slot: #131215;
-  --l-top: #e4f21a; --l-left: #e4f21a; --l-right: #a9b410;
-  --p-top: #e4f21a; --p-left: #131215; --p-right: #4a4f0a;
-  --i-top: #2c2b30; --i-left: #131215; --i-right: #3b3a40; --i-line: #77747c;
-
-  /* Corners, as the program has them: a key or a tag, a field, a tile, a large panel, and what is round altogether */
-  --r1: .4375rem; --r2: .6875rem; --r3: 1rem; --r4: 1.75rem; --rr: 99rem;
-  --low: 0 1px 2px #0000001c, 0 0 0 1px #1a170f0f; --high: 0 1.5rem 4rem #1a170f2e, 0 0 0 1px #1a170f1c;
-
-  /* A sheet is never wider than this. On a wider screen it lies in the middle, and what is inside stays as it is. */
-  --sheet: 90rem;
-  --m: 2.5rem; --pad: .75rem; --head: 4rem;
-  --col: calc((min(100vw - var(--bar, 0px), var(--sheet)) - 2 * var(--m)) / 8);
-  --snap: cubic-bezier(.3, 0, .1, 1);
-}
-/* The negative of the sheet */
-[data-theme="night"] {
   color-scheme: dark;
-  --paper: #0b0b0c; --card: #141416; --lift: #26262a; --ink: #f2f2f0; --grey: #a19f9a; --line: #242427; --line-2: #36363a; --tint: #222225;
-  --low: 0 1px 2px #0006, 0 0 0 1px #ffffff12; --high: 0 1.875rem 5rem #000000a6, 0 0 0 1px #ffffff1f;
-  --solid: #e4f21a; --on-solid: #131215; --on-solid-2: #4b4f16;
-  --f-top: #26262a; --f-left: #1c1c1f; --f-right: #121214; --f-line: #d9d6cf; --f-slot: #000;
-  --l-top: #e4f21a; --l-left: #d3e015; --l-right: #8d960d;
-  --p-top: #e4f21a; --p-left: #8d960d; --p-right: #565c08;
-  --i-top: #6a6870; --i-left: #4b4a50; --i-right: #37363b; --i-line: #d9d6cf;
+  --bg: #17181b; --card: #1f2023; --blk: #27282c; --lift: #303136; --deep: #131417;
+  --raise: #ffffff12; --raise-2: #ffffff1f; --line: #ffffff14; --line-2: #ffffff21; --line-3: #ffffff38;
+  --text: #ececee; --text-2: #a8a9b0; --text-3: #8e8f97;
+  --k: #e4f21a; --k-ink: #151600; --tint: #3a3e1c; --amber: #ffbd59; --amber-tint: #5b4523; --red: #ff7a70; --blue: #6cb2ff;
+
+  --sans: "Inter app", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", system-ui, sans-serif;
+  --display: "Inter app display", "Inter app", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "Cascadia Code", "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+
+  /* corners: a key or a tag, a button inside a block, a block of the program, a card */
+  --r1: .5rem; --r2: .6875rem; --r3: 1rem; --r4: 1.5rem; --rr: 99rem;
+  --low: 0 1px 2px #0003; --high: 0 1.5rem 4rem #000000a6, 0 0 0 1px #ffffff1f;
+
+  /* how wide the page is, and how high its head */
+  --m: clamp(18px, 4vw, 64px); --w: min(clamp(1280px, 64vw, 1560px), calc(100vw - var(--bar, 0px) - 2 * var(--m))); --head: 4.5rem; --gap: 1rem;
+  --out: cubic-bezier(.22, 1, .3, 1); --snap: cubic-bezier(.3, 0, .1, 1);
 }

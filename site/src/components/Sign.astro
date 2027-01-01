@@ -1,0 +1,25 @@
+---
+// A small picture that moves: it plays once when it is got to and again when it is pointed at (scripts/signs.ts, styles/signs.css). Each has one gesture, the one of the thing itself.
+// 24 by 24, lines of 1.7; what has the class "k" is lemon.
+interface Props { name: string }
+const { name } = Astro.props;
+const signs: Record<string, string> = {
+  folder: '<path d="M3.500 18.200V6.300A1.800 1.800 0 0 1 5.300 4.500h3.500l2 2.300h7.900a1.800 1.800 0 0 1 1.800 1.800v9.600a1.800 1.800 0 0 1-1.800 1.800H5.300a1.800 1.800 0 0 1-1.800-1.800z"/><g class="k paper"><path d="M8.500 12.300h7"/></g><path class="flap" d="M3.500 11h17"/>',
+  search: '<g class="lens"><circle cx="10.500" cy="10.500" r="6"/><path d="M15 15l5 5"/></g><path class="k glint" pathLength="1" d="M7.300 10.500a3.200 3.200 0 0 1 3.200-3.200"/>',
+  quiet: '<path d="M4.200 17.500a8.600 8.600 0 1 1 15.600 0"/><path class="k needle" d="M12 13.800V8.300"/><circle cx="12" cy="13.800" r="1.300"/>',
+  clock: '<circle cx="12" cy="12" r="8.300"/><path class="k long" d="M12 12V7"/><path class="short" d="M12 12h3.400"/>',
+  link: '<path class="left" d="M10.300 13.700a3.700 3.700 0 0 1 0-5.200l2.900-2.900a3.700 3.700 0 0 1 5.200 5.200l-1.500 1.500"/><path class="k right" d="M13.700 10.300a3.700 3.700 0 0 1 0 5.200l-2.900 2.900a3.700 3.700 0 0 1-5.200-5.200l1.500-1.500"/>',
+  play: '<circle class="ring" cx="12" cy="12" r="8.300"/><circle class="k run" cx="12" cy="12" r="8.300" pathLength="1" transform="rotate(-90 12 12)"/><path class="tri" d="M10.200 8.900v6.200l5-3.100z"/>',
+  file: '<path d="M6.500 20.300h11a1.700 1.700 0 0 0 1.700-1.700V9.200l-5.500-5.500H6.500a1.700 1.700 0 0 0-1.700 1.700v13.200a1.700 1.700 0 0 0 1.700 1.700z"/><path d="M13.500 3.900v5.500H19"/><g class="k down"><path d="M12 11.600v5M9.700 14.500l2.300 2.300 2.300-2.300"/></g>',
+  update: '<g class="turn"><path d="M19.800 12a7.800 7.800 0 0 1-13.700 5.100L4.200 15"/><path d="M4.200 12A7.800 7.800 0 0 1 17.900 6.900L19.800 9"/><path d="M4.200 19.300V15h4.300M19.800 4.700V9h-4.300"/></g><circle class="k core" cx="12" cy="12" r="1.600"/>',
+  chart: '<path d="M4 20h16"/><path class="b1" d="M6.500 16.500v-4"/><path class="k b2" d="M10.200 16.500V7"/><path class="b3" d="M13.900 16.500v-6"/><path class="b4" d="M17.600 16.500V4.500"/>',
+  lock: '<path class="bow" d="M8 10.700V8a4 4 0 0 1 8 0v2.700"/><rect x="5" y="10.700" width="14" height="9.600" rx="2"/><path class="k hole" d="M12 14.300v2.400"/>',
+  tongue: '<g class="one"><path d="M5.500 18.500L12 4.800l6.500 13.700M7.900 13.700h8.200"/></g><g class="k two"><path d="M7 5.500h7.800a3.300 3.300 0 0 1 0 6.600H10M14.800 12.100H9.500L7 18.700M16.500 5.500v13.200"/></g><g class="three"><path d="M4.500 7.700h15M12 4.500v3.200M16.300 7.700c-1 4.800-4.600 8.800-9.800 11M7.700 7.700c1 4.800 4.600 8.800 9.800 11"/></g>',
+  broom: '<rect x="3.800" y="3.800" width="16.400" height="16.400" rx="2.600"/><rect class="q q1" x="7" y="7" width="4" height="4" rx=".8"/><rect class="q q2" x="13" y="7" width="4" height="4" rx=".8"/><rect class="q q3" x="7" y="13" width="4" height="4" rx=".8"/><rect class="k q q4" x="13" y="13" width="4" height="4" rx=".8"/>',
+  files: '<path d="M4 17.800V6.700A1.700 1.700 0 0 1 5.700 5h3.800l1.900 2.200h6.900A1.700 1.700 0 0 1 20 8.900v8.900a1.700 1.700 0 0 1-1.700 1.700H5.700A1.700 1.700 0 0 1 4 17.800z"/><path class="k pin" pathLength="1" d="M9 13.500l2.200 2.200 4-4.300"/>',
+  back: '<path class="arc" pathLength="1" d="M5 9.500h9.300a4.700 4.700 0 0 1 0 9.400H9"/><path class="k head" d="M8.500 5.700L4.700 9.500l3.800 3.800"/>',
+  plug: '<path d="M4 12h3.200"/><path class="l" d="M7.200 7.800h2.600a4.200 4.200 0 0 1 0 8.400H7.200z"/><g class="k r"><path d="M20 12h-3.200M16.800 7.800h-1a4.200 4.200 0 0 0 0 8.400h1z"/></g>',
+};
+if (!signs[name]) throw new Error(`Sign.astro draws no "${name}"`);
+---
+<span class:list={['sgn', `sgn-${name}`]} aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" set:html={signs[name]} /></span>

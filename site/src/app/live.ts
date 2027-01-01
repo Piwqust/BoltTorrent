@@ -1,6 +1,6 @@
 // A window that answers: pick a torrent, pause it, filter, find, look at its files, its peers, its trackers. The queue keeps the program's rule:
 // three downloads at once, and when one stops, the next in line starts. What opens another window of the program opens it (doors.ts). Nothing moves by itself, unless the window is asked to live: then a second passes in it each second (alive.ts).
-import { Hand } from '../scripts/home/time';
+import { Hand } from '../scripts/time';
 import { still as rests } from '../scripts/util';
 import { keep, mb, pass, size, type Own } from './alive';
 import { classicPane, classicRow, catFilters, statusFilters, type Tab } from './classic';

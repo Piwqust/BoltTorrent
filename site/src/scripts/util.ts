@@ -64,6 +64,7 @@ export async function copy(text: string) {
 /** The Latin letter of a pressed key, by its place where the layout types something else (a Russian one). */
 export const latin = (e: KeyboardEvent) => (/^[a-z]$/i.test(e.key) || !/^Key[A-Z]$/.test(e.code) ? e.key : e.code[3]).toLowerCase();
 /** Lights each marker (.hl) once it has been scrolled to. */
+/** @deprecated the marker is gone: .hl is a colour now */
 export function lightMarks(root: ParentNode = document) {
   const o = new IntersectionObserver((r) => { for (const e of r) if (e.isIntersecting) { o.unobserve(e.target); setTimeout(() => e.target.classList.add('lit'), 250); } }, { rootMargin: '0px 0px -18% 0px' });
   $$('.hl[data-lit]', root).forEach((e) => o.observe(e));

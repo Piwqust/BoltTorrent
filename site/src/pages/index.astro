@@ -1,111 +1,173 @@
 ---
-// The first page opens the program and lets the visitor break it (components/inside). Then, for whoever wants to know more: the three side by side, wishes that are years old elsewhere, the way over from qBittorrent, that it is yours to
-// change, the facts, answers, and the files.
+// The first page: the window at once, and then what the program does, each thing shown by a card in which a part of the program works by itself (scripts/demo.ts).
 import Sheet from '../layouts/Sheet.astro';
 import Window from '../app/Window.astro';
-import Files from '../components/Files.astro';
-import Inside from '../components/inside/Inside.astro';
-import Wishes from '../components/home/Wishes.astro';
-import Versus from '../components/home/Versus.astro';
-import Yours from '../components/home/Yours.astro';
-import { site } from '../data/site';
+import Move from '../components/scenes/Move.astro';
+import Vpn from '../components/scenes/Vpn.astro';
+import Sign from '../components/Sign.astro';
+import { ic } from '../app/kit';
 import { faq } from '../data/faq';
-import { asked, moving } from '../data/home';
+import { answered, asked, clients, half, inDay, memory, more, ofFifty, table, wishes } from '../data/home';
+import { groups, large } from '../data/press';
+import { versions } from '../data/releases';
+import { builds, site, type Build } from '../data/site';
+import { signs } from '../data/systems';
+import { themes } from '../data/themes';
+import { wordmark } from '../data/letters';
+import '../styles/demo.css';
 import '../styles/home.css';
-import '../styles/home-motion.css';
-import '../styles/home/wishes.css';
-import '../styles/home/versus.css';
-import '../styles/home/moving.css';
-import '../styles/home/yours.css';
-import '../styles/inside/inside.css';
+import '../styles/scenes.css';
+import '../styles/signs.css';
 
 const answers = asked.map((id) => faq.flatMap((c) => c.list).find((q) => q.id === id)!);
+const quotes = [large[1], { ...large[0], q: 'Someone finally cooked a fast & modern BitTorrent client in Rust.' }, groups.find((g) => g.id === 'posts')!.items.find((i) => i.who === 'laomaidev')!];
+const systems: [string, string, Build['os'] | 'server', Build[]][] = [['Windows', '10 and 11, 64-bit', 'windows', [builds.setup, builds.portable]], ['Mac', 'macOS 13 or later', 'mac', [builds.arm, builds.intel]], ['Linux', 'x86-64 and ARM', 'linux', [builds.appimage, builds.deb, builds.rpm]], ['Server', 'NAS, router, Docker', 'server', []]];
+const last = versions.slice(-4).reverse();
+const cell = (c: boolean | string | [boolean, string]) => (Array.isArray(c) ? { mark: c[0] ? 'half' : 'yes', words: c[1] } : typeof c === 'string' ? { words: c } : { mark: c ? 'yes' : 'no', words: c ? 'yes' : 'no' });
 ---
 <Sheet>
-  <script is:inline slot="head">
-    // The page opens once in a visit, and again when it is loaded anew; whoever comes back from another sheet finds it as it was
-    try { const been = sessionStorage.getItem('opened'), how = performance.getEntriesByType('navigation')[0]; if ((!been || how?.type === 'reload') && !location.hash) document.documentElement.classList.add('opens'); sessionStorage.setItem('opened', '1'); } catch (e) {}
-  </script>
-  <Inside />
-
-  <Versus />
-
-  <section class="since" id="since" aria-labelledby="h-old">
-    <div class="cols">
-      <h2 class="ink" id="h-old" data-come><span class="hline">There they wait for years.</span> <span class="hline">Here it took a day.</span></h2>
-      <p class="ink lead" data-come>Five wishes that people wrote down for qBittorrent, and for us. All of them are still open there.</p>
+  <section class="hero" id="top">
+    <canvas class="valley" aria-hidden="true"></canvas>
+    <h1><span><i>A modern</i></span> <span><i>torrent client</i></span></h1>
+    <p class="lead">A VPN inside, and what people have asked other clients for since 2012.</p>
+    <div class="go">
+      {(['windows', 'mac', 'linux'] as const).map((os) => { const b = { windows: builds.setup, mac: builds.arm, linux: builds.appimage }[os]; return <a class="btn k l" data-os={os} href={b.href}><svg class="i i-dl" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="drop" d="M12 4v10.500M7.500 10.500L12 15l4.500-4.500" /><path class="tray" d="M4.500 15.500v2.800A1.700 1.700 0 0 0 6.200 20h11.600a1.700 1.700 0 0 0 1.700-1.700v-2.800" /></svg><span>{`Download for ${b.label}`}</span> <small>{b.mb}</small></a>; })}
+      <a class="btn l" href="#get">Other systems</a>
     </div>
-    <Wishes />
-    <p class="wishes-note">One scale for both. Press a dark line to look closer.</p>
+    <p class="fine"><a href="/releases/">{`Version ${site.version} came out on ${site.releasedWords}.`}</a> Free, no ads, no account, open source.</p>
+    <div class="stage" id="first"><Window view="tablo" class="win-g" alt="The window of BoltTorrent: the speeds and the queue in tiles, a list of torrents, and the details of one beside it" /><div class="drop"><span><Fragment set:html={ic('file-down', 24)} /><span>Let go, and the download starts</span></span></div></div>
+    <div class="fly" aria-hidden="true" translate="no"><i set:html={ic('file-down', 26)} />sintel.torrent</div>
   </section>
 
-  <section class="moving" id="moving" aria-labelledby="h-moving">
-    <div class="stage">
-      <div class="stage-top">
-        <h2 id="h-moving" data-come><span class="hline">Coming from qBittorrent?</span> <span class="hline">Bring everything.</span></h2>
-        <div class="stage-do" data-come>
-          <fieldset class="pair" id="look"><legend>The look of the window</legend>
-            <label><input type="radio" name="look" value="classic" checked /><span>Classic</span></label><label><input type="radio" name="look" value="tablo" /><span>Tablo</span></label>
-          </fieldset>
-          <fieldset class="pair" id="side"><legend>The colours of the window</legend>
-            <label><input type="radio" name="side" value="light" checked /><span>Light</span></label><label><input type="radio" name="side" value="dark" /><span>Dark</span></label>
-          </fieldset>
-        </div>
-      </div>
-      <div class="both" id="both">
-        <Window view="classic" live lazy="wait" class="on" alt="The window in the Classic look: menus, a toolbar, a sidebar of filters, a dense table and a details pane below. The table and the filters answer." />
-        <Window view="tablo" live lazy="wait" alt="The same window in the Tablo look: big tiles with speeds, a list of torrents and the details of one" />
-      </div>
-    </div>
-    <div class="cols">
-      <ul class="moving-say" data-come>{moving.map((m) => <li><h3>{m.t}</h3><p>{m.d}</p></li>)}</ul>
-      <p class="ink moving-more" data-come><a class="more" href="/from-qbittorrent/">How moving works</a></p>
-    </div>
+  <section class="nums wrap" aria-label="In four numbers">
+    <div><p><b><em class="num" data-num={ofFifty} translate="no">{ofFifty}</em> of 50</b></p><p>requests with the most votes at qBittorrent already work here</p></div>
+    <div><p><b><em class="num" data-num={half} translate="no">{half}</em> hours</b></p><p>is what it usually takes from a request on GitHub to a version with it</p></div>
+    <div><p><b><em class="num" data-num={memory[1000][0]} translate="no">{memory[1000][0]}</em> MB</b></p><p>of memory for a list of 1,000 torrents</p></div>
+    <div><p><b><em class="num" data-num="0" translate="no">0</em></b></p><p>ads, accounts and telemetry</p></div>
   </section>
 
-  <Yours />
+  <section class="part" id="does">
+    <div class="mid wrap"><h2>It sorts itself out</h2><p class="lead">The VPN is gone, the disk is full, the names are a mess. The program deals with it or tells you what to press.</p></div>
+    <div class="cards wrap">
+      <Vpn class="c8" t="The VPN is built in" d="Drop in the WireGuard or AmneziaWG file of your VPN. Torrents go through it, and the rest of your computer stays as it was." />
 
-  <section class="plain sheet" id="facts" aria-labelledby="h-facts">
-    <div class="cols">
-      <h2 class="ink" id="h-facts" data-come><span class="hline">No ads.</span> <span class="hline">No account.</span> <span class="hline">No telemetry.</span></h2>
-      <dl class="facts" data-come>
-        <div><dt>Runs on</dt><dd>Windows 10 or 11, 64-bit, with Direct3D 11. A Mac with macOS 13 or later. Linux from Ubuntu 20.04, Debian 12 or RHEL 8 on, x86-64 or 64-bit ARM.</dd></div>
-        <div><dt>Engine</dt><dd>A fork of rqbit, in Rust. The window is drawn on the GPU, so a list of thousands stays quick. In the tray, with a short list, it takes 4 to 10 MB.</dd></div>
-        <div><dt>Updates</dt><dd>Signed. A new version goes in when it is in nobody’s way, and a file whose signature does not match is never run.</dd></div>
-        <div><dt>Calls home</dt><dd>It asks GitHub twice a day whether a new version is out. You can switch that off. <a href="/help/#talks">Everything it talks to</a></dd></div>
-        <div><dt>Languages</dt><dd>English, Russian, Portuguese of Brazil, Hungarian, Italian, Polish and Chinese.</dd></div>
-        <div><dt>Not yet</dt><dd>A paid signature, so Windows and macOS ask once at the first start. And on Linux, nobody has told us how it runs on KDE or on an ARM machine.</dd></div>
-        <div><dt>Licence</dt><dd>GPL-3.0-or-later. <a href={site.repo}>Read it</a>, build it, change it, share what you changed.</dd></div>
-      </dl>
+      <article class="fc c4" data-scene="disk"><h3>Out of room? It waits</h3><p>At the last 2 GB downloads stop, and later they go on by themselves.</p>
+        <div class="blk"><div class="top"><span class="lb"><Fragment set:html={ic('hard-drive', 20)} /><span>Disk D:</span></span><span class="num"><b>12</b> <i>GB free</i></span></div><div class="map"></div><div class="state sw"></div></div>
+        <div class="foot"><div class="steps"><button type="button" data-go="fill">Download</button><button type="button" data-go="free">Free up space</button></div></div></article>
+
+      <article class="fc c4" data-scene="slow"><h3>It says why it is slow</h3><p>One sentence with the reason, and beside it the button that takes it away.</p>
+        <div class="blk"><div class="top"><span class="big"><b>1.0</b> <i>MB/s</i></span><span class="num left"></span></div><canvas></canvas><div class="why"><div><Fragment set:html={ic('gauge', 20)} /><span></span><button type="button"></button></div></div></div>
+        <div class="foot"><div class="steps"><button type="button" data-go="quiet">Quiet mode</button><button type="button" data-go="queue">Queue</button><button type="button" data-go="limit">Limit</button></div></div></article>
+
+      <article class="fc c8" data-scene="names"><h3>Correct one name, and the others follow</h3><p>The whole season gets names of one kind, subtitles too. Changed your mind? The old names are back with one press.</p>
+        <div class="blk" translate="no"><div class="list"></div></div>
+        <div class="foot"><span class="say sw"></span><div class="steps"><button type="button" data-go="fix">Correct one</button><button type="button" data-go="undo">As it was</button></div></div></article>
+
+      <article class="fc c4" data-scene="undo"><h3>Removed the wrong one? Ctrl+Z</h3><p>For ten minutes any torrent can go back to where it was.</p>
+        <div class="blk"><div class="list"></div></div>
+        <div class="foot keys" translate="no"><button type="button" class="key" data-go="cut">Del</button><span></span><button type="button" class="key" data-go="back" aria-label="Ctrl+Z">Ctrl</button><button type="button" class="key" data-go="back" tabindex="-1" aria-hidden="true">Z</button></div></article>
+
+      <article class="fc c4" data-scene="rss"><h3>New episodes come by themselves</h3><p>Press once, and each one downloads on the day it is out.</p>
+        <div class="blk"><div class="top"><span class="lb" translate="no"><i class="tog on"></i>Paper Boats</span><span class="num date sw"></span></div><div class="eps"></div><div class="week"><i></i></div></div>
+        <div class="foot"><div class="steps"><button type="button" data-go="next">Next week</button><button type="button" data-go="all">Whole season</button></div></div></article>
+
+      <article class="fc c4" data-scene="find"><h3>Ctrl+P finds everything</h3><p>Ask in your own words. It understands you even when you mistype.</p>
+        <div class="blk"><div class="ask"><Fragment set:html={ic('search', 20)} /><span data-t="A command, a setting or a torrent"></span><i></i></div><div class="list"></div></div>
+        <div class="foot"><div class="steps"><button type="button" data-go="0">at night</button><button type="button" data-go="1">pasue</button><button type="button" data-go="2">space</button></div></div></article>
     </div>
   </section>
 
-  <section class="asked" id="asked" aria-labelledby="h-asked">
-    <div class="cols">
-      <div class="ink"><h2 id="h-asked" data-come>Common questions</h2><p data-come><a class="more" href="/help/">All answers</a></p></div>
-      <div class="asked-list folds" data-come>{answers.map((q) => <details name="asked"><summary>{q.q}</summary><div set:html={q.a} /></details>)}</div>
+  <section class="part" id="look">
+    <div class="mid wrap"><h2>A new look or the one you know</h2><p class="lead">Tablo shows what matters in large figures. Classic has the menus, the sidebar and the dense table of qBittorrent.</p><div class="seg"><button type="button" aria-pressed="true" data-v="tablo">Tablo</button><button type="button" aria-pressed="false" data-v="classic">Classic</button></div></div>
+    <div class="stage wrap"><div class="face on" data-v="tablo"></div><div class="face" data-v="classic"><Window view="classic" side="dark" alt="The same list in the look Classic: a menu, a sidebar with filters, a dense table, and the details below it" /></div><div class="ghosts" aria-hidden="true"></div></div>
+    <div class="skins wrap" role="group" aria-label="Themes" data-themes={JSON.stringify(themes.map(({ id, look, dark, c }) => ({ id, look, dark, c })))}>{themes.map((t) => <button type="button" data-skin={t.id} data-look={t.look} hidden={t.look === 'classic'} aria-pressed="false" style={`--a:${t.c.bg};--b:${t.c.k};--c:${t.c.text}`}><i></i><span>{t.name}</span></button>)}</div>
+  </section>
+
+  <section class="part" id="asks">
+    <div class="wrap asks">
+      <div class="stick"><h2>Asked of qBittorrent. Here it is</h2><p class="lead">Of the twenty open requests with the most votes on qBittorrent’s GitHub, ten already work in BoltTorrent.</p><div class="tally"><b class="odo" translate="no"></b><span>votes stand behind these requests</span></div></div>
+      <ol class="wish">{wishes.map(([n, votes, since, what, how]) => <li data-votes={votes}><i class="ck"><svg viewBox="0 0 44 44" fill="none" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="M13.5 22.8l6 6 11.5-13" /></svg></i><h3>{what}</h3><p>{how}</p><a href={`https://github.com/qbittorrent/qBittorrent/issues/${n}`}><span translate="no">{votes}</span> votes, asked for since <span translate="no">{since}</span></a></li>)}</ol>
     </div>
   </section>
 
-  <section class="last" id="get" aria-labelledby="h-get">
-    <div class="last-in" data-come="late">
-      <div class="last-top"><h2 id="h-get">Download BoltTorrent</h2><p>Released {site.releasedWords}. <a href="/releases/">What is new</a></p></div>
-      <Files />
+  <section class="part" id="move">
+    <div class="mid wrap"><h2>Move in one go</h2><p class="lead">Torrents, folders, categories, tags, limits and counters come over from qBittorrent together.</p></div>
+    <div class="wrap move-at"><Move /></div>
+    <ul class="three wrap">
+      <li class="it"><Sign name="files" /><h3>The files stay where they are</h3><p>Nothing is copied, and nothing is downloaded again.</p></li>
+      <li class="it"><Sign name="back" /><h3>qBittorrent is left alone</h3><p>If you don’t like it here, go back as if nothing had happened.</p></li>
+      <li class="it"><Sign name="plug" /><h3>Sonarr and Radarr won’t notice</h3><p>They, Prowlarr and VueTorrent connect as they did to qBittorrent.</p></li>
+    </ul>
+    <p class="center"><a class="btn" href="/from-qbittorrent/">How moving works</a></p>
+  </section>
+
+  <section class="part" id="away">
+    <div class="mid wrap"><h2>You don’t have to sit beside it</h2><p class="lead">Run it from your phone. Or put it where it is always on.</p></div>
+    <div class="cards wrap">
+      <article class="fc c6" data-scene="phone"><h3>From your phone</h3><p>The list opens in any browser. Access is closed until you open it, with a password of your own.</p>
+        <div class="blk duo"><div class="ph"><div class="scr"><div class="pt"><b>BoltTorrent</b><span class="num"><b>7.5</b> <i>MB/s</i></span></div><div class="rows"></div><button type="button" class="pp" data-go="tap"><svg class="i" width="20" height="20" aria-hidden="true"><use href="/window/icons.svg#f-pause" /></svg><span class="sw"></span></button></div><i class="tap"></i></div><i class="sig"></i><div class="pc"><div class="pct"><Fragment set:html={ic('monitor', 20)} /><span>At home</span></div><div class="big"><b>7.5</b> <i>MB/s</i></div><canvas></canvas><div class="st sw"></div></div></div></article>
+      <article class="fc c6" data-scene="serv"><h3>On a NAS, a router or in Docker</h3><p>No window and no desktop needed. The file of your VPN works here too.</p>
+        <div class="blk term"><div class="tt"><i></i><i></i><i></i><span translate="no">nas</span></div><pre></pre></div>
+        <div class="foot"><div class="steps"><button type="button" data-go="run">Start it again</button></div><a class="lnk" href={`${site.repo}/blob/main/docs/SERVER.md`}>How to set it up</a></div></article>
     </div>
   </section>
+
+  <section class="part" id="fast">
+    <div class="wrap">
+      <div class="top2"><h2>Asked in the morning, out in the evening</h2><p class="lead">Each dot is a request or a bug report from GitHub that is in a version now. Of <span translate="no">{answered.length}</span>, <b class="hl" translate="no">{inDay}</b> were there within a day.</p></div>
+      <div class="race" data-done={JSON.stringify(answered)} data-half={half}><canvas role="img" aria-label="How many hours passed from each request to a version with it: for half of them less than eleven"></canvas><div class="bubble" role="status" translate="no"></div></div>
+      <ul class="vers">{last.map((r) => <li><a class="lit-edge" href={`/releases/#${r.v}`}><b translate="no">{r.v}</b><span>{r.story?.title}</span></a></li>)}</ul>
+    </div>
+  </section>
+
+  <section class="part" id="mem">
+    <div class="wrap split" data-mem={JSON.stringify(memory)}>
+      <div><h2>Many torrents, little memory</h2><p class="lead">A torrent sleeps until somebody asks for it, and takes next to nothing.</p>
+        <div class="seg">{Object.keys(memory).map((n) => <button type="button" data-n={n} aria-pressed={String(n === '8')}>{n === '1000' ? '1,000 torrents' : n}</button>)}</div>
+        <div class="bars">{['BoltTorrent', 'Transmission', 'qBittorrent'].map((c) => <div><span translate="no">{c}</span><b class="num" translate="no"></b><i></i></div>)}</div>
+        <p class="fine">Windows 11, the window open, five minutes after a start, 26 December 2026. With a short list Transmission is lighter than we are.</p></div>
+      <div class="sleep"><canvas role="img" aria-label="Each square is a torrent. Nearly all of them sleep"></canvas><p class="fine"><i></i><span>sends something now</span><i></i><span>sleeps</span></p></div>
+    </div>
+  </section>
+
+  <section class="part" id="versus">
+    <div class="wrap">
+      <div class="top2"><h2>Beside the others</h2><p class="lead">Checked in the documentation and the code of each program in December 2026.</p></div>
+      <div class="tbw"><table class="tb"><thead><tr><td></td>{clients.map((c) => <th scope="col" translate="no">{c}</th>)}</tr></thead><tbody>{table.map(([what, ...cells]) => <tr><th scope="row">{what}</th>{cells.map(cell).map((c) => <td><span>{c.mark && <i class:list={['mk', c.mark]} set:html={ic(c.mark === 'no' ? 'minus' : 'check', 16)} />}<span>{c.words}</span></span></td>)}</tr>)}</tbody></table></div>
+      <p class="fine under">“Not found” means that the documentation says nothing about it.</p>
+    </div>
+  </section>
+
+  <section class="part" id="rest">
+    <div class="wrap"><h2>And all the rest is here too</h2>
+      <ul class="rest">{more.map(([sign, t, d]) => <li class="it"><Sign name={sign} /><h3>{t}</h3><p>{d}</p></li>)}</ul>
+      <p><a class="btn" href="/features/">Everything it does</a></p></div>
+  </section>
+
+  <section class="part" id="says">
+    <div class="wrap"><h2>What people write</h2>
+      <ul class="says">{quotes.map((q) => <li><a class="lit-edge" href={q.href}><q>{q.q}</q><span><b translate="no">@{q.who}</b> <i>{q.by ? `on ${q.at}, from ${q.by}` : `on ${q.at}`}</i></span></a></li>)}</ul>
+      <p><a class="btn" href="/press/">All reviews</a></p></div>
+  </section>
+
+  <section class="part" id="faq">
+    <div class="wrap faq"><div><h2>Questions</h2><p><a class="btn" href="/help/">All answers</a></p></div><div class="folds">{answers.map((q, i) => <details name="faq" open={!i}><summary>{q.q}</summary><div class="text" set:html={q.a} /></details>)}</div></div>
+  </section>
+
+  <section id="get">
+    <canvas class="valley" aria-hidden="true"></canvas>
+    <h2>Try it yourself</h2><p class="lead">If you don’t like it, qBittorrent is just as you left it.</p>
+    <div class="os wrap">{systems.map(([t, d, os, list]) => <div data-for={os} class="lit-edge"><h3>{os !== 'server' ? <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d={signs[os]} fill="currentColor" /></svg> : <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="7" rx="1.800" /><rect x="3.5" y="13" width="17" height="7" rx="1.800" /><path d="M7 7.500h.01M7 16.500h.01" stroke-linecap="round" /></svg>}<span>{t}</span></h3><p>{d}</p><div class="lines">{list.map((b) => <a href={b.href}><span>{b.kind}</span><small>{b.mb}</small></a>)}{os === 'server' ? <a href={`${site.repo}/blob/main/docs/SERVER.md`}><span>How to set it up</span></a> : <a href="/download/"><span>All files</span></a>}</div></div>)}</div>
+  </section>
+  <svg class="vh" aria-hidden="true"><path id="bolt-path" d={wordmark.bolt} /></svg>
 </Sheet>
 <script>
-  import { stage } from '../scripts/inside/stage';
-  import { looks } from '../scripts/home/looks';
-  import { wishes } from '../scripts/home/wishes';
-  import { buttons, reveal } from '../scripts/home/reveal';
-  import { acts, type Scene } from '../scripts/home/acts';
-  import { arrive } from '../scripts/home/scenes/arrive';
-  import { yours } from '../scripts/home/yours';
-  import { $ } from '../scripts/util';
-  stage($('.ins')); reveal(); buttons();
-  // each part below with its scene; a part that the visitor has taken into their own hands says so and is left alone
-  const both = $('.both'), parts: [string, (e: HTMLElement, taken: () => void) => Scene][] = [['#wishes', wishes], ['#yours', yours]];
-  const leave = acts([...parts.map(([id, scene]): [HTMLElement, Scene] => { const e = $(id); return [e, scene(e, () => leave(e))]; }), [both, arrive]]);
-  looks($('#moving'), () => leave(both));
+  import { hero } from '../scripts/home/hero';
+  import { cards } from '../scripts/home/cards';
+  import { looks } from '../scripts/home/look';
+  import { away, asks, race, sleep } from '../scripts/home/scenes';
+  import { move } from '../scripts/scenes/move';
+  import { vpn } from '../scripts/scenes/vpn';
+  import { signs } from '../scripts/signs';
+  const twin = hero(); vpn(); cards(); looks(twin); asks(); move(); away(); race(); sleep(); signs();
 </script>

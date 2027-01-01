@@ -1,14 +1,14 @@
 ---
 // The program's window, drawn: <Window view="files" alt="…" />. It takes the width it is given.
-// `side` keeps it light or dark; without it the window follows the sheet. `live` makes the list and the buttons work (live.ts).
+// The site is dark, and so is the window, in the theme Graphite with the lemon of the sign; `side` makes it light, or dark as it is installed ("night"). `live` makes the list and the buttons work (live.ts).
 // `lazy` leaves an empty frame that lazy.ts fills when it comes near ("wait": when a script asks for it).
 import { views } from './index';
 import './app.css';
 import './all.css';
-interface Props { view: string; alt?: string; side?: 'light' | 'dark'; live?: boolean; lazy?: boolean | 'wait'; class?: string }
+interface Props { view: string; alt?: string; side?: 'light' | 'dark' | 'night'; live?: boolean; lazy?: boolean | 'wait'; class?: string }
 const { view, alt, side, live = false, lazy = false, class: cls } = Astro.props;
-const v = views[view];
+const v = views[view], light = side === 'light', tone = side || v?.classic ? undefined : 'graphite';
 if (!v && !lazy) throw new Error(`No window is drawn for "${view}"`);
 ---
-<div class:list={['win', cls]} data-view={view} role={live ? 'group' : 'img'} aria-label={alt ?? v?.alt} data-side={lazy ? side : undefined} data-lazy={lazy === 'wait' ? 'wait' : lazy ? '' : undefined}>{!lazy && <div class:list={['app', v.classic && 'classic', live && 'live']} data-side={side} inert={!live} set:html={v.draw(live)} />}</div>
+<div class:list={['win', cls]} data-view={view} role={live ? 'group' : 'img'} aria-label={alt ?? v?.alt} data-side={lazy ? (light ? 'light' : 'dark') : undefined} data-tone={lazy ? tone : undefined} data-lazy={lazy === 'wait' ? 'wait' : lazy ? '' : undefined}>{!lazy && <div class:list={['app', v.classic && 'classic', live && 'live']} data-side={light ? 'light' : 'dark'} data-tone={tone} inert={!live} set:html={v.draw(live)} />}</div>
 {lazy && <script>import { watch } from './lazy'; watch();</script>}
