@@ -1,80 +1,44 @@
-// The program taken apart with one plate missing, and five spares beside it. None of them helps; the finder does.
+// The field of the missing page. The piece is carried to its place by hand, or a press sends it there; then light goes through the field from where it went in.
 import { sheets } from '../data/site';
-import { drawBolt } from '../draw/bolt';
-import { ISO, bar, box, draw, el, line, poly, proj } from '../draw/iso';
-import { D, SLOT, T, W, forestPlate, keysPlate, plate, switchPlate, tree } from '../draw/plates';
 import { base } from '../i18n/base';
-import { lang, t, to, w } from '../i18n/t';
-import { $, Glide, mover, narrow, still, wake } from './util';
+import { lang, t, to } from '../i18n/t';
+import { $, LEMON, Spring, clamp, loopSeen, sized, still } from './demo';
 
-const svg = $<SVGSVGElement>('.m-fig svg'), said = $('#m-said'), GAP = 178, MID = SLOT.b0 + 14;
-const layer = (down: number, cls = '') => el('g', { transform: `translate(0 ${down})`, class: cls }, svg);
-const under = (from: number, to: number) => { const [x, y] = proj([SLOT.a, MID, 0]); el('path', { class: 'axis', d: `M${x} ${y + from}V${y + to}` }, svg); };
+const box = $('.mp-field'), cv = $<HTMLCanvasElement>('canvas', box), piece = $('.mp-piece', box), said = $('#m-said'), ROWS = 9, DIGITS = ['10010 10010 10010 11111 00010 00010 00010', '01110 10001 10001 10001 10001 10001 01110', '10010 10010 10010 11111 00010 00010 00010'].map((d) => d.split(' '));
+let g: CanvasRenderingContext2D, W = 0, H = 0, cols = 27, c = 40, hole: [number, number] = [0, 0], T = 0, lit = -1, out = -1, placed = false, held = false, px = -999, py = -999, near = 0, over = false;
+const x = new Spring(0, 190, .68), y = new Spring(0, 190, .68), tilt = new Spring(0, 160, .5);
+const digit = (i: number, j: number) => { const a = i - (cols - 19) / 2, k = Math.floor(a / 7), q = a - k * 7; return k >= 0 && k < 3 && q < 5 && j > 0 && j < 8 && DIGITS[k][j - 1][q] === '1'; };
+const at = (i: number, j: number): [number, number] => [(i + .5) * c, (j + .5) * c], lie = (): [number, number] => [hole[0] * c + c * 2.5, H + Math.max(38, c * .9)];
+const rest = (quick = false) => { const [a, b] = placed ? at(...hole) : lie(); x.to = a; y.to = b; tilt.to = placed ? 0 : 11; if (quick) { x.set(a); y.set(b); tilt.set(tilt.to); } };
+function fit() { [g, W, H] = sized(cv); cols = innerWidth <= 860 ? 21 : 27; c = W / cols; hole = [(cols - 19) / 2 + 9, 1]; box.style.setProperty('--c', `${c}px`); rest(true); }
+function put(on: boolean) { if (on !== placed) { placed = on; piece.setAttribute('aria-pressed', String(on)); piece.setAttribute('aria-label', on ? t('Take the piece out again') : t('Put the missing piece in')); if (on) { lit = T + (still.matches ? -9 : .28); out = -1; } else out = T; said.textContent = on ? t('The field is whole. The page is still missing.') : t('This one fits.'); } rest(); }
 
-/* From the lowest plate up. The missing one is a dashed outline with nothing in it. */
-forestPlate(layer(GAP + 250)); under(GAP + 125, GAP + 250 - 4); switchPlate(layer(GAP + 125)); under(GAP, GAP + 125 - 4);
-const gap = layer(GAP, 'm-gap'), filled = el('g', {}, gap); filled.style.display = 'none'; plate(filled);
-const hole = el('path', { class: 'm-hole', d: poly([[0, 0, 0], [W, 0, 0], [W, D, 0], [0, D, 0]]) + line([[0, 0, 0], [0, 0, -T], [W, 0, -T], [W, 0, 0]]) + line([[W, 0, -T], [W, D, -T], [W, D, 0]]) }, gap);
-const spares = el('g', {}, svg); under(0, GAP - 4);
-const top = layer(0); top.style.pointerEvents = 'none'; keysPlate(top); under(-70, 0);
-
-type Spare = { id: string; label: string; say: string; a: number; b: number; make: (g: SVGGElement, placed: boolean) => void };
-const word = (g: Element, text: string, a: number, b: number, z: number) => { const [x, y] = proj([a, b, z]), { a: p, b: q } = ISO; const e = el('text', { transform: `matrix(${p[0]} ${p[1]} ${-q[0]} ${-q[1]} ${x} ${y})`, class: 'm-esc', 'text-anchor': 'middle' }, g); e.textContent = text; };
-const list: Spare[] = [
-  { id: 'tree', label: w('A tree'), say: w('A tree. It holds nothing together. It does look better.'), a: 306, b: 52, make: (g) => tree(g, 0, 0, 74) },
-  { id: 'key', label: w('A key, Esc'), say: w('Esc. That is a thought.'), a: 226, b: 56, make: (g) => { draw(g, box(-24, -19, 0, 24, 19, 16), 'lemon'); word(g, 'Esc', 0, -6, 16); } },
-  { id: 'piece', label: w('A piece'), say: w('One piece of 333. That makes 0.3%.'), a: 262, b: 150, make: (g) => { draw(g, box(-19, -19, 0, 19, 19, 24), 'lemon'); } },
-  { id: 'switch', label: w('A switch'), say: w('Switched on. Nothing came.'), a: 158, b: 116, make: (g, on) => {
-    draw(g, box(-30, -13, -2, 30, 13, 6)); draw(g, box(-24, -5, 6, -14, 5, 20), 'dark'); draw(g, box(14, -5, 6, 24, 5, 20), 'dark');
-    if (on) draw(g, box(-26, -4, 18, 32, 4, 26), 'lemon'); else draw(g, box(-4, -4, 0, 4, 4, 58, ([x, y, z]) => [-19 + x + z * 0.62, y, 18 + z * 0.78]), 'lemon');
-    if (on) draw(g, bar(40, 0, 7, 15, 29), 'dark');
-  } },
-  { id: 'bolt', label: w('A bolt'), say: w('It fits. The sheet is still missing, but now it is missing firmly.'), a: 78, b: 32, make: (g, on) => { const h = el('g', { class: 'lemon' }, g); drawBolt(h, { a: 0, b0: -14, b1: 14, z: on ? 4 : 52, k: on ? 1.42 : 0.86, floor: on ? 0 : -100 }); } },
-];
-const placed = new Set<string>(); let started = false;
-const tray = (i: number): [number, number] => (narrow.matches ? [48 + i * 104, 652] : [626, 28 + i * 138]);
-const talk = (words: string) => { said.textContent = words; };
-
-const items = list.map((s, i) => {
-  const g = el('g', { class: 'm-spare', role: 'button', tabindex: 0, 'aria-pressed': 'false', 'aria-label': t(s.label) }, spares), hit = el('rect', { x: -52, y: -62, width: 104, height: 104, fill: 'transparent' }, g), body = el('g', {}, g);
-  const x = new Glide(0, 9), y = new Glide(0, 9), home = proj([s.a, s.b, 0]);
-  const pose = () => g.setAttribute('transform', `translate(${x.v.toFixed(1)} ${y.v.toFixed(1)})`);
-  const go = (p: [number, number], jump = false) => { if (jump || still.matches) { x.jump(p[0]); y.jump(p[1]); } else { x.to = p[0]; y.to = p[1]; wake(); } pose(); };
-  const look = () => { body.replaceChildren(); s.make(body, placed.has(s.id)); hit.setAttribute('height', placed.has(s.id) ? '72' : '104'); };
-  const rest = (jump = false) => go(placed.has(s.id) ? [home[0], home[1] + GAP] : tray(i), jump);
-  mover((dt) => { const p = x.step(dt, 0.05), q = y.step(dt, 0.05); pose(); return p || q; });
-  const put = (on: boolean) => {
-    if (on) placed.add(s.id); else placed.delete(s.id);
-    g.setAttribute('aria-pressed', String(on)); look(); rest(); started = true;
-    const all = placed.size === list.length; filled.style.display = all ? '' : 'none'; hole.style.display = all ? 'none' : '';
-    talk(all ? t('Every spare is in. It does nothing, and does it firmly.') : on ? t(s.say) : t('Back on the table.'));
-    // what stands nearer to you is drawn later
-    if (document.activeElement !== g) [...items].sort((p, q) => (q.s.b - q.s.a) - (p.s.b - p.s.a)).forEach((it) => spares.append(it.g));
-  };
-  g.addEventListener('pointerdown', (e) => {
-    if (e.button) return; e.preventDefault(); g.setPointerCapture(e.pointerId); g.classList.add('held');
-    const k = svg.getScreenCTM()!.a, fx = e.clientX, fy = e.clientY, x0 = x.v, y0 = y.v; let far = false;
-    const move = (v: PointerEvent) => { if (Math.hypot(v.clientX - fx, v.clientY - fy) > 5) far = true; if (far) { x.jump(x0 + (v.clientX - fx) / k); y.jump(y0 + (v.clientY - fy) / k); pose(); } };
-    const end = (v: PointerEvent) => {
-      g.classList.remove('held'); g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', end); g.removeEventListener('pointercancel', end);
-      if (v.type === 'pointercancel') return rest();
-      if (!far) return put(!placed.has(s.id));
-      const was = placed.has(s.id), on = x.v > -20 && x.v < 530 && y.v > GAP - 150 && y.v < GAP + 215; // near the empty place is good enough
-      if (was !== on) put(on); else { rest(); if (!on) talk(t('That is the table. The empty place is the dashed one.')); }
-    };
-    g.addEventListener('pointermove', move); g.addEventListener('pointerup', end); g.addEventListener('pointercancel', end);
-  });
-  g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); put(!placed.has(s.id)); } });
-  look();
-  return { s, g, rest };
+piece.addEventListener('click', (e) => { if (!e.detail || still.matches) put(!placed); }); // the keyboard; the pointer is heard below
+piece.addEventListener('pointerdown', (e) => {
+  if (e.button || still.matches) return; piece.setPointerCapture(e.pointerId); const x0 = e.clientX, y0 = e.clientY, a = x.x, b = y.x; let far = 0; held = true; piece.classList.add('held');
+  const go = (v: PointerEvent) => { const p = v.clientX - x0, q = v.clientY - y0; far = Math.max(far, Math.hypot(p, q)); if (far < 5) return; tilt.to = clamp(v.movementX * 1.6, -18, 18); x.set(a + p); y.set(b + q); };
+  const end = (v: PointerEvent) => { piece.removeEventListener('pointermove', go); piece.removeEventListener('pointerup', end); piece.removeEventListener('pointercancel', end); held = false; piece.classList.remove('held'); if (v.type === 'pointercancel') return rest(); if (far < 5) return put(!placed); const [hx, hy] = at(...hole); put(Math.hypot(x.x - hx, y.x - hy) < Math.max(c * 1.5, 34)); };
+  piece.addEventListener('pointermove', go); piece.addEventListener('pointerup', end); piece.addEventListener('pointercancel', end);
 });
-const frame = () => { svg.setAttribute('viewBox', narrow.matches ? '-10 -150 527 850' : '-10 -150 700 770'); items.forEach((i) => i.rest(true)); };
-frame(); narrow.addEventListener('change', frame);
-if (!started) talk(t('Perhaps one of the spares fits.'));
+box.addEventListener('pointermove', (e) => { const b = cv.getBoundingClientRect(); px = e.clientX - b.left; py = e.clientY - b.top; over = e.pointerType === 'mouse'; }, { passive: true }); box.addEventListener('pointerleave', () => { over = false; });
 
-/* What was asked for, and the sheet that sounds most like it */
-const at = new URLSearchParams(location.search).get('at'); // the page in English sent the reader here
-if (at?.startsWith(`${base}/${lang}/`)) history.replaceState(history.state, '', at);
+fit(); new ResizeObserver(fit).observe(cv); piece.style.visibility = 'visible';
+loopSeen(box, (dt) => {
+  T += dt; x.step(dt); y.step(dt); tilt.step(dt); near += ((over ? 1 : 0) - near) * (1 - Math.exp(-dt * 8)); g.clearRect(0, 0, W, H); const [hx, hy] = at(...hole), pull = placed ? 0 : clamp(1 - Math.hypot(x.x - hx, y.x - hy) / (c * 4)), up = placed || held || still.matches ? 0 : Math.sin(T * 2.2) * 4, w = piece.offsetWidth / 2;
+  piece.style.transform = `translate(${(x.x - w).toFixed(1)}px,${(y.x - w + up).toFixed(1)}px) rotate(${tilt.x.toFixed(2)}deg) scale(${held ? 1.12 : 1})`;
+  for (let j = 0; j < ROWS; j++) for (let i = 0; i < cols; i++) {
+    const [a, b] = at(i, j), d = Math.hypot(i - hole[0], j - hole[1]), mine = digit(i, j), born = still.matches ? 1 : clamp((T - .1 - (i + j) * .018) * 4);
+    if (i === hole[0] && j === hole[1]) { if (placed && Math.abs(x.x - a) + Math.abs(y.x - b) < 3) continue; g.globalAlpha = .55 + .45 * pull; g.strokeStyle = LEMON; g.lineWidth = 2; g.setLineDash([c * .14, c * .1]); g.lineDashOffset = still.matches ? 0 : -T * 7; const s = c * (.8 + pull * .1); g.beginPath(); g.roundRect(a - s / 2, b - s / 2, s, s, s * .24); g.stroke(); g.setLineDash([]); continue; }
+    // the light is a ring that runs outwards, and the figures stay lit behind it
+    const front = (T - lit) * 19 - d, ring = placed ? Math.exp(-((front / 2.1) ** 2)) : 0, on = placed ? clamp(front / 2) : out > 0 ? 1 - clamp(((T - out) * 26 - d) / 2) : 0, hot = near * Math.exp(-(((a - px) ** 2 + (b - py) ** 2) / (c * 1.7) ** 2)), s = c * .84 * born * (1 + ring * .16 + hot * .07), k = clamp(ring * .95 + (mine ? on : 0));
+    g.beginPath(); g.roundRect(a - s / 2, b - s / 2, s, s, s * .24); g.globalAlpha = (mine ? .34 : .06) + hot * .16; g.fillStyle = '#fff'; if (k < 1) g.fill(); if (k > .01) { g.globalAlpha = k; g.fillStyle = LEMON; g.fill(); }
+  }
+  g.globalAlpha = 1;
+}, '0px');
+
+/* What was asked for, and the page that sounds most like it */
+const from = new URLSearchParams(location.search).get('at'); // the page in English sent the reader here
+if (from?.startsWith(`${base}/${lang}/`)) history.replaceState(history.state, '', from);
 const read = () => { try { return decodeURI(location.pathname); } catch { return location.pathname; } };
 const path = read().slice(0, 80), pairs = (words: string) => { const s = words.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''); return new Set(Array.from({ length: Math.max(0, s.length - 1) }, (_, i) => s.slice(i, i + 2))); };
 const inside = path.slice(base.length), bare = lang !== 'en' && inside.startsWith(`/${lang}/`) ? inside.slice(lang.length + 1) : inside; // /ru/hepl/ asks for /hepl/
