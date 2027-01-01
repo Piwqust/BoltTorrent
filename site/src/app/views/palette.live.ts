@@ -37,7 +37,7 @@ const off = (a: string, b: string) => { if (Math.abs(a.length - b.length) > 1) r
 const typo = (word: string, q: string) => { const n = q.length; if (n < 4 || word.length + 1 < n) return false; return (n >= 5 && word.length > n + 1 ? [n - 1, n, n + 1] : [word.length]).some((l) => off(word.slice(0, l), q)); };
 /** 4: the word itself, 3: the start of one, 2: another ending, 1: a wrong letter. first: it is at the start of the text */
 function fit(text: string, q: string, typos: boolean): [how: number, first: boolean] | undefined {
-  const t = fold(text), words = split(text), starts = /^[\p{L}\p{N}]/u.test(q) ? [...t.matchAll(/(?<![\p{L}\p{N}])[\p{L}\p{N}]/gu)].map((m) => m.index).find((i) => t.startsWith(q, i)) ?? -1 : t.indexOf(q);
+  const t = fold(text), words = split(text), starts = /^[\p{L}\p{N}]/u.test(q) ? [...t.matchAll(/(^|[^\p{L}\p{N}])[\p{L}\p{N}]/gu)].map((m) => m.index + m[1].length).find((i) => t.startsWith(q, i)) ?? -1 : t.indexOf(q);
   if (starts >= 0) { const itself = words.indexOf(q); return !/^[\p{L}\p{N}]/u.test(t.slice(starts + q.length)) ? [4, !starts] : itself >= 0 ? [4, !itself] : [3, !starts]; }
   if (!/^\p{L}+$/u.test(q)) return; const near = words.filter((w) => w[0] === q[0]), s = near.find((w) => stem(w, q)) ?? '', e = !s && typos ? near.find((w) => typo(w, q)) ?? '' : ''; return s ? [2, s === words[0]] : e ? [1, e === words[0]] : undefined;
 }

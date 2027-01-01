@@ -2,6 +2,7 @@
 import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
 import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { older } from './scripts/css.mjs';
 
 // The address the site will live at: canonical links, the sitemap, robots.txt and the social picture depend on it. It may be a folder of a host.
 // SITE_URL=https://example.org npm run build
@@ -59,5 +60,6 @@ export default defineConfig({
   prefetch: { prefetchAll: true, defaultStrategy: 'hover' },
   devToolbar: { enabled: false },
   build: { inlineStylesheets: 'auto', ...(base ? { assetsPrefix: base } : {}) },
-  vite: { define: { __BASE__: JSON.stringify(base) } },
+  // Scripts and styles are turned into what Safari 15.4 (an iPhone 6s, a MacBook of 2013), Chrome 105 and Firefox 121 understand
+  vite: { define: { __BASE__: JSON.stringify(base) }, css: { postcss: { plugins: [older()] } }, build: { target: ['safari15.4', 'chrome105', 'firefox121'], cssTarget: ['safari15.4', 'chrome105', 'firefox121'] } },
 });
