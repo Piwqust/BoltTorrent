@@ -1,0 +1,19 @@
+/* Parts that more than one page is made of. What a page has alone is in its own file */
+@scope (:root) to (.app) {
+/* only the button of the visitor's own system (components/Get.astro) */
+.dl [data-os] { display: none; } :scope[data-os="windows"] .dl [data-os="windows"], :scope[data-os="mac"] .dl [data-os="mac"], :scope[data-os="linux"] .dl [data-os="linux"] { display: inline-flex; }
+.center { display: flex; justify-content: center; margin-top: 3rem; }
+/* a picture that moves, a name and a line: three or four in a row */
+.three, .rest { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem clamp(1.875rem, 4vw, 4rem); margin-top: clamp(2.25rem, 5vh, 3.5rem); } .rest { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2.75rem 2rem; margin-top: clamp(2.5rem, 6vh, 4rem); }
+.it h3 { margin-top: 1.125rem; font-size: 1.25rem; } .it p { margin-top: .375rem; font-size: 1.0625rem; line-height: 1.5; color: var(--text-2); text-wrap: pretty; }
+/* words on the left that stay, and a list on the right */
+.faq { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 1.875rem clamp(2.5rem, 6vw, 6.25rem); } .faq h2 + p { margin-top: 1.75rem; } .faq > :first-child { align-self: start; } .stays { position: sticky; top: clamp(6.9rem, 17vh, 11rem); }
+/* words on one side, a thing on the other */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(2.5rem, 7vw, 6.875rem); align-items: center; } .split h2, .faq h2 { font-size: clamp(2.25rem, 3.7vw, 3.5rem); } .split .lead { margin-top: 1.25rem; }
+.mid + .facts, .top2 + .facts, .top2 + .folds { margin-top: clamp(2.25rem, 5vh, 3.5rem); }
+/* the end of a page */
+.last { padding-top: clamp(7.5rem, 19vh, 12.5rem); } .last h2 { font-size: clamp(2.75rem, 5.4vw, 5.25rem); } .last .go { margin-top: .875rem; }
+@media (max-width: 1180px) { .rest { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 1000px) { .split, .three, .faq { grid-template-columns: minmax(0, 1fr); } .stays { position: static; } }
+@media (max-width: 620px) { .rest { grid-template-columns: minmax(0, 1fr); } }
+}

@@ -2,6 +2,7 @@
 // The first page: the window at once, and then what the program does, each thing shown by a card in which a part of the program works by itself (scripts/demo.ts).
 import Sheet from '../layouts/Sheet.astro';
 import Window from '../app/Window.astro';
+import Get from '../components/Get.astro';
 import Move from '../components/scenes/Move.astro';
 import Vpn from '../components/scenes/Vpn.astro';
 import Sign from '../components/Sign.astro';
@@ -30,10 +31,7 @@ const cell = (c: boolean | string | [boolean, string]) => (Array.isArray(c) ? { 
     <canvas class="valley" aria-hidden="true"></canvas>
     <h1><span><i>A modern</i></span> <span><i>torrent client</i></span></h1>
     <p class="lead">A VPN inside, and what people have asked other clients for since 2012.</p>
-    <div class="go">
-      {(['windows', 'mac', 'linux'] as const).map((os) => { const b = { windows: builds.setup, mac: builds.arm, linux: builds.appimage }[os]; return <a class="btn k l" data-os={os} href={b.href}><svg class="i i-dl" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="drop" d="M12 4v10.500M7.500 10.500L12 15l4.500-4.500" /><path class="tray" d="M4.500 15.500v2.800A1.700 1.700 0 0 0 6.200 20h11.600a1.700 1.700 0 0 0 1.700-1.700v-2.800" /></svg><span>{`Download for ${b.label}`}</span> <small>{b.mb}</small></a>; })}
-      <a class="btn l" href="#get">Other systems</a>
-    </div>
+    <Get other="#get" />
     <p class="fine"><a href="/releases/">{`Version ${site.version} came out on ${site.releasedWords}.`}</a> Free, no ads, no account, open source.</p>
     <div class="stage" id="first"><Window view="tablo" class="win-g" alt="The window of BoltTorrent: the speeds and the queue in tiles, a list of torrents, and the details of one beside it" /><div class="drop"><span><Fragment set:html={ic('file-down', 24)} /><span>Let go, and the download starts</span></span></div></div>
     <div class="fly" aria-hidden="true" translate="no"><i set:html={ic('file-down', 26)} />sintel.torrent</div>

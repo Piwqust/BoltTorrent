@@ -1,0 +1,9 @@
+---
+// The end of a page: the program itself, and the page that is worth reading next.
+import Get from './Get.astro';
+interface Props { t: string; d: string; to: string; says: string }
+const { t, d, to, says } = Astro.props;
+---
+<section class="last">
+  <div class="mid wrap"><h2>{t}</h2><p class="lead">{d}</p><Get><a class="btn l" href={to}>{says}</a></Get></div>
+</section>

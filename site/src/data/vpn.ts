@@ -1,26 +1,42 @@
-// The sheet "VPN seeding". Every line is stated in the README or read in the source: crates/bolttorrent_core
-// (engine.rs, adapter.rs) and the settings of the window (views/settings/network.rs).
+// The page "VPN". Every line is stated in docs/VPN.md or read in the source: crates/bolttorrent_core (engine/supervisor.rs, adapter.rs) and the page VPN of the settings (views/settings/vpn).
 import { w } from '../i18n/t';
 
-export const GONE = 2.4, LOOK = 3, BACK = 5.6, AGAIN = 6, LONG = 8; // seconds of the example
-export type Moment = { at: number; t: string; d: string };
-export const moments: Moment[] = [
-  { at: GONE, t: 'The adapter goes', d: 'Every socket of the seeding is tied to it. The system has no other way to send those packets, so nothing gets out from this moment, though the program does not know yet.' },
-  { at: LOOK, t: 'The program looks', d: 'It does that every second. It drops everything at once: connections, the port, the announces. A message says which adapter is gone, and so does the log.' },
-  { at: 4.3, t: 'The gap', d: 'Downloads run on your regular connection and go on. On the graph the time without the adapter is hatched, so you can see it later.' },
-  { at: AGAIN, t: 'It is back', d: 'The next look finds the adapter and starts with your list again, on the same port if that is still free. The files need no full check. If the start fails, it tries again after five seconds.' },
+/* ---- that second: an example of eight seconds ---- */
+export const GONE = 2.4, LOOK = 3, BACK = 5.6, AGAIN = 6, LONG = 8;
+export const moments: { at: number; t: string; d: string }[] = [
+  { at: GONE, t: 'The VPN goes', d: 'All that the torrents send belongs to it. They have no other way out, so nothing gets past from this very moment.' },
+  { at: LOOK, t: 'BoltTorrent sees it', d: 'It looks every second. Connections and the port are closed, and a message says which VPN is gone.' },
+  { at: 4.3, t: 'The gap', d: 'The torrents wait. The browser and the games go on as if nothing had happened.' },
+  { at: AGAIN, t: 'It is back', d: 'The next look finds it, and the list goes on by itself. There is nothing to press.' },
 ];
 export const lanes = [
-  { id: 'adapter', t: w('VPN adapter'), say: (s: number) => (s >= GONE && s < BACK ? w('gone') : w('there')) },
-  { id: 'seeding', t: w('Seeding through it'), say: (s: number) => (s < GONE ? w('going out') : s < LOOK ? w('nothing gets out') : s < AGAIN ? w('stopped') : s < 6.5 ? w('starting') : w('going out')) },
-  { id: 'announces', t: w('Announces'), say: (s: number) => (s < GONE ? w('as usual') : s < AGAIN ? w('none') : s < 6.3 ? w('none yet') : w('as usual')) },
-  { id: 'downloads', t: w('Downloads'), say: () => w('going on') },
+  { id: 'vpn', t: w('VPN'), say: (s: number) => (s >= GONE && s < BACK ? w('gone') : w('there')) },
+  { id: 'torrents', t: w('Torrents'), say: (s: number) => (s < GONE ? w('going on') : s < LOOK ? w('nothing gets out') : s < AGAIN ? w('wait') : s < 6.5 ? w('starting') : w('going on')) },
+  { id: 'announces', t: w('Trackers hear'), say: (s: number) => (s < GONE ? w('as usual') : s < AGAIN ? w('nothing') : s < 6.3 ? w('nothing yet') : w('as usual')) },
+  { id: 'rest', t: w('Browser and games'), say: () => w('going on') },
 ];
+
+/* ---- which VPNs ---- */
+export const kinds: [sign: string, t: string, d: string][] = [
+  ['plug', 'A program of a VPN', 'Proton VPN, NordVPN, Mullvad, Surfshark, Windscribe, WireGuard, OpenVPN, AmneziaVPN and most others. They are found while they are on.'],
+  ['link', 'A program with a proxy', 'Hiddify, v2rayN, Throne, NekoBox, Clash, Happ, sing-box and Cloudflare WARP, for VLESS, Trojan, Hysteria and the like.'],
+  ['file', 'A file', 'WireGuard or AmneziaWG, from your account or from a server of your own. No other program is needed, and no driver.'],
+];
+export const facts: { t: string; d: string }[] = [
+  { t: 'The port', d: 'Proton VPN opens one when it is asked: with a file made with NAT-PMP BoltTorrent asks by itself and follows when the port changes. AirVPN and others give you one in your account. Without a port you still reach everybody whose own port is open.' },
+  { t: 'What goes with a torrent', d: 'Its peers, its trackers and the lookup of their names, DHT, uTP, magnet links and files from links.' },
+  { t: 'What stays as it was', d: 'Updates of BoltTorrent, RSS, search and e-mail, the Web UI, and everything else on your computer.' },
+  { t: 'The key of the file', d: 'It is kept encrypted for your user. The file itself is not needed any more.' },
+  { t: 'On a server', d: 'One variable, <code>BOLTTORRENT_VPN</code>, or <code>--vpn wg0.conf</code>. It holds from before the first connection, and with Docker no second container is needed.' },
+  { t: 'What no client can see', d: 'Programs like v2rayN follow rules of their own, and one of them can send BitTorrent past the VPN. When peers tell your usual address, BoltTorrent says so in red. Turn such a rule off in that program.' },
+];
+
+/* ---- only what you publish ---- */
 export const networks = {
-  head: ['', 'Regular network', 'Through the VPN'],
+  head: ['Regular network', 'Through the VPN'],
   rows: [
     ['What for', 'Everything a torrent client does: files and links, a queue, seeding up to a ratio.', 'Seeding files of your own, for example a release you published.'],
-    ['Which way', 'Your regular connection, with DHT, peer exchange and UPnP.', 'Only the adapter you pick. DHT and uTP stay off until you switch them on.'],
+    ['Which way', 'Your regular connection, with DHT, peer exchange and UPnP.', 'Only the VPN you pick. DHT and uTP stay off until you switch them on.'],
     ['Your files', 'Written to the download folder and nowhere else.', 'Checked before the seeding starts, opened read-only. Nothing is ever downloaded.'],
     ['If the VPN drops', 'Carries on.', 'Stops, tells no tracker, and goes on by itself later.'],
   ],
@@ -30,27 +46,22 @@ export const kept = [
   { t: 'What comes in', d: 'The port listens on the adapter’s address only, never on all of them.' },
   { t: 'Names of trackers', d: 'BoltTorrent looks them up itself, through the adapter. The system’s own lookup is not used.' },
   { t: 'Magnet and web links', d: 'Opened through the adapter too. Without it such a link cannot be opened for seeding.' },
-  { t: 'DHT and uTP', d: 'Off at first. Switched on, they are tied to the adapter like the rest.' },
   { t: 'Never used there', d: 'Local peer discovery, UPnP, NAT-PMP, I2P, the proxy and web seeds.' },
   { t: 'The Web UI', d: 'Off at first. Once on, it closes any connection that arrives on the VPN’s adapter.' },
 ];
-export const not = [
-  { t: 'It does not sell you a VPN.', d: 'You bring your own. A WireGuard or AmneziaWG file BoltTorrent connects by itself, any other VPN you turn on in its program. It refuses to seed through anything else.' },
-  { t: 'It does not make you invisible.', d: 'Peers and trackers see the address of your VPN and what you share.' },
-  { t: 'It does not open a port at your VPN.', d: 'If yours forwards none, peers cannot call you. You still reach those whose own port is open.' },
-  { t: 'It does not cover the rest of the program.', d: 'Updates, RSS, search and e-mail use your regular connection, and so do downloads, unless you choose All torrents in Settings, VPN.' },
-];
 export const steps = [
   { t: 'Turn your VPN on.', d: 'Or drop its WireGuard file on the window, and BoltTorrent connects it by itself.' },
-  { t: 'Open Settings, VPN.', d: 'The VPN is in the list already: BoltTorrent finds it by its adapter or its proxy.' },
-  { t: 'Press Use, and choose Only my seeds.', d: 'Or All torrents, if the downloads are to go through it too. You need not restart anything.' },
+  { t: 'Open Settings, VPN.', d: 'The VPN is in the list already. Press Use.' },
+  { t: 'Choose Only my seeds.', d: 'The add dialog then asks which a torrent is: one to download, or files of yours to seed.' },
 ];
 export const asked = [
-  { q: 'Which VPNs work?', a: 'Any whose adapter Windows lists in Network Connections with an address: WireGuard, OpenVPN with Wintun or TAP, Tailscale and others. On a Mac it is one of the <code>utun</code> interfaces that the VPN app makes, on Linux any interface that is up, such as <code>wg0</code> or <code>tun0</code>.' },
-  { q: 'What if I pick the wrong adapter?', a: 'If it does not look like a VPN, the window says so: peers and trackers would see your ordinary address. The choice stays yours.' },
-  { q: 'On Linux tun0 can be another VPN tomorrow. What then?', a: 'BoltTorrent remembers which VPN it went through under that name. When plainly another one has it, the seeding stops and asks before anything is sent. A new address from the same VPN is no question.' },
-  { q: 'What if the adapter gets another address?', a: 'The seeding stops and starts again at once on the new one.' },
-  { q: 'Where do I see why it stands still?', a: 'In the window this network is called Air. Its page Air health names the reason: the adapter, the port, the peers or the trackers.' },
-  { q: 'How do I get rid of it again?', a: 'Remove the torrents you seed through the VPN, then turn the switch off. After that the window does not mention it any more.' },
+  { q: 'Do I need a VPN at all?', a: 'BoltTorrent does not. It works like any other torrent client without one. A VPN hides your address from the peers you exchange pieces with, and some providers slow torrents down that they can see.' },
+  { q: 'Which VPN should I take?', a: 'One that allows torrents and gives you a WireGuard file. One that also opens a port lets more people reach you. BoltTorrent sells none and gets nothing for naming any.' },
+  { q: 'Everything on my computer goes through the VPN already. Why press Use?', a: 'Without it the torrents go straight as soon as the VPN drops. With it they wait.' },
+  { q: 'Does it make me invisible?', a: 'No. Peers and trackers see the address of your VPN and what you share. What your provider sees is the VPN.' },
+  { q: 'Are Tailscale, ZeroTier or Hamachi in the list?', a: 'No: they join your own computers and lead to no internet. To go through one all the same, pick its adapter in Settings, Network.' },
+  { q: 'Can I use one file on two computers?', a: 'Most providers allow a file on one computer at a time. Make a second one in your account.' },
+  { q: 'On Linux tun0 can be another VPN tomorrow. What then?', a: 'BoltTorrent remembers which VPN your seeds went through under that name. When plainly another one has it, the seeding stops and asks before anything is sent. A new address from the same VPN is no question.' },
+  { q: 'Where do I see why the seeding stands still?', a: 'In the window this network is called Air. Its page Air health names the reason: the adapter, the port, the peers or the trackers.' },
   { q: 'A private tracker says my torrent is unknown.', a: 'The copy on your upload’s page carries your personal key. After you publish, download the .torrent from there and seed that one.' },
 ];

@@ -1,130 +1,113 @@
 ---
+// The VPN: the block of its settings at work, which VPNs work, the second in which one drops, and for people who publish torrents the network that is for their seeds alone.
 import Sheet from '../layouts/Sheet.astro';
+import Last from '../components/Last.astro';
+import Sign from '../components/Sign.astro';
+import Vpn from '../components/scenes/Vpn.astro';
 import Window from '../app/Window.astro';
-import { AGAIN, BACK, GONE, LONG, LOOK, asked, kept, lanes, moments, networks, not, steps } from '../data/vpn';
-import { dice } from '../draw/iso';
+import { ic } from '../app/kit';
+import { AGAIN, BACK, GONE, LONG, LOOK, asked, facts, kept, kinds, lanes, moments, networks, steps } from '../data/vpn';
+import '../styles/demo.css';
+import '../styles/signs.css';
 import '../styles/vpn.css';
 
-// The two graphs of the example: tenths of a second, 100 units wide and high.
-const roll = dice(11), wave = Array.from({ length: LONG * 10 + 1 }, () => roll());
-const rough = (i: number) => (wave[Math.max(0, i - 1)] + wave[i] * 2 + wave[Math.min(wave.length - 1, i + 1)]) / 4;
-const area = (v: (s: number, i: number) => number) => { const p = wave.map((_, i) => `${((i / (wave.length - 1)) * 100).toFixed(2)} ${(100 - v(i / 10, i) * 100).toFixed(1)}`); return { fill: `M0 100L${p.join('L')}L100 100Z`, line: `M${p.join('L')}` }; };
-const seeding = area((s, i) => (s < GONE ? 0.5 + rough(i) * 0.45 : s < AGAIN + 0.5 ? 0 : (0.5 + rough(i) * 0.45) * Math.min(1, (s - AGAIN - 0.4) / 1.1)));
-const downloads = area((_, i) => 0.36 + rough(wave.length - 1 - i) * 0.5);
+// The columns of the example: eight of them are a second. The torrents stop with the VPN and come back after it; the rest of the computer does not notice
+const N = LONG * 11, wave = (i: number, k: number) => .58 + .2 * Math.sin(i * .41 + k) + .12 * Math.sin(i * 1.17 + 2 * k) + .07 * Math.sin(i * 2.9 + k);
+const cols = (v: (s: number, i: number) => number) => Array.from({ length: N }, (_, i) => { const h = v((i + .5) / 11, i) * 100; return h > 0 ? `M${i * 10 + 1.6} 100v-${h.toFixed(1)}h6.8V100z` : ''; }).join('');
+const torrents = cols((s, i) => (s < GONE ? wave(i, 1) : s < AGAIN + .3 ? 0 : wave(i, 1) * Math.min(1, (s - AGAIN) / 1))), rest = cols((_, i) => wave(i, 4) * .62);
 const pc = (s: number) => `${(s / LONG) * 100}%`;
 ---
-<Sheet title="Torrent client with a VPN kill switch" description="BoltTorrent sends your torrents through your VPN, or not at all: when the VPN drops, they wait for it. It connects WireGuard files by itself. Throw the switch and see what happens in that second.">
-  <div class="p-vpn">
-    <section class="kn" id="switch" aria-labelledby="h1">
-      <div class="kn-fig"></div>
-      <div class="kn-top">
-        <h1 id="h1"><span class="hl via">Through <br />the adapter</span> <br />or <span class="hl none lit">not at all.</span></h1>
-        <p class="lead">An extra for people who publish torrents. It is off, and out of sight, until you want it.</p>
-        <p>Downloading and ordinary seeding do not need it.</p>
-      </div>
-      <div class="kn-state" data-live>
-        <p class="kn-word huge" data-on="false"><span aria-hidden="true">Seeding</span><span aria-hidden="false">Stopped</span></p>
-        <p class="kn-line">The adapter is not there, so nothing is announced and nothing goes out.</p>
-        <dl class="kn-counts"><div><dt>Pieces out through the adapter</dt><dd class="kn-via">0</dd></div><div><dt>Out by any other way</dt><dd>0</dd></div><div><dt>Downloaded meanwhile</dt><dd class="kn-free">0</dd></div></dl>
-      </div>
-      <button type="button" class="btn solid kn-do no-print">Turn the VPN on</button>
-      <p class="vh kn-loud" aria-live="polite" data-live></p>
-    </section>
+<Sheet title="Torrent client with a VPN and a kill switch" description="BoltTorrent sends your torrents through your VPN, or not at all. It connects a WireGuard or AmneziaWG file by itself and finds the VPN you already have. When the VPN drops, the torrents wait. Cut it off on this page and see.">
+  <section class="intro mid wrap">
+    <h1>Through your VPN, or not at all</h1>
+    <p class="lead">One file or one press, and peers stop seeing your address. Your browser and your games stay as they are.</p>
+  </section>
+  <div class="wrap show"><Vpn level="h2" t="Try it here" d="Drop the file on the block. Then cut the VPN off and watch where the torrents go." /></div>
 
-    <section class="sec" id="second" aria-labelledby="h-se">
-      <div class="cols">
-        <h2 class="ink" id="h-se">What happens in that second.</h2>
-        <p class="ink se-lead">An example, eight seconds long: the adapter goes away and comes back. Drag the cursor, press a moment, or <button type="button" class="more se-play no-print">let it run</button>.</p>
-      </div>
-      <div class="se-chart" style={`--at:${LOOK / LONG}`} data-live>
+  <section class="part" id="which">
+    <div class="mid wrap"><h2>It works with the one you have</h2><p class="lead">There is nothing to set up. Turn your VPN on, and it stands in the list.</p></div>
+    <div class="cards wrap">
+      <article class="fc c7" data-scene="have"><h3>One press, and it is in use</h3><p>BoltTorrent first looks whether anything comes through it. If nothing does, it says so and changes nothing.</p>
+        <div class="blk"><div class="head"><b>Your VPNs</b><span class="sw"></span></div><div class="list"></div></div>
+        <div class="foot"><div class="steps" translate="no"><button type="button" data-go="0">Proton VPN</button><button type="button" data-go="1">Hiddify</button><button type="button" data-go="2">nl-ams.conf</button></div></div></article>
+      <article class="fc c5" data-scene="same"><h3>It checks that you are hidden</h3><p>It asks which address others see, and compares it with your usual one.</p>
+        <div class="blk"><div class="ad"><span>Your usual address</span><b class="num" translate="no">203.0.113.24</b></div><i class="cmp"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" aria-hidden="true"><path class="l1" d="M15 19.500h18" /><path class="l2" d="M15 28.500h18" /><path class="l3" pathLength="1" d="M30 13L18 35" /></svg></i><div class="ad"><span>The address others see</span><b class="num seen" translate="no">203.0.113.24</b></div><div class="verdict"><span class="sw"></span></div></div>
+        <div class="foot"><div class="steps"><button type="button" data-go="good">A VPN that hides</button><button type="button" data-go="bad">One that does not</button></div></div></article>
+    </div>
+    <ul class="three wrap">{kinds.map(([sign, t, d]) => <li class="it"><Sign name={sign} /><h3>{t}</h3><p>{d}</p></li>)}</ul>
+  </section>
+
+  <section class="part" id="second">
+    <div class="wrap">
+      <div class="top2"><h2>What happens in that second</h2><p class="lead">An example, eight seconds long: the VPN goes away and comes back. Drag the line, or press a moment.</p></div>
+      <div class="sec" style={`--at:${LOOK / LONG}`}>
         {lanes.map((l) => (
-          <div class={`se-lane se-${l.id}`}>
-            <p class="se-name">{l.t}</p>
-            <div class="se-track" aria-hidden="true">
-              {l.id === 'adapter' && <><i class="se-bar" style={`left:0;width:${pc(GONE)}`}></i><i class="se-bar" style={`left:${pc(BACK)};right:0`}></i></>}
-              {l.id === 'seeding' && <><i class="se-gap" style={`left:${pc(LOOK)};width:${pc(AGAIN - LOOK)}`}></i><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path class="fill" d={seeding.fill} /><path class="line" d={seeding.line} vector-effect="non-scaling-stroke" /></svg></>}
-              {l.id === 'announces' && [0.8, 1.9, 6.3, 7.3].map((s) => <i class="se-call" style={`left:${pc(s)}`}></i>)}
-              {l.id === 'downloads' && <svg viewBox="0 0 100 100" preserveAspectRatio="none"><path class="fill" d={downloads.fill} /><path class="line" d={downloads.line} vector-effect="non-scaling-stroke" /></svg>}
+          <div class={`sl sl-${l.id}`}>
+            <b>{l.t}</b>
+            <div class="track" aria-hidden="true">
+              {l.id === 'vpn' && <><i class="on" style={`left:0;width:${pc(GONE)}`}></i><i class="off" style={`left:${pc(GONE)};width:${pc(BACK - GONE)}`}></i><i class="on" style={`left:${pc(BACK)};right:0`}></i></>}
+              {(l.id === 'torrents' || l.id === 'rest') && [0, 1].map((k) => <svg class:list={['cols', k && 'past']} viewBox={`0 0 ${N * 10} 100`} preserveAspectRatio="none"><path d={l.id === 'rest' ? rest : torrents} /></svg>)}
+              {l.id === 'torrents' && <i class="gap_" style={`left:${pc(GONE)};width:${pc(AGAIN - GONE)}`}></i>}
+              {l.id === 'announces' && [.8, 1.9, 6.3, 7.3].map((s) => <i class="call" data-s={s} style={`left:${pc(s)}`}></i>)}
             </div>
-            <p class="se-say">{l.say(LOOK)}</p>
+            <span class="says_ sw"></span>
           </div>
         ))}
-        <div class="se-lane se-looks">
-          <p class="se-name">It looks at the adapter</p>
-          <div class="se-track">
-            {Array.from({ length: LONG }, (_, s) => <i class:list={['se-look', (s === LOOK || s === AGAIN) && 'finds']} style={`left:${pc(s)}`}><span>{s}</span></i>)}
-          </div>
-          <p>once a second</p>
-        </div>
-        <div class="se-over no-print"><i class="se-cursor"></i><input type="range" min="0" max={LONG} step="0.1" value={LOOK} aria-label="Moment of the example, in seconds" /></div>
+        <div class="over_"><i class="line_"></i><input type="range" min="0" max={LONG} step="0.1" value={LOOK} aria-label="Moment of the example, in seconds" /></div>
       </div>
-      <ol class="cols se-moments">
-        {moments.map((m) => <li class:list={[m.at === LOOK && 'at']}><h3><button type="button" aria-pressed={m.at === LOOK ? 'true' : 'false'}>{m.t}</button></h3><p>{m.d}</p></li>)}
-      </ol>
-    </section>
+      <ol class="moments">{moments.map((m) => <li><button type="button" aria-pressed="false"><i translate="no">{m.at.toFixed(1)}</i><b>{m.t}</b><span>{m.d}</span></button></li>)}</ol>
+    </div>
+    <div class="cards wrap">
+      <article class="fc c8" data-scene="week"><h3>The last seven days at a glance</h3><p>When the VPN was there, and when it was gone and the torrents waited. Point at a part to see when that was.</p>
+        <div class="blk"><div class="strip"></div><div class="days"></div><div class="tip_" role="status"></div></div></article>
+      <article class="fc c4" data-scene="tells"><h3>It tells you, and waits</h3><p>In the title, beside each torrent, and in a message when the window is hidden.</p>
+        <div class="blk"><div class="tt_"><Fragment set:html={ic('shield-check', 20)} /><span class="sw"></span></div><div class="tr_"><i translate="no">ISO</i><span><b translate="no">Ubuntu 26.04</b><small>5.9 GB</small></span><em class="sw"></em></div><div class="msg"><Fragment set:html={ic('shield-x', 22)} /><span><b>The VPN is gone, the torrents wait</b><small>They go on by themselves</small></span></div></div></article>
+    </div>
+  </section>
 
-    <section class="ne" id="networks" aria-labelledby="h-ne">
-      <div class="cols">
-        <h2 class="ink" id="h-ne">Two networks in one window.</h2>
-        <p class="ink ne-lead">They stand in one list. Each has connections, a port and files of its own.</p>
-        <table>
-          <thead><tr>{networks.head.map((h, k) => (k ? <th scope="col"><svg class="d" data-net={k === 1 ? 'free' : 'vpn'} viewBox="0 0 290 208" aria-hidden="true"></svg>{h}</th> : <td></td>))}</tr></thead>
-          <tbody>{networks.rows.map((r) => <tr><th scope="row">{r[0]}</th><td data-t={networks.head[1]}>{r[1]}</td><td data-t={networks.head[2]}>{r[2]}</td></tr>)}</tbody>
-        </table>
+  <section class="part" id="ways">
+    <div class="mid wrap"><h2>Only the torrents take that way</h2><p class="lead">The tunnel is inside BoltTorrent. It makes no adapter, needs no driver and no administrator.</p></div>
+    <div class="wrap way-at"><article class="fc wide" data-scene="ways">
+      <div class="map_"><canvas aria-hidden="true"></canvas>
+        <ul class="from">{([['download', 'Downloads', 'dl'], ['upload', 'Your seeds', 'sd'], ['globe', 'Browser and games', 'web'], ['rss', 'RSS, search, updates', 'rss']] as const).map(([i, t, k]) => <li data-k={k}><Fragment set:html={ic(i, 22)} /><b>{t}</b></li>)}</ul>
+        <div class="tun"><i class="tile_"><span class="a_" set:html={ic('shield-check', 30)} /><span class="b_" set:html={ic('shield-x', 30)} /></i><b translate="no">nl-ams.conf</b><span class="sw"></span></div>
+        <div class="net"><div data-k="vpn"><span>Peers see</span><b class="num" translate="no">185.65.134.12</b></div><div data-k="own"><span>Websites see</span><b class="num" translate="no">203.0.113.24</b></div></div>
       </div>
-    </section>
+      <div class="foot"><span class="say sw"></span><div class="steps"><button type="button" data-go="all">All torrents</button><button type="button" data-go="seeds">Only my seeds</button><button type="button" data-go="cut" class="amber">Cut the VPN off</button></div></div>
+    </article></div>
+    <div class="wrap"><dl class="facts know" id="facts">{facts.map((f) => <div><dt>{f.t}</dt><dd set:html={f.d} /></div>)}</dl></div>
+  </section>
 
-    <section class="ke" id="kept" aria-labelledby="h-ke">
-      <div class="cols">
-        <h2 class="ink" id="h-ke">What it keeps to the adapter.</h2>
-        <dl class="facts">{kept.map((k) => <div><dt>{k.t}</dt><dd>{k.d}</dd></div>)}</dl>
-        <div class="ke-not">
-          <h3>And what it does not do.</h3>
-          <ul>{not.map((n) => <li><b>{n.t}</b> {n.d}</li>)}</ul>
-        </div>
-      </div>
-    </section>
+  <section class="part" id="networks">
+    <div class="wrap">
+      <div class="top2"><h2>For those who publish: two networks in one window</h2><p class="lead">Downloads go as usual, and what you made yourself goes out through the VPN only. It is off, and out of sight, until you want it.</p></div>
+      <div class="nets">{networks.head.map((h, k) => <article class:list={['fc', k && 'mine_']}><canvas data-net={k ? 'vpn' : 'free'} aria-hidden="true"></canvas><h3>{h}</h3><dl>{networks.rows.map((r) => <div><dt>{r[0]}</dt><dd>{r[k + 1]}</dd></div>)}</dl></article>)}</div>
+    </div>
+  </section>
 
-    <section class="set" id="set-up" aria-labelledby="h-up">
-      <div class="cols">
-        <div class="up-text ink">
-          <h2 id="h-up">Three steps, once.</h2>
-          <ol>{steps.map((s) => <li><b>{s.t}</b> {s.d}</li>)}</ol>
-          <p>From then on the add dialog asks one thing more: is this torrent for downloading, or for seeding files of yours? Drop a .torrent on the left half of the window for the first, on the right half for the second.</p>
-          <p>For the second it wants the folder with the files, and tells you at once whether every file is there and has the right size.</p>
-        </div>
-        <div class="up-fig" data-on="true">
-          <fieldset class="pair no-print"><legend>The add dialog</legend><label><input type="radio" name="up" value="off" /><span>With the extra off</span></label><label><input type="radio" name="up" value="on" checked /><span>With the extra on</span></label></fieldset>
-          <div class="up-crop">
-            <div class="up-off"><Window view="gate" alt="The add dialog with the extra off. It asks for the folder and the files, and does not mention a VPN" lazy /></div>
-            <div class="up-on"><Window view="gatevpn" alt="The add dialog with the extra on. It asks first what to do: download, or seed your own files through the VPN" lazy /></div>
-          </div>
-        </div>
+  <section class="part" id="set-up">
+    <div class="wrap split up">
+      <div><h2>Three steps, once</h2><ol class="nsteps">{steps.map((s, i) => <li><i translate="no">{i + 1}</i><div><b>{s.t}</b><p>{s.d}</p></div></li>)}</ol>
+        <p class="fine">Drop a .torrent on the left half of the window to download it, on the right half to seed files of yours. You are told at once whether every file is there and has the right size.</p></div>
+      <div class="up-fig" data-on="on">
+        <fieldset class="seg"><legend>The add dialog</legend><label><input type="radio" name="up" value="off" /><span>Downloads only</span></label><label><input type="radio" name="up" value="on" checked /><span>With seeds through a VPN</span></label></fieldset>
+        <div class="up-crop"><div class="up-off"><Window view="gate" alt="The add dialog with the extra off. It asks for the folder and the files, and does not mention a VPN" lazy /></div><div class="up-on"><Window view="gatevpn" alt="The add dialog with the extra on. It asks first what to do: download, or seed your own files through the VPN" lazy /></div></div>
       </div>
-    </section>
+    </div>
+  </section>
 
-    <section class="qa" id="questions" aria-labelledby="h-qa">
-      <div class="cols">
-        <h2 class="ink" id="h-qa">Asked and answered.</h2>
-        <dl>{asked.map((a) => <div><dt>{a.q}</dt><dd set:html={a.a} /></div>)}</dl>
-        <p class="qa-end ink">To publish something you first need a .torrent of it, and BoltTorrent makes those too: <a class="more" href="/features/#seeding">Seeding and sharing</a>. What else the extra can do stands under <a class="more" href="/features/#vpn">Seeding through a VPN</a>.</p>
-      </div>
-    </section>
-  </div>
+  <section class="part" id="kept">
+    <div class="wrap faq"><div class="stays"><h2>What is kept to the VPN</h2><p class="lead kept-l">Most clients let you prefer a network. BoltTorrent ties every connection of these seeds to one adapter, so the system has no other way to pick.</p></div><dl class="facts one">{kept.map((k) => <div><dt>{k.t}</dt><dd>{k.d}</dd></div>)}</dl></div>
+  </section>
+
+  <section class="part" id="questions">
+    <div class="wrap faq"><div class="stays"><h2>Questions about the VPN</h2><p><a class="btn" href="/help/">All answers</a></p></div><div class="folds">{asked.map((q, i) => <details name="faq" open={!i}><summary>{q.q}</summary><p>{q.a}</p></details>)}</div></div>
+  </section>
+  <Last t="Bring your VPN" d="Or come without one: everything else works just the same." to="/from-qbittorrent/" says="Coming from qBittorrent?" />
 </Sheet>
 <script>
-  import { knife } from '../scripts/vpn/knife';
-  import { two } from '../scripts/vpn/two';
-  import { second } from '../scripts/vpn/second';
-  import { showSeen } from '../app/part';
-  import { $, $$, wipe } from '../scripts/util';
-  knife($('#switch')); second($('#second')); two($('#networks'));
-  const fig = $('.up-fig');
-  for (const i of $$<HTMLInputElement>('[name=up]')) i.addEventListener('change', () => {
-    // the new dialog is laid over the old one, which stays until it is covered
-    const to = $(`.up-${i.value}`, fig), old = $(`.up-${i.value === 'on' ? 'off' : 'on'}`, fig);
-    fig.dataset.on = String(i.value === 'on'); to.classList.remove('under'); old.classList.add('under');
-    void wipe(to, { ms: 260, tight: true }).then(() => old.classList.remove('under'));
-  });
-  showSeen($('.up-on'), '.gt-ways > :nth-child(2)', '0px 0px -35% 0px');
+  import { vpn } from '../scripts/scenes/vpn';
+  import { signs } from '../scripts/signs';
+  import { adds, have, nets, same, second, tells, ways, week } from '../scripts/vpn/page';
+  vpn(); have(); same(); second(); week(); tells(); ways(); nets(); adds(); signs();
 </script>
