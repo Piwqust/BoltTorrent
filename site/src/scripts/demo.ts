@@ -31,6 +31,8 @@ export function arrive(e: Element, fn: () => void, part = .5) { const o = new In
 /** One line gives way to the next: the old goes up and out, the new comes from below. The element has the class "sw" */
 export function swap(e: HTMLElement, html: string) {
   if (e.dataset.now === html) return; e.dataset.now = html; const was = e.lastElementChild, now = document.createElement('span'); now.innerHTML = html; $$(':scope > .old', e).forEach((o) => o.remove()); e.append(now);
+  // where the line has no room, it breaks; and the place keeps the height of the longest one, so that nothing below it jumps
+  if (now.scrollWidth > e.clientWidth + 1 || now.offsetWidth > e.clientWidth + 1) e.classList.add('wrap_'); if (e.classList.contains('wrap_')) { const h = now.offsetHeight; if (h > (parseFloat(e.style.minHeight) || 0)) e.style.minHeight = `${h}px`; }
   if (!was || still.matches) { was?.remove(); return; } was.className = 'old';
   was.animate([{ translate: '0 0', opacity: 1 }, { translate: '0 -70%', opacity: 0 }], { duration: 220, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' }).onfinish = () => was.remove();
   now.animate([{ translate: '0 80%', opacity: 0 }, { translate: '0 0', opacity: 1 }], { duration: 440, delay: 170, easing: OUT, fill: 'backwards' });
@@ -63,13 +65,25 @@ export class Lane {
   }
 }
 
+/* What is further down is got ready one thing at a time, when the browser has nothing else to do, or as soon as it comes near. So a page with ten living cards opens as fast as one with none */
+const queue: (() => void)[] = []; let working = false; const idle = (fn: () => void) => { if ('requestIdleCallback' in window) requestIdleCallback(fn, { timeout: 700 }); else setTimeout(fn, 40); };
+export function calm(near: Element | null, fn: () => void) {
+  if (!near) return; if (near.getBoundingClientRect().top < innerHeight * 1.1) return fn(); let did = false; const go = () => { if (did) return; did = true; o.disconnect(); fn(); };
+  const o = new IntersectionObserver((r) => { if (r.some((x) => x.isIntersecting)) go(); }, { rootMargin: '700px 0px' }); o.observe(near); queue.push(go); if (working) return; working = true;
+  const next = () => { const f = queue.shift(); if (!f) { working = false; return; } f(); idle(next); }; idle(next);
+}
+/** A card never becomes lower than it has been, so that nothing below it jumps while its story goes on. Another width begins anew */
+const steady = (e: HTMLElement) => { let w = 0, h = 0; new ResizeObserver(() => requestAnimationFrame(() => { if (e.offsetWidth !== w) { w = e.offsetWidth; h = 0; e.style.minHeight = ''; } const now = e.offsetHeight; if (now > h + .5) { h = now; e.style.minHeight = `${now}px`; } })).observe(e); };
+
 export interface Demo { card: HTMLElement; seen: boolean; /** Does it in so many seconds of the card's own clock */ later(s: number, fn: () => void): void; clear(): void; /** Lights the button of what is going on */ mark(k: string): void; again(after?: number): void; taken: boolean }
 interface Play { /** The whole story, again and again: it ends with d.later(…, () => d.again(0)) */ auto(): void; /** What a button [data-go] does */ go?(k: string, b: HTMLElement): void; frame?(dt: number): void; /** How it stands when nothing may move */ still?(): void; /** Seconds until it goes on by itself after a press */ rest?: number }
 /** Brings a card to life. It starts when half of it is seen, a press takes it over, and after a while it goes on by itself */
-export function demo(card: HTMLElement | null, make: (d: Demo, card: HTMLElement) => Play, { delay = .35 } = {}) {
-  if (!card) return; let T = 0, jobs: [number, () => void][] = [], began = false;
+export function demo(card: HTMLElement | null, make: (d: Demo, card: HTMLElement) => Play, { delay = .35 } = {}) { calm(card, () => demoNow(card!, make, { delay })); }
+/** The same at once, for a script that goes on to use what it gives back */
+export function demoNow(card: HTMLElement, make: (d: Demo, card: HTMLElement) => Play, { delay = .35 } = {}): Demo {
+  let T = 0, jobs: [number, () => void][] = [], began = false;
   const d: Demo = { card, seen: false, taken: false, later: (s, fn) => { jobs.push([T + s, fn]); }, clear: () => { jobs = []; }, mark: (k) => $$('[data-go]', card).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.go === k))), again: (after = p.rest ?? 11) => { if (!still.matches) d.later(after, () => { d.clear(); p.auto(); }); } };
-  const p = make(d, card); d.mark('');
+  const p = make(d, card); d.mark(''); steady(card);
   $$('[data-go]', card).forEach((b) => b.addEventListener('click', () => { began = d.taken = true; d.clear(); d.mark(b.dataset.go!); p.go?.(b.dataset.go!, b); d.again(); }));
   const step = (dt: number) => { T += dt; for (const j of jobs.filter((x) => x[0] <= T)) { const i = jobs.indexOf(j); if (i >= 0) { jobs.splice(i, 1); j[1](); } } p.frame?.(dt); }; let stop: (() => void) | undefined;
   new IntersectionObserver((r) => {

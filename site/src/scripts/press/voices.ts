@@ -8,7 +8,6 @@ const cut = (s: string): string[] => (lang === 'zh' && 'Segmenter' in Intl ? [..
 
 export function voices() {
   const root = $('.pr-stage'), box = $('.pr-words', root), items = $$('.pr-all li', root), picks = $$<HTMLButtonElement>('.pr-pick button', root), texts = items.map((i) => $('blockquote', i).textContent!.trim()), STAY = 6.4; let at = -1, words: Word[] = [], q = 0, held = false, over = false;
-  root.classList.add('lives');
   const lay = (k: number) => { const l = document.createElement('p'), sep = lang === 'zh' ? '' : ' ', out: Word[] = []; cut(texts[k]).forEach((w, i) => { if (i && sep) l.append(sep); const e = document.createElement('span'); e.textContent = w; l.append(e); out.push({ key: key(w), e }); }); return { l, out }; };
   // all quotes get the room of the longest, so that nothing below moves
   const fit = () => { let h = 0; texts.forEach((_, k) => { const { l } = lay(k); l.style.visibility = 'hidden'; box.append(l); h = Math.max(h, l.offsetHeight); l.remove(); }); box.style.minHeight = `${h}px`; };

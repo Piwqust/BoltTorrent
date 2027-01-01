@@ -1,7 +1,7 @@
 // The line to the cure. A question is a stop on it, and one of its two answers leads off to a cure. Until somebody takes it over, it shows three ways by itself.
 import { macKey } from '../../data/keys';
 import { t } from '../../i18n/t';
-import { $, $$, Hand, Spring, demo, inside, still } from '../demo';
+import { $, $$, Hand, Spring, inside, still, demoNow } from '../demo';
 import { latin, narrow, onMac } from '../util';
 
 type Answer = 'yes' | 'no';
@@ -40,7 +40,7 @@ export function chart(root = $('#ask')) {
   const give = (a: Answer, from?: HTMLElement) => { if (cured() >= 0) return; given.set(panel, [...list(), a]); show(from); }, cut = (n: number) => { given.set(panel, list().slice(0, n)); show(); };
   function pick(p: HTMLElement) { panel = p; given.set(p, []); panels.forEach((x) => x.classList.toggle('on', x === p)); tabs.forEach((e, i) => { const on = panels[i] === p; e.setAttribute('aria-selected', String(on)); e.tabIndex = on ? 0 : -1; }); run.set(0); off.set(0); leads = -1; measure(); show(); }
 
-  const d = demo(card, (d) => {
+  const d = demoNow(card, (d) => {
     let n = 0;
     const press = (e: HTMLElement, then: () => void) => { const b = inside(e, card); hand.at ??= [card.clientWidth * .5, card.clientHeight - 40]; hand.show(true); hand.to(b.x + b.w * .6, b.y + b.h * .6, .75); d.later(.85, () => { hand.tap(); then(); }); };
     return { auto() { if (mine) return; const [id, way] = TOUR[n++ % TOUR.length], p = document.getElementById(id)!; if (p !== panel || list().length) pick(p); let at = 1.1; for (const a of way) { d.later(at, () => { const b = $(`[data-a=${a}]`, now()); press(b, () => give(a, b)); }); at += 2.1; } d.later(at - .6, () => hand.show(false)); d.again(at + 4.2); }, frame(dt) { frame(dt); hand.step(dt); } };

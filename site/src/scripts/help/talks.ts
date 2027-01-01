@@ -1,6 +1,6 @@
 // Everything the program talks to. A line with dots on it is live, a broken one is switched off, and the one to us does not exist. What is pointed at lights its line and says what goes there.
 import { t } from '../../i18n/t';
-import { $, $$, LEMON, Spring, clamp, demo, inside, lerp, put, sized, soft, swap } from '../demo';
+import { $, $$, LEMON, Spring, clamp, inside, lerp, put, sized, soft, swap, demoNow } from '../demo';
 import { dice } from '../how-it-works/sim';
 
 type P = [number, number];
@@ -13,7 +13,7 @@ export function talks(root = $('#talks')) {
   const point = (i: number) => { at = i; rows.forEach((x, k) => { x.hot.to = k === i ? 1 : 0; x.e.classList.toggle('hot_', k === i); }); const x = rows[i]; if (x) { swap(name, `${$('b', x.e).textContent}`); put(what, x.e.dataset.t!); put(how, x.e.dataset.more!); return; } const n = tell(); swap(name, n ? t('{n} line is live beside your torrents | {n} lines are live beside your torrents', { n }) : t('Only the peers and trackers of your torrents are left')); put(what, t('Pieces go to peers and come from them. Trackers are asked who else is there.')); put(how, t('That one has no switch. It is the program.')); };
   const turn = (x: typeof rows[number], o: boolean) => { x.on = o; x.q.to = o ? 1 : 0; x.b.setAttribute('aria-checked', String(o)); if (!o) x.dots = []; else x.next = 0; };
   const line = (p: (u: number) => P, c: string, a: number, w: number, until = 1, dash: number[] = []) => { if (a < .01 || until <= 0) return; g.globalAlpha = a; g.strokeStyle = c; g.lineWidth = w; g.setLineDash(dash); g.beginPath(); for (let k = 0; k <= 40; k++) g.lineTo(...p(k / 40 * until)); g.stroke(); g.setLineDash([]); }, dot = ([x, y]: P, c: string, a: number, z = 3.8) => { g.globalAlpha = a; g.fillStyle = c; g.beginPath(); g.arc(x, y, z, 0, 7); g.fill(); };
-  const d = demo(card, () => ({
+  const d = demoNow(card, () => ({
     auto() { const order = [0, 1, 2, 3, 4, 5, 8]; point(order[k0++ % order.length]); d!.again(3.6); }, rest: 9,
     frame(dt) {
       T += dt; g.clearRect(0, 0, W, H); const c = inside(pc, map), p = inside(peers, map), u = inside(us, map), x0 = c.x + c.w / 2;

@@ -19,7 +19,7 @@ const title = (v: Version) => v.story?.title ?? v.intro.join(' ').replace(/[.:](
     <p class="lead">Each square is a change, and many began with a message on GitHub. Point at one to read it, press it to see the rest.</p>
   </section>
   <div class="wrap rl-scene">
-    <div class="rl-scroll"><div class="rl-sky" style={`--n:${versions.length}`}><canvas aria-hidden="true"></canvas>
+    <div class="rl-scroll"><div class="rl-sky" style={`--n:${versions.length};--rows:${Math.ceil(Math.max(...versions.map((v) => v.groups.reduce((n, g) => n + g.items.length, 0))) / 4)}`}><canvas aria-hidden="true"></canvas>
       <nav class="rl-axis" aria-label="Versions">{versions.map((v, i) => <a href={`#${v.v}`} class:list={[i === versions.length - 1 && 'newest']}><b translate="no">{v.v}</b><span>{dm(v.date)}</span></a>)}</nav></div></div>
     <div class="rl-under">
       <div class="rl-read"><p class="rl-where sw"><span><b translate="no">{now.v}</b> <div class="in_">{now.groups[0].t}</div></span></p><p class="rl-what" set:html={`${cut(now.groups[0].items[0])[0].replace(/\.$/, '')}.`} /><button type="button" class="rl-see" hidden>Show it in the list</button></div>

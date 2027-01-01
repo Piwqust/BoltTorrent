@@ -1,9 +1,9 @@
 /* The program's window drawn in the page. The numbers are the program's own: tokens from theme.rs, sizes from views/, text at 110 %.
    Everything is laid out at 1345.6 x 843.2 px and scaled to the width it is given, so a line never breaks in another place. */
 
-.win { display: block; position: relative; width: 100%; aspect-ratio: 1682 / 1054; container-type: inline-size; overflow: hidden; border-radius: .6rem; }
+.win { display: block; position: relative; width: 100%; aspect-ratio: 1682 / 1054; container-type: inline-size; overflow: hidden; border-radius: .6rem; content-visibility: auto; }
 .app {
-  position: absolute; left: 0; top: 0; width: 1346px; height: 844px; transform-origin: 0 0; transform: scale(tan(atan2(100cqw, 1345.6px))) translate(-1.2px, -.4px);
+  position: absolute; left: 0; top: 0; width: 1346px; height: 844px; transform-origin: 0 0; transform: scale(var(--fit, tan(atan2(100cqw, 1345.6px)))) translate(-1.2px, -.4px);
   display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--text);
   font: 400 14.5px/1.618 "Inter app", "Segoe UI", sans-serif; letter-spacing: 0; text-align: left; font-kerning: none; -webkit-font-smoothing: antialiased;
   user-select: none; -webkit-user-select: none; text-rendering: geometricPrecision; -webkit-text-size-adjust: none;

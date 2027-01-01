@@ -1,7 +1,7 @@
 // The swarm on top of the page. Everybody is a card with the same eighty places; a piece flies from the place it has in one card to the same place in another.
 // Lemon is what you have, and what you have given to others. It works by itself until somebody takes it over: the seed is taken out too early, comes back, and leaves again when it may.
 import { join, list, t, w } from '../../i18n/t';
-import { $, $$, Hand, LEMON, Spring, clamp, demo, inside, lerp, put, sized, soft, still, swap } from '../demo';
+import { $, $$, Hand, LEMON, Spring, clamp, inside, lerp, put, sized, soft, still, swap, demoNow } from '../demo';
 import { FIRST, PIECES, Swarm, begun, dice, type News, type Order, type Peer, type Trip } from './sim';
 
 const PACE = { slow: .13, fast: .04 }, SHOW = .095, LEAVES = 100, COLS = 10, ROWS = PIECES / COLS, RED = '#ff7a70'; // seconds of a tick, when the seed leaves in an experiment
@@ -133,7 +133,7 @@ export function swarm(root = $('#swarm')) {
     const a = W2 / PIECES, n = Math.max(6, s.peers.length); c2.clearRect(0, 0, W2, H2); bars.forEach((b, i) => { const v = b.step(dt), h = Math.max(3, v / n * H2), lone = s.copies[i] === 1 && s.seed.on; c2.fillStyle = !s.copies[i] ? RED : i === aimed ? '#fff' : lone ? '#ffbd59' : '#8e8f97'; c2.beginPath(); c2.roundRect(i * a + a * .14, H2 - h, a * .72, h, a * .25); c2.fill(); });
   }
 
-  const d = demo(root, () => ({ auto() {}, rest: 1e9,
+  const d = demoNow(root, () => ({ auto() {}, rest: 1e9,
     frame(dt) { if (running && !s.end && !still.matches) { T += dt / pace; ticks(Math.floor(T)); } if (!mine && !still.matches) lead(dt); hand.step(dt); draw(dt); },
   }));
   /* ---- what it shows by itself: the seed goes too early, it comes back, and when every piece has a second home it goes again ---- */

@@ -1,7 +1,7 @@
 // The wood that grows with the copies, the line in the status bar that tells of a new award, and the history that is gone through once.
 import { paintForest } from '../../draw/forest';
 import { num, t, w } from '../../i18n/t';
-import { $, $$, Hand, clamp, demo, inside, io, loop, sized, still, swap } from '../demo';
+import { $, $$, Hand, clamp, demo, inside, io, loop, sized, still, swap, demoNow } from '../demo';
 import { onScreen } from '../util';
 import { Player } from './player';
 
@@ -12,7 +12,7 @@ export function grow(card: HTMLElement) {
   const show = (x: number, whole = true) => { v = clamp(x, 0, 400); const real = 10 ** (v / 100), n = Math.max(1, Math.round(real)), at = RANKS.findLastIndex((r) => n >= r[1]); figure.textContent = num(n); card.classList.toggle('many_', n > 24); swap(rank, t(RANKS[at][0])); buttons.forEach((b, i) => { b.classList.toggle('got_', i <= at); b.setAttribute('aria-pressed', String(i === at)); }); range.value = String(Math.round(v)); card.style.setProperty('--v', String(v / 400)); range.setAttribute('aria-valuetext', `${t('{n} copy | {n} copies', { n })}, ${t(RANKS[at][0])}`); if (seen && W) paintForest(g, whole ? n : real, W, H); };
   const halt = () => { stop?.(); stop = undefined; }, glide = (to: number, s: number) => { halt(); if (still.matches) return show(to); const from = v; let q = 0; stop = loop((dt) => { q = Math.min(1, q + dt / s); show(from + (to - from) * io(q), q === 1); if (q >= 1) halt(); }); };
   const fit = () => { [g, W, H] = sized(cv); show(v); }; fit(); new ResizeObserver(fit).observe(cv); onScreen(cv, (on) => { seen = on; if (on) show(v); else halt(); }, '150px');
-  const d = demo(card, (d) => ({ rest: 12, auto() { glide(0, .9); [1, 2, 3, 4].forEach((k) => d.later(k * 2.3 - .6, () => glide(k * 100, 1.5))); d.again(15); }, go(k) { glide(Number(k) * 100, .3 + Math.abs(Number(k) * 100 - v) / 220); }, still() { show(300); } }), { delay: .8 })!;
+  const d = demoNow(card, (d) => ({ rest: 12, auto() { glide(0, .9); [1, 2, 3, 4].forEach((k) => d.later(k * 2.3 - .6, () => glide(k * 100, 1.5))); d.again(15); }, go(k) { glide(Number(k) * 100, .3 + Math.abs(Number(k) * 100 - v) / 220); }, still() { show(300); } }), { delay: .8 })!;
   range.addEventListener('input', () => { halt(); d.taken = true; d.clear(); show(+range.value); d.again(12); });
 }
 
