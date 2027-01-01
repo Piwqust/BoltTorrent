@@ -49,8 +49,8 @@ by the English text itself and puts the translation in its place. A text without
   `npm run words -- take ru work/ru` (takes the lines back and checks tags and values), `npm run words -- tidy` (throws away what is not used any more).
 * Sizes, dates and figure numbers are turned by rules in `src/i18n/auto.ts`.
 * Its drawn window is Russian on the Russian pages, in the program's own words
-  (`src/app/russian.json` and the rules in `russian.ts`), and English everywhere else. Where a mark on a figure has to stand elsewhere in the
-  Russian window, the data says so: `ru` in `features-figs.ts` and `features-parts.ts`.
+  (`src/app/russian.json` and the rules in `russian.ts`), and English everywhere else. Parts of it are named by CSS
+  selectors (`features-figs.ts`, `features-parts.ts`), so they are found in both languages.
 * The next version speaks Brazilian Portuguese too (`languages/pt-BR.po` of the program). When it is out, the Portuguese pages take the window, the names of
   buttons and the names of the awards from there, and "English and Russian" changes on the first page, in Features and in From qBittorrent.
 * `src/i18n/fonts.ts` says which letters a language is set in; `scripts/fonts.py` cuts the Cyrillic out of the program's Inter.
