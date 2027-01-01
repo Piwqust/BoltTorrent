@@ -242,7 +242,8 @@ impl SettingsView {
         let ways = [
             (AwardNews::Line, L("In the status bar", "Строкой внизу")),
             (AwardNews::Card, L("By a card", "Карточкой")),
-            (AwardNews::Silent, L("Don't", "Не\u{a0}сообщать")),
+            // translators: the third answer to "Tell of a new award": in the status bar, by a card, not at all
+            (AwardNews::Silent, L("Not at all", "Не\u{a0}сообщать")),
         ];
         let pick = ui::choice("set-award-news", &ways, now.news, p, |news| {
             Box::new(cx.listener(move |this, _, _, cx| this.edit_awards(cx, |a| a.news = news)))

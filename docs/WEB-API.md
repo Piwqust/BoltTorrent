@@ -130,7 +130,7 @@ In `torrents/files`:
 the disk and keeps seeding the rest. They go to the Recycle Bin or are deleted for good, as the setting for removed files says.
 The answer has the number of `deleted` files, of those that `were_gone` from the disk already and are only noted as deleted, and
 lists those `kept` on the disk, with the reason. A request for a file another torrent uses, a file seeded through the VPN
-or one of which not all is known to come from this torrent (it may be your own under that name) returns HTTP 409 and deletes nothing. When no chosen file is left, the torrent stays in the list, stopped, with no files chosen.
+or one that may not have come from this torrent in full (it may be your own under that name) returns HTTP 409 and deletes nothing. When no chosen file is left, the torrent stays in the list, stopped, with no files chosen.
 `torrents/filePrio` with a priority above 0 downloads a deleted file again.
 
 `POST torrents/recheckFiles` with `hash` and `id` checks these files and no others: only the pieces that touch them are read,

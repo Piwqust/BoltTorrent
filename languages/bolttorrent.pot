@@ -5371,7 +5371,7 @@ msgstr ""
 
 #. Russian: О новых наградах BoltTorrent больше не сообщает. Они есть в статистике
 #: crates/bolttorrent_desktop/src/views/achievements/line.rs
-msgid "New awards are no longer told of. They are in Statistics."
+msgid "BoltTorrent no longer tells of new awards. They are in Statistics."
 msgstr ""
 
 #. Russian: Новая награда: {name}
@@ -6082,13 +6082,13 @@ msgstr ""
 #. Russian: Не всё, что лежит в {list}, точно скачано этой раздачей: это может быть ваш файл.
 #: crates/bolttorrent_desktop/src/views/details/delete_files.rs
 #, python-brace-format
-msgid "Not all that is in {list} is known to come from this torrent: it may be a file of yours."
+msgid "It is not certain that everything in {list} came from this torrent: it may be a file of yours."
 msgstr ""
 
 #. Russian: Среди них могут быть ваши файлы, не всё в них точно скачано этой раздачей: {list}.
 #: crates/bolttorrent_desktop/src/views/details/delete_files.rs
 #, python-brace-format
-msgid "Some may be files of yours, for not all that is in them is known to come from this torrent: {list}."
+msgid "Some may be files of yours, as it is not certain that everything in them came from this torrent: {list}."
 msgstr ""
 
 #. Russian: {kept} останется в скрытой папке: это куски, общие с остальными файлами.
@@ -18874,9 +18874,10 @@ msgstr ""
 msgid "By a card"
 msgstr ""
 
+#. the third answer to "Tell of a new award": in the status bar, by a card, not at all
 #. Russian: Не сообщать
 #: crates/bolttorrent_desktop/src/views/settings/alerts.rs
-msgid "Don't"
+msgid "Not at all"
 msgstr ""
 
 #. Russian: Сообщать о новой награде
@@ -35492,7 +35493,7 @@ msgstr ""
 #. Russian: Не всё, что лежит в {}, точно скачано этой раздачей: возможно, это ваш файл. Если он не нужен, удалите его сами
 #: crates/bolttorrent_desktop/src/engine_ru.rs
 #, python-brace-format
-msgid "Not all that is in {} is known to come from this torrent, so it may be a file of yours. Delete it by hand if you do not need it"
+msgid "It is not certain that everything in {} came from this torrent, so it may be a file of yours. Delete it by hand if you do not need it"
 msgstr ""
 
 #. Russian: {} нужен ещё и раздаче «{}»

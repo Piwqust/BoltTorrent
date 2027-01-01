@@ -146,11 +146,11 @@ fn may_be_yours(names: &[&str]) -> Option<String> {
     match names.len() {
         0 => None,
         1 => Some(Lf!(
-            "Not all that is in {list} is known to come from this torrent: it may be a file of yours.",
+            "It is not certain that everything in {list} came from this torrent: it may be a file of yours.",
             "Не\u{a0}всё, что лежит в\u{a0}{list}, точно скачано этой раздачей: это может быть ваш файл.",
         )),
         _ => Some(Lf!(
-            "Some may be files of yours, for not all that is in them is known to come from this torrent: {list}.",
+            "Some may be files of yours, as it is not certain that everything in them came from this torrent: {list}.",
             "Среди них могут быть ваши файлы, не\u{a0}всё в\u{a0}них точно скачано этой раздачей: {list}.",
         )),
     }
@@ -838,7 +838,7 @@ mod tests {
         set_lang(Lang::En);
         assert_eq!(may_be_yours(&[]), None);
         let one = may_be_yours(&["notes.txt"]).unwrap();
-        assert_eq!(one, "Not all that is in “notes.txt” is known to come from this torrent: it may be a file of yours.");
+        assert_eq!(one, "It is not certain that everything in “notes.txt” came from this torrent: it may be a file of yours.");
         let many = may_be_yours(&["a", "b", "c", "d", "e"]).unwrap();
         assert!(many.ends_with(": “a”, “b”, “c” and 2 more."), "{many}");
         let d = FileDeletion { files: vec![0, 1], on_disk: 2, not_known: vec![1], ..Default::default() };

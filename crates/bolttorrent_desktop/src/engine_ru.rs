@@ -1097,7 +1097,7 @@ const SAYS: &[(&str, &str)] = &[
     ("There is no file {} in this torrent", "Файла {} в этой раздаче нет"),
     ("These files are deleted already", "Эти файлы уже удалены"),
     (
-        "Not all that is in {} is known to come from this torrent, so it may be a file of yours. Delete it by hand if you do not need it",
+        "It is not certain that everything in {} came from this torrent, so it may be a file of yours. Delete it by hand if you do not need it",
         "Не всё, что лежит в {}, точно скачано этой раздачей: возможно, это ваш файл. Если он не нужен, удалите его сами",
     ),
     ("{} is a file of \"{}\" too", "{} нужен ещё и раздаче «{}»"),

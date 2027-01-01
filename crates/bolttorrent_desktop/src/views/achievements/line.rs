@@ -139,7 +139,7 @@ impl AppModel {
         self.tell_awards(AwardNews::Silent, cx);
         let back = ToastAction::new(L("Undo", "Отменить"), move |m, cx| m.tell_awards(was, cx));
         let text = L(
-            "New awards are no longer told of. They are in Statistics.",
+            "BoltTorrent no longer tells of new awards. They are in Statistics.",
             "О новых наградах BoltTorrent больше не сообщает. Они есть в статистике",
         );
         self.toast(text, ToastTone::Info, None, Some(back), cx);

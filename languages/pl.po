@@ -3113,12 +3113,12 @@ msgstr "{name}: udostępniono {mile} kopii"
 #: crates/bolttorrent_desktop/src/views/list/category_folder.rs
 #, python-brace-format
 msgid "The files stay where they are. The category “{category}” has a folder of its own: {to}"
-msgstr ""
+msgstr "Pliki zostają na miejscu. Kategoria „{category}” ma własny folder: {to}"
 
 #. Russian: Перенести туда
 #: crates/bolttorrent_desktop/src/views/list/category_folder.rs
 msgid "Move there"
-msgstr ""
+msgstr "Przenieś tam"
 
 #. Russian: Не удалось поискать в DHT
 #: crates/bolttorrent_desktop/src/views/list/dht_search.rs
@@ -5385,31 +5385,31 @@ msgstr "Nagrody"
 
 #. Russian: О новых наградах BoltTorrent больше не сообщает. Они есть в статистике
 #: crates/bolttorrent_desktop/src/views/achievements/line.rs
-msgid "New awards are no longer told of. They are in Statistics."
-msgstr ""
+msgid "BoltTorrent no longer tells of new awards. They are in Statistics."
+msgstr "BoltTorrent nie powiadamia już o nowych nagrodach. Znajdziesz je w Statystyce."
 
 #. Russian: Новая награда: {name}
 #: crates/bolttorrent_desktop/src/views/achievements/line.rs
 #, python-brace-format
 msgid "New award: {name}"
-msgstr ""
+msgstr "Nowa nagroda: {name}"
 
 #. Russian: {name}: теперь {rank}
 #: crates/bolttorrent_desktop/src/views/achievements/line.rs
 #, python-brace-format
 msgid "{name}: now a {rank}"
-msgstr ""
+msgstr "{name}: teraz {rank}"
 
 #. Russian: Все награды
 #: crates/bolttorrent_desktop/src/views/achievements/line.rs
 msgid "All awards"
-msgstr ""
+msgstr "Wszystkie nagrody"
 
 #. Russian: Все новые: {n}
 #: crates/bolttorrent_desktop/src/views/achievements/line.rs
 #, python-brace-format
 msgid "All the new ones: {n}"
-msgstr ""
+msgstr "Wszystkie nowe: {n}"
 
 #. Russian: Не удалось сохранить награды
 #: crates/bolttorrent_desktop/src/views/achievements/mod.rs
@@ -6011,7 +6011,7 @@ msgstr "Usuń z dysku…"
 #. Russian: Применить и удалить…
 #: crates/bolttorrent_desktop/src/views/details/delete_files.rs
 msgid "Apply and delete…"
-msgstr ""
+msgstr "Zastosuj i usuń…"
 
 #. Russian: Удалить «{name}» с диска?
 #: crates/bolttorrent_desktop/src/views/details/delete_files.rs
@@ -6096,19 +6096,19 @@ msgstr "„{name}”"
 #: crates/bolttorrent_desktop/src/views/details/delete_files.rs
 #, python-brace-format
 msgid "{list} and {n} more"
-msgstr ""
+msgstr "{list} i jeszcze {n}"
 
 #. Russian: Не всё, что лежит в {list}, точно скачано этой раздачей: это может быть ваш файл.
 #: crates/bolttorrent_desktop/src/views/details/delete_files.rs
 #, python-brace-format
-msgid "Not all that is in {list} is known to come from this torrent: it may be a file of yours."
-msgstr ""
+msgid "It is not certain that everything in {list} came from this torrent: it may be a file of yours."
+msgstr "Nie wiadomo, czy wszystko w {list} pochodzi z tego torrenta: to może być Twój plik."
 
 #. Russian: Среди них могут быть ваши файлы, не всё в них точно скачано этой раздачей: {list}.
 #: crates/bolttorrent_desktop/src/views/details/delete_files.rs
 #, python-brace-format
-msgid "Some may be files of yours, for not all that is in them is known to come from this torrent: {list}."
-msgstr ""
+msgid "Some may be files of yours, as it is not certain that everything in them came from this torrent: {list}."
+msgstr "Mogą być wśród nich Twoje pliki, bo nie wiadomo, czy wszystko w nich pochodzi z tego torrenta: {list}."
 
 #. Russian: {kept} останется в скрытой папке: это куски, общие с остальными файлами.
 #: crates/bolttorrent_desktop/src/views/details/delete_files.rs
@@ -6129,12 +6129,12 @@ msgstr "Pozostałe pliki zostaną."
 #. Russian: Остальные файлы останутся на диске, но ни один из них не отмечен: раздача останется в списке остановленной.
 #: crates/bolttorrent_desktop/src/views/details/delete_files.rs
 msgid "The other files stay on the disk, but none of them is ticked: the torrent stays in the list, stopped."
-msgstr ""
+msgstr "Pozostałe pliki zostaną na dysku, ale żaden z nich nie jest zaznaczony: torrent zostanie na liście jako zatrzymany."
 
 #. Russian: На диске не останется ни одного файла раздачи. Сама раздача останется в списке: остановленной, без выбранных файлов.
 #: crates/bolttorrent_desktop/src/views/details/delete_files.rs
 msgid "No file of the torrent will be left on the disk. The torrent itself stays in the list, stopped, with no files chosen."
-msgstr ""
+msgstr "Na dysku nie zostanie żaden plik torrenta. Sam torrent zostanie na liście: zatrzymany, bez wybranych plików."
 
 #. Russian: Чтобы снова скачать удалённый файл, отметьте его.
 #: crates/bolttorrent_desktop/src/views/details/delete_files.rs
@@ -6289,12 +6289,12 @@ msgstr "{what} ({size}) {stay} na dysku"
 #. Russian: Применит отметки и удалит с диска файлы, с которых они сняты. Сначала будет вопрос
 #: crates/bolttorrent_desktop/src/views/details/delete_files.rs
 msgid "Applies the ticks and deletes the files unticked just now from the disk. You will be asked first"
-msgstr ""
+msgstr "Zastosuje zaznaczenia i usunie z dysku pliki, które właśnie odznaczono. Najpierw pojawi się pytanie"
 
 #. Russian: Выбор файлов за это время изменился. Ничего не удалено, посмотрите ещё раз
 #: crates/bolttorrent_desktop/src/views/details/delete_files.rs
 msgid "The choice of files changed meanwhile. Nothing was deleted, look at it once more"
-msgstr ""
+msgstr "W międzyczasie wybór plików się zmienił. Nic nie usunięto, sprawdź jeszcze raz"
 
 #. Russian: Не удалось сменить выбор файлов
 #: crates/bolttorrent_desktop/src/views/details/delete_files.rs
@@ -6447,7 +6447,7 @@ msgstr "Odrzuć"
 #. Russian: Ничего не отмечено: раздача остановится
 #: crates/bolttorrent_desktop/src/views/details/files/bar.rs
 msgid "Nothing ticked: the torrent will stop"
-msgstr ""
+msgstr "Nic nie zaznaczono: torrent się zatrzyma"
 
 #. Russian: Ничего не отмечено: раздача остановится, а файлы останутся на диске
 #: crates/bolttorrent_desktop/src/views/details/files/bar.rs
@@ -7638,7 +7638,7 @@ msgstr "Kopiuj link magnet"
 #: crates/bolttorrent_desktop/src/views/details/pane/peer_columns.rs
 #, python-brace-format
 msgid "Columns. No room here for: {names}"
-msgstr ""
+msgstr "Kolumny. Nie zmieściły się tutaj: {names}"
 
 #. Russian: Загружаем пиров…
 #: crates/bolttorrent_desktop/src/views/details/pane/peer_table.rs
@@ -16462,17 +16462,17 @@ msgstr "Zmień folder…"
 #. Russian: Сообщать о новых карточкой
 #: crates/bolttorrent_desktop/src/views/right.rs
 msgid "Tell of new ones by a card"
-msgstr ""
+msgstr "Powiadamiaj o nowych kartą"
 
 #. Russian: Не сообщать о новых
 #: crates/bolttorrent_desktop/src/views/right.rs
 msgid "Don't tell of new ones"
-msgstr ""
+msgstr "Nie powiadamiaj o nowych"
 
 #. Russian: Настроить награды…
 #: crates/bolttorrent_desktop/src/views/right.rs
 msgid "Award settings…"
-msgstr ""
+msgstr "Ustawienia nagród…"
 
 #. Russian: Выделить их
 #: crates/bolttorrent_desktop/src/views/right.rs
@@ -16534,7 +16534,7 @@ msgstr "Dziennik tego torrenta"
 #. Russian: Сообщать строкой внизу
 #: crates/bolttorrent_desktop/src/views/right.rs
 msgid "Tell in the status bar"
-msgstr ""
+msgstr "Powiadamiaj na pasku stanu"
 
 #. Russian: Этот месяц картинкой…
 #: crates/bolttorrent_desktop/src/views/right.rs
@@ -18914,53 +18914,54 @@ msgstr "hash info"
 #: crates/bolttorrent_desktop/src/views/settings/alerts.rs
 #: crates/bolttorrent_desktop/src/views/dialogs/settings_file/names.rs
 msgid "Show awards"
-msgstr ""
+msgstr "Pokazuj nagrody"
 
 #. Russian: Если выключить, они пропадут из статистики и меню. Счёт идёт дальше: включите снова, и всё будет на месте
 #: crates/bolttorrent_desktop/src/views/settings/alerts.rs
 msgid "Switched off, they are gone from Statistics and the menus. BoltTorrent goes on counting, so nothing is lost when you switch them on again."
-msgstr ""
+msgstr "Po wyłączeniu znikną ze Statystyki i z menu. BoltTorrent liczy dalej, więc gdy włączysz je znowu, niczego nie zabraknie."
 
 #. Russian: Строкой внизу
 #: crates/bolttorrent_desktop/src/views/settings/alerts.rs
 msgid "In the status bar"
-msgstr ""
+msgstr "Na pasku stanu"
 
 #. Russian: Карточкой
 #: crates/bolttorrent_desktop/src/views/settings/alerts.rs
 msgid "By a card"
-msgstr ""
+msgstr "Kartą"
 
+#. the third answer to "Tell of a new award": in the status bar, by a card, not at all
 #. Russian: Не сообщать
 #: crates/bolttorrent_desktop/src/views/settings/alerts.rs
-msgid "Don't"
-msgstr ""
+msgid "Not at all"
+msgstr "Nie"
 
 #. Russian: Сообщать о новой награде
 #: crates/bolttorrent_desktop/src/views/settings/alerts.rs
 #: crates/bolttorrent_desktop/src/views/dialogs/settings_file/names.rs
 msgid "Tell of a new award"
-msgstr ""
+msgstr "Powiadamiaj o nowej nagrodzie"
 
 #. Russian: Нижняя панель ничего не закрывает: строка на несколько секунд, потом кубок. Наведите на него, и появится трофей
 #: crates/bolttorrent_desktop/src/views/settings/alerts.rs
 msgid "The status bar covers nothing: a line for a few seconds, then a cup. Point at it to see the trophy."
-msgstr ""
+msgstr "Pasek stanu niczego nie zasłania: przez kilka sekund widać tekst, potem pucharek. Wskaż go, aby zobaczyć trofeum."
 
 #. Russian: И когда раздача подросла
 #: crates/bolttorrent_desktop/src/views/settings/alerts.rs
 msgid "And when a torrent has grown"
-msgstr ""
+msgstr "Także gdy torrent urośnie"
 
 #. Russian: Когда она отдала 1, 10, 100, 1000 или 10 000 копий
 #: crates/bolttorrent_desktop/src/views/settings/alerts.rs
 msgid "When it reaches 1, 10, 100, 1000 or 10,000 copies."
-msgstr ""
+msgstr "Gdy osiągnie 1, 10, 100, 1000 lub 10 000 kopii."
 
 #. Russian: Трофеи за то, что вы раздали и скачали
 #: crates/bolttorrent_desktop/src/views/settings/alerts.rs
 msgid "Trophies for what you have shared and downloaded"
-msgstr ""
+msgstr "Trofea za to, co udostępniasz i pobierasz"
 
 #. Russian: Показывать уведомления
 #: crates/bolttorrent_desktop/src/views/settings/alerts.rs
@@ -20435,7 +20436,7 @@ msgstr "Przenoś ukończone pobierania do"
 #. Russian: Готовая загрузка переезжает сюда, а если у её категории есть своя папка, то туда
 #: crates/bolttorrent_desktop/src/views/settings/downloads.rs
 msgid "A finished download moves here, unless its category has a folder of its own: then it goes there."
-msgstr ""
+msgstr "Ukończone pobieranie przenosi się tutaj, a jeśli jego kategoria ma własny folder, to tam."
 
 #. Russian: Выключено: файлы остаются там, куда скачались
 #: crates/bolttorrent_desktop/src/views/settings/downloads.rs
@@ -21418,7 +21419,7 @@ msgstr "Skojarzenia plików"
 #. Russian: Открываются ли .torrent и magnet-ссылки в BoltTorrent и в каком плеере открываются фильмы
 #: crates/bolttorrent_desktop/src/views/settings/general.rs
 msgid "Whether .torrent files and magnet links open in BoltTorrent, and which player films open in"
-msgstr ""
+msgstr "Czy pliki .torrent i linki magnet otwierają się w BoltTorrent i w jakim odtwarzaczu otwierają się filmy"
 
 #. Russian: Перенос и копия
 #: crates/bolttorrent_desktop/src/views/settings/general.rs
@@ -21540,27 +21541,27 @@ msgstr "Otwieraj linki magnet w BoltTorrent"
 #: crates/bolttorrent_desktop/src/views/settings/general.rs
 #, python-brace-format
 msgid "Play opens films and music in {path}"
-msgstr ""
+msgstr "„Odtwórz” otwiera filmy i muzykę w {path}"
 
 #. Russian: В чём кнопка «Смотреть» открывает фильмы и музыку. Сейчас это программа, которая назначена для них в системе.
 #: crates/bolttorrent_desktop/src/views/settings/general.rs
 msgid "What Play opens films and music in. Now it is the program your system has for them."
-msgstr ""
+msgstr "W czym „Odtwórz” otwiera filmy i muzykę. Teraz jest to program przypisany do nich w systemie."
 
 #. Russian: Выбрать программу…
 #: crates/bolttorrent_desktop/src/views/settings/general.rs
 msgid "Choose a program…"
-msgstr ""
+msgstr "Wybierz program…"
 
 #. Russian: Как в системе
 #: crates/bolttorrent_desktop/src/views/settings/general.rs
 msgid "The system's choice"
-msgstr ""
+msgstr "Jak w systemie"
 
 #. Russian: Плеер
 #: crates/bolttorrent_desktop/src/views/settings/general.rs
 msgid "Player"
-msgstr ""
+msgstr "Odtwarzacz"
 
 #. Russian: Не удалось изменить связи с файлами
 #: crates/bolttorrent_desktop/src/views/settings/general.rs
@@ -24235,7 +24236,7 @@ msgstr "Lista skopiowana ({n})"
 #. Russian: Разблокировать всех
 #: crates/bolttorrent_desktop/src/views/settings/privacy.rs
 msgid "Unban all"
-msgstr ""
+msgstr "Odblokuj wszystkie"
 
 #. Russian: Весь список
 #: crates/bolttorrent_desktop/src/views/settings/privacy.rs
@@ -33554,7 +33555,7 @@ msgstr "Pobieranie ukończone"
 #. Russian: это не программа, которую BoltTorrent может запустить
 #: crates/bolttorrent_services/src/player.rs
 msgid "this is not a program that BoltTorrent can start"
-msgstr ""
+msgstr "to nie jest program, który BoltTorrent może uruchomić"
 
 #. Russian: Программа из настроек не запущена
 #: crates/bolttorrent_services/src/programs.rs
@@ -35144,19 +35145,19 @@ msgstr "lista pulpitu nadal nazywa inny program"
 #: crates/bolttorrent_desktop/src/engine_ru.rs
 #, python-brace-format
 msgid "The player {} is not there any more. Choose another one in Settings → General → File associations"
-msgstr ""
+msgstr "Odtwarzacza {} już tam nie ma. Wybierz inny w Ustawienia → Ogólne → Skojarzenia plików"
 
 #. Russian: Не удалось запустить плеер {}
 #: crates/bolttorrent_desktop/src/engine_ru.rs
 #, python-brace-format
 msgid "Could not start the player {}"
-msgstr ""
+msgstr "Nie udało się uruchomić odtwarzacza {}"
 
 #. Russian: Этот файл нечем открыть ({}). Установите плеер, например VLC
 #: crates/bolttorrent_desktop/src/engine_ru.rs
 #, python-brace-format
 msgid "No program on this computer opens this file ({}). Install a player such as VLC"
-msgstr ""
+msgstr "Żaden program na tym komputerze nie otwiera tego pliku ({}). Zainstaluj odtwarzacz, np. VLC"
 
 #. Russian: Не удалось записать плейлист
 #: crates/bolttorrent_desktop/src/engine_ru.rs
@@ -35565,8 +35566,8 @@ msgstr "Te pliki są już usunięte"
 #. Russian: Не всё, что лежит в {}, точно скачано этой раздачей: возможно, это ваш файл. Если он не нужен, удалите его сами
 #: crates/bolttorrent_desktop/src/engine_ru.rs
 #, python-brace-format
-msgid "Not all that is in {} is known to come from this torrent, so it may be a file of yours. Delete it by hand if you do not need it"
-msgstr ""
+msgid "It is not certain that everything in {} came from this torrent, so it may be a file of yours. Delete it by hand if you do not need it"
+msgstr "Nie wiadomo, czy wszystko w {} pochodzi z tego torrenta, więc to może być Twój plik. Jeśli go nie potrzebujesz, usuń go ręcznie"
 
 #. Russian: {} нужен ещё и раздаче «{}»
 #: crates/bolttorrent_desktop/src/engine_ru.rs
@@ -36206,7 +36207,7 @@ msgstr "Powiadom: błędy trackerów"
 #. Russian: Сообщать, что раздача подросла
 #: crates/bolttorrent_desktop/src/views/dialogs/settings_file/names.rs
 msgid "Tell when a torrent has grown"
-msgstr ""
+msgstr "Powiadamiaj, gdy torrent urośnie"
 
 #. Russian: Программа при добавлении раздачи
 #: crates/bolttorrent_desktop/src/views/dialogs/settings_file/names.rs
@@ -37156,7 +37157,7 @@ msgstr "Torrenty czekają i same ruszą dalej. Nic nie idzie poza VPN"
 #. Russian: Загрузить сейчас
 #: crates/bolttorrent_services/src/webui/assets/words.json
 msgid "Load now"
-msgstr ""
+msgstr "Wczytaj teraz"
 
 #. Russian: Неверное имя или пароль
 #: crates/bolttorrent_services/src/webui/assets/words.json

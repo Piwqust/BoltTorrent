@@ -334,7 +334,7 @@ impl Plan {
                 if !self.is_known(file, &path, have) {
                     ensure!(
                         self.told.not_known.as_ref().is_none_or(|told| told.contains(&file.index)),
-                        "Not all that is in {} is known to come from this torrent, so it may be a file of yours. Delete it by hand if you do not need it",
+                        "It is not certain that everything in {} came from this torrent, so it may be a file of yours. Delete it by hand if you do not need it",
                         path.display()
                     );
                     not_known.push(file.index);
