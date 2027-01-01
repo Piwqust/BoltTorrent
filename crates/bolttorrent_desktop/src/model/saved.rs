@@ -220,6 +220,7 @@ impl AppModel {
         // Which panels stand in windows of their own, and where.
         layout.windows = now.layout.windows;
         let (lang, look) = (came.lang, came.look.or(now.look));
+        let awards_change = came.awards != now.awards;
         self.prefs = Prefs {
             layout,
             look,
@@ -244,6 +245,9 @@ impl AppModel {
         self.settle_mode();
         self.relist(was);
         self.load_trends(cx);
+        if awards_change {
+            self.awards_changed(cx);
+        }
         self.set_lang(lang, cx);
         if let Some(look) = look {
             self.set_look(look, cx);

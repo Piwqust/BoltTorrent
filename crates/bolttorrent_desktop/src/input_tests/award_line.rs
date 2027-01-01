@@ -4,14 +4,18 @@
 use std::time::Duration;
 
 use futures::executor::block_on;
-use gpui_kit::{AppContext as _, Modifiers, TestAppContext, point, px};
+use gpui_kit::{AppContext as _, Modifiers, MouseExitEvent, TestAppContext, point, px};
 
 use super::{Win, open, open_with};
 use crate::{
     api::{Award, AwardState, demo::Scenario},
+    miles::{Grown, Rank},
     model::{SettingsSection, StartOptions},
     prefs::{AwardNews, AwardPrefs, Look, Prefs},
-    views::{achievements::line::KEPT, palette::PaletteView},
+    views::{
+        achievements::{When, line::{KEPT, Said}},
+        palette::PaletteView,
+    },
 };
 
 const BOTH: [Look; 2] = [Look::Tablo, Look::Classic];
@@ -85,6 +89,95 @@ fn words_then_a_cup_then_the_trophy_under_the_pointer(cx: &mut TestAppContext) {
         w.tick_until("gone", |w| !w.drawn("cup-card") && !w.drawn("cup-line"));
         assert!(w.read(|m| m.cup.awards.is_empty()));
     }
+}
+
+/// The status bar is at the very foot of the window: the pointer goes over the cup and out, and no move tells of it.
+/// GPUI asks at every frame whether the cup is under the last place it knows.
+#[gpui_kit::test]
+fn a_pointer_that_has_left_the_window_opens_nothing(cx: &mut TestAppContext) {
+    for look in BOTH {
+        let mut w = open(cx, look);
+        earn(&mut w, &[Award::Up1T]);
+        let left = |w: &mut Win| {
+            w.cx.simulate_event(MouseExitEvent::default());
+            w.frames(3);
+        };
+        point_at(&mut w, "cup-line");
+        left(&mut w);
+        after(&mut w, 1_000);
+        assert!(!w.drawn("cup-card"), "{look:?}: only passed over");
+        assert!(w.drawn("cup-line"), "{look:?}: nobody has looked");
+        point_at(&mut w, "cup-line");
+        after(&mut w, 150);
+        assert!(w.drawn("cup-card"), "{look:?}");
+        left(&mut w);
+        after(&mut w, 300);
+        w.tick_until("closed for good", |w| !w.drawn("cup-card") && !w.drawn("cup-line"));
+    }
+}
+
+/// What comes while the card is open is not looked at with it, and a torrent that has grown still has its turn.
+#[gpui_kit::test]
+fn the_card_takes_only_what_it_showed(cx: &mut TestAppContext) {
+    for look in BOTH {
+        let mut w = open(cx, look);
+        earn(&mut w, &[Award::Up1T]);
+        w.update_model(|m, cx| {
+            let name = "Blender Open Movies 4K".to_owned();
+            m.grown_line(vec![Grown { hash: "0".into(), name, rank: Rank::Tree }], cx);
+        });
+        point_at(&mut w, "cup-line");
+        after(&mut w, 150);
+        assert!(w.drawn("cup-card"), "{look:?}");
+        let list = list(&mut w, &[Award::Up1T, Award::Ratio2]);
+        w.update_model(|m, cx| m.set_achievements(list, cx));
+        w.cx.simulate_mouse_move(point(px(5.), px(5.)), None, Modifiers::none());
+        after(&mut w, 300);
+        assert_eq!(w.read(|m| m.cup.awards.clone()), [Award::Ratio2], "{look:?}: the one not seen");
+        let grown = |w: &mut Win| w.read(|m| m.cup.said.iter().any(|s| matches!(s, Said::Grown(_))));
+        assert!(grown(&mut w), "{look:?}: still to be said");
+        // The window goes before its turn has come: it is told when the window is back.
+        w.update_model(|m, cx| m.set_shown(false, cx));
+        assert!(!grown(&mut w));
+        w.update_model(|m, cx| m.set_shown(true, cx));
+        w.frames(2);
+        assert!(grown(&mut w), "{look:?}: told late, not never");
+    }
+}
+
+/// Until somebody looks they are new on the record too, so a start of the program brings the cup back; not after a day.
+#[gpui_kit::test]
+fn a_start_brings_back_what_nobody_looked_at(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Tablo);
+    let at_start = |w: &mut Win, hours: u64| {
+        let mut list = list(w, &[Award::Up1T]);
+        let now = crate::model::unix_now();
+        for s in list.iter_mut().filter(|s| !s.seen) {
+            s.earned_unix = Some(now - hours * 3600);
+        }
+        w.update_model(|m, cx| {
+            m.awards_changed(cx);
+            m.awards.told.clear();
+            m.take_achievements(list, When::Start, cx);
+        });
+        w.frames(2);
+        w.drawn("cup-line") && !w.drawn("cup-words")
+    };
+    assert!(at_start(&mut w, 9), "earned at night");
+    assert!(!at_start(&mut w, 30), "it stood there for a day");
+}
+
+/// A file of settings without awards takes away what is out.
+#[gpui_kit::test]
+fn settings_brought_in_take_the_cup_away(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Classic);
+    earn(&mut w, &[Award::Up1T]);
+    w.update_model(|m, cx| {
+        let awards = AwardPrefs { hidden: true, ..Default::default() };
+        let came = Prefs { awards, look: Some(Look::Classic), ..Prefs::default() };
+        m.take_prefs(came, cx);
+    });
+    w.tick_until("gone", |w| !w.drawn("cup-line"));
 }
 
 #[gpui_kit::test]

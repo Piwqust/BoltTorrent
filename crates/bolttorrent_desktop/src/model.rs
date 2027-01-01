@@ -56,7 +56,7 @@ use crate::{
     prefs::{JournalCleared, JournalKey, LastOpen, Look, Prefs},
     tabs::{TabId, Tabs},
     views::{
-        achievements::{AwardsState, line::Cup},
+        achievements::{AwardsState, When, line::Cup},
         update::news::NewsOf,
     },
 };
@@ -622,14 +622,15 @@ impl AppModel {
             if shown {
                 // What was earned meanwhile is greeted now.
                 let list = std::mem::take(&mut self.awards.states);
-                self.take_achievements(list, true, cx);
+                self.take_achievements(list, When::Back, cx);
                 self.tell_grown(cx);
                 // Nothing was asked meanwhile.
                 self.watch_disk(cx);
                 cx.notify();
                 return;
             }
-            self.hush_cup();
+            let waiting = self.cup.hush();
+            self.ranks.waiting.splice(0..0, waiting);
             if !self.disk.places.is_empty() {
                 // Nobody asks from now on, and a details window of its own would go on saying them.
                 self.disk.places = Default::default();

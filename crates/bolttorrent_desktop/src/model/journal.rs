@@ -229,7 +229,8 @@ impl AppModel {
     /// bar, or by one note that those which come while it is still out join. Those of the time the window was
     /// away wait until it is back. Settings → Notifications can turn it off.
     pub(super) fn tell_grown(&mut self, cx: &mut Context<Self>) {
-        if !self.shown || self.ranks.waiting.is_empty() {
+        // The page of a remote server has a status bar of its own.
+        if !self.shown || self.dialogs.remote_open || self.ranks.waiting.is_empty() {
             return;
         }
         let news = std::mem::take(&mut self.ranks.waiting);

@@ -352,8 +352,8 @@ impl AppModel {
         if which == "achievement" {
             self.demo_achievement_toasts(cx);
         }
-        if which == "award" || which == "cup" {
-            self.demo_cup(which == "cup", cx);
+        if let "award" | "cup" | "trophy" = which {
+            self.demo_cup(which, cx);
         }
         if which == "parts" {
             let folder = self.snap.as_deref().and_then(|s| s.settings.incomplete_folder.clone());

@@ -1,7 +1,7 @@
 //! How a new award is told of without a card over the window (discussion #200: «They're really annoying»).
 //!
 //! The status bar says it in words for a few seconds, then folds them into a small cup. The cup stands there until
-//! somebody has looked, a day at most: under the pointer the trophy comes with its scene, large, in a card over the
+//! somebody has looked, a day at most, also over a start of the program: under the pointer the trophy comes with its scene, large, in a card over the
 //! bar. What was earned while nobody saw the window, and what the history already showed, is only the cup, without a
 //! word or a movement. A torrent that has grown is told of in the same line and leaves nothing behind.
 //!
@@ -68,6 +68,8 @@ const CARD: f32 = 264.;
 const TROPHY: f32 = 150.;
 const SMALL: f32 = 36.;
 const SMALLS: usize = 6;
+/// So many calm loops of three seconds after its scene.
+const LOOPS: u32 = 10;
 const OVER: f32 = 8.;
 const EDGE: f32 = 8.;
 
@@ -92,13 +94,24 @@ pub struct Cup {
     pub awards: Vec<Award>,
     /// The first of these is being said, the others wait for their turn.
     pub said: VecDeque<Said>,
-    /// The card is over the bar.
+    /// The card is over the bar, and these are in it: what comes meanwhile is not looked at yet.
     pub open: bool,
+    shown: Vec<Award>,
     /// Where the line stands, as drawn last.
     at: Rc<Cell<Option<Bounds<Pixels>>>>,
     over: [bool; 2],
     /// A clock that finds another number here than it was set with has nothing to do.
     clocks: [u64; 3],
+}
+
+impl Cup {
+    /// The window left the screen: nobody reads the words any more, the cup stays. Returns the torrents that have
+    /// grown: who sees the window next is told of them, once more at worst.
+    pub(crate) fn hush(&mut self) -> Vec<Grown> {
+        self.clocks[Clock::Said as usize] += 1;
+        let said = std::mem::take(&mut self.said).into_iter();
+        said.flat_map(|s| if let Said::Grown(list) = s { list } else { Vec::new() }).collect()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -126,11 +139,7 @@ impl AppModel {
         }
         self.keep(move |path| next.save_to(path), cx);
         self.prefs.awards = next;
-        // What is out the old way goes.
-        self.drop_cup(cx);
-        self.toaster.toasts.retain(|t| t.awards.is_empty());
-        self.dialogs.achievements_open &= !next.hidden;
-        cx.notify();
+        self.awards_changed(cx);
     }
 
     /// From the menus of the line and of the card: silent, and the way back for who did not mean it.
@@ -147,6 +156,9 @@ impl AppModel {
 
     /// These are new. `quiet`: nobody saw them come, so there is only the cup.
     pub(super) fn cup_of(&mut self, new: Vec<Award>, quiet: bool, cx: &mut Context<Self>) {
+        if new.is_empty() {
+            return;
+        }
         self.cup.awards.retain(|a| !new.contains(a));
         self.cup.awards.splice(0..0, new.iter().copied());
         if !quiet {
@@ -210,24 +222,67 @@ impl AppModel {
         .detach();
     }
 
-    /// They were looked at, or there is nothing more to tell.
+    /// All of them were looked at, or had their time.
     pub fn drop_cup(&mut self, cx: &mut Context<Self>) {
-        let cup = &mut self.cup;
-        if cup.awards.is_empty() && cup.said.is_empty() && !cup.open {
-            return;
-        }
-        cup.awards.clear();
-        cup.said.clear();
-        cup.open = false;
-        cup.over = [false; 2];
-        cup.clocks.iter_mut().for_each(|c| *c += 1);
+        let all = self.cup.awards.clone();
+        self.looked_at(&all, cx);
+    }
+
+    fn open_cup(&mut self, cx: &mut Context<Self>) {
+        self.cup.open = true;
+        self.cup.shown.clone_from(&self.cup.awards);
         cx.notify();
     }
 
-    /// The window left the screen: nobody reads the words any more, the cup stays.
-    pub(crate) fn hush_cup(&mut self) {
+    /// The card goes: what was in it was looked at.
+    fn close_cup(&mut self, cx: &mut Context<Self>) {
+        let shown = std::mem::take(&mut self.cup.shown);
+        self.looked_at(&shown, cx);
+    }
+
+    /// These are not new any more. What else the line has to say it goes on saying.
+    fn looked_at(&mut self, at: &[Award], cx: &mut Context<Self>) {
+        let cup = &mut self.cup;
+        if at.is_empty() && !cup.open {
+            return;
+        }
+        (cup.open, cup.over) = (false, [false; 2]);
+        cup.clocks[Clock::Pointer as usize] += 1;
+        cup.awards.retain(|a| !at.contains(a));
+        let first = cup.said.front().cloned();
+        cup.said.retain_mut(|s| match s {
+            Said::Awards(list) => {
+                list.retain(|a| !at.contains(a));
+                !list.is_empty()
+            }
+            Said::Grown(_) => true,
+        });
+        if cup.said.front() != first.as_ref() {
+            cup.clocks[Clock::Said as usize] += 1;
+            if !cup.said.is_empty() {
+                self.next_word(cx);
+            }
+        }
+        self.seen_awards(at.to_vec(), cx);
+        cx.notify();
+    }
+
+    /// The record: what was told of or looked at is not told of again, in no later run either.
+    pub(super) fn seen_awards(&mut self, awards: Vec<Award>, cx: &mut Context<Self>) {
+        if !awards.is_empty() {
+            let call = self.backend().achievements().seen(awards);
+            self.act(L("Couldn't save the awards", "Не удалось сохранить награды"), call, cx).detach();
+        }
+    }
+
+    /// The settings of the awards are others than they were: what is out the old way goes.
+    pub(crate) fn awards_changed(&mut self, cx: &mut Context<Self>) {
+        self.drop_cup(cx);
         self.cup.said.clear();
         self.cup.clocks[Clock::Said as usize] += 1;
+        self.toaster.toasts.retain(|t| t.awards.is_empty());
+        self.dialogs.achievements_open &= self.awards_on();
+        cx.notify();
     }
 
     /// The pointer came over the cup or its card, or left it.
@@ -239,12 +294,10 @@ impl AppModel {
             return;
         }
         self.cup_clock(Clock::Pointer, if wants { OPENS } else { CLOSES }, cx, move |m, cx| {
-            if wants {
-                m.cup.open = !m.modal_open();
-                cx.notify();
-            } else {
-                // Looked at.
-                m.drop_cup(cx);
+            if !wants {
+                m.close_cup(cx);
+            } else if !m.modal_open() {
+                m.open_cup(cx);
             }
         });
     }
@@ -267,8 +320,10 @@ impl AppModel {
         self.open_achievements(true, at, cx);
     }
 
-    /// `--toast award` and `--toast cup`: the line with an award just come, and the cup of several nobody saw.
-    pub fn demo_cup(&mut self, quiet: bool, cx: &mut Context<Self>) {
+    /// `--toast award`, `cup` and `trophy`: the line with an award just come, the cup of several nobody saw, and the
+    /// card over it.
+    pub fn demo_cup(&mut self, which: &str, cx: &mut Context<Self>) {
+        let (quiet, open) = (which != "award", which == "trophy");
         let call = self.backend().achievements().list();
         crate::views::after::After::after_ok(cx, call, move |m, list, cx| {
             let earned = list.iter().filter(|s| s.earned()).map(|s| s.award);
@@ -278,6 +333,9 @@ impl AppModel {
                 vec![Award::Up1T]
             };
             m.cup_of(some, quiet, cx);
+            if open {
+                m.open_cup(cx);
+            }
         });
     }
 }
@@ -432,9 +490,9 @@ impl CupLine {
                 )
             })
             .when(live, |d| {
-                d.key_stop()
-                    .when(leads, |d| {
-                        d.cursor_pointer()
+                d.when(leads, |d| {
+                        d.key_stop()
+                            .cursor_pointer()
                             .hover(move |s| s.bg(hover))
                             .active(move |s| s.bg(press))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -508,7 +566,7 @@ impl CupCard {
             let open = m.cup.open;
             // A dialog has come over it.
             if open && m.modal_open() {
-                model.update(cx, |m, cx| m.drop_cup(cx));
+                model.update(cx, |m, cx| m.close_cup(cx));
             }
             if open || this.open {
                 cx.notify();
@@ -522,7 +580,8 @@ impl CupCard {
         let Some((first, others)) = self.last.split_first() else { return div().into_any_element() };
         let (first, n) = (*first, self.last.len());
         let (name, rule) = copy::text(first);
-        let frame = Frame::of(&Play::enter(self.born), Instant::now());
+        // It rests in the end, should the pointer stay there for the night.
+        let frame = Frame::of(&Play::enter(self.born).loops(LOOPS), Instant::now());
         let (face, hover, press) = (p.raise_2, p.raise_3, theme::mix(p.raise_3, p.text, 0.94));
         let all = match n {
             1 => L("All awards", "Все награды").to_owned(),
@@ -600,7 +659,7 @@ impl Render for CupCard {
             self.born = Instant::now();
         }
         if open {
-            self.last = m.cup.awards.clone();
+            self.last.clone_from(&m.cup.shown);
         }
         self.open = open;
         let Some((v, at)) = self.presence.tick(open, motion::POP_IN, motion::POP_OUT, window, cx).zip(at) else {

@@ -58,6 +58,19 @@ pub struct AwardsState {
     pub told: HashSet<Award>,
 }
 
+/// When a list of awards comes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum When {
+    /// The program has started.
+    Start,
+    /// The window is on the screen again.
+    Back,
+    Now,
+}
+
+/// An award nobody looked at is new for so long after it was earned, if the program starts anew meanwhile; seconds.
+const STALE: u64 = 24 * 60 * 60;
+
 /// How a batch of unlocks is greeted.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Greeting {
@@ -108,7 +121,7 @@ impl AppModel {
     pub fn load_achievements(&mut self, cx: &mut Context<Self>) {
         let call = self.backend().achievements().list();
         // What is still new at a start was earned while nobody saw the window.
-        cx.after_ok(call, move |m, list, cx| m.take_achievements(list, true, cx));
+        cx.after_ok(call, move |m, list, cx| m.take_achievements(list, When::Start, cx));
     }
 
     /// Opens or closes the gallery, at `focus` or where it chooses.
@@ -126,12 +139,12 @@ impl AppModel {
 
     /// Keeps a fresh list and tells what it unlocked that this window has not shown.
     pub fn set_achievements(&mut self, list: Vec<AwardState>, cx: &mut Context<Self>) {
-        self.take_achievements(list, false, cx);
+        self.take_achievements(list, When::Now, cx);
     }
 
     /// While the window is in the tray nobody would see it told: it waits, and the awards stay new,
-    /// until the window is back (`set_shown`). `late`: they come from such a time.
-    pub(crate) fn take_achievements(&mut self, list: Vec<AwardState>, late: bool, cx: &mut Context<Self>) {
+    /// until the window is back (`set_shown`).
+    pub(crate) fn take_achievements(&mut self, list: Vec<AwardState>, when: When, cx: &mut Context<Self>) {
         if !self.shown {
             self.awards.states = list;
             cx.notify();
@@ -145,27 +158,37 @@ impl AppModel {
             .collect();
         let greeting = greeting(&fresh);
         let ids: Vec<Award> = fresh.iter().map(|s| s.award).collect();
+        // New at a start, and older than that: they stood in the bar already and nobody looked. Statistics has them.
+        let stale = crate::model::unix_now().saturating_sub(STALE);
+        let old: Vec<Award> = (fresh.iter())
+            .filter(|s| when == When::Start && s.earned_unix.is_some_and(|at| at < stale))
+            .map(|s| s.award)
+            .collect();
         self.awards.states = list;
         if let Some(g) = greeting {
             self.awards.told.extend(ids.iter().copied());
             // Switched off or silent they are told all the same as far as the record goes: nothing piles up
             // for the day they are switched on again.
+            let mut seen = ids;
             match self.prefs.awards.news {
                 _ if !self.awards_on() => {}
                 AwardNews::Silent => {}
                 AwardNews::Card => self.greet(g, cx),
-                AwardNews::Line => match g {
-                    Greeting::Each(awards) => self.cup_of(awards, late, cx),
-                    Greeting::Summary { awards, past } => self.cup_of(awards, late || past, cx),
-                },
+                AwardNews::Line => {
+                    let (mut awards, past) = match g {
+                        Greeting::Each(awards) => (awards, false),
+                        Greeting::Summary { awards, past } => (awards, past),
+                    };
+                    // What the history shows is told of once. The others stay new until somebody has looked, also
+                    // over a start.
+                    if !past {
+                        awards.retain(|a| !old.contains(a));
+                        seen.retain(|a| !awards.contains(a));
+                    }
+                    self.cup_of(awards, past || when != When::Now, cx);
+                }
             }
-            let call = self.backend().achievements().seen(ids);
-            self.act(
-                L("Couldn't save the awards", "Не удалось сохранить награды"),
-                call,
-                cx,
-            )
-            .detach();
+            self.seen_awards(seen, cx);
         }
         cx.notify();
     }

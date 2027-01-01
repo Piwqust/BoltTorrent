@@ -12,11 +12,12 @@ items into the signed update file. -->
 ## Next
 
 - A new award no longer puts a card over the window. The status bar tells of it in a line for five seconds, and a small cup stays there until you have
-  looked: point at it, and the trophy comes to life, larger than before. What you earned while the window was in the tray, and what your history
+  looked, a day at most: point at it, and the trophy comes to life, larger than before. What you earned while the window was in the tray, and what your history
   already shows when you first start, is only the cup with a number
 - **Settings → Notifications → Awards** decides the rest: in the status bar, by a card as before, or not at all. Switch awards off, and they are
   gone from Statistics and the menus too. BoltTorrent goes on counting, so nothing is lost when you switch them on again. The note that a torrent
-  has grown follows the same choice
+  has grown follows the same choice, no longer **Show notifications**
+- Windows: what is under the pointer no longer stays lit, and a note no longer stands still, when the pointer leaves the window quickly over its edge
 - The page you open in a browser can take trackers for new downloads from a list on the web: **Settings → Network → Add trackers from a list on the
   web**. It says how many came and when, or why it failed, and **Load now** fetches the list again
 - **Settings → Privacy → Banned peers** has **Unban all** when there is more than one address. **Undo** bans them all again
