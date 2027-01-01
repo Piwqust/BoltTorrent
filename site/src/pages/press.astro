@@ -1,0 +1,62 @@
+---
+import Sheet from '../layouts/Sheet.astro';
+import { site } from '../data/site';
+import { groups, large, lists } from '../data/press';
+import '../styles/press.css';
+
+const [first, ...others] = large;
+---
+<Sheet title="Reviews, posts and videos" description="What others write about BoltTorrent: reviews, posts on X and Threads, videos on YouTube, and the catalogs that list it, each with a link to where it was said.">
+<div class="p-press">
+  <section class="pr-top" aria-labelledby="h1">
+    <div class="cols">
+      <h1 id="h1">What others write.</h1>
+      <p class="lead pr-lead">Reviews, posts and videos about BoltTorrent, each with a link to where it was said. What was not in English is translated.</p>
+      <figure class="pr-big">
+        <blockquote cite={first.href}><p>{first.lit[0]} <span class="hl" data-lit>{first.lit[1]}</span> {first.lit[2]}</p></blockquote>
+        <figcaption><a href={first.href}><b translate="no">{first.who}</b> <span translate="no">{first.at}</span></a><time>{first.day}</time></figcaption>
+      </figure>
+      <div class="pr-side">
+        {others.map((s) => (
+          <figure>
+            <blockquote cite={s.href}><p>{s.q}</p></blockquote>
+            <figcaption><a href={s.href}><b translate="no">{s.who}</b> <span translate="no">{s.at}</span></a><time>{s.day}</time></figcaption>
+          </figure>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  {groups.map((g) => (
+    <section class="pr-group" id={g.id} aria-labelledby={`h-${g.id}`}>
+      <div class="cols">
+        <h2 class="ink" id={`h-${g.id}`}>{g.t}</h2>
+        <ul class="tile pr-list">
+          {g.items.map((s) => (
+            <li>
+              <p class="pr-who"><a href={s.href} translate="no">{s.who}</a><span class="note" translate="no">{s.at}</span></p>
+              <p class="pr-q">{s.q}</p>
+              <p class="pr-day note"><time>{s.day}</time>{s.by && <span>{s.by}</span>}</p>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  ))}
+
+  <section class="pr-group pr-lists" id="lists" aria-labelledby="h-lists">
+    <div class="cols">
+      <h2 class="ink" id="h-lists">Catalogs</h2>
+      <div class="pr-names">
+        <p class="ink">Some found it by themselves, others we told about it. OSSDrop had it as the tool of the week on 27 December 2026.</p>
+        <ul class="ink" translate="no">{lists.map(([name, href]) => <li><a href={href}>{name}</a></li>)}</ul>
+        <p class="ink">Is something missing here? <a class="more" href={site.links.issues}>Tell us on GitHub</a></p>
+      </div>
+    </div>
+  </section>
+</div>
+</Sheet>
+<script>
+  import { lightMarks } from '../scripts/util';
+  lightMarks();
+</script>

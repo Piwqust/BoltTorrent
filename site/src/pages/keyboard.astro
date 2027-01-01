@@ -11,7 +11,7 @@ let n = 0;
 const groups = keyGroups.map((g) => ({ t: g.t, rows: g.keys.map((k) => ({ d: k.d, id: n, w: combos.windows[n], m: combos.mac[n++] })) }));
 const ctrl = combos.windows.filter((c) => c.mods.join() === 'Control'), withCtrl = ctrl.length;
 ---
-<Sheet title="Keyboard" description={`All ${total} shortcuts of BoltTorrent on a keyboard you can press, for Windows, Linux and the Mac, and a drill of ten questions with a stopwatch.`}>
+<Sheet title="Keyboard shortcuts" description={`All ${total} shortcuts of BoltTorrent on a keyboard you can press, for Windows, Linux and the Mac, and a drill of ten questions with a stopwatch.`}>
   <div class="p-kb" id="p-kb">
     <script is:inline>document.getElementById('p-kb').dataset.os = document.documentElement.dataset.os === 'mac' ? 'mac' : 'windows';</script>
     <section class="kb-top" id="board" aria-labelledby="h1">

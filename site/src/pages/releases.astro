@@ -9,7 +9,7 @@ const change = (n: number) => `${n} ${n === 1 ? 'change' : 'changes'}`;
 const dm = (date: string) => day(date, false).split(' ');
 const feed = `${site.repo}/releases.atom`;
 ---
-<Sheet title="Releases" description={`What each version of BoltTorrent brought: ${changes} changes in ${word(versions.length)} versions, with pictures, films and everything that was fixed.`}>
+<Sheet title="Release notes of every version" description={`What each version of BoltTorrent brought: ${changes} changes in ${word(versions.length)} versions, with pictures, films and everything that was fixed.`}>
   <div class="p-rel" style={`--n:${versions.length}`}>
     <section class="rel-top" aria-labelledby="h1">
       <div class="rel-fig"></div>

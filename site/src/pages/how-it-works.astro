@@ -16,7 +16,7 @@ const own = first.flatMap((f, k) => [f, f + files[k] - 1, ...Array.from({ length
 const orders = [{ t: 'Left alone', list: own }, { t: 'First and last pieces first', list: rest(ends) }, { t: 'Sequential order', list: rest([]) }];
 const ticks = Array.from({ length: 25 }, (_, i) => 60 + i * 10);
 ---
-<Sheet title="How a torrent works" description="A real, small BitTorrent swarm to play with: take the seed out, choose which pieces are asked for first, send a broken one. Then what BoltTorrent does at each step, and what the words mean.">
+<Sheet title="How a torrent works: seeds, peers and pieces" description="A real, small BitTorrent swarm to play with: take the seed out, choose which pieces are asked for first, send a broken one. Then what BoltTorrent does at each step, and what the words mean.">
   <div class="p-how">
     <section class="sw" id="swarm" aria-labelledby="h1">
       <div class="sw-stage">

@@ -100,7 +100,7 @@ export const groups: Group[] = [
   ] },
   { id: 'window', t: 'Window and keyboard', items: [
     'Two looks, each in light and dark, with your own accent, fonts, density and text size',
-    'English, Russian, Portuguese of Brazil, Hungarian, Italian and Chinese, or a language you translate yourself',
+    'English, Russian, French, Italian, Hungarian, Polish, Portuguese of Brazil and Chinese, or a language you translate yourself',
     'A command palette and a key for every action',
     'Settings and commands found in your own words, such as “at night” or “port closed”',
     'A removed torrent comes back with Ctrl+Z, for ten minutes',

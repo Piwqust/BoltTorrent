@@ -1,0 +1,22 @@
+/* What others write: one voice large, two beside it, the rest in tiles of rows */
+.pr-top { padding: 4.5rem 0 1rem; }
+.pr-top h1 { grid-column: 1 / 6; padding-left: var(--pad); margin-left: -.05em; }
+.pr-lead { grid-column: 6 / -1; padding-inline: var(--pad); align-self: end; font-size: 1.25rem; }
+.pr-big { grid-column: 1 / 6; margin-top: 3.5rem; padding: 2rem 2rem 1.75rem; border: 1px solid var(--line); border-radius: var(--r4); background: var(--card); display: flex; flex-direction: column; justify-content: space-between; gap: 3rem; }
+.pr-big blockquote { font-size: 3.5rem; line-height: 1.1; letter-spacing: -.036em; font-weight: 500; } .pr-big p { text-wrap: balance; }
+.pr-big .hl { padding-block: 0; background-size: 0 78%; background-position: 100% 62%; } .pr-big .hl.lit, .js-off .pr-big .hl { background-size: 100% 78%; background-position: 0 62%; }
+.pr-side { grid-column: 6 / -1; margin: 3.5rem 0 0 1rem; display: grid; gap: 1rem; }
+.pr-side figure { padding: 1.5rem 1.75rem 1.375rem; border: 1px solid var(--line); border-radius: var(--r4); background: var(--card); display: flex; flex-direction: column; justify-content: space-between; gap: 2rem; }
+.pr-side blockquote { font-size: 1.5rem; line-height: 1.25; letter-spacing: -.018em; font-weight: 500; }
+.p-press figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem 1rem; font-size: .9375rem; } .p-press figcaption time, .p-press figcaption span { color: var(--grey); } .p-press figcaption b { font-weight: 600; }
+.pr-group { padding-top: 5.5rem; } .pr-group h2 { grid-column: 1 / 3; }
+.pr-list { grid-column: 3 / -1; border-radius: var(--r4); overflow: hidden; }
+.pr-list li { display: grid; grid-template-columns: 1.4fr 3.2fr 1.2fr; gap: 1.5rem; padding: 1.125rem 1.75rem 1.25rem; } .pr-list li + li { border-top: 1px solid var(--line); }
+.pr-who a { font-weight: 600; } .pr-who span, .pr-day span { display: block; } .pr-day { text-align: right; }
+.pr-names { grid-column: 3 / -1; } .pr-names ul { display: flex; flex-wrap: wrap; gap: .35rem 1.75rem; margin: 1.75rem 0; font-size: 1.5rem; line-height: 1.4; letter-spacing: -.014em; } .pr-names > p { max-width: 42rem; }
+.pr-lists { padding-bottom: 6rem; }
+@media (max-width: 860px) {
+  .pr-top { padding-top: 2.5rem; } .pr-top h1, .pr-lead, .pr-big, .pr-side, .pr-group h2, .pr-list, .pr-names { grid-column: 1 / -1; }
+  .pr-lead { margin-top: 1rem; } .pr-big { margin-top: 2rem; gap: 2rem; padding: 1.5rem 1.25rem; } .pr-side figure, .pr-list li { padding-inline: 1.25rem; } .pr-big blockquote { font-size: 2.25rem; } .pr-side { margin: 1rem 0 0; }
+  .pr-group { padding-top: 3.5rem; } .pr-group h2 { margin-bottom: 1.25rem; } .pr-list li { grid-template-columns: 1fr auto; gap: .5rem 1rem; } .pr-q { grid-column: 1 / -1; grid-row: 2; }
+}

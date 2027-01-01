@@ -13,7 +13,7 @@ const seeding = area((s, i) => (s < GONE ? 0.5 + rough(i) * 0.45 : s < AGAIN + 0
 const downloads = area((_, i) => 0.36 + rough(wave.length - 1 - i) * 0.5);
 const pc = (s: number) => `${(s / LONG) * 100}%`;
 ---
-<Sheet title="VPN seeding" description="An extra for people who publish torrents: BoltTorrent seeds them through the VPN adapter you pick, or not at all. Throw the switch and see what happens in that second.">
+<Sheet title="Torrent client with a VPN kill switch" description="BoltTorrent sends your torrents through your VPN, or not at all: when the VPN drops, they wait for it. It connects WireGuard files by itself. Throw the switch and see what happens in that second.">
   <div class="p-vpn">
     <section class="kn" id="switch" aria-labelledby="h1">
       <div class="kn-fig"></div>

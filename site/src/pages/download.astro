@@ -8,7 +8,7 @@ import '../styles/download.css';
 const U = 20, W = SIDE * U * Math.cos(Math.PI / 6), systems = ['windows', 'mac', 'linux'] as const, named = { windows: 'Windows', mac: 'Mac', linux: 'Linux' };
 const eights = (s: string) => s.match(/.{8}/g)!;
 ---
-<Sheet title="Download" description={`BoltTorrent ${site.version} for Windows, Mac and Linux: the installer, the disk images, the AppImage and the packages, their checksums, and what to press at the first start.`}>
+<Sheet title="Download the torrent client for Windows, Mac and Linux" description={`BoltTorrent ${site.version} for Windows, Mac and Linux: the installer, the disk images, the AppImage and the packages, their checksums, and what to press at the first start.`}>
 <div class="p-get">
   <section class="g-take" id="take" aria-labelledby="g-h1">
     <script is:inline>

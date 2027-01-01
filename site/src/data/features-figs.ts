@@ -110,7 +110,7 @@ export const lines: Record<string, Line> = {
   'A log for the program, for each torrent and for each peer': { see: [['journal', '.si-seg']], more: 'debug journal events' },
 
   'Two looks, each in light and dark, with your own accent, fonts, density and text size': { see: [['appearance', '.sg-looks']], more: 'theme colour color skin night mode customise customize' },
-  'English, Russian, Portuguese of Brazil, Hungarian, Italian and Chinese, or a language you translate yourself': { more: 'language translation localization brazilian' },
+  'English, Russian, French, Italian, Hungarian, Polish, Portuguese of Brazil and Chinese, or a language you translate yourself': { more: 'language translation localization brazilian' },
   'Settings and commands found in your own words, such as “at night” or “port closed”': { more: 'search settings ask find option' },
   'A removed torrent comes back with Ctrl+Z, for ten minutes': { more: 'undo restore bring back deleted' },
   'A command palette and a key for every action': { see: [['palette', '.pa-item.pa-at'], ['shortcuts', '.sg-group:first-child .sg-row:first-child']], more: 'shortcuts hotkeys', to: { href: '/keyboard/', t: 'Keyboard' } },

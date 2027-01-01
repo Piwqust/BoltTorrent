@@ -11,7 +11,7 @@ import { find, pieceKey, texts } from '../src/i18n/page.ts';
 import { strings } from '../src/i18n/words.ts';
 
 const root = path.resolve(import.meta.dirname, '..'), dist = path.join(root, 'dist'), langs = ['ru', 'pt', 'zh', 'hu'];
-const pages = ['', 'features', 'how-it-works', 'vpn', 'from-qbittorrent', 'keyboard', 'awards', 'releases', 'help', 'brand', 'download', '404'];
+const pages = ['', 'features', 'how-it-works', 'vpn', 'from-qbittorrent', 'keyboard', 'awards', 'releases', 'help', 'press', 'brand', 'download', '404'];
 const book = (lang) => path.join(root, 'src/i18n', `${lang}.json`), load = (lang) => JSON.parse(readFileSync(book(lang), 'utf8'));
 
 /** Every text of the site once, under the page that has it first */

@@ -1,6 +1,7 @@
 ---
 import Head from '../components/Head.astro';
 import Foot from '../components/Foot.astro';
+import { faq } from '../data/faq';
 import { sheets, site } from '../data/site';
 import { faces, first } from '../i18n/fonts';
 import { inLang, langs, type Lang } from '../i18n/langs';
@@ -17,11 +18,20 @@ const lang = (Astro.currentLocale ?? 'en') as Lang, path = Astro.url.pathname;
 const order = sheets.map((s) => s.href.split('/')[1]).filter(Boolean); // the first page is before them all
 const canonical = new URL(inLang(path, lang), Astro.site).href;
 const image = new URL('/og.png', Astro.site).href;
-const jsonLd = {
-  '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: site.name, description: site.description, url: new URL('/', Astro.site).href,
-  applicationCategory: 'UtilitiesApplication', operatingSystem: 'Windows 10, Windows 11, macOS 13, Linux', softwareVersion: site.version, datePublished: site.released,
-  downloadUrl: new URL('/download/', Astro.site).href, license: site.links.licence, isAccessibleForFree: true, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, image, sameAs: [site.repo],
+// What search engines read besides the page. It is in English, so in the other languages only the first page has it.
+const url = (to: string) => new URL(to, Astro.site).href, here = sheets.find((s) => s.href === path);
+const program = {
+  '@type': 'SoftwareApplication', '@id': `${url('/')}#program`, name: site.name, alternateName: 'Bolt Torrent', description: site.description, url: url('/'),
+  applicationCategory: 'UtilitiesApplication', applicationSubCategory: 'BitTorrent client', operatingSystem: 'Windows 10, Windows 11, macOS 13, Linux', softwareVersion: site.version, datePublished: site.released,
+  downloadUrl: url('/download/'), releaseNotes: url('/releases/'), softwareHelp: { '@type': 'CreativeWork', url: url('/help/') }, license: site.links.licence, isAccessibleForFree: true,
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, image, sameAs: [site.repo],
 };
+const words = (html: string) => html.replace(/<[^>]+>/g, '');
+const jsonLd = { '@context': 'https://schema.org', '@graph': [
+  ...(path === '/' ? [program, { '@type': 'WebSite', name: site.name, url: url('/') }] : []),
+  ...(here && path !== '/' && lang === 'en' ? [{ '@type': 'BreadcrumbList', itemListElement: [{ '@type': 'ListItem', position: 1, name: site.name, item: url('/') }, { '@type': 'ListItem', position: 2, name: here.t, item: canonical }] }] : []),
+  ...(path === '/help/' && lang === 'en' ? [{ '@type': 'FAQPage', mainEntity: faq.flatMap((g) => g.list).map((i) => ({ '@type': 'Question', name: i.q, acceptedAnswer: { '@type': 'Answer', text: words(i.a) } })) }] : []),
+] };
 ---
 <!doctype html>
 <html lang={langs[lang].tag}>
@@ -30,7 +40,8 @@ const jsonLd = {
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>{fullTitle}</title>
     <meta name="description" content={description} />
-    {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={canonical} />}
+    <meta name="robots" content={noindex ? 'noindex' : 'max-image-preview:large, max-snippet:-1'} />
+    {!noindex && <link rel="canonical" href={canonical} />}
     {!noindex && Object.entries(langs).map(([id, l]) => <link rel="alternate" hreflang={l.tag} href={new URL(inLang(path, id as Lang), Astro.site).href} />)}
     {!noindex && <link rel="alternate" hreflang="x-default" href={new URL(path, Astro.site).href} />}
     <meta name="theme-color" content="#eeede8" />
@@ -49,7 +60,7 @@ const jsonLd = {
     <meta name="twitter:card" content="summary_large_image" />
     {first(lang).map((f) => <link rel="preload" href={`/fonts/${f}.woff2`} as="font" type="font/woff2" crossorigin />)}
     <style is:inline set:html={faces[lang]} />
-    {path === '/' && <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />}
+    {!noindex && jsonLd['@graph'].length > 0 && <script type="application/ld+json" set:html={JSON.stringify(jsonLd).replaceAll('<', '\\u003c')} />}
     <script is:inline>
       // Before the first paint: the side of the sheet you chose, and whether there is a script at all
       (function (h) {

@@ -54,6 +54,7 @@ export const sheets: Sheet[] = [
   { id: 'awards', href: '/awards/', t: 'Awards', d: '45 to look at, 19 to find' },
   { id: 'releases', href: '/releases/', t: 'Releases', d: 'What each version brought' },
   { id: 'help', href: '/help/', t: 'Help', d: 'First start, updates, answers', nav: true },
+  { id: 'press', href: '/press/', t: 'Reviews', d: 'What others write about it' },
   { id: 'brand', href: '/brand/', t: 'Brand', d: 'The bolt, the name, the colours' },
   { id: 'download', href: '/download/', t: 'Download', d: 'Every file, checksums, first start' },
 ];
