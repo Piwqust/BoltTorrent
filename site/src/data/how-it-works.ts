@@ -33,16 +33,28 @@ export const look = (text: string) => text.replace(/\[\[(\w+)\|([^\]]+)\]\]/g, (
   return `<a class="word" href="#word-${id}" data-word="${id}">${t}</a>`;
 });
 
-export type Step = { t: string; d: string; more?: string; href?: string; link?: string; fig?: 'order' | 'hash' };
+export type Step = { t: string; d: string; more?: string; href: string; link: string };
+/** The steps that the picture shows, one after the other (scripts/how-it-works/story.ts) */
 export const steps: Step[] = [
   { t: 'You add it', d: 'Drop in a .torrent file or paste a [[magnet|magnet link]]. The link holds only the [[infohash|info hash]], so the list of files comes from the peers first. Then you pick what you want from it.', href: '/features/#adding', link: 'Adding and downloading' },
   { t: 'It finds the others', d: 'It asks the [[tracker|trackers]] named in the torrent and looks in the [[dht|DHT]]. Peers that are connected introduce more of them through [[pex|peer exchange]], and it looks for computers on your home network as well.', href: '/features/#network', link: 'Network and protocol' },
   { t: 'It opens a door', d: 'It asks your router through [[upnp|UPnP or NAT-PMP]] to open a [[port|port]], so that peers can call you too. Encryption can be preferred, required, allowed or off, and [[utp|uTP]] can be switched on beside TCP.', href: '/features/#network', link: 'Network and protocol' },
-  { t: 'It asks for pieces', d: 'Files you gave high priority come first, then the others by name. In each file the first and the last piece go before the rest, which follows from front to back. It does not count which piece is the rarest.', more: '[[sequential|Sequential order]] keeps strictly to the order of the torrent. First and last pieces first does the ends of every file before anything else. What a player is waiting for goes ahead of all of it.', href: '/features/#adding', link: 'Watching while it downloads', fig: 'order' },
-  { t: 'It checks them', d: 'Each [[piece|piece]] is compared with its [[hash|hash]] as soon as it is complete. One that does not match is thrown away and asked for again. An address that sends three bad ones in a row is refused until the next start.', href: '/features/#seeing', link: 'Logs of torrents and peers', fig: 'hash' },
+  { t: 'It asks for pieces', d: 'Files you gave high priority come first, then the others by name. In each file the first and the last piece go before the rest, which follows from front to back. It does not count which piece is the rarest.', more: '[[sequential|Sequential order]] keeps strictly to the order of the torrent. First and last pieces first does the ends of every file before anything else. What a player is waiting for goes ahead of all of it.', href: '/features/#adding', link: 'Watching while it downloads' },
+  { t: 'It checks them', d: 'Each [[piece|piece]] is compared with its [[hash|hash]] as soon as it is complete. One that does not match is thrown away and asked for again. An address that sends three bad ones in a row is refused until the next start.', href: '/features/#seeing', link: 'Logs of torrents and peers' },
   { t: 'It gives them back', d: 'What has been checked goes out to others while the rest is still coming. If you limit the [[slot|upload slots]], they change hands every ten seconds: they go to the peers who gave you the most, and now and then to one picked at random.', href: '/features/#seeding', link: 'Seeding and sharing' },
-  { t: 'It also asks the web', d: 'If the torrent names a [[webseed|web seed]], pieces come from that server too. You can add one yourself.', href: '/features/#network', link: 'Web seeds and HTTP seeds' },
-  { t: 'It can start a swarm', d: 'With [[superseed|super seeding]] on, and all pieces there, it does count who has what: each peer is offered the rarest piece it still lacks.', href: '/features/#seeding', link: 'Super seeding' },
-  { t: 'It keeps private things private', d: 'A [[private|private torrent]] gets no DHT and no peer exchange. Your personal key to a tracker never shows in the window or the log.', href: '/features/#network', link: 'Private torrents' },
-  { t: 'It stops where you say', d: 'By [[ratio|ratio]], by time or by time without upload, for all torrents or for one. Without a limit it goes on giving.', href: '/features/#seeding', link: 'Limits' },
 ];
+/** What comes on top of that; the pictures are in components/Sign.astro */
+export const later: { sign: string; t: string; d: string }[] = [
+  { sign: 'server', t: 'It also asks the web', d: 'If the torrent names a [[webseed|web seed]], pieces come from that server too. You can add one yourself.' },
+  { sign: 'spread', t: 'It can start a swarm', d: 'With [[superseed|super seeding]] on, and all pieces there, each peer is offered the rarest piece it still lacks.' },
+  { sign: 'lock', t: 'It keeps private things private', d: 'A [[private|private torrent]] gets no DHT and no peer exchange. Your key to a tracker never shows in the window or the log.' },
+  { sign: 'stop', t: 'It stops where you say', d: 'By [[ratio|ratio]], by time or by time without upload, for all torrents or for one. Without a limit it goes on giving.' },
+];
+
+/** When the seed leaves at first, in pieces it has given away */
+export const LEAVES = 100;
+/** How many of a hundred swarms finish when the seed leaves after 60, 65, 70 … 300 pieces: trial(1 … 100, order, pieces) of scripts/how-it-works/sim.ts, counted once because it takes ten seconds */
+export const FINISH = {
+  rare: [0, 0, 0, 0, 1, 93, ...Array<number>(43).fill(100)],
+  row: [...Array<number>(39).fill(0), 3, 6, 38, 53, 78, 90, 100, 100, 100, 100],
+};

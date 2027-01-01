@@ -1,152 +1,122 @@
 ---
+// Help: a line of questions that ends at a cure, the list of troubles the program keeps itself, answers with a field, everything it talks to, where the list lives, and how to report a problem.
 import Sheet from '../layouts/Sheet.astro';
-import Window from '../app/Window.astro';
+import Last from '../components/Last.astro';
+import { ic } from '../app/kit';
 import { faq } from '../data/faq';
-import { first, folder, lines, outline, paths, report, troubles, write } from '../data/help';
-import { HOUSE, house } from '../draw/help';
+import { folder, lines, outline, paths, report, troubles, ways, write } from '../data/help';
 import '../styles/help.css';
 
-const all = faq.flatMap((c) => c.list), START = 'wont-download';
-const begin = first.map((id) => all.find((q) => q.id === id)!);
+const START = 'wont-download', all = faq.flatMap((c) => c.list), systems = [['windows', 'Windows'], ['mac', 'Mac'], ['linux', 'Linux']] as const;
+const fixes = [
+  { icon: 'hard-drive', t: 'No room on disk D:', s: '5.8 GB more needed, 307 MB free', acts: ['Move to another disk…', 'Free up space…'] },
+  { icon: 'server-off', t: 'bt2.example.org: the tracker did not answer in time', s: 'On 2 torrents. The other trackers of these torrents answer', acts: ['Remove from all 2', 'Ask again'] },
+  { icon: 'triangle-alert', t: 'Shareware games: the files do not match', s: '2.0 GB of 2.4 GB verified', acts: ['Use existing folder…', 'Check again'] },
+];
 ---
 <Sheet title="Help with slow and stuck torrents" description="Ask a question, or follow a chart to the cure: when BoltTorrent does not start, does not download, is slow, or nobody connects. Then updates, backups, and everything the program talks to.">
-<div class="p-help">
+  <section class="intro mid wrap">
+    <h1>Follow the line to the cure</h1>
+    <p class="lead">Say what is wrong and answer yes or no. Or <a class="lnk" href="#answers">look through the answers</a>.</p>
+  </section>
 
-<section class="cols hp-top" id="ask">
-  <div class="hp-left">
-    <h1 class="ink">Ask, or <br /><span class="hl lit">follow <br />the line.</span></h1>
-    <div class="ink hp-ask" role="search">
-      <label for="hp-words">What is the matter?</label>
-      <input id="hp-words" type="text" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="linux, firewall, backup" />
-      <p class="note" data-said data-live role="status">Or start with one of these.</p>
-      <ul class="hp-found" data-found data-live>
-        {begin.map((q) => <li><a href={`#${q.id}`}>{q.q}</a></li>)}
-      </ul>
-    </div>
-  </div>
-
-  <div class="hp-chart" data-chart>
-    <div class="hp-tabs slides" role="tablist" aria-label="What is wrong">
-      {troubles.map((t) => <a href={`#${t.id}`} id={`tab-${t.id}`} role="tab" aria-controls={t.id} aria-selected={t.id === START ? 'true' : 'false'}><span>{t.t}</span></a>)}
-    </div>
-    <svg class="hp-ink" data-ink aria-hidden="true"><path class="lead" /><path class="edge" /><path class="fill" /></svg>
-    {troubles.map((t) => (
-      <div class:list={['hp-panel', { on: t.id === START }]} id={t.id} role="tabpanel" aria-labelledby={`tab-${t.id}`} data-t={t.t}>
-        <h2 class="ink hp-plain">{t.t}</h2>
-        <ol>
-          {t.forks.map((f, i) => (
-            <li class:list={['hp-fork', i ? 'later' : 'now']} data-out={f.out}>
-              <div class="hp-q" id={`${t.id}-${i}`}><p>{f.q}</p><p class="note">{f.hint}</p></div>
-              <div class="hp-yn" role="group" aria-labelledby={`${t.id}-${i}`}>
-                {(['yes', 'no'] as const).map((a) => <button type="button" class={a === f.out ? 'out' : 'down'} data-a={a} aria-pressed="false" disabled={i > 0}>{a === 'yes' ? 'Yes' : 'No'}</button>)}
+  <section class="wrap hc" id="ask" aria-label="Follow the line to the cure">
+    <div class="hc-tabs" role="tablist" aria-label="What is wrong">{troubles.map((t) => <a href={`#${t.id}`} id={`tab-${t.id}`} role="tab" aria-controls={t.id} aria-selected={t.id === START ? 'true' : 'false'}><Fragment set:html={ic(t.icon, 24)} /><span>{t.t}</span></a>)}</div>
+    <div class="fc hc-card">
+      {troubles.map((t) => (
+        <div class:list={['hc-panel', { on: t.id === START }]} id={t.id} role="tabpanel" aria-labelledby={`tab-${t.id}`} data-t={t.t}>
+          <div class="hc-map" style={`--n:${t.forks.length + 1}`}><svg aria-hidden="true"><path class="hc-rail" /><path class="hc-ink" /></svg>
+            <ol>{[...t.forks, { ...t.end, q: t.end.t }].map((f, i) => <li><button type="button" class="hc-node" disabled aria-label={`Question ${i + 1}`}><span translate="no">{i + 1}</span></button><b>{f.t}</b></li>)}</ol></div>
+          <div class="hc-now">
+            {t.forks.map((f, i) => (
+              <div class:list={['hc-q', { on: !i }]} data-out={f.out}>
+                <div><h2 id={`${t.id}-${i}`}>{f.q}</h2><p>{f.hint}</p></div>
+                <div class="hc-yn" role="group" aria-labelledby={`${t.id}-${i}`}><button type="button" class="btn" data-a="yes">Yes</button><button type="button" class="btn" data-a="no">No</button></div>
               </div>
-              <div class="hp-cure" tabindex="-1"><span class="vh">If {f.out}: </span><b>{f.t}</b> <p set:html={f.d} /></div>
-            </li>
-          ))}
-        </ol>
-        <div class="hp-last"><div class="hp-end" tabindex="-1"><b>{t.end.t}</b> <p set:html={t.end.d} /></div></div>
-      </div>
-    ))}
-    <div class="hp-back ink"><p><button type="button" class="more" data-back disabled>One step back</button> <button type="button" class="more" data-over disabled>Start over</button></p><p class="note by-key"><kbd>Y</kbd> and <kbd>N</kbd> answer, <kbd>Backspace</kbd> goes back</p></div>
-    <p class="vh" role="status" data-loud data-live></p>
-  </div>
-</section>
-
-<section class="sheet hp-fixes" id="fixes">
-  <div class="cols">
-    <div class="ink hp-fixtext">
-      <h2>It keeps such a list itself.</h2>
-      <p>When something needs you, a triangle with a number appears in the title bar. Press it and <b>What to fix</b> opens: one line for each trouble, with the button that ends it.</p>
-      <p><b>Hide</b> puts a line away until you bring it back. When there is nothing to fix, there is no triangle.</p>
-    </div>
-    <div class="hp-shot"><div class="hp-frame"><Window view="fixes" alt="The list What to fix in BoltTorrent: a tracker that did not answer, with Remove from all 2 and Ask again, and a disk without room, with Move to another disk and Open folder" lazy /><i class="mark lit" style={Astro.currentLocale === 'ru' ? 'left:48.8%;top:73%;width:5.9%;height:2.9%' : 'left:48.4%;top:77.5%;width:10.2%;height:2.9%'}></i></div></div>
-  </div>
-</section>
-
-<section class="sheet hp-answers" id="answers">
-  <div class="cols">
-    <h2 class="ink">Answers.</h2>
-    <p class="ink hp-tally"><span data-tally data-live>All {all.length} of them.</span> <button type="button" class="more" data-every>Open all</button></p>
-    {faq.map((c, i) => (
-      <div class:list={['hp-chapter', { top: !i }]} id={c.id}>
-        <h3 class="ink">{c.t}</h3>
-        <div class="hp-list folds">
-          {c.list.map((q) => <details id={q.id}><summary><span class="hl">{q.q}</span></summary><div class="hp-a text" set:html={q.a} /></details>)}
+              <div class="hc-cure" tabindex="-1"><i set:html={ic('check', 24)} /><div><h2>{f.t}</h2>{f.at && <p class="hc-at">{f.at.map((a) => <span>{a}</span>)}</p>}<p class="text" set:html={f.d} /></div></div>
+            ))}
+            <div class="hc-cure hc-end" tabindex="-1"><i set:html={ic('flag', 24)} /><div><h2>{t.end.t}</h2><p class="text" set:html={t.end.d} /></div></div>
+          </div>
         </div>
-      </div>
-    ))}
-    <p class="ink lead hp-none" data-none hidden>No answer here has these words. <span data-ways><a href={write.search}>Search the reports</a>, or <a href={write.ask}>ask on GitHub</a>.</span></p>
-  </div>
-</section>
-
-<section class="sheet hp-talks" id="talks">
-  <div class="cols">
-    <div class="ink hp-talkhead">
-      <h2>Everything it talks to.</h2>
-      <p data-live data-left>As installed, four lines are live beside your torrents.</p>
-    </div>
-    <fieldset class="pair hp-all"><legend>Which lines are live</legend>
-      <label><input type="radio" name="hp-all" value="set" checked /><span>As installed</span></label>
-      <label><input type="radio" name="hp-all" value="on" /><span>All on</span></label>
-      <label><input type="radio" name="hp-all" value="off" /><span>All off</span></label>
-    </fieldset>
-    <div class="hp-house" data-house aria-hidden="true">
-      <svg class="hp-home d" viewBox={HOUSE.view.join(' ')} data-x={HOUSE.x} data-from={HOUSE.from} data-to={HOUSE.to} set:html={house(lines.length + 1)} />
-      <svg class="hp-wires" data-wires></svg>
-    </div>
-    <ul class="hp-lines" data-lines>
-      <li class="fixed on"><span class="hp-solder" aria-hidden="true"><svg viewBox="0 0 96 40"><g class="near"><path class="edge" d="M0 20H96" /><path class="fill" d="M0 20H96" /></g></svg></span><div><b>Your torrents</b><small>While they run</small></div><p>Pieces go to peers and come from them. Trackers are asked who else is there.</p><p class="note">This one has no switch. It is the program.</p></li>
-      {lines.map((l) => (
-        <li class={l.on ? 'on' : ''} data-id={l.id} data-set={l.on ? 'on' : 'off'}>
-          <button type="button" role="switch" aria-checked={l.on ? 'true' : 'false'} aria-label={l.t}>
-            <svg viewBox="0 0 96 40" aria-hidden="true"><g class="near"><path class="wire" d="M0 20H24" /><path class="edge" d="M0 20H24" /><path class="fill" d="M0 20H24" /></g><g class="far"><path class="wire" d="M72 20H96" /><path class="edge" d="M72 20H96" /><path class="fill" d="M72 20H96" /></g><g class="blade"><path class="edge" d="M24 20H72" /><path class="fill" d="M24 20H72" /></g><circle cx="24" cy="20" r="5" /><circle cx="72" cy="20" r="5" /></svg>
-          </button>
-          <div><b data-t>{l.t}</b><small>{l.when}</small></div><p>{l.d}</p><p class="note">{l.off}</p>
-        </li>
       ))}
-    </ul>
-    <p class="ink hp-foot">There is no line for ads, an account or telemetry, because BoltTorrent has none of them. A link you paste is fetched from wherever it points.</p>
-  </div>
-</section>
-
-<section class="sheet hp-folder" id="folder">
-  <div class="cols">
-    <div class="ink hp-where">
-      <h2>Your list lives in one folder.</h2>
-      <p>With your settings, and apart from your downloads. An update does not touch it, and an uninstall leaves it alone.</p>
-      <dl>
-        {([['windows', 'Windows'], ['mac', 'Mac'], ['linux', 'Linux']] as const).map(([os, t]) => <div data-os-row={os}><dt>{t}</dt><dd><code>{paths[os]}</code> <button type="button" class="more" data-copy={paths[os]} aria-label={`Copy the path on ${t}`}>Copy</button></dd></div>)}
-      </dl>
+      <div class="foot"><p class="say hc-keys"><kbd>Y</kbd> and <kbd>N</kbd> answer, <kbd>Backspace</kbd> goes back</p><div class="steps"><button type="button" data-back disabled>One step back</button><button type="button" data-over disabled>Start over</button></div></div>
     </div>
-    <ul class="hp-tree">
-      {folder.map(([name, d]) => <li><code>{name}</code><span>{d}</span></li>)}
-    </ul>
-    <dl class="facts">
+    <p class="vh" role="status" data-loud></p>
+  </section>
+
+  <section class="part" id="fixes">
+    <div class="wrap split hx">
+      <div><h2>It keeps such a list itself</h2><p class="lead">When something needs you, a triangle with a number appears in the title bar. Press it, and each trouble has the button that ends it. When there is nothing to fix, there is no triangle.</p></div>
+      <div class="fc hx-card"><div class="blk">
+        <div class="hx-bar"><b>BoltTorrent</b><span class="hx-tri"><Fragment set:html={ic('triangle-alert', 16, true)} /><b class="num" translate="no">3</b></span></div>
+        <div class="hx-head"><b>What to fix</b><span class="sw"></span></div>
+        <ul>{fixes.map((f) => <li><div><i><span set:html={ic(f.icon, 20)} /><span set:html={ic('check', 20)} /></i><div><b>{f.t}</b><small>{f.s}</small><p>{f.acts.map((a) => <button type="button">{a}</button>)}</p></div></div></li>)}</ul>
+        <p class="hx-none"><Fragment set:html={ic('circle-check', 32)} /><b>Nothing to fix</b></p>
+      </div></div>
+    </div>
+  </section>
+
+  <section class="part" id="answers">
+    <div class="wrap faq">
+      <div class="stays"><h2>Answers</h2>
+        <label class="field ha-field"><Fragment set:html={ic('search', 20)} /><span class="vh">What is the matter?</span><input id="hp-words" type="text" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="linux, firewall, backup" /></label>
+        <p class="ha-said" role="status">{`${all.length} answers`}</p>
+        <ul class="ha-more" hidden></ul>
+        <ul class="ha-chapters">{faq.map((c) => <li><a href={`#${c.id}`}><span>{c.t}</span><small class="num" translate="no">{c.list.length}</small></a></li>)}</ul>
+        <div class="steps"><button type="button" data-every>Open all</button></div></div>
+      <div class="ha-list">
+        {faq.map((c) => <div class="ha-chapter" id={c.id}><h3>{c.t}</h3><div class="folds">{c.list.map((q) => <details id={q.id}><summary>{q.q}</summary><div class="text" set:html={q.a} /></details>)}</div></div>)}
+        <p class="lead text ha-none" hidden>No answer here has these words. <a href={write.search}>Search the reports</a>, or <a href={write.ask}>ask on GitHub</a>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="part" id="talks">
+    <div class="mid wrap"><h2>Everything it talks to</h2><p class="lead">No ads, no account, no telemetry: there is no line to us. Point at one to see what goes there, press it to switch it.</p>
+      <fieldset class="seg"><legend>Which lines are live</legend><label><input type="radio" name="hp-all" value="set" checked /><span>As installed</span></label><label><input type="radio" name="hp-all" value="on" /><span>All on</span></label><label><input type="radio" name="hp-all" value="off" /><span>All off</span></label></fieldset></div>
+    <div class="wrap"><div class="fc hl-card">
+      <div class="hl-map"><canvas aria-hidden="true"></canvas>
+        {[lines.slice(0, 7), lines.slice(7)].map((side, k) => <ul class:list={['hl-side', k && 'right_']}>{side.map((l) => <li data-id={l.id} data-set={l.on ? 'on' : 'off'} data-often={l.often} data-d={l.d} data-off={l.off}><button type="button" role="switch" aria-checked={l.on ? 'true' : 'false'} aria-describedby={`hl-${l.id}`}><Fragment set:html={ic(l.icon, 20)} /><span><b>{l.t}</b><small>{l.when}</small></span><i class="hl-tog"></i></button><p class="vh" id={`hl-${l.id}`}>{l.d} {l.off}</p></li>)}</ul>)}
+        <div class="hl-mid"><div class="hl-peers"><b>Peers and trackers</b><small>of your torrents</small></div><div class="hl-pc"><i set:html={ic('monitor', 32)} /><b>Your computer</b></div><div class="hl-us"><b>Us</b><small>nothing</small></div></div>
+      </div>
+      <div class="hl-foot" ><div><b class="sw hl-t"></b><p class="hl-d"></p></div><p class="hl-off"></p></div>
+    </div>
+    <p class="fine hl-fine">A link you paste is fetched from wherever it points.</p></div>
+  </section>
+
+  <section class="part" id="folder">
+    <div class="wrap split hf">
+      <div><h2>Your list lives in one folder</h2><p class="lead">With your settings, and apart from your downloads. An update does not touch it, and an uninstall leaves it alone.</p>
+        <fieldset class="seg"><legend>Your system</legend>{systems.map(([os, t], i) => <label><input type="radio" name="hf-os" value={os} checked={!i} /><span>{t}</span></label>)}</fieldset>
+        <p class="hf-path"><code translate="no">{paths.windows}</code><button type="button" class="tagb" data-copy={paths.windows}>Copy</button></p></div>
+      <div class="fc hf-tree" translate="no"><ul class="hf-way">{ways.windows.map((d, i) => <li style={`--i:${i}`}><Fragment set:html={ic('folder-open', 20)} /><span>{d}</span></li>)}</ul>
+        <ul class="hf-files">{folder.map(([name, d]) => <li><Fragment set:html={ic(name.includes('.') ? 'file' : 'folder', 20)} /><code>{name}</code><span translate="yes">{d}</span></li>)}</ul></div>
+    </div>
+    <div class="wrap"><dl class="facts hf-facts">
       <div><dt>Open it</dt><dd>Settings, General, BoltTorrent’s data folder, <b>Open</b>.</dd></div>
       <div><dt>Back it up</dt><dd>Settings, General, <b>Export settings…</b> makes one file. Tick Torrents to take the whole list along. Passwords stay out unless you tick them too.</dd></div>
       <div><dt>Move to another computer</dt><dd><b>Import settings…</b> there shows what will change and saves the present settings to a file first. New torrents come in stopped. Your downloads are not in the file: carry them over yourself.</dd></div>
-      <div><dt>Remove it from Windows</dt><dd>Settings, Apps, BoltTorrent, or run the installer again. The folder stays unless you tick <b>Also delete my list and settings</b>. Then it goes to the Recycle Bin.</dd></div>
-      <div><dt>Remove it from a Mac</dt><dd>Quit it with <kbd>⌘Q</kbd> and drag it from Applications to the Trash. The folder stays until you delete it.</dd></div>
-      <div><dt>Remove it from Linux</dt><dd>Delete the AppImage, or remove the package. The folder stays until you delete it.</dd></div>
-    </dl>
-  </div>
-</section>
+      <div data-for-os="windows"><dt>Remove it from Windows</dt><dd>Settings, Apps, BoltTorrent, or run the installer again. The folder stays unless you tick <b>Also delete my list and settings</b>. Then it goes to the Recycle Bin.</dd></div>
+      <div data-for-os="mac"><dt>Remove it from a Mac</dt><dd>Quit it with <kbd>⌘Q</kbd> and drag it from Applications to the Trash. The folder stays until you delete it.</dd></div>
+      <div data-for-os="linux"><dt>Remove it from Linux</dt><dd>Delete the AppImage, or remove the package. The folder stays until you delete it.</dd></div>
+    </dl></div>
+  </section>
 
-<section class="sheet hp-report" id="report">
-  <div class="cols">
-    <div class="ink hp-bad">
-      <h2><span class="hp-struck">“It does not work.”</span></h2>
-      <p>We believe you. With these six things beside it, somebody can find out why.</p>
-      <p class="hp-do"><button type="button" class="btn" data-copy={outline}>Copy as an outline</button><a class="btn solid" href={write.bug}>Report on GitHub</a></p>
-      <p class="note">Look through <a href={write.search}>the reports</a> first, the closed ones too. A question goes to <a href={write.ask}>Discussions</a>. A security problem goes into <a href={write.secret}>a private report</a>, where strangers cannot read it.</p>
+  <section class="part" id="report">
+    <div class="wrap faq">
+      <div class="stays"><h2 class="hr-h"><span>“It does not work.”</span></h2><p>We believe you. With these six things beside it, somebody can find out why.</p>
+        <p class="go hr-go"><a class="btn k" href={write.bug}>Report on GitHub</a><button type="button" class="btn" data-copy={outline}>Copy as an outline</button></p>
+        <p class="fine text">Look through <a href={write.search}>the reports</a> first, the closed ones too. A question goes to <a href={write.ask}>Discussions</a>. A security problem goes into <a href={write.secret}>a private report</a>, where strangers cannot read it.</p></div>
+      <div><ul class="hr">{report.map((r, i) => <li><label for={`hr-${i}`}><input type="checkbox" id={`hr-${i}`} /><i set:html={ic('check', 20)} /><b>{r.t}</b></label><p set:html={r.d} /></li>)}</ul>
+        <p class="hr-n" role="status">Tick what you have.</p></div>
     </div>
-    <dl class="facts">
-      {report.map((r) => <div><dt>{r.t}</dt><dd set:html={r.d} /></div>)}
-    </dl>
-    <p class="ink lead hp-next">If everything works after all, learn <a href="/keyboard/">the shortcuts</a> next.</p>
-  </div>
-</section>
-
-</div>
-<script>import '../scripts/help';</script>
+  </section>
+  <Last t="Everything works after all?" d="Then learn the shortcuts next." to="/keyboard/" says="To the shortcuts" />
 </Sheet>
+<script>
+  import { chart } from '../scripts/help/chart';
+  import { answers } from '../scripts/help/answers';
+  import { copies, fixes, folders, ready } from '../scripts/help/parts';
+  import { talks } from '../scripts/help/talks';
+  const line = chart(); answers(line); fixes(); talks(); folders(); ready(); copies();
+</script>
