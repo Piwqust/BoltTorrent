@@ -85,10 +85,23 @@ pub(crate) fn read_part(bytes: &[u8], bitfield_len: usize) -> Option<(BF, BF)> {
     Some((here, missing))
 }
 
-/// Writes a whole file that is on the disk before it takes its name.
-pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+fn beside(path: &Path) -> PathBuf {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
+    tmp.into()
+}
+
+/// Writes a file that is always there as it was or as it is now: written over in its place it is empty for a moment, and a
+/// run that ends in that moment leaves it so. For what is written often: nothing waits for the disk.
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = beside(path);
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// Writes a whole file that is on the disk before it takes its name.
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let tmp = beside(path);
     let mut file =
         std::fs::File::create(&tmp).with_context(|| format!("error creating {tmp:?}"))?;
     file.write_all(bytes).with_context(|| format!("error writing {tmp:?}"))?;

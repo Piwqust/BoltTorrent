@@ -251,6 +251,10 @@ impl Place {
         for (from, to) in [(self.files(), copy.files()), (self.saved(), copy.saved())] {
             for f in std::fs::read_dir(from).unwrap() {
                 let f = f.unwrap();
+                // On its way to the name it gets in a moment.
+                if f.path().extension().is_some_and(|e| e == "tmp") {
+                    continue;
+                }
                 std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
             }
         }

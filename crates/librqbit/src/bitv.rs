@@ -16,7 +16,7 @@ use tracing::debug_span;
 use crate::{chunk_tracker::Unread, on_demand::OnDemand, spawn_utils::BlockingSpawner};
 
 mod saved;
-pub(crate) use saved::{behind_filename, part_filename, read_part, remove_if_there, write_whole};
+pub(crate) use saved::{behind_filename, part_filename, read_part, remove_if_there, replace, write_whole};
 use saved::{Saved, SavedFile};
 
 /// Brings the data written so far from the system's cache to the disk itself
@@ -342,7 +342,7 @@ impl Flusher {
             return;
         }
         let path = behind_filename(bitv);
-        if let Err(e) = self.spawner.block_in_place_with_semaphore(|| std::fs::write(&path, saved.here())).await {
+        if let Err(e) = self.spawner.block_in_place_with_semaphore(|| replace(&path, saved.here())).await {
             tracing::debug!(?path, "the pieces not saved yet are not noted: {e:#}");
         }
     }
