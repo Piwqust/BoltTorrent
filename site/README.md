@@ -18,7 +18,7 @@ The address the site will live at goes into the build, for the canonical links, 
 SITE_URL=https://example.org npm run build
 ```
 
-It may be a folder of a host, as on GitHub Pages, where the site stands: `SITE_URL=https://piwqust.github.io/BoltTorrent npm run build`. In a page, in
+The site stands at <https://bolttorrent.angleford.co/>, on GitHub Pages. It may also be a folder of a host: `SITE_URL=https://example.org/folder npm run build`. In a page, in
 `src/data` and in a style write addresses from the root as always (`/help/`): `astro.config.mjs` puts the folder into the finished files, and stops
 if it finds one it does not know. A script that asks for an address itself writes `to('/help/')` or `${base}/trophies/…` (`src/i18n/base.ts`).
 The finished site is the branch `gh-pages` of the repository.
@@ -28,11 +28,11 @@ The finished site is the branch `gh-pages` of the repository.
 ```sh
 node scripts/release.mjs     # version, date, file sizes and checksums into src/data/release.json
 node scripts/releases.mjs    # the stories of all versions and their pictures, from docs/releases and CHANGELOG.md
-node scripts/pulse.mjs       # the days of the first page: versions, requests and how long they waited, from GitHub, into src/data/pulse.json
+node scripts/pulse.mjs       # the first page: versions, requests and how long they waited, and the stars, from GitHub, into src/data/pulse.json
 npm run build && npm run words -- numbers    # texts that are new only by their numbers; read what it prints, then npm run words for the rest
 ```
 
-The memory on the first page is measured by hand, beside qBittorrent and Transmission: `memory` in `src/data/inside.ts` says how. The numbers of tests stand in `pulse.json`. Then look at `src/data/home.ts`, `features.ts`, `faq.ts` and `keys.ts`: they are written by hand from the README and the program's page Settings, Shortcuts.
+The memory on the first page is measured by hand, beside qBittorrent and Transmission, and the requests of qBittorrent and the table of other programs are looked up by hand: `src/data/home.ts` says when and how. Then look at `src/data/home.ts`, `features.ts`, `faq.ts` and `keys.ts`: they are written by hand from the README and the program's page Settings, Shortcuts.
 If the program's window has changed, change it in `src/app` too (below).
 
 ## Languages
@@ -48,24 +48,24 @@ by the English text itself and puts the translation in its place. A text without
 * After changing texts: `npm run build`, `npm run words` (what is missing), `npm run words -- todo ru work/ru` (writes it out for a translator),
   `npm run words -- take ru work/ru` (takes the lines back and checks tags and values), `npm run words -- tidy` (throws away what is not used any more).
 * Sizes, dates and figure numbers are turned by rules in `src/i18n/auto.ts`.
-* Its drawn window is Russian on the Russian pages, in the program's own words
+* The drawn window is Russian on the Russian pages, in the program's own words
   (`src/app/russian.json` and the rules in `russian.ts`), and English everywhere else. Where a mark on a figure has to stand elsewhere in the
   Russian window, the data says so: `ru` in `features-figs.ts` and `features-parts.ts`.
-* The next version speaks Brazilian Portuguese too (`languages/pt-BR.po` of the program). When it is out, the Portuguese pages take the window, the names of
-  buttons and the names of the awards from there, and "English and Russian" changes on the first page, in Features and in From qBittorrent.
-* `src/i18n/fonts.ts` says which letters a language is set in; `scripts/fonts.py` cuts the Cyrillic out of the program's Inter.
+* `src/i18n/fonts.ts` holds the faces of Inter for all languages, each with the letters it has, so that a browser takes only what a page needs; `scripts/fonts.py` cuts them
+  out of the program's Inter. Chinese is set in the font of the reader's system.
 * A new language: a line in `src/i18n/langs.ts` and `astro.config.mjs`, an empty `src/i18n/<lang>.json`, its book.
 
 ## Where things are
 
 ```
 src/data/       every fact the pages show
-src/layouts/    Sheet.astro: head, foot, finder, marker, night print
+src/layouts/    Sheet.astro: head, foot, finder
+src/components/ parts of pages: small pictures that move (Sign), living scenes that more than one page has, the end of a page
 src/app/        the program's window, drawn in HTML and CSS: see src/app/README.md
-src/draw/       isometric drawings: the camera and boxes, the bolt, the plates of the page 404, the forest
-src/scripts/    core.ts is on every page; one file or folder for each page's own toy
+src/draw/       the sign of BoltTorrent as numbers, for the page Brand
+src/scripts/    core.ts is on every page, demo.ts makes cards live; one file or folder for each page
 src/i18n/       the languages: the books, the rules, t() for scripts
-src/styles/     tokens.css and base.css for all, one file for each page (always loaded last: astro.config.mjs puts the styles in order)
+src/styles/     tokens.css, base.css and parts.css for all, demo.css and signs.css for living cards, one file for each page (always loaded last: astro.config.mjs puts the styles in order)
 ```
 
 ## Pictures
@@ -81,7 +81,6 @@ src/styles/     tokens.css and base.css for all, one file for each page (always 
 
 | | where | licence |
 |---|---|---|
-| Overused Grotesk | `public/fonts/overused-grotesk-*.woff2` | SIL Open Font License 1.1, `public/fonts/OFL.txt` |
-| Inter and Inter Display, only the letters the drawn window and the Russian pages need | `public/fonts/inter-*.woff2` | SIL Open Font License 1.1, `public/fonts/OFL-Inter.txt` |
+| Inter and Inter Display, only the letters the site needs | `public/fonts/inter-*.woff2` | SIL Open Font License 1.1, `public/fonts/OFL-Inter.txt` |
 | with icons, as the program has them | the sprite `/window/icons.svg` | MIT, `public/licences/with-icons.txt` |
 | lottie-web, plays the awards | bundled into the scripts | MIT, `public/licences/lottie-web.txt` |
