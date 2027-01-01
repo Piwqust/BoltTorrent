@@ -34,7 +34,7 @@ const ahead = async (/** @type {URL} */ dir) => {
 /** Puts the folder of the host before every address in the finished files that starts at the root. Scripts do it themselves: src/i18n/base.ts. */
 const move = async (/** @type {URL} */ dir) => {
   const root = `(?!/|${base.slice(1)}/)`, own = new RegExp(`${site.replaceAll('.', '\\.')}/${root}`, 'g');
-  const inHtml = new RegExp(`(\\s(?:href|src|poster|data-reel|data-svg)=")/${root}`, 'g'), inCss = new RegExp(`url\\((["']?)/${root}`, 'g'), left = new RegExp(`\\s(?!data-have=|data-sheet=)[\\w:-]+="(?:[^"]*, *)?/${root}[^"]*"`);
+  const inHtml = new RegExp(`(\\s(?:href|src|poster|data-film|data-svg)=")/${root}`, 'g'), inCss = new RegExp(`url\\((["']?)/${root}`, 'g'), left = new RegExp(`\\s(?!data-have=|data-sheet=)[\\w:-]+="(?:[^"]*, *)?/${root}[^"]*"`);
   for (const f of await readdir(dir, { recursive: true })) {
     if (!/\.(html|css|xml|txt)$/.test(f)) continue;
     const at = new URL(f.replaceAll('\\', '/'), dir), was = await readFile(at, 'utf8');
