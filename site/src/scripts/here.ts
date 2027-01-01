@@ -13,9 +13,12 @@ export function here() {
   document.body.append(but, box); const room = $('span', but), word = $('b', room), list = $('ol', box); let at = -1, hush = 0;
   const rows = parts.map((p, i) => { const li = document.createElement('li'), a = document.createElement('a'); a.href = p.e.id ? `#${p.e.id}` : '#'; a.textContent = name(p.h); a.addEventListener('click', (e) => { e.preventDefault(); box.close(); const go = () => scrollTo({ top: i ? p.h.getBoundingClientRect().top + scrollY - innerHeight * .16 : 0, behavior: 'instant' }); go(); requestAnimationFrame(() => requestAnimationFrame(go)); if (!still.matches) p.h.animate([{ opacity: 0, translate: '0 1.25rem' }, { opacity: 1, translate: '0 0' }], { duration: 520, easing: OUT }); }); li.append(a); list.append(li); return li; });
   const say = (s: string) => { word.textContent = s; room.style.width = `${Math.min(word.offsetWidth, innerWidth - 96)}px`; clearTimeout(hush); hush = window.setTimeout(() => { room.style.width = '0'; }, 1900); };
+  // where the parts stand is measured only when the page has become longer or shorter, so that scrolling costs nothing
+  let tops: number[] = [], all = 1, last = 0, old = true, ring = ''; new ResizeObserver(() => { old = true; }).observe(document.body); addEventListener('resize', () => { old = true; });
   const look = () => {
-    const all = document.documentElement.scrollHeight - innerHeight, last = parts[parts.length - 1].e.getBoundingClientRect().top; but.style.setProperty('--p', clamp(scrollY / all).toFixed(3)); but.classList.toggle('on', scrollY > innerHeight * .9 && last > innerHeight * .55);
-    let k = 0; parts.forEach((p, i) => { if (p.h.getBoundingClientRect().top < innerHeight * .5) k = i; }); if (k === at) return; const first = at < 0; at = k; rows.forEach((r, i) => { r.classList.toggle('been', i < k); const a = r.firstElementChild!; if (i === k) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); }); if (!first && k) say(name(parts[k].h));
+    const y = scrollY, h = innerHeight; if (old) { old = false; tops = parts.map((p) => p.h.getBoundingClientRect().top + y); last = parts[parts.length - 1].e.getBoundingClientRect().top + y; all = document.documentElement.scrollHeight - h; }
+    const p = clamp(y / all).toFixed(3); if (p !== ring) but.style.setProperty('--p', ring = p); but.classList.toggle('on', y > h * .9 && last - y > h * .55);
+    let k = 0; tops.forEach((t, i) => { if (t - y < h * .5) k = i; }); if (k === at) return; const first = at < 0; at = k; rows.forEach((r, i) => { r.classList.toggle('been', i < k); const a = r.firstElementChild!; if (i === k) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); }); if (!first && k) say(name(parts[k].h));
   };
   let asked = false; addEventListener('scroll', () => { if (asked) return; asked = true; requestAnimationFrame(() => { asked = false; look(); }); }, { passive: true }); look();
 

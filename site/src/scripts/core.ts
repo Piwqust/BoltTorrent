@@ -26,9 +26,9 @@ const bar = () => root.style.setProperty('--bar', innerWidth - root.clientWidth 
 bar(); addEventListener('resize', bar);
 /* The head gets its glass as soon as something goes under it. On a small screen it leaves while one reads on, and the first move upwards brings it back */
 const top = $('.bar'); let was = scrollY, turn = scrollY;
-const ground = () => { const y = scrollY; top.classList.toggle('on', y > 16); if ((y > was) !== (was > turn)) turn = was; if (y < 120) top.classList.remove('away'); else if (y - turn > 24) top.classList.add('away'); else if (turn - y > 12) top.classList.remove('away'); was = y; }; ground(); addEventListener('scroll', ground, { passive: true });
-/* Safari before 16 cannot measure a length by its box, and a drawn window is scaled by it */
-if (!CSS.supports('width: 1cqw')) { const fit = new ResizeObserver((r) => r.forEach((e) => (e.target as HTMLElement).style.setProperty('--fit', String(e.contentRect.width / 1345.6)))), see = () => $$('.win').forEach((w) => fit.observe(w)); see(); new MutationObserver(see).observe(document.body, { childList: true, subtree: true }); }
+const ground = () => { const y = scrollY; if (y > 4) root.classList.add('deep'); top.classList.toggle('on', y > 16); if ((y > was) !== (was > turn)) turn = was; if (y < 120) top.classList.remove('away'); else if (y - turn > 24) top.classList.add('away'); else if (turn - y > 12) top.classList.remove('away'); was = y; }; ground(); addEventListener('scroll', ground, { passive: true });
+/* An older browser (Safari before 17.5 and its like) may not know how to work out how wide a drawn window is, so a script tells it */
+if (!CSS.supports('text-wrap: balance')) { const fit = new ResizeObserver((r) => r.forEach((e) => (e.target as HTMLElement).style.setProperty('--fit', String(e.contentRect.width / 1345.6)))), see = () => $$('.win').forEach((w) => fit.observe(w)); see(); new MutationObserver(see).observe(document.body, { childList: true, subtree: true }); }
 press(); menu(); send(); here(); sign($('#sign'));
 
 /* The finder */
@@ -92,6 +92,9 @@ addEventListener('keydown', (e) => {
   if (typing(e) || document.querySelector('dialog[open]')) return;
   if (e.key === '/') { e.preventDefault(); openFind(); }
 });
+
+/* The rest of the letters comes while nobody waits for it. A browser fetches a cut of the font when it first meets one of its letters, in the middle of scrolling, and then sets the whole page anew */
+addEventListener('load', () => { if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return; setTimeout(() => { for (const w of [400, 500, 600, 700]) void document.fonts.load(`${w} 1em "Inter app"`, root.lang === 'ru' ? 'aü→я' : 'aü→').catch(() => {}); }, 600); });
 
 /* The stars are counted anew once in a visit: GitHub, where this site lives, is asked and nobody else */
 (async () => {
