@@ -71,7 +71,7 @@ const cell = (c: boolean | string | [boolean, string]) => (Array.isArray(c) ? { 
 
       <article class="fc c4" data-scene="find"><h3>Ctrl+P finds everything</h3><p>Ask in your own words. It understands you even when you mistype.</p>
         <div class="blk"><div class="ask"><Fragment set:html={ic('search', 20)} /><span data-t="A command, a setting or a torrent"></span><i></i></div><div class="list"></div></div>
-        <div class="foot"><div class="steps"><button type="button" data-go="0">at night</button><button type="button" data-go="1">pasue</button><button type="button" data-go="2">space</button></div></div></article>
+        <div class="foot"><div class="steps"><button type="button" data-go="0">at night</button><button type="button" data-go="1">pasue</button><button type="button" data-go="2">disk space</button></div></div></article>
     </div>
   </section>
 
@@ -113,7 +113,7 @@ const cell = (c: boolean | string | [boolean, string]) => (Array.isArray(c) ? { 
   <section class="part" id="fast">
     <div class="wrap">
       <div class="top2"><h2>Asked in the morning, out in the evening</h2><p class="lead">Each dot is a request or a bug report from GitHub that is in a version now. Of <span translate="no">{answered.length}</span>, <b class="hl" translate="no">{inDay}</b> were there within a day.</p></div>
-      <div class="race" data-done={JSON.stringify(answered)} data-half={half}><canvas role="img" aria-label="How many hours passed from each request to a version with it: for half of them less than eleven"></canvas><div class="bubble" role="status" translate="no"></div></div>
+      <div class="race" data-done={JSON.stringify(answered).replace(/[<>]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`)} data-half={half}><canvas role="img" aria-label="How many hours passed from each request to a version with it: for half of them less than eleven"></canvas><div class="bubble" role="status" translate="no"></div></div>
       <ul class="vers">{last.map((r) => <li><a class="lit-edge" href={`/releases/#${r.v}`}><b translate="no">{r.v}</b><span>{r.story?.title}</span></a></li>)}</ul>
     </div>
   </section>
