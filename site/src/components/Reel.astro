@@ -1,0 +1,16 @@
+---
+// The films of a version: one large, the names of all beside it. They play one after the other while they are seen (scripts/releases/reel.ts).
+import type { Feature } from '../data/releases';
+import { newAwards, plain } from '../data/releases';
+interface Props { list: Feature[]; eager?: boolean }
+const { list, eager = false } = Astro.props;
+---
+<div class="reel" data-reel>
+  <div class="reel-pic">
+    {list.map((f, k) => f.own
+      ? <ul class:list={['reel-one', 'reel-cups', !k && 'on']} aria-label={plain(f.t)}>{newAwards.map((id) => <li><img src={`/trophies/${id}.webp`} alt="" width="320" height="320" loading="lazy" /></li>)}</ul>
+      : <div class:list={['reel-one', !k && 'on']} data-film={f.film} data-ms={f.ms}><img src={f.src} alt={f.alt?.replaceAll('&quot;', '"')} width={f.w} height={f.h} loading={eager && !k ? 'eager' : 'lazy'} decoding="async" /></div>)}
+    {list.some((f) => f.film) && <button type="button" class="reel-go" aria-pressed="false" aria-label="Play the films"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path class="go_" d="M8 5.200v13.600a.8.8 0 0 0 1.220.680l10.600-6.800a.8.8 0 0 0 0-1.360L9.220 4.520A.8.8 0 0 0 8 5.200z" /><path class="no_" d="M7 5h3.400v14H7zM13.600 5H17v14h-3.400z" /></svg></button>}
+  </div>
+  <ol class="reel-list">{list.map((f, k) => <li class:list={[!k && 'on']}><h3><button type="button" aria-pressed={String(!k) as 'true'} set:html={f.t} /></h3><div><p set:html={f.d} /></div><i class="reel-bar" aria-hidden="true"></i></li>)}</ol>
+</div>

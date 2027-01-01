@@ -1,26 +1,9 @@
-// How the cabinet of /awards/ is filled, and the rulers its trophies stand on in "Put in your numbers".
+// The rulers of /awards/ on which the trophies stand in "Put in your numbers", and what the cloth of the covered ones says.
 // Every rule here is the award's own condition (bolttorrent_services::achievements); 1 TB is 1024 GB there too.
 import { num, t, w } from '../i18n/t';
-import { awards, SECRET, type Award } from './awards';
+import { awards } from './awards';
 
-/** The names of the groups in the program's window. */
-export const groupName: Record<string, string> = { Intake: 'Downloads', Master: 'Mastery' };
-export const nameOf = (g: string) => groupName[g] ?? g;
 export const awardOf = new Map(awards.map((a) => [a.id, a]));
-const of = (g: string) => awards.filter((a) => a.group === g);
-
-/** A part of a shelf: `span` places of the ten, `on` how many stand on them. */
-export type Bay = { t: string; span: number; on: number; list: (Award | null)[]; more?: boolean };
-const bay = (t: string, list: (Award | null)[], span = list.length, more = false): Bay => ({ t, span, on: list.length, list, more });
-const covered = (n: number) => Array<null>(n).fill(null);
-export const bays: Bay[] = [
-  bay('Sharing', of('Sharing').slice(0, 10)),
-  bay('Sharing', of('Sharing').slice(10), 4, true), bay('Network', of('Network')),
-  bay('Downloads', of('Downloads')), bay('Rarity', of('Rarity')),
-  bay('Constancy', of('Constancy')), bay('Night', of('Night')),
-  bay('Mastery', of('Mastery')), bay('Secret', covered(5)),
-  bay('Secret', covered(SECRET - 5), 10, true),
-];
 
 export type Kind = 'n' | 'x' | 'gb' | 'day' | 'night' | 'year';
 /** A ruler: trophies stand at [award, value]. a and b are the values at the two ends of its middle part. */
@@ -86,22 +69,9 @@ export const parse = (r: Ruler, typed: string): number | null => {
   if (r.kind === 'n') v *= /^(k|к|тыс|ezer|千)/.test(u) || (comma && u === 'mil') ? 1000 : /^万/.test(u) ? 10000 : 1;
   return Number.isFinite(v) ? Math.min(v, r.max) : null;
 };
-/** Ticks printed on the ruler between its ends. */
-export const ticks = (r: Ruler): { x: number; long: boolean }[] => {
-  if (r.even) return Array.from({ length: 31 }, (_, i) => ({ x: placeOf(r, i / 10 || 1e-9), long: i % 10 === 0 }));
-  const out: { x: number; long: boolean }[] = [];
-  for (let d = 10 ** Math.floor(Math.log10(r.a)); d <= r.max; d *= 10) for (let n = 1; n < 10; n++) {
-    const v = n * d * (r.kind === 'gb' && d * n >= 1000 ? TB / 1000 : 1);
-    if (v >= r.a * 0.999 && v <= r.max && placeOf(r, v) < 0.995) out.push({ x: placeOf(r, v), long: n === 1 });
-  }
-  return out;
-};
 /** The refusals of the cloth. They speak of the cloth only. */
 export const refusals = [
   w('The cloth stays on.'), w('No.'), w('It is sewn to the base.'), w('That corner is sewn on as well.'), w('Looking is free. Lifting is not offered.'), w('Pull harder. It changes nothing.'),
-  w('The rope is new. The answer is the old one.'), w('Please put the corner back.'), w('We could tell you. We will not.'), w('A question mark is an answer too.'), w('It is not in the source of this page either.'),
-  w('The sign is for you.'), w('The other 18 say the same.'), w('You found the cloth. That part is done.'), w('It has only just been ironed.'), w('Purple suits it. That is all we have to say.'),
-  w('This page has nothing under it but paper.'), w('The rest of it is in the client.'), w('Nineteen tries, one for each. Nineteen times no.'),
-  w('Still no.'), w('The cloth has started to count you.'), w('You may sit down between two tries.'), w('There is no key for this. We looked in the sheet with the keys.'), w('No, thank you.'),
+  w('Please put the corner back.'), w('We could tell you. We will not.'), w('A question mark is an answer too.'), w('It is not in the source of this page either.'), w('The other 18 say the same.'),
+  w('You found the cloth. That part is done.'), w('It has only just been ironed.'), w('Purple suits it. That is all we have to say.'), w('The rest of it is in the client.'), w('Still no.'), w('The cloth has started to count you.'), w('No, thank you.'),
 ];
-export const ROPE = 6, SIGN = 11, ALL = 19;
