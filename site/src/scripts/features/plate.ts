@@ -22,7 +22,7 @@ export function plate(root = $('#fx-plate')) {
   };
   const words = (k: number, jump: boolean) => { const p = parts()[k], say = () => { put(head, t(p.t)); put(text, t(p.d)); high = body.offsetHeight; place(jump); }; if (jump || still.matches) return say(); body.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, fill: 'forwards' }).onfinish = (e) => { say(); (e.target as Animation).cancel(); body.animate([{ opacity: 0, translate: '0 6px' }, { opacity: 1, translate: '0 0' }], { duration: 320, easing: 'cubic-bezier(.22,1,.3,1)' }); }; };
   const show = (k: number, which = parts()[k].part, fresh = false) => {
-    const jump = first || fresh; if (!beam.show(of(look), which, fresh)) return false; const same = k === at; at = k; first = false; $$(`.fx-chips[data-look=${look}] button`, root).forEach((b, i) => b.setAttribute('aria-pressed', String(i === k))); tell.classList.add('on'); if (same && !jump) place(false); else words(k, jump); return true;
+    const jump = first || fresh; if (!beam.show(of(look), which, fresh)) return false; const same = k === at; at = k; first = false; $$(`.fx-chips[data-look=${look}] button`, root).forEach((b, i) => { b.setAttribute('aria-pressed', String(i === k)); if (i === k && narrow.matches) b.parentElement!.scrollTo({ left: b.offsetLeft - innerWidth / 2 + b.offsetWidth / 2, behavior: still.matches ? 'instant' : 'smooth' }); }); tell.classList.add('on'); if (same && !jump) place(false); else words(k, jump); return true;
   };
   const hide = () => { beam.show(of(look)); tell.classList.remove('on'); first = true; }, hold = (s: number) => { wait = s; };
   tell.setAttribute('aria-live', 'off');
