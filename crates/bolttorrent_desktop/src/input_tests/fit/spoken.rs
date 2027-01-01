@@ -28,6 +28,16 @@ fn a_name(text: &str, scene: &Scene) -> bool {
         // A drive, also between two facts of a line.
         || matches!(text.trim_matches([' ', '·']), t if t.ends_with(':') && t.len() == 2)
         || matches!(scene.open(), "news" | "whatsnew")
+        || is_what_a_version_is_called(text)
+}
+
+/// «Quiet awards» stands beside 2.9.5 in Settings as well: it is a part of the version's story, in English and Russian,
+/// and may be made of words the window has too. It comes with the version's own commit, after all the other tests.
+fn is_what_a_version_is_called(text: &str) -> bool {
+    static CALLED: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        bolttorrent_services::update::news::own().into_iter().flat_map(|v| v.tagline).filter(|t| !t.is_empty()).collect()
+    });
+    CALLED.iter().any(|t| t == text)
 }
 
 /// `text` without what stands in the marks. A sentence that is shown in parts has lost one of them.
