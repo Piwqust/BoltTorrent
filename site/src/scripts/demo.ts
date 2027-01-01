@@ -73,7 +73,7 @@ export function calm(near: Element | null, fn: () => void) {
   const next = () => { const f = queue.shift(); if (!f) { working = false; return; } f(); idle(next); }; idle(next);
 }
 /** A card never becomes lower than it has been, so that nothing below it jumps while its story goes on. Another width begins anew */
-const steady = (e: HTMLElement) => { let w = 0, h = 0; new ResizeObserver(() => requestAnimationFrame(() => { if (e.offsetWidth !== w) { w = e.offsetWidth; h = 0; e.style.minHeight = ''; } const now = e.offsetHeight; if (now > h + .5) { h = now; e.style.minHeight = `${now}px`; } })).observe(e); };
+const steady = (e: HTMLElement) => { let w = 0, h = 0, n = 0; const o = new ResizeObserver(() => requestAnimationFrame(() => { if (e.offsetWidth !== w) { w = e.offsetWidth; h = n = 0; e.style.minHeight = ''; } const now = e.offsetHeight; if (now > h + .5) { if (++n > 8) { e.style.minHeight = ''; o.disconnect(); return; } h = now; e.style.minHeight = `${now}px`; } })); o.observe(e); }; // a card that only ever grows feeds on itself: it is left alone
 
 export interface Demo { card: HTMLElement; seen: boolean; /** Does it in so many seconds of the card's own clock */ later(s: number, fn: () => void): void; clear(): void; /** Lights the button of what is going on */ mark(k: string): void; again(after?: number): void; taken: boolean }
 interface Play { /** The whole story, again and again: it ends with d.later(…, () => d.again(0)) */ auto(): void; /** What a button [data-go] does */ go?(k: string, b: HTMLElement): void; frame?(dt: number): void; /** How it stands when nothing may move */ still?(): void; /** Seconds until it goes on by itself after a press */ rest?: number }

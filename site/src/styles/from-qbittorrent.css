@@ -36,4 +36,5 @@
 @media (max-width: 380px) { .ends { padding: .75rem; font-size: 14px; } .ends i { width: 28px; height: 28px; } }
 @media (max-width: 480px) { .li .foot .btn { padding-inline: .5rem; font-size: 1rem; } .li .foot .go { flex-wrap: wrap; } }
 @media (max-width: 380px) { .li .foot .btn { flex-basis: 100%; } }
+@media (max-width: 380px) { .li-h { gap: .5rem; } .li-h .sw { font-size: 13px; } }
 }

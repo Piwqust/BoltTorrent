@@ -68,7 +68,7 @@ function look() {
     }
   }
   if (!hits.length) { const p = document.createElement('p'); p.className = 'find-none'; p.textContent = t('Nothing on this site has these words. Try fewer of them, or ask on GitHub.'); list.append(p); }
-  at = -1; point(0); list.scrollTop = 0;
+  mark.style.opacity = shown.length ? '1' : '0'; at = -1; point(0); list.scrollTop = 0;
 }
 function point(k: number, scroll = true) {
   if (!shown.length || k === at) return;

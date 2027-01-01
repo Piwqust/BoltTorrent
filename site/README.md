@@ -76,6 +76,8 @@ src/styles/     tokens.css, base.css and parts.css for all, demo.css and signs.c
 * `scripts/trophies.mjs` copies the awards that are no secret out of the program and draws a still of each.
 * `scripts/og.mjs` takes `public/og.png`, the picture a link to the site shows.
 * `scripts/look.mjs` photographs a page at chosen places, for a check by eye.
+* `scripts/fits.mjs` opens the built site in eighteen sizes, from an iPhone SE to a 4K screen, and names what is cut off, runs out of the screen or is too small for a finger.
+* `scripts/css.mjs` is part of the build: it turns the styles into what Safari 15.4, Chrome 105 and Firefox 121 understand (`@scope` is written out, px become rem).
 
 ## What is not ours
 

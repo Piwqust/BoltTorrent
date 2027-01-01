@@ -38,4 +38,5 @@
 :is(#versions, #next) { content-visibility: auto; contain-intrinsic-size: auto var(--tall); } #versions { --tall: 117.312rem; } #next { --tall: 58rem; }
 @media (max-width: 1100px) { #versions { --tall: 125.688rem; } #next { --tall: 60.375rem; } }
 @media (max-width: 720px) { #versions { --tall: 148.75rem; } #next { --tall: 95.75rem; } }
+@media (min-width: 721px) and (max-width: 1100px) { .rl-read { min-height: 12rem; } }
 }

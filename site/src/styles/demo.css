@@ -38,4 +38,5 @@
 @media(max-width:760px){[data-scene="disk"] .state{min-height:52px}[data-scene="disk"] .state>span{white-space:normal}}
 @media(max-width:760px){.lane .n .sw>span{white-space:normal}[data-scene="slow"] .left,[data-scene="disk"] .top .num{white-space:normal;text-align:right;line-height:1.25}}
 @media(max-width:380px){.lane{grid-template-columns:minmax(0,1fr) 92px;padding-inline:12px}.lane .n .sw{font-size:14px}}
+@media(min-width:761px) and (max-width:1000px){[data-scene="slow"] .left{white-space:normal;text-align:right;line-height:1.25}}
 }

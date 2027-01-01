@@ -8,7 +8,7 @@ The site looks like the program: flat dark cards, rounded corners, Inter, one le
 works by itself**: it goes through its real states with the program's own words, and buttons under it let the visitor do the same. Nobody
 has to read how a thing works, they see it and try it.
 
-The owner has refused, and it must not come back: anything in 3D or isometric, a camera that flies, dark glass, comic rays, loud light
+The owner has refused, and it must not come back: anything in 3D or isometric, a camera that flies, comic rays, loud light
 pages, condensed or serif type, features dressed up as rows of a torrent list, the usual fade-in of every block while one scrolls.
 
 ## Colours (`src/styles/tokens.css`)
@@ -19,6 +19,33 @@ pages, condensed or serif type, features dressed up as rows of a torrent list, t
   small button. Two or three lemon things on a screen are enough.
 * `--amber` says **it waits**. `--red` says that something is wrong. Nothing else has a colour.
 * The site has a dark side only. The drawn window of the program may be in any of its themes.
+
+## Glass
+
+What floats over the page is of glass, and nothing else is: the plate under the head, the menus, the finder, the sheet of a phone, notes that follow the
+pointer, a thing that stays at the top while a list goes by under it. `--glass` (small things) or `--glass-2` (large ones) with `--blur` and the rim `--rim`.
+A card, a button or a block of the program is never of glass. Who asks the system for less transparency gets solid grounds, all in `tokens.css`.
+
+Depth has one more use: while one reads on, the words of the first screen sink behind what comes up and go out of focus (`sinks` in `base.css`), and a page
+that is left goes out of focus before the next comes into it. That is all: nothing else on a page is blurred.
+
+## Every screen
+
+A page is made for a width of 320 px to a 4K screen, a finger and a pointer, Safari 15.4, Chrome 105 and Firefox 121 and everything newer.
+
+* Widths: 1240 (the pages of the head go into a menu), 1100 (cards two in a row), 860, 720 (one column), 380 (the smallest phones). Above 2400 the whole page grows
+  (`tokens.css`), so sizes are written in rem or px and become rem (`scripts/css.mjs`).
+* A phone cannot run the program: `data-device="phone"` turns the download into "Send it to my computer" (`.send`), and `.only-phone` / `.no-phone` change words.
+* A drawn window on a phone is larger than the screen and is moved with a finger (`.pan`); never the whole window shrunk until nobody can read it.
+* What can be pressed is 40 px tall for a finger (`@media (pointer: coarse)`), and nothing is shown only to a pointer that hovers.
+* A line that may be longer in another language breaks (`.sw` does it by itself), and a card never becomes lower while its story goes on (`steady` in `demo.ts`).
+* `node scripts/fits.mjs` after a change of words or layout, with `ru,hu,pt,zh` too.
+
+## Speed
+
+* The first picture needs no script: what is seen at once is in the HTML and comes in by CSS alone. Nothing may move when the scripts arrive: a place that they fill is kept.
+* What is further down is got ready when the browser is idle (`calm` in `demo.ts`), and long parts are not laid out until they come near (`content-visibility`).
+* Only `transform`, `opacity` and `filter` move. Every clock stands while its card is not seen.
 
 ## Type
 
