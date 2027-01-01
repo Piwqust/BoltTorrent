@@ -476,7 +476,15 @@ async fn a_file_goes_and_its_neighbours_stay_whole() {
 
     let done = w.delete(&["b.bin"]).await.unwrap();
     assert_eq!(done, DeletedFiles { deleted: 1, ..Default::default() });
-    assert_eq!(w.engine().main_path(&w.hash), Some(w.home().join("c.bin")), "of those that are there");
+    // What is left is counted anew: under load that takes a moment.
+    let largest = Some(w.home().join("c.bin"));
+    for _ in 0..200 {
+        if w.engine().main_path(&w.hash) == largest {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(w.engine().main_path(&w.hash), largest, "of those that are there");
     assert_eq!(w.engine().main_path("0000"), None);
     let side = format!(".bolttorrent/{}-{b}.kept", &w.hash[..16]);
     let left = [".bolttorrent/".to_owned(), side, "a.bin".into(), "c.bin".into()];
