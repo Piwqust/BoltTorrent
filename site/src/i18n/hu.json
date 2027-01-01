@@ -3377,5 +3377,7 @@
  "The server for ARM, 15.1 MB": "A szerver ARM-ra, 15,1 MB",
  "What each version of BoltTorrent brought: 533 changes in 17 versions, with pictures, films and everything that was fixed.": "Mit hozott a BoltTorrent minden verziója: 533 változás 17 verzióban, képekkel, filmekkel és minden javítással.",
  "<1>533 changes</1> <2/>in 17 versions.": "<1>533 változás</1> <2/>17 verzióban.",
- "<1>One sheet for each change. Pull one out to read it; the <2>black</2><3>grey</3> ones are fixes. </1>The newest version is <4>2.9.5</4>, of 1 January 2027.": "<1>Minden változás egy lap. Húzz ki egyet, és elolvashatod; a <2>feketék</2><3>szürkék</3> a javítások. </1>A legújabb verzió a <4>2.9.5</4>, 2027. január 1-jéről."
+ "<1>One sheet for each change. Pull one out to read it; the <2>black</2><3>grey</3> ones are fixes. </1>The newest version is <4>2.9.5</4>, of 1 January 2027.": "<1>Minden változás egy lap. Húzz ki egyet, és elolvashatod; a <2>feketék</2><3>szürkék</3> a javítások. </1>A legújabb verzió a <4>2.9.5</4>, 2027. január 1-jéről.",
+ "disk space": "lemezhely",
+ "A modern torrent client with a VPN inside, for Windows, Mac and Linux, and its window beside the words: the download speed with a graph, the queue and a list of eight torrents": "Modern torrentkliens beépített VPN-nel, Windowsra, Macre és Linuxra, és az ablaka a szöveg mellett: a letöltési sebesség grafikonnal, a sor és egy nyolc torrentből álló lista"
 }

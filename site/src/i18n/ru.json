@@ -4830,5 +4830,6 @@
  "BoltTorrent runs on a router. The server without a window also comes as one file that needs nothing else on the system, for 64-bit ARM and x86-64. Start it from a USB drive and manage it in the browser: <1>how</1>": "BoltTorrent работает на роутере. Сервер без окна теперь есть и одним файлом, которому в системе больше ничего не нужно, для 64-битных ARM и x86-64. Запустите его с флешки и управляйте из браузера: <1>как это сделать, по-английски</1>",
  "The page you open in a browser can take trackers for new downloads from a list on the web: <1>Settings → Network → Add trackers from a list on the web</1>. It says how many came and when, or why it failed, and <2>Load now</2> fetches the list again": "На странице в браузере можно указать ссылку на список трекеров для новых загрузок: <1>«Настройки → Сеть → Добавлять трекеры из списка по ссылке»</1>. Там же видно, сколько трекеров пришло и когда или почему не вышло, а <2>«Загрузить сейчас»</2> скачивает список заново",
  "MB/s": "МБ/с",
- "disk space": "место на диске"
+ "disk space": "место на диске",
+ "A modern torrent client with a VPN inside, for Windows, Mac and Linux, and its window beside the words: the download speed with a graph, the queue and a list of eight torrents": "Современный торрент-клиент с VPN внутри, для Windows, Mac и Linux, и его окно рядом со словами: скорость загрузки с графиком, очередь и список из восьми торрентов"
 }
