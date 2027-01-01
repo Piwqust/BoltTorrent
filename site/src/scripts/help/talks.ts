@@ -1,0 +1,29 @@
+// Everything the program talks to. A line with dots on it is live, a broken one is switched off, and the one to us does not exist. What is pointed at lights its line and says what goes there.
+import { t } from '../../i18n/t';
+import { $, $$, LEMON, Spring, clamp, demo, inside, lerp, put, sized, soft, swap } from '../demo';
+import { dice } from '../how-it-works/sim';
+
+type P = [number, number];
+export function talks(root = $('#talks')) {
+  const card = $('.hl-card', root), map = $('.hl-map', root), cv = $<HTMLCanvasElement>('canvas', map), pc = $('.hl-pc', map), peers = $('.hl-peers', map), us = $('.hl-us', map), all = $$<HTMLInputElement>('[name=hp-all]', root), name = $('.hl-t', root), what = $('.hl-d', root), how = $('.hl-off', root), r = dice(4);
+  const rows = $$('.hl-side li', map).map((e, i) => ({ e, b: $('button', e), right: !!e.closest('.right_'), on: e.dataset.set === 'on', often: Number(e.dataset.often), q: new Spring(e.dataset.set === 'on' ? 1 : 0, 90, 1), hot: new Spring(0, 160, 1), a: [0, 0] as P, z: [0, 0] as P, dots: [] as { u: number; back: boolean }[], next: r() * 2 + i * .1 })); let g: CanvasRenderingContext2D, W = 0, H = 0, thin = false, at = -1, mine = false, T = 0, k0 = 0;
+  const fit = () => { [g, W, H] = sized(cv); thin = W < 760; const c = inside(pc, map); rows.forEach((x, i) => { const b = inside(x.b, map), side = x.right ? 1 : 0, n = i % 7; if (thin) { x.a = [b.x, b.y + b.h / 2]; x.z = [c.x + 26, c.y + c.h]; } else { x.a = [side ? b.x : b.x + b.w, b.y + b.h / 2]; x.z = [side ? c.x + c.w : c.x, c.y + c.h * (.16 + n * .68 / 6)]; } }); };
+  const on = (x: typeof rows[number], u: number): P => (thin ? (u < .88 ? [x.z[0], lerp(x.z[1], x.a[1], u / .88)] : [lerp(x.z[0], x.a[0], (u - .88) / .12), x.a[1]]) : [lerp(x.z[0], x.a[0], u), lerp(x.z[1], x.a[1], soft(u))]);
+  const tell = () => { const n = rows.filter((x) => x.on).length, set = rows.every((x) => x.on === (x.e.dataset.set === 'on')), kind = set ? 'set' : !n ? 'off' : n === rows.length ? 'on' : ''; all.forEach((a) => { if (a.checked !== (a.value === kind)) { a.checked = a.value === kind; } }); return n; };
+  const point = (i: number) => { at = i; rows.forEach((x, k) => { x.hot.to = k === i ? 1 : 0; x.e.classList.toggle('hot_', k === i); }); const x = rows[i]; if (x) { swap(name, `${$('b', x.e).textContent}`); put(what, x.e.dataset.d!); put(how, x.e.dataset.off!); return; } const n = tell(); swap(name, n ? t('{n} line is live beside your torrents | {n} lines are live beside your torrents', { n }) : t('Only the peers and trackers of your torrents are left')); put(what, t('Pieces go to peers and come from them. Trackers are asked who else is there.')); put(how, t('That one has no switch. It is the program.')); };
+  const turn = (x: typeof rows[number], o: boolean) => { x.on = o; x.q.to = o ? 1 : 0; x.b.setAttribute('aria-checked', String(o)); if (!o) x.dots = []; else x.next = 0; };
+  const line = (p: (u: number) => P, c: string, a: number, w: number, until = 1, dash: number[] = []) => { if (a < .01 || until <= 0) return; g.globalAlpha = a; g.strokeStyle = c; g.lineWidth = w; g.setLineDash(dash); g.beginPath(); for (let k = 0; k <= 40; k++) g.lineTo(...p(k / 40 * until)); g.stroke(); g.setLineDash([]); }, dot = ([x, y]: P, c: string, a: number, z = 3.8) => { g.globalAlpha = a; g.fillStyle = c; g.beginPath(); g.arc(x, y, z, 0, 7); g.fill(); };
+  const d = demo(card, () => ({
+    auto() { const order = [0, 1, 2, 3, 4, 5, 8]; point(order[k0++ % order.length]); d!.again(3.6); }, rest: 9,
+    frame(dt) {
+      T += dt; g.clearRect(0, 0, W, H); const c = inside(pc, map), p = inside(peers, map), u = inside(us, map), x0 = c.x + c.w / 2;
+      for (const x of rows) { const q = x.q.step(dt), h = x.hot.step(dt), way = (v: number) => on(x, v); line(way, '#fff', lerp(.09, .3, h) * (1 - q * .6), 1.5, 1, [3, 7]); line(way, LEMON, lerp(.3, .95, h), lerp(1.75, 2.5, h), q); if (x.on) { x.next -= dt * (1 + 2 * h); if (x.next <= 0) { x.next = (.7 + r() * .6) / x.often; x.dots.push({ u: 0, back: false }); } } for (const o of [...x.dots]) { o.u += dt * .75; if (o.u > 1) { if (o.back || thin) { x.dots.splice(x.dots.indexOf(o), 1); continue; } o.back = true; o.u = 0; } dot(way(o.back ? 1 - o.u : o.u), o.back ? '#ececee' : LEMON, clamp(Math.min(o.u, 1 - o.u) * 9), 4); } }
+      if (!thin) { for (const k of [-1, 1]) { const way = (v: number): P => [x0 + k * 9, lerp(c.y, p.y + p.h, v)]; line(way, LEMON, .45, 2); for (let n = 0; n < 2; n++) { const v = (T * .8 + n / 2 + (k > 0 ? .25 : 0)) % 1; dot(way(k > 0 ? v : 1 - v), k > 0 ? LEMON : '#ececee', clamp(Math.min(v, 1 - v) * 7), 4); } } const a = c.y + c.h, b = u.y; line((v) => [x0, lerp(a, a + (b - a) * .3, v)], '#fff', .2, 1.5, 1, [3, 6]); line((v) => [x0, lerp(a + (b - a) * .7, b, v)], '#fff', .2, 1.5, 1, [3, 6]); g.globalAlpha = .75; g.strokeStyle = '#a8a9b0'; g.lineWidth = 2; g.lineCap = 'round'; const m = (a + b) / 2; g.beginPath(); g.moveTo(x0 - 6, m - 6); g.lineTo(x0 + 6, m + 6); g.moveTo(x0 + 6, m - 6); g.lineTo(x0 - 6, m + 6); g.stroke(); g.lineCap = 'butt'; } g.globalAlpha = 1;
+    },
+  }), { delay: 1.2 })!;
+  const take = () => { mine = true; d.clear(); };
+  rows.forEach((x, i) => { x.b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'touch') return; take(); point(i); }); x.b.addEventListener('focus', () => { if (x.b.matches(':focus-visible')) { take(); point(i); } }); x.b.addEventListener('click', () => { take(); turn(x, !x.on); tell(); point(i); }); });
+  map.addEventListener('pointerleave', () => { if (mine && at >= 0) { point(-1); d.again(6); } });
+  all.forEach((a) => a.addEventListener('change', () => { take(); rows.forEach((x, i) => setTimeout(() => turn(x, a.value === 'on' || (a.value === 'set' && x.e.dataset.set === 'on')), i % 7 * 35)); setTimeout(() => point(-1), 280); d.again(8); }));
+  fit(); new ResizeObserver(fit).observe(map); document.fonts.ready.then(fit); point(-1);
+}
