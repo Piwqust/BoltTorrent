@@ -32,8 +32,9 @@ const cell = (c: boolean | string | [boolean, string]) => (Array.isArray(c) ? { 
     <h1><span><i>A modern</i></span> <span><i>torrent client</i></span></h1>
     <p class="lead">A VPN inside, and what people have asked other clients for since 2012.</p>
     <Get other="#get" />
-    <p class="fine"><a href="/releases/">{`Version ${site.version} came out on ${site.releasedWords}.`}</a> Free, no ads, no account, open source.</p>
-    <div class="stage" id="first"><Window view="tablo" class="win-g" alt="The window of BoltTorrent: the speeds and the queue in tiles, a list of torrents, and the details of one beside it" /><div class="drop"><span><Fragment set:html={ic('file-down', 24)} /><span>Let go, and the download starts</span></span></div></div>
+    <p class="fine only-phone">It runs on a computer: Windows, Mac or Linux.</p>
+    <p class="fine no-phone"><a href="/releases/">{`Version ${site.version} came out on ${site.releasedWords}.`}</a> Free, no ads, no account, open source.</p>
+    <div class="stage" id="first"><div class="pan"><Window view="tablo" class="win-g" alt="The window of BoltTorrent: the speeds and the queue in tiles, a list of torrents, and the details of one beside it" /></div><div class="drop"><span><Fragment set:html={ic('file-down', 24)} /><span>Let go, and the download starts</span></span></div></div>
     <div class="fly" aria-hidden="true" translate="no"><i set:html={ic('file-down', 26)} />sintel.torrent</div>
   </section>
 
@@ -77,7 +78,7 @@ const cell = (c: boolean | string | [boolean, string]) => (Array.isArray(c) ? { 
 
   <section class="part" id="look">
     <div class="mid wrap"><h2>A new look or the one you know</h2><p class="lead">Tablo shows what matters in large figures. Classic has the menus, the sidebar and the dense table of qBittorrent.</p><div class="seg"><button type="button" aria-pressed="true" data-v="tablo">Tablo</button><button type="button" aria-pressed="false" data-v="classic">Classic</button></div></div>
-    <div class="stage wrap"><div class="face on" data-v="tablo"></div><div class="face" data-v="classic"><Window view="classic" side="dark" alt="The same list in the look Classic: a menu, a sidebar with filters, a dense table, and the details below it" /></div><div class="ghosts" aria-hidden="true"></div></div>
+    <div class="stage wrap"><div class="pan"><div class="face on" data-v="tablo"></div><div class="face" data-v="classic"><Window view="classic" side="dark" alt="The same list in the look Classic: a menu, a sidebar with filters, a dense table, and the details below it" /></div><div class="ghosts" aria-hidden="true"></div></div></div>
     <div class="skins wrap" role="group" aria-label="Themes" data-themes={JSON.stringify(themes.map(({ id, look, dark, c }) => ({ id, look, dark, c })))}>{themes.map((t) => <button type="button" data-skin={t.id} data-look={t.look} hidden={t.look === 'classic'} aria-pressed="false" style={`--a:${t.c.bg};--b:${t.c.k};--c:${t.c.text}`}><i></i><span>{t.name}</span></button>)}</div>
   </section>
 
@@ -167,5 +168,7 @@ const cell = (c: boolean | string | [boolean, string]) => (Array.isArray(c) ? { 
   import { move } from '../scripts/scenes/move';
   import { vpn } from '../scripts/scenes/vpn';
   import { signs } from '../scripts/signs';
-  const twin = hero(); vpn(); cards(); looks(twin); asks(); move(); away(); race(); sleep(); signs();
+  import { calm } from '../scripts/demo';
+  const twin = hero(), at = (id: string, fn: () => void) => calm(document.getElementById(id), fn);
+  vpn(); cards(); at('look', () => looks(twin)); at('asks', asks); move(); away(); at('fast', race); at('mem', sleep); signs();
 </script>

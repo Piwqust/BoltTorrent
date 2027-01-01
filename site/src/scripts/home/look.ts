@@ -4,8 +4,9 @@ import { $, $$, OUT, arrive, inside, loopSeen, still, wait } from '../demo';
 
 type Look = 'tablo' | 'classic'; interface Theme { id: string; look: Look; dark: boolean; c: Record<string, string> }
 export function looks(twin: HTMLElement) {
-  const look = $('#look'), stage = $('.stage', look), A = $('[data-v=tablo]', stage), B = $('[data-v=classic]', stage), ghosts = $('.ghosts', stage), skins = $('.skins', look), themes: Theme[] = JSON.parse(skins.dataset.themes!), frame = document.createElement('div'); frame.className = 'win'; frame.append(twin); A.append(frame);
-  const win = new Puppet(twin), of = { tablo: A, classic: B }, by = (id: string) => themes.find((x) => x.id === id)!; loopSeen(stage, (dt) => win.step(dt)); $('.app', B).inert = true;
+  // on a phone the window is wider than the screen and is moved with a finger: all that flies is measured inside it
+  const look = $('#look'), box = $('.stage', look), stage = $('.pan', box), A = $('[data-v=tablo]', stage), B = $('[data-v=classic]', stage), ghosts = $('.ghosts', stage), skins = $('.skins', look), themes: Theme[] = JSON.parse(skins.dataset.themes!), frame = document.createElement('div'); frame.className = 'win'; frame.append(twin); A.append(frame);
+  const win = new Puppet(twin), of = { tablo: A, classic: B }, by = (id: string) => themes.find((x) => x.id === id)!; loopSeen(box, (dt) => win.step(dt)); $('.app', B).inert = true;
   const dress = (app: HTMLElement, { look: kind, dark, c }: Theme) => { delete app.dataset.tone; app.dataset.side = dark ? 'dark' : 'light'; for (const [k, v] of Object.entries({ ...c, select: c.k, tint: `color-mix(in srgb, ${c.k} ${dark ? 15 : 13}%, ${dark ? 'transparent' : '#fff'})`, 'tint-ink': dark ? c.k : `color-mix(in srgb, ${c.k} 75%, #000)`, ...(kind === 'classic' ? { 'blue-text': c.blue } : {}) })) app.style.setProperty(`--${k}`, v); };
   const on: Record<Look, Theme> = { tablo: by('night'), classic: by('classic-dark') }; let kind: Look = 'tablo', busy = false, tour = true; dress(twin, on.tablo); dress($('.app', B), on.classic);
   const buttons = $$<HTMLButtonElement>('button', skins), sample = (id: string) => $(`[data-skin="${id}"] i`, skins), samples = (come = true) => { const mine = buttons.filter((b) => { b.hidden = b.dataset.look !== kind; b.setAttribute('aria-pressed', String(b.dataset.skin === on[kind].id)); return !b.hidden; }); if (come && !still.matches) mine.forEach((b, i) => b.animate([{ opacity: 0, translate: '0 14px' }, { opacity: 1, translate: '0 0' }], { duration: 480, delay: i * 35, easing: OUT, fill: 'backwards' })); }; samples(false);
@@ -27,5 +28,5 @@ export function looks(twin: HTMLElement) {
   };
   $$('.seg button', look).forEach((b) => b.addEventListener('click', () => { tour = false; if (busy || b.getAttribute('aria-pressed') === 'true') return; $$('.seg button', look).forEach((x) => x.setAttribute('aria-pressed', String(x === b))); kind = b.dataset.v as Look; void fly(of[kind]); samples(); }));
   // by itself it shows three of them, until somebody presses something
-  arrive(stage, async () => { if (still.matches) return; for (const [id, ms] of [['paper', 1500], ['midnight', 3000], ['night', 3000]] as const) { await wait(ms); if (!tour) return; await wear(id); } }, .6);
+  arrive(box, async () => { if (still.matches) return; for (const [id, ms] of [['paper', 1500], ['midnight', 3000], ['night', 3000]] as const) { await wait(ms); if (!tour) return; await wear(id); } }, .6);
 }

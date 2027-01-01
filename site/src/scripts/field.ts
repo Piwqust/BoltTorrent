@@ -7,6 +7,8 @@ export class Field {
   constructor(cv: HTMLCanvasElement, tall: () => number) {
     this.cv = cv; this.tall = tall; this.fit(); addEventListener('resize', () => this.fit()); loopSeen(cv, (dt) => this.step(dt));
     if (matchMedia('(hover: hover)').matches) { const box = cv.parentElement!; box.addEventListener('pointermove', (e) => { this.px = e.clientX; this.over = e.clientY - cv.getBoundingClientRect().top < this.H; }, { passive: true }); box.addEventListener('pointerleave', () => { this.over = false; }); }
+    // a finger cannot hover: where it touches, a wave starts
+    else cv.parentElement!.addEventListener('pointerdown', (e) => { if (e.clientY - cv.getBoundingClientRect().top < this.H) this.wave(e.clientX, .8); }, { passive: true });
   }
   private fit() { this.cv.style.height = `${this.tall()}px`; [this.g, this.W, this.H] = sized(this.cv); this.P = clamp(this.W / 64, 14, 30); this.drawn = false; }
   wave(x = this.W / 2, power = 1) { if (!still.matches) this.waves.push({ x, q: 0, power }); }
