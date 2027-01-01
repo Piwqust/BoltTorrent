@@ -152,7 +152,7 @@ pub const HELP: &str = "bolttorrent: BoltTorrent's window on GPUI + GPUI Kit
   --rename <path>=<name>[|…] names given in the add dialog's file list; =?<name> leaves it in
                              its box, =!<name> as after Enter there (for pictures)
   --bulk <n>                 pick n rows
-  --toast countdown|error|info|achievement|renamed|all   show these toasts at start (for pictures)
+  --toast countdown|error|info|achievement|award|cup|renamed|all   show these toasts at start (for pictures)
   --stats-period 1d|7d|30d|12m|all   the period Statistics opens on
   --stats-flow all|sent|received     what Statistics tells of
   --stats-hover <col>[,<wd>,<h>]     Statistics as if the pointer were on a column of the chart
@@ -457,11 +457,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                 out.start.indexers_none = true;
             }
             "--toast" => {
-                const TOASTS: [&str; 8] =
-                    ["countdown", "error", "info", "achievement", "rank", "parts", "renamed", "all"];
-                let v = value("countdown, error, info, achievement, rank, parts, renamed, or all")?;
+                const TOASTS: [&str; 10] =
+                    ["countdown", "error", "info", "achievement", "award", "cup", "rank", "parts", "renamed", "all"];
+                let v = value("countdown, error, info, achievement, award, cup, rank, parts, renamed, or all")?;
                 if !TOASTS.contains(&v.as_str()) {
-                    return Err(bad(&key, "countdown, error, info, achievement, rank, parts, renamed, or all"));
+                    return Err(bad(&key, "countdown, error, info, achievement, award, cup, rank, parts, renamed, or all"));
                 }
                 out.start.toast = Some(v);
             }

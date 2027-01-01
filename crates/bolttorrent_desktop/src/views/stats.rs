@@ -984,7 +984,8 @@ impl Render for StatsView {
         let toolbar = self.toolbar((period, flow), dates, moved, &skin, window, cx);
         self.stage.read(cx).slots.clear();
         let air = snap.as_deref().and_then(|s| s.air_reach.up_since_unix);
-        let awards = badge::card(
+        let on = self.model.read(cx).awards_on();
+        let awards = on.then(|| badge::card(
             &badge::Page {
                 list: &achievements,
                 now: shelf::Now {
@@ -998,7 +999,7 @@ impl Render for StatsView {
             },
             &skin,
             cx,
-        );
+        ));
 
         let page = div()
             .id("stats")
@@ -1039,7 +1040,7 @@ impl Render for StatsView {
             // Nothing has ever moved: the figures and the chart stand as the frame they will
             // fill, the chart saying what comes and how to start, so the first byte changes
             // what is below them and moves nothing; the awards are something to aim at.
-            return framed(page.child(figures).child(chart).child(awards));
+            return framed(page.child(figures).child(chart).children(awards));
         }
 
         let kept_from = (history.since() < history.first()).then_some(first);
@@ -1135,7 +1136,7 @@ impl Render for StatsView {
         framed(
             page.child(figures)
                 .child(chart)
-                .child(awards)
+                .children(awards)
                 .child(row().child(cell(400., 1., first)).child(cell(400., 1., best)))
                 .child(row().child(calendar).child(cell(430., 1., hours)))
                 .child(

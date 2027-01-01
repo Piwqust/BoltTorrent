@@ -1,7 +1,7 @@
 //! The engine's journal as the window has it, what the user cleared from it, and the notes about ranks.
 
 use super::*;
-use crate::views::after::After as _;
+use crate::{prefs::AwardNews, views::after::After as _};
 
 /// Log lines kept for the log window.
 const LOG_LINES: usize = 2000;
@@ -225,18 +225,25 @@ impl AppModel {
         self.backend.set_watched(self.shown || cx.windows().len() > main);
     }
 
-    /// One note for the torrents that reached a new rank: those that come while it is still out
-    /// join it, and those of the time the window was away wait until it is back. Settings →
-    /// Notifications can turn it off.
+    /// Tells of the torrents that reached a new rank, the way awards are told of: in the line of the status
+    /// bar, or by one note that those which come while it is still out join. Those of the time the window was
+    /// away wait until it is back. Settings → Notifications can turn it off.
     pub(super) fn tell_grown(&mut self, cx: &mut Context<Self>) {
         if !self.shown || self.ranks.waiting.is_empty() {
             return;
         }
         let news = std::mem::take(&mut self.ranks.waiting);
+        if !self.awards_on() || self.prefs.awards.news == AwardNews::Silent {
+            return;
+        }
         let call = self.backend.alerts().settings();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            if call.await.is_ok_and(|a| a.show && a.ranks) {
-                let _ = this.update(cx, |m, cx| m.grown_note(news, cx));
+            if call.await.is_ok_and(|a| a.ranks) {
+                let _ = this.update(cx, |m, cx| match m.prefs.awards.news {
+                    AwardNews::Line => m.grown_line(news, cx),
+                    AwardNews::Card => m.grown_note(news, cx),
+                    AwardNews::Silent => {}
+                });
             }
         })
         .detach();

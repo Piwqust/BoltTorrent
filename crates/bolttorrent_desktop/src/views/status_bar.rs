@@ -9,7 +9,7 @@ use crate::theme::KeyStop as _;
 use std::time::Duration;
 
 use gpui_kit::{
-    AsyncApp, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    AppContext as _, AsyncApp, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, StatefulInteractiveElement as _,
     Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
@@ -21,6 +21,7 @@ use crate::{
     model::AppModel,
     theme::{self, glyph, size},
     views::{
+        achievements::line::{CUP_ROOM, CupLine},
         classic::drive_of,
         dialogs::space,
         disk,
@@ -107,6 +108,8 @@ pub struct StatusBarView {
     freeing: bool,
     /// What the disk is doing, as the bar says it.
     disk: Option<disk::Line>,
+    /// A new award, between the parts.
+    cup: Entity<CupLine>,
 }
 
 impl StatusBarView {
@@ -158,7 +161,8 @@ impl StatusBarView {
             }
         })
         .detach();
-        Self { model, stats: None, free: None, freeing: false, disk: None }
+        let cup = cx.new(|cx| CupLine::new(model.clone(), cx));
+        Self { model, stats: None, free: None, freeing: false, disk: None, cup }
     }
 
     /// Asks for the room on the disk new downloads go to; false while their folder is not known.
@@ -287,8 +291,8 @@ impl Render for StatusBarView {
                     .as_deref()
                     .map_or(0., |s| BUTTON + if short > 0 { ICON } else { 0. } + tw(Some(s))),
             };
-            // A few pixels of slack for the rounding of the layout.
-            keep(&w, room - 4.)
+            // A few pixels of slack for the rounding of the layout, and a cup has its place.
+            keep(&w, room - 4. - if m.cup.awards.is_empty() { 0. } else { CUP_ROOM })
         };
 
         // Cached by the window, laid out on its own: the whole width of the box it was given.
@@ -390,7 +394,7 @@ impl Render for StatusBarView {
             }
         }
 
-        bar = bar.child(div().flex_1());
+        bar = bar.child(div().flex_1().min_w_0().h_full().child(self.cup.clone()));
 
         let (hover_bg, hover_fg) = (p.raise_2, p.text);
         let press = pressed(hover_bg, hover_fg);

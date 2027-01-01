@@ -408,6 +408,7 @@ fn an_award_waits_for_the_window(cx: &mut TestAppContext) {
     w.update_model(|m, cx| {
         m.awards.told.clear();
         m.toaster.toasts.clear();
+        m.tell_awards(crate::prefs::AwardNews::Card, cx);
         m.set_shown(false, cx);
         m.set_achievements(vec![one.clone()], cx);
     });

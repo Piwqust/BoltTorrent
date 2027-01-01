@@ -686,6 +686,7 @@ fn window_commands(m: &AppModel, cx: &App) -> Vec<PaletteItem> {
         List => tabs.merged,
         Mode(_) => air_on && !(classic && tabs.merged),
         ToggleMerge => air_on,
+        Achievements => m.awards_on(),
         _ => true,
     });
     items

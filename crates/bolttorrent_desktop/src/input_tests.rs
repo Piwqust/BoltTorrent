@@ -31,6 +31,8 @@ mod add_window;
 mod polish_add;
 /// Round 21: big lists draw only what is in sight.
 mod awards;
+/// Discussion #200: a new award in the status bar.
+mod award_line;
 mod big;
 /// Round 25: how much time the speed charts show.
 mod chart;

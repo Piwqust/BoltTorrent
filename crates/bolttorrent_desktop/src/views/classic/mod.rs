@@ -378,6 +378,8 @@ pub struct ClassicView {
     session: Option<SessionStats>,
     /// The folder new downloads go to and the free bytes of its disk.
     free: Option<(String, u64)>,
+    /// A new award, between the parts of the status bar.
+    cup: Entity<crate::views::achievements::line::CupLine>,
     /// What the disk is doing, as the status bar says it.
     disk: Option<crate::views::disk::Line>,
     /// «Освободить место» is open: once it closes the disk is asked again.
@@ -467,7 +469,9 @@ impl ClassicView {
             m.note_scroll("sidebar", &side_scroll);
             m.note_scroll("table-wide", &wide_scroll);
         });
+        let cup = cx.new(|cx| crate::views::achievements::line::CupLine::new(model.clone(), cx));
         Self {
+            cup,
             model,
             details,
             stats,

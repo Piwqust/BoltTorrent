@@ -62,6 +62,7 @@ pub struct Prefs {
     /// The speed menu is a list, not sliders (`views::speed_menu`).
     pub speed_list: bool,
     pub stats: StatsPrefs,
+    pub awards: AwardPrefs,
     /// How much time the speed charts show.
     pub charts: ChartPrefs,
 }
@@ -233,6 +234,53 @@ impl LastDownload {
 /// Keeps in window.json the folders last chosen by hand (`Prefs::recent_folders`).
 pub fn save_recent_folders(path: &std::path::Path, list: &[String]) -> anyhow::Result<()> {
     keep(path, "recent_folders", list)
+}
+
+/// Whether there are awards at all, and how a new one is told of (discussion #200).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AwardPrefs {
+    /// They are nowhere in the window. They go on being counted, so nothing is lost when they come back.
+    pub hidden: bool,
+    pub news: AwardNews,
+}
+
+/// How a new award, and a torrent that has grown, are told of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AwardNews {
+    /// A line in the status bar for a few seconds, then a small cup there (`views::achievements::line`).
+    #[default]
+    Line,
+    /// A card over the window, as it was before 2.9.5.
+    Card,
+    Silent,
+}
+
+impl AwardNews {
+    pub fn parse(s: &str) -> Option<AwardNews> {
+        match s {
+            "line" => Some(AwardNews::Line),
+            "card" => Some(AwardNews::Card),
+            "none" => Some(AwardNews::Silent),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AwardNews::Line => "line",
+            AwardNews::Card => "card",
+            AwardNews::Silent => "none",
+        }
+    }
+}
+
+impl AwardPrefs {
+    pub fn save_to(self, path: &std::path::Path) -> anyhow::Result<()> {
+        bolttorrent_services::update_window_json(path, |m| {
+            m.insert("awards".into(), (!self.hidden).into());
+            m.insert("award_news".into(), self.news.as_str().into());
+        })
+    }
 }
 
 /// Keeps in window.json whether the speed menu is a list (`Prefs::speed_list`).
@@ -486,6 +534,10 @@ impl Prefs {
                 flow: key("stats_flow").and_then(Flow::parse).unwrap_or_default(),
                 period: key("stats_period").map(str::to_owned),
                 award: key("stats_award").map(str::to_owned),
+            },
+            awards: AwardPrefs {
+                hidden: m.get("awards").and_then(Value::as_bool) == Some(false),
+                news: key("award_news").and_then(AwardNews::parse).unwrap_or_default(),
             },
             charts: ChartPrefs {
                 tile: key("chart_span")
@@ -916,6 +968,24 @@ mod tests {
         assert!(!p.locked, "the demo is never locked by the user's lock");
         assert!(!p.air_worked && p.last == LastOpen::default());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn how_awards_are_told_of_is_kept_and_junk_reads_as_the_line() {
+        for text in ["{}", r#"{"awards":1,"award_news":"loud"}"#] {
+            assert_eq!(Prefs::from_json(text).awards, AwardPrefs::default(), "{text}");
+        }
+        let dir = std::env::temp_dir().join(format!("bt-awards-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("window.json");
+        for news in [AwardNews::Line, AwardNews::Card, AwardNews::Silent] {
+            for hidden in [false, true] {
+                let kept = AwardPrefs { hidden, news };
+                kept.save_to(&path).unwrap();
+                assert_eq!(Prefs::read(Some(&path)).unwrap().awards, kept);
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

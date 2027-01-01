@@ -4,13 +4,15 @@
 //! plays and why). The window is `gallery`, with `paths` for the order in it and `detail` for its panel.
 //!
 //! The rules and the record of what was earned are in bolttorrent_services; the model keeps the list
-//! (`AppModel::awards`) and greets unlocks it has not shown yet: one toast each, or one
-//! summary for a batch or for the history counted on the first run.
+//! (`AppModel::awards`) and tells of unlocks it has not shown yet, as the settings want it: in the line of
+//! the status bar (`line`), or by toasts, one each or one summary for a batch or for the history counted on
+//! the first run.
 
 pub mod art;
 pub mod copy;
 mod detail;
 mod gallery;
+pub mod line;
 mod lottie;
 mod paths;
 pub mod play;
@@ -30,7 +32,7 @@ use crate::{
     i18n::{L, Lf},
     model::{AppModel, Toast, ToastAction, ToastTone},
     motion,
-    prefs::Look,
+    prefs::{AwardNews, Look},
     theme::{self, Palette},
     views::tablo::meters,
 };
@@ -93,10 +95,10 @@ fn of_air(a: Award) -> bool {
 }
 
 impl AppModel {
-    /// The awards to show: without Air, not those of Air.
+    /// The awards to show: without Air, not those of Air; none while they are switched off.
     pub fn awards(&self) -> Vec<AwardState> {
-        let air = self.air_on();
-        (self.awards.states.iter())
+        let (air, on) = (self.air_on(), self.awards_on());
+        (self.awards.states.iter().filter(|_| on))
             .filter(|s| air || !of_air(s.award))
             .cloned()
             .collect()
@@ -105,7 +107,8 @@ impl AppModel {
     /// Asks the engine for the list once (at start); later lists come as events.
     pub fn load_achievements(&mut self, cx: &mut Context<Self>) {
         let call = self.backend().achievements().list();
-        cx.after_ok(call, move |m, list, cx| m.set_achievements(list, cx));
+        // What is still new at a start was earned while nobody saw the window.
+        cx.after_ok(call, move |m, list, cx| m.take_achievements(list, true, cx));
     }
 
     /// Opens or closes the gallery, at `focus` or where it chooses.
@@ -113,6 +116,7 @@ impl AppModel {
         self.dialogs.achievements_open = open;
         self.dialogs.achievements_focus = focus;
         if open {
+            self.drop_cup(cx);
             let call = self.backend().achievements().opened();
             let failed = L("Couldn't save the awards", "Не удалось сохранить награды");
             self.act(failed, call, cx).detach();
@@ -120,10 +124,14 @@ impl AppModel {
         cx.notify();
     }
 
-    /// Keeps a fresh list and greets what it unlocked that this window has not shown. While the
-    /// window is in the tray nobody would see the greeting: it waits, and the awards stay new,
-    /// until the window is back (`set_shown`).
+    /// Keeps a fresh list and tells what it unlocked that this window has not shown.
     pub fn set_achievements(&mut self, list: Vec<AwardState>, cx: &mut Context<Self>) {
+        self.take_achievements(list, false, cx);
+    }
+
+    /// While the window is in the tray nobody would see it told: it waits, and the awards stay new,
+    /// until the window is back (`set_shown`). `late`: they come from such a time.
+    pub(crate) fn take_achievements(&mut self, list: Vec<AwardState>, late: bool, cx: &mut Context<Self>) {
         if !self.shown {
             self.awards.states = list;
             cx.notify();
@@ -140,7 +148,17 @@ impl AppModel {
         self.awards.states = list;
         if let Some(g) = greeting {
             self.awards.told.extend(ids.iter().copied());
-            self.greet(g, cx);
+            // Switched off or silent they are told all the same as far as the record goes: nothing piles up
+            // for the day they are switched on again.
+            match self.prefs.awards.news {
+                _ if !self.awards_on() => {}
+                AwardNews::Silent => {}
+                AwardNews::Card => self.greet(g, cx),
+                AwardNews::Line => match g {
+                    Greeting::Each(awards) => self.cup_of(awards, late, cx),
+                    Greeting::Summary { awards, past } => self.cup_of(awards, late || past, cx),
+                },
+            }
             let call = self.backend().achievements().seen(ids);
             self.act(
                 L("Couldn't save the awards", "Не удалось сохранить награды"),

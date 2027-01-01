@@ -10,7 +10,8 @@ use super::{Win, open, open_with};
 use crate::{
     api::{BackendEvent, CopyMark, Kind, demo::Scenario},
     model::{DetailsTab, StartOptions},
-    prefs::{Look, Prefs},
+    prefs::{AwardNews, Look, Prefs},
+    views::achievements::line::Said,
 };
 
 /// The engine marks `copies` for the torrents whose names start so, all in one look.
@@ -38,7 +39,10 @@ fn notes(w: &mut Win) -> Vec<String> {
 #[gpui_kit::test]
 fn a_new_rank_is_told_once_and_to_who_sees_it(cx: &mut TestAppContext) {
     let mut w = open(cx, Look::Tablo);
-    w.update_model(|m, _| m.toaster.toasts.clear());
+    w.update_model(|m, cx| {
+        m.toaster.toasts.clear();
+        m.tell_awards(AwardNews::Card, cx);
+    });
 
     // The start is no news, however many copies there are; nor is a milestone within a rank.
     mark(&mut w, &[("Blender", 5)]);
@@ -77,6 +81,39 @@ fn a_new_rank_is_told_once_and_to_who_sees_it(cx: &mut TestAppContext) {
     block_on(alerts.set_settings(a, None)).unwrap();
     mark(&mut w, &[("Moby", 10)]);
     assert!(notes(&mut w).is_empty());
+}
+
+/// As it comes: in the line of the status bar, which leaves no cup behind and no card over the window.
+#[gpui_kit::test]
+fn a_new_rank_is_a_line_in_the_status_bar(cx: &mut TestAppContext) {
+    for look in [Look::Tablo, Look::Classic] {
+        let mut w = open(cx, look);
+        w.update_model(|m, _| m.toaster.toasts.clear());
+        let said = |w: &mut Win| -> Vec<usize> {
+            w.read(|m| {
+                let n = |s: &Said| if let Said::Grown(list) = s { list.len() } else { 0 };
+                m.cup.said.iter().map(n).collect()
+            })
+        };
+        mark(&mut w, &[("Blender", 10)]);
+        assert!(notes(&mut w).is_empty(), "{look:?}: no card");
+        assert_eq!(said(&mut w), [1]);
+        assert!(w.drawn("cup-words"), "{look:?}");
+        // Those that come while it is said wait for their turn together.
+        mark(&mut w, &[("MIT", 10)]);
+        mark(&mut w, &[("Ubuntu", 100)]);
+        assert_eq!(said(&mut w), [1, 2]);
+        w.cx.executor().advance_clock(std::time::Duration::from_millis(5100));
+        w.frames(1);
+        assert_eq!(said(&mut w), [2]);
+        w.cx.executor().advance_clock(std::time::Duration::from_millis(5100));
+        w.tick_until("nothing is left", |w| !w.drawn("cup-line"));
+        // A press leads to the torrent.
+        mark(&mut w, &[("Moby", 1)]);
+        w.click_at("cup-line");
+        let open = w.read(|m| m.list.selected.get(m.mode).clone().and_then(|h| m.torrent(&h)).map(|t| t.name.clone()));
+        assert!(open.is_some_and(|name| name.starts_with("Moby")), "{look:?}");
+    }
 }
 
 #[gpui_kit::test]

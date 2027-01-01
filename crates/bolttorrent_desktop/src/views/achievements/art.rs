@@ -68,6 +68,8 @@ pub enum Place {
     /// One of the nearest, over the paths.
     Near(Award),
     Toast(u64),
+    /// The card over the cup in the status bar.
+    Cup,
     /// The big one of Statistics, by the page it is on (two windows may show the page), and one
     /// in the row beside it.
     Latest(EntityId),
@@ -79,7 +81,7 @@ impl Place {
         match self {
             Place::Panel | Place::Card(_) | Place::Step(_) | Place::Near(_) => Room::Gallery,
             Place::Latest(_) | Place::Shelf(_) => Room::Stats,
-            Place::Toast(_) => Room::Anywhere,
+            Place::Toast(_) | Place::Cup => Room::Anywhere,
         }
     }
 
@@ -100,7 +102,7 @@ impl Place {
 pub enum Room {
     Gallery,
     Stats,
-    /// The toasts': small, and kept.
+    /// Those of the toasts and of the cup: a few, and kept.
     Anywhere,
 }
 

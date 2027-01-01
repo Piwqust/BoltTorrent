@@ -393,15 +393,28 @@ pub fn grown(old: &Snapshot, new: &Snapshot) -> Vec<Grown> {
         .collect()
 }
 
+/// A torrent's name where there is little room for it.
+pub fn short(s: &str) -> String {
+    if s.chars().count() <= 30 {
+        return s.to_owned();
+    }
+    let head: String = s.chars().take(28).collect();
+    format!("{}…", head.trim_end())
+}
+
+/// «Подросли 3 раздачи».
+pub fn grown_head(n: usize) -> String {
+    let n = n as u64;
+    Lf!(
+        "{torrents} have grown",
+        "{ru_grew} {torrents}",
+        torrents = count(n, ["torrent", "torrents"], ["раздача", "раздачи", "раздач"]),
+        ru_grew = plural(n, ["", ""], ["Подросла", "Подросли", "Подросли"]),
+    )
+}
+
 /// What the note about new ranks says: the torrent and what it gave, or several by a line each.
 pub fn grown_text(list: &[Grown]) -> String {
-    let short = |s: &str| -> String {
-        if s.chars().count() <= 30 {
-            return s.to_owned();
-        }
-        let head: String = s.chars().take(28).collect();
-        format!("{}…", head.trim_end())
-    };
     if let [one] = list {
         let n = one.rank.opens_at();
         let (name, rank) = (short(&one.name), one.rank.name());
@@ -426,14 +439,7 @@ pub fn grown_text(list: &[Grown]) -> String {
     if rest > 0 {
         named.push(Lf!("and {rest} more", "и\u{a0}ещё {rest}"));
     }
-    let n = list.len() as u64;
-    let head = Lf!(
-        "{torrents} have grown",
-        "{ru_grew} {torrents}",
-        torrents = count(n, ["torrent", "torrents"], ["раздача", "раздачи", "раздач"]),
-        ru_grew = plural(n, ["", ""], ["Подросла", "Подросли", "Подросли"]),
-    );
-    format!("{head}\n{}", named.join("\n"))
+    format!("{}\n{}", grown_head(list.len()), named.join("\n"))
 }
 
 #[cfg(test)]

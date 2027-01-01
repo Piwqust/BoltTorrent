@@ -26,12 +26,13 @@ use crate::theme::Words as _;
 use crate::{
     api::{Alerts, AppSettings, MailSecurity, RssOptions},
     i18n::{L, Lf},
+    prefs::{AwardNews, AwardPrefs},
     theme::{self, Palette},
     views::dialogs::spinner,
 };
 
 /// What the settings search finds Notifications by.
-pub const ALERTS_KEYWORDS: &str = "notifications notify added finished complete error tracker io e-mail email mail smtp ssl tls starttls password test external program run console parameters уведомления добавлена готова ошибка трекер почта письмо пароль проверка программа запуск консоль параметры";
+pub const ALERTS_KEYWORDS: &str = "notifications notify added finished complete error tracker io e-mail email mail smtp ssl tls starttls password test external program run console parameters awards achievements trophies уведомления добавлена готова ошибка трекер почта письмо пароль проверка программа запуск консоль параметры награды достижения трофеи";
 /// What the settings search finds RSS by.
 pub const RSS_KEYWORDS: &str = "rss feeds articles refresh interval auto download smart episode filter repack proper ленты статьи обновление автозагрузка умный фильтр эпизодов";
 
@@ -224,7 +225,76 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// «Уведомления»: Windows notifications, the programs, the e-mail.
+    /// «Награды»: whether there are any, and how a new one and a torrent that has grown are told of.
+    fn award_rows(&mut self, a: &Alerts, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> ui::Group {
+        let now = self.model.read(cx).prefs.awards;
+        let on = !now.hidden;
+        let show = ui::switch_row("set-awards", on, L("Show awards", "Показывать награды"), p, window, cx)
+            .hint(L(
+                "Switched off, they are gone from Statistics and the menus. BoltTorrent goes on counting, so nothing is lost when you switch them on again.",
+                "Если выключить, они пропадут из\u{a0}статистики и\u{a0}меню. Счёт идёт дальше: включите снова, и\u{a0}всё будет на месте",
+            ))
+            .flips(on, true, cx, |this, cx, to| {
+                let mut on = !this.model.read(cx).prefs.awards.hidden;
+                to(&mut on);
+                this.edit_awards(cx, |a| a.hidden = !on);
+            });
+        let ways = [
+            (AwardNews::Line, L("In the status bar", "Строкой внизу")),
+            (AwardNews::Card, L("By a card", "Карточкой")),
+            (AwardNews::Silent, L("Don't", "Не\u{a0}сообщать")),
+        ];
+        let pick = ui::choice("set-award-news", &ways, now.news, p, |news| {
+            Box::new(cx.listener(move |this, _, _, cx| this.edit_awards(cx, |a| a.news = news)))
+        });
+        let news = ui::Row::new("set-award-news-row", L("Tell of a new award", "Сообщать о\u{a0}новой награде"))
+            .hint(L(
+                "The status bar covers nothing: a line for a few seconds, then a cup. Point at it to see the trophy.",
+                "Нижняя панель ничего не\u{a0}закрывает: строка на несколько секунд, потом кубок. Наведите на него, и\u{a0}появится трофей",
+            ))
+            .control(pick)
+            .sub(on)
+            .changed(
+                now.news != AwardNews::default(),
+                cx.listener(|this, _, _, cx| this.edit_awards(cx, |a| a.news = AwardNews::default())),
+            );
+        let ranks = self
+            .alert_check(
+                "set-al-ranks",
+                L("And when a torrent has grown", "И\u{a0}когда раздача подросла"),
+                L(
+                    "When it reaches 1, 10, 100, 1000 or 10,000 copies.",
+                    "Когда она отдала 1, 10, 100, 1000 или 10\u{a0}000 копий",
+                ),
+                a,
+                |a| &mut a.ranks,
+                p,
+                cx,
+            )
+            .sub(on && now.news != AwardNews::Silent);
+        ui::Group::new(L("Awards", "Награды"))
+            .icon("trophy")
+            .about(L(
+                "Trophies for what you have shared and downloaded",
+                "Трофеи за то, что вы раздали и\u{a0}скачали",
+            ))
+            .row(show)
+            .row(news)
+            .row(ranks)
+    }
+
+    fn edit_awards(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut AwardPrefs)) {
+        let was = self.model.read(cx).prefs.awards;
+        let mut next = was;
+        edit(&mut next);
+        if next == was {
+            return;
+        }
+        self.model.update(cx, |m, cx| m.set_award_prefs(next, cx));
+        self.saved(move |this, cx| this.model.update(cx, |m, cx| m.set_award_prefs(was, cx)), cx);
+    }
+
+    /// «Уведомления»: Windows notifications, the awards, the programs, the e-mail.
     pub(super) fn notifications(
         &mut self,
         app: &AppSettings,
@@ -328,18 +398,6 @@ impl SettingsView {
             p,
             cx,
         );
-        let ranks = self.alert_check(
-            "set-al-ranks",
-            L("A torrent has grown", "Раздача подросла"),
-            L(
-                "A note in BoltTorrent's own window when a torrent reaches 1, 10, 100, 1000 or 10,000 copies.",
-                "Записка в\u{a0}окне BoltTorrent, когда раздача отдала 1, 10, 100, 1000 или 10\u{a0}000 копий",
-            ),
-            &a,
-            |a| &mut a.ranks,
-            p,
-            cx,
-        );
         let windows = ui::Group::new(L("Windows notifications", "Уведомления Windows"))
             .icon("bell-ring")
             .about(L(
@@ -352,8 +410,9 @@ impl SettingsView {
             .row(done)
             .rows(self.air_on(cx).then_some(adapter))
             .row(io)
-            .row(tracker)
-            .row(ranks);
+            .row(tracker);
+
+        let awards = self.award_rows(&a, p, window, cx);
 
         // ---- programs -----------------------------------------------------------------------
         let on_added = self.program_row(Prog::Added, a.run_on_added.clone(), p, window, cx);
@@ -569,6 +628,7 @@ impl SettingsView {
         div()
             .col()
             .child(windows.build(p))
+            .child(awards.build(p))
             .child(programs.build(p))
             .child(email.build(p))
     }

@@ -207,6 +207,8 @@ impl AppModel {
             return;
         }
         self.stats_open = true;
+        // The newest award stands there, large.
+        self.drop_cup(cx);
         self.panes.drawer = None;
         cx.notify();
     }

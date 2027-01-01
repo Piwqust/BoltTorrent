@@ -13,7 +13,7 @@ use crate::{
     i18n::{L, Lf},
     layout::Tile,
     model::{AppModel, DetailsTab, Gate, SettingsSection, SpeedList, ToastTone, UiEvent, ViewMode},
-    prefs::Look,
+    prefs::{AwardNews, Look},
     model_chart::{ChartAt, span_name},
     theme::glyph,
     views::{
@@ -294,11 +294,15 @@ fn today(model: &Entity<AppModel>, _: &App) -> Vec<Line> {
 }
 
 /// The copies given away.
-fn copies(model: &Entity<AppModel>, _: &App) -> Vec<Line> {
-    vec![
+fn copies(model: &Entity<AppModel>, cx: &App) -> Vec<Line> {
+    let awards = model.read(cx).awards_on();
+    let mut out: Vec<Line> = vec![
         on("r-stats", "chart-column", L("Open Statistics", "Открыть статистику"), model, |m, cx| m.open_stats(cx)).into(),
-        on("r-awards", "trophy", L("Open awards", "Открыть награды"), model, |m, cx| m.open_achievements(true, None, cx)).into(),
-    ]
+    ];
+    if awards {
+        out.push(on("r-awards", "trophy", L("Open awards", "Открыть награды"), model, |m, cx| m.open_achievements(true, None, cx)).into());
+    }
+    out
 }
 
 /// The adapter and who reaches it.
@@ -345,6 +349,25 @@ pub fn bar_disk(text: String, model: &Entity<AppModel>, cx: &App) -> Vec<Line> {
         copy("r-copy-dir", L("Copy the folder's path", "Скопировать путь к папке"), dir, model).into(),
         settings(SettingsSection::Downloads, L("Change the folder…", "Сменить папку…"), model).into(),
     ]
+}
+
+/// A new award, in the status bar or on the card over it.
+pub fn cup(model: &Entity<AppModel>, _: &App) -> Vec<Line> {
+    vec![
+        on("r-awards", "trophy", L("Open awards", "Открыть награды"), model, |m, cx| m.open_achievements(true, None, cx)).into(),
+        Line::Rule,
+        on("r-award-card", "message-square", L("Tell of new ones by a card", "Сообщать о\u{a0}новых карточкой"), model, |m, cx| {
+            m.tell_awards(AwardNews::Card, cx)
+        })
+        .into(),
+        on("r-award-none", "eye-off", L("Don't tell of new ones", "Не\u{a0}сообщать о\u{a0}новых"), model, |m, cx| m.silence_awards(cx)).into(),
+        award_settings(model).into(),
+    ]
+}
+
+fn award_settings(model: &Entity<AppModel>) -> Act {
+    let label = L("Award settings…", "Настроить награды…");
+    on("r-settings", glyph::SETTINGS, label, model, |m, cx| m.open_settings_at(SettingsSection::Notifications, "set-awards", cx))
 }
 
 pub fn bar_log(model: &Entity<AppModel>, _: &App) -> Vec<Line> {
@@ -565,7 +588,8 @@ pub fn log_line(text: String, hash: Option<String>, model: &Entity<AppModel>) ->
 }
 
 /// A toast: its words, and away with it unless it holds the only way to cancel something.
-pub fn toast(text: String, id: u64, closes: bool, model: &Entity<AppModel>) -> Vec<Line> {
+/// A toast; `award`: it tells of an award or of a torrent that has grown, and can be told not to come again.
+pub fn toast(text: String, id: u64, closes: bool, award: bool, model: &Entity<AppModel>) -> Vec<Line> {
     let none = text.trim().is_empty();
     // Said with another toast it would push this one away.
     let copied = act("r-copy", glyph::COPY, L("Copy", "Скопировать"), move |_, cx| {
@@ -575,6 +599,22 @@ pub fn toast(text: String, id: u64, closes: bool, model: &Entity<AppModel>) -> V
     let mut out: Vec<Line> = vec![copied.into()];
     if closes {
         out.push(on("r-dismiss", glyph::CANCEL, L("Hide", "Скрыть"), model, move |m, cx| m.dismiss(id, cx)).into());
+    }
+    if award {
+        out.extend([
+            Line::Rule,
+            on("r-award-line", "panel-bottom", L("Tell in the status bar", "Сообщать строкой внизу"), model, move |m, cx| {
+                m.dismiss(id, cx);
+                m.tell_awards(AwardNews::Line, cx)
+            })
+            .into(),
+            on("r-award-none", "eye-off", L("Don't tell of new ones", "Не\u{a0}сообщать о\u{a0}новых"), model, move |m, cx| {
+                m.dismiss(id, cx);
+                m.silence_awards(cx)
+            })
+            .into(),
+            award_settings(model).into(),
+        ]);
     }
     out
 }

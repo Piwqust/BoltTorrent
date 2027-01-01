@@ -55,7 +55,10 @@ use crate::{
     model_update::UpdatesState,
     prefs::{JournalCleared, JournalKey, LastOpen, Look, Prefs},
     tabs::{TabId, Tabs},
-    views::{achievements::AwardsState, update::news::NewsOf},
+    views::{
+        achievements::{AwardsState, line::Cup},
+        update::news::NewsOf,
+    },
 };
 
 use adding::Adding;
@@ -95,6 +98,8 @@ pub struct AppModel {
     pub charts: ChartsState,
     pub journal: JournalState,
     pub awards: AwardsState,
+    /// What the status bar tells of them.
+    pub cup: Cup,
     /// New versions of BoltTorrent.
     pub updates: UpdatesState,
     /// Bumped when feeds or their items change: the RSS window reloads them.
@@ -178,6 +183,7 @@ impl AppModel {
             low: false,
             toaster: Default::default(),
             awards: Default::default(),
+            cup: Default::default(),
             prefs,
             resume: Resume::with(start),
             shown: true,
@@ -616,12 +622,15 @@ impl AppModel {
             if shown {
                 // What was earned meanwhile is greeted now.
                 let list = std::mem::take(&mut self.awards.states);
-                self.set_achievements(list, cx);
+                self.take_achievements(list, true, cx);
                 self.tell_grown(cx);
                 // Nothing was asked meanwhile.
                 self.watch_disk(cx);
                 cx.notify();
-            } else if !self.disk.places.is_empty() {
+                return;
+            }
+            self.hush_cup();
+            if !self.disk.places.is_empty() {
                 // Nobody asks from now on, and a details window of its own would go on saying them.
                 self.disk.places = Default::default();
                 cx.notify();

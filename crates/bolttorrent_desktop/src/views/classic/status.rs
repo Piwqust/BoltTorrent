@@ -24,7 +24,7 @@ use crate::{
     motion,
     prefs::Look,
     theme::{self, Palette},
-    views::{dialogs::space, disk, fixes},
+    views::{achievements::line::CUP_ROOM, dialogs::space, disk, fixes},
 };
 
 use super::{
@@ -218,6 +218,8 @@ impl ClassicView {
             }
             None => w,
         };
+        // A cup has its place at every width; its words take only what is free.
+        let w = if m.cup.awards.is_empty() { w } else { w - CUP_ROOM };
         // Bigger text needs a wider window for the same parts.
         let w = w / super::ui::text_scale();
         let snap = m.snap.as_deref();
@@ -646,7 +648,7 @@ impl ClassicView {
             bar = bar.children(g);
         }
 
-        bar = bar.child(div().flex_1());
+        bar = bar.child(div().flex_1().min_w_0().h_full().child(self.cup.clone()));
         let free_shown = self.free.is_some() && shows(StatusItem::Free);
         if let Some(line) = disk_line {
             bar = bar.child(

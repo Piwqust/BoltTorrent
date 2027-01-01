@@ -366,7 +366,9 @@ fn card(
         .debug_selector(|| "toast".to_owned())
         .when(live, |d| {
             let (said, closes) = (t.message().to_string(), t.power.is_none());
-            d.right_menu(right::by(cx, |v| &v.model, move |m, _| right::toast(said.clone(), id, closes, m))).on_hover(cx.listener(move |this, over: &bool, _, cx| this.hover(id, *over, cx)))
+            let grown = crate::miles::Rank::ALL.iter().any(|r| t.icon == Some(r.icon()));
+            let award = grown || !t.awards.is_empty();
+            d.right_menu(right::by(cx, |v| &v.model, move |m, _| right::toast(said.clone(), id, closes, award, m))).on_hover(cx.listener(move |this, over: &bool, _, cx| this.hover(id, *over, cx)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, e: &MouseDownEvent, _, cx| {

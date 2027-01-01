@@ -44,7 +44,7 @@ use crate::{
     theme::{self, size as sz},
     tray::{self, WindowAction},
     views::{
-        achievements::AchievementsView,
+        achievements::{AchievementsView, line::CupCard},
         add_window,
         classic::{ClassicView, picker::LookPicker},
         details::DetailsView,
@@ -222,6 +222,8 @@ pub struct AppView {
     fixes: Entity<FixesView>,
     /// The list «Что делает диск» over its line in the status bar.
     disk: Entity<DiskView>,
+    /// The trophy over the cup in the status bar.
+    cup: Entity<CupCard>,
     /// Files dragged over the window: the two halves (`views::drop_halves`).
     dropping: DropHalves,
     /// A question before quitting or checking, and the lock over everything.
@@ -340,6 +342,7 @@ impl AppView {
             picker: cx.new(|cx| LookPicker::new(m.clone(), cx)),
             fixes: cx.new(|cx| FixesView::new(m.clone(), cx)),
             disk: cx.new(|cx| DiskView::new(m.clone(), cx)),
+            cup: cx.new(|cx| CupCard::new(m.clone(), cx)),
             dropping: DropHalves::default(),
             confirm: cx.new(|cx| crate::views::dialogs::confirm::ConfirmView::new(m.clone(), cx)),
             lock: cx.new(|cx| crate::views::dialogs::lock::LockView::new(m.clone(), cx)),
@@ -1229,6 +1232,7 @@ impl Render for AppView {
             )
             .child(self.fixes.clone())
             .child(self.disk.clone())
+            .child(self.cup.clone())
             .child(self.remove.clone())
             .child(self.add_peers.clone())
             .child(self.replace_trackers.clone())

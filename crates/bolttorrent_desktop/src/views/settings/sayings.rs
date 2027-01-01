@@ -94,6 +94,11 @@ const SAYINGS: &[(&str, &str)] = &[
         "уведомления|не показывать уведомления|всплывающие окна|не отвлекать|\
          notifications|no notifications|pop-ups|do not disturb",
     ),
+    (
+        "set-awards",
+        "награды|ачивки|достижения|отключить награды|убрать достижения|трофеи|\
+         achievements|disable achievements|turn off awards|trophies|badges",
+    ),
     #[cfg(not(target_os = "macos"))] // a Mac asks about sounds in System Settings
     ("set-al-sound", "звук|звуки|без звука|тихие уведомления|громко|sound|sounds|mute|silent"),
     (

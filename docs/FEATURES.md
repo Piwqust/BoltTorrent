@@ -302,6 +302,8 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
   minutes to a month
 - 64 awards, 19 of them secret, counted from what the client really did, each with a trophy of its own that plays under the
   pointer; one that can do several things never does the same twice in a row. The nearest stand on top, and the steps of one thing, such as 10, 100 and 1000 copies, are one path
+- A new award is a line in the status bar for five seconds, then a small cup: point at it and the trophy comes to life. **Settings → Notifications →
+  Awards** tells of them by a card instead, or not at all, or switches awards off altogether
 
 ## Moving from qBittorrent
 
