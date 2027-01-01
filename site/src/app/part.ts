@@ -30,6 +30,9 @@ function roll(app: HTMLElement, by: number) {
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) body.firstElementChild!.animate({ transform: [`translateY(${was - by}px)`, 'none'] }, { duration: 260, easing: 'cubic-bezier(.3,0,.1,1)' });
 }
 
+/** Rolls a long panel to the part, or back when there is none of it in the panel */
+export const reach = (win: Element, what: string) => { const app = appOf(win); if (app) roll(app, need(app, what)); };
+
 /** Where the part is, in pixels of the layout. A part with a face of its own (a button, a tile, a row) keeps its shape; loose words get some room around them. */
 export function find(win: Element, what: string): Found | null {
   const app = appOf(win); if (!app) return null;

@@ -1,6 +1,7 @@
-// The list and the small keyboard beside it. A line shows its keys, a key shows its lines.
+// The list and the small keyboard beside it. A line shows its keys, a key shows its lines, and the field leaves the lines that have a word or a key.
 import { combos, type Combo } from '../../data/keyboard-board';
 import { t } from '../../i18n/t';
+import { fold, split } from '../search';
 import { $, $$, onScreen } from '../util';
 import { code, os } from './board';
 
@@ -33,11 +34,19 @@ els.forEach((e, i) => { e.addEventListener('pointerenter', (v) => { if (v.pointe
 small.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') soon(() => pick(at)); });
 small.addEventListener('keydown', (e) => {
   const d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-  if (d && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); pick(at + d, true); }
+  if (d && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); let k = at; do k = (k + d + rows.length) % rows.length; while (rows[k].hidden && k !== at); pick(k, true); }
 });
+/* the field: "ctrl" and "del" are keys, all else is a word */
+const ask = $<HTMLInputElement>('#kb-find'), groups = $$('.kb-list section'), many = $('#kb-count');
+function look() {
+  const words = split(ask.value.replace(/\+/g, ' ')); let n = 0, first = -1;
+  rows.forEach((r, i) => { const c = combos[os][i], keys = [...c.parts, ...combos.windows[i].parts].map(fold), text = fold(`${t(c.d)} ${t(c.word)}`), hit = words.every((w) => keys.includes(w) || (w.length > 1 && (text.includes(w) || keys.some((k) => k.startsWith(w))))); r.hidden = !hit; if (hit) { n++; if (first < 0) first = i; } });
+  groups.forEach((g) => { g.hidden = !g.querySelector('li:not([hidden])'); }); many.textContent = String(n); $('#kb-none').hidden = !!n; if (words.length && first >= 0) pick(first);
+}
+ask.addEventListener('input', look); ask.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ask.value) { e.preventDefault(); ask.value = ''; look(); } });
 const idle = () => els.forEach((e, i) => { const k = code(i), m = modOf(k); e.classList.toggle('idle', m ? m === 'Meta' && os !== 'mac' : !combos[os].some((c) => c.code === k)); });
-addEventListener('kb-os', () => { idle(); pick(at); });
+addEventListener('kb-os', () => { idle(); pick(at); look(); });
 idle();
-const byHash = () => { const i = /^#k(\d+)$/.exec(location.hash)?.[1]; if (i && rows[+i]) { pick(+i); rows[at].scrollIntoView({ block: 'center' }); } }; // a line the finder sent the reader to
+const byHash = () => { const i = /^#k(\d+)$/.exec(location.hash)?.[1]; if (i && rows[+i]) { if (rows[+i].hidden) { ask.value = ''; look(); } pick(+i); rows[at].scrollIntoView({ block: 'center' }); } }; // a line the finder sent the reader to
 addEventListener('hashchange', byHash); byHash();
 const o = onScreen(small, (on) => { if (on) { pick(at); o.disconnect(); } }, '0px 0px -15% 0px');

@@ -1,106 +1,54 @@
-// The plate: the window with numbers to its parts. A number and a line of the list take the same part out of it. The window itself answers (app/live.ts):
-// while the pointer is in it, the part is back in its place. The cross closes it, as in the program, and leaves a way back.
-import { H, W, looks, type LookId } from '../../data/features-parts';
+// The window whose parts say what they are. The light walks from part to part by itself; whoever points at something takes it over, and the window under it answers as the program does (app/live.ts).
 import { fill } from '../../app/lazy';
-import { boxOf, drop, find, isOut, lift } from '../../app/part';
-import { $, $$, narrow, still } from '../util';
+import { wake } from '../../app/live';
+import { boxOf, find, type Box } from '../../app/part';
+import { looks, type LookId } from '../../data/features-parts';
+import { t } from '../../i18n/t';
+import { $, $$, Spring, arrive, clamp, loopSeen, put, still } from '../demo';
+import { narrow } from '../util';
+import { Beam } from './beam';
 
-type Print = 'light' | 'dark';
-const sheet = (): Print => (document.documentElement.dataset.theme === 'night' ? 'dark' : 'light');
-
-export function plate(root: HTMLElement) {
-  const fig = $('.fx-plate', root), win = $('.fx-win', root), shut = $('.fx-shut', root);
-  const wins = $$('.fx-pics .win', root), lists = $$('.fx-parts', root), calls = $$('.fx-calls', root);
-  const of = (set: HTMLElement[], id: string) => set.find((e) => e.dataset.look === id)!;
-  let look: LookId = 'tablo', side: Print = sheet(), turn = 0;
-  const at: Record<LookId, number> = { tablo: 0, classic: 0 }, shown = () => wins.find((w) => w.dataset.view === look)!, back = () => wins.forEach(drop);
-
-  /* The window: the new one is laid over the old one from the top. Light and dark are the same window, so a copy of it stays below for a moment. */
-  async function picture() {
-    back(); const me = ++turn, next = wins.find((w) => w.dataset.view === look)!, old = wins.find((w) => w.classList.contains('on'))!;
-    await fill(next).catch(() => {}); if (me !== turn) return;
-    const app = $('.app', next), below = next === old ? (old.cloneNode(true) as HTMLElement) : old;
-    const land = () => { if (below !== old) below.remove(); if (me !== turn) return; wins.forEach((w) => { w.classList.toggle('on', w === next); w.classList.remove('over'); w.inert = w !== next; }); };
-    if (next === old && app.dataset.side === side) { below.remove(); land(); return light(); }
-    if (still.matches) { app.dataset.side = side; fig.dataset.side = side; land(); return light(); }
-    if (below !== old) { below.setAttribute('aria-hidden', 'true'); below.inert = true; next.before(below); }
-    app.dataset.side = side; fig.dataset.side = side; next.classList.add('on', 'over');
-    await next.animate({ clipPath: ['inset(0 0 100% 0)', 'inset(0)'] }, { duration: 260, easing: 'cubic-bezier(.3,0,.1,1)' }).finished.catch(() => {});
-    land(); if (me === turn && !win.matches(':hover')) light();
-  }
-
-  /* The part, and on a phone what is shown of the window */
-  function light(lit = true) {
-    const { part } = looks.find((l) => l.id === look)!.parts[at[look]], place = find(shown(), part); if (!place) return back();
-    const [x0, y0, w, h] = boxOf(place), x1 = x0 + w, y1 = y0 + h;
-    // the part fills most of a small frame, but the picture never leaves it
-    const fw = fig.clientWidth || 1, fh = fig.clientHeight || 1, base = fw / W, tall = fh / (H * base);
-    const s = Math.min(2.6, Math.max(tall, Math.min(0.86 / ((x1 - x0) / W), (0.86 * tall) / ((y1 - y0) / H))));
-    const hold = (mid: number, view: number) => Math.min(Math.max(mid * s - view / 2, 0), s - view);
-    const x = hold((x0 + x1) / 2 / W, 1), y = hold((y0 + y1) / 2 / H, tall);
-    win.style.setProperty('--s', String(s)); win.style.setProperty('--x', `${-x * 100}%`); win.style.setProperty('--y', `${-y * 100}%`);
-    if (lit) lift(shown(), part, { view: narrow.matches ? [(x / s) * W, (y / s) * H, W / s, (tall / s) * H] : [0, 0, W, H], wide: fw, most: 1.3 });
-  }
-  function part(k: number, focus = false) {
-    const rows = $$('li', of(lists, look)), same = k === at[look] && isOut(shown());
-    at[look] = k;
-    rows.forEach((r, i) => { const b = $('button', r); r.classList.toggle('on', i === k); b.setAttribute('aria-expanded', String(i === k)); b.tabIndex = i === k ? 0 : -1; if (focus && i === k) b.focus(); });
-    $$('.num', of(calls, look)).forEach((n, i) => n.classList.toggle('on', i === k));
-    if (!same) light();
-    // on a phone the picture stays at the top: the chosen line must not hide under it
-    if (!same && narrow.matches) { const top = rows[k].getBoundingClientRect().top - fig.getBoundingClientRect().bottom; if (top < 12) scrollBy({ top: top - 12, behavior: 'instant' }); }
-  }
-  function show(l: LookId) {
-    look = l; root.dataset.look = l;
-    [lists, calls].forEach((set) => set.forEach((e) => e.classList.toggle('on', e.dataset.look === l)));
-    part(at[l]); picture();
-  }
-  function print(s: Print) { side = s; $<HTMLInputElement>(`#fx-side input[value=${s}]`, root).checked = true; picture(); }
-
-  /* Pointing. A pointer that only passes over a part does not take it out. The list folds under a pointer that rests: the line that comes under it then waits until the pointer moves. */
-  let wait = 0, want = -1, x = 0, y = 0, last = [-99, -99];
-  const quit = () => { clearTimeout(wait); want = -1; }, take = (k: number) => { quit(); last = [x, y]; part(k); };
-  root.addEventListener('pointermove', (e) => { x = e.clientX; y = e.clientY; }, { capture: true, passive: true });
-  const hear = (e: HTMLElement, k: number) => {
-    const point = (v: PointerEvent) => {
-      if (v.pointerType !== 'mouse' || want === k || (k === at[look] && isOut(shown())) || Math.hypot(v.clientX - last[0], v.clientY - last[1]) < 8) return;
-      quit(); want = k; wait = window.setTimeout(() => take(k), 70);
-    };
-    e.addEventListener('pointerenter', point); e.addEventListener('pointermove', point);
-    e.addEventListener('pointerleave', quit);
-    e.addEventListener('click', () => take(k));
+export function plate(root = $('#fx-plate')) {
+  const stage = $('.fx-stage', root), tell = $('.fx-tell', root), head = $('h2', tell), text = $('p', tell), body = tell.firstElementChild as HTMLElement, beam = new Beam(stage), frames = $$('.fx-win', stage), of = (l: LookId) => $('.win', frames.find((f) => f.dataset.look === l)!), x = new Spring(0, 150, .9), y = new Spring(0, 150, .9);
+  let look: LookId = 'tablo', at = -1, wait = 0, began = false, busy = false, mine = false, first = true, high = 120; void wake(root);
+  const parts = () => looks.find((l) => l.id === look)!.parts, open = () => !!$('.a-layer, .a-fold, .a-veil', of(look));
+  // on a phone the window comes nearer, and the words stand below it
+  const closer = ([bx, by, bw, bh]: Box): [number, number, number] => { const tall = stage.clientHeight / stage.clientWidth, w = clamp(Math.max(bw * 1.1, bh * 1.1 / tall), 560, 1054 / tall); return [clamp(bx + bw / 2 - w / 2, 0, 1682 - w), clamp(by + bh / 2 - w * tall / 2, 0, Math.max(0, 1054 - w * tall)), w]; };
+  const fit = () => { beam.near = narrow.matches ? closer : undefined; if (!narrow.matches) frames.forEach((f) => { $('.win', f).style.transform = ''; }); }; fit(); narrow.addEventListener('change', fit);
+  // the words stand beside the part, where there is room for them, and never over it
+  const place = (jump: boolean) => {
+    const b = beam.box; if (!b || narrow.matches) return; const k = stage.clientWidth / 1682, [l, tp, w, h] = b.map((v) => v * k), W = stage.clientWidth, H = stage.clientHeight, tw = tell.offsetWidth, th = high, gap = 16, mid = clamp(l + w / 2 - tw / 2, 14, W - tw - 14), side = clamp(tp + Math.min(h / 2, 130) - th / 2, 14, H - th - 14);
+    const [px, py] = tp + h + gap + th < H ? [mid, tp + h + gap] : tp - gap - th > 0 ? [mid, tp - gap - th] : l - gap - tw > 0 ? [l - gap - tw, side] : l + w + gap + tw < W ? [l + w + gap, side] : [W - tw - 20, H - th - 20]; if (jump) { x.set(px); y.set(py); } else { x.to = px; y.to = py; }
   };
-  for (const set of calls) $$('[data-k]', set).forEach((e) => hear(e, +e.dataset.k!));
-  for (const set of lists) {
-    const rows = $$('li', set);
-    rows.forEach((r, i) => {
-      hear(r, i);
-      $('button', r).addEventListener('focus', () => part(i));
-      $('button', r).addEventListener('keydown', (e) => {
-        const d = ({ ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 } as Record<string, number>)[e.key];
-        const to = d ? (i + d + rows.length) % rows.length : e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : -1;
-        if (to >= 0) { e.preventDefault(); part(to, true); }
-      });
-    });
-  }
-  $('#fx-look', root).addEventListener('change', (e) => show((e.target as HTMLInputElement).value as LookId));
-  $('#fx-side', root).addEventListener('change', (e) => print((e.target as HTMLInputElement).value as Print));
-  addEventListener('side', () => print(sheet()));
-  // the window has a button for its own light, and the switch above follows it
-  for (const w of wins) new MutationObserver(() => { const s = $('.app', w)?.dataset.side as Print | undefined; if (s && s !== side && w.classList.contains('on')) { side = s; fig.dataset.side = s; $<HTMLInputElement>(`#fx-side input[value=${s}]`, root).checked = true; } }).observe(w, { subtree: true, attributes: true, attributeFilter: ['data-side'] });
-  win.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') { quit(); last = [-99, -99]; back(); } });
+  const words = (k: number, jump: boolean) => { const p = parts()[k], say = () => { put(head, t(p.t)); put(text, t(p.d)); high = body.offsetHeight; place(jump); }; if (jump || still.matches) return say(); body.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, fill: 'forwards' }).onfinish = (e) => { say(); (e.target as Animation).cancel(); body.animate([{ opacity: 0, translate: '0 6px' }, { opacity: 1, translate: '0 0' }], { duration: 320, easing: 'cubic-bezier(.22,1,.3,1)' }); }; };
+  const show = (k: number, which = parts()[k].part, fresh = false) => {
+    const jump = first || fresh; if (!beam.show(of(look), which, fresh)) return false; const same = k === at; at = k; first = false; $$(`.fx-chips[data-look=${look}] button`, root).forEach((b, i) => { b.setAttribute('aria-pressed', String(i === k)); if (i === k && narrow.matches) b.parentElement!.scrollTo({ left: b.offsetLeft - innerWidth / 2 + b.offsetWidth / 2, behavior: still.matches ? 'instant' : 'smooth' }); }); tell.classList.add('on'); if (same && !jump) place(false); else words(k, jump); return true;
+  };
+  const hide = () => { beam.show(of(look)); tell.classList.remove('on'); first = true; }, hold = (s: number) => { wait = s; };
+  tell.setAttribute('aria-live', 'off');
 
-  /* The cross */
-  $('.x', root).addEventListener('click', () => { fig.classList.add('closed'); shut.hidden = false; $('button', shut).focus({ preventScroll: true }); });
-  const open = () => { fig.classList.remove('closed'); shut.hidden = true; light(); };
-  $('button', shut).addEventListener('click', () => { open(); $('.x', root).focus({ preventScroll: true }); });
-  $('.fx-text', root).addEventListener('click', () => { if (!shut.hidden) open(); }); // whoever asks for a part wants to see the window
+  /* what the pointer is on */
+  let boxes: { k: number; part: string; b: Box }[] = [], age = -1e9, want = ''; const measure = () => { age = performance.now(); boxes = parts().flatMap((p, k) => [p.part, ...(p.more ?? [])].flatMap((part) => { const f = find(of(look), part); return f ? [{ k, part, b: boxOf(f) }] : []; })).sort((a, b) => a.b[2] * a.b[3] - b.b[2] * b.b[3]); };
+  stage.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse' || busy || narrow.matches) return; mine = true; stage.classList.add('mine'); hold(6); if (open()) return; if (performance.now() - age > 900) measure(); const r = stage.getBoundingClientRect(), k = 1682 / r.width, mx = (e.clientX - r.left) * k, my = (e.clientY - r.top) * k, hit = boxes.find(({ b: [l, tp, w, h] }) => mx >= l && mx <= l + w && my >= tp && my <= tp + h);
+    if (!hit || hit.part === want) return; want = hit.part; const mark = want; setTimeout(() => { if (want === mark && mine && !open()) show(hit.k, hit.part); }, 70);
+  });
+  stage.addEventListener('pointerleave', () => { mine = false; want = ''; stage.classList.remove('mine'); hold(4); });
+  // after a press inside the window, what was pressed is looked at and not what it is
+  stage.addEventListener('click', () => { age = -1e9; hold(8); });
+  $$('.fx-chips button', root).forEach((b) => b.addEventListener('click', () => { tell.setAttribute('aria-live', 'polite'); hold(12); show(Number(b.dataset.part)); }));
 
-  /* The opening: the numbers come, then the first part comes out */
-  $<HTMLInputElement>(`#fx-side input[value=${side}]`, root).checked = true;
-  $('.app', wins[0]).dataset.side = side; fig.dataset.side = side;
-  $$('.num', of(calls, look))[0].classList.add('on');
-  root.classList.add('ready');
-  light(false); setTimeout(light, still.matches ? 0 : 900);
-  let w = innerWidth; addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; if (isOut(shown())) { back(); light(); } else light(false); } });
+  /* the other look comes in from where it was asked for */
+  $('#fx-look').addEventListener('change', async (e) => {
+    const to = (e.target as HTMLInputElement).value as LookId, old = frames.find((f) => f.dataset.look === look)!, next = frames.find((f) => f.dataset.look === to)!; if (to === look) return; busy = true; hide(); look = to; at = -1; age = -1e9; $$('.fx-chips', root).forEach((c) => { c.hidden = c.dataset.look !== to; });
+    await fill($('.win', next)).catch(() => {}); if (look !== to) return; frames.forEach((f) => { f.inert = f !== next; f.classList.toggle('on', f === next || f === old); f.style.zIndex = f === next ? '1' : ''; });
+    if (!still.matches) await next.animate([{ clipPath: 'circle(0 at 50% 0)' }, { clipPath: 'circle(125% at 50% 0)' }], { duration: 700, easing: 'cubic-bezier(.45,.05,.25,1)' }).finished.catch(() => {}); if (look !== to) return; frames.forEach((f) => f.classList.toggle('on', f === next)); busy = false; hold(4); show(0, undefined, true);
+  });
+
+  loopSeen(stage, (dt) => {
+    beam.step(dt); if (!narrow.matches) tell.style.transform = `translate(${x.step(dt).toFixed(1)}px,${y.step(dt).toFixed(1)}px)`; else tell.style.transform = ''; if (busy) return;
+    if (open()) { if (beam.lit) hide(); hold(1.2); return; }
+    if (!began || mine || still.matches || root.contains(document.activeElement) && document.activeElement!.matches(':focus-visible')) return; if ((wait -= dt) <= 0) { hold(3.8); const n = parts().length; for (let i = 1; i <= n; i++) if (show((at + i) % n)) break; }
+  });
+  arrive(stage, () => { began = true; wait = .5; if (still.matches) void document.fonts.ready.then(() => show(0)); }, .3); addEventListener('resize', () => { if (beam.lit) place(true); });
 }

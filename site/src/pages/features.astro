@@ -1,142 +1,83 @@
 ---
+// Everything the program does: the window whose parts say what they are, a stretch of the speed chart that can be measured, four things that run by themselves, all lines with a field that finds them, and what is left out.
 import Sheet from '../layouts/Sheet.astro';
+import Last from '../components/Last.astro';
 import Window from '../app/Window.astro';
+import { ic } from '../app/kit';
 import { groups, leftOut } from '../data/features';
-import { looks as all, placed, W, H } from '../data/features-parts';
-import { figNo, figures, lines } from '../data/features-figs';
+import { figures, lines, used } from '../data/features-figs';
+import { looks } from '../data/features-parts';
 import { site } from '../data/site';
+import '../styles/demo.css';
 import '../styles/features.css';
 
 const total = groups.reduce((n, g) => n + g.items.length, 0);
-const pc = (v: number, of: number) => `${((v / of) * 100).toFixed(3)}%`;
-/* Leaders: from the number outside the window to its edge, and from there to the part */
-const edge = (from: string, [x, y]: [number, number]) => (from === 'top' ? [x, 0] : from === 'bottom' ? [x, H] : from === 'left' ? [0, y] : [W, y]);
-const first = [...figNo.keys()][0];
-const russian = Astro.currentLocale === 'ru', looks = all.map((l) => ({ ...l, parts: l.parts.map((p) => placed(p, russian)) }));
 ---
 <Sheet title="Features: streaming, search, RSS, Web UI" description={`Everything BoltTorrent does, in ${total} lines you can search, with the window beside them: adding, seeding, search, RSS, Web UI, statistics and what is left out.`}>
-  <div class="p-fx">
-    <section class="fx-top" id="plate" aria-labelledby="h1" data-look="tablo">
-      <div class="fx-head">
-        <h1 id="h1"><span class="hl" id="every">Everything</span> it does.</h1>
-        <div class="fx-sw">
-          <fieldset class="pair" id="fx-look"><legend>The look of the window</legend>
-            {looks.map((l, i) => <label><input type="radio" name="fx-look" value={l.id} checked={i === 0} /><span>{l.t}</span></label>)}
-          </fieldset>
-          <fieldset class="pair" id="fx-side"><legend>The colours of the window</legend>
-            <label><input type="radio" name="fx-side" value="light" checked /><span>Light</span></label><label><input type="radio" name="fx-side" value="dark" /><span>Dark</span></label>
-          </fieldset>
-        </div>
-      </div>
-
-      <div class="fx-text">
-        <p class="fx-lead">The window, drawn in this page. <span class="fx-wide">Point at a number or a line. The window answers too: press Add, pause a torrent, type in the filter.</span><span class="fx-slim">Choose a line, and the part comes out of the window.</span> <a href="#all">The full list</a> has {total} lines.</p>
-        {looks.map((l, i) => (
-          <div class:list={['fx-parts', i === 0 && 'on']} data-look={l.id}>
-            <h2 class="vh">The parts of the {l.t} look</h2>
-            <ol>
-              {l.parts.map((p, k) => (
-                <li class:list={[k === 0 && 'on']}>
-                  <h3><button type="button" aria-expanded={k === 0 ? 'true' : 'false'} tabindex={k === 0 ? 0 : -1}><b>{k + 1}</b>{p.t}</button></h3>
-                  <div class="fold"><p>{p.d}</p></div>
-                </li>
-              ))}
-            </ol>
-          </div>
-        ))}
-      </div>
-
-      <div class="fx-plate" data-side="light">
-        <div class="fx-win">
-          <div class="fx-pics">
-            <Window view="tablo" live class="on" alt="The window in the Tablo look. The list, the filters and Pause answer." />
-            <Window view="classic" live lazy="wait" alt="The window in the Classic look. The table, the filters, Start and Stop answer." />
-          </div>
-        </div>
-        {looks.map((l, i) => (
-          <div class:list={['fx-calls', i === 0 && 'on']} data-look={l.id} aria-hidden="true">
-            <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
-              {l.parts.map((p) => { const [ex, ey] = edge(p.from, p.to); return <path class="in" d={`M${ex} ${ey}L${p.to[0]} ${p.to[1]}`} pathLength="1" />; })}
-            </svg>
-            {l.parts.map((p) => <i class="dot" style={`left:${pc(p.to[0], W)};top:${pc(p.to[1], H)}`}></i>)}
-            {l.parts.map((p, k) => { const [ex, ey] = edge(p.from, p.to); return <span class:list={['num', `at-${p.from}`]} data-k={k} style={`left:${pc(ex, W)};top:${pc(ey, H)}`}><b>{k + 1}</b></span>; })}
-          </div>
-        ))}
-        <div class="fx-hot">
-          <button type="button" class="hot x" aria-label="Close the window"></button>
-        </div>
-        <div class="fx-shut" hidden data-live>
-          <p>Closed. Switch on “Close to the tray” in Settings and the cross only hides the window: it goes on downloading and seeding. On a Mac the red button always works like that.</p>
-          <button type="button" class="btn">Open it again</button>
-        </div>
-      </div>
-    </section>
-
-    <section class="fx-all next" id="all" aria-labelledby="h-all">
-      <div class="cols fx-all-head">
-        <h2 class="ink" id="h-all">All of it, in {total} lines.</h2>
-        <p class="ink lead">Type a word and the marker goes over it. A line with a figure shows you the place in the window.</p>
-      </div>
-      <div class="fx-bar" id="fx-bar">
-        <label for="fx-find" class="vh">Find a feature</label>
-        <input id="fx-find" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="Find a feature" aria-describedby="fx-count" />
-        <button type="button" class="more" id="fx-wipe" hidden>Clear</button>
-        <p id="fx-count" role="status" data-live>{total} lines</p>
-      </div>
-      <div class="cols fx-body">
-        <aside class="fx-side" aria-label="Figures and groups">
-          <figure class="fx-fig" id="fx-fig">
-            <div class="fx-frame">
-              {[...figNo].map(([f]) => <div class:list={['fx-in', f === first && 'on']} data-fig={f}><Window view={f} alt={figures[f].alt} lazy="wait" /></div>)}
-            </div>
-            <figcaption data-live><b>Fig. {figNo.get(first)}</b> <span>{figures[first].t}</span></figcaption>
-          </figure>
-          <nav class="fx-index" aria-label="Groups of the list">
-            {groups.map((g) => <a href={`#${g.id}`} data-g={g.id}><span>{g.t}</span><small data-live>{g.items.length}</small></a>)}
-          </nav>
-        </aside>
-        <div class="fx-list">
-          <div class="fx-none" id="fx-none" hidden data-live><p class="lead"></p><p class="fx-ask">Something you miss? <a href={site.links.issues}>Write the wish down on GitHub</a>, with the word you looked for.</p></div>
-          {groups.map((g) => (
-            <section class="fx-group" id={g.id} aria-labelledby={`g-${g.id}`}>
-              <h3 id={`g-${g.id}`}>{g.t}</h3>
-              <ul>
-                {g.items.map((i) => { const l = lines[i] ?? {}; return (
-                  <li data-more={l.more} class:list={[l.see && 'has']}>
-                    <span class="t">{i}</span>
-                    <span class="refs">
-                      {l.see?.map(([f, part]) => <button type="button" class="ref" data-fig={f} data-part={part} aria-label={`fig.\u00a0${figNo.get(f)}, ${figures[f].t}`}>fig.&nbsp;{figNo.get(f)}</button>)}
-                      {l.to && <a class="see" href={l.to.href}>See {l.to.t}</a>}
-                    </span>
-                  </li>
-                ); })}
-              </ul>
-            </section>
-          ))}
-        </div>
-      </div>
-    </section>
-
-    <section class="fx-out next" id="out" aria-labelledby="h-out">
-      <div class="cols">
-        <h2 class="ink" id="h-out">Left out.</h2>
-        <p class="ink lead">A list of features is only honest with the other list beside it.</p>
-        <dl>
-          {leftOut.map((o) => <div class:list={[o.t === 'Linux' && 'yet']}><dt><span>{o.t}</span></dt><dd>{o.d}</dd></div>)}
-        </dl>
-        <p class="ink fx-end">Something else you miss? <a href={site.links.issues}>Write it down on GitHub</a>. Coming from qBittorrent? <a href="/from-qbittorrent/">See what comes over and what stays</a>.</p>
-      </div>
-    </section>
+  <section class="intro mid wrap fx-top" id="plate">
+    <h1>Everything it does</h1>
+    <p class="lead"><span class="fx-mouse">Point at any part of the window, and it says what it is.</span><span class="fx-touch">Press a name below the window, and the light goes there.</span></p>
+    <fieldset class="seg" id="fx-look"><legend>The look of the window</legend>{looks.map((l, i) => <label><input type="radio" name="fx-look" value={l.id} checked={!i} /><span translate="no">{l.t}</span></label>)}</fieldset>
+  </section>
+  <div class="wrap fx-plate" id="fx-plate">
+    <div class="fx-stage">{looks.map((l, i) => <div class:list={['fx-win', !i && 'on']} data-look={l.id} inert={!!i}><Window view={l.id} live side={i ? 'dark' : undefined} lazy={i ? 'wait' : false} alt={l.alt} /></div>)}<i class="fx-beam" aria-hidden="true"></i></div>
+    <div class="fx-tell" role="status"><div><h2></h2><p></p></div></div>
+    {looks.map((l, i) => <div class="steps fx-chips" data-look={l.id} hidden={!!i} role="group" aria-label="Parts of the window">{l.parts.map((p, k) => <button type="button" data-part={k} aria-pressed="false">{p.t}</button>)}</div>)}
   </div>
+
+  <section class="part" id="stretch">
+    <div class="wrap"><div class="top2"><h2>Ask the chart what came when</h2><p class="lead">Drag across the speed, and it says how much moved in that time, and which torrents moved it.</p></div>
+      <article class="fc fx-span" data-scene="span">
+        <div class="top"><span class="big"><b translate="no">0</b> <i>GB</i></span><span class="fx-when sw"></span></div>
+        <div class="fx-chart"><canvas aria-hidden="true"></canvas><div class="fx-cut" aria-hidden="true"><i></i><i></i></div><label class="vh">From<input type="range" name="a" min="0" max="95" /></label><label class="vh">Until<input type="range" name="b" min="1" max="96" /></label></div>
+        <div class="fx-hours" aria-hidden="true" translate="no">{[0, 3, 6, 9, 12, 15, 18, 21, 24].map((h) => <span>{h}:00</span>)}</div>
+        <ol class="fx-who" translate="no"></ol>
+      </article></div>
+  </section>
+
+  <section class="part" id="runs">
+    <div class="mid wrap"><h2>Set it once and forget it</h2><p class="lead">Where things go, when they may run, what comes first: say it one time.</p></div>
+    <div class="cards wrap">
+      <article class="fc c7" data-scene="watch"><h3>Watch it while it downloads</h3><p>Jump to any place. The pieces the player waits for go ahead of everything else.</p>
+        <div class="blk"><canvas class="fx-film" aria-hidden="true"></canvas><i class="fx-busy" aria-hidden="true"></i><div class="fx-play"><button type="button" class="fx-pp" aria-label="Pause or resume"><Fragment set:html={ic('pause', 20, true)} /><Fragment set:html={ic('play', 20, true)} /></button><div class="fx-bar"><canvas aria-hidden="true"></canvas><input type="range" min="0" max="100" step="0.5" value="0" aria-label="Place in the film" /></div><span class="num" translate="no">0:00</span></div></div>
+        <div class="foot"><span class="say sw"></span></div></article>
+      <article class="fc c5" data-scene="hours"><h3>Slower while you work</h3><p>Other speed limits at the hours and on the days you pick.</p>
+        <div class="blk"><div class="top"><span class="big"><b translate="no">0</b> <i>MB/s</i></span><span class="num sw"></span></div><div class="fx-week"></div><div class="fx-axis" aria-hidden="true" translate="no"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div></div>
+        <div class="foot"><div class="steps"><button type="button" data-go="work">Working hours</button><button type="button" data-go="even">Evenings</button><button type="button" data-go="end">Weekend</button></div></div></article>
+      <article class="fc c5" data-scene="sort"><h3>It knows where things go</h3><p>A category takes new torrents by their name and puts them into its own folder, with limits of its own.</p>
+        <div class="blk"><div class="fx-new" translate="no"></div><div class="fx-cats"></div></div>
+        <div class="foot"><div class="steps" translate="no"><button type="button" data-go="0">.S02E07.</button><button type="button" data-go="1">debian</button><button type="button" data-go="2">podcast</button></div></div></article>
+      <article class="fc c7" data-scene="send"><h3>A folder becomes a link</h3><p>Drop it on the window, press Enter, send the link. The files stay where they are and go to your friend from there.</p>
+        <div class="blk fx-duo"><div class="fx-side_"><span>You</span><div class="fx-fold"><Fragment set:html={ic('folder', 34, true)} /><b>Holiday</b><small translate="no">2.4 GB</small></div></div><div class="fx-wire"><canvas aria-hidden="true"></canvas><div class="fx-link" translate="no"><Fragment set:html={ic('link', 18)} /><span></span></div></div><div class="fx-side_"><span>Your friend</span><div class="fx-fold far"><Fragment set:html={ic('folder', 34, true)} /><b>Holiday</b><small class="num" translate="no"></small></div></div></div>
+        <div class="foot"><span class="say sw"></span><div class="steps"><button type="button" data-go="send">Share it again</button></div></div></article>
+    </div>
+  </section>
+
+  <section class="part fx-all" id="all">
+    <div class="wrap"><div class="top2"><h2>{`All of it, in ${total} lines`}</h2><p class="lead">Type a word to find a line. Those with a small window show you the place.</p></div>
+      <div class="fx-find"><label class="field"><Fragment set:html={ic('search', 20)} /><span class="vh">Find a feature</span><input id="fx-find" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="Find a feature" aria-describedby="fx-count" /><span class="num" id="fx-count" role="status">{`${total} lines`}</span><button type="button" id="fx-wipe" hidden aria-label="Clear"><Fragment set:html={ic('x', 18)} /></button></label></div>
+      <div class="fx-body">
+        <div class="fx-list">
+          <div class="fx-none" id="fx-none" hidden><p class="lead"></p><p class="fx-ask text">Something you miss? <a href={site.links.issues}>Write the wish down on GitHub</a>, with the word you looked for.</p></div>
+          {groups.map((g) => <section class="fx-group" id={g.id} aria-labelledby={`g-${g.id}`}><h3 id={`g-${g.id}`}>{g.t}</h3><ul>{g.items.map((i) => { const l = lines[i] ?? {}; return <li data-more={l.more} class:list={[l.see && 'has']}><span class="t">{i}</span>{l.see?.map(([f, part]) => <button type="button" class="ref" data-fig={f} data-part={part} aria-label={`Show it: ${figures[f].t}`}><Fragment set:html={ic('app-window', 18)} /></button>)}{l.to && <a class="ref" href={l.to.href} aria-label={l.to.t}><Fragment set:html={ic('chevron-right', 18)} /></a>}</li>; })}</ul></section>)}
+        </div>
+        <aside class="fx-aside" aria-label="Figures and groups">
+          <figure id="fx-fig"><div class="fx-frame">{used.map((f, i) => <div class:list={['fx-in', !i && 'on']} data-fig={f}><Window view={f} alt={figures[f].alt} lazy="wait" /></div>)}<i class="fx-beam" aria-hidden="true"></i></div><figcaption class="sw"></figcaption></figure>
+          <nav aria-label="Groups of the list">{groups.map((g) => <a href={`#${g.id}`} data-g={g.id}><span>{g.t}</span><small class="num">{g.items.length}</small></a>)}</nav>
+        </aside>
+      </div></div>
+  </section>
+
+  <section class="part" id="out">
+    <div class="wrap"><h2>What it does not have</h2>
+      <dl class="fx-out">{leftOut.map((o) => <div><dt>{o.t}</dt><dd>{o.d}</dd></div>)}</dl>
+      <p class="text fx-miss">Something else you miss? <a href={site.links.issues}>Write it down on GitHub</a>.</p></div>
+  </section>
+  <Last t="See it with your own list" d="It comes over from qBittorrent in one go, and the files stay where they are." to="/from-qbittorrent/" says="Coming from qBittorrent?" />
 </Sheet>
 <script>
-  import { wake } from '../app/live';
   import { plate } from '../scripts/features/plate';
+  import { runs } from '../scripts/features/cards';
   import { list } from '../scripts/features/list';
-  import { $, onScreen } from '../scripts/util';
-  wake($('.fx-top'));
-  plate($('.fx-top'));
-  list($('.fx-all'));
-  setTimeout(() => $('#every').classList.add('lit'), 500);
-  const o = onScreen($('.fx-out dl'), (on) => { if (on) { $('.fx-out').classList.add('struck'); o.disconnect(); } }, '0px 0px -20% 0px');
+  plate(); runs(); list();
 </script>

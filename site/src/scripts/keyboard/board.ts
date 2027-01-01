@@ -1,9 +1,12 @@
-// The big keyboard. It follows the modifiers you hold, lights every key that does something with them, says what a shortcut means, and asks for ten of them.
+// The big keyboard. It follows the modifiers you hold, lights every key that does something with them, says what a shortcut means and does it in the small window above (mini.ts), and asks for ten of them.
+// Until somebody touches it, it plays by itself.
 import { combos, keys, kept, quiet, system, twins, type Combo, type Mod, type Os } from '../../data/keyboard-board';
 import { dot, join, num, t, w } from '../../i18n/t';
 import { $, $$, onMac, onScreen, still } from '../util';
+import { mini } from './mini';
 
-const root = $('#p-kb'), top = $('#board'), box = $('#kb-board'), read = $('#kb-read'), aux = $('.kb-aux'), clock = $('.kb-time'), now = $('#kb-now'), go = $<HTMLButtonElement>('#kb-go'), hint = $<HTMLButtonElement>('#kb-hint'), best = $('#kb-best');
+const root = $('#p-kb'), top = $('#board'), box = $('#kb-board'), read = $('#kb-read'), aux = $('.kb-aux'), clock = $('.kb-time'), go = $<HTMLButtonElement>('#kb-go'), hint = $<HTMLButtonElement>('#kb-hint'), best = $('#kb-best');
+const win = mini($('#kb-mini')); let idle = 0; /** Somebody plays: it stops by itself, and goes on after a while */ const mineNow = () => { idle = performance.now(); if (touring) { touring = false; latch.clear(); rest = true; } }; let touring = false;
 const comboAt = $('.kb-combo', read), mean = $('.kb-mean', read);
 const caps = $$('.key', box).map((e, i) => ({ e, em: $('em', e), k: keys[i] }));
 const ORDER: Mod[] = ['Control', 'Alt', 'Shift', 'Meta'];
@@ -37,9 +40,8 @@ function sayLayer() {
 }
 
 /* ---- the drawing ---- */
-let listed = '';
 function draw() {
-  const m = held(), on = layer(), show = drill ? (drill.shown || drill.right ? drill.q[drill.i] : null) : undefined;
+  const m = held(), on = touring && !m.length ? layer().filter((c) => sunk.has(c.code)) : layer(), show = drill ? (drill.shown || drill.right ? drill.q[drill.i] : null) : undefined;
   caps.forEach(({ e, em, k }, i) => {
     const c = code(i), mod = modOf(c), hit = mod ? undefined : show === undefined ? on.find((x) => x.code === c) : show?.code === c ? show : undefined;
     const down = !!mod && m.includes(mod) && (side.get(mod) ?? `${mod}Left`) === c, lit = !!hit || down || (!!mod && !!show && show.mods.includes(mod) && c === `${mod}Left`);
@@ -49,10 +51,6 @@ function draw() {
     e.classList.toggle('idle', mod ? mod === 'Meta' && os !== 'mac' : !combos[os].some((x) => x.code === c));
     if (mod && !(mod === 'Meta' && os !== 'mac')) e.setAttribute('aria-pressed', String(m.includes(mod))); else e.removeAttribute('aria-pressed');
   });
-  const l = drill ? '-' : os + m.join();
-  if (l === listed) return;
-  listed = l; now.hidden = !!drill || !on.length;
-  now.replaceChildren(...on.map((c) => { const li = document.createElement('li'); li.append(...capsOf([c.parts[c.parts.length - 1]]), Object.assign(document.createElement('span'), { textContent: t(c.d) })); return li; }));
 }
 
 /* ---- a shortcut is pressed ---- */
@@ -61,9 +59,9 @@ function press(c: string) {
   told = true;
   const m = held(), hit = find(m, c), parts = [...m.map(nameOf), legend(c)];
   if (drill) return judge(hit, m, c, parts);
-  if (hit) return say(parts, dot(t(hit.d)));
+  if (hit) { win.act(hit.win); return say(parts, dot(t(hit.d))); }
   const plain = sig(m, c).replace('Meta', 'Control'), twin = combos[os].find((x) => x.win === twins[plain]);
-  if (twin) return say(parts, dot(t(twin.d)), t('It is not on the list, but it works.'));
+  if (twin) win.act(twin.win); if (twin) return say(parts, dot(t(twin.d)), t('It is not on the list, but it works.'));
   if (os === 'mac' && system.includes(sig(m, c))) return say(parts, t('macOS keeps this one for itself.'));
   if (quiet.includes(plain)) return say(parts, t('This one is not on the list.'));
   const others = combos[os].filter((x) => x.code === c);
@@ -78,13 +76,13 @@ let pinned = false, long = false, wait = 0;
 const active = () => seen && (pinned || long || !!drill);
 function owner() {
   const a = active();
-  $<HTMLInputElement>(`#kb-who input[value=${a ? 'board' : 'browser'}]`).checked = true;
+  const i = $<HTMLInputElement>(`#kb-who input[value=${a ? 'board' : 'browser'}]`); if (!i.checked) { i.checked = true; $('#kb-who').dispatchEvent(new Event('change')); }
   box.classList.toggle('mine', a);
   if (a) document.body.dataset.keys = 'taken'; else delete document.body.dataset.keys;
 }
 const pin = (on: boolean) => { pinned = on; if (!on) { clearTimeout(wait); long = false; } owner(); };
 box.addEventListener('focus', () => pin(true));
-$('#kb-who').addEventListener('change', (e) => { const on = (e.target as HTMLInputElement).value === 'board'; if (!on) stop(); pin(on); });
+$('#kb-who').addEventListener('change', (e) => { if (e.target === e.currentTarget) return; mineNow(); const on = (e.target as HTMLInputElement).value === 'board'; if (!on) stop(); pin(on); });
 document.addEventListener('focusin', (e) => { if (pinned && !top.contains(e.target as Node)) { stop(); pin(false); } });
 document.addEventListener('pointerdown', (e) => {
   if (!pinned || drill || box.contains(e.target as Node) || $('.kb-strip').contains(e.target as Node)) return;
@@ -111,6 +109,7 @@ const known = /^(Key[A-Z]|Digit\d|Arrow(Up|Down|Left|Right)|Space|Enter|Comma|Pe
 addEventListener('keydown', (e) => {
   if (!seen || elsewhere(e)) return;
   const c = keyOf(e), mod = modOf(c);
+  if (mod || active()) mineNow();
   if (mod) {
     if (active() && mod === 'Alt') e.preventDefault(); // or the browser opens its menu
     if (e.repeat) return;
@@ -157,18 +156,18 @@ addEventListener('blur', () => { phys.clear(); sunk.clear(); clearTimeout(wait);
 box.addEventListener('mousedown', (e) => { e.preventDefault(); box.focus({ preventScroll: true }); });
 box.addEventListener('click', (e) => {
   const i = caps.findIndex((x) => x.e.contains(e.target as Node)); if (i < 0) return;
-  const c = code(i), mod = modOf(c);
+  mineNow(); const c = code(i), mod = modOf(c);
   if (!mod || (mod === 'Meta' && os !== 'mac')) { sink(c, 180); press(c); return; }
   if (rest) { rest = false; if (!latch.has(mod)) latch.clear(); }
   if (latch.has(mod)) latch.delete(mod); else { latch.add(mod); side.set(mod, c); }
   from = { x: keys[i].x + keys[i].u / 2, y: keys[i].y }; draw(); if (!drill) sayLayer();
 });
 box.addEventListener('pointerover', (e) => {
-  if (drill || e.pointerType !== 'mouse') return;
+  if (drill || e.pointerType !== 'mouse') return; if (!touring) idle = performance.now();
   const i = caps.findIndex((x) => x.e.contains(e.target as Node)), hit = i < 0 ? undefined : find(held(), code(i));
   if (hit) say([...held().map(nameOf), legend(hit.code)], dot(t(hit.d)));
 });
-box.addEventListener('pointerleave', (e) => { if (!drill && e.pointerType === 'mouse') sayLayer(); });
+box.addEventListener('pointerleave', (e) => { if (!drill && !touring && e.pointerType === 'mouse') sayLayer(); });
 
 /* ---- the drill ---- */
 type Drill = { q: Combo[]; i: number; t0: number; miss: number; wrong: Set<Combo>; shown: boolean; right: boolean; tick: number };
@@ -180,13 +179,14 @@ const show = (digits: string) => clock.replaceChildren(...[...digits].map((c) =>
 const passed = (d: Drill) => (performance.now() - d.t0) / 1000 + d.miss * PENALTY;
 function intro() { const b = load(); best.textContent = join(t('Ten questions against the clock. A mistake costs two seconds.'), b > 0 && t('Your best time is {time}.', { time: time(b) })); go.textContent = t('Start the drill'); }
 function begin() {
+  mineNow(); win.fresh();
   const pool = combos[os].filter((c) => !kept[os].includes(c.win));
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
   if (drill) clearInterval(drill.tick);
   const d: Drill = { q: pool.slice(0, 10), i: 0, t0: performance.now(), miss: 0, wrong: new Set(), shown: false, right: false, tick: window.setInterval(() => { show(clockOf(passed(d))); }, 100) };
   drill = d; show('0:00.0'); aux.hidden = false; go.textContent = t('Start again'); top.classList.add('asking');
-  const r = read.getBoundingClientRect(), head = document.querySelector<HTMLElement>('.head')?.offsetHeight ?? 0;
-  if (r.top < head || box.getBoundingClientRect().bottom > innerHeight) scrollTo({ top: scrollY + r.top - head - 8 });
+  const r = read.getBoundingClientRect(), head = document.querySelector<HTMLElement>('.bar')?.offsetHeight ?? 0;
+  if (r.top < head || box.getBoundingClientRect().bottom > innerHeight) scrollTo({ top: scrollY + r.top - head - 24 });
   box.focus({ preventScroll: true }); pin(true); ask();
 }
 function ask() { const d = drill!; rest = false; latch.clear(); d.shown = d.right = false; hint.disabled = false; draw(); put(); }
@@ -198,7 +198,7 @@ function judge(hit: Combo | undefined, m: Mod[], c: string, parts: string[]) {
   const d = drill!; if (d.right) return;
   const q = d.q[d.i];
   if (hit === q || twins[sig(m, c).replace('Meta', 'Control')] === q.win) {
-    d.right = true; draw(); say(q.parts, t(q.d));
+    d.right = true; draw(); say(q.parts, t(q.d)); win.act(q.win);
     setTimeout(() => { if (drill !== d) return; if (++d.i < d.q.length) ask(); else done(d); }, 420);
     return;
   }
@@ -223,11 +223,21 @@ $('#kb-stop').addEventListener('click', () => { stop(); pin(false); go.focus({ p
 
 /* ---- the system ---- */
 function turn(to: Os) {
-  stop(); os = to; root.dataset.os = to; phys.clear(); latch.clear(); side.clear(); rest = true; latch.add(os === 'mac' ? 'Meta' : 'Control');
+  stop(); touring = false; os = to; root.dataset.os = to; phys.clear(); latch.clear(); side.clear(); rest = true; latch.add(os === 'mac' ? 'Meta' : 'Control');
   from = { x: os === 'mac' ? 3.5 : 0.75, y: 5 }; draw(); sayLayer(); intro(); dispatchEvent(new CustomEvent('kb-os'));
 }
-$('#kb-os').addEventListener('change', (e) => turn((e.target as HTMLInputElement).value as Os));
-$<HTMLInputElement>(`#kb-os input[value=${os}]`).checked = true;
+$('#kb-os').addEventListener('change', (e) => { if (e.target === e.currentTarget) return; idle = performance.now() - 9000; win.fresh(); turn((e.target as HTMLInputElement).value as Os); });
+$<HTMLInputElement>(`#kb-os input[value=${os}]`).checked = true; $('#kb-os').dispatchEvent(new Event('change'));
 turn(os); owner();
-// The opening: the first key goes down, and what works with it lights up from there
-setTimeout(() => { box.classList.add('ready'); $('#kb-hold').classList.add('lit'); }, still.matches ? 0 : 500);
+
+/* ---- by itself ---- */
+const TOUR = ['↓', 'Space', 'Ctrl+P', 'Ctrl+A', 'Ctrl+Alt+P', 'Ctrl+Alt+R', 'Home', 'Alt+↓', 'Del', 'Ctrl+Z', 'Ctrl+J', 'Ctrl+Shift+T', 'Ctrl+Shift+T', 'Ctrl+Shift+T', 'Ctrl+F', 'Esc', 'Ctrl+2', 'Ctrl+1', 'Ctrl+V'], pause = (ms: number) => new Promise((ok) => setTimeout(ok, ms)); let step = 0;
+async function play() {
+  for (;;) {
+    await pause(300); if (still.matches || !seen || drill || pinned || long || document.hidden || document.querySelector('dialog[open]') || performance.now() - idle < 12000 || phys.size) continue;
+    if (!touring) { touring = true; step = 0; win.fresh(); } const k0 = TOUR[step++ % TOUR.length], c = combos[os].find((x) => x.win === k0)!; if (step % TOUR.length === 1) win.fresh();
+    rest = true; latch.clear(); side.clear(); for (const m of c.mods) { latch.add(m); const k = at(`${m}Left`); if (k) from = { x: k.x + k.u / 2, y: k.y }; draw(); sayLayer(); await pause(c.mods.length > 1 ? 380 : 620); if (!touring) break; } if (!touring) continue;
+    if (!c.mods.length) draw(); sink(c.code, 420); press(c.code); await pause(1900); if (touring) { latch.clear(); draw(); await pause(250); }
+  }
+}
+idle = performance.now() - 10800; void play();

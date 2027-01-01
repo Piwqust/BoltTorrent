@@ -9,7 +9,7 @@ export function board(big: boolean) {
   const lit = new Map(combos.windows.filter((c) => c.mods.join() === 'Control').map((c) => [c.code, c]));
   return keys.map((k) => {
     const mod = /^(Control|Alt|Shift|Meta)/.exec(k.w)?.[0], c = lit.get(k.w), used = mod ? mod !== 'Meta' : combos.windows.some((x) => x.code === k.w);
-    const cls = ['key', mod && 'mod', k.u > 1.2 && 'wide', !used && 'idle', big && c && 'on', big && k.w === 'ControlLeft' && 'on down', !k.p && 'np', k.pm ? (k.pm === '-' ? 'nm' : 'pm') : '', k.u === 1 && k.lw.length > 2 && (k.lw.length > 3 ? 'long' : 'three')].filter(Boolean).join(' ');
+    const cls = ['key', mod && 'mod', k.u > 1.2 && 'wide', !used && 'idle', big && c && 'on', big && k.w === 'ControlLeft' && 'on down', !k.p && 'np', k.pm ? (k.pm === '-' ? 'nm' : 'pm') : '', k.u === 1 && k.lw.length > 3 && 'long'].filter(Boolean).join(' ');
     const style = `--c:${Math.round(k.x * 4) + 1}/span ${Math.round(k.u * 4)};--r:${k.y ? k.y + 2 : 1};${area(k.p, 'p')}${area(k.pm, 'm')}`;
     const legs = k.lw === k.lm && !k.sub ? `<b>${esc(k.lw)}</b>` : `<b class="w">${esc(k.lw)}</b><b class="m">${esc(k.lm)}${k.sub ? `<small>${k.sub}</small>` : ''}</b>`;
     const tag = big ? 'button type="button" tabindex="-1"' : 'i';
