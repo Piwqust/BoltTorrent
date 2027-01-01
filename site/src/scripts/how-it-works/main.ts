@@ -140,13 +140,13 @@ export function swarm(root = $('#swarm')) {
   const tap = (then: () => void) => { const c = of(s.seed), b = inside(c.e, stage); hand.at ??= [W * .62, H * .9]; hand.show(true); hand.to(b.x + b.w * .62, b.y + b.h * .62, .8); d!.later(.95, () => { if (mine) return; hand.tap(); then(); d!.later(.9, () => hand.show(false)); }); };
   function lead(dt: number) {
     rest -= dt; if (rest > 0) return;
-    if (act_ === 0) { act_ = 1; rest = 1.6; }
+    if (act_ === 0) { act_ = 1; rest = 1.1; }
     else if (act_ === 1) { act_ = 2; rest = 4.6; tap(() => turn(s.seed, false)); }
     else if (act_ === 2) { act_ = 3; rest = 2.4; tap(() => turn(s.seed, true)); }
     else if (act_ === 3) { if (!s.onlySeed) { act_ = 4; rest = 1.2; } }
     else if (act_ === 4) { act_ = 5; rest = 2; tap(() => turn(s.seed, false)); }
     else if (act_ === 5) { if (s.end) { act_ = 6; rest = 5.5; } }
-    else { s = begun(); s.order = order; s.you.slots = give; T = s.t; for (const c of cards.values()) c.wave = 0; weight = until = 0; show(); act_ = 0; rest = 1.5; }
+    else { s = begun(); s.order = order; s.you.slots = give; T = s.t; for (const c of cards.values()) c.wave = 0; weight = until = 0; show(); act_ = 1; rest = .9; }
   }
   fit(); new ResizeObserver(() => { fit(); draw(0); }).observe(stage); document.fonts.ready.then(fit); if (still.matches) { running = false; pace = PACE.slow; } bars.forEach((b, i) => b.set(s.copies[i])); setGive(2); setPace('slow'); pace = still.matches ? pace : SHOW; show(); draw(0);
 }

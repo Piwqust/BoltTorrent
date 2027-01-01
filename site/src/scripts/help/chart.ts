@@ -43,7 +43,7 @@ export function chart(root = $('#ask')) {
   const d = demo(card, (d) => {
     let n = 0;
     const press = (e: HTMLElement, then: () => void) => { const b = inside(e, card); hand.at ??= [card.clientWidth * .5, card.clientHeight - 40]; hand.show(true); hand.to(b.x + b.w * .6, b.y + b.h * .6, .75); d.later(.85, () => { hand.tap(); then(); }); };
-    return { auto() { const [id, way] = TOUR[n++ % TOUR.length], p = document.getElementById(id)!; if (p !== panel || list().length) pick(p); let at = 1.1; for (const a of way) { d.later(at, () => { const b = $(`[data-a=${a}]`, now()); press(b, () => give(a, b)); }); at += 2.1; } d.later(at - .6, () => hand.show(false)); d.again(at + 4.2); }, frame(dt) { frame(dt); hand.step(dt); } };
+    return { auto() { if (mine) return; const [id, way] = TOUR[n++ % TOUR.length], p = document.getElementById(id)!; if (p !== panel || list().length) pick(p); let at = 1.1; for (const a of way) { d.later(at, () => { const b = $(`[data-a=${a}]`, now()); press(b, () => give(a, b)); }); at += 2.1; } d.later(at - .6, () => hand.show(false)); d.again(at + 4.2); }, frame(dt) { frame(dt); hand.step(dt); } };
   }, { delay: .5 })!;
   const take = () => { if (mine) return; mine = true; d.clear(); hand.show(false); };
 

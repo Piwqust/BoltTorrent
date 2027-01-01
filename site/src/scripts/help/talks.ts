@@ -22,7 +22,7 @@ export function talks(root = $('#talks')) {
     },
   }), { delay: 1.2 })!;
   const take = () => { mine = true; d.clear(); };
-  rows.forEach((x, i) => { x.b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'touch') return; take(); point(i); }); x.b.addEventListener('focus', () => { if (x.b.matches(':focus-visible')) { take(); point(i); } }); x.b.addEventListener('click', () => { take(); turn(x, !x.on); tell(); point(i); }); });
+  rows.forEach((x, i) => { x.b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'touch') return; take(); point(i); }); x.b.addEventListener('focus', () => { if (x.b.matches(':focus-visible')) { take(); point(i); } }); x.b.addEventListener('click', () => { take(); card.classList.add('taken_'); turn(x, !x.on); tell(); point(i); }); });
   map.addEventListener('pointerleave', () => { if (mine && at >= 0) { point(-1); d.again(6); } });
   all.forEach((a) => a.addEventListener('change', () => { take(); rows.forEach((x, i) => setTimeout(() => turn(x, a.value === 'on' || (a.value === 'set' && x.e.dataset.set === 'on')), i % 7 * 35)); setTimeout(() => point(-1), 280); d.again(8); }));
   fit(); new ResizeObserver(fit).observe(map); document.fonts.ready.then(fit); point(-1);
