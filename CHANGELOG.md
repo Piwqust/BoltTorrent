@@ -11,38 +11,55 @@ items into the signed update file. -->
 
 ## Next
 
+![BoltTorrent 2.9.5: quiet awards](docs/media/releases/2.9.5/cover.png)
+
+**Quiet awards.** [What is new, in films](docs/releases/2.9.5.md)
+
+### Awards without the card
+
 - A new award no longer puts a card over the window. The status bar tells of it in a line for five seconds, and a small cup stays there until you have
   looked, a day at most: point at it, and the trophy comes to life, larger than before. What you earned while the window was in the tray, and what your history
   already shows when you first start, is only the cup with a number
 - **Settings → Notifications → Awards** decides the rest: in the status bar, by a card as before, or not at all. Switch awards off, and they are
   gone from Statistics and the menus too. BoltTorrent goes on counting, so nothing is lost when you switch them on again. The note that a torrent
   has grown follows the same choice, no longer **Show notifications**
-- Windows: what is under the pointer no longer stays lit, and a note no longer stands still, when the pointer leaves the window quickly over its edge
-- The page you open in a browser can take trackers for new downloads from a list on the web: **Settings → Network → Add trackers from a list on the
-  web**. It says how many came and when, or why it failed, and **Load now** fetches the list again
-- **Settings → Privacy → Banned peers** has **Unban all** when there is more than one address. **Undo** bans them all again
-- Classic's **Peers** tab: right-click a column heading to hide it or to show others, and drag a heading to move it. The button with three columns
-  over the table opens the same menu and says which columns have no room. With **Scroll sideways, hide nothing**, or once you moved or showed a
-  column yourself, a narrow table keeps them all and has a scroll bar. **Reset the columns** brings the usual ones back
-- **Play in your player** gives a complete file to the player as the file on your disk, no longer as a stream, so jumping to another place depends on
-  your player and your disk alone. In the playlist of a whole torrent the complete files stand by their paths, and the others are still streamed
-- You can choose the player: **Settings → General → File associations → Player**. **The system's choice** goes back to the program your system uses
-- With "Move finished downloads to" on, a finished download goes to the folder of its category when the category has one. Until now all of them went to
-  the one folder, whatever their categories said
-- A download filed under a category that has a folder of its own says so when its files stay where they are, and moves them there at a press
-- The buttons over the files (**Delete unticked**, **Rename files…**, the tick for all of them, the search) stay in sight while the list scrolls. In a very
-  low pane they still scroll away, so that there is room for the files
-- Parts of files left out, kept for the files beside them, take less room: an end that was never downloaded takes none on a drive that can do it (NTFS, ext4). Those that are there already stay as they are
+- What was under the pointer no longer stays lit, and a note no longer stands still, when the pointer leaves the window quickly over its edge
+
+### The files of a torrent
+
 - You can delete the last files of a torrent from the disk, and the torrent stays: stopped, with no files chosen, with its category, tags and history. Tick a
   file later and it downloads again. **Delete from disk…** and **Delete unticked** also work in a torrent with no files chosen.
   A file that may be your own, under the name of one of the torrent's, is named before you say yes
 - **Apply and delete…** beside **Apply** unticks files and deletes them from the disk in one step, after one question
+- The buttons over the files (**Delete unticked**, **Rename files…**, the tick for all of them, the search) stay in sight while the list scrolls. In a very
+  low pane they still scroll away, so that there is room for the files
+- Parts of files left out, kept for the files beside them, take less room: an end that was never downloaded takes none on a drive that can do it (NTFS, ext4). Those that are there already stay as they are
+
+### Downloads, folders and the player
+
+- With "Move finished downloads to" on, a finished download goes to the folder of its category when the category has one. Until now all of them went to
+  the one folder, whatever their categories said
+- A download filed under a category that has a folder of its own says so when its files stay where they are, and moves them there at a press
+- **Play in your player** gives a complete file to the player as the file on your disk, no longer as a stream, so jumping to another place depends on
+  your player and your disk alone. In the playlist of a whole torrent the complete files stand by their paths, and the others are still streamed
+- You can choose the player: **Settings → General → File associations → Player**. **The system's choice** goes back to the program your system uses
+- When the power goes, a download no longer risks asking again for pieces it had: the note of those not saved yet was empty for a moment each time
+  it was written
+
+### Speed, peers and the server
+
 - A long list opens faster after a start: the folders of its torrents are listed several at once on each drive, and each file
   is asked about once. With "Seed at once, check each piece on its first upload" on, 300 torrents of 400 small files each all seeded after 4 seconds
   in our test, not after 18 to 20
 - **Update the torrent…** looks through the files of a large torrent sooner: it lists their folders and no longer asks the disk about each file
+- Classic's **Peers** tab: right-click a column heading to hide it or to show others, and drag a heading to move it. The button with three columns
+  over the table opens the same menu and says which columns have no room. With **Scroll sideways, hide nothing**, or once you moved or showed a
+  column yourself, a narrow table keeps them all and has a scroll bar. **Reset the columns** brings the usual ones back
+- **Settings → Privacy → Banned peers** has **Unban all** when there is more than one address. **Undo** bans them all again
 - BoltTorrent runs on a router. The server without a window also comes as one file that needs nothing else on the system, for 64-bit ARM and x86-64. Start it
   from a USB drive and manage it in the browser: [how](docs/SERVER.md#on-a-router)
+- The page you open in a browser can take trackers for new downloads from a list on the web: **Settings → Network → Add trackers from a list on the
+  web**. It says how many came and when, or why it failed, and **Load now** fetches the list again
 
 ## 2.9.4 — 2026-12-30
 
