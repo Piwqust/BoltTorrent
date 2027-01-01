@@ -487,9 +487,17 @@ impl EditView {
             Some(TorrentTry { category: category.unwrap_or(next.category), ..next })
         });
         let limits: Vec<TorrentTry> = limits.collect();
+        // Those that come into another category, as they were.
+        let filed = match &c.category {
+            CatChoice::Named(to) => {
+                let moved = targets.iter().filter(|t| t.category.as_ref() != Some(to)).cloned().collect();
+                Some((to.clone(), moved))
+            }
+            CatChoice::Keep | CatChoice::None => None,
+        };
         let asked = self.model.update(cx, |m, cx| removals::ask_for(m, limits, cx));
         cx.after(asked, move |this, go, cx| match go {
-            true => this.send(plan, cx),
+            true => this.send(plan, filed, cx),
             false => {
                 this.busy = false;
                 cx.notify();
@@ -497,7 +505,12 @@ impl EditView {
         });
     }
 
-    fn send(&mut self, mut plan: Vec<(String, Vec<Step>)>, cx: &mut Context<Self>) {
+    fn send(
+        &mut self,
+        mut plan: Vec<(String, Vec<Step>)>,
+        filed: Option<(String, Vec<Torrent>)>,
+        cx: &mut Context<Self>,
+    ) {
         let model = self.model.clone();
         let api = model.read(cx).backend().torrents();
         let total = plan.len();
@@ -512,6 +525,12 @@ impl EditView {
                     Err(e) => hashes.into_iter().map(|h| (h, format!("{e:#}"))).collect(),
                 };
                 plan.retain(|(h, _)| !failed.iter().any(|(f, _)| f == h));
+                if let Some((to, mut moved)) = filed {
+                    moved.retain(|t| !failed.iter().any(|(f, _)| *f == t.info_hash));
+                    let _ = this.update(cx, |this, cx| {
+                        crate::views::list::category_folder::offer(&this.model, &moved, Some(&to), cx)
+                    });
+                }
                 errors.extend(failed.into_iter().map(|(_, why)| anyhow::anyhow!(why)));
             }
             for (h, steps) in plan {

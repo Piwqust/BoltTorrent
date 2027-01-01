@@ -475,6 +475,26 @@ fn the_speed_tab_of_classic_is_about_the_torrent(cx: &mut TestAppContext) {
     w.tick_until("what went out is drawn", |w| w.drawn("panel-bar-29"));
 }
 
+/// The dialog for several at once files them under a category too, and says the same.
+#[gpui_kit::test]
+fn the_edit_dialog_offers_the_folder_of_the_category(cx: &mut TestAppContext) {
+    let mut w = plain(cx, Look::Classic);
+    let hash = w.read(|m| {
+        let s = m.snap.as_ref().unwrap();
+        s.torrents.iter().find(|t| t.name.starts_with("Arch")).unwrap().info_hash.clone()
+    });
+    w.update_model(|m, cx| m.ask_edit(Some(vec![hash]), cx));
+    w.frames(3);
+    w.click_at("ed-cat-sel");
+    w.frames(2);
+    w.click_at("ed-cat-opt-2");
+    w.frames(2);
+    w.click_at("ed-go");
+    w.tick_until("the files stay, and it says so", |w| {
+        w.read(|m| m.toaster.toasts.iter().any(|t| t.topic == Some("category-folder") && t.text.contains("E:\\Video")))
+    });
+}
+
 /// Issue #208: a download in manual mode filed under a category that has a folder stayed where it was without a word.
 #[gpui_kit::test]
 fn a_category_with_a_folder_offers_it(cx: &mut TestAppContext) {
