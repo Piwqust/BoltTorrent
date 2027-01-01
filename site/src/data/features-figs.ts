@@ -1,4 +1,4 @@
-// The figures of the Features sheet: which view of the window belongs to which line of the list, and the part of it that comes out.
+// The figures of the page Features: which view of the window belongs to which line of the list, and the part of it that is lit.
 // The lines are those of features.ts, word for word.
 import { w } from '../i18n/t';
 import type { Box } from '../app/part';
@@ -124,9 +124,8 @@ export const lines: Record<string, Line> = {
 const known = new Set(groups.flatMap((g) => g.items));
 for (const l in lines) if (!known.has(l)) throw new Error(`features-figs.ts: features.ts has no line "${l}"`);
 
-/** The figures are numbered in the order the list first needs them. */
-export const figNo = new Map<string, number>();
-for (const g of groups) for (const i of g.items) for (const [f] of lines[i]?.see ?? []) if (!figNo.has(f)) figNo.set(f, figNo.size + 1);
+/** The figures that the lines need */
+export const used = [...new Set(groups.flatMap((g) => g.items.flatMap((i) => (lines[i]?.see ?? []).map(([f]) => f))))];
 
 /** What is shown of the window when a part of it comes out: left, top, width in its 1682 x 1054 units. The frame is 1.6 to 1. */
 const middle: Record<string, number> = { gate: 841, gatevpn: 841, create: 840, palette: 841, fixes: 855 }; // a dialog is shown whole in its width
