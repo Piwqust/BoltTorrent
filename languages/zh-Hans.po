@@ -5360,6 +5360,12 @@ msgstr "成就"
 msgid "BoltTorrent no longer tells of new awards. They are in Statistics."
 msgstr "不再提醒新成就。可以在“统计”里查看。"
 
+#. Russian: Не удалось сохранить награды
+#: crates/bolttorrent_desktop/src/views/achievements/line.rs
+#: crates/bolttorrent_desktop/src/views/achievements/mod.rs
+msgid "Couldn't save the awards"
+msgstr "无法保存成就"
+
 #. Russian: Новая награда: {name}
 #: crates/bolttorrent_desktop/src/views/achievements/line.rs
 #, python-brace-format
@@ -5382,11 +5388,6 @@ msgstr "全部成就"
 #, python-brace-format
 msgid "All the new ones: {n}"
 msgstr "全部新成就：{n}"
-
-#. Russian: Не удалось сохранить награды
-#: crates/bolttorrent_desktop/src/views/achievements/mod.rs
-msgid "Couldn't save the awards"
-msgstr "无法保存成就"
 
 #. Russian: Открыть
 #. Russian: Открыт

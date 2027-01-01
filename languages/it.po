@@ -5374,6 +5374,12 @@ msgstr "Trofei"
 msgid "BoltTorrent no longer tells of new awards. They are in Statistics."
 msgstr "I nuovi trofei non vengono più segnalati. Li trovi nelle Statistiche."
 
+#. Russian: Не удалось сохранить награды
+#: crates/bolttorrent_desktop/src/views/achievements/line.rs
+#: crates/bolttorrent_desktop/src/views/achievements/mod.rs
+msgid "Couldn't save the awards"
+msgstr "Impossibile salvare i trofei"
+
 #. Russian: Новая награда: {name}
 #: crates/bolttorrent_desktop/src/views/achievements/line.rs
 #, python-brace-format
@@ -5396,11 +5402,6 @@ msgstr "Tutti i trofei"
 #, python-brace-format
 msgid "All the new ones: {n}"
 msgstr "Tutti i nuovi: {n}"
-
-#. Russian: Не удалось сохранить награды
-#: crates/bolttorrent_desktop/src/views/achievements/mod.rs
-msgid "Couldn't save the awards"
-msgstr "Impossibile salvare i trofei"
 
 #. Russian: Открыть
 #. Russian: Открыт

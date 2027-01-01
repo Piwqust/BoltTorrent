@@ -5374,6 +5374,12 @@ msgstr "Récompenses"
 msgid "BoltTorrent no longer tells of new awards. They are in Statistics."
 msgstr "Les nouvelles récompenses ne sont plus signalées. Elles sont dans les Statistiques."
 
+#. Russian: Не удалось сохранить награды
+#: crates/bolttorrent_desktop/src/views/achievements/line.rs
+#: crates/bolttorrent_desktop/src/views/achievements/mod.rs
+msgid "Couldn't save the awards"
+msgstr "Impossible d’enregistrer les récompenses"
+
 #. Russian: Новая награда: {name}
 #: crates/bolttorrent_desktop/src/views/achievements/line.rs
 #, python-brace-format
@@ -5396,11 +5402,6 @@ msgstr "Toutes les récompenses"
 #, python-brace-format
 msgid "All the new ones: {n}"
 msgstr "Toutes les nouvelles : {n}"
-
-#. Russian: Не удалось сохранить награды
-#: crates/bolttorrent_desktop/src/views/achievements/mod.rs
-msgid "Couldn't save the awards"
-msgstr "Impossible d’enregistrer les récompenses"
 
 #. Russian: Открыть
 #. Russian: Открыт

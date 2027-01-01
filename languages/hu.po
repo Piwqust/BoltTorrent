@@ -5374,6 +5374,12 @@ msgstr "Kitüntetések"
 msgid "BoltTorrent no longer tells of new awards. They are in Statistics."
 msgstr "A BoltTorrent többé nem jelzi az új kitüntetéseket. A Statisztikában megtalálod őket."
 
+#. Russian: Не удалось сохранить награды
+#: crates/bolttorrent_desktop/src/views/achievements/line.rs
+#: crates/bolttorrent_desktop/src/views/achievements/mod.rs
+msgid "Couldn't save the awards"
+msgstr "Nem sikerült menteni a kitüntetéseket"
+
 #. Russian: Новая награда: {name}
 #: crates/bolttorrent_desktop/src/views/achievements/line.rs
 #, python-brace-format
@@ -5396,11 +5402,6 @@ msgstr "Minden kitüntetés"
 #, python-brace-format
 msgid "All the new ones: {n}"
 msgstr "Az összes új: {n}"
-
-#. Russian: Не удалось сохранить награды
-#: crates/bolttorrent_desktop/src/views/achievements/mod.rs
-msgid "Couldn't save the awards"
-msgstr "Nem sikerült menteni a kitüntetéseket"
 
 #. Russian: Открыть
 #. Russian: Открыт

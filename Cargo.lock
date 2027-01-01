@@ -971,7 +971,7 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent-core"
-version = "2.9.4"
+version = "2.9.5"
 dependencies = [
  "anyhow",
  "bolttorrent-lang",
@@ -1006,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent-desktop"
-version = "2.9.4"
+version = "2.9.5"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent-lang"
-version = "2.9.4"
+version = "2.9.5"
 dependencies = [
  "bolttorrent-lang-macros",
  "flate2",
@@ -1056,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent-lang-macros"
-version = "2.9.4"
+version = "2.9.5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1065,7 +1065,7 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent-services"
-version = "2.9.4"
+version = "2.9.5"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -1123,7 +1123,7 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent-setup"
-version = "2.9.4"
+version = "2.9.5"
 dependencies = [
  "async-channel",
  "bolttorrent-lang",
@@ -1161,7 +1161,7 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent-winint"
-version = "2.9.4"
+version = "2.9.5"
 dependencies = [
  "libc",
  "serde",
@@ -1171,7 +1171,7 @@ dependencies = [
 
 [[package]]
 name = "bolttorrent-words"
-version = "2.9.4"
+version = "2.9.5"
 dependencies = [
  "bolttorrent-lang",
  "proc-macro2",
