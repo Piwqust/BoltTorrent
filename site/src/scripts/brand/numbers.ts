@@ -1,10 +1,10 @@
 // Fifteen numbers draw the logo. Point at one, and the drawing shows in lemon what it measures.
-import { el, type V2 } from '../../draw/iso';
-import { HEAD, SHANK, rounds, sign, type Corner } from '../../draw/brand';
+import { HEAD, SHANK, el, rounds, sign, type Corner, type V2 } from '../../draw/brand';
+import { loopSeen } from '../demo';
 import { $, $$, snap, still, wipe } from '../util';
 
 const [x0, x1, y0, y1, cut] = HEAD, [top, a, w, m1, m2, step, tipY, lean] = SHANK;
-const left = a - lean * (m2 - top), right = a + w - lean * (m1 - top), tip = left + step - lean * (tipY - m2), T = 1.5;
+const left = a - lean * (m2 - top), right = a + w - lean * (m1 - top), tip = left + step - lean * (tipY - m2), T = 1.1;
 const poly = (...ps: V2[]) => 'M' + ps.map((p) => p.join(' ')).join('L') + 'Z';
 /** A gauge: a lemon bar laid along what is measured. */
 const across = (p: number, q: number, y: number) => poly([p, y - T], [q, y - T], [q, y + T], [p, y + T]);
@@ -41,7 +41,7 @@ export function numbers(root: HTMLElement) {
   const keys = $$<HTMLButtonElement>('.b-n', root), what = $$('.b-what > div', root), svg = $<SVGSVGElement>('.b-plan svg', root);
   const guide = el('path', { class: 'guide' }, svg), gauge = el('path', { class: 'gauge' }, svg);
   $('.b-what', root).classList.add('one');
-  let kept = 6, now = -1, first = true;
+  let kept = 0, now = -1, first = true, mine = still.matches, T_ = -1.6;
   const look = (i: number) => {
     if (i === now) return; now = i;
     const { part, i: n } = keys[i].dataset, it = show[part!][+n!];
@@ -54,13 +54,15 @@ export function numbers(root: HTMLElement) {
   };
   const keep = (i: number, focus = false) => { kept = i; look(i); keys.forEach((b, k) => { b.tabIndex = k === i ? 0 : -1; b.setAttribute('aria-pressed', String(k === i)); }); if (focus) keys[i].focus(); };
   keys.forEach((b, i) => {
-    b.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') look(i); });
-    b.addEventListener('click', () => keep(i)); b.addEventListener('focus', () => look(i));
+    b.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') { mine = true; look(i); } });
+    b.addEventListener('click', () => { mine = true; keep(i); }); b.addEventListener('focus', () => look(i));
     b.addEventListener('keydown', (e) => {
       const to = ({ ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: keys.length - 1 } as Record<string, number>)[e.key];
-      if (to == null) return; e.preventDefault(); keep((to + keys.length) % keys.length, true);
+      if (to == null) return; e.preventDefault(); mine = true; keep((to + keys.length) % keys.length, true);
     });
   });
   $('.b-code', root).addEventListener('pointerleave', () => look(kept));
   keep(kept);
+  // the numbers take turns until somebody points at one
+  loopSeen(svg, (dt) => { if (mine || (T_ += dt) < 2.1) return; T_ = 0; keep((kept + 1) % keys.length); });
 }

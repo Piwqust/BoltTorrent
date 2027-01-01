@@ -2,7 +2,7 @@
 // public/brand are copies of what tools/brand/make.py writes (names changed so that a saved file says what it is).
 import { HEAD, SHANK } from '../draw/brand';
 
-export const lemon = '#E4F21A', ink = '#0A0A0B', paper = '#EEEDE8', chalk = '#F4F4F5';
+export const lemon = '#E4F21A', ink = '#0A0A0B', ground = '#17181B', chalk = '#F4F4F5';
 /** How far apart two colours are to the eye, as WCAG counts it: 1 to 21. */
 export function contrast(a: string, b: string) {
   const light = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);

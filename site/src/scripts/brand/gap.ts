@@ -1,6 +1,5 @@
 // The head of the bolt lies beside the lightning. Put it on by eye; the drawing says how far off you were.
-import { el } from '../../draw/iso';
-import { HEAD, SHANK } from '../../draw/brand';
+import { HEAD, SHANK, el } from '../../draw/brand';
 import { join, num, t, w } from '../../i18n/t';
 import { $, Glide, clamp, mover, narrow, still, wake } from '../util';
 

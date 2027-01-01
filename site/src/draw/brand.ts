@@ -1,6 +1,8 @@
 // The sign of BoltTorrent as numbers: tools/brand/bolt.py of the repository, function by function. The page about the
-// logo measures and turns these shapes; it draws none of its own. When bolt.py changes, change this with it.
-import { el, line, poly, type Cam, type P3, type V2 } from './iso';
+// logo measures these shapes; it draws none of its own. When bolt.py changes, change this with it.
+export type V2 = [number, number];
+/** A piece of a drawing, put into `parent` at once */
+export function el<K extends keyof SVGElementTagNameMap>(name: K, attrs: Record<string, string | number> = {}, parent?: Element): SVGElementTagNameMap[K] { const e = document.createElementNS('http://www.w3.org/2000/svg', name); for (const k in attrs) e.setAttribute(k, String(attrs[k])); parent?.appendChild(e); return e; }
 
 /** A corner: where it would be if it were sharp, and its radius. */
 export type Corner = [x: number, y: number, r: number];
@@ -78,34 +80,4 @@ export function cover(size: number, shapes: Outline[]): number[] {
       for (let i = 0; i + 1 < xs.length; i += 2) for (let x = Math.ceil(xs[i] * S - 0.5); (x + 0.5) / S < xs[i + 1]; x++) if (x >= 0 && x < size * S) out[Math.floor(y / S) * size + Math.floor(x / S)] += 1 / (S * S);
     }
   return out;
-}
-
-/** The way we look at the solid: yaw turns it round its long axis, pitch lifts the eye. 0, 0 is the front, where one unit is one unit.
-    45 degrees and 35.26 are the isometric view of every other drawing here. */
-export const turned = (yaw: number, pitch: number): Cam => ({ a: [Math.cos(yaw), Math.sin(yaw) * Math.sin(pitch)], b: [Math.sin(yaw), -Math.cos(yaw) * Math.sin(pitch)], z: [0, -Math.cos(pitch)] });
-
-const rings = sign().map((s) => flat(s, 6).map(([x, y]): V2 => [x - 50, 50 - y]));
-/** The sign as a solid, t units thick, seen from any side. The middle of its field stays at 0, 0. */
-export function solid(g: SVGGElement, yaw: number, pitch: number, t: number) {
-  const back = Math.cos(yaw) < 0, cam = turned(back ? yaw + Math.PI : yaw, pitch), cp = Math.cos(pitch), sp = Math.sin(pitch);
-  const y = back ? yaw + Math.PI : yaw, to: P3 = [Math.sin(y) * cp, -Math.cos(y) * cp, sp], b0 = -t / 2, b1 = t / 2;
-  const out: { cls: string; d: string }[] = [];
-  for (const ring of sp >= 0 ? [rings[1], rings[0]] : rings) {
-    // seen from behind it is the mirrored sign seen from the front
-    const r = back ? ring.map(([a, z]): V2 => [-a, z]).reverse() : ring, n = r.length, faces: { near: number; cls: string; d: string }[] = [];
-    const side = r.map((p, i) => { const q = r[(i + 1) % n], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, w: P3 = [-(q[1] - p[1]) / l, 0, (q[0] - p[0]) / l]; return { p, q, w, seen: w[0] * to[0] + w[2] * to[2] > 1e-3 }; });
-    side.forEach((s, i) => {
-      if (!s.seen) return;
-      const { p, q, w } = s, near = ((p[0] + q[0]) / 2) * to[0] + ((p[1] + q[1]) / 2) * to[2], sharp = (o: typeof s) => !o.seen || o.w[0] * w[0] + o.w[2] * w[2] < 0.88;
-      const edge = (a: P3, b: P3) => line([a, b], cam);
-      let d = edge([p[0], b0, p[1]], [q[0], b0, q[1]]) + edge([p[0], b1, p[1]], [q[0], b1, q[1]]);
-      if (sharp(side[(i + n - 1) % n])) d += edge([p[0], b0, p[1]], [p[0], b1, p[1]]);
-      if (sharp(side[(i + 1) % n])) d += edge([q[0], b0, q[1]], [q[0], b1, q[1]]);
-      faces.push({ near, cls: w[2] > 0.6 ? 'top' : 'right', d: poly([[p[0], b0, p[1]], [q[0], b0, q[1]], [q[0], b1, q[1]], [p[0], b1, p[1]]], cam) }, { near: near + 1e-3, cls: 'thick', d });
-    });
-    out.push(...faces.sort((m, o) => m.near - o.near));
-    if (-to[1] > 1e-3) { const d = poly(r.map(([a, z]): P3 => [a, b0, z]), cam); out.push({ cls: 'left', d }, { cls: 'thick', d }); }
-  }
-  while (g.childNodes.length > out.length) g.lastChild!.remove();
-  out.forEach((f, i) => { const p = (g.childNodes[i] as SVGPathElement) ?? el('path', {}, g); p.setAttribute('class', 'f-' + f.cls); p.setAttribute('d', f.d); });
 }
