@@ -2103,7 +2103,7 @@ msgstr "Feed RSS…"
 #: crates/bolttorrent_desktop/src/views/palette/commands.rs
 #: crates/bolttorrent_desktop/src/views/right.rs
 msgid "Find torrents…"
-msgstr "Trova torrent…"
+msgstr "Cerca torrent…"
 
 #. Russian: Где искать…
 #: crates/bolttorrent_desktop/src/views/classic/title.rs
@@ -2621,7 +2621,7 @@ msgstr "Condividi una tua cartella o un file: con un link o come .torrent"
 #: crates/bolttorrent_desktop/src/views/settings/access.rs
 #: crates/bolttorrent_desktop/src/shell.rs
 msgid "Find torrents"
-msgstr "Trova torrent"
+msgstr "Cerca torrent"
 
 #. Russian: RSS-ленты
 #. Russian: Ленты RSS
@@ -3466,7 +3466,7 @@ msgstr "Crea un .torrent da una tua cartella"
 #. Russian: Найти торрент в интернете
 #: crates/bolttorrent_desktop/src/views/list/header.rs
 msgid "Find torrents on the web"
-msgstr "Trova torrent sul web"
+msgstr "Cerca torrent sul web"
 
 #. Russian: RSS-ленты и правила автозагрузки
 #: crates/bolttorrent_desktop/src/views/list/header.rs
