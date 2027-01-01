@@ -1233,6 +1233,7 @@ impl Render for AppView {
             .child(self.fixes.clone())
             .child(self.disk.clone())
             .child(self.cup.clone())
+            .child(crate::chrome::pointer())
             .child(self.remove.clone())
             .child(self.add_peers.clone())
             .child(self.replace_trackers.clone())

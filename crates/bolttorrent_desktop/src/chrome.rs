@@ -5,7 +5,7 @@
 //! the desktop decides who draws the frame, which buttons there are and on which side; the bar
 //! moves the window as on a Mac (`chrome/linux.rs`).
 
-use gpui_kit::{App, Div, Pixels, Stateful, Window, px};
+use gpui_kit::{App, Div, Pixels, Stateful, Styled as _, Window, px};
 
 use crate::theme::Palette;
 
@@ -180,6 +180,35 @@ pub fn on_close(
     ask: impl Fn(&mut Window, &mut App) -> bool + 'static,
 ) {
     window.on_window_should_close(cx, ask);
+}
+
+/// In the root of each window: once the pointer has left it, the window forgets where it was. GPUI keeps the last place
+/// and asks it again at every frame, so what had been under the pointer came back to life with the next one: a card
+/// stayed open and a note's clock stood still for as long as the pointer was away.
+pub fn pointer() -> impl gpui_kit::IntoElement {
+    use gpui_kit::{DispatchPhase, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+    thread_local!(static PRESSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    gpui_kit::canvas(
+        |_, _, _| {},
+        |_, _, window, _| {
+            window.on_mouse_event(|_: &MouseDownEvent, _, _, _| PRESSED.set(true));
+            window.on_mouse_event(|_: &MouseUpEvent, _, _, _| PRESSED.set(false));
+            window.on_mouse_event(|e: &MouseExitEvent, phase, window, cx| {
+                // Something is drawn out of the window: it goes on until the button is let go.
+                if phase != DispatchPhase::Bubble || PRESSED.get() || cx.has_active_drag() {
+                    return;
+                }
+                let modifiers = e.modifiers;
+                window.defer(cx, move |window, cx| {
+                    let position = gpui_kit::point(px(-10_000.), px(-10_000.));
+                    let away = MouseMoveEvent { position, pressed_button: None, modifiers };
+                    window.dispatch_event(PlatformInput::MouseMove(away), cx);
+                });
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// The size to open a window at for this much of it to be seen.

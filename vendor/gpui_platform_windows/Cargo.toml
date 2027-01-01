@@ -8,6 +8,8 @@
 #   - The Direct3D devices are there only while the program has a window: they came with its start, and a video
 #     card's driver holds more memory than all the rest of a program that sits in the tray (`Graphics`).
 #   - On a move, Windows identifies the monitor even where displays at different scales overlap in logical pixels.
+#   - The window is told that the pointer left it (`MouseExited`), as on macOS and Linux: what was under the pointer
+#     when it left quickly, over the edge, never heard of it.
 #   - Create the window on its destination monitor so restoring it does not apply the DPI change twice.
 # When GPUI does these itself, take its release and delete this folder.
 

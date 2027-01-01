@@ -801,6 +801,7 @@ impl Render for PopView {
             .child(body)
             .children(self.stats.iter().flat_map(|s| s.read(cx).over()))
             .child(crate::views::popup::host(window, cx))
+            .child(crate::chrome::pointer())
             .child(crate::smooth::layer())
     }
 }
