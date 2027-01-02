@@ -336,6 +336,40 @@ async fn what_is_seen_to_be_gone_needs_no_question() {
     w.close().await;
 }
 
+/// A torrent removed with its files asks the drive of each other torrent once, also when some of its files count as deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removal_asks_the_other_drives_once() {
+    let asks = async |deletes: bool, comes_back: bool| {
+        let mut w = World::new(PACK).await;
+        if deletes {
+            w.delete(&["a.bin"]).await.unwrap();
+        }
+        if comes_back {
+            w.put("a.bin", b"another by this name");
+        }
+        let (torrent, folder) = a_torrent(w.root(), "other", 300).await;
+        let request = AddRequest {
+            source: Source::File(torrent),
+            kind: Kind::Intake,
+            folder: folder.clone(),
+            only_files: None,
+            start_paused: true,
+            ratio_limit: None,
+            opts: Default::default(),
+        };
+        w.engine().add_request(request).await.unwrap();
+        let (n, done) = paths::tests::questions(&folder, w.engine().remove(&w.hash, true)).await;
+        assert_eq!(done.is_err(), comes_back, "{done:?}");
+        w.close().await;
+        n
+    };
+    let once = asks(false, false).await;
+    assert!(once > 0);
+    assert_eq!(asks(true, false).await, once);
+    // Only then it is asked whose that file is, when the lock is free.
+    assert!(asks(true, true).await > once);
+}
+
 /// Somebody else ticked one between the question and the yes: it is wanted, and stays as it is.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_that_was_ticked_since_is_not_marked() {

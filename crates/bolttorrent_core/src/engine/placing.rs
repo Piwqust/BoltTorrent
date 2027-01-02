@@ -66,9 +66,8 @@ pub(super) struct Deletion {
     pub originals: Vec<PathBuf>,
     /// Its files that have another name than the list says (`Shared::files_with_wrong_names`).
     pub renamed: Vec<PathBuf>,
-    /// Where files would be that count as deleted (`Seed::deleted_files`), when no other torrent has one of them: what is
-    /// there stays, and that is told.
-    pub counted_deleted: Vec<PathBuf>,
+    /// The files that count as deleted (`Seed::deleted_files`): what is there stays, and that is told (`came_back`).
+    pub counted_deleted: Metainfo,
 }
 
 impl Deletion {
@@ -76,7 +75,8 @@ impl Deletion {
     /// torrent's files and the folders they leave empty go; a folder the files were put
     /// straight into (no folder of their own) stays. Returns the files that stay, and how many
     /// there were. Waits for the disk, and for the user when Windows asks him.
-    fn run(self, pace: &Pace) -> (Vec<adding::Kept>, usize) {
+    /// `came_back`: what `Shared::came_back` found.
+    fn run(self, came_back: Vec<PathBuf>, pace: &Pace) -> (Vec<adding::Kept>, usize) {
         pace.begin();
         let own = self.seed.owns_folder(self.meta.multi_file);
         let (mut files, mut dirs) = (Vec::new(), Vec::new());
@@ -98,13 +98,8 @@ impl Deletion {
         adding::delete(&of_deleted);
         let mut total = files.len();
         let mut kept = pace.delete(&files, self.mode, self.attended);
-        // One that counts as deleted and is there: it came back, with its drive perhaps, or is another by that name.
-        for own in &self.counted_deleted {
-            for path in crate::disk::names_of(own, &self.meta.endings).into_iter().filter(|p| p.is_file()) {
-                kept.push(adding::Kept { path, why: CAME_BACK.to_owned() });
-                total += 1;
-            }
-        }
+        total += came_back.len();
+        kept.extend(came_back.into_iter().map(|path| adding::Kept { path, why: CAME_BACK.to_owned() }));
         for dir in dirs {
             // Fails on a folder that still holds something: it stays.
             let _ = std::fs::remove_dir(dir);
@@ -619,6 +614,17 @@ impl Shared {
         }
     }
 
+    /// Files of a removed download that count as deleted and are there: they came back, with their drive perhaps, or are
+    /// others by these names. None when another torrent has one of them. That asks the drive of every torrent in the list,
+    /// so it is asked only when there is such a file. Call without `op_lock`.
+    fn came_back(&self, deletion: &Deletion) -> Vec<PathBuf> {
+        let (folder, meta) = (&deletion.seed.folder, &deletion.counted_deleted);
+        let names = meta.paths().flat_map(|(rel, _)| crate::disk::names_of(&folder.join(rel), &meta.endings));
+        let there: Vec<PathBuf> = names.filter(|path| path.is_file()).collect();
+        let is_free = there.is_empty() || matches!(self.used_elsewhere(folder, meta), Ok(None));
+        if is_free { there } else { Vec::new() }
+    }
+
     /// The files of a download just taken off the list ("remove with files"). Call without
     /// `op_lock`. What could not be deleted is told: in the answer and in the journal.
     pub(super) async fn delete_content(&self, deletion: Option<Deletion>) -> anyhow::Result<()> {
@@ -627,7 +633,8 @@ impl Shared {
         };
         let seed = deletion.seed.clone();
         let pace = self.deleting.lock().get(&seed.info_hash).map(|g| g.pace.clone()).unwrap_or_default();
-        let kept = tokio::task::spawn_blocking(move || deletion.run(&pace)).await;
+        let came_back = off_workers(|| self.came_back(&deletion));
+        let kept = tokio::task::spawn_blocking(move || deletion.run(came_back, &pace)).await;
         self.forget_deleted_names(&seed.info_hash);
         {
             let mut deleting = self.deleting.lock();

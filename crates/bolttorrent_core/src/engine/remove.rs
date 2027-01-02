@@ -93,11 +93,8 @@ impl Shared {
             for file in &mut deleted.files {
                 file.path = meta.own_path(file).to_vec();
             }
-            let is_shared = !deleted.files.is_empty() && !matches!(self.used_elsewhere(&seed.folder, &deleted), Ok(None));
-            let at = |f: &PreviewFile| seed.folder.join(f.path.iter().collect::<PathBuf>());
-            let counted_deleted = deleted.files.iter().filter(|_| !is_shared).map(at).collect();
             Some(placing::Deletion {
-                counted_deleted,
+                counted_deleted: deleted,
                 renamed: self.files_with_wrong_names(&seed),
                 seed: seed.clone(),
                 meta,
