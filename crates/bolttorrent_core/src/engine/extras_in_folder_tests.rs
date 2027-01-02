@@ -772,7 +772,7 @@ async fn nobody_waits_for_a_drive_that_is_away() {
     begins().await;
     w.engine().stop_looking(&w.hash);
     let error = tokio::time::timeout(SOON, looks).await.unwrap().unwrap().unwrap_err();
-    assert!(format!("{error:#}").contains("The look was stopped"));
+    assert!(format!("{error:#}").contains("The search of the folder was stopped"));
     let clears = tokio::spawn(w.engine().clear_extras(&w.hash, asked.lines.clone(), ExtrasWay::Delete, mode_of(&asked), false));
     begins().await;
     assert!(w.engine().moves_running());

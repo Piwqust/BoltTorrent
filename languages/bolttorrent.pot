@@ -15741,7 +15741,7 @@ msgstr ""
 
 #. Russian: Скачать на этот компьютер
 #: crates/bolttorrent_desktop/src/views/remote/add.rs
-msgid "Download on this computer"
+msgid "Download to this computer"
 msgstr ""
 
 #. Russian: Отправлено на {to}: {some}
@@ -26315,6 +26315,11 @@ msgstr ""
 msgid "This is not {name}, or it does not start."
 msgstr ""
 
+#. Russian: Рядом с ним лежит программа из раздачи, и он бы её запустил. Держите его в отдельной папке
+#: crates/bolttorrent_desktop/src/views/settings/video.rs
+msgid "A torrent put a program beside it that it would run. Keep it in a folder of its own."
+msgstr ""
+
 #. Russian: Этот {name} слишком старый. Обновите его
 #: crates/bolttorrent_desktop/src/views/settings/video.rs
 #, python-brace-format
@@ -34552,9 +34557,9 @@ msgstr ""
 msgid "Downloads are tied to a network adapter or a VPN, and yt-dlp would go past it. So videos from pages are not downloaded while that is chosen"
 msgstr ""
 
-#. Russian: Это видео со страницы, и эта версия BoltTorrent не может его докачать. Добавьте страницу заново
+#. Russian: Это видео со страницы, и эта версия BoltTorrent не может его докачать. Удалите его и добавьте страницу заново
 #: crates/bolttorrent_desktop/src/engine_ru.rs
-msgid "This download is a video from a page, and this version of BoltTorrent cannot go on with it. Add the page again"
+msgid "This download is a video from a page, and this version of BoltTorrent cannot go on with it. Remove it and add the page again"
 msgstr ""
 
 #. Russian: Ответ yt-dlp не удалось прочитать. Обновите yt-dlp, сайты часто меняются
@@ -34585,6 +34590,16 @@ msgstr ""
 #. Russian: yt-dlp не запускается, или это другая программа. Выберите её в «Настройки → Загрузки → Страницы с видео»
 #: crates/bolttorrent_desktop/src/engine_ru.rs
 msgid "yt-dlp does not start, or it is another program. Choose it in Settings → Downloads → Video pages"
+msgstr ""
+
+#. Russian: В этой ссылке есть имя или пароль, а видео со страниц скачиваются только без входа на сайт
+#: crates/bolttorrent_desktop/src/engine_ru.rs
+msgid "This link has a name or a password in it, and videos from pages are downloaded without a sign-in only"
+msgstr ""
+
+#. Russian: Рядом с yt-dlp или ffmpeg лежит программа из раздачи, и они бы её запустили. Держите их в отдельной папке
+#: crates/bolttorrent_desktop/src/engine_ru.rs
+msgid "A torrent put a program beside yt-dlp or ffmpeg, and they would run it. Keep them in a folder of their own"
 msgstr ""
 
 #. Russian: Эта версия yt-dlp слишком старая. Обновите её
@@ -36652,7 +36667,7 @@ msgstr ""
 
 #. Russian: Просмотр остановлен
 #: crates/bolttorrent_desktop/src/engine_ru.rs
-msgid "The look was stopped"
+msgid "The search of the folder was stopped"
 msgstr ""
 
 #. Russian: Не удалось прочитать {}

@@ -1329,7 +1329,7 @@ const SAYS: &[(&str, &str)] = &[
         "The torrent is downloading now. Pause it or wait until it is done, and try again",
         "Раздача сейчас скачивается. Поставьте её на\u{a0}паузу или дождитесь конца и\u{a0}повторите",
     ),
-    ("The look was stopped", "Просмотр остановлен"),
+    ("The search of the folder was stopped", "Просмотр остановлен"),
     ("Could not read {}", "Не удалось прочитать {}"),
     ("Choose what to move or delete", "Отметьте, что перенести или удалить"),
     ("Files deleted from the disk before, noted now", "Отмечено удалёнными, на\u{a0}диске их уже не\u{a0}было"),

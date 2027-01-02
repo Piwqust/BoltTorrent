@@ -140,7 +140,7 @@ fn cannot_tell(folder: &Path, why: Unsure) -> anyhow::Error {
 }
 
 fn go_on(stop: &CancellationToken) -> anyhow::Result<()> {
-    ensure!(!stop.is_cancelled(), "The look was stopped");
+    ensure!(!stop.is_cancelled(), "The search of the folder was stopped");
     Ok(())
 }
 

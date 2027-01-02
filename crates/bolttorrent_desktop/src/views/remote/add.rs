@@ -667,7 +667,7 @@ fn render_plain(plain: &[Source], busy: bool, p: &Palette, cx: &mut Context<Serv
                         Btn::Ghost,
                         Size::Sm,
                         None,
-                        L("Download on this computer", "Скачать на этот компьютер"),
+                        L("Download to this computer", "Скачать на этот компьютер"),
                         busy,
                         p,
                     )
