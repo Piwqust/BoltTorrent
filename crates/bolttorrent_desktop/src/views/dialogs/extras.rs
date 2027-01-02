@@ -313,7 +313,7 @@ impl ExtrasView {
             return;
         }
         self.cursor = i;
-        if stretch && self.anchor < n {
+        if stretch && self.anchor < n && self.anchor != i {
             let on = self.ticked.contains(&self.anchor);
             for at in self.anchor.min(i)..=self.anchor.max(i) {
                 if on { self.ticked.insert(at) } else { self.ticked.remove(&at) };
@@ -361,7 +361,12 @@ impl ExtrasView {
         };
         cx.stop_propagation();
         if k.modifiers.shift {
-            self.tick(to, true, cx);
+            // At the end of the list there is no further row.
+            if to != self.cursor {
+                self.tick(to, true, cx);
+            }
+        } else {
+            self.anchor = to;
         }
         self.cursor = to;
         self.scroll.scroll_to_item(to, ScrollStrategy::Nearest);
