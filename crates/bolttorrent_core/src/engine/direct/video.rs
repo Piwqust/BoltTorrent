@@ -76,6 +76,14 @@ fn here(dir: &Path) -> u64 {
     parts_in(dir).iter().filter(|p| counts(p)).filter_map(|p| p.metadata().ok()).map(|m| m.len()).sum()
 }
 
+/// MPEG-TS: a packet of 188 bytes after another, each of which begins with the same byte.
+fn is_stream_of_parts(file: &Path) -> bool {
+    use std::io::Read as _;
+    let mut start = [0; 377];
+    let read = std::fs::File::open(file).and_then(|mut f| f.read_exact(&mut start));
+    read.is_ok() && [0, 188, 376].iter().all(|&i| start[i] == 0x47)
+}
+
 /// The finished file gets its name in the folder of the download; its name there and its size. Which one it is the
 /// names of the formats say, never a path that was printed.
 pub(super) fn take_out(d: &Direct, pick: &VideoPick, marked: bool) -> anyhow::Result<(String, Option<u64>)> {
@@ -90,6 +98,8 @@ pub(super) fn take_out(d: &Direct, pick: &VideoPick, marked: bool) -> anyhow::Re
     let [(from, ending)] = &files[..] else { bail!("yt-dlp ended without a file") };
     let size = from.metadata()?.len();
     ensure!(size > 0, "yt-dlp ended without a file");
+    // Without ffmpeg a stream stays as it was sent, and that is no MP4, whatever its name says.
+    let ending = if is_stream_of_parts(from) { "ts" } else { ending.as_str() };
     let wanted = format!("{}.{ending}", video::stem_of(&d.name));
     // Somebody else's file may have taken the name meanwhile: it is not written over.
     let name = direct::free_name(&wanted, |n| d.folder.join(n).exists());
@@ -114,12 +124,14 @@ pub(super) fn take_out(d: &Direct, pick: &VideoPick, marked: bool) -> anyhow::Re
 enum Ended {
     Well,
     Stopped,
-    /// The limit is another one now: it is started again with that and goes on.
+    /// The limit or the way out is another one now: it is started again with that and goes on, or says why not.
     Limit,
     Badly(String),
 }
 
 impl Shared {
+    /// A VPN that BoltTorrent connects itself, config.toml's too, is such an adapter to the engine (`vpn:<id>`): from the
+    /// moment it is chosen until another is, connected or not.
     fn video_way(&self) -> Result<Way, &'static str> {
         let store = self.store.lock();
         let s = &store.settings;
@@ -152,9 +164,10 @@ impl Shared {
         ensure!(kind == Kind::Intake, NOT_A_TORRENT);
         let url = link.url.trim();
         ensure!(video::link_ok(url), "Paste a link that starts with http:// or https://");
+        // First: with a VPN that is still connecting there is no session either, and this is the reason to tell.
+        let way = self.video_way().map_err(anyhow::Error::msg)?;
         let session = self.require_session(Kind::Intake)?;
         let token = session.cancellation_token().clone();
-        let way = self.video_way().map_err(anyhow::Error::msg)?;
         let tools = self.video_tools();
         let cmd = Self::video_command(&tools, &way, video::args_to_look(url, &way), None)?;
         let stop = CancellationToken::new();
@@ -261,6 +274,8 @@ impl Shared {
                 Ended::Limit => {}
                 Ended::Badly(said) => {
                     let (why, again) = video::why(&said, &d.url);
+                    // Where nothing came, nothing is left behind either: only an empty one goes.
+                    let _ = tokio::fs::remove_dir(&dir).await;
                     return Err(Failed { why, again, wait: None });
                 }
             }
@@ -311,6 +326,10 @@ impl Shared {
                 _ = stop.cancelled() => break Ended::Stopped,
                 _ = gone.cancelled() => break Ended::Stopped,
                 _ = tick.tick() => {
+                    // The session ends with the way it goes, but that can be put off (`held_restarts`).
+                    if self.video_way().ok().as_ref() != Some(&way) {
+                        break Ended::Limit;
+                    }
                     self.count_video(id, pick, dir, now, &totals).await;
                     if saved.elapsed() >= FLUSH_EVERY {
                         saved = Instant::now();

@@ -133,6 +133,12 @@ const SAYS: &[(&str, &str)] = &[
         "This page gives its video only after a sign-in, and that is not possible here",
         "Эта страница отдаёт видео только после входа на сайт, а\u{a0}здесь это невозможно",
     ),
+    (
+        "Only ffmpeg can bring this stream. Without it that is not possible, nor behind a proxy, which ffmpeg would go past",
+        "Этот поток может скачать только ffmpeg. Без него никак, за прокси тоже: ffmpeg пошёл бы в\u{a0}обход",
+    ),
+    ("A part of the video did not come", "Одна из частей видео не пришла"),
+    ("There is no such page", "Такой страницы нет"),
     ("The page or its video did not answer", "Страница или само видео не отвечает"),
     (
         "yt-dlp could not get the video. Update yt-dlp, sites change often",

@@ -39,6 +39,8 @@ fn main() {
     let pace = args.iter().position(|a| a == "--limit-rate").map(|i| args[i + 1].parse::<usize>().unwrap());
     let pace = pace.or_else(|| word("pace").trim().parse().ok());
     let whole = ids.join("+");
+    // A stream without ffmpeg: packets of MPEG-TS under the name of an MP4, as the real one leaves it.
+    let parts = !word("parts").is_empty();
     for id in &ids {
         let name = if ids.len() > 1 { format!("video.{whole}.f{id}.mp4") } else { format!("video.{whole}.mp4") };
         if Path::new(&name).exists() {
@@ -51,7 +53,7 @@ fn main() {
         while have < size {
             let n = (64 << 10).min(size - have);
             // Each byte says where it belongs: a file that was glued wrongly shows.
-            file.write_all(&(have..have + n).map(|i| (i / 1000 % 251) as u8).collect::<Vec<u8>>()).unwrap();
+            file.write_all(&(have..have + n).map(|i| if i % 188 == 0 && parts { 0x47 } else { (i / 1000 % 251) as u8 }).collect::<Vec<u8>>()).unwrap();
             have += n;
             println!("bt227|{size}|NA|{id}");
             if let Some(pace) = pace {

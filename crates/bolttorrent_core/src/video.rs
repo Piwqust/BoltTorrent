@@ -357,9 +357,11 @@ pub(crate) fn read_progress(line: &str) -> Option<(&str, Option<u64>)> {
 
 /// Why it ended without the file, in plain words, and whether asking again may help. `link` is kept out of them.
 pub(crate) fn why(err: &str, link: &str) -> (String, bool) {
-    let last = err.lines().rev().map(str::trim).find(|l| l.starts_with("ERROR:"));
-    let last = last.or_else(|| err.lines().rev().map(str::trim).find(|l| !l.is_empty())).unwrap_or_default();
-    let low = last.to_lowercase();
+    let lines = || err.lines().map(str::trim).filter(|l| !l.is_empty());
+    let errors: Vec<&str> = lines().filter(|l| l.starts_with("ERROR:")).collect();
+    // What went wrong first is the reason; what comes after it is often only a file that is not there then.
+    let first = errors.first().copied().or_else(|| lines().next_back()).unwrap_or_default();
+    let low = if errors.is_empty() { first.to_lowercase() } else { errors.join("\n").to_lowercase() };
     let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
     let fixed = |text: &str| (text.to_owned(), false);
     if has(&["no such option"]) {
@@ -377,6 +379,15 @@ pub(crate) fn why(err: &str, link: &str) -> (String, bool) {
     if has(&["sign in", "log in", "login", "logged in", "cookies", "private video", "members-only"]) {
         return fixed("This page gives its video only after a sign-in, and that is not possible here");
     }
+    if has(&["ffmpeg could not be found", "ffmpeg not found", "ffmpeg is not installed"]) {
+        return fixed("Only ffmpeg can bring this stream. Without it that is not possible, nor behind a proxy, which ffmpeg would go past");
+    }
+    if has(&["not found, unable to continue"]) {
+        return ("A part of the video did not come".to_owned(), true);
+    }
+    if has(&["unable to download webpage: http error 404", "unable to download webpage: http error 410"]) {
+        return fixed("There is no such page");
+    }
     if has(&["no space left", "errno 28", "winerror 112"]) {
         return fixed("Not enough space on the disk for the file");
     }
@@ -386,7 +397,7 @@ pub(crate) fn why(err: &str, link: &str) -> (String, bool) {
     if has(&["http error 4", "unable to extract", "unable to download", "failed to extract", "please report"]) {
         return fixed("yt-dlp could not get the video. Update yt-dlp, sites change often");
     }
-    let said = last.trim_start_matches("ERROR:").trim().replace(link, "…");
+    let said = first.trim_start_matches("ERROR:").trim().replace(link, "…");
     let said: String = sanitize(&said).chars().filter(|c| !c.is_control()).take(200).collect();
     if said.is_empty() {
         return fixed("yt-dlp ended without a file");
@@ -527,6 +538,20 @@ mod tests {
         assert!(why("ERROR: [a] 1: Unable to extract x; please report this issue", link).0.contains("Update yt-dlp"));
         assert!(why("ERROR: unable to download video data: <urlopen error timed out>", link).1);
         assert!(!why("", link).0.is_empty());
+        // As the real one said it in January 2027.
+        for (said, is, again) in [
+            ("WARNING: ffmpeg-location ./no-ffmpeg does not exist! Continuing without ffmpeg\nWARNING: Unsupported features have been detected; extraction will be delegated to ffmpeg\nERROR: m3u8 download detected but ffmpeg could not be found. Please install\nERROR: Unable to download video: [WinError 2] The system cannot find the file specified: 'video.0.mp4.part'", "Only ffmpeg", false),
+            ("ERROR: [download] Got error: HTTP Error 404: File not found. Giving up after 1 retries\nERROR: fragment 2 not found, unable to continue", "A part of the video", true),
+            ("ERROR: [generic] nope: Unable to download webpage: HTTP Error 404: File not found (caused by <HTTPError 404: File not found>)", "no such page", false),
+            ("ERROR: Unsupported URL: http://127.0.0.1:1/page.html", "There is no video on this page", false),
+            ("ERROR: [generic] a: Unable to download webpage: HTTPConnection(host='127.0.0.1', port=1): Failed to establish a new connection: [WinError 10061] No connection could be made because the target machine actively refused it (caused by TransportError(\"x\"))", "did not answer", true),
+            ("ERROR: [generic] a: Unable to download webpage: HTTPConnection(host='h.invalid', port=80): Failed to resolve 'h.invalid' ([Errno 11001] getaddrinfo failed)", "did not answer", true),
+            ("ERROR: [generic] s: Unable to download webpage: HTTPConnectionPool(host='127.0.0.1', port=1): Read timed out. (read timeout=30.0)", "did not answer", true),
+            ("ERROR: [generic] plain: Requested format is not available. Use --list-formats for a list of available formats", "this quality", false),
+        ] {
+            let (text, asks) = why(said, link);
+            assert!(text.contains(is) && asks == again, "{said}\n{text}");
+        }
         assert_eq!(read_version("2026.11.04\n"), Some((2026, 11, 4)));
         assert_eq!(read_version("2026.11.04.232843"), Some((2026, 11, 4)));
         assert_eq!((read_version("3.12.1"), read_version("nope")), (None, None));

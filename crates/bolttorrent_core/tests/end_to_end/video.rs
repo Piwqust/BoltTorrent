@@ -325,14 +325,163 @@ async fn limits_errors_and_a_stopped_look() {
     assert!(why.contains("Update yt-dlp") && !why.contains("geheim"), "{why}");
     let no = format!("{:#}", w.look().await.unwrap_err());
     assert!(no.contains("Update yt-dlp"), "{no}");
-    // It is tried again with the same button, and a file of another kind is not taken.
+    assert!(w.names().iter().all(|n| !n.ends_with('/')), "nothing came, and no folder is left: {:?}", w.names());
+    // It is tried again with the same button. What comes is a stream as it was sent, and is called what it is.
     w.say("error", "");
+    w.say("parts", "1");
     w.say("page", "<html>");
     assert!(w.look().await.is_err());
     w.engine.resume(vec![id.clone()]).await.unwrap();
     w.is("it is here", &id, |t| t.finished).await;
+    assert!(w.names().contains(&".._A film_ _one_ (2).ts".to_owned()), "{:?}", w.names());
     w.engine.set_video_tools(VideoTools::default());
     let no = format!("{:#}", w.look().await.unwrap_err());
     assert!(no.contains("yt-dlp was not found"), "{no}");
     w.engine.shutdown().await;
+}
+
+/// A VPN that BoltTorrent connects itself is an adapter as well: nobody is asked while it is up, while it is connecting,
+/// after it was lost, and when config.toml names it; what runs when it is chosen ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_video_never_goes_past_the_built_in_vpn() {
+    use bolttorrent_vpn::testing::{Server, conf};
+    use librqbit::dualstack::register;
+    let mut w = World::new().await;
+    let look = w.look().await.unwrap();
+    let refused = async |w: &World, when: &str| {
+        let asked = w.asked().len();
+        for no in [w.look().await.unwrap_err(), w.engine.add_any(w.request(&look, 2)).await.unwrap_err()] {
+            assert!(format!("{no:#}").contains("VPN"), "{when}: {no:#}");
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(w.asked().len(), asked, "{when}: nobody is asked");
+        w.all_gone(when).await;
+    };
+    w.say("pace", "200000");
+    let id = w.engine.add_any(w.request(&look, 1)).await.unwrap();
+    w.is("some of it is here", &id, |t| t.progress_bytes > 0).await;
+    // Chosen before it is there: it connects, and the downloads wait for it.
+    w.engine.set_intake_adapter(Some("vpn:video-e2e".into())).await.unwrap();
+    refused(&w, "connecting").await;
+    assert!(!w.row(&id).finished);
+    let server = std::sync::Arc::new(Server::start("127.0.0.1:0".parse().unwrap(), None).await);
+    let tunnel = register(bolttorrent_vpn::wg::Tunnel::start("video-e2e", "Test VPN", conf(server.at, None)));
+    wait_until("the downloads are up", 30, || w.engine.snapshot().intake_link.is_up()).await;
+    w.is("it says why it stands", &id, |t| t.error.as_deref().is_some_and(|e| e.contains("VPN"))).await;
+    refused(&w, "connected").await;
+    w.engine.resume(vec![id.clone()]).await.unwrap();
+    w.is("it stands again", &id, |t| t.error.is_some()).await;
+    drop((tunnel, server));
+    wait_until("the downloads are cut off", 30, || !w.engine.snapshot().intake_link.is_up()).await;
+    refused(&w, "lost").await;
+    w.engine.shutdown().await;
+
+    // config.toml's own, from the first moment.
+    let mut cfg = test_config(w.dir.path());
+    cfg.vpn = Some(w.dir.path().join("mine.conf"));
+    w.engine = Engine::start(cfg.clone(), FakeProbe::new(&cfg.interface, false), Handle::current()).unwrap();
+    w.tools();
+    refused(&w, "of config.toml").await;
+    w.engine.shutdown().await;
+}
+
+/// The real program, by hand: BT_REAL_YTDLP is the file, BT_REAL_PAGE an address whose video may be copied, BT_REAL_DO the
+/// things to do with it. The program's file is best named as no other is: its processes are counted by that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "asks a site on the internet, with a program that is not ours"]
+async fn a_real_page() {
+    let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let (Some(program), Some(page)) = (var("BT_REAL_YTDLP").map(PathBuf::from), var("BT_REAL_PAGE")) else { return };
+    let wishes = var("BT_REAL_DO").unwrap_or_default();
+    let wish = |w: &str| wishes.split(' ').any(|x| x == w);
+    let image = program.file_name().unwrap().to_string_lossy().into_owned();
+    let running = || {
+        let list = std::process::Command::new(if cfg!(windows) { "tasklist" } else { "ps" }).args(if cfg!(windows) { &["/NH"][..] } else { &["-A"] }).output().unwrap();
+        String::from_utf8_lossy(&list.stdout).lines().filter(|l| l.contains(&image)).count()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let tools = VideoTools { program: Some(program.clone()), joins: var("BT_REAL_FFMPEG").map(Into::into), env: std::env::vars_os().collect() };
+    let mut engine = start(dir.path()).await;
+    engine.set_video_tools(tools.clone());
+    if let Some(proxy) = var("BT_REAL_PROXY") {
+        engine.set_engine_options(EngineOptions { intake_proxy: Some(proxy), ..Default::default() }).await.unwrap();
+        wait_until("Intake is up", 20, || engine.snapshot().intake_link.is_up()).await;
+    }
+    let limit = var("BT_REAL_LIMIT").map(|l| l.parse().unwrap());
+    engine.set_limits(None, limit).await.unwrap();
+    let begun = std::time::Instant::now();
+    let look = engine.preview_any(Kind::Intake, Source::Video(VideoLink { url: page.clone(), title: String::new(), pick: None }), None).await;
+    println!("REAL look {:.1} s, {} left running", begun.elapsed().as_secs_f64(), running());
+    let look = match look {
+        Ok(look) => look,
+        Err(e) => return println!("REAL refused: {e:#}"),
+    };
+    let video = look.direct.clone().unwrap().video.unwrap();
+    println!("REAL name {:?}, wants ffmpeg {}", look.name, video.wants_ffmpeg);
+    video.picks.iter().for_each(|p| println!("REAL pick {p:?}"));
+    if wish("look") {
+        return;
+    }
+    let i = var("BT_REAL_PICK").map_or(0, |i| i.parse().unwrap());
+    let folder = dir.path().join("in");
+    let req = AddRequest {
+        source: Source::Video(VideoLink { url: page, title: video.title, pick: Some(video.picks[i].clone()) }),
+        kind: Kind::Intake,
+        folder: folder.clone(),
+        only_files: None,
+        start_paused: false,
+        ratio_limit: None,
+        opts: Default::default(),
+    };
+    let begun = std::time::Instant::now();
+    let id = engine.add_any(req).await.unwrap();
+    let now = |engine: &Engine| engine.snapshot().torrents.iter().find(|t| t.info_hash == id).cloned().unwrap();
+    let past = async |engine: &Engine, bytes: u64| wait_until("more of it is here", 120, || now(engine).progress_bytes > bytes || now(engine).finished || now(engine).error.is_some()).await;
+    let files = || -> Vec<String> {
+        let parts = std::fs::read_dir(folder.join(format!("{}.video-parts", &id[..12]))).into_iter().flatten().flatten();
+        parts.map(|e| format!("{} {}", e.file_name().to_string_lossy(), e.metadata().unwrap().len())).collect()
+    };
+    if wish("stops") {
+        past(&engine, 0).await;
+        println!("REAL runs: {} processes, {} of {}", running(), now(&engine).progress_bytes, now(&engine).total_bytes);
+        engine.set_paused_many(vec![id.clone()], true).await.unwrap();
+        wait_until("it stands", 20, || now(&engine).direct.unwrap().connections == 0).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let had = now(&engine).progress_bytes;
+        println!("REAL paused: {} processes, {had} bytes, {:?}", running(), files());
+        engine.resume(vec![id.clone()]).await.unwrap();
+        past(&engine, had).await;
+        println!("REAL goes on: {} processes, {} bytes", running(), now(&engine).progress_bytes);
+        engine.shutdown().await;
+        println!("REAL quit: {} processes, {:?}", running(), files());
+        engine = start(dir.path()).await;
+        engine.set_limits(None, None).await.unwrap();
+        engine.set_video_tools(tools);
+    }
+    if wish("faster") {
+        past(&engine, 1_000_000).await;
+        println!("REAL {:.1} s: {} bytes, the limit goes", begun.elapsed().as_secs_f64(), now(&engine).progress_bytes);
+        engine.set_limits(None, None).await.unwrap();
+    }
+    let mut last = 0;
+    wait_until("it ends", 280, || {
+        let t = now(&engine);
+        if t.progress_bytes / 2_000_000 != last {
+            last = t.progress_bytes / 2_000_000;
+            println!("REAL {:.1} s: {} of {}, {} B/s", begun.elapsed().as_secs_f64(), t.progress_bytes, t.total_bytes, t.down_speed_bps);
+        }
+        t.finished || t.error.is_some()
+    })
+    .await;
+    let t = now(&engine);
+    println!("REAL ended {:?} after {:.1} s: {:?}, {} bytes, {} processes", t.error, begun.elapsed().as_secs_f64(), t.record.name, t.total_bytes, running());
+    if let Some(to) = var("BT_REAL_KEEP")
+        && t.finished
+    {
+        let kept = Path::new(&to).join(&t.record.name);
+        std::fs::copy(folder.join(&t.record.name), &kept).unwrap();
+        println!("REAL kept {}", kept.display());
+    }
+    println!("REAL folder {:?} {:?}", std::fs::read_dir(&folder).map(|d| d.flatten().map(|e| e.file_name()).collect::<Vec<_>>()), files());
+    engine.shutdown().await;
 }
