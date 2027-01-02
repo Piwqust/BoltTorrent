@@ -121,6 +121,12 @@ fn question(d: &FileDeletion, name: Option<&str>, theirs: &[&str], rest: Rest, r
             "Из них на\u{a0}диске только {there}.",
             there_are = count(there as u64, ["is", "are"], ["", "", ""]),
         ));
+        if d.may_be_away {
+            say(L(
+                "The others may only be away, on a drive that is not connected or in a folder that was renamed or moved. They will count as deleted.",
+                "Остальные, возможно, просто в\u{a0}другом месте: на\u{a0}неподключённом диске или в\u{a0}папке, которую переименовали или перенесли. Они будут считаться удалёнными.",
+            ));
+        }
     }
     if let Some(warning) = may_be_yours(theirs) {
         say(&warning);
@@ -223,6 +229,9 @@ fn nothing_left(name: Option<&str>) -> String {
 /// them, so that they are not offered for deletion again.
 fn question_of_none(d: &FileDeletion, name: Option<&str>, rest: Rest, run: ToastRun) -> Confirm {
     let n = d.files.len();
+    if d.may_be_away {
+        return question_of_away(n, name, run);
+    }
     let title = match name.filter(|_| n == 1) {
         Some(name) => Lf!("“{name}” is not on the disk", "«{name}» нет на\u{a0}диске"),
         None => Lf!("Not on the disk: {files}", "Нет на\u{a0}диске: {files}", files = files_n(n)),
@@ -245,6 +254,39 @@ fn question_of_none(d: &FileDeletion, name: Option<&str>, rest: Rest, run: Toast
         )
     };
     let text = format!("{what} {}", what_stays(d, rest));
+    Confirm { title, about: None, text, ok: ok.to_owned(), danger: false, run, other: None }
+}
+
+/// The same when they may only be away (`FileDeletion::may_be_away`): nobody can tell, so their person is asked.
+fn question_of_away(n: usize, name: Option<&str>, run: ToastRun) -> Confirm {
+    let title = match name.filter(|_| n == 1) {
+        Some(name) => Lf!("“{name}” was not found", "«{name}» не\u{a0}найден"),
+        None => Lf!("Not found: {files}", "Не\u{a0}найдено: {files}", files = files_n(n)),
+    };
+    let text = [
+        L("None of the torrent's files is in its folder.", "В\u{a0}папке раздачи нет ни\u{a0}одного её файла."),
+        L(
+            "They may only be away: on a drive that is not connected, or in a folder that was renamed or moved.",
+            "Возможно, они просто в\u{a0}другом месте: на\u{a0}неподключённом диске или в\u{a0}папке, которую переименовали или перенесли.",
+        ),
+        if n == 1 {
+            L(
+                "If you go on, BoltTorrent forgets the file: it counts as deleted, and Remove with files will leave it where it is.",
+                "Если продолжить, BoltTorrent забудет об этом файле: он будет считаться удалённым, и\u{a0}удаление раздачи вместе с\u{a0}файлами его не\u{a0}тронет.",
+            )
+        } else {
+            L(
+                "If you go on, BoltTorrent forgets these files: they count as deleted, and Remove with files will leave them where they are.",
+                "Если продолжить, BoltTorrent забудет об этих файлах: они будут считаться удалёнными, и\u{a0}удаление раздачи вместе с\u{a0}файлами их не\u{a0}тронет.",
+            )
+        },
+        L(
+            "A whole file that turns up later is read from the disk when you tick it.",
+            "Если целый файл потом найдётся, отметьте его: он будет прочитан с\u{a0}диска.",
+        ),
+    ]
+    .join(" ");
+    let ok = if n == 1 { L("Forget it", "Забыть о\u{a0}нём") } else { L("Forget them", "Забыть о\u{a0}них") };
     Confirm { title, about: None, text, ok: ok.to_owned(), danger: false, run, other: None }
 }
 
@@ -610,13 +652,15 @@ impl DetailsView {
         };
         let h = hash.clone();
         let were: HashSet<u32> = self.files.iter().flatten().filter(|f| f.included).map(|f| f.index).collect();
-        let none_wanted = ticks.is_none() && !files.iter().any(|i| were.contains(i));
+        // A tick that is not applied yet says that it is wanted as well.
+        let is_wanted = |i: &u32| were.contains(i) || self.sel.as_ref().is_some_and(|sel| sel.contains(i));
+        let none_wanted = ticks.is_none() && !files.iter().any(is_wanted);
         let ticks = ticks.map(|to| Ticks { were, to });
         let look = self.call(failed(), move |b| b.files().file_deletion(&h, files), cx);
         let own_window = self.always_docked;
         cx.after_ok(look, move |this, d, cx| {
             let view = cx.entity().downgrade();
-            if d.on_disk == 0 && none_wanted {
+            if d.on_disk == 0 && none_wanted && !d.may_be_away {
                 // Nothing to ask about: what the list knew of them was old, and it forgets that.
                 let say = nothing_left(name.as_deref());
                 return this.model.update(cx, |m, cx| delete(m, hash, d, None, Some(say), view, cx));
@@ -829,6 +873,38 @@ mod tests {
             "There is nothing to delete. The file is only marked as deleted and is not downloaded. The other files \
              stay and keep seeding. To download a deleted file again, tick it."
         );
+    }
+
+    /// Issue #216: they may only be away, and the question says so.
+    #[test]
+    fn the_question_says_that_files_may_only_be_away() {
+        let _lock = own_lang();
+        let many = FileDeletion { files: vec![1, 4], may_be_away: true, ..Default::default() };
+        let one = FileDeletion { files: vec![4], ..many.clone() };
+        set_lang(Lang::En);
+        let (title, text, danger) = asked(many.clone(), None, true);
+        assert_eq!((title.as_str(), danger), ("Not found: 2 files", false));
+        assert_eq!(
+            text,
+            "None of the torrent's files is in its folder. They may only be away: on a drive that is not connected, or in a \
+             folder that was renamed or moved. If you go on, BoltTorrent forgets these files: they count as deleted, and \
+             Remove with files will leave them where they are. A whole file that turns up later is read from the disk when you \
+             tick it."
+        );
+        let (title, text, _) = asked(one.clone(), Some("extras.mkv"), true);
+        assert_eq!(title, "“extras.mkv” was not found");
+        assert!(text.contains("forgets the file: it counts as deleted"), "{text}");
+        let (_, text, _) = asked(FileDeletion { on_disk: 1, ..many.clone() }, None, true);
+        assert!(text.contains("Of these, 1 is on the disk. The others may only be away"), "{text}");
+        set_lang(Lang::Ru);
+        let (title, text, _) = asked(many, None, true);
+        assert_eq!(title.replace('\u{a0}', " "), "Не найдено: 2 файла");
+        assert!(text.starts_with("В папке раздачи нет ни одного её файла. Возможно, они просто в другом месте"), "{text}");
+        assert!(text.contains("забудет об этих файлах: они будут считаться удалёнными"), "{text}");
+        let (title, text, _) = asked(one, Some("extras.mkv"), true);
+        assert_eq!(title.replace('\u{a0}', " "), "«extras.mkv» не найден");
+        assert!(text.contains("забудет об этом файле"), "{text}");
+        set_lang(Lang::En);
     }
 
     /// Issue #201: no file is chosen once they are gone, and the question says what becomes of the torrent.

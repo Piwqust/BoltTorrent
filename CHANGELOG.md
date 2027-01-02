@@ -12,10 +12,10 @@ items into the signed update file. -->
 ## Next
 
 - In a torrent with no files chosen, deleting its files no longer leaves a **Delete unticked** that only answers "Is its drive connected?". When the folder of the
-  torrent went with them, nothing more is counted there, and a torrent that got stuck this way mostly gets out of it with one more click. While the
-  drive may really be away, nothing is taken for deleted, as before
-- **Delete unticked** looks at the disk when you click it. When nothing of these files is there any more, it says so at once and goes, without a question
-  about files that are not there
+  torrent went with them, nothing more is counted there, and a torrent that got stuck this way mostly gets out of it with one more click
+  and a yes. While the files may only be away, nothing is taken for deleted without that
+- **Delete unticked** looks at the disk when you click it. When others of the torrent are there and nothing of these, it says so at once and goes. When
+  none of its files is found, it asks: they may only be away, on another drive or in a folder you renamed
 - On the **Files** tab an unticked file shows how much of it is still on the disk, in a quieter colour than the files you download, so you can see what takes
   room. A folder with nothing ticked shows it for all its files, and sorting by **Done** goes by it. The Web UI shows the same
 - A .torrent file whose list of trackers is empty, broken or has only addresses for browsers now gives its main tracker. Until now

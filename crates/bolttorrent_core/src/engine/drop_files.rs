@@ -82,6 +82,12 @@ pub struct FileDeletion {
     /// the name of the torrent's, or have the beginning of a piece. They go only with a yes of somebody who was told of them
     /// (`Engine::delete_files_told`).
     pub not_known: Vec<usize>,
+    /// Those not there (`not_there`) may only be away, with a drive or in a folder somebody renamed: none of the torrent's
+    /// files was seen in the folder they were in, nor is that on a drive that was noted and is mounted. They are noted as
+    /// deleted only with a yes of somebody who was told of this (`Engine::delete_files_told`).
+    pub may_be_away: bool,
+    /// Those of them that are chosen now, by index. Who was told that one is not does not say yes to leaving it out.
+    pub chosen: Vec<usize>,
     /// The room they take on the drive now (a sparse file less than its size), less what is kept.
     pub freed_bytes: u64,
     /// Kept in small hidden files: parts of pieces that files that stay need.
@@ -164,6 +170,10 @@ struct Told {
     /// These may be files of their own (`FileDeletion::not_known`): no other such file is deleted. None: it is only looked
     /// what there is to tell.
     not_known: Option<BTreeSet<usize>>,
+    /// Those that are not there may only be away (`FileDeletion::may_be_away`). None: as above.
+    may_be_away: Option<bool>,
+    /// These were not chosen.
+    not_chosen: BTreeSet<usize>,
 }
 
 /// What is known without looking at the files.
@@ -263,6 +273,29 @@ fn ensure_not_in_use(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The drive of `folder` has a letter, which goes with it: no drive is mounted in a folder on the way, where an empty one
+/// would stay without it.
+fn goes_with_its_letter(folder: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        let has_letter = |c: Component<'_>| {
+            matches!(c, Component::Prefix(p) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        };
+        let is_plain = |dir: &Path| std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir());
+        folder.components().next().is_some_and(has_letter) && folder.ancestors().all(is_plain)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = folder;
+        false
+    }
+}
+
+fn is_chosen(seed: &Seed, index: usize) -> bool {
+    seed.only_files.as_ref().is_none_or(|chosen| chosen.contains(&index))
+}
+
 impl Plan {
     /// The files whose ends a file that stays needs.
     fn with_sides(&self, have: &[u8]) -> Vec<&Doomed> {
@@ -354,8 +387,17 @@ impl Plan {
         let gone = |f: &&Doomed| found.own(f.index).is_none();
         let not_there = self.files.iter().filter(gone).map(|f| f.index).collect();
         let folders: BTreeSet<&Path> = self.files.iter().filter(gone).map(|f| f.folder.as_path()).collect();
+        let mut may_be_away = false;
         for folder in folders {
             self.ensure_there(folder)?;
+            if !self.is_certain(folder) {
+                ensure!(
+                    self.told.may_be_away.is_none_or(|told| told),
+                    "None of the torrent's files was found in {}. They may only be away, with a drive or in a folder that was renamed",
+                    folder.display()
+                );
+                may_be_away = true;
+            }
         }
         // A file lost in an earlier deletion too: the saved map may still name its pieces.
         let before = record::without_sides(&self.seed);
@@ -371,6 +413,8 @@ impl Plan {
             on_disk: u32::try_from(found.there.len()).unwrap_or(u32::MAX),
             not_there,
             not_known,
+            may_be_away,
+            chosen: self.files.iter().map(|f| f.index).filter(|i| is_chosen(&self.seed, *i)).collect(),
             freed_bytes: freed.saturating_sub(kept_bytes),
             kept_bytes,
             to_bin: self.mode == RemoveMode::RecycleBin && !found.there.is_empty(),
@@ -400,6 +444,22 @@ impl Plan {
         }
     }
 
+    /// What is not in `folder` is gone for certain: another file of the torrent is there, or the drive that was noted for it
+    /// is mounted and has the folder. Else another drive may stand in its place, or another folder.
+    fn is_certain(&self, folder: &Path) -> bool {
+        let noted = self.seed.drive.as_deref().filter(|d| folder.starts_with(d));
+        if noted.is_some_and(crate::disk::is_mounted) && folder.is_dir() {
+            return true;
+        }
+        let is_here = |f: &&PreviewFile| {
+            !self.seed.deleted_files.contains_key(&f.index) && self.seed.file_folder(f.index) == folder
+        };
+        self.meta.files.iter().filter(is_here).any(|f| {
+            let own = folder.join(f.path.iter().collect::<PathBuf>());
+            crate::disk::names_of(&own, &self.meta.endings).iter().any(|p| p.is_file())
+        })
+    }
+
     /// What is not in `folder` is gone, not away with its drive: the folder is there, and so is the drive it was on
     /// (as `DiskLayout::ensure_drive` has it).
     fn ensure_there(&self, folder: &Path) -> anyhow::Result<()> {
@@ -419,8 +479,8 @@ impl Plan {
     }
 
     /// `folder` is not there because this program took it, empty, with files deleted before (`Record::clean`, issue
-    /// #215). Said only when nothing speaks for a drive that is away: a folder that somebody renamed, a mount point that
-    /// stands empty and a letter another disk may have by now all look alike.
+    /// #215). Said only when nothing speaks for a drive that is away, as a mount point that stands empty does. A folder that
+    /// somebody renamed and another disk under the same letter look the same: nobody is certain here (`is_certain`).
     fn took_folder(&self, folder: &Path) -> bool {
         let seed = &self.seed;
         let is_absent = std::fs::symlink_metadata(folder).is_err_and(|e| paths::is_absent(&e));
@@ -440,8 +500,9 @@ impl Plan {
             Some(drive) => crate::disk::is_mounted(drive),
             // Which drive it was on nobody noted: every disk has a root, and a mount point without its drive is empty.
             None => {
-                crate::disk::volume_root(parent) != parent
-                    && std::fs::read_dir(parent).is_ok_and(|mut entries| entries.next().is_some())
+                goes_with_its_letter(parent)
+                    || crate::disk::volume_root(parent) != parent
+                        && std::fs::read_dir(parent).is_ok_and(|mut entries| entries.next().is_some())
             }
         }
     }
@@ -628,9 +689,11 @@ impl Shared {
         }
         wanted.retain(|index| !seed.deleted_files.contains_key(index));
         ensure!(!wanted.is_empty(), "These files are deleted already");
-        let none_chosen = !meta.files.iter().any(|f| {
-            !wanted.contains(&f.index) && seed.only_files.as_ref().is_none_or(|chosen| chosen.contains(&f.index))
-        });
+        ensure!(
+            !told.not_chosen.iter().any(|index| is_chosen(&seed, *index)),
+            "The choice of files changed meanwhile. Try again"
+        );
+        let none_chosen = !meta.files.iter().any(|f| !wanted.contains(&f.index) && is_chosen(&seed, f.index));
         let mode = self.store.lock().settings.adding.remove_mode;
         let mut after = (*meta).clone();
         let (torrent, _) = read_seed_metainfo(&seed)?;
@@ -1189,21 +1252,23 @@ impl Engine {
     /// Deletes files of a download from the disk, for good or into the Recycle Bin as the
     /// settings say for a torrent removed with its files; they are not downloaded any more, and
     /// the rest is seeded on. `attended`: somebody is there to answer a question of Windows. Nobody was asked about files that
-    /// may be somebody's own (`FileDeletion::not_known`): with one of them it is refused.
+    /// may be somebody's own (`FileDeletion::not_known`), or may only be away: with one of them it is refused.
     pub fn delete_files(&self, hash: &str, files: Vec<usize>, attended: bool) -> Answer<DeletedFiles> {
         let hash = hash.to_owned();
-        let told = Told { gone: BTreeSet::new(), not_known: Some(BTreeSet::new()) };
+        let told = Told { not_known: Some(BTreeSet::new()), may_be_away: Some(false), ..Told::default() };
         self.run(|sh| async move { sh.delete_files(&hash, files, told, attended).await })
     }
 
     /// `delete_files` for somebody who has just said yes to `asked` (`file_deletion`). Refused when a file they were told
-    /// is not on the disk is there by now: it came back while the question stood open. So it is when one may be their own file
-    /// and they were not told.
+    /// is not on the disk is there by now: it came back while the question stood open. So it is when one may be their own file,
+    /// or those that are not there may only be away, and they were not told, and when one was chosen since.
     pub fn delete_files_told(&self, hash: &str, asked: FileDeletion) -> Answer<DeletedFiles> {
         let hash = hash.to_owned();
         let told = Told {
             gone: asked.not_there.into_iter().collect(),
             not_known: Some(asked.not_known.into_iter().collect()),
+            may_be_away: Some(asked.may_be_away),
+            not_chosen: asked.files.iter().copied().filter(|i| !asked.chosen.contains(i)).collect(),
         };
         self.run(|sh| async move { sh.delete_files(&hash, asked.files, told, true).await })
     }

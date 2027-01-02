@@ -119,6 +119,8 @@ thread_local! {
     pub static REVEALED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Nothing of it is on the disk any more.
     pub static FOLDERS_GONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The files asked about are gone from the disk for certain: others of the torrent are there.
+    pub static THESE_GONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
