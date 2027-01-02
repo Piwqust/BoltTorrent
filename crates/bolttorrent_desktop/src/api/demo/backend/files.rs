@@ -94,9 +94,9 @@ impl FilesApi for DemoCalls {
         }
     }
 
-    fn clear_extras(&self, hash: &str, asked: Vec<ExtraLine>, way: ExtrasWay) -> Call<ExtrasDone> {
+    fn clear_extras(&self, hash: &str, asked: Vec<ExtraLine>, way: ExtrasWay, mode: RemoveMode) -> Call<ExtrasDone> {
         let hash = hash.to_owned();
-        self.later(if cfg!(test) { 20 } else { 700 }, move |s| s.clear_extras(&hash, asked, way))
+        self.later(if cfg!(test) { 20 } else { 700 }, move |s| s.clear_extras(&hash, asked, way, mode))
     }
 
     fn check_files(&self, hash: &str, indices: Vec<u32>) -> Call<FilesChecked> {

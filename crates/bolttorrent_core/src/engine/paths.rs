@@ -676,6 +676,11 @@ pub(super) fn normalize_path_case(part: &std::ffi::OsStr) -> PathBuf {
 }
 
 pub(super) fn path_key(path: &Path) -> anyhow::Result<PathBuf> {
+    Ok(normalize_path_case(real_path(path)?.as_os_str()))
+}
+
+/// Where the path leads, behind every link, with what is not there as it is written.
+pub(super) fn real_path(path: &Path) -> anyhow::Result<PathBuf> {
     #[cfg(test)]
     tests::wait_for_the_drive(path);
     // The list is a text file: with such a folder in it nothing of it could be saved any more.
@@ -686,6 +691,10 @@ pub(super) fn path_key(path: &Path) -> anyhow::Result<PathBuf> {
     );
     let full =
         std::path::absolute(path).with_context(|| format!("Invalid path: {}", path.display()))?;
+    #[cfg(test)]
+    if crate::disk::share_of(&full).is_some() {
+        return Ok(full);
+    }
     for ancestor in full.ancestors().take_while(|path| path.is_absolute()) {
         let mut canonical = match std::fs::canonicalize(ancestor) {
             Ok(path) => path,
@@ -704,9 +713,9 @@ pub(super) fn path_key(path: &Path) -> anyhow::Result<PathBuf> {
                 _ => {}
             }
         }
-        return Ok(normalize_path_case(canonical.as_os_str()));
+        return Ok(canonical);
     }
-    Ok(normalize_path_case(full.as_os_str()))
+    Ok(full)
 }
 
 /// `path_key` of a path no link lies on, by its letters alone: nothing is asked of the disk.

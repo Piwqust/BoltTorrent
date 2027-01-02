@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{ExtraFiles, ExtraLine, ExtrasDone, ExtrasWay, Kind, StateName, Torrent},
+    api::{ExtraFiles, ExtraLine, ExtrasDone, ExtrasWay, Kind, RemoveMode, StateName, Torrent},
     format::bytes,
     i18n::{L, Lf, count, has_trash, here},
     model::{AppModel, ToastAction, ToastRun, ToastTone},
@@ -144,7 +144,8 @@ fn clear(m: &mut AppModel, hash: String, lines: Vec<ExtraLine>, way: ExtrasWay, 
     let Some(ask) = m.dialogs.extras.as_mut().filter(|a| a.hash == hash && a.going.is_none()) else { return };
     ask.going = Some(way);
     let is_all = ask.found.as_ref().is_some_and(|f| f.more == 0 && f.unread.is_empty() && f.lines.len() == lines.len());
-    let call = m.backend().files().clear_extras(&hash, lines, way);
+    let mode = if to_bin { RemoveMode::RecycleBin } else { RemoveMode::Delete };
+    let call = m.backend().files().clear_extras(&hash, lines, way, mode);
     cx.after(call, move |m, done, cx| {
         let of = m.dialogs.extras.as_mut().filter(|a| a.hash == hash);
         match done {
@@ -313,7 +314,7 @@ impl ExtrasView {
             return;
         }
         self.cursor = i;
-        if stretch && self.anchor < n {
+        if stretch && self.anchor < n && self.anchor != i {
             let on = self.ticked.contains(&self.anchor);
             for at in self.anchor.min(i)..=self.anchor.max(i) {
                 if on { self.ticked.insert(at) } else { self.ticked.remove(&at) };
@@ -361,7 +362,12 @@ impl ExtrasView {
         };
         cx.stop_propagation();
         if k.modifiers.shift {
-            self.tick(to, true, cx);
+            // At the end of the list there is no further row.
+            if to != self.cursor {
+                self.tick(to, true, cx);
+            }
+        } else {
+            self.anchor = to;
         }
         self.cursor = to;
         self.scroll.scroll_to_item(to, ScrollStrategy::Nearest);
@@ -523,17 +529,29 @@ impl ExtrasView {
             );
             note(true, text, p).mt(px(12.)).mb(px(0.)).debug_selector(|| "ex-unread".into())
         });
+        let left_out = (found.left_out > 0).then(|| {
+            let text = Lf!(
+                "Some things here were left out, because they may belong to other torrents, to programs or to the system: {n}.",
+                "Кое-что из\u{a0}этой папки сюда не\u{a0}попало: оно может относиться к\u{a0}другим раздачам, к\u{a0}программам или к\u{a0}системе. Всего: {n}.",
+                n = found.left_out,
+            );
+            dialogs::hint(text, p).debug_selector(|| "ex-left-out".into())
+        });
         let kept = all_that_stay(&ask.kept).map(|text| note(false, text, p).mb(px(12.)).debug_selector(|| "ex-kept".into()));
         let col = col.children(kept);
         if found.lines.is_empty() {
-            let text = match found.unread.is_empty() {
+            let text = match found.unread.is_empty() && found.left_out == 0 {
                 true => L(
                     "There is nothing else in the folder: everything is part of the torrent.",
                     "Лишнего нет: всё, что лежит в\u{a0}папке, относится к\u{a0}раздаче.",
                 ),
                 false => L("Nothing else was found in the folder.", "Ничего лишнего в\u{a0}папке не\u{a0}нашлось."),
             };
-            return col.child(words(text).debug_selector(|| "ex-none".into())).children(unread).into_any_element();
+            return col
+                .child(words(text).debug_selector(|| "ex-none".into()))
+                .children(left_out)
+                .children(unread)
+                .into_any_element();
         }
         let busy = is_busy(t).then(|| {
             let text = L(
@@ -556,6 +574,7 @@ impl ExtrasView {
             );
             dialogs::hint(text, p).debug_selector(|| "ex-to".into())
         }))
+        .children(left_out)
         .children(unread)
         .children(busy)
         .into_any_element()

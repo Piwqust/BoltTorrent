@@ -924,14 +924,40 @@ fn recycle_by_system(paths: &[PathBuf], ask: bool, next: Next) -> Vec<Kept> {
         .collect()
 }
 
-/// `SHFileOperationW` with undo and no dialogs but the question before deleting for good.
+/// With undo and no dialogs but the question before deleting for good.
 #[cfg(windows)]
 fn recycle_or_ask(paths: &[PathBuf]) -> anyhow::Result<Vec<Kept>> {
+    delete_by_shell(paths, ASKING)
+}
+
+/// How `recycle_or_ask` has Windows delete. FOF_WANTNUKEWARNING: a file Windows cannot recycle is deleted for good
+/// only after its question, despite FOF_NOCONFIRMATION. FOF_NO_CONNECTED_ELEMENTS: else the folder `page_files`
+/// goes along with `page.html`.
+#[cfg(windows)]
+const ASKING: u32 = {
+    use windows_sys::Win32::UI::Shell::*;
+    FOF_ALLOWUNDO
+        | FOF_NOCONFIRMATION
+        | FOF_NOERRORUI
+        | FOF_SILENT
+        | FOF_WANTNUKEWARNING
+        | FOF_NO_CONNECTED_ELEMENTS
+};
+
+/// The same for `recycle_quietly`, which asks nothing.
+#[cfg(windows)]
+const QUIET: windows::Win32::UI::Shell::FILEOPERATION_FLAGS = {
+    use windows::Win32::UI::Shell::*;
+    FILEOPERATION_FLAGS(
+        FOF_ALLOWUNDO.0 | FOF_NO_UI.0 | FOFX_RECYCLEONDELETE.0 | FOF_NO_CONNECTED_ELEMENTS.0,
+    )
+};
+
+/// `SHFileOperationW` with these flags.
+#[cfg(windows)]
+fn delete_by_shell(paths: &[PathBuf], flags: u32) -> anyhow::Result<Vec<Kept>> {
     use std::os::windows::ffi::OsStrExt as _;
-    use windows_sys::Win32::UI::Shell::{
-        FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
-        FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW,
-    };
+    use windows_sys::Win32::UI::Shell::{FO_DELETE, SHFILEOPSTRUCTW, SHFileOperationW};
     // A list of full paths, each ending with a 0, the list with one more.
     let mut list: Vec<u16> = Vec::new();
     for path in paths {
@@ -945,13 +971,7 @@ fn recycle_or_ask(paths: &[PathBuf]) -> anyhow::Result<Vec<Kept>> {
         wFunc: FO_DELETE,
         pFrom: list.as_ptr(),
         pTo: std::ptr::null(),
-        // FOF_WANTNUKEWARNING: a file Windows cannot recycle is deleted for good only after
-        // its question, despite FOF_NOCONFIRMATION.
-        fFlags: (FOF_ALLOWUNDO
-            | FOF_NOCONFIRMATION
-            | FOF_NOERRORUI
-            | FOF_SILENT
-            | FOF_WANTNUKEWARNING) as u16,
+        fFlags: flags as u16,
         fAnyOperationsAborted: 0,
         hNameMappings: std::ptr::null_mut(),
         lpszProgressTitle: std::ptr::null(),
@@ -1034,30 +1054,7 @@ fn bin_setting(folder: &Path, value: &str) -> Option<u32> {
 /// Without a question or a window: a file that would be deleted for good stays.
 #[cfg(windows)]
 fn recycle_quietly(paths: &[PathBuf], next: Next) -> anyhow::Result<Vec<Kept>> {
-    use windows::Win32::{
-        System::Com::{
-            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-            CoUninitialize,
-        },
-        UI::Shell::{
-            FOF_ALLOWUNDO, FOF_NO_UI, FOFX_RECYCLEONDELETE, FileOperation, IFileOperation,
-            IFileOperationProgressSink, IShellItem, SHCreateItemFromParsingName,
-        },
-    };
-    use windows_core::HSTRING;
-
-    struct Com;
-    impl Drop for Com {
-        fn drop(&mut self) {
-            // SAFETY: made only after CoInitializeEx succeeded on this thread.
-            unsafe { CoUninitialize() }
-        }
-    }
-    // SAFETY: plain COM calls on a thread of ours; `_com` is dropped last.
-    let _com = unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
-        Com
-    };
+    let _com = Com::new()?;
     let mut kept = Vec::new();
     // Windows tells the sink about a drive without a bin, or with the bin off, but deletes a
     // file too large for the bin for good without a word.
@@ -1074,21 +1071,7 @@ fn recycle_quietly(paths: &[PathBuf], next: Next) -> anyhow::Result<Vec<Kept>> {
             });
             continue;
         }
-        let recycled = (|| -> windows_core::Result<()> {
-            let sink: IFileOperationProgressSink = keep_unrecyclable::Sink.into();
-            // SAFETY: as above, every interface lives until the end of the block.
-            unsafe {
-                let op: IFileOperation =
-                    CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
-                op.SetOperationFlags(FOF_ALLOWUNDO | FOF_NO_UI | FOFX_RECYCLEONDELETE)?;
-                let item: IShellItem = SHCreateItemFromParsingName(
-                    &HSTRING::from(std::path::absolute(path)?.as_os_str()),
-                    None,
-                )?;
-                op.DeleteItem(&item, &sink)?;
-                op.PerformOperations()
-            }
-        })();
+        let recycled = delete_by_operation(path, QUIET, Some(&keep_unrecyclable::Sink.into()));
         if std::fs::symlink_metadata(path).is_ok() {
             kept.push(Kept {
                 path: path.clone(),
@@ -1100,6 +1083,50 @@ fn recycle_quietly(paths: &[PathBuf], next: Next) -> anyhow::Result<Vec<Kept>> {
         }
     }
     Ok(kept)
+}
+
+/// COM on this thread, as long as it is held.
+#[cfg(windows)]
+struct Com;
+
+#[cfg(windows)]
+impl Com {
+    fn new() -> windows_core::Result<Self> {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        // SAFETY: a plain call; what it began is ended on the same thread, for `Com` stays on it.
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+        Ok(Self)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Com {
+    fn drop(&mut self) {
+        // SAFETY: made only after CoInitializeEx succeeded on this thread.
+        unsafe { windows::Win32::System::Com::CoUninitialize() }
+    }
+}
+
+/// `IFileOperation` with these flags for one file. Needs `Com` on this thread.
+#[cfg(windows)]
+fn delete_by_operation(
+    path: &Path,
+    flags: windows::Win32::UI::Shell::FILEOPERATION_FLAGS,
+    sink: Option<&windows::Win32::UI::Shell::IFileOperationProgressSink>,
+) -> windows_core::Result<()> {
+    use windows::Win32::{
+        System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
+        UI::Shell::{FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName},
+    };
+    // SAFETY: COM is there, and every interface lives until the end of the block.
+    unsafe {
+        let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
+        op.SetOperationFlags(flags)?;
+        let full = windows_core::HSTRING::from(std::path::absolute(path)?.as_os_str());
+        let item: IShellItem = SHCreateItemFromParsingName(&full, None)?;
+        op.DeleteItem(&item, sink)?;
+        op.PerformOperations()
+    }
 }
 
 /// Told by Windows before each file whether it will go to the Recycle Bin or for good.
@@ -1572,6 +1599,39 @@ mod tests {
             std::fs::write(&file, b"x").unwrap();
             let kept = recycle(std::slice::from_ref(&file), ask);
             assert!(kept.is_empty() && !file.exists(), "{kept:?}");
+        }
+    }
+
+    /// Windows takes `page.html` and the folder `page_files` for one thing. The flags are the real ones but for those of
+    /// the Recycle Bin: nothing gets into it, and there is nothing to ask about.
+    #[cfg(windows)]
+    #[test]
+    fn a_saved_page_goes_without_the_folder_of_its_name() {
+        use windows::Win32::UI::Shell as com;
+        use windows_sys::Win32::UI::Shell as sys;
+        let dir = tempfile::tempdir().unwrap();
+        let page = dir.path().join("page.html");
+        let folders = ["page_files", "page.files", "page-Dateien"].map(|f| dir.path().join(f));
+        let by_shell = |flags| drop(delete_by_shell(std::slice::from_ref(&page), flags).unwrap());
+        let by_operation = |flags| {
+            let _com = Com::new().unwrap();
+            delete_by_operation(&page, com::FILEOPERATION_FLAGS(flags), None).unwrap();
+        };
+        let asking = ASKING & !(sys::FOF_ALLOWUNDO | sys::FOF_WANTNUKEWARNING);
+        let quiet = QUIET.0 & !(com::FOF_ALLOWUNDO.0 | com::FOFX_RECYCLEONDELETE.0);
+        let ways: [(&str, &dyn Fn()); 2] =
+            [("SHFileOperationW", &|| by_shell(asking)), ("IFileOperation", &|| by_operation(quiet))];
+        for (name, delete) in ways {
+            std::fs::write(&page, b"<html></html>").unwrap();
+            for folder in &folders {
+                std::fs::create_dir_all(folder).unwrap();
+                std::fs::write(folder.join("film.mkv"), b"x").unwrap();
+            }
+            delete();
+            assert!(!page.exists(), "{name}");
+            for folder in &folders {
+                assert!(folder.join("film.mkv").exists(), "{name} took {}", folder.display());
+            }
         }
     }
 

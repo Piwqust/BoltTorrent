@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use super::{
     Call, CutFiles, DeletedFiles, ExtraFiles, ExtraLine, ExtrasDone, ExtrasWay, FileDeletion, FileRow, FilesChecked, FolderLook, FoundFiles,
-    Haves, Priority,
+    Haves, Priority, RemoveMode,
 };
 
 pub trait FilesApi: Send + Sync + 'static {
@@ -24,8 +24,9 @@ pub trait FilesApi: Send + Sync + 'static {
     fn stop_looking(&self, hash: &str) -> Call<()>;
     /// Checks all files of a torrent, and answers when that is over, with what lies beside them if there is anything.
     fn check_and_look(&self, hash: &str) -> Call<Option<ExtraFiles>>;
-    /// Moves or deletes what `extra_files` told of; what changed since stays and is named.
-    fn clear_extras(&self, hash: &str, asked: Vec<ExtraLine>, way: ExtrasWay) -> Call<ExtrasDone>;
+    /// Moves or deletes what `extra_files` told of; what changed since stays and is named. `mode`: where
+    /// deleted ones go, as the person was told; refused when the settings say something else by now.
+    fn clear_extras(&self, hash: &str, asked: Vec<ExtraLine>, way: ExtrasWay, mode: RemoveMode) -> Call<ExtrasDone>;
     /// Checks these files of a torrent and no others (issue #42). Answers when they are read, or
     /// the check ended before that.
     fn check_files(&self, hash: &str, indices: Vec<u32>) -> Call<FilesChecked>;

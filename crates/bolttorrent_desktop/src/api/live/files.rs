@@ -59,9 +59,9 @@ impl FilesApi for LiveCalls {
         self.call(async move |s| s.check_and_look(&hash).await)
     }
 
-    fn clear_extras(&self, hash: &str, asked: Vec<ExtraLine>, way: ExtrasWay) -> Call<ExtrasDone> {
+    fn clear_extras(&self, hash: &str, asked: Vec<ExtraLine>, way: ExtrasWay, mode: RemoveMode) -> Call<ExtrasDone> {
         let hash = hash.to_owned();
-        self.call(async move |s| s.clear_extras(&hash, asked, way).await)
+        self.call(async move |s| s.clear_extras(&hash, asked, way, mode).await)
     }
 
     fn check_files(&self, hash: &str, files: Vec<u32>) -> Call<FilesChecked> {

@@ -542,14 +542,15 @@ impl Services {
         self.state.engine.check_and_look(hash).await
     }
 
-    /// Moves or deletes what the user ticked of `extra_files`.
+    /// Moves or deletes what the user ticked of `extra_files`. `mode`: where deleted ones go, as the user was told.
     pub async fn clear_extras(
         &self,
         hash: &str,
         asked: Vec<bolttorrent_core::ExtraLine>,
         way: bolttorrent_core::ExtrasWay,
+        mode: bolttorrent_core::adding::RemoveMode,
     ) -> Result<bolttorrent_core::ExtrasDone> {
-        self.state.engine.clear_extras(hash, asked, way, true).await
+        self.state.engine.clear_extras(hash, asked, way, mode, true).await
     }
 
     pub fn trackers(&self, hash: &str) -> Result<Vec<TrackerListRow>> {

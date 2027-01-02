@@ -147,6 +147,59 @@ fn the_list_by_keys(cx: &mut TestAppContext) {
     w.wait(|m| m.dialogs.extras.is_none());
 }
 
+/// A stretch by the keys begins where they were put, not at a row ticked long before.
+#[gpui_kit::test]
+fn a_stretch_begins_where_the_keys_stand(cx: &mut TestAppContext) {
+    let mut w = season(cx, Look::Tablo);
+    let hash = w.download("Harbour");
+    w.ask_extras(&hash);
+    let all = w.extra_lines();
+    w.click_at("ex-row-0");
+    // Down to the third row, which is ticked, and on to the fourth: the second one is not touched.
+    w.keys("down down space shift-down");
+    w.click_at("ex-move");
+    w.tick_until("two are left", |w| w.drawn("ex-row-1") && !w.drawn("ex-row-2"));
+    assert_eq!(w.extra_lines(), [all[1].clone(), all[4].clone()]);
+    // From a row that is not ticked nothing gets a tick.
+    w.click_at("ex-row-0");
+    w.keys("space down shift-up");
+    w.click_at("ex-move");
+    assert!(w.read(|m| m.dialogs.extras.as_ref().unwrap().going.is_none()), "nothing is ticked");
+}
+
+/// The settings change between the question and the yes: nothing is deleted another way than was said.
+#[gpui_kit::test]
+fn the_yes_is_for_what_was_asked(cx: &mut TestAppContext) {
+    let mut w = season(cx, Look::Classic);
+    w.bin_is(true);
+    let hash = w.download("Harbour");
+    w.ask_extras(&hash);
+    w.bin_is(false);
+    w.click_at("ex-row-0");
+    w.click_at("ex-delete");
+    w.tick_until("it says why", |w| w.last_note().is_some_and(|n| n.0.contains("have changed meanwhile")));
+    w.tick_until("the files are looked at again", |w| w.drawn("ex-all"));
+    assert_eq!(w.extra_lines().len(), 5);
+    assert!(!w.read(|m| m.dialogs.extras.as_ref().unwrap().found.as_ref().unwrap().to_bin));
+}
+
+/// What was passed over is told of, with lines and without, and then not everything is said to be the torrent's.
+#[gpui_kit::test]
+fn what_was_left_out_is_said(cx: &mut TestAppContext) {
+    let mut w = season(cx, Look::Classic);
+    let (some, none) = (w.download("Harbour"), w.download("Tide"));
+    w.ask_extras(&some);
+    assert!(w.drawn("ex-left-out"));
+    w.click_at("ex-all");
+    w.click_at("ex-move");
+    w.wait(|m| m.dialogs.extras.is_none());
+    w.ask_extras(&some);
+    assert!(w.drawn("ex-none") && w.drawn("ex-left-out"));
+    w.keys("escape");
+    w.ask_extras(&none);
+    assert!(w.drawn("ex-none") && !w.drawn("ex-left-out"));
+}
+
 /// A torrent without files of others has no note after its check, and one with them has one that leads to them.
 #[gpui_kit::test]
 fn a_check_says_that_there_are_some(cx: &mut TestAppContext) {

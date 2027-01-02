@@ -41,11 +41,22 @@ impl State {
             bytes: lines.iter().map(|l| l.bytes).sum(),
             lines,
             to_bin,
+            left_out: if self.has_extras(h) { 2 } else { 0 },
             ..Default::default()
         })
     }
 
-    pub(super) fn clear_extras(&mut self, h: &str, asked: Vec<ExtraLine>, way: ExtrasWay) -> anyhow::Result<ExtrasDone> {
+    pub(super) fn clear_extras(
+        &mut self,
+        h: &str,
+        asked: Vec<ExtraLine>,
+        way: ExtrasWay,
+        mode: RemoveMode,
+    ) -> anyhow::Result<ExtrasDone> {
+        anyhow::ensure!(
+            way == ExtrasWay::Move || self.settings.adding.remove_mode == mode,
+            "The settings for deleted files have changed meanwhile, so nothing was deleted. Look at the files again"
+        );
         let to = self.extra_files(h)?.to;
         let mut done = ExtrasDone::default();
         for line in asked {
