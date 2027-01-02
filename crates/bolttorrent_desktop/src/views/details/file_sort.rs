@@ -14,12 +14,14 @@ use crate::{
     views::tree::{Node, TreeFile},
 };
 
+use super::files::kept_share;
+
 /// What a line of the list shows for each key.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Facts {
     pub size: u64,
-    /// How far it is, 0 to 1. None where nothing of it is ticked, or the engine did not say:
-    /// such a line shows no bar, and goes after the others.
+    /// How far it is, 0 to 1; of what is not ticked, how much is on the disk. None where that is nothing, or the
+    /// engine did not say: such a line shows no bar, and goes after the others.
     pub done: Option<f64>,
     /// 0 skipped (unticked), 1 normal, 2 high.
     pub priority: u8,
@@ -35,7 +37,10 @@ impl Facts {
         };
         Self {
             size: r.length,
-            done: (on && r.length > 0).then(|| r.have_bytes as f64 / r.length as f64),
+            done: match on {
+                true => (r.length > 0).then(|| r.have_bytes as f64 / r.length as f64),
+                false => kept_share(r),
+            },
             priority: match (on, r.priority) {
                 (false, _) => 0,
                 (true, Priority::High) => 2,
@@ -238,10 +243,14 @@ mod tests {
 
     #[test]
     fn done_priority_and_left_order_what_their_lines_show() {
-        // How far: whole ones first (a tie by name), what is unticked last.
+        // How far: whole ones first (a tie by name), what is unticked among them by what is on the disk.
         assert_eq!(
-            sorted(by(FileKey::Progress, false), &[5]),
-            ["Subs/", "Extras/", "e10.mkv", "e2.mkv", "sample.mkv", "en.srt", "a.txt", "b.txt"]
+            sorted(by(FileKey::Progress, false), &[5])[2..5],
+            ["e10.mkv", "sample.mkv", "e2.mkv"]
+        );
+        assert_eq!(
+            sorted(by(FileKey::Progress, false), &[]),
+            ["Subs/", "Extras/", "e10.mkv", "sample.mkv", "e2.mkv", "en.srt", "a.txt", "b.txt"]
         );
         // High, then normal, then skipped.
         assert_eq!(
@@ -280,7 +289,7 @@ mod tests {
         let on = Facts::of_file(Some(&r), true);
         assert_eq!((on.size, on.done, on.priority, on.left), (100, Some(0.4), 2, 60));
         let off = Facts::of_file(Some(&r), false);
-        assert_eq!((off.size, off.done, off.priority, off.left), (100, None, 0, 0));
+        assert_eq!((off.size, off.done, off.priority, off.left), (100, Some(0.4), 0, 0));
         let empty = row(8, &["y"], 0, 0, false);
         assert_eq!(Facts::of_file(Some(&empty), true).done, None);
         assert_eq!(Facts::of_file(None, true), Facts::default());

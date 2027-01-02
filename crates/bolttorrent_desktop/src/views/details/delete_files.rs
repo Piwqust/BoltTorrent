@@ -62,7 +62,7 @@ fn files_n(n: usize) -> String {
 
 /// Something of the file is on the disk under its name, as far as the list knows. What its neighbours need of a file
 /// left out may lie apart: then there is nothing of it to delete.
-fn is_there(f: &FileRow) -> bool {
+pub(super) fn is_there(f: &FileRow) -> bool {
     !f.deleted && !f.apart && f.have_bytes > 0
 }
 
@@ -205,6 +205,18 @@ fn what_stays(d: &FileDeletion, rest: Rest) -> String {
     text.push(' ');
     text.push_str(L("To download a deleted file again, tick it.", "Чтобы снова скачать удалённый файл, отметьте его."));
     text
+}
+
+/// Said instead of a question when nothing of the files is on the disk and none of them was wanted anyway (issue #216).
+fn nothing_left(name: Option<&str>) -> String {
+    match name {
+        Some(name) => Lf!("Nothing of “{name}” is on the disk", "От\u{a0}«{name}» на\u{a0}диске ничего нет"),
+        None => L(
+            "Nothing of the unticked files is left on the disk",
+            "От\u{a0}неотмеченных файлов на\u{a0}диске ничего не\u{a0}осталось",
+        )
+        .to_owned(),
+    }
 }
 
 /// The question when none of the files is on the disk (issue #191): there is nothing to delete, and a yes only marks
@@ -597,12 +609,18 @@ impl DetailsView {
             _ => None,
         };
         let h = hash.clone();
-        let were = self.files.iter().flatten().filter(|f| f.included).map(|f| f.index).collect();
+        let were: HashSet<u32> = self.files.iter().flatten().filter(|f| f.included).map(|f| f.index).collect();
+        let none_wanted = ticks.is_none() && !files.iter().any(|i| were.contains(i));
         let ticks = ticks.map(|to| Ticks { were, to });
         let look = self.call(failed(), move |b| b.files().file_deletion(&h, files), cx);
         let own_window = self.always_docked;
         cx.after_ok(look, move |this, d, cx| {
             let view = cx.entity().downgrade();
+            if d.on_disk == 0 && none_wanted {
+                // Nothing to ask about: what the list knew of them was old, and it forgets that.
+                let say = nothing_left(name.as_deref());
+                return this.model.update(cx, |m, cx| delete(m, hash, d, None, Some(say), view, cx));
+            }
             let goes: HashSet<usize> = d.files.iter().copied().collect();
             let is_left = |f: &FileRow| is_there(f) && !goes.contains(&(f.index as usize));
             // Files ticked with it are wanted, whatever becomes of those that were.
@@ -624,7 +642,7 @@ impl DetailsView {
                 let rest = left.unwrap_or(if seeding { Rest::Seeding } else { Rest::Wanted });
                 let asked = d.clone();
                 let run: ToastRun = Rc::new(move |m, cx| {
-                    delete(m, hash.clone(), asked.clone(), ticks.clone(), view.clone(), cx)
+                    delete(m, hash.clone(), asked.clone(), ticks.clone(), None, view.clone(), cx)
                 });
                 let theirs: Vec<&str> = theirs.iter().map(String::as_str).collect();
                 session_ctl::ask(m, question(&d, name.as_deref(), &theirs, rest, run), cx);
@@ -650,11 +668,13 @@ impl DetailsView {
     }
 }
 
+/// `nothing`: nobody was asked, for nothing of the files is there and none is ticked; said when that is still so.
 fn delete(
     m: &mut AppModel,
     hash: String,
     told: FileDeletion,
     ticks: Option<Ticks>,
+    nothing: Option<String>,
     view: WeakEntity<DetailsView>,
     cx: &mut Context<AppModel>,
 ) {
@@ -663,13 +683,18 @@ fn delete(
         let (asked, bin) = (told.files.clone(), told.to_bin);
         // Files are ticked in place of all that go: before the deletion, or it would keep nothing of the pieces they share.
         let is_first = told.none_chosen && ticks.as_ref().is_some_and(|ticks| !ticks.to.is_empty());
-        if let Some(ticks) = &ticks {
+        if ticks.is_some() || nothing.is_some() {
             // The choice can be another one by now: made in another window, or by the Web API.
             let rows = match api.rows(&hash).await {
                 Ok(rows) => rows,
                 Err(e) => return drop(model.update(cx, |m, cx| m.failed(failed(), &e, cx))),
             };
-            if rows.iter().filter(|f| f.included).map(|f| f.index).collect::<HashSet<u32>>() != ticks.were {
+            let now: HashSet<u32> = rows.iter().filter(|f| f.included).map(|f| f.index).collect();
+            let is_as_it_was = match &ticks {
+                Some(ticks) => now == ticks.were,
+                None => !asked.iter().any(|i| now.contains(&(*i as u32))),
+            };
+            if !is_as_it_was {
                 let _ = model.update(cx, |m, cx| {
                     let text = L(
                         "The choice of files changed meanwhile. Nothing was deleted, look at it once more",
@@ -699,7 +724,10 @@ fn delete(
         let Ok(task) = model.update(cx, |m, cx| m.act(failed(), call, cx)) else { return };
         if let Some(done) = task.await {
             let _ = model.update(cx, |m, cx| {
-                let (text, tone) = said(&done, bin);
+                let (text, tone) = match nothing.filter(|_| done.deleted == 0 && done.kept.is_empty()) {
+                    Some(text) => (text, ToastTone::Ok),
+                    None => said(&done, bin),
+                };
                 m.say(text, tone, cx)
             });
         }

@@ -299,7 +299,53 @@ fn ticks_are_applied_and_files_deleted_at_once(cx: &mut TestAppContext) {
     }
 }
 
-/// Issue #191: when none of the files is on the disk the window says so, and a yes only marks them.
+/// Issue #216: unticked files that are not on the disk any more: the window says so at once, and the button goes.
+#[gpui_kit::test]
+fn unticked_files_that_are_not_there_are_told_of(cx: &mut TestAppContext) {
+    let _lang = crate::i18n::own_lang();
+    crate::i18n::set_lang(Lang::En);
+    for look in [Look::Classic, Look::Tablo] {
+        for several in [true, false] {
+            let mut w = open(cx, look);
+            let hash = files_of(&mut w, look, sintel);
+            tick(&mut w, 1);
+            if several {
+                tick(&mut w, 2);
+            }
+            w.click_at("dt-apply");
+            w.tick_until("the button comes", |w| w.drawn("dt-delete-unticked"));
+            FOLDERS_GONE.set(true);
+            w.click_at("dt-delete-unticked");
+            let text = said(&mut w, ToastTone::Ok);
+            FOLDERS_GONE.set(false);
+            let one = "Nothing of “02 — part 2.mkv” is on the disk";
+            assert_eq!(text, if several { "Nothing of the unticked files is left on the disk" } else { one }, "{look:?}");
+            assert!(w.read(|m| m.win.confirm.is_none()), "{look:?}: nothing to ask");
+            let gone = if several { vec![1, 2] } else { vec![1] };
+            assert_eq!(skipped(&mut w, &hash), (gone.clone(), gone), "{look:?}");
+            w.tick_until("there is nothing to offer any more", |w| !w.drawn("dt-delete-unticked"));
+        }
+    }
+}
+
+/// Issue #217: an unticked file says how much of it is on the disk, until it is deleted.
+#[gpui_kit::test]
+fn an_unticked_file_says_what_is_on_the_disk(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Classic);
+    files_of(&mut w, Look::Classic, sintel);
+    assert!(!w.drawn("ft-kept-1"));
+    tick(&mut w, 1);
+    assert!(w.drawn("ft-kept-1"), "as soon as the tick is off");
+    w.click_at("dt-apply");
+    w.tick_until("applied", |w| !w.drawn("dt-apply") && w.drawn("ft-kept-1"));
+    w.click_at("dt-delete-unticked");
+    asked(&mut w);
+    w.click_at("confirm-ok");
+    w.tick_until("the line says so", |w| w.drawn("ft-gone-1") && !w.drawn("ft-kept-1"));
+}
+
+/// Issue #191: when none of the files is on the disk the window says so, and a yes only marks them. Ticked ones are
+/// asked about: they are not downloaded after it.
 #[gpui_kit::test]
 fn files_that_are_not_there_are_only_marked(cx: &mut TestAppContext) {
     let _lang = crate::i18n::own_lang();
@@ -307,27 +353,26 @@ fn files_that_are_not_there_are_only_marked(cx: &mut TestAppContext) {
     for look in [Look::Classic, Look::Tablo] {
         let mut w = open(cx, look);
         let hash = files_of(&mut w, look, sintel);
-        tick(&mut w, 1);
-        tick(&mut w, 2);
-        w.click_at("dt-apply");
-        w.tick_until("the button comes", |w| w.drawn("dt-delete-unticked"));
-        // They come back while the question stands open: a yes to marking them deletes nothing.
+        let ask = |w: &mut Win| {
+            right_click(w, "ft-line-1");
+            w.click_at("file-menu-delete");
+            assert_eq!(asked(w), "“02 — part 2.mkv” is not on the disk", "{look:?}");
+        };
+        // It comes back while the question stands open: a yes to marking it deletes nothing.
         FOLDERS_GONE.set(true);
-        w.click_at("dt-delete-unticked");
-        assert_eq!(asked(&mut w), "Not on the disk: 2 files", "{look:?}");
+        ask(&mut w);
         FOLDERS_GONE.set(false);
         w.click_at("confirm-ok");
         assert!(said(&mut w, ToastTone::Error).contains("changed meanwhile"), "{look:?}");
         assert_eq!(skipped(&mut w, &hash).1, Vec::<u32>::new(), "{look:?}");
         FOLDERS_GONE.set(true);
-        w.click_at("dt-delete-unticked");
-        assert_eq!(asked(&mut w), "Not on the disk: 2 files", "{look:?}");
+        ask(&mut w);
         assert!(w.read(|m| !m.win.confirm.as_ref().unwrap().danger), "nothing is lost by it");
         w.click_at("confirm-ok");
-        assert_eq!(said(&mut w, ToastTone::Ok), "Marked as deleted: 2 files", "{look:?}");
+        assert_eq!(said(&mut w, ToastTone::Ok), "Marked as deleted: 1 file", "{look:?}");
         FOLDERS_GONE.set(false);
-        assert_eq!(skipped(&mut w, &hash), (vec![1, 2], vec![1, 2]), "{look:?}");
-        w.tick_until("there is nothing to offer any more", |w| !w.drawn("dt-delete-unticked"));
+        assert_eq!(skipped(&mut w, &hash), (vec![1], vec![1]), "{look:?}");
+        w.tick_until("there is nothing to offer", |w| !w.drawn("dt-delete-unticked"));
     }
 }
 

@@ -8,6 +8,13 @@ in the words of the person using BoltTorrent. What is not released yet stands un
 commit that makes the change; tools/release.ps1 gives it the version and the date. A released version starts with
 its cover and a link to its story (docs/releases), then the items under "###" headings. bolttorrent-sign puts the
 items into the signed update file. -->
+- In a torrent with no files chosen, deleting its files no longer leaves a **Delete unticked** that only answers "Is its drive connected?". When the folder of the
+  torrent went with them, nothing more is counted there, and a torrent that got stuck this way mostly gets out of it with one more click. While the
+  drive may really be away, nothing is taken for deleted, as before
+- **Delete unticked** looks at the disk when you click it. When nothing of these files is there any more, it says so at once and goes, without a question
+  about files that are not there
+- On the **Files** tab an unticked file shows how much of it is still on the disk, in a quieter colour than the files you download, so you can see what takes
+  room. A folder with nothing ticked shows it for all its files, and sorting by **Done** goes by it. The Web UI shows the same
 
 ## Next
 

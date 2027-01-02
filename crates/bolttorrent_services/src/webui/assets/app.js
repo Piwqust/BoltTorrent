@@ -931,9 +931,11 @@ const rowBtn = (id, name, label, f) => { const b = ico(name, label, f, "", 15); 
 
 // How much of a file is here; while the files are checked (`bolttorrent_check`), where the check is with it: not come to it
 // yet, reading it now, or what it found.
+// Of a file left out only what its neighbours need may be kept, apart from it: that is no part of the file.
+const fileHere = (f) => (f.priority > 0 || !f.bolttorrent_apart ? f.progress : 0);
 function fileShare(f) {
   const word = { waiting: "fileWaiting", checking: "fileReading", unreadable: "fileUnreadable" }[f.bolttorrent_check];
-  return word ? [t(word), f.bolttorrent_check === "unreadable" ? "red" : "t2"] : [f.priority > 0 || f.progress > 0 ? pct(f.progress) : "—", ""];
+  return word ? [t(word), f.bolttorrent_check === "unreadable" ? "red" : "t2"] : [f.priority > 0 || fileHere(f) > 0 ? pct(f.progress) : "—", ""];
 }
 const trackerWord = (r) => r.msg || t(["trOff", "trNever", "trWorks", "trAsks", "trFails", "trFails", "trFails"][r.status] || "trNever");
 const trackerDot = (r) => el("span", { class: `dot flat ${r.status >= 4 ? "off" : r.status === 2 ? "" : "dim"}` });
@@ -953,8 +955,8 @@ const PANES = {
   },
   files: (x) => {
     const l = D.data.files || [], to = (f, v) => act(async () => { await api("torrents/filePrio", { hash: x.hash, id: String(f.index), priority: v }); f.priority = Number(v); panel(true); }), name = (f) => renameFileDialog(x.hash, f.name), now = (f) => (f.priority >= 6 ? "6" : f.priority > 0 ? "1" : "0");
-    if (grid()) return cells([[t("name"), "l"], [t("progress"), "l", 180], [t("priority"), "l", 176], [t("size"), "", 96]], l.map((f) => { const [word, cls] = fileShare(f); return el("tr", { class: f.priority > 0 ? "" : "off" }, el("td", { class: "l" }, el("div", { class: "n" }, el("span", { class: "cut", title: f.name }, f.name), ico("pencil", t("rename"), () => name(f), "", 14))), el("td", { class: "l" }, el("div", { class: "pr" }, !cls && line(f.progress, f.progress >= 1 ? "seed" : ""), el("span", { class: `num ${cls}` }, word))), el("td", { class: "l" }, choose(prio(), now(f), (e) => to(f, e.target.value), t("priorityOf", { name: f.name }))), el("td", { class: "num" }, size(f.size))); }));
-    return l.map((f) => { const [word, cls] = fileShare(f); return el("div", { class: `f ${f.priority > 0 ? "" : "off"}` }, el("label", { class: "fl" }, el("input", { type: "checkbox", class: "cb", checked: f.priority > 0, onchange: (e) => to(f, e.target.checked ? "1" : "0") }), el("span", { class: "who" }, el("span", { class: "cut", title: f.name }, f.name), el("small", { class: cls === "red" ? "red" : "" }, [size(f.size), f.priority >= 6 && t("highShort"), !(f.priority > 0) && t("skipShort"), cls && word].filter(Boolean).join(" · ")))), line(f.progress), el("span", { class: "pct" }, cls ? "" : word),
+    if (grid()) return cells([[t("name"), "l"], [t("progress"), "l", 180], [t("priority"), "l", 176], [t("size"), "", 96]], l.map((f) => { const [word, cls] = fileShare(f); return el("tr", { class: f.priority > 0 ? "" : "off" }, el("td", { class: "l" }, el("div", { class: "n" }, el("span", { class: "cut", title: f.name }, f.name), ico("pencil", t("rename"), () => name(f), "", 14))), el("td", { class: "l" }, el("div", { class: "pr" }, !cls && line(fileHere(f), f.priority > 0 ? (f.progress >= 1 ? "seed" : "") : "dim"), el("span", { class: `num ${cls}` }, word))), el("td", { class: "l" }, choose(prio(), now(f), (e) => to(f, e.target.value), t("priorityOf", { name: f.name }))), el("td", { class: "num" }, size(f.size))); }));
+    return l.map((f) => { const [word, cls] = fileShare(f); return el("div", { class: `f ${f.priority > 0 ? "" : "off"}` }, el("label", { class: "fl" }, el("input", { type: "checkbox", class: "cb", checked: f.priority > 0, onchange: (e) => to(f, e.target.checked ? "1" : "0") }), el("span", { class: "who" }, el("span", { class: "cut", title: f.name }, f.name), el("small", { class: cls === "red" ? "red" : "" }, [size(f.size), f.priority >= 6 && t("highShort"), !(f.priority > 0) && t("skipShort"), cls && word].filter(Boolean).join(" · ")))), line(fileHere(f), f.priority > 0 ? "" : "dim"), el("span", { class: "pct" }, cls ? "" : word),
       ico("ellipsis", t("priorityAndName"), (e) => menu(e.currentTarget, f.name, (close) => [...prio().map(([v, w]) => mi(w, null, () => { close(); to(f, v); }, { on: now(f) === v })), sep(), mi(t("renameDots"), "pencil", () => { close(); name(f); })], byKey(e)), "", 17)); });
   },
   peers: () => {
