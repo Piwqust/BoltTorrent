@@ -1250,8 +1250,19 @@ impl Engine {
     /// the rest is seeded on. `attended`: somebody is there to answer a question of Windows. Nobody was asked about files that
     /// may be somebody's own (`FileDeletion::not_known`), or may only be away: with one of them it is refused.
     pub fn delete_files(&self, hash: &str, files: Vec<usize>, attended: bool) -> Answer<DeletedFiles> {
+        self.delete_files_or_note(hash, files, attended, false)
+    }
+
+    /// `delete_files`; `may_be_away`: those that may only be away are noted as deleted too, somebody said yes to that.
+    pub fn delete_files_or_note(
+        &self,
+        hash: &str,
+        files: Vec<usize>,
+        attended: bool,
+        may_be_away: bool,
+    ) -> Answer<DeletedFiles> {
         let hash = hash.to_owned();
-        let told = Told { not_known: Some(BTreeSet::new()), may_be_away: Some(false), ..Told::default() };
+        let told = Told { not_known: Some(BTreeSet::new()), may_be_away: Some(may_be_away), ..Told::default() };
         self.run(|sh| async move { sh.delete_files(&hash, files, told, attended).await })
     }
 

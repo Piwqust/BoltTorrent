@@ -49,6 +49,8 @@ items into the signed update file. -->
   and it says why
 - When BoltTorrent puts a file such as `page.html` into the Recycle Bin, the folder `page_files` beside it stays. Windows takes the two for one saved web page, so until now
   the folder went along without a word. Earlier versions had this fault too, wherever files of a torrent are deleted to the Recycle Bin
+- Web API: `torrents/deleteFiles` takes `mayBeAway=true`. With it, files that were not found anywhere in the torrent's folder are marked as deleted; without it the
+  request is refused, because their drive may only be away
 
 ## 2.9.5 — 2027-01-01
 

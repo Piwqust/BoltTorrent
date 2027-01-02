@@ -2879,6 +2879,46 @@ async fn delete_files_of_a_torrent_that_seeds() {
     t.state.engine.shutdown().await;
 }
 
+/// None of the files is found: they may only be away, and the client says whether they are gone (issue #216).
+#[tokio::test(flavor = "multi_thread")]
+async fn files_that_may_be_away_are_noted_only_with_a_word() {
+    let mut t = start_engine(|_| {}, true).await;
+    t.login().await;
+    let files = [("a.bin", vec![1; 5000]), ("b.bin", vec![2; 40_000])];
+    let (torrent, hash) = make_folder_torrent("Pack", &files);
+    let folder = t.dir.path().join("downloads").join("Pack");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (name, data) in &files {
+        std::fs::write(folder.join(name), data).unwrap();
+    }
+    let (status, body) = t.add_files(&[("a.torrent", torrent)], &[]).await;
+    assert_eq!(status, 200, "{body}");
+    until("it seeds", || {
+        t.state.engine.torrents_snapshot().torrents.iter().any(|r| {
+            r.info_hash == hash && r.finished && r.state == bolttorrent_core::SeedState::Seeding
+        })
+    })
+    .await;
+    assert_eq!(t.post("torrents/stop", &[("hashes", &hash)]).await.0, 200);
+    for (name, _) in &files {
+        std::fs::remove_file(folder.join(name)).unwrap();
+    }
+    let hash = hash.as_str();
+    let ask = async |more: &[(&str, &str)]| {
+        t.post("torrents/deleteFiles", &[&[("hash", hash), ("id", "1")], more].concat()).await
+    };
+    for more in [&[][..], &[("mayBeAway", "false")]] {
+        let (status, body) = ask(more).await;
+        assert_eq!(status, 409, "{body}");
+        assert!(body.contains("They may only be away"), "{body}");
+    }
+    let (status, body) = ask(&[("mayBeAway", "true")]).await;
+    let said: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!((status, said), (200, serde_json::json!({ "deleted": 0, "were_gone": 1, "kept": [] })));
+    assert_eq!(t.json(&format!("torrents/files?hash={hash}")).await[1]["bolttorrent_deleted"], true);
+    t.state.engine.shutdown().await;
+}
+
 /// Issue #198: Play hands a whole file over as the file, and one that is not here yet by its address; the playlist other
 /// devices get has addresses only, and none of it can choose the player.
 #[tokio::test(flavor = "multi_thread")]

@@ -132,7 +132,8 @@ the disk and keeps seeding the rest. They go to the Recycle Bin or are deleted f
 The answer has the number of `deleted` files, of those that `were_gone` from the disk already and are only noted as deleted, and
 lists those `kept` on the disk, with the reason. A request for a file another torrent uses, a file seeded through the VPN
 or one that may not have come from this torrent in full (it may be your own under that name) returns HTTP 409 and deletes nothing.
-So does one for files that are not there while none of the torrent's files is in its folder: their drive may only be away. When no chosen file is left, the torrent stays in the list, stopped, with no files chosen.
+So does one for files that are not there while none of the torrent's files is in its folder: their drive may only be away. With `mayBeAway=true` you say that they are gone: they are noted
+as deleted, and removing the torrent with its files leaves them where they are if they turn up. When no chosen file is left, the torrent stays in the list, stopped, with no files chosen.
 `torrents/filePrio` with a priority above 0 downloads a deleted file again.
 
 `POST torrents/recheckFiles` with `hash` and `id` checks these files and no others: only the pieces that touch them are read,

@@ -334,6 +334,9 @@ async fn what_is_seen_to_be_gone_needs_no_question() {
         assert!(w.engine().file_deletion(&w.hash, vec![0, 1]).await.unwrap().may_be_away, "noted: {noted}");
         assert!(w.refused(&["a.bin"]).await.contains(MAY_BE_AWAY), "noted: {noted}");
     }
+    // Nobody is asked, and somebody has said yes to this before.
+    let done = w.engine().delete_files_or_note(&w.hash, vec![0, 1], false, true).await.unwrap();
+    assert_eq!((done.deleted, done.were_gone), (0, 2));
     disk::MOUNTS.lock().retain(|(d, _)| *d != drive);
     w.close().await;
 }

@@ -8,7 +8,8 @@
 //! (`deleted`), how many were not on the disk any more and are only noted as deleted (`were_gone`, issue #191),
 //! and which stayed, with the reason (`kept`). Refused (409, and nothing is deleted):
 //! a torrent of Air, a file another torrent has too, one a program has
-//! open, one that is not the torrent's. In `torrents/files` such a file has `bolttorrent_deleted`;
+//! open, one that is not the torrent's, and files that may only be away: with `mayBeAway=true` the client says that
+//! they are gone (issue #216). In `torrents/files` such a file has `bolttorrent_deleted`;
 //! `filePrio` with a priority above 0 downloads it again.
 
 use serde_json::json;
@@ -29,6 +30,7 @@ pub async fn delete(ctx: &Ctx<'_>) -> ApiResult {
         return Err(conflict("File IDs are not valid"));
     }
     // Nobody may be at this computer to answer a question of Windows.
-    let done = ctx.state.engine.delete_files(&t.info_hash, ids, false).await?;
+    let may_be_away = ctx.p.bool("mayBeAway").unwrap_or(false);
+    let done = ctx.state.engine.delete_files_or_note(&t.info_hash, ids, false, may_be_away).await?;
     Ok(Reply::json(&json!({ "deleted": done.deleted, "were_gone": done.were_gone, "kept": done.kept })))
 }
