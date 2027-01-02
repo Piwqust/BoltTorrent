@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::args::{Password, ServerArgs};
 use crate::{
     Services,
-    webui::{WebUiSettings, auth::canonical, password},
+    webui::{WebUiSettings, auth::canonical, no_login::NoLogin, password},
 };
 
 /// `server.json`: the options the last start was given.
@@ -82,6 +82,8 @@ pub fn read_password_file(path: &Path) -> anyhow::Result<String> {
 pub struct WebSetup {
     pub settings: WebUiSettings,
     pub one_time: Option<String>,
+    /// Who needs no password in this run; `settings` let them in already, and `webui.json` is not to have them.
+    pub no_login: Option<NoLogin>,
 }
 
 /// What the options make of the saved Web UI settings. `given`: those of the last start, which
@@ -126,6 +128,10 @@ pub fn web_setup(
     if let Some(p) = &one_time {
         next.password_hash = password::hash(p);
     }
+    let no_login = args.no_login.as_deref().map(|n| NoLogin::new(n, &next)).transpose().context(super::args::NO_LOGIN)?;
+    if let Some(n) = &no_login {
+        n.lay_over(&mut next);
+    }
     let next = next.normalized();
     next.validate()?;
     let ip = next.address.parse::<IpAddr>().ok();
@@ -147,6 +153,7 @@ pub fn web_setup(
     Ok(WebSetup {
         settings: next,
         one_time,
+        no_login,
     })
 }
 
@@ -222,6 +229,9 @@ impl Services {
             let web = web_setup(&cur, &args, password.as_deref(), &mut given, &air)?;
             if web.one_time.is_some() {
                 state.webui.keep_for_this_run(&web.settings.password_hash);
+            }
+            if let Some(n) = web.no_login {
+                state.webui.open_for_this_run(n);
             }
             if web.settings != cur {
                 state.webui.store_settings(web.settings)?;

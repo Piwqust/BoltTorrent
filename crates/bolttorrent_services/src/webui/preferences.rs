@@ -24,7 +24,7 @@ use pref::{Pref, Taken};
 use table::*;
 
 /// `app/preferences`: every table, told.
-pub fn preferences(state: &AppState) -> Map<String, Value> {
+pub fn preferences(state: &AppState, no_login: bool) -> Map<String, Value> {
     fn add<T>(m: &mut Map<String, Value>, table: &[Pref<T>], now: &T, state: &AppState) {
         m.extend(table.iter().map(|p| (p.key.to_owned(), (p.tell)(now, state))));
     }
@@ -32,7 +32,7 @@ pub fn preferences(state: &AppState) -> Map<String, Value> {
     let s = &snap.settings;
     let app = state.settings.lock().clone();
     let web = state.webui.settings.lock().clone();
-    let mut m = fixed(state, s);
+    let mut m = fixed(state, s, no_login);
     add(&mut m, WINDOW, &app, state);
     add(&mut m, ALERTS, &state.alerts.for_window(), state);
     add(&mut m, RSS, &state.rss.options(), state);
@@ -50,7 +50,7 @@ pub fn preferences(state: &AppState) -> Map<String, Value> {
 }
 
 /// What only looks like a setting: qBittorrent's defaults, and what another line says already.
-fn fixed(state: &AppState, s: &EngineSettings) -> Map<String, Value> {
+fn fixed(state: &AppState, s: &EngineSettings, no_login: bool) -> Map<String, Value> {
     const OFF: &[&str] = &[
         "performance_warning",
         "delete_torrent_content_files",
@@ -111,6 +111,8 @@ fn fixed(state: &AppState, s: &EngineSettings) -> Map<String, Value> {
         ("bolttorrent_locale_chosen", json!(lang.is_some())),
         // The password was made for this run (issue #35): the page offers to set one that stays.
         ("bolttorrent_one_time_password", json!(one_time)),
+        // Whoever asks is let in without a password: the page has no "Sign out" and asks for no password of its own.
+        ("bolttorrent_no_login", json!(no_login)),
         ("scan_dirs", scan_dirs::tell(&state.settings.lock(), &s.adding)),
         // The list of `add_trackers_url` as it came last. Only told: a client that sends it back changes nothing.
         ("add_trackers_url_list", json!(state.engine.web_tracker_list())),
@@ -148,7 +150,7 @@ async fn set_preferences_now(ctx: &mut Ctx<'_>) -> ApiResult {
         Ok(Value::Object(m)) => m,
         _ => return Err(bad("The preferences must be a JSON object")),
     };
-    let j = Json::new(&obj, preferences(ctx.state));
+    let j = Json::new(&obj, preferences(ctx.state, ctx.caller.needs_no_login));
     let state = ctx.state.clone();
     let engine = state.engine.clone();
     let services = ctx.services();
@@ -491,7 +493,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = crate::testserver::offline_state(dir.path());
         let mut keys: Vec<String> =
-            fixed(&state, &state.engine.snapshot().settings).into_iter().map(|(k, _)| k).collect();
+            fixed(&state, &state.engine.snapshot().settings, false).into_iter().map(|(k, _)| k).collect();
         fn add<T>(keys: &mut Vec<String>, table: &[Pref<T>]) {
             keys.extend(table.iter().map(|p| p.key.to_owned()));
         }
@@ -510,7 +512,7 @@ mod tests {
         add(&mut keys, WEB);
         keys.sort();
         // In the order they were put in, when a crate built with this one asks serde_json for that.
-        let mut told: Vec<String> = preferences(&state).into_iter().map(|(k, _)| k).collect();
+        let mut told: Vec<String> = preferences(&state, false).into_iter().map(|(k, _)| k).collect();
         told.sort();
         assert_eq!(keys, told);
     }

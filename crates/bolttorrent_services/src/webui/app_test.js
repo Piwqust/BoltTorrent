@@ -672,6 +672,24 @@ const checks = {
     assert.ok(!p.button("Load now").disabled, "it can be tried again");
   },
 
+  async "where no password is needed the page asks for none"() {
+    for (const look of ["tablo", "classic"]) {
+      const p = page(three(), { prefs: { bolttorrent_one_time_password: true, bolttorrent_no_login: true }, stored: { "bt-look": look } });
+      await p.settle();
+      assert.equal(p.button("Set a password"), undefined);
+      assert.equal(p.button("Sign out"), undefined, "it would lead nowhere");
+      await p.click("Settings");
+      const d = p.dialog();
+      assert.doesNotMatch(d.textContent, /made for this run only|Signed in at/);
+      assert.match(d.textContent, /No password is needed here/);
+      assert.equal(p.button("Sign out"), undefined);
+      d.querySelector('input[type="password"]').value = "my own pass";
+      await fire(d.querySelectorAll("form")[1], "submit");
+      await p.settle();
+      assert.ok(!p.app.querySelector(".door form"), "nobody has to sign in again");
+    }
+  },
+
   async "the name and the password of the page are set in its settings"() {
     const p = page(three(), { prefs: { bolttorrent_one_time_password: true } });
     await p.settle();

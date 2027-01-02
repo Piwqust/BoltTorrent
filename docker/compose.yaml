@@ -28,6 +28,9 @@ services:
       # BOLTTORRENT_VPN: /config/vpn.conf
       # A password from the start instead of the one in the log: one line in a file, at least 6 characters.
       # BOLTTORRENT_WEBUI_PASSWORD_FILE: /run/secrets/webui_password
+      # No password at all for these addresses ("*" is everybody). Whoever is let in can start programs in this container and
+      # change your files: only at home, never where strangers reach the page. Without this line the password is asked again.
+      # BOLTTORRENT_WEBUI_NO_LOGIN: "192.168.1.0/24"
     # secrets:
     #   - webui_password
 

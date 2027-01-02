@@ -198,6 +198,29 @@ a hash of the password, never the password.
 
 Forgot it? Put a new one into the file or the variable and start the server again.
 
+### Without a password
+
+Name the network that needs none, or `"*"` for everybody:
+
+```yaml
+environment:
+  BOLTTORRENT_WEBUI_NO_LOGIN: "192.168.1.0/24"
+```
+
+**The risk in one sentence:** whoever is let in so can start programs on the server and write into every folder it may, so never do this where
+strangers reach the page, from the internet least of all.
+
+- It holds as long as the line is there. Take it away, and the next start asks for the password again. BoltTorrent does not save it with the settings
+- Each start says in the log who needs no password. Everybody else signs in as before
+- Open the page by its address (`http://192.168.1.5:8080`) or a name of your home network (`nas`, `nas.local`, `nas.lan`). Any other name still
+  gets the sign-in page, because a site on the internet could point its own name at your server. If the name is yours, add it:
+  `"192.168.1.0/24, torrents.example.org"`
+- Behind a reverse proxy [name the proxy too](#behind-a-reverse-proxy). Then the visitor's address counts. Without that, whoever comes through the proxy signs in.
+  Give the proxy's own address there and not the whole network of Docker, if Sonarr or another program of that network is to come in without a password
+- Docker may hide who comes: with Docker Desktop and rootless Docker every visitor has an address of Docker, such as `172.17.0.1`. The log shows the address
+  of whoever signs in. A network of Docker there means everybody who reaches the port
+- Sonarr and the like need no change: whatever name and password they send is taken
+
 ## From other devices
 
 The image answers every device that reaches the published port. The program without Docker answers only its own computer until you start
@@ -262,13 +285,14 @@ Each option of the program has a variable for compose files and services. The op
 | `BOLTTORRENT_WEBUI_ADDRESS` | `--webui-address` | Which address answers: `*` for all, `127.0.0.1` for this computer |
 | `BOLTTORRENT_WEBUI_PORT` | `--webui-port` | 8080, or any from 1024 up |
 | `BOLTTORRENT_WEBUI_PROXY` | `--webui-proxy` | [The reverse proxy](#behind-a-reverse-proxy), an address or a network |
+| `BOLTTORRENT_WEBUI_NO_LOGIN` | `--webui-no-login` | Who needs [no password](#without-a-password): a network, or `*` for everybody |
 | `BOLTTORRENT_PEER_PORT` | `--peer-port` | [Incoming peers](#incoming-peers). The image: 51413, elsewhere a free port that stays the same |
 | `BOLTTORRENT_UMASK` | `--umask` | Rights that new files do not get: `022`, `002` |
 | `BOLTTORRENT_STOP_TIMEOUT` | `--stop-timeout` | The most seconds a stop takes, 7 |
 | `TZ` | | Your time zone, for the speed schedule: `Europe/Berlin`. [On a router](#on-a-router) it is written otherwise |
 
 An option works at the first start and when you change it. What you change on the page later stays, even though the old value still stands in your
-compose file.
+compose file. Only `BOLTTORRENT_WEBUI_NO_LOGIN` works at every start, and no longer once it is gone.
 
 `--health` asks the running server whether it answers (exit code 0 or 1); the image checks itself with it. `--restore-list` is for a
 [damaged list](#when-something-goes-wrong). `bolttorrent-server --help` has them all.

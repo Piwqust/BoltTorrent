@@ -368,6 +368,7 @@
     "sessionIs": ["This session", "За сессию"],
     "nShown": ["{n} shown", "показано {n}"],
     "setPassword": ["Set a password", "Задать пароль"],
+    "noLogin": ["No password is needed here: this BoltTorrent was set up so", "Пароль здесь не нужен: так настроен этот BoltTorrent"],
     "signAgain": ["Saved. Sign in with the new name and password", "Сохранено. Войдите с новым именем и паролем"],
     "oneTime": ["You signed in with a password made for this run only. Set your own here, or the next start makes another one.", "Вы вошли с временным паролем. Задайте здесь свой, иначе после перезапуска BoltTorrent придумает другой."]
   },

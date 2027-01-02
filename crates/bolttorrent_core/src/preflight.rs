@@ -150,7 +150,6 @@ impl Metainfo {
     ) -> anyhow::Result<Self> {
         let mut tracker_hosts: Vec<_> = meta
             .iter_announce()
-            .filter_map(|t| std::str::from_utf8(t.as_ref()).ok())
             .map(host_of)
             .collect();
         tracker_hosts.sort_unstable();
@@ -168,20 +167,9 @@ impl Metainfo {
                         .map(|b| String::from_utf8_lossy(b.as_ref()).into_owned())
                 })
         };
-        let tiers: Vec<Vec<&B>> = if meta.announce_list.iter().flatten().next().is_some() {
-            meta.announce_list
-                .iter()
-                .map(|tier| tier.iter().collect())
-                .collect()
-        } else {
-            meta.announce.iter().map(|a| vec![a]).collect()
-        };
         let mut trackers: Vec<(String, u32)> = Vec::new();
-        for (tier, urls) in tiers.into_iter().filter(|t| !t.is_empty()).enumerate() {
+        for (tier, urls) in meta.announce_tiers().into_iter().enumerate() {
             for url in urls {
-                let Ok(url) = std::str::from_utf8(url.as_ref()) else {
-                    continue;
-                };
                 if !trackers.iter().any(|(known, _)| known == url) {
                     trackers.push((url.to_owned(), u32::try_from(tier).unwrap_or(u32::MAX)));
                 }

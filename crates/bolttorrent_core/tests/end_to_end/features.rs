@@ -587,7 +587,7 @@ async fn private_torrent_is_created_and_seeded_in_air() {
     assert_eq!(parsed.info_hash.as_string(), created.info_hash);
     let announce: Vec<String> = parsed
         .iter_announce()
-        .map(|a| String::from_utf8(a.as_ref().to_vec()).unwrap())
+        .map(str::to_owned)
         .collect();
     assert_eq!(announce, [tracker.url(), mirror.url()]);
     assert_eq!(

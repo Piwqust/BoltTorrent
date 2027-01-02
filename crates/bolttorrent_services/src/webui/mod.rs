@@ -32,6 +32,7 @@ mod failed;
 mod form;
 mod http;
 mod look;
+pub(crate) mod no_login;
 pub(crate) mod password;
 mod preferences;
 mod qb;
@@ -108,6 +109,8 @@ pub struct WebUi {
     pub(crate) failed: Mutex<failed::FailedLinks>,
     /// The hash of a password made for this run only (`keep_for_this_run`), else empty.
     one_time: Mutex<String>,
+    /// The networks the server was started with that need no password (`open_for_this_run`).
+    no_login: Mutex<Option<Arc<no_login::NoLogin>>>,
 }
 
 impl WebUi {
@@ -146,6 +149,7 @@ impl WebUi {
             closed: std::sync::atomic::AtomicBool::new(false),
             failed: Mutex::default(),
             one_time: Mutex::default(),
+            no_login: Mutex::default(),
         };
         if plain_on_disk && let Err(e) = web.save() {
             tracing::warn!("Web UI: could not rewrite webui.json: {e:#}");
@@ -161,7 +165,7 @@ impl WebUi {
 
     fn write(&self, settings: &WebUiSettings) -> anyhow::Result<()> {
         let saved = Saved {
-            settings: settings.clone(),
+            settings: self.without_this_run(settings.clone()),
             tags: self.tags.lock().clone(),
         };
         if let Some(dir) = self.file.parent() {
@@ -237,6 +241,30 @@ impl WebUi {
     /// gets into `webui.json`, and the next start makes another one.
     pub(crate) fn keep_for_this_run(&self, hash: &str) {
         hash.clone_into(&mut self.one_time.lock());
+    }
+
+    /// These networks need no password in this run. It never gets into `webui.json`; the settings that
+    /// hold now have to have them too (`NoLogin::lay_over`).
+    pub(crate) fn open_for_this_run(&self, networks: no_login::NoLogin) {
+        *self.no_login.lock() = Some(Arc::new(networks));
+    }
+
+    pub(crate) fn no_login(&self) -> Option<Arc<no_login::NoLogin>> {
+        self.no_login.lock().clone()
+    }
+
+    /// The settings as they are kept: without what holds for this run only.
+    fn without_this_run(&self, mut settings: WebUiSettings) -> WebUiSettings {
+        if let Some(n) = self.no_login() {
+            n.take_out(&mut settings);
+        }
+        settings
+    }
+
+    /// The settings for a copy of them.
+    pub(crate) fn settings_to_keep(&self) -> WebUiSettings {
+        let now = self.settings.lock().clone();
+        self.without_this_run(now)
     }
 
     /// Whether `hash` is of the password made for this run.
@@ -575,6 +603,9 @@ impl Change {
 pub(crate) async fn replace(state: &Arc<AppState>, next: WebUiSettings) -> anyhow::Result<()> {
     let change = prepare(state, Origin::Api, |cur| {
         *cur = next;
+        if let Some(n) = state.webui.no_login() {
+            n.lay_over(cur);
+        }
         Ok(())
     })
     .await?;

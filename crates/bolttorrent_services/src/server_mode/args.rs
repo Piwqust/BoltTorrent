@@ -26,6 +26,10 @@ const HELP: &str = "BoltTorrent server: the engine and the Web UI without a wind
   --webui-proxy <addresses>     the reverse proxy in front of the Web UI, an address or a network
                                 (172.16.0.0/12), several with commas: the visitor's address and
                                 https are taken from its X-Forwarded headers
+  --webui-no-login <networks>   who needs no password: an address or a network (192.168.1.0/24), several with
+                                commas, or * for everybody. Whoever is let in can start programs on this
+                                computer. A name the page is opened under (torrents.example.org) goes beside
+                                them. It holds only as long as the option is given
   --peer-port <port>            the port for incoming peers of downloads, to open on the router or
                                 publish from a container (default: a free one, kept)
   --vpn <file>                  a WireGuard or AmneziaWG file: BoltTorrent connects it by itself, all
@@ -43,7 +47,8 @@ const HELP: &str = "BoltTorrent server: the engine and the Web UI without a wind
   The same as environment variables: BOLTTORRENT_DATA_DIR, BOLTTORRENT_DOWNLOAD_DIR,
   BOLTTORRENT_WEBUI_PASSWORD_FILE, BOLTTORRENT_WEBUI_PASSWORD (the password itself),
   BOLTTORRENT_WEBUI_USERNAME, BOLTTORRENT_WEBUI_ADDRESS, BOLTTORRENT_WEBUI_PORT,
-  BOLTTORRENT_WEBUI_PROXY, BOLTTORRENT_PEER_PORT, BOLTTORRENT_VPN, BOLTTORRENT_STOP_TIMEOUT{UMASK}.
+  BOLTTORRENT_WEBUI_PROXY, BOLTTORRENT_WEBUI_NO_LOGIN, BOLTTORRENT_PEER_PORT, BOLTTORRENT_VPN,
+  BOLTTORRENT_STOP_TIMEOUT{UMASK}.
   An option is applied when it is new or has changed since the last start, so what you change
   later in the Web UI stays.
 
@@ -88,6 +93,7 @@ pub const USERNAME: &str = "BOLTTORRENT_WEBUI_USERNAME";
 pub const ADDRESS: &str = "BOLTTORRENT_WEBUI_ADDRESS";
 pub const PORT: &str = "BOLTTORRENT_WEBUI_PORT";
 pub const PROXY: &str = "BOLTTORRENT_WEBUI_PROXY";
+pub const NO_LOGIN: &str = "BOLTTORRENT_WEBUI_NO_LOGIN";
 pub const PEER_PORT: &str = "BOLTTORRENT_PEER_PORT";
 pub const VPN: &str = "BOLTTORRENT_VPN";
 pub const STOP_TIMEOUT: &str = "BOLTTORRENT_STOP_TIMEOUT";
@@ -104,6 +110,8 @@ pub struct ServerArgs {
     pub port: Option<u16>,
     /// The reverse proxies in front of the Web UI, as `WebUiSettings::trusted_proxies` has them.
     pub proxy: Option<String>,
+    /// Who needs no password in this run, as `webui::no_login` reads it.
+    pub no_login: Option<String>,
     pub peer_port: Option<u16>,
     /// `vpn` of config.toml, for this start.
     pub vpn: Option<PathBuf>,
@@ -178,6 +186,7 @@ pub fn parse(
             "--webui-address" => out.address = Some(text(value("an IP address or *")?)),
             "--webui-port" => out.port = Some(port(&key, &text(value("a port")?))?),
             "--webui-proxy" => out.proxy = Some(text(value("an address or a network")?)),
+            "--webui-no-login" => out.no_login = Some(text(value("a network or *")?)),
             "--peer-port" => out.peer_port = Some(port(&key, &text(value("a port")?))?),
             "--vpn" => out.vpn = Some(value("a file path")?.into()),
             "--stop-timeout" => {
@@ -212,6 +221,7 @@ pub fn parse(
         out.port = env(PORT).map(|v| port(PORT, &text(v))).transpose()?;
     }
     out.proxy = out.proxy.or_else(|| env(PROXY).map(text));
+    out.no_login = out.no_login.or_else(|| env(NO_LOGIN).map(text));
     if out.peer_port.is_none() {
         out.peer_port = env(PEER_PORT).map(|v| port(PEER_PORT, &text(v))).transpose()?;
     }

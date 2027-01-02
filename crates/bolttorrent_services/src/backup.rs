@@ -508,7 +508,7 @@ fn make(state: &AppState, take: &BackupParts, with: With) -> anyhow::Result<(Str
         parts.insert("schedule", serde_json::to_value(&window.schedule)?);
     }
     if take.contains(&BackupPart::WebUi) {
-        parts.insert("webui", serde_json::to_value(&*state.webui.settings.lock())?);
+        parts.insert("webui", serde_json::to_value(state.webui.settings_to_keep())?);
     }
     if take.contains(&BackupPart::Remotes) {
         parts.insert("remotes", serde_json::to_value(state.remote.carry_out())?);

@@ -1965,38 +1965,15 @@ impl Session {
                         .meta
                         .iter_announce()
                         .unique()
-                        .filter_map(|tracker| match std::str::from_utf8(tracker.as_ref()) {
-                            Ok(url) => Some(url.to_owned()),
-                            Err(_) => {
-                                warn!("cannot parse tracker url as utf-8, ignoring");
-                                None
-                            }
-                        })
+                        .map(str::to_owned)
                         .collect::<Vec<_>>();
                     // Tiers as in the file: each list of `announce-list` is a tier, and
                     // `announce` alone is the first one.
                     let mut tracker_tiers: HashMap<url::Url, usize> = HashMap::new();
-                    let file_tiers: Vec<Vec<&[u8]>> = if torrent.meta.announce_list.is_empty() {
-                        torrent
-                            .meta
-                            .announce
-                            .iter()
-                            .map(|a| vec![a.as_ref()])
-                            .collect()
-                    } else {
-                        torrent
-                            .meta
-                            .announce_list
-                            .iter()
-                            .map(|tier| tier.iter().map(|t| t.as_ref()).collect())
-                            .collect()
-                    };
+                    let file_tiers = torrent.meta.announce_tiers();
                     for (tier, list) in file_tiers.iter().enumerate() {
                         for url in list {
-                            if let Some(url) = std::str::from_utf8(url)
-                                .ok()
-                                .and_then(|u| url::Url::parse(u).ok())
-                            {
+                            if let Ok(url) = url::Url::parse(url) {
                                 tracker_tiers.entry(url).or_insert(tier);
                             }
                         }
@@ -3886,7 +3863,6 @@ mod tests {
     fn test_torrent_file_from_info_and_bytes() {
         fn get_trackers(info: &TorrentMetaV1<ByteBuf>) -> Vec<url::Url> {
             info.iter_announce()
-                .filter_map(|t| std::str::from_utf8(t.as_ref()).ok().map(|t| t.to_owned()))
                 .filter_map(|t| t.parse().ok())
                 .collect_vec()
         }

@@ -663,6 +663,124 @@ async fn the_localhost_bypass_refuses_a_rebound_name() {
     assert_eq!(t.post_with("app/version", &[], &signed_in).await.0, 200);
 }
 
+impl T {
+    /// As the server's `--webui-no-login` does it.
+    fn open(&self, networks: &str) {
+        let mut s = self.state.webui.settings_to_keep();
+        let n = super::no_login::NoLogin::new(networks, &s).unwrap();
+        n.lay_over(&mut s);
+        self.state.webui.open_for_this_run(n);
+        self.state.webui.store_settings(s).unwrap();
+    }
+}
+
+/// Issue #223: with no password nothing but these checks keeps a page of another site from starting programs here.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_login_no_foreign_page_gets_in() {
+    // whoever switched the checks off for their signed-in pages has them here all the same
+    let t = start(|s| (s.csrf, s.host_validation) = (false, false)).await;
+    assert_eq!(t.get("app/version").await.0, 403);
+    t.open("127.0.0.0/8, torrents.example.org");
+    let own = format!("127.0.0.1:{}", t.port);
+    let change = |extra: Vec<(&'static str, String)>| {
+        let t = &t;
+        async move {
+            let extra: Vec<_> = extra.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            t.post_with("app/setPreferences", &[("json", "{}")], &extra).await.0
+        }
+    };
+    // a program, and our own page
+    assert_eq!(t.get("app/version").await.0, 200);
+    assert_eq!(change(vec![("origin", format!("http://{own}")), ("host", own.clone())]).await, 200);
+    // another site's page, in every way a browser tells of it; there is no cookie in any of them
+    for foreign in [
+        ("origin", "http://evil.example"),
+        ("origin", "null"),
+        ("referer", "http://evil.example/page"),
+        ("sec-fetch-site", "cross-site"),
+        ("sec-fetch-site", "same-site"),
+        ("origin", "http://127.0.0.1:1"),
+    ] {
+        assert_eq!(change(vec![(foreign.0, foreign.1.to_owned())]).await, 401, "{foreign:?}");
+    }
+    // a name pointed here (DNS rebinding): to the browser that page is ours
+    for (name, status) in [("evil.example", 403), ("torrents.example.org.evil.example", 403), ("torrents.example.org", 200), ("nas.lan", 200), ("localhost", 200)] {
+        let host = format!("{name}:{}", t.port);
+        let page = vec![("host", host.clone()), ("origin", format!("http://{host}")), ("sec-fetch-site", "same-origin".to_owned())];
+        assert_eq!(change(page).await, status, "{name}");
+        assert_eq!(t.get_with("app/preferences", &[("host", &host)]).await.0, status, "{name}");
+    }
+    assert_eq!(t.get_with("app/preferences", &[("host", "")]).await.0, 403, "no name at all");
+    // there the password still opens it
+    let host = format!("evil.example:{}", t.port);
+    let (status, body, _) = t.post_with("auth/login", &[("username", "admin"), ("password", PASS)], &[("host", &host)]).await;
+    assert_eq!((status, body.as_str()), (200, "Ok."));
+    // Sonarr signs in all the same, with whatever it has
+    for (user, pass) in [("admin", "an old one"), ("", ""), ("admin", PASS)] {
+        let (status, body) = t.post("auth/login", &[("username", user), ("password", pass)]).await;
+        assert_eq!((status, body.as_str()), (200, "Ok."));
+    }
+    // a change by GET is none
+    assert_eq!(t.get("app/shutdown").await.0, 405);
+}
+
+/// Behind a proxy the visitor counts, and a proxy that hides them lets nobody in.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_login_the_visitor_counts_and_not_the_proxy() {
+    let t = start(|_| {}).await;
+    t.open("127.0.0.1, 10.9.9.0/24, torrents.example.org");
+    let ask = |extra: Vec<(&'static str, &'static str)>| {
+        let t = &t;
+        async move { t.post_with("app/version", &[], &extra).await.0 }
+    };
+    // nobody said that there is a proxy, but what comes in went through one
+    assert_eq!(ask(vec![]).await, 200);
+    for told in [("x-forwarded-for", "10.9.9.5"), ("x-real-ip", "203.0.113.7"), ("forwarded", "for=203.0.113.7")] {
+        assert_eq!(ask(vec![told]).await, 403, "{told:?}");
+    }
+    let mut s = t.state.webui.settings.lock().clone();
+    (s.reverse_proxy, s.trusted_proxies) = (true, "127.0.0.1".into());
+    t.state.webui.store_settings(s).unwrap();
+    assert_eq!(ask(vec![("x-forwarded-for", "10.9.9.5")]).await, 200);
+    assert_eq!(ask(vec![("x-forwarded-for", "203.0.113.7")]).await, 403);
+    assert_eq!(ask(vec![("x-forwarded-for", "10.9.9.5, 203.0.113.7")]).await, 403, "what the visitor wrote is not believed");
+    assert_eq!(ask(vec![]).await, 403, "the proxy does not say who it is");
+    assert_eq!(ask(vec![("x-forwarded-for", "unknown")]).await, 403, "nor does this one");
+    // the name the browser asked the proxy for
+    let named = |name| vec![("x-forwarded-for", "10.9.9.5"), ("x-forwarded-host", name)];
+    assert_eq!(ask(named("torrents.example.org")).await, 200);
+    assert_eq!(ask(named("evil.example")).await, 403);
+    // for everybody it does not matter who stands behind it, but the name does
+    t.open("*");
+    assert_eq!(ask(vec![]).await, 200);
+    assert_eq!(ask(vec![("x-forwarded-for", "203.0.113.7")]).await, 200);
+    assert_eq!(ask(vec![("x-forwarded-for", "203.0.113.7"), ("host", "evil.example")]).await, 403);
+}
+
+/// Whatever is saved while the networks hold, the files and a copy of the settings do not have them.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_login_is_for_this_run_only() {
+    let t = start(|_| {}).await;
+    t.open("*");
+    let prefs = t.json("app/preferences").await;
+    assert_eq!((&prefs["bolttorrent_no_login"], &prefs["bypass_auth_subnet_whitelist"]), (&true.into(), &"0.0.0.0/0, ::/0".into()));
+    // a client that sends the whole page back with one thing changed in it
+    let mut all = prefs.clone();
+    all["web_ui_session_timeout"] = 7200.into();
+    let (status, body) = t.post("app/setPreferences", &[("json", &all.to_string())]).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, copy) = t.post("app/exportSettings", &[]).await;
+    assert!(status == 200 && !copy.contains("0.0.0.0/0"), "{status} {copy}");
+    let saved = super::WebUi::load(&t.dir.path().join("data"), &safe()).settings.lock().clone();
+    assert_eq!(saved.session_timeout_secs, 7200);
+    assert!(!saved.bypass_whitelist_enabled && saved.bypass_whitelist.is_empty(), "{}", saved.bypass_whitelist);
+    assert_eq!(t.get("app/version").await.0, 200, "it goes on");
+    // who signed in where a password is needed is told so
+    let mut u = start(|_| {}).await;
+    u.login().await;
+    assert_eq!(u.json("app/preferences").await["bolttorrent_no_login"], false);
+}
+
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_dyndns_password_is_write_only_and_encrypted() {
@@ -2402,6 +2520,64 @@ async fn two_clients_without_a_sign_in_each_get_their_own_changes() {
     s.bypass_local_auth = false;
     t.state.webui.store_settings(s).unwrap();
     assert_eq!(t.get_with("app/version", &[("cookie", &cookies[0])]).await.0, 403);
+}
+
+/// Issue #214: many files in one request, as the page sends what is dropped on it, give the trackers they give one by one,
+/// while the page keeps asking for the list; also those whose `announce-list` has no tracker in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_file_of_a_batch_keeps_its_tracker() {
+    let mut t = start(|_| {}).await;
+    t.login().await;
+    let address = |n: usize| format!("https://tracker.example/{n:032x}/announce");
+    let list = |tiers: &[&str]| B::List(tiers.iter().map(|u| B::List(vec![B::Bytes(u.as_bytes().to_vec())])).collect());
+    let file = |n: usize| {
+        let content = vec![n as u8; 20_000 + n];
+        let mut root = vec![(b"announce".to_vec(), B::Bytes(address(n).into_bytes()))];
+        let more = match n % 5 {
+            1 => Some(list(&[""])),
+            2 => Some(list(&[&address(n)])),
+            3 => Some(list(&["wss://tracker.example/"])),
+            4 => Some(list(&[" ", "tracker"])),
+            _ => None,
+        };
+        root.extend(more.map(|m| (b"announce-list".to_vec(), m)));
+        let fields = vec![(b"length".to_vec(), B::Int(content.len() as i64)), (b"private".to_vec(), B::Int(1))];
+        let (bytes, hash) = finish_torrent(&format!("file {n}.bin"), &content, fields, root);
+        (format!("[site] file {n}.torrent"), bytes, hash)
+    };
+    let files: Vec<_> = (0..50).map(file).collect();
+    let (batch, singly) = files.split_at(25);
+    let sent = |files: &[(String, Vec<u8>, String)]| files.iter().map(|f| (f.0.clone(), f.1.clone())).collect::<Vec<_>>();
+    let add = async |files: &[(String, Vec<u8>, String)]| {
+        let files = sent(files);
+        let files: Vec<_> = files.iter().map(|(name, bytes)| (name.as_str(), bytes.clone())).collect();
+        let (status, body) = t.add_files(&files, &[("stopped", "true")]).await;
+        assert_eq!(status, 200, "{body}");
+        let answer: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(answer["success_count"], files.len(), "{body}");
+    };
+    let watch = async {
+        loop {
+            t.json("sync/maindata?rid=0").await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        () = add(batch) => {}
+        () = watch => {}
+    }
+    for one in singly {
+        add(std::slice::from_ref(one)).await;
+    }
+    let rows = t.json("sync/maindata?rid=0").await["torrents"].clone();
+    for (n, (name, bytes, hash)) in files.iter().enumerate() {
+        let trackers = t.json(&format!("torrents/trackers?hash={hash}")).await;
+        let urls: Vec<_> = trackers.as_array().unwrap().iter().filter(|r| r["tier"] != -1).map(|r| r["url"].clone()).collect();
+        assert_eq!(urls, [address(n)], "{name}");
+        assert_eq!(rows[hash]["trackers_count"], 1, "{name}");
+        let kept = t.dir.path().join("data").join("torrents").join(format!("{hash}.torrent"));
+        assert_eq!(&std::fs::read(kept).unwrap(), bytes, "{name}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

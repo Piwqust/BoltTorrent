@@ -309,7 +309,7 @@ fn the_help_has_every_variable() {
     let help = args::help();
     for name in [
         args::DATA_DIR, args::DOWNLOAD_DIR, args::PASSWORD_FILE, args::PASSWORD, args::USERNAME, args::ADDRESS,
-        args::PORT, args::PROXY, args::PEER_PORT, args::STOP_TIMEOUT, args::VPN,
+        args::PORT, args::PROXY, args::NO_LOGIN, args::PEER_PORT, args::STOP_TIMEOUT, args::VPN,
     ] {
         assert!(help.contains(name), "{name}");
     }
@@ -505,6 +505,55 @@ fn a_server_starts_signs_in_and_stops_from_the_web_ui() {
             assert!(!text.contains("server-pass-1"), "{} holds the password", path.display());
         }
     }
+}
+
+/// Issue #223: without a login only as long as the option is given, whatever the folder went through.
+#[test]
+fn no_login_goes_when_its_option_goes() {
+    let env = [(args::NO_LOGIN, "192.168.1.0/24")];
+    assert_eq!(with_env(&[], &env).unwrap().no_login.as_deref(), Some("192.168.1.0/24"));
+    assert_eq!(with_env(&["--webui-no-login", "*"], &env).unwrap().no_login.as_deref(), Some("*"));
+    assert_eq!(with_env(&[], &[(args::NO_LOGIN, "")]).unwrap().no_login, None);
+    let wrong = with_env(&[], &[(args::NO_LOGIN, "true")]).unwrap();
+    let e = web_setup(&WebUiSettings::default(), &wrong, None, &mut Given::default(), &[]).err().unwrap();
+    assert!(format!("{e:#}").contains(args::NO_LOGIN), "{e:#}");
+
+    let said = |networks| {
+        let args = with_env(&[], &[(args::NO_LOGIN, networks)]).unwrap();
+        let web = web_setup(&WebUiSettings::default(), &args, Some("s3cret-pass"), &mut Given::default(), &[]).unwrap();
+        who_needs_no_password(&web.settings, web.no_login.is_some()).unwrap()
+    };
+    assert_eq!(said("192.168.1.0/24, 10.0.0.7"), "no password is needed from 192.168.1.0/24, 10.0.0.7 (BOLTTORRENT_WEBUI_NO_LOGIN)");
+    assert!(said("*").starts_with("nobody needs a password (BOLTTORRENT_WEBUI_NO_LOGIN)"));
+    assert_eq!(who_needs_no_password(&WebUiSettings::default(), false), None);
+
+    let mut s = Server::new(&["--webui-no-login", "127.0.0.1"]);
+    let run = s.start();
+    block_on(async {
+        let mut status = 0;
+        for _ in 0..600 {
+            if tokio::net::TcpStream::connect(("127.0.0.1", s.port)).await.is_ok() {
+                status = s.call("", "torrents/info", "").await.status().as_u16();
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(status, 200, "no password is asked");
+        s.call("", "app/shutdown", "").await;
+    });
+    run.join().unwrap().unwrap();
+    for file in ["webui.json", "server.json"] {
+        let text = std::fs::read_to_string(s.data().join(file)).unwrap();
+        assert!(!text.contains("127.0.0.1/") && !text.contains("\"bypass_whitelist_enabled\": true"), "{text}");
+    }
+    s.options.truncate(s.options.len() - 2);
+    let run = s.start();
+    block_on(async {
+        // it asks that nothing is given without a password
+        let sid = s.sign_in().await;
+        s.call(&sid, "app/shutdown", "").await;
+    });
+    run.join().unwrap().unwrap();
 }
 
 /// `--do quit --config <config.toml>` and the shortcut of the app reach a server as a window.
