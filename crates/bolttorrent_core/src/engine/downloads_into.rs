@@ -42,8 +42,11 @@ impl Shared {
                 }
             }
             for seed in &store.seeds {
-                for folder in std::iter::once(&seed.folder).chain(seed.split.as_ref().map(|s| &s.folder)) {
-                    of_torrents.entry(folder.clone()).or_default().push(seed.info_hash.clone());
+                // Where its files are, those it keeps apart, and where all of them go once it is done.
+                let goes = seed.final_folder.as_ref().map(|base| [seed.content_in(true, base), seed.content_in(false, base)]);
+                let folders = std::iter::once(seed.folder.clone()).chain(seed.split.as_ref().map(|s| s.folder.clone()));
+                for folder in folders.chain(goes.into_iter().flatten()).collect::<HashSet<_>>() {
+                    of_torrents.entry(folder).or_default().push(seed.info_hash.clone());
                 }
             }
         }
@@ -154,6 +157,12 @@ mod tests {
             assert!(beside(into), "{into}");
             assert!(!beside(&format!("{into}/tools")), "a folder of its own in there is its own");
         }
+        // Where one goes when it is done.
+        assert!(!beside("done/m") && !beside("done"));
+        engine.shared.store.lock().seeds[0].final_folder = Some(root.join("done"));
+        assert!(beside("done/m") && !beside("done"));
+        engine.shared.store.lock().seeds[1].final_folder = Some(root.join("done"));
+        assert!(beside("done"));
         // What a packed program keeps beside itself.
         engine.shared.store.lock().settings.categories[0].folder = Some(root.join("tools/_internal"));
         assert!(beside("tools") && !beside("tool"));
