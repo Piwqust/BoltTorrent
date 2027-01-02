@@ -729,9 +729,6 @@ fn a_link_to_a_plain_file_is_offered_to_this_computer(cx: &mut TestAppContext) {
     let iso = "https://releases.example.org/some.iso";
     w.opened_outside(&[iso, MAGNET_A]);
     assert!(w.drawn("rq-add-plain"));
-    w.click_at("rq-add-ok");
-    w.frames(2);
-    assert!(demo.added.lock().is_empty(), "a qBittorrent cannot take it");
     w.click_at("rq-plain-here");
     w.frames(3);
     let here = |m: &AppModel| m.adding.gate.as_ref().and_then(|g| g.source.clone());
@@ -939,6 +936,23 @@ fn quitting_under_the_lock_asks_about_a_link_for_the_main_server(cx: &mut TestAp
     assert_eq!(w.in_dialog(), [MAGNET_A]);
 }
 
+/// A tracker may name the page that gives the torrent after the film in it: the ending is only a guess.
+#[gpui_kit::test]
+fn a_link_that_looks_like_a_plain_file_can_be_sent(cx: &mut TestAppContext) {
+    let link = "https://tracker.example/download/77/Some.Show.S01.mkv";
+    for main in [true, false] {
+        let (mut w, demo) = if main { on_main(cx, Look::Tablo, Prefs::default(), |_| {}) } else { inside(cx, Look::Tablo) };
+        w.clip(link);
+        w.keys("ctrl-v");
+        w.frames(3);
+        assert!(w.drawn("rq-add-plain") && w.drawn("rq-plain-here"), "still said, with the way out");
+        w.click_at("rq-add-ok");
+        w.frames(3);
+        assert!(!w.drawn("rq-add-ok"), "main: {main}");
+        assert_eq!(demo.added.lock().last().unwrap().links, [link]);
+    }
+}
+
 #[gpui_kit::test]
 fn the_answer_of_one_server_leaves_the_dialog_of_another_alone(cx: &mut TestAppContext) {
     let (mut w, demo) = far(cx, Look::Tablo);
@@ -968,6 +982,17 @@ fn the_answer_of_one_server_leaves_the_dialog_of_another_alone(cx: &mut TestAppC
     assert_eq!(demo.added.lock().len(), 2, "this one is still on its way: not sent twice");
     w.answered(&demo);
     assert!(!w.drawn("rq-add-ok"));
+}
+
+#[gpui_kit::test]
+fn a_plain_file_is_downloaded_here_whatever_tab_was_open(cx: &mut TestAppContext) {
+    let (mut w, _) = on_main(cx, Look::Tablo, air_on(), |_| {});
+    w.update_model(|m, cx| m.set_mode(Kind::Air, cx));
+    w.opened_outside(&["https://releases.example.org/some.iso"]);
+    assert_eq!(w.read(|m| m.dialogs.server_add.as_ref().map(|a| a.kind)), Some(Kind::Air));
+    w.click_at("rq-plain-here");
+    w.frames(3);
+    assert_eq!(w.read(|m| m.adding.gate.as_ref().map(|g| g.kind)), Some(Kind::Intake), "Air cannot take it");
 }
 
 /// One link through all that can come between: it is in one place at every moment, and is sent once.

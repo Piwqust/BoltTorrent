@@ -263,7 +263,7 @@ impl ServerAddView {
         let (Some(b), Some(a)) = (&self.boxes, self.model.read(cx).dialogs.server_add.clone()) else {
             return;
         };
-        if self.model.read(cx).on_its_way(&a) || a.items.iter().any(plain_file) {
+        if self.model.read(cx).on_its_way(&a) {
             return;
         }
         let (_, bad) = parse_links(&b.links.read(cx).value());
@@ -532,7 +532,6 @@ impl ServerAddView {
         } else {
             L("Add", "Добавить")
         };
-        let rests = busy || !plain.is_empty();
         let items = a.items.clone();
         let mut footer = Vec::new();
         if main {
@@ -554,8 +553,8 @@ impl ServerAddView {
                 .into_any_element(),
         );
         footer.push(
-            btn("rq-add-ok", Btn::Primary, Size::Md, None, label, rests, p)
-                .when(!rests, |d| d.on_click(cx.listener(|this, _, _, cx| this.submit(cx))))
+            btn("rq-add-ok", Btn::Primary, Size::Md, None, label, busy, p)
+                .when(!busy, |d| d.on_click(cx.listener(|this, _, _, cx| this.submit(cx))))
                 .into_any_element(),
         );
         let sub = Lf!(
@@ -632,17 +631,18 @@ fn notice(id: &'static str, icon: &'static str, tone: gpui_kit::Hsla) -> gpui_ki
         .child(theme::svg_icon(icon, 16., tone).mt(px(1.5)))
 }
 
-/// Links to plain files (issue #46): qBittorrent does not download those.
+/// Links that look like plain files (issue #46): qBittorrent does not download those. It may be wrong, so they
+/// can be sent all the same.
 fn render_plain(plain: &[Source], busy: bool, p: &Palette, cx: &mut Context<ServerAddView>) -> AnyElement {
     let text = match plain {
         [one] => Lf!(
-            "“{name}” is a file, not a torrent. qBittorrent can't download it; this computer can.",
-            "По этой ссылке не торрент, а файл «{name}». qBittorrent его не скачает, а этот компьютер может.",
+            "“{name}” looks like a file, not a torrent. qBittorrent can't download plain files; this computer can.",
+            "Похоже, «{name}» не торрент, а обычный файл. qBittorrent такие не скачивает, а этот компьютер может.",
             name = name_of(one),
         ),
         _ => Lf!(
-            "{n} of the links lead to files, not torrents. qBittorrent can't download them; this computer can.",
-            "Ссылок на файлы, а не на торренты: {n}. qBittorrent их не скачает, а этот компьютер может.",
+            "{n} of the links look like files, not torrents. qBittorrent can't download plain files; this computer can.",
+            "Похоже, не все ссылки ведут на торренты. Обычных файлов: {n}. qBittorrent такие не скачивает, а этот компьютер может.",
             n = plain.len(),
         ),
     };

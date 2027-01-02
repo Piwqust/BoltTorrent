@@ -50,14 +50,15 @@ pub struct MainServer {
     pub(super) here: bool,
 }
 
-/// What ends the name of a file that is no torrent: a server takes only links to torrents.
+/// What ends the name of a file that is likely no torrent: a server takes only links to torrents.
 const PLAIN: [&str; 44] = [
     "7z", "aac", "apk", "avi", "bin", "bz2", "cbr", "cbz", "deb", "dmg", "docx", "epub", "exe", "flac", "flv", "gz", "img", "iso",
     "jar", "jpg", "m4a", "m4v", "mkv", "mov", "mp3", "mp4", "mpg", "msi", "msix", "ogg", "opus", "pdf", "pkg", "png", "rar", "rpm",
     "tar", "tgz", "wav", "webm", "wmv", "xz", "zip", "zst",
 ];
 
-/// A link to a plain file (issue #46): this computer downloads those, a qBittorrent cannot.
+/// A link that looks like one to a plain file (issue #46): this computer downloads those, a qBittorrent cannot.
+/// Only a guess: a tracker may name the page that gives the torrent after the film in it.
 pub fn plain_file(s: &Source) -> bool {
     let Source::Url(link) = s else { return false };
     let path = link.split(['?', '#']).next().unwrap_or_default();
@@ -289,7 +290,7 @@ impl AppModel {
     }
 
     /// «Add to this computer», once: `some`, of what is in the dialog, goes to this computer's own. What is
-    /// left is asked about after it.
+    /// left is asked about after it. A plain file is always a download: Air has no use for it.
     pub fn add_here(&mut self, some: Vec<Source>, cx: &mut Context<Self>) {
         let Some(mut a) = self.dialogs.server_add.take() else {
             return;
@@ -303,7 +304,12 @@ impl AppModel {
         if some.is_empty() {
             self.open_gate(Some(Gate { kind, source: None }), cx);
         } else {
-            self.receive_as(kind, some, cx);
+            let (plain, rest): (Vec<Source>, Vec<Source>) = some.into_iter().partition(plain_file);
+            for (kind, list) in [(kind, rest), (Kind::Intake, plain)] {
+                if !list.is_empty() {
+                    self.receive_as(kind, list, cx);
+                }
+            }
         }
         self.main.here = false;
         // Added without a dialog: the rest need not wait for one.
