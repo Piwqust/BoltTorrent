@@ -480,6 +480,60 @@ async fn a_program_that_came_with_a_download_is_not_run() {
     w.engine.shutdown().await;
 }
 
+/// A video that never began has no folder of its own, and the one it would go to is somebody's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_video_that_never_began_touches_nobody_s_files() {
+    let mut w = World::new().await;
+    let look = w.look().await.unwrap();
+    std::fs::create_dir_all(w.folder()).unwrap();
+    const THEIRS: [&str; 3] = ["video.0123abcd.mp4", "video.mp4", "video.of.the.wedding.mkv"];
+    for name in THEIRS {
+        std::fs::write(w.folder().join(name), name).unwrap();
+    }
+    let mut adding = w.engine.snapshot().settings.adding.clone();
+    adding.remove_mode = bolttorrent_core::RemoveMode::Delete;
+    w.engine.set_adding(adding).await.unwrap();
+    let stays = |w: &World, when: &str| assert_eq!(w.names(), THEIRS, "{when}");
+    for how in ["paused", "without a program", "in the queue"] {
+        let mut req = w.request(&look, 1);
+        req.start_paused = how == "paused";
+        if how == "in the queue" {
+            // Nobody has looked yet whether there is a yt-dlp.
+            req.start_paused = true;
+            let id = w.engine.add_any(req).await.unwrap();
+            w.engine.shutdown().await;
+            w.engine = start(w.dir.path()).await;
+            w.engine.resume(vec![id.clone()]).await.unwrap();
+            w.is(how, &id, |t| t.state == SeedState::Queued).await;
+            w.engine.remove_many(vec![id], true, true).await.unwrap();
+            stays(&w, how);
+            continue;
+        }
+        let id = w.engine.add_any(req).await.unwrap();
+        if how == "without a program" {
+            w.engine.set_video_tools(VideoTools::default());
+            w.engine.set_paused_many(vec![id.clone()], true).await.unwrap();
+            w.is("it stands", &id, |t| t.state == SeedState::Paused).await;
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            w.engine.resume(vec![id.clone()]).await.unwrap();
+            w.is("it has none", &id, |t| t.error.is_some()).await;
+        }
+        w.engine.download_again(&id).await.unwrap();
+        w.engine.set_paused_many(vec![id.clone()], true).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        for name in THEIRS {
+            assert!(w.folder().join(name).exists(), "{how}, begun again: {name}");
+        }
+        // Removed, brought back and removed with its files.
+        w.engine.remove_many(vec![id.clone()], false, true).await.unwrap();
+        w.engine.bring_back(vec![id.clone()]).await.unwrap();
+        w.engine.remove_many(vec![id], true, true).await.unwrap();
+        stays(&w, how);
+        w.tools();
+    }
+    w.engine.shutdown().await;
+}
+
 /// Somebody's name and password are neither saved nor handed on; what an older version left is told and goes whole; a
 /// program that is no good says so.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

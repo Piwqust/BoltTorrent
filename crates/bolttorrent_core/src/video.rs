@@ -399,6 +399,12 @@ pub(crate) fn name_for(title: &str, ending: &str) -> String {
     crate::direct::clean_name(&format!("{title}.{ending}"))
 }
 
+/// It is a file of `file_stem`'s, whole or a part.
+pub(crate) fn is_part_name(name: &str) -> bool {
+    let rest = name.strip_prefix("video.").and_then(|n| n.split_once('.'));
+    rest.is_some_and(|(id, _)| id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// Of a line of progress: the format, and how large it is when that is known.
 pub(crate) fn read_progress(line: &str) -> Option<(&str, Option<u64>)> {
     let (_, said) = line.split_once(MARK)?;
