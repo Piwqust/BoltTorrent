@@ -642,7 +642,7 @@ impl CreateTorrentResult {
         let trackers = self
             .meta
             .iter_announce()
-            .map(|i| std::str::from_utf8(i.as_ref()).unwrap().to_owned())
+            .map(str::to_owned)
             .collect();
         let v1 = self.meta.info.data.has_v1_pieces().then_some(self.info_hash());
         Magnet::new(v1, self.info_hash_v2(), trackers, None)

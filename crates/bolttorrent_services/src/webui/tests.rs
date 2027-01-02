@@ -2404,6 +2404,64 @@ async fn two_clients_without_a_sign_in_each_get_their_own_changes() {
     assert_eq!(t.get_with("app/version", &[("cookie", &cookies[0])]).await.0, 403);
 }
 
+/// Issue #214: many files in one request, as the page sends what is dropped on it, give the trackers they give one by one,
+/// while the page keeps asking for the list; also those whose `announce-list` has no tracker in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_file_of_a_batch_keeps_its_tracker() {
+    let mut t = start(|_| {}).await;
+    t.login().await;
+    let address = |n: usize| format!("https://tracker.example/{n:032x}/announce");
+    let list = |tiers: &[&str]| B::List(tiers.iter().map(|u| B::List(vec![B::Bytes(u.as_bytes().to_vec())])).collect());
+    let file = |n: usize| {
+        let content = vec![n as u8; 20_000 + n];
+        let mut root = vec![(b"announce".to_vec(), B::Bytes(address(n).into_bytes()))];
+        let more = match n % 5 {
+            1 => Some(list(&[""])),
+            2 => Some(list(&[&address(n)])),
+            3 => Some(list(&["wss://tracker.example/"])),
+            4 => Some(list(&[" ", "tracker"])),
+            _ => None,
+        };
+        root.extend(more.map(|m| (b"announce-list".to_vec(), m)));
+        let fields = vec![(b"length".to_vec(), B::Int(content.len() as i64)), (b"private".to_vec(), B::Int(1))];
+        let (bytes, hash) = finish_torrent(&format!("file {n}.bin"), &content, fields, root);
+        (format!("[site] file {n}.torrent"), bytes, hash)
+    };
+    let files: Vec<_> = (0..50).map(file).collect();
+    let (batch, singly) = files.split_at(25);
+    let sent = |files: &[(String, Vec<u8>, String)]| files.iter().map(|f| (f.0.clone(), f.1.clone())).collect::<Vec<_>>();
+    let add = async |files: &[(String, Vec<u8>, String)]| {
+        let files = sent(files);
+        let files: Vec<_> = files.iter().map(|(name, bytes)| (name.as_str(), bytes.clone())).collect();
+        let (status, body) = t.add_files(&files, &[("stopped", "true")]).await;
+        assert_eq!(status, 200, "{body}");
+        let answer: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(answer["success_count"], files.len(), "{body}");
+    };
+    let watch = async {
+        loop {
+            t.json("sync/maindata?rid=0").await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        () = add(batch) => {}
+        () = watch => {}
+    }
+    for one in singly {
+        add(std::slice::from_ref(one)).await;
+    }
+    let rows = t.json("sync/maindata?rid=0").await["torrents"].clone();
+    for (n, (name, bytes, hash)) in files.iter().enumerate() {
+        let trackers = t.json(&format!("torrents/trackers?hash={hash}")).await;
+        let urls: Vec<_> = trackers.as_array().unwrap().iter().filter(|r| r["tier"] != -1).map(|r| r["url"].clone()).collect();
+        assert_eq!(urls, [address(n)], "{name}");
+        assert_eq!(rows[hash]["trackers_count"], 1, "{name}");
+        let kept = t.dir.path().join("data").join("torrents").join(format!("{hash}.torrent"));
+        assert_eq!(&std::fs::read(kept).unwrap(), bytes, "{name}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn changes_made_in_the_window_reach_the_web_ui() {
     let mut t = start(|_| {}).await;

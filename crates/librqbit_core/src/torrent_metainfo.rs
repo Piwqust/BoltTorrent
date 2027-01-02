@@ -354,12 +354,40 @@ where
     d.deserialize_any(ListVisitor(std::marker::PhantomData))
 }
 
-impl<BufType> TorrentMetaV1<BufType> {
-    pub fn iter_announce(&self) -> impl Iterator<Item = &BufType> {
-        if self.announce_list.iter().flatten().next().is_some() {
-            return itertools::Either::Left(self.announce_list.iter().flatten());
+/// A tracker address as a file has it, without the spaces, line breaks and zeros around it. None: nothing is left, or it
+/// is no text.
+fn tracker_text(address: &[u8]) -> Option<&str> {
+    let text = std::str::from_utf8(address).ok()?;
+    let text = text.trim_matches(|c: char| c.is_whitespace() || c.is_control());
+    (!text.is_empty()).then_some(text)
+}
+
+/// An address somebody can be asked at: http, https or udp, with a host.
+fn is_tracker(address: &str) -> bool {
+    url::Url::parse(address).is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "udp") && u.has_host())
+}
+
+impl<BufType: AsRef<[u8]>> TorrentMetaV1<BufType> {
+    /// The trackers of the file by tier, no tier empty. `announce-list` goes before `announce` (BEP 12) as long as it has
+    /// a tracker that can be asked: some files have a list with an empty text in it, or nothing but WebTorrent's
+    /// addresses, beside a good `announce` (issue #214). With none anywhere, what the file says is shown as it is.
+    pub fn announce_tiers(&self) -> Vec<Vec<&str>> {
+        let listed: Vec<Vec<&str>> = (self.announce_list.iter())
+            .map(|tier| tier.iter().filter_map(|u| tracker_text(u.as_ref())).collect::<Vec<_>>())
+            .filter(|tier| !tier.is_empty())
+            .collect();
+        let alone = self.announce.as_ref().and_then(|a| tracker_text(a.as_ref()));
+        match alone {
+            Some(alone) if listed.is_empty() || is_tracker(alone) && !listed.iter().flatten().any(|u| is_tracker(u)) => {
+                vec![vec![alone]]
+            }
+            _ => listed,
         }
-        itertools::Either::Right(self.announce.iter())
+    }
+
+    /// The addresses of `announce_tiers`, one after another.
+    pub fn iter_announce(&self) -> impl Iterator<Item = &str> {
+        self.announce_tiers().into_iter().flatten()
     }
 }
 
@@ -1827,7 +1855,7 @@ mod tests {
             ]);
             let t = torrent_from_bytes(&top).unwrap();
             assert_eq!(t.info_hash, torrent_from_bytes(&bdict(&[(b"info".as_slice(), info.clone())])).unwrap().info_hash);
-            let all: Vec<_> = t.iter_announce().map(|a| String::from_utf8(a.0.to_vec()).unwrap()).collect();
+            let all: Vec<_> = t.iter_announce().collect();
             (t.announce_list.len(), all.join(" "))
         };
         let alone = (0, "http://a/key".to_owned());
@@ -1843,6 +1871,45 @@ mod tests {
         mixed.extend(bstr(b"http://d/"));
         mixed.extend([b"l".to_vec(), bint(1), bstr(b"http://e/"), b"ee".to_vec()].concat());
         assert_eq!(read(mixed), (2, "http://b/ http://c/ http://e/".to_owned()));
+    }
+
+    /// Issue #214: a list nobody can be asked from does not hide a good `announce`.
+    #[test]
+    #[cfg(any(feature = "sha1-ring", feature = "sha1-crypto-hash"))]
+    fn test_a_list_without_a_tracker_leaves_announce() {
+        let info = info_named(b"t", None, &[(&[b"a"], None)]);
+        let read = |announce: Option<&[u8]>, tiers: &[&[&[u8]]]| {
+            let list = [b"l".to_vec(), tiers.iter().flat_map(|t| blist(t)).collect(), b"e".to_vec()].concat();
+            let mut top: Vec<(&[u8], Vec<u8>)> = announce.map(|a| (b"announce".as_slice(), bstr(a))).into_iter().collect();
+            top.extend([(b"announce-list".as_slice(), list), (b"info".as_slice(), info.clone())]);
+            let top = bdict(&top);
+            let t = torrent_from_bytes(&top).unwrap();
+            let tiers: Vec<String> = t.announce_tiers().iter().map(|t| t.join(" ")).collect();
+            assert_eq!(t.iter_announce().collect::<Vec<_>>().join(" "), tiers.join(" "));
+            tiers.join(" | ")
+        };
+        let a = Some(b"https://a/key".as_slice());
+        for tiers in [
+            &[&[b"".as_slice()] as &[&[u8]]] as &[&[&[u8]]],
+            &[&[b" \r\n"]],
+            &[&[b""], &[b"", b"\0"]],
+            &[&[b"tracker"]],
+            &[&[b"http://"]],
+            &[&[b"wss://t.example/"]],
+            &[&[b"http://\xff/"]],
+            &[],
+        ] {
+            assert_eq!(read(a, tiers), "https://a/key", "{tiers:?}");
+        }
+        // One that can be asked is enough for the list, and what is empty in it is no tracker and no tier.
+        assert_eq!(read(a, &[&[b""], &[b"", b"udp://b:1"], &[b"wss://c/"]]), "udp://b:1 | wss://c/");
+        // What stands around an address is no part of it.
+        assert_eq!(read(Some(b" https://a/key\r\n"), &[]), "https://a/key");
+        assert_eq!(read(None, &[&[b"HTTP://b/\n", b"\thttp://c/\0"]]), "HTTP://b/ http://c/");
+        // Nobody can be asked: the person sees what is written there.
+        assert_eq!(read(Some(b"a.example"), &[&[b"wss://t.example/"]]), "wss://t.example/");
+        assert_eq!(read(Some(b"a.example"), &[&[b""]]), "a.example");
+        assert_eq!(read(Some(b""), &[&[b""]]), "");
     }
 
     /// What a download can do without never refuses the file: a field of another type is as good as none.
