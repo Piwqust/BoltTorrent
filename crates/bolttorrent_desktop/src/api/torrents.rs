@@ -2,7 +2,7 @@
 //! their own, names and labels, links, and the making of a new .torrent.
 
 use super::{
-    AddRequest, Batch, Call, CompleteReport, Created, CreateRequest, InUse, Kind, Preview,
+    AddRequest, Batch, Call, CompleteReport, Created, CreateRequest, InUse, Kind, NewLink, Preview,
     SeedLimits, ShareTry, Source, TorrentInfo, TorrentMeta, TorrentTry, UpdatePlan,
 };
 
@@ -11,6 +11,10 @@ pub trait TorrentsApi: Send + Sync + 'static {
     fn preview(&self, source: Source, air_folder: Option<String>, kind: Kind) -> Call<Preview>;
     /// Returns the info hash of the added torrent.
     fn add(&self, req: AddRequest) -> Call<String>;
+    /// Issue #226: what another link would give for a direct download. Changes nothing.
+    fn look_at_new_link(&self, id: &str, link: String) -> Call<NewLink>;
+    /// The direct download goes on from that link; `start_over`: with nothing of what it has.
+    fn use_new_link(&self, id: &str, link: String, start_over: bool) -> Call<()>;
     /// Issue #196: what a new .torrent would change for a download. Changes nothing.
     fn update_plan(&self, hash: &str, source: Source) -> Call<UpdatePlan>;
     /// The torrent of `source` takes the place of the download, which keeps its files and all that was set for it.

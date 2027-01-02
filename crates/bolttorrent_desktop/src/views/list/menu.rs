@@ -9,7 +9,7 @@ use crate::{
     layout::{Column, GroupBy, ListTable},
     model::{Filter, Order, SortKey, ViewMode},
     theme::glyph,
-    views::dialogs::{rename_files, update_torrent},
+    views::dialogs::{new_link, rename_files, update_torrent},
 };
 
 use super::{
@@ -83,6 +83,8 @@ pub enum RowAct {
     ReplaceTrackers,
     /// "Update the torrent…": a new .torrent takes its place (issue #196).
     UpdateTorrent,
+    /// "Use a new link…": a fresh one for a file whose link expired (issue #226).
+    NewLink,
     /// "Rename files…", and the torrent's own names for all of them again (issue #170).
     RenameFiles,
     FormerNames,
@@ -95,7 +97,7 @@ pub fn for_a_file(act: RowAct) -> bool {
     matches!(
         act,
         Pause | Resume | Details | DetailsWindow | OpenFolder | Options | Rename | Force | CopyMagnet
-            | Remove | CopyName | Edit | Play | CopyMenu | CopyPath
+            | Remove | CopyName | Edit | Play | CopyMenu | CopyPath | NewLink
     )
 }
 
@@ -112,6 +114,9 @@ fn file_menu(t: &Torrent) -> Vec<Entry> {
         ));
         if waits(t) || t.forced {
             items.push(force_entry(t));
+        }
+        if new_link::can(t) {
+            items.push(Entry::Item(row(new_link::label(), glyph::LINK, RowAct::NewLink)));
         }
     }
     items.push(hinted(L("Open folder", "Открыть папку"), glyph::FOLDER_OPEN, RowAct::OpenFolder, "Ctrl+E"));
@@ -587,7 +592,7 @@ pub fn with_details_shown(mut menu: Vec<Entry>) -> Vec<Entry> {
 /// files have `other_names` than it gives them: they can have the former ones back.
 pub fn with_names(mut menu: Vec<Entry>, many: bool, other_names: bool) -> Vec<Entry> {
     if many {
-        menu.retain(|e| !matches!(e, Entry::Item(i) if i.pick == Pick::Row(RowAct::UpdateTorrent)));
+        menu.retain(|e| !matches!(e, Entry::Item(i) if matches!(i.pick, Pick::Row(RowAct::UpdateTorrent | RowAct::NewLink))));
     }
     let at = menu.iter().position(|e| matches!(e, Entry::Item(i) if i.pick == Pick::Row(RowAct::RenameFiles)));
     let Some(at) = at else { return menu };

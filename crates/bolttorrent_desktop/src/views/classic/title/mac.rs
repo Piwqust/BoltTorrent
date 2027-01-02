@@ -122,7 +122,7 @@ macro_rules! for_the_main_window {
             RemoveSelected, ResumeAll, PauseAll, ToggleSession, QueueUpSelected,
             QueueDownSelected, QueueTop, QueueBottom, SelectAll, InvertSelection, Recheck,
             Reannounce, EditTorrents, SetLocation, UseFolder, SuperSeed, AddPeersTo, OpenFolder,
-            ReplaceTrackerAddress, UpdateThisTorrent, RenameTorrentFiles, PutNamesBack, PlayTorrent, CopyName, CopyHash, CopyHashV2, CopyMagnet, CopyComment,
+            ReplaceTrackerAddress, UpdateThisTorrent, UseNewLink, RenameTorrentFiles, PutNamesBack, PlayTorrent, CopyName, CopyHash, CopyHashV2, CopyMagnet, CopyComment,
             CopyContentPath, ShowBothNets, ShowIntake, ShowAir, TogglePane, ToggleSide,
             SwapPaneDock, ResetFilters, RenameTorrent, DownloadRest, MarkComplete, CheckFirst,
             SearchDht,

@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{disk::name_units, store::PauseReason};
 
+mod spans;
+pub(crate) use spans::{Runs, Spans, share_out};
+
 /// What the list says of a direct download beside what every row says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DirectRow {
@@ -26,6 +29,8 @@ pub struct DirectRow {
     pub resumes: bool,
     /// It failed and is asked again by itself.
     pub retry: Option<DirectRetry>,
+    /// Connections that bring it now (issue #226).
+    pub connections: u32,
 }
 
 /// A direct download between two tries; its state is still "downloading".
@@ -44,6 +49,54 @@ pub struct DirectLook {
     pub host: String,
     pub size_known: bool,
     pub resumes: bool,
+}
+
+/// What another link would give for a download that is not whole yet ("Use a new link", issue #226).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewLink {
+    pub host: String,
+    /// How large the file behind it is, when the server says so.
+    pub total: Option<u64>,
+    /// How large the file of the download is, when its server said so.
+    pub had: Option<u64>,
+    /// What is on the disk of it.
+    pub here: u64,
+    pub fits: Fits,
+}
+
+/// Whether a download can go on from another link with what it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fits {
+    /// Nothing is here yet, so nothing can be lost.
+    Fresh,
+    /// The same size, and no sign that it is another file.
+    Same,
+    /// A size is not known: nobody can tell.
+    Unknown,
+    /// The size is the same and the ETag is not.
+    OtherVersion,
+    OtherSize,
+    /// This server sends a file only whole.
+    OnlyWhole,
+}
+
+impl Fits {
+    pub fn goes_on(self) -> bool {
+        matches!(self, Self::Fresh | Self::Same | Self::Unknown)
+    }
+
+    pub(crate) fn of(d: &Direct, said: &Said) -> Self {
+        let differ = |a: &Option<String>, b: &Option<String>| matches!((a, b), (Some(a), Some(b)) if a != b);
+        match (d.total, said.total) {
+            _ if d.here() == 0 => Self::Fresh,
+            (Some(had), Some(new)) if had != new => Self::OtherSize,
+            (_, Some(new)) if new < Spans::of(d.have, &d.parts).end() => Self::OtherSize,
+            _ if differ(&d.etag, &said.etag) => Self::OtherVersion,
+            _ if !said.resumes => Self::OnlyWhole,
+            (Some(_), Some(_)) => Self::Same,
+            _ => Self::Unknown,
+        }
+    }
 }
 
 /// One direct download as `direct.json` keeps it.
@@ -65,6 +118,10 @@ pub(crate) struct Direct {
     /// goes on, for a power cut can leave zeros there.
     #[serde(default)]
     pub have: u64,
+    /// Parts behind `have`, `[from, to)`, on the disk for certain too: several connections brought
+    /// them (issue #226). A version before that reads `have` only and gets the rest again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<(u64, u64)>,
     /// Everything received, what was thrown away too.
     #[serde(default)]
     pub fetched: u64,
@@ -114,12 +171,38 @@ impl Direct {
 
     pub fn start_over(&mut self) {
         self.have = 0;
+        self.parts.clear();
         self.etag = None;
         self.modified = None;
     }
 
     pub fn host(&self) -> String {
         host(&self.url)
+    }
+
+    /// Bytes on the disk, the parts behind the beginning too.
+    pub fn here(&self) -> u64 {
+        Spans::of(self.have, &self.parts).bytes()
+    }
+
+    /// What names this version of the file on its server.
+    pub fn version(&self) -> Option<&str> {
+        self.etag.as_deref().or(self.modified.as_deref())
+    }
+
+    /// The answer is of another file for certain.
+    pub fn is_another(&self, said: &Said) -> bool {
+        let differ = |a: &Option<String>, b: &Option<String>| matches!((a, b), (Some(a), Some(b)) if a != b);
+        let by_time = self.etag.is_none() && differ(&self.modified, &said.modified);
+        matches!((self.total, said.total), (Some(a), Some(b)) if a != b) || differ(&self.etag, &said.etag) || by_time
+    }
+
+    /// The answer names the same version. One that names none cannot be told from another.
+    pub fn is_version_of(&self, said: &Said) -> bool {
+        match &self.etag {
+            Some(tag) => said.etag.as_ref() == Some(tag),
+            None => self.modified.is_some() && said.modified == self.modified,
+        }
     }
 }
 
@@ -185,6 +268,15 @@ pub fn id_of(url: &str) -> String {
     all[..40].to_owned()
 }
 
+/// The same, and no other download's: one that took a new link keeps the id of its first.
+pub(crate) fn free_id(list: &[Direct], url: &str) -> String {
+    let mut id = id_of(url);
+    while list.iter().any(|d| d.id == id) {
+        id = id_of(&id);
+    }
+    id
+}
+
 /// Only the host of a link: the rest can hold a personal key.
 pub(crate) fn host(url: &str) -> String {
     let parsed = url::Url::parse(url).ok();
@@ -240,6 +332,12 @@ pub(crate) fn range_of(headers: &HeaderMap) -> Option<(u64, Option<u64>)> {
     let (range, total) = text.trim().strip_prefix("bytes")?.trim().split_once('/')?;
     let start = range.split_once('-')?.0.trim().parse().ok()?;
     Some((start, total.trim().parse().ok()))
+}
+
+/// The last byte of such a part, when the server names it.
+pub(crate) fn range_end(headers: &HeaderMap) -> Option<u64> {
+    let text = headers.get(header::CONTENT_RANGE)?.to_str().ok()?;
+    text.split_once('/')?.0.split_once('-')?.1.trim().parse().ok()
 }
 
 /// The bytes a .torrent starts with: a dictionary whose first key is a string.
@@ -529,13 +627,30 @@ mod tests {
         let part = Said::of(206, &headers(&[("content-length", "6"), ("content-range", "bytes 4-9/10")]), &url);
         assert_eq!((part.total, part.resumes), (Some(10), true));
         assert_eq!(range_of(&headers(&[("content-range", "bytes 4-9/*")])), Some((4, None)));
+        assert_eq!(range_end(&headers(&[("content-range", "bytes 4-9/10")])), Some(9));
         let weak = Said::of(200, &headers(&[("etag", "W/\"a\"")]), &url);
         assert_eq!((weak.etag, weak.total, weak.resumes), (None, None, false));
     }
 
     #[test]
-    fn the_places_go_in_the_order_of_the_list() {
-        let one = |id: &str| Direct {
+    fn another_link_fits_by_its_size_and_its_etag() {
+        let d = Direct { total: Some(100), have: 40, etag: Some("\"a\"".into()), ..one("a") };
+        let said = Said { total: Some(100), resumes: true, ..Said::default() };
+        let tagged = |t: &str| Said { etag: Some(t.into()), ..said.clone() };
+        assert_eq!(Fits::of(&d, &said), Fits::Same, "the size alone, where there is no ETag");
+        assert_eq!(Fits::of(&d, &tagged("\"a\"")), Fits::Same);
+        assert_eq!(Fits::of(&d, &tagged("\"b\"")), Fits::OtherVersion);
+        assert_eq!(Fits::of(&d, &Said { total: Some(99), ..tagged("\"a\"") }), Fits::OtherSize);
+        assert_eq!(Fits::of(&d, &Said { total: None, ..said.clone() }), Fits::Unknown);
+        assert_eq!(Fits::of(&d, &Said { resumes: false, ..said.clone() }), Fits::OnlyWhole);
+        let unsaid = Direct { total: None, etag: None, ..d.clone() };
+        assert_eq!(Fits::of(&unsaid, &said), Fits::Unknown);
+        assert_eq!(Fits::of(&unsaid, &Said { total: Some(39), ..said.clone() }), Fits::OtherSize, "less than is here");
+        assert_eq!(Fits::of(&Direct { have: 0, ..d }, &Said::default()), Fits::Fresh);
+    }
+
+    fn one(id: &str) -> Direct {
+        Direct {
             id: id.into(),
             url: "https://h/x".into(),
             name: "x".into(),
@@ -545,6 +660,7 @@ mod tests {
             finished_unix: None,
             total: None,
             have: 0,
+            parts: Vec::new(),
             fetched: 0,
             etag: None,
             modified: None,
@@ -556,7 +672,11 @@ mod tests {
             tags: Vec::new(),
             display_name: None,
             error: None,
-        };
+        }
+    }
+
+    #[test]
+    fn the_places_go_in_the_order_of_the_list() {
         let mut list: Vec<Direct> = ["a", "b", "c", "d", "e"].into_iter().map(one).collect();
         list[0].paused = Some(PauseReason::Manual);
         list[1].error = Some("no".into());
@@ -581,6 +701,19 @@ mod tests {
         assert_eq!(secs(1, Some(Duration::from_secs(60))), 60);
         assert_eq!(secs(1, Some(Duration::from_secs(90_000))), 300);
         assert!(refusal(503).1 && !refusal(404).1 && !refusal(403).1);
+    }
+
+    /// The parts are kept beside `have`, and a list without them, as 2.9.5 wrote it, is read too.
+    #[test]
+    fn the_parts_are_kept_and_an_older_version_goes_on_without_them() {
+        let d = Direct { have: 10, parts: vec![(20, 30)], total: Some(40), ..one("a") };
+        let text = serde_json::to_string(&d).unwrap();
+        assert!(text.contains(r#""have":10,"parts":[[20,30]]"#), "{text}");
+        assert_eq!(serde_json::from_str::<Direct>(&text).unwrap(), d);
+        assert_eq!(d.here(), 20);
+        let plain = serde_json::to_string(&one("a")).unwrap();
+        assert!(!plain.contains("parts"), "{plain}");
+        assert_eq!(serde_json::from_str::<Direct>(&plain).unwrap(), one("a"));
     }
 
     /// A damaged list starts from the save before it, and the damaged one is kept.

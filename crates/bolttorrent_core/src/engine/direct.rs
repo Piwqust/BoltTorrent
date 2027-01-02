@@ -6,10 +6,10 @@
 //! (`Shared::fetch_direct`), as many at once as "Downloads at once" says, counted apart from the
 //! torrents. Their list is `direct.json`: `seeds.json` holds torrents only.
 //!
-//! What is saved as received is on the disk for certain: the file is flushed before the number is
-//! written, and what is after it is dropped when the download goes on.
+//! What is saved as received is on the disk for certain: the file is flushed before the numbers are
+//! written, and what is not among them is asked for again when the download goes on.
 
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU32, AtomicU64};
 
 use librqbit::{HttpAnswer, SpeedEstimator};
 use reqwest::header::{self, HeaderMap, HeaderValue};
@@ -20,9 +20,12 @@ use super::{
     *,
 };
 use crate::{
-    direct::{self, Direct, DirectLook, DirectRetry, DirectRow, Said},
+    direct::{self, Direct, DirectLook, DirectRetry, DirectRow, Said, Spans},
     status::TorrentRecord,
 };
+
+mod new_link;
+mod parts;
 
 /// How long a server may send nothing.
 const SILENCE: Duration = Duration::from_secs(60);
@@ -51,6 +54,7 @@ struct Now {
     have: AtomicU64,
     /// Received and not counted yet (`run_directs`).
     fresh: AtomicU64,
+    connections: AtomicU32,
     speed: SpeedEstimator,
     /// When `speed` was last told; it goes by looks a second apart.
     looked: Mutex<Option<Instant>>,
@@ -90,6 +94,8 @@ pub(super) struct Directs {
     /// None of these is started: its file or its record is being changed (`hold`).
     held: Mutex<HashSet<String>>,
     looked: Mutex<VecDeque<Looked>>,
+    /// The link looked at last for a download that is here, with its id (`new_link.rs`).
+    offered: Mutex<Option<(String, Looked)>>,
     /// Taken off the list without their files a moment ago, with their places (`undo.rs`).
     kept: Mutex<Vec<(usize, Direct, Instant)>>,
     /// One writer of the file at a time: the last list taken is the last one written.
@@ -114,6 +120,7 @@ impl Directs {
             live: Mutex::default(),
             held: Mutex::default(),
             looked: Mutex::default(),
+            offered: Mutex::default(),
             kept: Mutex::default(),
             file: Mutex::default(),
         }
@@ -187,6 +194,14 @@ impl Failed {
         Self { why: sanitize(&format!("{e:#}")), again: true, wait: None }
     }
 
+    /// The server answered with an error.
+    fn refused(answer: &HttpAnswer) -> Self {
+        let (why, again) = direct::refusal(answer.status);
+        let wait = answer.headers.get(header::RETRY_AFTER);
+        let wait = wait.and_then(|v| v.to_str().ok()?.trim().parse().ok()).map(Duration::from_secs);
+        Self { why, again, wait }
+    }
+
     /// The disk did not take it: asking the server again would not help.
     fn on_disk(folder: &Path, e: &std::io::Error) -> Self {
         Self::for_good(match e.kind() {
@@ -200,6 +215,8 @@ enum Got {
     Whole,
     /// Paused, removed, or the session or the program stops.
     Stopped,
+    /// The server has another version of the file by now, and what came is a piece of the old one.
+    Changed,
 }
 
 /// Sees that nothing between here and the server changes the bytes.
@@ -326,11 +343,15 @@ impl Shared {
     }
 
     fn preview_direct(&self, looked: &Looked) -> Preview {
-        let here = self.directs.list.lock().iter().find(|d| d.url == looked.url).map(|d| d.id.clone());
+        let (here, free) = {
+            let list = self.directs.list.lock();
+            let here = list.iter().find(|d| d.url == looked.url).map(|d| d.id.clone());
+            (here, direct::free_id(&list, &looked.url))
+        };
         let Said { name, total, resumes, .. } = looked.said.clone();
         Preview {
             already: here.is_some().then_some(Kind::Intake),
-            info_hash: here.unwrap_or_else(|| direct::id_of(&looked.url)),
+            info_hash: here.unwrap_or(free),
             total_bytes: total.unwrap_or(0),
             private: false,
             tracker_hosts: Vec::new(),
@@ -389,10 +410,7 @@ impl Shared {
                 let n = n.to_lowercase();
                 there.contains(&n) || there.contains(&part) || ours.contains(&n)
             });
-            let mut id = direct::id_of(&looked.url);
-            while list.iter().any(|d| d.id == id) {
-                id = direct::id_of(&id);
-            }
+            let id = direct::free_id(&list, &looked.url);
             let fresh = Direct {
                 id: id.clone(),
                 url: looked.url,
@@ -403,6 +421,7 @@ impl Shared {
                 finished_unix: None,
                 total: looked.said.total,
                 have: 0,
+                parts: Vec::new(),
                 fetched: 0,
                 etag: None,
                 modified: None,
@@ -652,7 +671,7 @@ impl Shared {
 
     pub(super) fn direct_files(&self, id: &str) -> Option<Vec<FileRow>> {
         let d = self.directs.get(id)?;
-        let have = self.directs.live.lock().get(id).map_or(d.have, |l| l.now.have.load(Ordering::Relaxed));
+        let have = self.directs.live.lock().get(id).map_or_else(|| d.here(), |l| l.now.have.load(Ordering::Relaxed));
         Some(vec![FileRow {
             index: 0,
             path: vec![if d.finished_unix.is_some() { d.name } else { format!("{}{}", d.name, d.ending) }],
@@ -674,7 +693,8 @@ impl Shared {
         let list = self.directs.list.lock();
         let row = |d: &Direct| {
             let running = live.get(&d.id).filter(|l| d.runs() && !l.stop.is_cancelled());
-            let have = running.map_or(d.have, |l| l.now.have.load(Ordering::Relaxed));
+            // One that is stopping still knows better than the list what it has: that is saved last.
+            let have = live.get(&d.id).map_or_else(|| d.here(), |l| l.now.have.load(Ordering::Relaxed));
             let paused = d.paused.or(session_paused.then_some(PauseReason::Session));
             let (state, reason) = match () {
                 _ if d.finished_unix.is_some() => (SeedState::Done, None),
@@ -724,6 +744,7 @@ impl Shared {
                     host: d.host(),
                     size_known: d.total.is_some(),
                     resumes: d.resumes,
+                    connections: running.map_or(0, |l| l.now.connections.load(Ordering::Relaxed)),
                     retry,
                 }),
                 ..TorrentRow::default()
@@ -773,7 +794,7 @@ impl Shared {
                     continue;
                 }
                 let now = Arc::new(Now::default());
-                let have = self.directs.get(&id).map_or(0, |d| d.have);
+                let have = self.directs.get(&id).map_or(0, |d| d.here());
                 now.have.store(have, Ordering::Relaxed);
                 let stop = self.shutdown.child_token();
                 let task = tokio::spawn({
@@ -823,7 +844,7 @@ impl Shared {
         loop {
             let before = now.have.load(Ordering::Relaxed);
             let failed = match self.try_direct(id, now, session, stop).await {
-                Ok(Got::Stopped) => return,
+                Ok(Got::Stopped | Got::Changed) => return,
                 Ok(Got::Whole) => match self.finish_direct(id).await {
                     Ok(()) => return,
                     Err(e) => Failed::for_good(sanitize(&format!("{e:#}"))),
@@ -852,8 +873,21 @@ impl Shared {
         }
     }
 
-    /// Asks for what is missing and writes it down.
+    /// One try. Of a file that changed on the server half way, the new one comes whole, over one
+    /// connection: that cannot find out again that it changed.
     async fn try_direct(self: &Arc<Self>, id: &str, now: &Now, session: &Arc<Session>, stop: &CancellationToken) -> Result<Got, Failed> {
+        match self.try_once(id, now, session, stop, true).await {
+            Ok(Got::Changed) => {
+                self.directs.edit(id, Direct::start_over);
+                self.try_once(id, now, session, stop, false).await
+            }
+            other => other,
+        }
+    }
+
+    /// Asks for what is missing and writes it down. `splits`: over several connections, where that
+    /// is chosen and the server lets us.
+    async fn try_once(self: &Arc<Self>, id: &str, now: &Now, session: &Arc<Session>, stop: &CancellationToken, splits: bool) -> Result<Got, Failed> {
         let gone = session.cancellation_token().clone();
         let Some(mut d) = self.directs.get(id) else { return Ok(Got::Stopped) };
         let part = d.part();
@@ -861,15 +895,20 @@ impl Shared {
         tokio::fs::create_dir_all(&d.folder).await.map_err(on_disk)?;
         // Never more than was flushed, and never more than is there.
         let there = tokio::fs::metadata(&part).await.map_or(0, |m| m.len());
-        let mut have = if there >= d.have { d.have } else { 0 };
+        let mut done = Spans::default();
+        if there >= d.have {
+            d.parts.retain(|p| p.1 <= there);
+            done = Spans::of(d.have, &d.parts);
+        }
         let mut ranged = true;
-        let (mut answer, said) = loop {
+        let (answer, said) = loop {
+            let have = done.have();
             let mut headers = plain_headers();
             if ranged {
                 // Asked from the first byte too: the answer says whether it can go on later.
                 headers.insert(header::RANGE, HeaderValue::from_str(&format!("bytes={have}-")).expect("digits"));
                 // Another file under the same address comes whole then, not its rest.
-                let same = d.etag.as_deref().or(d.modified.as_deref()).filter(|_| have > 0);
+                let same = d.version().filter(|_| done.bytes() > 0);
                 if let Some(v) = same.and_then(|s| HeaderValue::from_str(s).ok()) {
                     headers.insert(header::IF_RANGE, v);
                 }
@@ -887,11 +926,11 @@ impl Shared {
             tracing::debug!("Direct download from {}: asked from byte {have}, HTTP {}", d.host(), answer.status);
             match answer.status {
                 206 if direct::range_of(&answer.headers).is_some_and(|(from, _)| from == have)
-                    && (have == 0 || said.total.is_none() || d.total.is_none() || said.total == d.total) => {
+                    && (done.bytes() == 0 || !d.is_another(&said)) => {
                     break (answer, said);
                 }
                 200 => {
-                    have = 0;
+                    done = Spans::default();
                     break (answer, said);
                 }
                 // Not the part that was asked for, or none is left to give: whole, then.
@@ -899,89 +938,34 @@ impl Shared {
                     if answer.status == 416 && have > 0 && d.total == Some(have) {
                         return Ok(Got::Whole);
                     }
-                    have = 0;
+                    done = Spans::default();
                     ranged = false;
                 }
-                status => {
-                    let (why, again) = direct::refusal(status);
-                    let wait = answer.headers.get(header::RETRY_AFTER);
-                    let wait = wait.and_then(|v| v.to_str().ok()?.trim().parse().ok()).map(Duration::from_secs);
-                    return Err(Failed { why, again, wait });
-                }
+                _ => return Err(Failed::refused(&answer)),
             }
         };
         if said.page {
             return Err(Failed::for_good(direct::PAGE_NOW));
         }
-        (d.total, d.resumes, d.have) = (said.total, said.resumes, have);
-        (d.etag, d.modified) = (said.etag, said.modified);
+        if done.bytes() > 0 {
+            // The rest of a file need not name its version again: the server knows that we know it.
+            (d.etag, d.modified) = (said.etag.or(d.etag), said.modified.or(d.modified));
+        } else {
+            (d.etag, d.modified) = (said.etag, said.modified);
+        }
+        if said.total.is_none() {
+            // Nobody can say any more where the parts behind the beginning belong.
+            done = Spans::of(done.have(), &[]);
+        }
+        (d.total, d.resumes, d.have, d.parts) = (said.total, said.resumes, done.have(), done.parts());
         self.directs.edit(id, |s| {
             (s.total, s.resumes, s.have) = (d.total, d.resumes, d.have);
-            (s.etag, s.modified) = (d.etag.clone(), d.modified.clone());
+            (s.etag, s.modified, s.parts) = (d.etag.clone(), d.modified.clone(), d.parts.clone());
         });
-        now.start(have, d.total);
+        now.start(done.bytes(), d.total);
         let _ = self.save_directs().await;
-
-        let mut open = tokio::fs::OpenOptions::new();
-        let mut file = open.create(true).write(true).truncate(false).open(&part).await.map_err(on_disk)?;
-        file.set_len(have).await.map_err(on_disk)?;
-        file.seek(std::io::SeekFrom::Start(have)).await.map_err(on_disk)?;
-        let mut file = tokio::io::BufWriter::with_capacity(1 << 20, file);
-        let mut flushed = Instant::now();
-        let end = loop {
-            let chunk = tokio::select! {
-                biased;
-                _ = stop.cancelled() => break Ok(Got::Stopped),
-                _ = gone.cancelled() => break Ok(Got::Stopped),
-                c = tokio::time::timeout(SILENCE, answer.chunk()) => match c {
-                    Ok(Ok(chunk)) => chunk,
-                    Ok(Err(e)) => break Err(Failed::of(&e.context("The connection broke"))),
-                    Err(_) => break Err(Failed::of(&anyhow!("The server sent nothing for 60 seconds"))),
-                },
-            };
-            let Some(chunk) = chunk else {
-                break match d.total {
-                    Some(total) if have < total => {
-                        Err(Failed::of(&anyhow!("The connection ended before the file did")))
-                    }
-                    _ => Ok(Got::Whole),
-                };
-            };
-            let Some(size) = u32::try_from(chunk.len()).ok().and_then(NonZeroU32::new) else { continue };
-            // The limit is one for all that Intake downloads; a slow reader slows the server.
-            tokio::select! {
-                biased;
-                _ = stop.cancelled() => break Ok(Got::Stopped),
-                _ = gone.cancelled() => break Ok(Got::Stopped),
-                _ = session.ratelimits.prepare_for_download(size) => {}
-            }
-            if let Err(e) = file.write_all(&chunk).await {
-                break Err(on_disk(e));
-            }
-            have += u64::from(size.get());
-            now.have.store(have, Ordering::Relaxed);
-            now.fresh.fetch_add(u64::from(size.get()), Ordering::Relaxed);
-            if flushed.elapsed() >= FLUSH_EVERY {
-                if let Err(e) = self.keep_direct(id, &mut file, have).await {
-                    break Err(on_disk(e));
-                }
-                flushed = Instant::now();
-            }
-        };
-        // Whatever ended it: what came is kept.
-        match self.keep_direct(id, &mut file, have).await {
-            Err(e) if end.is_ok() => Err(on_disk(e)),
-            _ => end,
-        }
-    }
-
-    /// Flushes the file, then saves how much of it is there.
-    async fn keep_direct(self: &Arc<Self>, id: &str, file: &mut tokio::io::BufWriter<tokio::fs::File>, have: u64) -> std::io::Result<()> {
-        file.flush().await?;
-        librqbit::sync::sync_data_async(file.get_ref()).await?;
-        self.directs.edit(id, |d| d.have = have);
-        let _ = self.save_directs().await;
-        Ok(())
+        let splits = splits && d.resumes && d.total.is_some() && d.version().is_some();
+        self.bring_direct(&parts::Job { id, d, now, session, part }, answer, done, splits, stop).await
     }
 
     /// The whole file is here: it gets its name.

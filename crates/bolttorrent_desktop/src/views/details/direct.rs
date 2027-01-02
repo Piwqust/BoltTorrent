@@ -20,7 +20,11 @@ use crate::{
     model::{DetailsTab, PaneTab, unix_now},
     present::{engine_text, how_much},
     theme::{self, Palette},
-    views::{list::sort::have_of, tablo::meters},
+    views::{
+        dialogs::{Btn, Size, btn, new_link},
+        list::sort::have_of,
+        tablo::meters,
+    },
 };
 
 /// The tabs of the panel and the drawer.
@@ -41,6 +45,15 @@ fn resuming(t: &Torrent, d: &DirectRow) -> Option<&'static str> {
     })
 }
 
+/// How many connections bring it, when there are several (issue #226).
+fn connections(t: &Torrent, d: &DirectRow) -> Option<String> {
+    (t.state == StateName::Downloading && d.connections > 1).then(|| crate::format::grouped(d.connections.into()))
+}
+
+fn connections_label() -> &'static str {
+    L("Connections", "Соединений")
+}
+
 impl DetailsView {
     pub(super) fn file_overview(
         &mut self,
@@ -52,7 +65,7 @@ impl DetailsView {
     ) -> AnyElement {
         let mut body = div().px(px(16.)).pt(px(14.)).pb(px(18.)).col();
         let mut top = 0.;
-        if let Some(said) = self.file_trouble(t, d, p) {
+        if let Some(said) = self.file_trouble(t, d, p, cx) {
             body = body.child(said.mb(px(14.)));
         }
         body = body.child(self.panel_where(t, p, top, cx));
@@ -76,6 +89,9 @@ impl DetailsView {
         if let Some(said) = resuming(t, d) {
             items.push(row(L("Resuming", "Докачка"), said, p).into_any_element());
         }
+        if let Some(n) = connections(t, d) {
+            items.push(row(connections_label(), n, p).debug_selector(|| "file-connections".into()).into_any_element());
+        }
         items.push(row(L("Added", "Добавлен"), added_words(t.added_unix, now), p).into_any_element());
         if let Some(at) = t.finished_unix {
             items.push(row(L("Downloaded", "Скачан"), ago(at, now), p).into_any_element());
@@ -84,23 +100,38 @@ impl DetailsView {
     }
 
     /// Why it stands or asks again, in a plate.
-    fn file_trouble(&self, t: &Torrent, d: &DirectRow, p: &Palette) -> Option<gpui_kit::Div> {
+    fn file_trouble(&self, t: &Torrent, d: &DirectRow, p: &Palette, cx: &mut Context<Self>) -> Option<gpui_kit::Div> {
         // When it is asked again stands in the state's line over it.
         let (ink, title) = match (&t.error, &d.retry) {
             (Some(e), _) => (p.red, engine_text(e)),
             (None, Some(r)) => (p.amber, engine_text(&r.why)),
             _ => return None,
         };
+        let hash = t.info_hash.clone();
+        // A link that expired is what it mostly is: the way out stands beside the reason.
+        let fresh = new_link::can(t).then(|| {
+            btn("file-new-link", Btn::Ghost, Size::Sm, None, new_link::label(), false, p)
+                .flex_shrink_0()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let hash = hash.clone();
+                    this.model.update(cx, |m, cx| m.ask_new_link(Some(hash), cx));
+                }))
+        });
         Some(
             div()
                 .debug_selector(|| "file-trouble".into())
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
                 .py(px(9.))
                 .px(px(12.))
                 .rounded(theme::r(10.))
                 .bg(ink.opacity(0.1))
                 .text(12.5, 17.)
                 .text_color(ink)
-                .child(title),
+                .child(div().flex_1().min_w(px(150.)).child(title))
+                .children(fresh),
         )
     }
 
@@ -128,6 +159,9 @@ impl DetailsView {
         ];
         if let Some(said) = resuming(t, d) {
             link.push(Fact::new("pane-resumes", L("Resuming", "Докачка"), said.to_owned()));
+        }
+        if let Some(n) = connections(t, d) {
+            link.push(Fact::new("pane-connections", connections_label(), n));
         }
         link.push(Fact::new("pane-added", L("Added", "Добавлен"), ago(t.added_unix, now)));
         if let Some(at) = t.finished_unix {
@@ -172,7 +206,7 @@ impl DetailsView {
             .pt(px(12.))
             .col()
             .gap(px(12.))
-            .children(self.file_trouble(t, d, p))
+            .children(self.file_trouble(t, d, p, cx))
             .child(bar)
             .child(facts::grid(groups, cols, label, w, p, window, cx))
             .into_any_element()

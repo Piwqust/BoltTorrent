@@ -136,6 +136,7 @@ const NAMES: &[(&str, &str, &str, As)] = &[
     ("behaviour.read_mode", "Read cache", "Кэш чтения", Plain),
     ("behaviour.read_cache_mib", "Read cache: memory for it", "Кэш чтения: памяти под него", Mb),
     ("behaviour.longest_read_kib", "Read cache: longest read", "Кэш чтения: за раз не\u{a0}больше", Kb),
+    ("behaviour.direct_connections", "Connections per direct download", "Соединений на файл по ссылке", Plain),
     ("behaviour.dht_bootstrap", "Where the DHT starts", "С\u{a0}каких адресов начинает DHT", Plain),
     ("behaviour.peer_connect_timeout_secs", "Wait for a peer to connect", "Ждать соединения с\u{a0}пиром", Secs),
     ("behaviour.peer_read_write_timeout_secs", "Drop a silent peer after", "Отключать молчащего пира через", Secs),

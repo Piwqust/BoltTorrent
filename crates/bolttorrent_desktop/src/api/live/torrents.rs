@@ -26,6 +26,16 @@ impl TorrentsApi for LiveCalls {
         })
     }
 
+    fn look_at_new_link(&self, id: &str, link: String) -> Call<NewLink> {
+        let id = id.to_owned();
+        self.call(async move |s| s.look_at_new_link(&id, &link).await)
+    }
+
+    fn use_new_link(&self, id: &str, link: String, start_over: bool) -> Call<()> {
+        let id = id.to_owned();
+        self.call(async move |s| s.use_new_link(&id, &link, start_over).await)
+    }
+
     fn update_plan(&self, hash: &str, source: Source) -> Call<UpdatePlan> {
         let hash = hash.to_owned();
         self.call(async move |s| s.update_plan(&hash, source.into()).await)

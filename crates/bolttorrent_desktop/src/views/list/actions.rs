@@ -65,6 +65,8 @@ actions!(
         ReplaceTrackerAddress,
         /// "Update the torrent…": a new .torrent for the selected one (issue #196)
         UpdateThisTorrent,
+        /// "Use a new link…": for a file from a link that stands (issue #226)
+        UseNewLink,
         /// "Rename files…" of the selected torrent, and the torrent's own names back (issue #170)
         RenameTorrentFiles,
         PutNamesBack,
@@ -213,6 +215,7 @@ pub fn wire<E: InteractiveElement, V: 'static>(
             run(m, RowAct::ReplaceTrackers, None, cx)
         },
         UpdateThisTorrent => |m: &Entity<AppModel>, cx: &mut Context<V>| run(m, RowAct::UpdateTorrent, None, cx),
+        UseNewLink => |m: &Entity<AppModel>, cx: &mut Context<V>| run(m, RowAct::NewLink, None, cx),
         RenameTorrentFiles => |m: &Entity<AppModel>, cx: &mut Context<V>| run(m, RowAct::RenameFiles, None, cx),
         PutNamesBack => |m: &Entity<AppModel>, cx: &mut Context<V>| run(m, RowAct::FormerNames, None, cx),
         QueueTop => |m: &Entity<AppModel>, cx: &mut Context<V>| run(m, RowAct::QueueTop, None, cx),
@@ -1071,6 +1074,8 @@ pub(crate) fn run<V: 'static>(
         RowAct::UpdateTorrent => {
             model.update(cx, |m, cx| m.ask_update(Some(crate::model::UpdateAsk { hash: h, source: None }), cx))
         }
+        RowAct::NewLink if !crate::views::dialogs::new_link::can(&t) => {}
+        RowAct::NewLink => model.update(cx, |m, cx| m.ask_new_link(Some(h), cx)),
         // Of one torrent: another one has another show.
         RowAct::RenameFiles => model.update(cx, |m, cx| m.ask_rename_files(h, Vec::new(), cx)),
         RowAct::FormerNames => model.update(cx, |m, cx| m.put_names_back(h, cx)),

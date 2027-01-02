@@ -123,6 +123,15 @@ impl Services {
         self.state.engine.preview_any(kind, source, air_folder).await
     }
 
+    /// What another link would give for a direct download (issue #226).
+    pub async fn look_at_new_link(&self, id: &str, link: &str) -> Result<bolttorrent_core::NewLink> {
+        self.state.engine.look_at_new_link(id, link).await
+    }
+
+    pub async fn use_new_link(&self, id: &str, link: &str, start_over: bool) -> Result<()> {
+        self.state.engine.use_new_link(id, link, start_over).await
+    }
+
     /// `add` for the window: what the link gives is downloaded, a torrent or a file.
     pub async fn add_any(&self, req: AddRequest) -> Result<String> {
         let engine = &self.state.engine;
