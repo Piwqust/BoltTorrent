@@ -298,7 +298,8 @@ pub(super) async fn add(ctx: &mut Ctx<'_>) -> ApiResult {
             Source::File(PathBuf::from(&url))
         } else {
             failure += 1;
-            last_error = Some(format!("Not a link BoltTorrent can add: {url}"));
+            // Without the line itself: it may be a piece of a copied request, with somebody's sign-in.
+            last_error = Some("Not a link BoltTorrent can add".to_owned());
             continue;
         };
         pending += 1;
