@@ -54,6 +54,15 @@ impl Spans {
         self.0.iter().any(|&(a, b)| a <= at && at < b)
     }
 
+    /// Whether the byte `at` is here, and where that changes (`u64::MAX`: nowhere).
+    pub fn run_from(&self, at: u64) -> (bool, u64) {
+        match self.0.iter().find(|s| at < s.1) {
+            Some(&(a, b)) if a <= at => (true, b),
+            Some(&(a, _)) => (false, a),
+            None => (false, u64::MAX),
+        }
+    }
+
     /// What a file of `total` bytes lacks.
     pub fn gaps(&self, total: u64) -> Vec<(u64, u64)> {
         let mut out = Vec::new();
@@ -151,6 +160,7 @@ mod tests {
         assert_eq!(s.gaps(60), [(10, 20), (30, 40), (50, 60)]);
         assert_eq!(s.gaps(45), [(10, 20), (30, 40)], "nothing past the end of the file");
         assert!(s.holds(20) && !s.holds(30) && !s.holds(15));
+        assert_eq!([0, 10, 29, 50].map(|at| s.run_from(at)), [(true, 10), (false, 20), (true, 30), (false, u64::MAX)]);
         s.add(10, 20);
         assert_eq!((s.have(), s.parts()), (30, vec![(40, 50)]), "touching ones are one");
         s.add(25, 45);

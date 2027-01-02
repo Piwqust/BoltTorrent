@@ -193,7 +193,8 @@ impl Direct {
     /// The answer is of another file for certain.
     pub fn is_another(&self, said: &Said) -> bool {
         let differ = |a: &Option<String>, b: &Option<String>| matches!((a, b), (Some(a), Some(b)) if a != b);
-        let by_time = self.etag.is_none() && differ(&self.modified, &said.modified);
+        // The times count where the tags cannot be compared.
+        let by_time = (self.etag.is_none() || said.etag.is_none()) && differ(&self.modified, &said.modified);
         matches!((self.total, said.total), (Some(a), Some(b)) if a != b) || differ(&self.etag, &said.etag) || by_time
     }
 
@@ -338,6 +339,11 @@ pub(crate) fn range_of(headers: &HeaderMap) -> Option<(u64, Option<u64>)> {
 pub(crate) fn range_end(headers: &HeaderMap) -> Option<u64> {
     let text = headers.get(header::CONTENT_RANGE)?.to_str().ok()?;
     text.split_once('/')?.0.split_once('-')?.1.trim().parse().ok()
+}
+
+/// How large the file is, by the refusal of a part that lies behind its end: `bytes */200`.
+pub(crate) fn size_when_refused(headers: &HeaderMap) -> Option<u64> {
+    headers.get(header::CONTENT_RANGE)?.to_str().ok()?.trim().strip_prefix("bytes")?.trim().strip_prefix("*/")?.trim().parse().ok()
 }
 
 /// The bytes a .torrent starts with: a dictionary whose first key is a string.
@@ -628,6 +634,8 @@ mod tests {
         assert_eq!((part.total, part.resumes), (Some(10), true));
         assert_eq!(range_of(&headers(&[("content-range", "bytes 4-9/*")])), Some((4, None)));
         assert_eq!(range_end(&headers(&[("content-range", "bytes 4-9/10")])), Some(9));
+        assert_eq!(size_when_refused(&headers(&[("content-range", "bytes */10")])), Some(10));
+        assert_eq!(size_when_refused(&headers(&[("content-range", "bytes 4-9/10")])), None);
         let weak = Said::of(200, &headers(&[("etag", "W/\"a\"")]), &url);
         assert_eq!((weak.etag, weak.total, weak.resumes), (None, None, false));
     }

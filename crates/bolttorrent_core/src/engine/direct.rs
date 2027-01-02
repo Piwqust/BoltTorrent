@@ -32,6 +32,10 @@ const SILENCE: Duration = Duration::from_secs(60);
 /// The file is flushed and its size saved this often.
 const FLUSH_EVERY: Duration = Duration::from_secs(10);
 const REDIRECTS: usize = 10;
+/// Behind one address there may be several servers, each with a name of its own for the same file. What is
+/// here is thrown away only after so many answers in a row that are of another one, this long apart.
+const ASKED_BEFORE_STARTING_OVER: u32 = 5;
+const BEFORE_ASKING_AGAIN: Duration = Duration::from_secs(1);
 
 /// What a link gave when it was looked at, for the add that follows.
 #[derive(Clone)]
@@ -217,6 +221,18 @@ enum Got {
     Stopped,
     /// The server has another version of the file by now, and what came is a piece of the old one.
     Changed,
+    /// It sent all of the piece it named, and did not say how large the file is: there may be more.
+    Piece,
+}
+
+/// The part file is whole with its first `len` bytes: what lies behind them goes.
+async fn end_at(part: &Path, len: u64) -> std::io::Result<()> {
+    let file = tokio::fs::OpenOptions::new().write(true).open(part).await?;
+    if file.metadata().await?.len() != len {
+        file.set_len(len).await?;
+        librqbit::sync::sync_data_async(&file).await?;
+    }
+    Ok(())
 }
 
 /// Sees that nothing between here and the server changes the bytes.
@@ -844,7 +860,7 @@ impl Shared {
         loop {
             let before = now.have.load(Ordering::Relaxed);
             let failed = match self.try_direct(id, now, session, stop).await {
-                Ok(Got::Stopped | Got::Changed) => return,
+                Ok(Got::Stopped | Got::Changed | Got::Piece) => return,
                 Ok(Got::Whole) => match self.finish_direct(id).await {
                     Ok(()) => return,
                     Err(e) => Failed::for_good(sanitize(&format!("{e:#}"))),
@@ -876,12 +892,17 @@ impl Shared {
     /// One try. Of a file that changed on the server half way, the new one comes whole, over one
     /// connection: that cannot find out again that it changed.
     async fn try_direct(self: &Arc<Self>, id: &str, now: &Now, session: &Arc<Session>, stop: &CancellationToken) -> Result<Got, Failed> {
-        match self.try_once(id, now, session, stop, true).await {
-            Ok(Got::Changed) => {
-                self.directs.edit(id, Direct::start_over);
-                self.try_once(id, now, session, stop, false).await
+        let mut splits = true;
+        loop {
+            match self.try_once(id, now, session, stop, splits).await? {
+                Got::Changed if splits => {
+                    self.directs.edit(id, Direct::start_over);
+                    splits = false;
+                }
+                // Something came, or it would be an error: this ends.
+                Got::Piece => {}
+                other => return Ok(other),
             }
-            other => other,
         }
     }
 
@@ -900,7 +921,12 @@ impl Shared {
             d.parts.retain(|p| p.1 <= there);
             done = Spans::of(d.have, &d.parts);
         }
-        let mut ranged = true;
+        // All of it came, and only its name was missing: no server is asked for that.
+        if d.total.is_some_and(|t| t > 0 && done.have() == t) {
+            end_at(&part, done.have()).await.map_err(on_disk)?;
+            return Ok(Got::Whole);
+        }
+        let (mut ranged, mut answers) = (true, 0);
         let (answer, said) = loop {
             let have = done.have();
             let mut headers = plain_headers();
@@ -924,10 +950,33 @@ impl Shared {
             };
             let said = Said::of(answer.status, &answer.headers, &answer.url);
             tracing::debug!("Direct download from {}: asked from byte {have}, HTTP {}", d.host(), answer.status);
+            answers += 1;
+            if matches!(answer.status, 200 | 206) && said.page {
+                return Err(Failed::for_good(direct::PAGE_NOW));
+            }
             match answer.status {
                 206 if direct::range_of(&answer.headers).is_some_and(|(from, _)| from == have)
+                    && direct::range_end(&answer.headers).is_none_or(|last| last >= have)
                     && (done.bytes() == 0 || !d.is_another(&said)) => {
                     break (answer, said);
+                }
+                200 if done.bytes() == 0 => break (answer, said),
+                // All of the very same file: what is here is read past (`write_part`).
+                200 if d.total.is_some() && said.total == d.total && d.is_version_of(&said) => break (answer, said),
+                // Nobody had said how large the file is, and now it is known to end here.
+                416 if ranged && have > 0 && d.total.is_none() && !d.is_another(&said)
+                    && direct::size_when_refused(&answer.headers) == Some(have) => {
+                    end_at(&part, have).await.map_err(on_disk)?;
+                    return Ok(Got::Whole);
+                }
+                200 | 206 | 416 if ranged && done.bytes() > 0 && d.resumes && answers < ASKED_BEFORE_STARTING_OVER => {
+                    drop(answer);
+                    tokio::select! {
+                        biased;
+                        _ = stop.cancelled() => return Ok(Got::Stopped),
+                        _ = gone.cancelled() => return Ok(Got::Stopped),
+                        _ = tokio::time::sleep(BEFORE_ASKING_AGAIN) => {}
+                    }
                 }
                 200 => {
                     done = Spans::default();
@@ -935,18 +984,12 @@ impl Shared {
                 }
                 // Not the part that was asked for, or none is left to give: whole, then.
                 206 | 416 if ranged => {
-                    if answer.status == 416 && have > 0 && d.total == Some(have) {
-                        return Ok(Got::Whole);
-                    }
                     done = Spans::default();
                     ranged = false;
                 }
                 _ => return Err(Failed::refused(&answer)),
             }
         };
-        if said.page {
-            return Err(Failed::for_good(direct::PAGE_NOW));
-        }
         if done.bytes() > 0 {
             // The rest of a file need not name its version again: the server knows that we know it.
             (d.etag, d.modified) = (said.etag.or(d.etag), said.modified.or(d.modified));
@@ -965,7 +1008,9 @@ impl Shared {
         now.start(done.bytes(), d.total);
         let _ = self.save_directs().await;
         let splits = splits && d.resumes && d.total.is_some() && d.version().is_some();
-        self.bring_direct(&parts::Job { id, d, now, session, part }, answer, done, splits, stop).await
+        let own = without_fragment(&d.url).map_err(|e| Failed::of(&e))?.to_string();
+        let at = Mutex::new(answer.url.to_string());
+        self.bring_direct(&parts::Job { id, d, own, at, now, session, part }, answer, done, splits, stop).await
     }
 
     /// The whole file is here: it gets its name.
