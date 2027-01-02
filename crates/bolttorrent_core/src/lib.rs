@@ -11,6 +11,7 @@ pub mod adapter;
 pub mod adding;
 pub mod behaviour;
 pub mod category;
+pub mod child;
 pub mod config;
 pub mod copied;
 pub mod direct;
