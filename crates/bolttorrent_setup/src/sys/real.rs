@@ -35,7 +35,7 @@ use windows_sys::Win32::{
     },
     UI::{
         Shell::{
-            FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+            FO_DELETE, FOF_ALLOWUNDO, FOF_NO_CONNECTED_ELEMENTS, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
             FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW, ShellExecuteW,
         },
         WindowsAndMessaging::{
@@ -155,12 +155,14 @@ impl Fs for RealFs {
             wFunc: FO_DELETE,
             pFrom: from.as_ptr(),
             pTo: std::ptr::null(),
-            // FOF_WANTNUKEWARNING: where there is no Recycle Bin, Windows asks before deleting
+            // FOF_WANTNUKEWARNING: where there is no Recycle Bin, Windows asks before deleting.
+            // FOF_NO_CONNECTED_ELEMENTS: a folder `x_files` does not go along with `x.html`
             fFlags: (FOF_ALLOWUNDO
                 | FOF_NOCONFIRMATION
                 | FOF_SILENT
                 | FOF_NOERRORUI
-                | FOF_WANTNUKEWARNING) as u16,
+                | FOF_WANTNUKEWARNING
+                | FOF_NO_CONNECTED_ELEMENTS) as u16,
             fAnyOperationsAborted: 0,
             hNameMappings: std::ptr::null_mut(),
             lpszProgressTitle: std::ptr::null(),
