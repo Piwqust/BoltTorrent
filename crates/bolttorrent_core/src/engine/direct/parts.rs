@@ -12,6 +12,9 @@
 //! All of it is one task: the connections are futures of it and never run at the same moment, so what
 //! one reads of another's place is true. Each writes through a file handle of its own. `Seg::out` is
 //! what the system was given; it is saved as received once the file was flushed after that.
+//!
+//! A write or a flush that failed is never tried again on the same bytes: the system says it once and may
+//! have dropped them, and the next flush says that all is well. What was known before it stands.
 
 use futures::{FutureExt as _, StreamExt as _, future::BoxFuture, stream::FuturesUnordered};
 
@@ -26,14 +29,15 @@ const LEAST_BUFFER: usize = 128 << 10;
 /// After a refusal one more connection is not asked for so long, twice as long each time.
 const AFTER_A_REFUSAL: Duration = Duration::from_secs(60);
 
-/// A server still counts the connections that have just closed: the last one is not refused for good
-/// before it has asked again after this.
-const TO_BE_COUNTED_OUT: Duration = Duration::from_secs(1);
-
 /// The download all its connections work at.
 pub(super) struct Job<'a> {
     pub id: &'a str,
     pub d: Direct,
+    /// Its link as it is asked for.
+    pub own: String,
+    /// Where the redirects of the last good answer led. The parts are asked for there: the link itself may
+    /// lead to another server each time.
+    pub at: Mutex<String>,
     pub now: &'a Now,
     pub session: &'a Arc<Session>,
     /// The file while it downloads.
@@ -47,6 +51,8 @@ struct Seg {
     at: AtomicU64,
     /// Lowered when another connection takes the rest. `u64::MAX`: to wherever the file ends.
     end: AtomicU64,
+    /// `end` as it was at first.
+    to: u64,
     /// What is before it was given to the system.
     out: AtomicU64,
     since: Instant,
@@ -55,7 +61,7 @@ struct Seg {
 impl Seg {
     fn new(start: u64, end: u64) -> Arc<Self> {
         let (at, out) = (AtomicU64::new(start), AtomicU64::new(start));
-        Arc::new(Self { start, at, end: AtomicU64::new(end), out, since: Instant::now() })
+        Arc::new(Self { start, at, end: AtomicU64::new(end), to: end, out, since: Instant::now() })
     }
 
     fn at(&self) -> u64 {
@@ -77,6 +83,11 @@ impl Seg {
     }
 }
 
+/// The server answered, and not with what it was asked for.
+fn not_sent() -> Failed {
+    Failed::of(&anyhow!("The server did not send the part of the file that was asked for"))
+}
+
 /// Why there is no connection for a part.
 enum No {
     Stopped,
@@ -86,7 +97,8 @@ enum No {
 }
 
 enum Event {
-    Answer((u64, u64), Result<(Box<HttpAnswer>, u64), No>),
+    /// To what was asked for; true: nobody else was bringing anything then.
+    Answer((u64, u64), bool, Result<(Box<HttpAnswer>, u64), No>),
     /// A connection is at its end; true: it came to the end of its part, or of the file.
     Ended(Arc<Seg>, Result<bool, Failed>),
     Kept(std::io::Result<()>),
@@ -122,7 +134,17 @@ impl Shared {
         let halt = CancellationToken::new();
         let mut total = job.d.total;
         let from = done.have();
-        let to = total.map_or(u64::MAX, |t| done.gaps(t).first().map_or(t, |g| g.1));
+        // All of the file although some of it is here: one connection reads it to its end.
+        let is_again = first.status == 200 && done.bytes() > 0;
+        let to = match total {
+            Some(t) if !is_again => done.gaps(t).first().map_or(t, |g| g.1),
+            t => t.unwrap_or(u64::MAX),
+        };
+        // It may give less than it was asked for.
+        let last = direct::range_end(&first.headers).filter(|_| first.status == 206);
+        let to = last.map_or(to, |last| to.min(last.saturating_add(1)));
+        splits &= !is_again;
+        let here = if is_again { done.clone() } else { Spans::default() };
         let mut segs = vec![Seg::new(from, to)];
         let mut asked: Vec<(u64, u64)> = Vec::new();
         // As many as the server took, until it may be asked for more again.
@@ -131,9 +153,11 @@ impl Shared {
         let mut is_hollow = false;
         let mut end: Option<End> = None;
         let (mut is_keeping, mut kept) = (false, Instant::now());
+        // A flush failed: what was written since the one before it is not known to be there.
+        let mut is_lost = false;
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         let mut work: FuturesUnordered<BoxFuture<'_, Event>> = FuturesUnordered::new();
-        work.push(self.bring_part(job, segs[0].clone(), first, self.buffer(), &halt).boxed());
+        work.push(self.bring_part(job, segs[0].clone(), first, here, self.buffer(), &halt).boxed());
         loop {
             job.now.connections.store(segs.len() as u32, Ordering::Relaxed);
             if end.is_none() {
@@ -167,7 +191,7 @@ impl Shared {
                         asked.push((a, b));
                         let asking = self.ask_for_part(job, a, b, is_alone, &halt);
                         let told = move |got: Result<(HttpAnswer, u64), No>| {
-                            Event::Answer((a, b), got.map(|(answer, to)| (Box::new(answer), to)))
+                            Event::Answer((a, b), is_alone, got.map(|(answer, to)| (Box::new(answer), to)))
                         };
                         work.push(asking.map(told).boxed());
                     }
@@ -188,7 +212,7 @@ impl Shared {
                 }
                 Some(event) = work.next() => event,
                 _ = tick.tick() => {
-                    if end.is_none() && !is_keeping && kept.elapsed() >= FLUSH_EVERY {
+                    if end.is_none() && !is_keeping && !is_lost && kept.elapsed() >= FLUSH_EVERY {
                         is_keeping = true;
                         let mut here = done.clone();
                         for s in &segs {
@@ -201,22 +225,30 @@ impl Shared {
             };
             // One connection less does not stop the others, but the last one's trouble is the download's.
             let mut trouble = None;
+            // The others were done before this answer came: what is left is asked for as by one alone, who
+            // is not refused at the first word.
+            let mut asks_alone = false;
             match event {
                 Event::Kept(result) => {
                     (is_keeping, kept) = (false, Instant::now());
                     if let Err(e) = result {
+                        is_lost = true;
                         trouble = Some(on_disk(e));
                     }
                 }
-                Event::Answer(part, got) => {
+                Event::Answer(part, was_alone, got) => {
                     asked.retain(|a| *a != part);
                     match got {
                         Err(No::Stopped) => {}
-                        Err(No::Refused(why)) => trouble = Some(Failed { again: true, ..why }),
-                        // What runs is still the old file to its end, and nobody may join it.
-                        Err(No::Changed) if segs.is_empty() && asked.is_empty() => {
+                        Err(No::Refused(why)) => {
+                            asks_alone = !was_alone;
+                            trouble = Some(Failed { again: true, ..why });
+                        }
+                        Err(No::Changed) if was_alone => {
                             end.get_or_insert(Ok(Got::Changed));
                         }
+                        // What runs is still the old file to its end, and nobody may join it. After that
+                        // the rest is asked for more than once before it is believed (`ask_for_part`).
                         Err(No::Changed) => splits = false,
                         Ok(_) if end.is_some() => {}
                         Ok((answer, to)) => {
@@ -232,7 +264,7 @@ impl Shared {
                                 if let Some((n, _)) = &mut most {
                                     *n = segs.len().max(*n);
                                 }
-                                work.push(self.bring_part(job, seg, *answer, self.buffer(), &halt).boxed());
+                                work.push(self.bring_part(job, seg, *answer, Spans::default(), self.buffer(), &halt).boxed());
                             }
                         }
                     }
@@ -241,8 +273,15 @@ impl Shared {
                     segs.retain(|s| !Arc::ptr_eq(s, &seg));
                     done.add(seg.start, seg.out());
                     match result {
-                        // The server did not say where the file ends: here.
-                        Ok(true) if total.is_none() => total = Some(seg.out()),
+                        // The server did not say where the file ends: here. Or only where its piece does.
+                        Ok(true) if total.is_none() && seg.to == u64::MAX => total = Some(seg.out()),
+                        Ok(true) if total.is_none() => {
+                            end.get_or_insert(Ok(Got::Piece));
+                        }
+                        // It brought nothing, and nobody had taken its part: it would be asked for again at once.
+                        Ok(true) if seg.out() == seg.start && seg.end() == seg.to && total.is_some_and(|t| seg.start < t) => {
+                            trouble = Some(not_sent());
+                        }
                         Ok(_) => {}
                         Err(why) => trouble = Some(why),
                     }
@@ -258,7 +297,7 @@ impl Shared {
                     halt.cancel();
                 }
                 Some(_) if end.is_some() => {}
-                Some(why) if segs.is_empty() && asked.is_empty() => end = Some(Err(why)),
+                Some(why) if segs.is_empty() && asked.is_empty() && !asks_alone => end = Some(Err(why)),
                 Some(why) => {
                     tracing::debug!("Direct download from {}: goes on with {} connections: {}", job.d.host(), segs.len(), why.why);
                     let now = Instant::now();
@@ -275,6 +314,10 @@ impl Shared {
         drop(work);
         job.now.connections.store(0, Ordering::Relaxed);
         let end = end.expect("it ends with a reason");
+        if is_lost {
+            // A flush of the same file would say now that all is well.
+            return end;
+        }
         // Whatever ended it: what came is kept.
         match self.keep_direct(job.id, &file, done).await {
             Err(e) if end.is_ok() => Err(on_disk(e)),
@@ -294,21 +337,42 @@ impl Shared {
         is_alone: bool,
         halt: &CancellationToken,
     ) -> Result<(HttpAnswer, u64), No> {
-        let first = self.ask_once(job, from, to, is_alone, halt).await;
-        if !is_alone || !matches!(first, Err(No::Refused(_))) {
-            return first;
-        }
-        tokio::select! {
-            biased;
-            _ = halt.cancelled() => Err(No::Stopped),
-            _ = tokio::time::sleep(TO_BE_COUNTED_OUT) => self.ask_once(job, from, to, is_alone, halt).await,
+        let mut asked = 0;
+        loop {
+            // In turn where the last answer came from, and the link itself.
+            let at = if asked % 2 == 0 { job.at.lock().clone() } else { job.own.clone() };
+            let no = match self.ask_once(job, &at, from, to, is_alone, halt).await {
+                Err(no) => no,
+                good => return good,
+            };
+            asked += 1;
+            let again = match &no {
+                No::Stopped => false,
+                // An address the link leads to may be good for once, or for a while.
+                No::Refused(why) if !is_alone => asked == 1 && !why.again && at != job.own,
+                // A server still counts the connections that have just closed: the last one is not refused for
+                // good before it has asked again.
+                No::Refused(_) => asked < 2,
+                No::Changed => is_alone && asked < ASKED_BEFORE_STARTING_OVER,
+            };
+            if !again {
+                return Err(no);
+            }
+            if is_alone {
+                tokio::select! {
+                    biased;
+                    _ = halt.cancelled() => return Err(No::Stopped),
+                    _ = tokio::time::sleep(BEFORE_ASKING_AGAIN) => {}
+                }
+            }
         }
     }
 
-    /// Asks for `from` up to `to`; the answer, and where what it holds ends.
+    /// Asks `at` for `from` up to `to`; the answer, and where what it holds ends.
     async fn ask_once(
         &self,
         job: &Job<'_>,
+        at: &str,
         from: u64,
         to: u64,
         is_alone: bool,
@@ -321,7 +385,7 @@ impl Shared {
         if let Some(v) = d.version().and_then(|s| HeaderValue::from_str(s).ok()) {
             headers.insert(header::IF_RANGE, v);
         }
-        let asking = tokio::time::timeout(SILENCE, self.open_link(job.session, &d.url, headers));
+        let asking = tokio::time::timeout(SILENCE, self.open_link(job.session, at, headers));
         let answer = tokio::select! {
             biased;
             _ = halt.cancelled() => return Err(No::Stopped),
@@ -343,23 +407,30 @@ impl Shared {
             Some((start, _)) if answer.status == 206 && start == from => {
                 // It may give less than it was asked for.
                 let last = direct::range_end(&answer.headers).map_or(to, |last| to.min(last.saturating_add(1)));
+                if last <= from {
+                    return Err(No::Refused(not_sent()));
+                }
+                *job.at.lock() = answer.url.to_string();
                 Ok((answer, last))
             }
-            _ => Err(No::Refused(Failed::of(&anyhow!("The server did not send the part of the file that was asked for")))),
+            _ => Err(No::Refused(not_sent())),
         }
     }
 
-    /// Writes what one connection brings to its place in the file.
-    async fn bring_part(&self, job: &Job<'_>, seg: Arc<Seg>, answer: HttpAnswer, buffer: usize, halt: &CancellationToken) -> Event {
-        let result = self.write_part(job, &seg, answer, buffer, halt).await;
+    /// Writes what one connection brings to its place in the file. `here`: see `write_part`.
+    async fn bring_part(&self, job: &Job<'_>, seg: Arc<Seg>, answer: HttpAnswer, here: Spans, buffer: usize, halt: &CancellationToken) -> Event {
+        let result = self.write_part(job, &seg, answer, &here, buffer, halt).await;
         Event::Ended(seg, result)
     }
 
+    /// `here`: the answer begins with the first byte of the file although this is on the disk, and it is the
+    /// same file. That is read past, and the file keeps what it has. Empty: the answer begins with the part.
     async fn write_part(
         &self,
         job: &Job<'_>,
         seg: &Seg,
         mut answer: HttpAnswer,
+        here: &Spans,
         buffer: usize,
         halt: &CancellationToken,
     ) -> Result<bool, Failed> {
@@ -367,57 +438,77 @@ impl Shared {
         let mut file = tokio::fs::OpenOptions::new().write(true).open(&job.part).await.map_err(on_disk)?;
         file.seek(std::io::SeekFrom::Start(seg.start)).await.map_err(on_disk)?;
         let mut file = tokio::io::BufWriter::with_capacity(buffer, file);
+        // `written`: to there the file is given to the buffer, or had it before.
         let (mut written, mut passed) = (seg.start, Instant::now());
+        // Where the next byte of the answer belongs, and where the next byte written goes.
+        let mut next = if here.bytes() > 0 { 0 } else { seg.start };
+        let mut place = seg.start;
+        // What came and is not dealt with yet.
+        let mut rest = None;
         let end = loop {
             if seg.at() >= seg.end() {
                 break Ok(true);
             }
-            let chunk = tokio::select! {
-                biased;
-                _ = halt.cancelled() => break Ok(false),
-                c = tokio::time::timeout(SILENCE, answer.chunk()) => match c {
-                    Ok(Ok(chunk)) => chunk,
-                    Ok(Err(e)) => break Err(Failed::of(&e.context("The connection broke"))),
-                    Err(_) => break Err(Failed::of(&anyhow!("The server sent nothing for 60 seconds"))),
-                },
-            };
-            let Some(chunk) = chunk else {
-                break match seg.end() {
-                    u64::MAX => Ok(true),
-                    _ => Err(Failed::of(&anyhow!("The connection ended before the file did"))),
-                };
+            let mut chunk = match rest.take() {
+                Some(chunk) => chunk,
+                None => {
+                    let chunk = tokio::select! {
+                        biased;
+                        _ = halt.cancelled() => break Ok(false),
+                        c = tokio::time::timeout(SILENCE, answer.chunk()) => match c {
+                            Ok(Ok(chunk)) => chunk,
+                            Ok(Err(e)) => break Err(Failed::of(&e.context("The connection broke"))),
+                            Err(_) => break Err(Failed::of(&anyhow!("The server sent nothing for 60 seconds"))),
+                        },
+                    };
+                    let Some(chunk) = chunk else {
+                        break match seg.end() {
+                            u64::MAX => Ok(true),
+                            _ => Err(Failed::of(&anyhow!("The connection ended before the file did"))),
+                        };
+                    };
+                    chunk
+                }
             };
             // Another connection may have taken the rest while this one waited.
-            let room = usize::try_from(seg.end().saturating_sub(seg.at())).unwrap_or(usize::MAX);
-            let chunk = &chunk[..chunk.len().min(room)];
+            let (is_here, until) = here.run_from(next);
+            let room = usize::try_from(until.min(seg.end()).saturating_sub(next)).unwrap_or(usize::MAX);
+            if room < chunk.len() {
+                rest = Some(chunk.split_off(room));
+            }
             let Some(size) = u32::try_from(chunk.len()).ok().and_then(NonZeroU32::new) else { continue };
-            seg.at.fetch_add(u64::from(size.get()), Ordering::Relaxed);
+            next += u64::from(size.get());
+            seg.at.fetch_max(next, Ordering::Relaxed);
             // The limit is one for all that Intake downloads; a slow reader slows the server.
             tokio::select! {
                 biased;
                 _ = halt.cancelled() => break Ok(false),
                 _ = job.session.ratelimits.prepare_for_download(size) => {}
             }
-            if let Err(e) = file.write_all(chunk).await {
-                break Err(on_disk(e));
-            }
-            written += u64::from(size.get());
-            job.now.have.fetch_add(u64::from(size.get()), Ordering::Relaxed);
             job.now.fresh.fetch_add(u64::from(size.get()), Ordering::Relaxed);
+            if is_here {
+                written = written.max(next);
+                continue;
+            }
+            let from = next - u64::from(size.get());
+            if place != from {
+                file.flush().await.map_err(on_disk)?;
+                file.seek(std::io::SeekFrom::Start(from)).await.map_err(on_disk)?;
+            }
+            // An error of the disk ends it here: nothing is flushed after it, and `out` stays where it was.
+            file.write_all(&chunk).await.map_err(on_disk)?;
+            (written, place) = (next, next);
+            job.now.have.fetch_add(u64::from(size.get()), Ordering::Relaxed);
             if passed.elapsed() >= PASS_ON {
-                if let Err(e) = file.flush().await {
-                    break Err(on_disk(e));
-                }
+                file.flush().await.map_err(on_disk)?;
                 seg.out.store(written, Ordering::Relaxed);
                 passed = Instant::now();
             }
         };
         // The server hears that no more is wanted before the disk is waited for.
         drop(answer);
-        match file.flush().await {
-            Ok(()) => seg.out.store(written, Ordering::Relaxed),
-            Err(e) => return Err(on_disk(e)),
-        }
+        file.flush().await.map_err(on_disk)?;
+        seg.out.store(written, Ordering::Relaxed);
         end
     }
 
@@ -431,7 +522,7 @@ impl Shared {
 }
 
 /// Lets the file have parts nobody wrote yet, without room taken for them. False: this drive knows no
-/// such files. Elsewhere every file is one.
+/// such files, or nobody can tell.
 fn make_hollow(file: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -440,7 +531,6 @@ fn make_hollow(file: &Path) -> bool {
     }
     #[cfg(not(windows))]
     {
-        let _ = file;
-        true
+        std::fs::File::open(file).is_ok_and(|f| crate::disk::takes_hollow(&f))
     }
 }

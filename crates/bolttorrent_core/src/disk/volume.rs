@@ -280,6 +280,48 @@ pub(crate) fn set_hollow(file: &File, length: u64) -> std::io::Result<()> {
     file.set_len(length)
 }
 
+/// Whether the drive of the file is of a kind that leaves parts nobody wrote without room. The others write zeros
+/// there first (FAT, exFAT, HFS+), or cannot be told (a network share).
+#[cfg(unix)]
+pub(crate) fn takes_hollow(file: &File) -> bool {
+    use std::os::fd::AsRawFd as _;
+    // SAFETY: all zeros is a valid statfs, and the File owns the live descriptor.
+    let mut drive: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstatfs(file.as_raw_fd(), &raw mut drive) } != 0 {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let kind: Vec<u8> = drive.f_fstypename.iter().take_while(|c| **c != 0).map(|c| *c as u8).collect();
+        matches!(&kind[..], b"apfs" | b"zfs")
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // The numbers of linux/magic.h; not all of them have a name in `libc`.
+        const KNOWN: [u32; 9] = [
+            0xEF53,      // ext2, ext3, ext4
+            0x9123_683E, // btrfs
+            0x5846_5342, // xfs
+            0x2FC1_2FC1, // zfs
+            0xF2F5_2010, // f2fs
+            0xCA45_1A4E, // bcachefs
+            0x0102_1994, // tmpfs
+            0x794C_7630, // overlayfs
+            0x7366_746E, // ntfs3
+        ];
+        KNOWN.contains(&(drive.f_type as u32))
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn only_known_drives_leave_holes() {
+    let made = tempfile::tempfile().unwrap();
+    assert!(takes_hollow(&made), "APFS, ext4, tmpfs: where tests run");
+    let none = if cfg!(target_os = "macos") { "/dev/null" } else { "/proc/self/status" };
+    assert!(!takes_hollow(&File::open(none).unwrap()));
+}
+
 /// NTFS gives a file with holes its room by so much, counted from its beginning.
 const HOLE: u64 = 64 * 1024;
 

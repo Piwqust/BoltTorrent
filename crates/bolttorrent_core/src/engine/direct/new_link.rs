@@ -21,11 +21,12 @@ impl Engine {
         })
     }
 
-    /// The download goes on from `link`, and begins at once. `start_over`: with nothing of what it
-    /// has; without it, a link to another file is refused.
-    pub fn use_new_link(&self, id: &str, link: &str, start_over: bool) -> Answer<()> {
+    /// The download goes on from `link`, and begins at once. `seen`: what the look said that was agreed to;
+    /// when it is worse by now, it is refused. `start_over`: with nothing of what it has; without it, a link
+    /// to another file is refused.
+    pub fn use_new_link(&self, id: &str, link: &str, seen: Fits, start_over: bool) -> Answer<()> {
         let (id, link) = (id.to_owned(), link.to_owned());
-        self.run(|sh| async move { sh.use_new_link(&id, &link, start_over).await })
+        self.run(|sh| async move { sh.use_new_link(&id, &link, seen, start_over).await })
     }
 }
 
@@ -59,7 +60,8 @@ impl Shared {
 
     /// Asked for what is missing, as the download will ask: only that shows whether a server gives it.
     async fn ask_for_the_rest(&self, session: &Session, link: &str, d: &Direct) -> anyhow::Result<Said> {
-        let have = d.have;
+        // Of one that is whole nothing is missing: its last byte shows the size as well.
+        let have = if d.total == Some(d.have) { d.have.saturating_sub(1) } else { d.have };
         for ranged in [true, false] {
             let mut headers = plain_headers();
             if ranged {
@@ -89,7 +91,7 @@ impl Shared {
         bail!("The server did not send the part of the file that was asked for")
     }
 
-    async fn use_new_link(self: &Arc<Self>, id: &str, link: &str, start_over: bool) -> anyhow::Result<()> {
+    async fn use_new_link(self: &Arc<Self>, id: &str, link: &str, seen: Fits, start_over: bool) -> anyhow::Result<()> {
         let link = link.trim();
         self.takes_link(id, link)?;
         // A link that works once was used for the look.
@@ -113,6 +115,8 @@ impl Shared {
                 Err(anyhow!("This download is already in the list"))
             } else if !start_over && !fits.goes_on() {
                 Err(anyhow!("The new link gives another file"))
+            } else if !start_over && !fits.is_as_good_as(seen) {
+                Err(anyhow!("The server says something else about the file now. Paste the link once more"))
             } else {
                 if start_over || fits == Fits::Fresh {
                     d.start_over();
@@ -123,7 +127,9 @@ impl Shared {
                         d.parts.clear();
                     }
                 }
-                (d.url, d.total, d.resumes) = (link.to_owned(), said.total, said.resumes);
+                // Of a whole one the size is known, whatever this server says.
+                let whole = d.total.filter(|t| *t > 0 && *t == d.have);
+                (d.url, d.total, d.resumes) = (link.to_owned(), said.total.or(whole), said.resumes);
                 (d.paused, d.paused_with_all, d.error) = (None, false, None);
                 Ok(())
             }

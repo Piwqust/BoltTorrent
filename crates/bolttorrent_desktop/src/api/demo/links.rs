@@ -150,14 +150,15 @@ pub(super) fn look_at_new(st: &mut State, id: &str, link: &str) -> anyhow::Resul
         _ if link.contains("version") => (Fits::OtherVersion, had),
         _ if link.contains("whole") => (Fits::OnlyWhole, had),
         _ if link.contains("unknown") => (Fits::Unknown, None),
+        _ if link.contains("date") => (Fits::OtherDate, had),
         _ => (Fits::Same, had),
     };
     Ok(NewLink { host, total, had, here, fits })
 }
 
-pub(super) fn use_new(st: &mut State, id: &str, link: &str, start_over: bool) -> anyhow::Result<()> {
+pub(super) fn use_new(st: &mut State, id: &str, link: &str, seen: Fits, start_over: bool) -> anyhow::Result<()> {
     let look = look_at_new(st, id, link)?;
-    anyhow::ensure!(start_over || look.fits.goes_on(), "The new link gives another file");
+    anyhow::ensure!(start_over || look.fits.is_as_good_as(seen), "The new link gives another file");
     let m = st.find(id)?;
     if start_over {
         m.t.progress_bytes = 0;
