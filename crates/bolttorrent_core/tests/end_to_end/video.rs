@@ -579,6 +579,39 @@ async fn what_2_9_5_leaves_of_a_video_that_never_began_is_harmless() {
     }
 }
 
+/// While a video comes, its programs' folder becomes one that downloads go into: nothing more of them is run. Any other
+/// change of the folders does not disturb it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_video_stops_when_downloads_begin_to_go_beside_its_programs() {
+    let w = World::new().await;
+    let tools = w.dir.path().join("tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    for (what, ffmpeg) in [("the folder of ffmpeg", true), ("the folder of yt-dlp", false)] {
+        let own = tools.join(program().file_name().unwrap());
+        std::fs::copy(program(), &own).unwrap();
+        w.engine.set_video_tools(VideoTools {
+            program: Some(if ffmpeg { program().to_owned() } else { own }),
+            joins: ffmpeg.then(|| tools.join("ffmpeg")),
+            refused: None,
+            env: std::env::vars_os().chain([("BT_FAKE".into(), w.fake("").into())]).collect(),
+        });
+        w.say("pace", "200000");
+        let id = w.add(1).await;
+        w.is("some of it is here", &id, |t| t.progress_bytes > 0).await;
+        let asked = w.asked().len();
+        w.engine.set_save_path(Some(w.dir.path().join("elsewhere"))).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert_eq!((w.row(&id).state, w.asked().len()), (SeedState::Downloading, asked), "it goes on");
+        w.engine.set_save_path(Some(tools.clone())).await.unwrap();
+        w.is("it says why it stands", &id, |t| t.error.as_deref().is_some_and(|e| e.contains(what))).await;
+        w.all_gone(what).await;
+        assert!(!w.row(&id).finished && w.asked().len() == asked);
+        w.engine.set_save_path(None).await.unwrap();
+        w.engine.remove_many(vec![id], false, true).await.unwrap();
+    }
+    w.engine.shutdown().await;
+}
+
 /// The drive is away for a moment, and in its place is an empty folder: with the drive the parts are back as well.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_video_finds_its_parts_when_the_drive_is_back() {

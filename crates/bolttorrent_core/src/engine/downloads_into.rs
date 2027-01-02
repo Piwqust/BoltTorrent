@@ -5,12 +5,19 @@
 use super::{paths::names_in, *};
 use crate::category::DownloadPath;
 
-/// What the list and the settings say now.
-pub(super) struct DownloadFolders<'a> {
-    sh: &'a Shared,
+/// What the list and the settings say, as they say it. Equal ones need no second look at the disk.
+#[derive(Default, PartialEq)]
+pub(super) struct FoldersSaid {
     /// Anything that is downloaded may land right in these.
     whole: HashSet<PathBuf>,
     /// The torrents by the folders their files are rooted in: which of the folders below have files the torrent says.
+    of_torrents: HashMap<PathBuf, Vec<String>>,
+}
+
+/// The same with where the links of each folder lead.
+pub(super) struct DownloadFolders<'a> {
+    sh: &'a Shared,
+    whole: HashSet<PathBuf>,
     roots: Vec<(PathBuf, String)>,
 }
 
@@ -19,8 +26,8 @@ fn key_of(path: &Path) -> PathBuf {
 }
 
 impl Shared {
-    /// Asks the disk once for each folder there is, for where its links lead.
-    pub(super) fn downloads_into(&self) -> DownloadFolders<'_> {
+    /// Asks no disk.
+    pub(super) fn folders_said(&self) -> FoldersSaid {
         let mut whole: HashSet<PathBuf> = self.directs.folders().into_iter().collect();
         let mut of_torrents: HashMap<PathBuf, Vec<String>> = HashMap::new();
         {
@@ -43,6 +50,12 @@ impl Shared {
         for (hash, folder) in self.moving.lock().iter() {
             of_torrents.entry(folder.clone()).or_default().push(hash.clone());
         }
+        FoldersSaid { whole, of_torrents }
+    }
+
+    /// Asks the disk once for each folder there is, for where its links lead.
+    pub(super) fn downloads_into(&self) -> DownloadFolders<'_> {
+        let FoldersSaid { whole, of_torrents } = self.folders_said();
         let roots = of_torrents.into_iter().flat_map(|(folder, hashes)| {
             let key = key_of(&folder);
             hashes.into_iter().map(move |hash| (key.clone(), hash))
