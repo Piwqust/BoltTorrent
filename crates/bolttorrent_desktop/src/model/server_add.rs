@@ -93,9 +93,10 @@ impl AppModel {
     }
 
     /// Whether these go to the main server: then its dialog has them, and the caller is done. Not
-    /// what joins this computer's own dialog, which is open because the person chose so.
+    /// what joins this computer's own dialog, which is open because the person chose so: over the window it
+    /// has everything, in a window of its own what is added there (`ask_here`, `take_here`).
     pub(crate) fn goes_to_server(&mut self, kind: Kind, sources: &[Source], cx: &mut Context<Self>) -> bool {
-        if self.main.here || self.adding.gate.is_some() {
+        if self.main.here || self.adding.here() {
             return false;
         }
         let Some(server) = self.main.server.clone() else {
@@ -117,8 +118,8 @@ impl AppModel {
         let main = self.main.server.as_ref().is_some_and(|m| m.id == server.id);
         // Another server's dialog is open, or this computer's: they come after it.
         let other = self.dialogs.server_add.as_ref().is_some_and(|a| a.server.id != server.id);
-        if main && (self.win.locked || other || self.adding.gate.is_some()) {
-            let told = self.adding.gate.is_some() && !self.win.locked && !sources.is_empty();
+        if main && (self.win.locked || other || self.adding.here()) {
+            let told = self.adding.here() && !self.win.locked && !sources.is_empty();
             self.keep_unsent(kind, sources);
             if told {
                 let text = Lf!(
@@ -176,7 +177,7 @@ impl AppModel {
 
     /// What waits for the main server comes back in its dialog, if nothing stands in its way.
     pub fn take_unsent(&mut self, cx: &mut Context<Self>) {
-        if self.win.locked || self.adding.gate.is_some() || self.dialogs.server_add.is_some() {
+        if self.win.locked || self.adding.here() || self.dialogs.server_add.is_some() {
             return;
         }
         if let Some(back) = self.main.after.take() {
@@ -321,6 +322,13 @@ impl AppModel {
     pub fn ask_here(&mut self, kind: Kind, sources: Vec<Source>, cx: &mut Context<Self>) {
         let was = std::mem::replace(&mut self.main.here, true);
         self.ask_about(kind, sources, cx);
+        self.main.here = was;
+    }
+
+    /// `take_incoming` of the add dialog's own window: what is dropped there is for this computer.
+    pub fn take_here(&mut self, items: &[String], cx: &mut Context<Self>) {
+        let was = std::mem::replace(&mut self.main.here, true);
+        self.take_incoming(items, cx);
         self.main.here = was;
     }
 

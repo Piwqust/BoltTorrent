@@ -1020,6 +1020,27 @@ fn what_waits_for_a_sign_in_comes_back_when_the_page_is_closed(cx: &mut TestAppC
     }
 }
 
+/// This computer's dialog stands in a window of its own when a main server is chosen: what is added in the
+/// main window goes there, what is dropped on that dialog stays in it.
+#[gpui_kit::test]
+fn a_dialog_in_its_own_window_keeps_nothing_from_the_main_server(cx: &mut TestAppContext) {
+    let mut w = super::add_window::with_windows(cx, Look::Tablo);
+    w.work_elsewhere();
+    w.launched(&[MAGNET_A]);
+    assert!(w.read(|m| m.adding.gate.is_some() && m.adding.apart));
+    w.update_model(|m, cx| m.set_main_server(Some("demo-box".into()), cx));
+    w.update_model(|m, cx| {
+        let found = crate::api::Source::Magnet(MAGNET_B.into());
+        crate::views::dialogs::quick::add_now(m, vec![found], cx)
+    });
+    w.frames(3);
+    assert_eq!(w.in_dialog(), [MAGNET_B]);
+    assert!(w.read(|m| m.adding.sought.is_empty() && m.adding.inbox.is_empty()), "not to this computer");
+    w.update_model(|m, cx| m.take_here(&["D:\\new\\dropped.torrent".to_owned()], cx));
+    assert_eq!(w.in_dialog(), [MAGNET_B]);
+    assert_eq!(w.read(|m| m.adding.inbox.len()), 1);
+}
+
 /// One link through all that can come between: it is in one place at every moment, and is sent once.
 #[gpui_kit::test]
 fn a_link_for_the_main_server_is_never_lost_and_never_sent_twice(cx: &mut TestAppContext) {
