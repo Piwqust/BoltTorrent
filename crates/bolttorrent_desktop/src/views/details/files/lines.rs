@@ -62,11 +62,12 @@ impl DetailsView {
         let Ticked {
             files,
             on,
-            size,
+            size: ticked,
             have,
             left,
             ..
         } = sums;
+        let size = sums.shown_size();
         let all_on = on == files;
         let some_on = on > 0;
         let (id, id_tick) = (node.id.clone(), node.id.clone());
@@ -180,18 +181,25 @@ impl DetailsView {
         } else {
             name.flex_1().into_any_element()
         };
-        let share = (size > 0).then(|| have as f64 / size as f64);
+        let share = (ticked > 0).then(|| have as f64 / ticked as f64);
         // Issue #9: while the check has not told of all its files, where it is with them.
         let progress = sums.progress(some_on || !tc.editable);
         let in_check = matches!(progress, Progress::Waiting | Progress::Checking(_));
-        let check_tip = match progress {
-            Progress::Waiting => Some(L(
-                "Waiting: the check of the files has not come to all of them yet",
-                "Ждёт: проверка файлов ещё не дошла до всех его файлов",
-            )),
-            Progress::Checking(_) => Some(L(
-                "The check of the files reads them now",
-                "Проверка файлов читает их сейчас",
+        let tip = match progress {
+            Progress::Waiting => Some(
+                L(
+                    "Waiting: the check of the files has not come to all of them yet",
+                    "Ждёт: проверка файлов ещё не дошла до всех его файлов",
+                )
+                .to_owned(),
+            ),
+            Progress::Checking(_) => {
+                Some(L("The check of the files reads them now", "Проверка файлов читает их сейчас").to_owned())
+            }
+            Progress::Kept(s) => Some(Lf!(
+                "{share} of these files is on the disk. None of them is ticked, so they are not downloaded",
+                "На\u{a0}диске есть {share} этих файлов. Ни\u{a0}один не\u{a0}отмечен, и\u{a0}они не\u{a0}скачиваются",
+                share = percent(s),
             )),
             _ => None,
         };
@@ -229,7 +237,7 @@ impl DetailsView {
                         .child(progress_cell(
                             format!("ft-dp-{}", node.id),
                             progress,
-                            check_tip.map(str::to_owned),
+                            tip,
                             p,
                         )),
                 )
@@ -263,7 +271,7 @@ impl DetailsView {
                 .child(progress_cell(
                     format!("ft-dp-{}", node.id),
                     progress,
-                    check_tip.map(str::to_owned),
+                    tip,
                     p,
                 ))
                 .into_any_element()
@@ -271,15 +279,15 @@ impl DetailsView {
             // The cells of a file's line, so the header's columns stand over the folder's sums
             // too: how far, the actions' place (empty), the size and what is left.
             let id = format!("ft-dp-{}", node.id);
-            let bar = if in_check {
-                Some(classic_cell(id, progress, tc.done_w, p).tooltip(ui::tip(check_tip.unwrap_or_default())))
+            let bar = if in_check || matches!(progress, Progress::Kept(_)) {
+                Some(classic_cell(id, progress, tc.done_w, p).tooltip(ui::tip(tip.unwrap_or_default())))
             } else {
                 share.filter(|_| some_on || !tc.editable).map(|s| {
                     div()
                         .id(SharedString::from(id))
                         .flex_shrink_0()
                         .w(px(tc.done_w))
-                        .child(classic_bar(s, tc.done_w, if s >= 1. { p.k } else { p.text }, p))
+                        .child(classic_bar(s, tc.done_w, if s >= 1. { p.k } else { p.text }, p.text_2, p))
                         .tooltip(ui::tip(percent(s)))
                 })
             };
@@ -407,12 +415,17 @@ impl DetailsView {
                     .debug_selector(move || format!("ft-gone-{idx}"))
                     .tooltip(ui::tip(deleted_words())),
             ),
-            None => share.filter(|_| on).map(|s| {
+            None if !on => tc.row(idx).and_then(kept_share).map(|s| {
+                classic_cell(format!("ft-p-{idx}"), Progress::Kept(s), tc.done_w, p)
+                    .debug_selector(move || format!("ft-kept-{idx}"))
+                    .tooltip(ui::tip(kept_words(s)))
+            }),
+            None => share.map(|s| {
                 div()
                     .id(SharedString::from(format!("ft-p-{idx}")))
                     .flex_shrink_0()
                     .w(px(tc.done_w))
-                    .child(classic_bar(s, tc.done_w, if s >= 1. { p.k } else { p.text }, p))
+                    .child(classic_bar(s, tc.done_w, if s >= 1. { p.k } else { p.text }, p.text_2, p))
                     .tooltip(ui::tip(percent(s)))
             }),
         };
@@ -565,7 +578,8 @@ impl DetailsView {
             )
             .on_hover(self.hover_listener(key.clone(), cx))
             .on_key_up(self.tab_listener(key, cx));
-        let progress = file_progress(tc.row(idx), on || !tc.editable || tc.chosen_check);
+        let is_asked = tc.chosen_check && tc.row(idx).is_some_and(|r| r.check.is_some());
+        let progress = file_progress(tc.row(idx), on || !tc.editable || is_asked);
         let tip = tc
             .row(idx)
             .and_then(|r| r.check.map(|c| check_words(c, r)).or_else(|| found_hint(r)));

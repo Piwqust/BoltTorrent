@@ -13,6 +13,8 @@ items into the signed update file. -->
   drive may really be away, nothing is taken for deleted, as before
 - **Delete unticked** looks at the disk when you click it. When nothing of these files is there any more, it says so at once and goes, without a question
   about files that are not there
+- On the **Files** tab an unticked file shows how much of it is still on the disk, in a quieter colour than the files you download, so you can see what takes
+  room. A folder with nothing ticked shows it for all its files, and sorting by **Done** goes by it. The Web UI shows the same
 
 ## 2.9.5 — 2027-01-01
 

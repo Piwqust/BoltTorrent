@@ -54,11 +54,12 @@ fn folders_add_up_what_is_ticked_in_them() {
     // The third file has high priority.
     let one = |i: u32| {
         let f = rows.iter().find(|f| f.index == i)?;
-        Some((f.length, f.have_bytes, i == 3, None))
+        Some((f.length, f.have_bytes, i == 3, None, 0))
     };
     let mut sums = HashMap::new();
     FileTree::add_up(&t.top, &one, &BTreeSet::from([1, 3]), &mut sums);
     let sum = |files, on, size, have, high, left| Ticked {
+        all: files as u64 * 10,
         files,
         on,
         size,
@@ -107,7 +108,7 @@ fn a_folder_in_a_check_says_where_the_check_is() {
     let t = FileTree::new(&rows);
     let extras = t.top.dirs[0].id.clone();
     let sums_with = |checks: [Option<FileCheck>; 3], sel: &[u32]| {
-        let of = |i: u32| Some((10, 10, false, checks[i as usize - 1]));
+        let of = |i: u32| Some((10, 10, false, checks[i as usize - 1], 0));
         let mut sums = HashMap::new();
         FileTree::add_up(&t.top, &of, &sel.iter().copied().collect(), &mut sums);
         sums
@@ -136,11 +137,10 @@ fn a_folder_in_a_check_says_where_the_check_is() {
 /// Round 13, «Файлы» in one line: a bar only where something is left to download.
 #[test]
 fn a_line_ends_with_a_bar_only_while_something_is_left() {
-    assert_eq!(progress_of(Some(0.07), true), Progress::Part(0.07));
-    assert_eq!(progress_of(Some(0.), true), Progress::Part(0.));
-    assert_eq!(progress_of(Some(1.), true), Progress::Done);
-    assert_eq!(progress_of(Some(0.5), false), Progress::Skipped);
-    assert_eq!(progress_of(None, true), Progress::Unknown);
+    assert_eq!(progress_of(Some(0.07)), Progress::Part(0.07));
+    assert_eq!(progress_of(Some(0.)), Progress::Part(0.));
+    assert_eq!(progress_of(Some(1.)), Progress::Done);
+    assert_eq!(progress_of(None), Progress::Unknown);
     // The line's controls stay while its priority's choices are open or leaving.
     assert!(file_line_hot(true, None, None, 3));
     assert!(!file_line_hot(false, None, None, 3));
@@ -184,6 +184,62 @@ fn a_line_in_a_check_says_where_the_check_is_with_its_file() {
     // What is left is not said before the check has read the file.
     assert!(unknown_yet(Some(FileCheck::Waiting)) && unknown_yet(Some(reading)));
     assert!(!unknown_yet(Some(read)) && !unknown_yet(None));
+}
+
+/// Issue #217: what is not ticked says quietly how much of it is on the disk, and goes by that in the order; nothing
+/// when nothing is, when only its ends are kept apart, when it was deleted or the check has not come to it. Of a folder
+/// the line tells of all its files when none is ticked.
+#[test]
+fn what_is_not_ticked_says_what_is_on_the_disk() {
+    let row = |i: u32, have| FileRow {
+        index: i,
+        path: vec!["Show".into(), if i < 2 { "Extras" } else { "Subs" }.into(), format!("{i}.mkv")],
+        length: 200,
+        have_bytes: have,
+        included: false,
+        priority: Priority::Skip,
+        folder: None,
+        check: None,
+        deleted: false,
+        apart: false,
+        found: None,
+    };
+    let of = |f: &FileRow| {
+        let (shown, order) = (file_progress(Some(f), false), Facts::of_file(Some(f), false).done);
+        assert_eq!(order, if let Progress::Kept(s) = shown { Some(s) } else { None }, "{shown:?}");
+        shown
+    };
+    assert_eq!(of(&row(0, 200)), Progress::Kept(1.));
+    assert_eq!(of(&row(0, 72)), Progress::Kept(0.36));
+    assert_eq!(of(&row(0, 0)), Progress::Skipped);
+    assert_eq!(of(&FileRow { apart: true, ..row(0, 72) }), Progress::Skipped);
+    assert_eq!(of(&FileRow { deleted: true, ..row(0, 72) }), Progress::Deleted);
+    assert_eq!(of(&FileRow { check: Some(FileCheck::Waiting), ..row(0, 72) }), Progress::Skipped);
+    assert_eq!(of(&FileRow { length: 0, ..row(0, 0) }), Progress::Skipped);
+    assert_eq!(file_progress(Some(&row(0, 72)), true), Progress::Part(0.36), "ticked it is a download");
+
+    let rows = [row(0, 200), row(1, 0), row(2, 0), FileRow { apart: true, ..row(3, 50) }];
+    let t = FileTree::new(&rows);
+    let sums = |sel: &[u32]| {
+        let of = |i: u32| {
+            let f = &rows[i as usize];
+            Some((f.length, f.have_bytes, false, None, kept_share(f).map_or(0, |_| f.have_bytes)))
+        };
+        let mut sums = HashMap::new();
+        FileTree::add_up(&t.top, &of, &sel.iter().copied().collect(), &mut sums);
+        sums
+    };
+    let (extras, subs) = (&t.top.dirs[0].id, &t.top.dirs[1].id);
+    let none = sums(&[]);
+    assert_eq!(none[extras].progress(false), Progress::Kept(0.5));
+    assert_eq!((none[extras].shown_size(), none[extras].facts().done), (400, Some(0.5)));
+    assert_eq!((none[extras].facts().priority, none[extras].facts().left), (0, 0));
+    assert_eq!((none[subs].progress(false), none[subs].shown_size()), (Progress::Skipped, 0));
+    assert_eq!(none[subs].facts().done, None);
+    assert_eq!(none[&t.top.id].progress(false), Progress::Kept(0.25));
+    // With one ticked a folder's line is about what is ticked, as ever.
+    let one = sums(&[1]);
+    assert_eq!((one[extras].progress(true), one[extras].shown_size()), (Progress::Part(0.), 200));
 }
 
 /// Issue #8: another order is taken at once; new progress moves the lines at most every five

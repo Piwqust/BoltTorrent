@@ -123,6 +123,7 @@ In `torrents/files`:
 | `bolttorrent_check` | while the files are checked: `waiting`, `checking`, `checked` or `unreadable` |
 | `bolttorrent_checked` | what a check of chosen files found, see [Files](#files) |
 | `bolttorrent_deleted` | `true` for a file deleted from the disk while the rest is seeded |
+| `bolttorrent_apart` | `true` for a file left out of which only the parts its neighbours need are kept, in a folder of their own. `progress` counts them |
 
 ### Files
 

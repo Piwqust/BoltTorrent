@@ -140,6 +140,7 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
   reading only, and nothing in the old folder is touched
 - Delete some files of a torrent from the disk and go on seeding the rest: from a file's menu, or with **Delete unticked**
   over the list, which is there while unticked files are still on the disk. **Apply and delete…** unticks and deletes in one step.
+  An unticked file shows how much of it is still there.
   When all of them are deleted, the torrent stays in the list with its category, tags and history
 - From a file's menu on the Files tab, **Show in folder** opens the file manager with that file selected. A folder has **Open folder**
 - Check a whole torrent again (**Check files** over the list does it too), or only the files you pick: one film of a huge torrent is checked

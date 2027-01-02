@@ -40,17 +40,19 @@ use crate::{
 use super::{
     DetailsView, OnPick, Popup,
     check_files::picked_line,
+    delete_files::is_there,
     file_sort::{self, Facts},
     ui::{self, Variant, button, check_box, icon, icon_button},
 };
 
 pub(in crate::views::details) use tree::FileTree;
 pub(super) use bar::HeadRoom;
+pub(super) use cells::kept_share;
 use tree::{Line, Ticked, TreeCtx};
 use lines::{file_share, scale};
 use cells::{
     Progress, check_cell, check_words, checking_tag, classic_bar, classic_cell, deleted_words, file_progress,
-    found_hint, high_mark, overhang, progress_cell, progress_of, reading_cell, size_cell,
+    found_hint, high_mark, kept_words, overhang, progress_cell, progress_of, reading_cell, size_cell,
     unknown_yet,
 };
 

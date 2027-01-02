@@ -811,6 +811,23 @@ const checks = {
     assert.deepEqual(shares, ["93 %", "проверяется", "ждёт", "не читается", "100 %"]);
   },
 
+  // Issue #217: a file left out says how much of it is on the disk, but not what is kept apart of it for its neighbours.
+  async "a file left out says what is on the disk"() {
+    const p = page({ h1: torrent("Show", { hash: "h1" }) });
+    await p.settle();
+    p.server.files = [
+      { index: 0, name: "a.mkv", size: 10, progress: 1, priority: 1 },
+      { index: 1, name: "b.mkv", size: 10, progress: 0.36, priority: 0 },
+      { index: 2, name: "c.mkv", size: 10, progress: 0.02, priority: 0, bolttorrent_apart: true },
+      { index: 3, name: "d.mkv", size: 10, progress: 0, priority: 0, bolttorrent_deleted: true },
+    ];
+    p.js("S.tab = 'files'");
+    p.choose("h1");
+    await p.settle();
+    const shares = p.body.querySelectorAll(".sheet1 tr").slice(1).map((r) => r.children[1].textContent.replace(/\s/g, ""));
+    assert.deepEqual(shares, ["100%", "36%", "—", "—"]);
+  },
+
   // Issue #39: a stopped torrent says why it is (`stop_reason`), and its hint the whole of it; a
   // limit's hint has the numbers. «Завершены» is the filter's word for what is downloaded.
   async "a stopped torrent says why"() {

@@ -328,6 +328,22 @@ fn unticked_files_that_are_not_there_are_told_of(cx: &mut TestAppContext) {
     }
 }
 
+/// Issue #217: an unticked file says how much of it is on the disk, until it is deleted.
+#[gpui_kit::test]
+fn an_unticked_file_says_what_is_on_the_disk(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Classic);
+    files_of(&mut w, Look::Classic, sintel);
+    assert!(!w.drawn("ft-kept-1"));
+    tick(&mut w, 1);
+    assert!(w.drawn("ft-kept-1"), "as soon as the tick is off");
+    w.click_at("dt-apply");
+    w.tick_until("applied", |w| !w.drawn("dt-apply") && w.drawn("ft-kept-1"));
+    w.click_at("dt-delete-unticked");
+    asked(&mut w);
+    w.click_at("confirm-ok");
+    w.tick_until("the line says so", |w| w.drawn("ft-gone-1") && !w.drawn("ft-kept-1"));
+}
+
 /// Issue #191: when none of the files is on the disk the window says so, and a yes only marks them. Ticked ones are
 /// asked about: they are not downloaded after it.
 #[gpui_kit::test]

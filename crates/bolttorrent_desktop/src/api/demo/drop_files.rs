@@ -1,7 +1,7 @@
 //! "Delete from disk…" of single files in the demo (issue #34): what is still on the disk of a
 //! file that was unticked, which files were deleted, and the deletion itself.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::api::types::{
     DeletedFiles, EventKind, FileDeletion, FileRow, Kind, Priority, RemoveMode,
@@ -9,10 +9,10 @@ use crate::api::types::{
 
 use super::{MockTorrent, State};
 
-/// The files of a torrent that are not chosen: those still on the disk whole, and those deleted.
+/// The files of a torrent that are not chosen: how much of each is still on the disk, and those deleted.
 #[derive(Clone, Default)]
 pub(super) struct Dropped {
-    left: HashSet<u32>,
+    left: HashMap<u32, u64>,
     gone: HashSet<u32>,
 }
 
@@ -24,6 +24,20 @@ pub(super) fn set(st: &mut State) {
         let only = (0..t.files.len() as u32).filter(|i| ![1, 2, 4].contains(i)).collect();
         t.choosing(&only);
         t.only = Some(only);
+        // It was unticked before all of it was here.
+        t.dropped.left.insert(4, t.files[4].length * 36 / 100);
+    }
+    let sounds = st.torrents.iter_mut().find(|t| t.t.name.starts_with("Freesound"));
+    if let Some(t) = sounds {
+        let is_out = |i: &u32| t.files[*i as usize].path.iter().any(|name| name == "CD1");
+        let (out, only): (Vec<u32>, Vec<u32>) = (0..t.files.len() as u32).partition(is_out);
+        let only = only.into_iter().collect();
+        t.choosing(&only);
+        t.only = Some(only);
+        // All here but the last two.
+        for i in out.iter().rev().skip(2) {
+            t.dropped.left.insert(*i, t.files[*i as usize].length);
+        }
     }
 }
 
@@ -40,7 +54,7 @@ impl MockTorrent {
                 self.dropped.left.remove(&i);
                 self.dropped.gone.remove(&i);
             } else if self.t.finished && self.chosen(i) {
-                self.dropped.left.insert(i);
+                self.dropped.left.insert(i, self.files[i as usize].length);
             }
         }
     }
@@ -51,11 +65,7 @@ impl MockTorrent {
 
     /// How much of a file that is not chosen lies on the disk.
     pub(super) fn left_of(&self, i: u32) -> u64 {
-        if self.dropped.left.contains(&i) {
-            self.files[i as usize].length
-        } else {
-            0
-        }
+        self.dropped.left.get(&i).copied().unwrap_or(0)
     }
 }
 
@@ -109,7 +119,7 @@ impl State {
             .collect();
         self.set_files(h, stay)?;
         let t = self.find(h)?;
-        t.dropped.left.retain(|i| !gone.contains(i));
+        t.dropped.left.retain(|i, _| !gone.contains(i));
         t.dropped.gone.extend(&gone);
         if let Some((_, had)) = t.before_none.as_deref_mut() {
             let all = 0..t.files.len() as u32;

@@ -58,6 +58,9 @@ pub(super) struct Ticked {
     pub(super) left: u64,
     pub(super) waiting: usize,
     pub(super) reading: usize,
+    /// The sizes of all its files, and how much of those not ticked is on the disk (issue #217).
+    pub(super) all: u64,
+    pub(super) kept: u64,
 }
 
 impl Ticked {
@@ -66,13 +69,13 @@ impl Ticked {
     /// none yet).
     pub(super) fn progress(&self, on: bool) -> Progress {
         if !on {
-            Progress::Skipped
+            self.kept_share().map_or(Progress::Skipped, Progress::Kept)
         } else if self.reading > 0 {
             Progress::Checking(None)
         } else if self.waiting > 0 {
             Progress::Waiting
         } else {
-            progress_of((self.size > 0).then(|| self.have as f64 / self.size as f64), true)
+            progress_of((self.size > 0).then(|| self.have as f64 / self.size as f64))
         }
     }
 
@@ -81,11 +84,21 @@ impl Ticked {
         self.waiting + self.reading > 0
     }
 
+    /// None of its files is ticked, and so much of them all is on the disk: its line tells of them all then.
+    fn kept_share(&self) -> Option<f64> {
+        (self.on == 0 && self.kept > 0 && self.all > 0).then(|| self.kept as f64 / self.all as f64)
+    }
+
+    /// The size on the folder's line: of its ticked files, or of them all (`kept_share`).
+    pub(super) fn shown_size(&self) -> u64 {
+        if self.kept_share().is_some() { self.all } else { self.size }
+    }
+
     /// What the folder's line shows, for its order among its neighbours.
     pub(super) fn facts(&self) -> Facts {
         Facts {
-            size: self.size,
-            done: (self.size > 0).then(|| self.have as f64 / self.size as f64),
+            size: self.shown_size(),
+            done: self.kept_share().or((self.size > 0).then(|| self.have as f64 / self.size as f64)),
             priority: match (self.on, self.high) {
                 (0, _) => 0,
                 (_, 0) => 1,
@@ -147,9 +160,15 @@ impl FileTree {
             files: node.files.len(),
             ..Ticked::default()
         };
-        for f in node.files.iter().filter(|f| sel.contains(&f.index)) {
+        for f in &node.files {
+            let found = row(f.index);
+            sum.all += found.map_or(0, |(length, ..)| length);
+            if !sel.contains(&f.index) {
+                sum.kept += found.map_or(0, |(.., kept)| kept);
+                continue;
+            }
             sum.on += 1;
-            if let Some((length, have, high, check)) = row(f.index) {
+            if let Some((length, have, high, check, _)) = found {
                 sum.size += length;
                 sum.have += have;
                 sum.high += usize::from(high);
@@ -171,15 +190,17 @@ impl FileTree {
             sum.left += x.left;
             sum.waiting += x.waiting;
             sum.reading += x.reading;
+            sum.all += x.all;
+            sum.kept += x.kept;
         }
         out.insert(node.id.clone(), sum);
         sum
     }
 }
 
-/// A file's size, how much of it is here, whether it has high priority, and where the check of
-/// the files is with it.
-type FileRowSize = (u64, u64, bool, Option<FileCheck>);
+/// A file's size, how much of it is here, whether it has high priority, where the check of
+/// the files is with it, and how much of it is on the disk when it is not ticked.
+type FileRowSize = (u64, u64, bool, Option<FileCheck>, u64);
 
 /// One line of the tree as it is unfolded now, or a file the filter found.
 pub(super) enum Line<'a> {
@@ -282,7 +303,8 @@ impl DetailsView {
         if tree.sums.is_none() {
             let row = |i: u32| {
                 let f = tree.at.get(&i).and_then(|i| rows.get(*i))?;
-                Some((f.length, f.have_bytes, f.priority == Priority::High, f.check))
+                let kept = kept_share(f).map_or(0, |_| f.have_bytes.min(f.length));
+                Some((f.length, f.have_bytes, f.priority == Priority::High, f.check, kept))
             };
             let mut sums = HashMap::new();
             FileTree::add_up(&tree.top, &row, sel, &mut sums);

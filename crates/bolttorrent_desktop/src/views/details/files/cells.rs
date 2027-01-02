@@ -7,6 +7,8 @@ use super::*;
 pub(super) enum Progress {
     /// Unticked: it is not downloaded.
     Skipped,
+    /// Unticked too, and so much of it lies on the disk (issue #217).
+    Kept(f64),
     /// "Delete from disk…" took it (issue #34), and it is not ticked again.
     Deleted,
     /// The engine said nothing (or the file is empty).
@@ -31,9 +33,15 @@ pub(super) enum Progress {
     Missing,
 }
 
-pub(super) fn progress_of(share: Option<f64>, on: bool) -> Progress {
+/// How much of a file that is not ticked lies on the disk under its name; None when nothing does, as far as the list
+/// knows, or the check has not come to it. What is kept of it apart, for its neighbours, is no part of it.
+pub(in crate::views::details) fn kept_share(f: &FileRow) -> Option<f64> {
+    let is_known = is_there(f) && f.length > 0 && !unknown_yet(f.check);
+    is_known.then(|| (f.have_bytes as f64 / f.length as f64).min(1.))
+}
+
+pub(super) fn progress_of(share: Option<f64>) -> Progress {
     match share {
-        _ if !on => Progress::Skipped,
         None => Progress::Unknown,
         Some(s) if s >= 1. => Progress::Done,
         Some(s) => Progress::Part(s),
@@ -52,20 +60,20 @@ pub(super) fn file_progress(f: Option<&FileRow>, on: bool) -> Progress {
             FileVerdict::Longer { extra } => Progress::Longer(extra),
             FileVerdict::Unsure => Progress::Unsure,
             FileVerdict::Damaged => Progress::Damaged,
-            FileVerdict::Part => progress_of(file_share(f), true),
+            FileVerdict::Part => progress_of(file_share(f)),
             FileVerdict::Missing => Progress::Missing,
             FileVerdict::Unreadable => Progress::Unreadable,
         };
     }
     match check {
         _ if !on && f.is_some_and(|f| f.deleted) => Progress::Deleted,
-        Some(_) if !on => Progress::Skipped,
+        _ if !on => f.and_then(kept_share).map_or(Progress::Skipped, Progress::Kept),
         Some(FileCheck::Waiting) => Progress::Waiting,
         Some(FileCheck::Reading { checked }) => Progress::Checking(
             checked.and_then(|n| f.filter(|f| f.length > 0).map(|f| n as f64 / f.length as f64)),
         ),
         Some(FileCheck::Checked { unreadable: true }) => Progress::Unreadable,
-        Some(FileCheck::Checked { .. }) | None => progress_of(file_share(f), on),
+        Some(FileCheck::Checked { .. }) | None => progress_of(file_share(f)),
     }
 }
 
@@ -90,6 +98,15 @@ pub(super) fn deleted_words() -> &'static str {
     L(
         "Deleted from the disk. Tick it to download it again",
         "Удалён с\u{a0}диска. Отметьте файл, чтобы скачать его снова",
+    )
+}
+
+/// What the quiet share of a file that is not ticked means.
+pub(super) fn kept_words(share: f64) -> String {
+    Lf!(
+        "{share} of it is on the disk. It is not ticked, so it is not downloaded",
+        "На\u{a0}диске есть {share} файла. Он не\u{a0}отмечен и\u{a0}не\u{a0}скачивается",
+        share = percent(share),
     )
 }
 
@@ -163,7 +180,7 @@ pub(super) fn check_cell(idx: u32, c: FileCheck, f: &FileRow, w: f32, p: &Palett
 }
 
 /// Classic's bar of how far a file is in a cell `w` wide, with the percent where that has a place.
-pub(super) fn classic_bar(s: f64, w: f32, fill: gpui_kit::Hsla, p: &Palette) -> Div {
+pub(super) fn classic_bar(s: f64, w: f32, fill: gpui_kit::Hsla, words: gpui_kit::Hsla, p: &Palette) -> Div {
     let bar = crate::views::tablo::meters::meter(s as f32, 4., fill, p.piece_miss).w_full();
     div().w_full().row(8.).child(div().rest().child(bar)).when(w >= bar_and_percent_w() - 0.5, |d| {
         d.child(
@@ -176,7 +193,7 @@ pub(super) fn classic_bar(s: f64, w: f32, fill: gpui_kit::Hsla, p: &Palette) -> 
                 .text_size(crate::theme::fs(11.5))
                 .font_weight(FontWeight::NORMAL)
                 .font_features(crate::theme::tnum())
-                .text_color(p.text_2)
+                .text_color(words)
                 .child(percent(s)),
         )
     })
@@ -193,7 +210,7 @@ pub(super) fn classic_cell(id: String, progress: Progress, w: f32, p: &Palette) 
         .overflow_hidden()
         .text_size(crate::theme::fs(11.5))
         .font_weight(FontWeight::NORMAL);
-    let bar = |s: f64, fill| classic_bar(s, w, fill, p);
+    let bar = |s: f64, fill| classic_bar(s, w, fill, p.text_2, p);
     match progress {
         Progress::Waiting => cell.text_color(p.text_3).child(L("waiting", "ждёт")),
         Progress::Checking(Some(s)) => cell.child(bar(s, p.amber)),
@@ -201,6 +218,7 @@ pub(super) fn classic_cell(id: String, progress: Progress, w: f32, p: &Palette) 
         Progress::Unreadable => cell.text_color(p.red).child(L("unreadable", "не читается")),
         Progress::Done => cell.child(bar(1., p.k)),
         Progress::Part(s) => cell.child(bar(s, p.text)),
+        Progress::Kept(s) => cell.child(classic_bar(s, w, p.text_3, p.text_3, p)),
         Progress::Deleted => cell.text_color(p.text_3).child(L("deleted", "удалён")),
         Progress::Skipped | Progress::Unknown => cell,
         Progress::Longer(_) | Progress::Unsure | Progress::Damaged | Progress::Missing => {
@@ -212,7 +230,7 @@ pub(super) fn classic_cell(id: String, progress: Progress, w: f32, p: &Palette) 
 
 /// The end of a compact line, one width in every line so the sizes stand in one column: a
 /// 34 px bar and the percent only where something is left to download, a faint tick once all
-/// is here, «не качаем» for what is unticked. While the files are checked: «ждёт», an amber bar
+/// is here, «не качаем» for what is unticked, or quietly how much of it is on the disk. While the files are checked: «ждёт», an amber bar
 /// and percent of what the check read, «не читается». `tip` says it in words.
 pub(super) fn progress_cell(
     id: String,
@@ -252,6 +270,7 @@ pub(super) fn progress_cell(
     };
     let (cell, said) = match progress {
         Progress::Skipped => (cell.text_color(p.text_3).child(L("skipped", "не качаем")), None),
+        Progress::Kept(s) => (bar_and_pct(cell.text_color(p.text_3), s, p.text_3), Some(kept_words(s))),
         Progress::Deleted => (
             cell.text_color(p.text_3).child(L("deleted", "удалён")),
             Some(deleted_words().to_owned()),

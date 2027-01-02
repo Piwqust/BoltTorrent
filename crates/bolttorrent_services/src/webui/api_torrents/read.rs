@@ -287,6 +287,10 @@ pub(super) fn files(ctx: &Ctx) -> ApiResult {
         if f.deleted {
             file["bolttorrent_deleted"] = json!(true);
         }
+        // Not downloaded, and only what its neighbours need of it is kept, in a folder of its own: no file to open.
+        if f.apart {
+            file["bolttorrent_apart"] = json!(true);
+        }
         // What a check of chosen files found of it (issue #42).
         if let Some(found) = &f.found {
             file["bolttorrent_checked"] = super::super::recheck_files::found(found);
