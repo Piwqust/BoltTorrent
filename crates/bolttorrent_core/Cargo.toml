@@ -21,6 +21,7 @@ toml = "0.9"
 tracing.workspace = true
 parking_lot.workspace = true
 url.workspace = true
+base64.workspace = true
 # Only for a local indexer's .torrent links (the session's client would send them through a
 # proxy: the one Intake is set to use, or HTTP_PROXY).
 reqwest = { workspace = true, features = ["default-tls"] }

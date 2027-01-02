@@ -210,6 +210,48 @@ fn a_copied_request_brings_its_sign_in(cx: &mut TestAppContext) {
     }
 }
 
+/// Issue #226: what was pasted and refused, and a link that was looked at, are gone with their dialogs. The host that is
+/// shown is the one that is asked.
+#[gpui_kit::test]
+fn a_closed_dialog_keeps_no_sign_in(cx: &mut TestAppContext) {
+    const CUT: &str = "curl 'https://members.example.com/a.zip' -b 'sid=geheim";
+    let mut w = demo(cx, Look::Tablo);
+    let view = w.cx.update(|window, cx| {
+        let root = window.root::<gpui_kit::base::Root>().flatten().expect("the root");
+        root.read(cx).view().clone().downcast::<crate::app::AppView>().expect("the app").read(cx).new_link_view()
+    });
+    w.update_model(|m, cx| m.open_links(Some(String::new()), cx));
+    w.frames(3);
+    w.clip(CUT);
+    w.keys("ctrl-v");
+    w.frames(2);
+    let boxed = w.box_in_focus().expect("it stays to be put right");
+    assert!(boxed.value(&mut w.cx).contains("geheim"));
+    w.update_model(|m, cx| m.open_gate(None, cx));
+    w.tick_until("the box is empty", |w| boxed.value(&mut w.cx).is_empty());
+
+    let t = named(&mut w, "old-drivers");
+    for (pasted, host) in [
+        (CUT, None),
+        ("https://me:geheim@mirror.example.com/drivers.zip", Some("nl-host-mirror.example.com")),
+        ("https://mirror.example.com\\@good.example/drivers.zip", Some("nl-host-mirror.example.com")),
+    ] {
+        w.update_model(|m, cx| m.ask_new_link(Some(t.info_hash.clone()), cx));
+        w.frames(3);
+        w.clip(pasted);
+        w.keys("ctrl-v");
+        if let Some(host) = host {
+            w.tick_until("it is known", |w| w.drawn("nl-says"));
+            assert!(w.drawn(host), "{pasted}");
+            assert_eq!(w.drawn("nl-sign-in"), pasted.contains("geheim"));
+        }
+        w.frames(2);
+        assert!(w.cx.update(|_, cx| view.read(cx).holds_a_link(cx)));
+        w.update_model(|m, cx| m.ask_new_link(None, cx));
+        w.tick_until("nothing is left of it", |w| w.cx.update(|_, cx| !view.read(cx).holds_a_link(cx)));
+    }
+}
+
 /// Issue #226: the details say how many connections bring a file, and their number is set among the settings of the queue.
 #[gpui_kit::test]
 fn several_connections_are_chosen_and_told(cx: &mut TestAppContext) {

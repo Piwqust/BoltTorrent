@@ -9,10 +9,16 @@
 //!
 //! What is somebody's sign-in stays in memory ([`SignIn`]): it has no way into a file, and a text made of it says
 //! nothing. It goes to the server it was copied for and to no other, whatever a redirect says.
+//!
+//! A name and a password in an address (`https://name:password@host/`) are such a sign-in too, in a copied request
+//! and in an ordinary link: they are taken out of it, and the address is kept without them.
 
 use std::{fmt, sync::Arc};
 
+use base64::Engine as _;
 use reqwest::header::{self, HeaderMap, HeaderValue};
+
+use crate::direct::unescape_bytes;
 
 /// Longer than any request a browser makes.
 const LONGEST: usize = 256 << 10;
@@ -79,9 +85,14 @@ impl SignedLink {
     }
 }
 
+/// An ordinary link; a name and a password in its address become its sign-in.
 impl From<&str> for SignedLink {
     fn from(url: &str) -> Self {
-        Self { url: url.to_owned(), sign_in: SignIn::default() }
+        let Some((url, password)) = apart(url) else {
+            return Self { url: url.to_owned(), sign_in: SignIn::default() };
+        };
+        let parts = Parts { origin: url.origin(), cookies: None, password: Some(password), referrer: None, browser: None };
+        Self { url: url.into(), sign_in: SignIn(Some(Arc::new(parts))) }
     }
 }
 
@@ -89,6 +100,22 @@ impl From<&String> for SignedLink {
     fn from(url: &String) -> Self {
         url.as_str().into()
     }
+}
+
+/// The address without the name and the password in it, and what they are in a header; None: it has none.
+fn apart(link: &str) -> Option<(url::Url, HeaderValue)> {
+    let mut url = url::Url::parse(link).ok().filter(|u| link.contains('@') && matches!(u.scheme(), "http" | "https"))?;
+    if url.username().is_empty() && url.password().is_none() {
+        return None;
+    }
+    let mut pair = unescape_bytes(url.username());
+    pair.push(b':');
+    pair.extend(unescape_bytes(url.password().unwrap_or_default()));
+    let mut password = HeaderValue::from_str(&format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(pair))).ok()?;
+    password.set_sensitive(true);
+    url.set_username("").ok()?;
+    url.set_password(None).ok()?;
+    Some((url, password))
 }
 
 /// Why a copied request cannot be used.
@@ -203,7 +230,7 @@ fn read(text: &str) -> Result<SignedLink, CopiedTrouble> {
         }
         url = Some(address);
     }
-    let url = url.ok_or(NoAddress)?;
+    let mut url = url.ok_or(NoAddress)?;
     let parsed = url::Url::parse(&url).ok().filter(|u| u.has_host()).ok_or(NoAddress)?;
     // A header is one line: nothing in it may begin another.
     let header = |text: &str| {
@@ -212,7 +239,11 @@ fn read(text: &str) -> Result<SignedLink, CopiedTrouble> {
         Ok(v)
     };
     let cookies = (!cookies.is_empty()).then(|| header(&cookies.join("; "))).transpose()?;
-    let password = password.map(|p| header(&p)).transpose()?;
+    let mut password = password.map(|p| header(&p)).transpose()?;
+    if let Some((bare, typed)) = apart(&url) {
+        url = bare.into();
+        password.get_or_insert(typed);
+    }
     // As a browser does: a page over https is not named to a server without it.
     let named = referrer.filter(|r| is_web(r) && (parsed.scheme() == "https" || !starts(r, "https://")));
     let referrer = named.and_then(|r| header(&r).ok());
@@ -458,6 +489,35 @@ mod tests {
         assert!(l.sign_in.is_empty(), "a page over https is not named without it");
         assert_eq!(own(&link("curl 'https://h.example/a' -b 'имя=значение'")), pairs(&[("cookie", "имя=значение")]));
         assert_eq!(own(&link(r"curl 'https://h.example/a' -b $'n=\ud83d\ude00'")), pairs(&[("cookie", "n=😀")]));
+    }
+
+    /// It is as good as the header, which goes before it, and the address is kept without it.
+    #[test]
+    fn a_password_in_the_address_is_a_sign_in() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let basic = |pair: &str| ("authorization".to_owned(), format!("Basic {}", STANDARD.encode(pair)));
+        for (address, bare, pair) in [
+            ("https://me:geheim@h.example/a?b=1#c", "https://h.example/a?b=1#c", "me:geheim"),
+            ("http://me%40corp:gehe%3Aim%D0%B9@h.example:8080/a", "http://h.example:8080/a", "me@corp:gehe:imй"),
+            ("HTTP://me:geh@eim@h.example/a", "http://h.example/a", "me:geh@eim"),
+            ("https://geheim@h.example/a", "https://h.example/a", "geheim:"),
+            ("https://:geheim@h.example/a", "https://h.example/a", ":geheim"),
+        ] {
+            let all = [link(&format!("curl '{address}'")), link(&format!("curl ^\"{address}^\"")), address.into()];
+            for l in all {
+                assert_eq!(l.url, bare);
+                assert!(l.sign_in.is_secret() && !format!("{l:?}").contains("geh"), "{l:?}");
+                assert_eq!(own(&l), [basic(pair)]);
+                assert!(sent(&l, "https://other.example/a").is_empty());
+            }
+        }
+        let l = link("curl 'https://me:geheim@h.example/a' -b 'sid=1' -H 'authorization: Basic dTpw'");
+        assert_eq!((l.url.as_str(), own(&l)), ("https://h.example/a", pairs(&[("authorization", "Basic dTpw"), ("cookie", "sid=1")])));
+        // None of these has one, and each stays as it was written.
+        for plain in ["https://H.example/a@b", "https://h.example?to=me:pw@x", "https://evil.example\\@good.example/", "magnet:?dn=me:pw@x", "C:\\me:pw@x"] {
+            let l = SignedLink::from(plain);
+            assert!(l.url == plain && l.sign_in.is_empty(), "{plain}");
+        }
     }
 
     #[test]

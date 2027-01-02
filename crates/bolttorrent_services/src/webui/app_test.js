@@ -665,6 +665,22 @@ const checks = {
     assert.equal(says("curl 'https://h.example/a' -H 'user-agent: M'"), "");
     assert.match(says("curl ^\"https://h.example/a^\" ^\n -b ^\"a=1^\""), /at h\.example goes/);
     assert.match(says("curl 'https://h.example/a' -H 'Cookie: a=1'"), /at h\.example goes/);
+    // The site that is named is the one that is asked, never one that only stands in the text.
+    for (const [said, site] of [
+      ["curl 'https://h.example:8443/a' -H 'referer: https://other.example/' -b 'a=1'", "h\\.example:8443"],
+      ["curl --url 'https://h.example/a' -b 'a=1'", "h\\.example"],
+      ["curl 'https://bank.example@evil.example/a' -b 'a=1'", "evil\\.example"],
+      ["curl 'https://evil.example\\@bank.example/a' -b 'a=1'", "evil\\.example"],
+      ["curl 'https://me:geheim@h.example/a'", "h\\.example"],
+      ["curl ^\"https://me:ge^%^40heim@h.example/a?b=1^&c=2^\" ^\n -H ^\"accept: */*^\"", "h\\.example"],
+      ["magnet:?xt=urn:btih:aa\nhttps://me:geheim@h.example/a", "h\\.example"],
+    ]) assert.match(says(said), new RegExp(`^Your sign-in at ${site} goes along`), said);
+    for (const said of [
+      "curl -H 'referer: https://bank.example/' -b 'a=1' 'https://h.example/a'", "curl -e https://bank.example/ -b 'a=1' https://h.example/a",
+      "curl -A 'x https://bank.example/' 'https://h.example/a' -b 'a=1'", "curl $'https://bank.example\\u0040evil.example/a' -b 'a=1'",
+      "curl 'https://bank.example'\\''x:geheim@evil.example/a'", "curl \"https://bank\"%\"40x:geheim@evil.example/a\"",
+    ]) assert.match(says(said), /^Your sign-in goes along with this link/, said);
+    for (const said of ["https://h.example/a?to=x@y.example", "https://h.example/a@b", "magnet:?dn=a:b@c"]) assert.equal(says(said), "", said);
     // One whose sign-in is gone asks for a new link where another would be tried again.
     p.js("S.look = 'tablo'; layout()");
     await p.click("New link…");

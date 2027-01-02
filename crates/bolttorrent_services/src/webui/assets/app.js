@@ -38,14 +38,32 @@ function fileTrouble(text, short) {
 // here it is only told from a link, and whose sign-in it has. Nothing of it is kept.
 const isCopied = (text) => /^\s*curl(\.exe)?(\s|$)/i.test(text);
 const isOtherCopy = (text) => /^\s*(invoke-webrequest|invoke-restmethod|iwr|wget|\$session)\b.*:\/\//is.test(text) || /^\s*(await\s+)?fetch\(/i.test(text);
+// Where the sign-in of a copied request goes: a browser writes the address first. Anywhere else an address may be a referrer,
+// and one that is written with escapes is not guessed at: no site is named then ("").
+function copiedHost(text) {
+  const m = text.match(/^\s*curl(?:\.exe)?\s+(?:--url\s+)?(?:(\$?')([^']*)'|(\^")((?:[^^"]|\^[^"])*)\^"|(")([^"]*)"|([^\s'"^]+))(?=\s|$)/i);
+  if (!m) return "";
+  const url = m[3] ? m[4].replace(/\^(.)/g, "$1") : m[2] ?? m[6] ?? m[7];
+  return m[1] !== "'" && url.includes("\\") ? "" : addressOf(url).host;
+}
+// The site of an address, and whether a name or a password stands in it.
+function addressOf(text) {
+  try { const u = new URL(text); if (/^https?:$/.test(u.protocol)) return { host: u.host, signed: !!(u.username || u.password) }; } catch { /* no address */ }
+  return { host: "", signed: false };
+}
+// The sites that get a sign-in by what is in the box.
+function signedAt(text) {
+  if (!isCopied(text)) return [...new Set(text.split("\n").map(addressOf).filter((a) => a.signed).map((a) => a.host))];
+  return /\s\^?["'$]*(-b|--cookie)\s|cookie:|authorization:\s*basic|https?:\/\/[^/\s?#]*@/i.test(text) ? [copiedHost(text)] : [];
+}
 function signNote() {
   const box = el("div", { class: "signs", role: "status" });
   const show = (text) => {
-    const host = isCopied(text) && /\s\^?["'$]*(-b|--cookie)\s|cookie:|authorization:\s*basic/i.test(text) && (text.match(/https?:\/\/([^/\s'"^?#]+)/i) || [])[1], l = [];
+    const hosts = signedAt(text), l = [];
     if (isOtherCopy(text)) l.push(el("p", { class: "red" }, t("copiedOther")));
-    if (host) l.push(el("p", { class: "t2" }, t("signGoes", { host })));
+    for (const host of hosts) l.push(el("p", { class: "t2" }, host ? t("signGoes", { host }) : t("signGoesThere")));
     // Typed into a page without HTTPS it goes to BoltTorrent for everybody on the way to read.
-    if (host && globalThis.isSecureContext === false) l.push(el("p", { class: "t2" }, t("signOpen")));
+    if (hosts.length && globalThis.isSecureContext === false) l.push(el("p", { class: "t2" }, t("signOpen")));
     box.replaceChildren(...l); box.hidden = !l.length;
   };
   show("");

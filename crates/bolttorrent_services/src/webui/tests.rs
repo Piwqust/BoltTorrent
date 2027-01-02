@@ -4287,6 +4287,15 @@ async fn a_copied_request_is_added_and_its_sign_in_told_to_nobody() {
     let (status, why) = t.post("torrents/add", &[("urls", &curl(""))]).await;
     assert_eq!(status, 400, "{why}");
     told.push(why);
+    // A piece of one, too.
+    for piece in ["-b 'sid=geheim'", "HTTP://me:geheim@h.example/a", "sid=geheim"] {
+        let (status, why) = t.post("torrents/add", &[("urls", piece)]).await;
+        assert_eq!(status, 409, "{why}");
+        told.push(why);
+        let (status, why) = t.post("direct/add", &[("link", &piece.replace("HTTP", "ftp"))]).await;
+        assert_eq!(status, 400, "{why}");
+        told.push(why);
+    }
     let (status, added) = t.post("direct/add", &[("link", &curl("")), ("stopped", "true")]).await;
     assert_eq!(status, 200, "{added}");
     told.push(added.clone());

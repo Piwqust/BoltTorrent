@@ -45,6 +45,11 @@ pub fn copied(text: &str) -> Option<Result<Source, &'static str>> {
     })
 }
 
+/// Whether a text may hold somebody's sign-in: a copied request, a used one or not, or a link with a password.
+pub fn has_sign_in(text: &str) -> bool {
+    copied(text).is_some() || parse_links(text).0.iter().any(|s| matches!(s, Source::Signed(_)))
+}
+
 /// What is said where such a link is shown. `hosts`: whose sign-ins they are.
 pub fn sign_in_words(hosts: &str) -> String {
     Lf!(
@@ -133,8 +138,8 @@ pub fn name_of(source: &Source) -> String {
             return file;
         }
         // "download.php" or a number says nothing; the site does.
-        let site = key.split_once("://").map_or(key, |(_, rest)| rest);
-        return site.split(['/', '?', '#']).next().unwrap_or(site).to_owned();
+        let site = bolttorrent_core::SignedLink::from(key).host();
+        return if site.is_empty() { "https://…".to_owned() } else { site };
     }
     let path = match source {
         Source::Url(_) | Source::Signed(_) => key.split(['?', '#']).next().unwrap_or(key),
@@ -346,6 +351,19 @@ mod tests {
         );
         assert_eq!(bad, vec!["hello".to_owned()]);
         assert_eq!(parse_links("  \n").0.len(), 0);
+    }
+
+    /// Issue #226: a password in an address goes the way of a copied request's sign-in.
+    #[test]
+    fn a_link_with_a_password_is_one_with_a_sign_in() {
+        let link = "https://me:geheim@x.org/get.php?id=1";
+        for source in [parse_links(link).0.remove(0), crate::model::source_of(link).unwrap()] {
+            assert_eq!((source.key(), source.signed_in_at().as_deref()), ("https://x.org/get.php?id=1", Some("x.org")));
+            assert!(!format!("{source:?} {}", name_of(&source)).contains("geheim"));
+        }
+        assert_eq!(name_of(&Source::Url(link.into())), "x.org");
+        assert_eq!(name_of(&Source::Url("https://x.org\\@good.example/".into())), "x.org", "the site that is asked");
+        assert!(has_sign_in(link) && has_sign_in("curl 'https://x.org/a") && !has_sign_in("https://x.org/a@b c"));
     }
 
     #[test]

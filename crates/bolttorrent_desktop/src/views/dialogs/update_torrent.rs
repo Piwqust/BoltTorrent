@@ -420,6 +420,11 @@ impl Render for UpdateTorrentView {
         let Some((target, at)) = self.shown.tick(target, window, cx) else {
             self.ask = None;
             self.turn += 1;
+            // Closed: nobody's sign-in stays behind.
+            (self.step, self.error) = (Step::Asks, None);
+            if let Some(link) = self.link.as_ref().filter(|l| !l.read(cx).value().is_empty()) {
+                link.update(cx, |s, cx| s.set_value("", window, cx));
+            }
             return div().into_any_element();
         };
         let step = std::mem::take(&mut self.step);

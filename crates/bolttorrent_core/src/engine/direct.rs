@@ -313,6 +313,7 @@ impl Engine {
     /// `preview_for` for somebody at the window: a link to a file that is no torrent is one to
     /// download as it is (`Preview::direct`). Rules, scripts and the Web API keep `preview_for`.
     pub fn preview_any(&self, kind: Kind, source: Source, air_folder: Option<PathBuf>) -> Answer<Preview> {
+        let source = if kind == Kind::Intake { source.signed() } else { source };
         self.run(|sh| async move {
             match sh.link_to_a_file(kind, &source).await? {
                 Some(looked) => Ok(sh.preview_direct(&looked)),
@@ -322,7 +323,10 @@ impl Engine {
     }
 
     /// `add_request`, or a direct download when that is what the link gives.
-    pub fn add_any(&self, req: AddRequest) -> Answer<String> {
+    pub fn add_any(&self, mut req: AddRequest) -> Answer<String> {
+        if req.kind == Kind::Intake {
+            req.source = req.source.signed();
+        }
         self.run(|sh| async move {
             match sh.link_to_a_file(req.kind, &req.source).await? {
                 Some(looked) => sh.add_direct(req, looked).await,
@@ -434,7 +438,7 @@ impl Shared {
     fn preview_direct(&self, looked: &Looked) -> Preview {
         let (here, free) = {
             let list = self.directs.list.lock();
-            let here = list.iter().find(|d| d.url == looked.url).map(|d| d.id.clone());
+            let here = list.iter().find(|d| d.is_from(&looked.url)).map(|d| d.id.clone());
             (here, direct::free_id(&list, &looked.url))
         };
         let Said { name, total, resumes, .. } = looked.said.clone();
@@ -492,7 +496,7 @@ impl Shared {
         .await?;
         let (id, held) = {
             let mut list = self.directs.list.lock();
-            ensure!(!list.iter().any(|d| d.url == looked.url), "This download is already in the list");
+            ensure!(!list.iter().any(|d| d.is_from(&looked.url)), "This download is already in the list");
             let ours: HashSet<String> = (list.iter())
                 .filter(|d| d.folder == folder)
                 .map(|d| d.name.to_lowercase())

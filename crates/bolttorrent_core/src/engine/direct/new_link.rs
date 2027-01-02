@@ -36,7 +36,7 @@ impl Shared {
         let list = self.directs.list.lock();
         let d = list.iter().find(|d| d.id == id).context("Torrent not found in the list")?;
         ensure!(d.finished_unix.is_none(), "The file is downloaded already");
-        ensure!(!list.iter().any(|d| d.id != id && d.url == link), "This download is already in the list");
+        ensure!(!list.iter().any(|d| d.id != id && d.is_from(link)), "This download is already in the list");
         Ok(d.clone())
     }
 
@@ -106,7 +106,7 @@ impl Shared {
         self.stop_direct(id).await;
         let done = {
             let mut list = self.directs.list.lock();
-            let taken = list.iter().any(|d| d.id != id && d.url == link);
+            let taken = list.iter().any(|d| d.id != id && d.is_from(link));
             let d = list.iter_mut().find(|d| d.id == id).context("Torrent not found in the list")?;
             // It may have become whole, or longer, while the person read what the link gives.
             let fits = Fits::of(d, &said);

@@ -191,6 +191,12 @@ impl Direct {
         self.finished_unix.is_none() && self.paused.is_none() && self.error.is_none()
     }
 
+    /// Whether `link`, which has no password in it (`SignedLink`), is where it comes from. A version up to 2.9.5
+    /// saved the address with one.
+    pub fn is_from(&self, link: &str) -> bool {
+        self.url == link || self.url.contains('@') && crate::SignedLink::from(&self.url).url == link
+    }
+
     pub fn start_over(&mut self) {
         self.have = 0;
         self.parts.clear();
@@ -388,6 +394,10 @@ fn latin_or_utf8(bytes: &[u8]) -> String {
 
 /// `%D0%BC` as the letters it stands for; None when they are no UTF-8.
 fn unescape(text: &str) -> Option<String> {
+    String::from_utf8(unescape_bytes(text)).ok()
+}
+
+pub(crate) fn unescape_bytes(text: &str) -> Vec<u8> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -401,7 +411,7 @@ fn unescape(text: &str) -> Option<String> {
             i += 1;
         }
     }
-    String::from_utf8(out).ok()
+    out
 }
 
 /// The name in a Content-Disposition: `filename*` (RFC 5987) before `filename`.
@@ -577,7 +587,7 @@ pub(crate) fn refusal(status: u16) -> (String, bool) {
 }
 
 pub(crate) const SIGN_IN_GONE: &str =
-    "The sign-in of this link was not saved and is gone. Copy the request in the browser as cURL once more and use it as the new link";
+    "The sign-in of this link was not saved and is gone. Give it once more with a new link, as the request copied in the browser as cURL or as the address with the name and password in it";
 
 pub(crate) const PAGE_NOW: &str =
     "The link opens a web page now, not the file. It may have expired or need a sign-in";

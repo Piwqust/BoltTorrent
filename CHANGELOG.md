@@ -58,6 +58,8 @@ items into the signed update file. -->
   paste it where a link goes, in the window or in the Web UI. Your sign-in goes to that site only and is never saved, so after a restart an unfinished download asks for a fresh copy
 - Web API: `torrents/deleteFiles` takes `mayBeAway=true`. With it, files that were not found anywhere in the torrent's folder are marked as deleted; without it the
   request is refused, because their drive may only be away
+- A name and password in the address of a link to a file (`https://name:password@site/file`) are no longer saved on your disk, and now they also work when downloads use a chosen
+  network adapter. After a restart an unfinished download asks for them again. Files already in your list go on as before
 
 ## 2.9.5 — 2027-01-01
 

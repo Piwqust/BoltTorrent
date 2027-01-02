@@ -315,7 +315,7 @@ pub fn source_of(item: &str) -> Option<Source> {
     if (lower.starts_with("http://") || lower.starts_with("https://"))
         && !s.contains(char::is_whitespace)
     {
-        return Some(Source::Url(s.to_owned()));
+        return Some(crate::views::dialogs::gate::web_source(s));
     }
     if lower.ends_with(".torrent") {
         return Some(Source::File(s.to_owned()));

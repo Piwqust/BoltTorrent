@@ -271,8 +271,8 @@ impl ServerAddView {
         if links.iter().any(|s| matches!(s, Source::Signed(_))) {
             self.bad = Some(
                 L(
-                    "A sign-in copied from the browser is not sent to another computer. Add this link to this computer.",
-                    "Вход на сайт, скопированный из браузера, на другой компьютер не отправляется. Добавьте эту ссылку на этот компьютер.",
+                    "Your sign-in to a site is not sent to another computer. Add this link to this computer.",
+                    "Ваш вход на сайт на другой компьютер не отправляется. Добавьте эту ссылку на этот компьютер.",
                 )
                 .to_owned(),
             );
