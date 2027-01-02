@@ -124,6 +124,8 @@ pub(super) struct One {
     pub(super) error: Option<String>,
     /// Its address gave a web page: the way on is to open it.
     pub(super) page: bool,
+    /// Which of the ways to have the video of a page (`video.rs`).
+    pub(super) pick: usize,
     /// The engine did not take it: why.
     pub(super) refused: Option<String>,
     pub(super) sel: BTreeSet<u32>,
@@ -171,6 +173,7 @@ impl One {
             early: Rc::default(),
             error: None,
             page: false,
+            pick: 0,
             refused: None,
             sel: BTreeSet::new(),
             last_hash: None,
@@ -195,7 +198,7 @@ impl One {
     }
 
     pub(super) fn is_link(&self) -> bool {
-        matches!(self.source, Some(Source::Magnet(_) | Source::Url(_) | Source::Signed(_)))
+        matches!(self.source, Some(Source::Magnet(_) | Source::Url(_) | Source::Signed(_) | Source::Video(_)))
     }
 
     /// A link that can be downloaded before its files are known. An address that may be a page
@@ -228,7 +231,7 @@ impl One {
 
     /// Its files came: which of them are taken, what they are called, which category wants it. `before`: chosen
     /// already, in a dialog whose torrent was refused.
-    fn take(&mut self, p: Preview, kind: Kind, snap: Option<&Snapshot>, before: Option<KeptOne>) {
+    pub(super) fn take(&mut self, p: Preview, kind: Kind, snap: Option<&Snapshot>, before: Option<KeptOne>) {
         let same = self.last_hash.as_deref() == Some(p.info_hash.as_str());
         self.last_hash = Some(p.info_hash.clone());
         let settings = snap.map(|s| &s.settings);
@@ -299,6 +302,7 @@ impl GateView {
         one.newer_than = None;
         one.error = None;
         one.page = false;
+        one.pick = 0;
         one.refused = None;
         one.waits = busy >= AT_ONCE;
         if one.waits {
@@ -456,7 +460,7 @@ impl GateView {
         // Nobody ticked them: the excluded names of the settings hold.
         opts.files_chosen = known.is_some();
         Some(AddRequest {
-            source: one.source.clone()?,
+            source: one.chosen_source()?,
             kind: Kind::Intake,
             folder: self.folder_for(one, cx),
             only_files: known

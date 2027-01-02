@@ -59,6 +59,7 @@ mod search;
 mod search_plugins;
 mod speed;
 pub mod updates;
+mod video;
 mod vpn;
 pub(in crate::views) mod ui;
 mod watch_opts;

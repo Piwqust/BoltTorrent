@@ -255,6 +255,11 @@ impl State {
 
     pub(super) fn add(&mut self, req: AddRequest) -> anyhow::Result<String> {
         let key = req.source.key().to_owned();
+        if let Source::Video(link) = &req.source {
+            let id = links::add_video(self, link, &req);
+            self.emit();
+            return id;
+        }
         if links::gives_a_file(&key) {
             let name = req.opts.renames.get(&0).and_then(|p| p.last().cloned());
             let category = req.opts.category.filter(|c| !c.is_empty());

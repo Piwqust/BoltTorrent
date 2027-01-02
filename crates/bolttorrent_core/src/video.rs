@@ -1,0 +1,534 @@
+//! A page with a video (issue #227), handed to a yt-dlp that the person has installed: what it is asked, what is read
+//! out of its answers, and what is kept of it. BoltTorrent neither brings that program nor updates it.
+//! `engine/direct/video.rs` runs it.
+//!
+//! What it prints is a stranger's text: the page's. Of it only numbers, a title and the names of the formats are taken,
+//! each checked, and never a path.
+
+use std::{ffi::OsString, path::PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::status::sanitize;
+
+/// The first version that has every option used here (`--no-plugin-dirs`).
+pub const OLDEST: (u32, u32, u32) = (2025, 3, 21);
+/// The qualities offered beside the best one.
+const LOWER: [u32; 3] = [1080, 720, 480];
+/// A line of a command is 32 K characters at most on Windows.
+const LONGEST_LINK: usize = 8000;
+/// What begins each line of progress that is ours.
+const MARK: &str = "bt227|";
+/// Endings a finished video or sound may have.
+const ENDINGS: [&str; 19] = [
+    "mp4", "m4v", "mkv", "webm", "mov", "avi", "flv", "ts", "3gp", "mpg", "m4a", "mp3", "ogg", "opus", "aac", "wav", "flac", "mka", "weba",
+];
+
+/// The programs, as the services found them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VideoTools {
+    /// yt-dlp; None: there is none.
+    pub program: Option<PathBuf>,
+    /// ffmpeg: without it only what is one file already is offered.
+    pub joins: Option<PathBuf>,
+    /// The environment they get.
+    pub env: Vec<(OsString, OsString)>,
+}
+
+/// A page, and what was chosen on it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct VideoLink {
+    pub url: String,
+    /// What the page calls it (`VideoLook::title`): the file's name, unless another was given.
+    pub title: String,
+    /// None: it is only looked at.
+    pub pick: Option<VideoPick>,
+}
+
+/// One of the ways to have the video.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct VideoPick {
+    /// yt-dlp's names of its formats: one, or the picture and the sound that ffmpeg joins.
+    pub formats: Vec<String>,
+    /// "1080" of 1080p; None: the page does not say, or it is sound.
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub sound: bool,
+    /// The file's likely ending.
+    #[serde(default)]
+    pub ending: String,
+    #[serde(default)]
+    pub bytes: Option<u64>,
+    /// `bytes` is a guess of the page or yt-dlp.
+    #[serde(default)]
+    pub about: bool,
+}
+
+/// What a page has, as the add dialog shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VideoLook {
+    pub title: String,
+    /// The best one first, the sound alone last.
+    pub picks: Vec<VideoPick>,
+    /// There is a better one whose picture and sound come apart, and no ffmpeg joins them.
+    pub wants_ffmpeg: bool,
+}
+
+/// Which way it goes out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Way {
+    Straight,
+    /// Through the proxy of the downloads.
+    Proxy(String),
+    /// Through the system's proxies, as the settings say.
+    System,
+}
+
+pub(crate) const NO_PROGRAM: &str = "yt-dlp was not found. Choose it in Settings → Downloads → Video pages";
+pub(crate) const TIED: &str =
+    "Downloads are tied to a network adapter or a VPN, and yt-dlp would go past it. So videos from pages are not downloaded while that is chosen";
+pub(crate) const OLD_VERSION: &str =
+    "This download is a video from a page, and this version of BoltTorrent cannot go on with it. Add the page again";
+
+/// Only http and https, and no longer than a command can be.
+pub(crate) fn link_ok(link: &str) -> bool {
+    let is_web = url::Url::parse(link).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host());
+    is_web && link.len() <= LONGEST_LINK && !link.contains(|c: char| c.is_whitespace() || c.is_control())
+}
+
+/// What goes before every question. No settings of the person, no plugins, no update; nothing of it can run a program.
+fn basics(way: &Way) -> Vec<String> {
+    let mut args: Vec<String> = ["--ignore-config", "--no-plugin-dirs", "--no-update", "--color", "never"].map(str::to_owned).into();
+    args.extend(["--no-playlist", "--playlist-items", "1", "--socket-timeout", "30"].map(str::to_owned));
+    if *way == Way::Straight {
+        // Without this it takes the proxy of the system's settings.
+        args.extend(["--proxy".to_owned(), String::new()]);
+    }
+    args
+}
+
+pub(crate) fn args_to_look(link: &str, way: &Way) -> Vec<String> {
+    let mut args = basics(way);
+    args.extend(["--dump-single-json", "--no-warnings", "--", link].map(str::to_owned));
+    args
+}
+
+/// `joins`: ffmpeg, if it may be there; `nowhere`: a path with nothing at it, which tells yt-dlp to do without.
+pub(crate) fn args_to_bring(link: &str, pick: &VideoPick, way: &Way, joins: Option<&str>, nowhere: &str, limit: Option<u64>) -> Vec<String> {
+    let proxied = *way != Way::Straight;
+    let (joins, guard) = match joins.filter(|_| may_join(&pick.formats, proxied)) {
+        // ffmpeg knows no SOCKS proxy and would go straight out with a stream it is given: it may see only what yt-dlp
+        // has brought, so nothing it could be given a stream of is chosen.
+        Some(path) => (path, if proxied { "[protocol!*=m3u8]" } else { "" }),
+        None => (nowhere, ""),
+    };
+    let formats: Vec<String> = pick.formats.iter().map(|f| format!("b*[format_id='{f}']{guard}")).collect();
+    let mut args = basics(way);
+    args.extend(["--format".to_owned(), formats.join("+")]);
+    args.extend(["--ffmpeg-location", joins, "--downloader", "native", "--match-filters", "!is_live"].map(str::to_owned));
+    args.extend(["--abort-on-unavailable-fragments", "--continue", "--no-mtime"].map(str::to_owned));
+    args.extend(["--output", "video.%(format_id)s.%(ext)s", "--quiet", "--progress", "--newline", "--progress-delta", "0.5"].map(str::to_owned));
+    args.extend([
+        "--progress-template".to_owned(),
+        format!("download:{MARK}%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(info.format_id)s"),
+    ]);
+    if let Some(bytes) = limit {
+        args.extend(["--limit-rate".to_owned(), bytes.max(1).to_string()]);
+    }
+    args.extend(["--".to_owned(), link.to_owned()]);
+    args
+}
+
+/// Behind a proxy a file that is one already needs no ffmpeg, and gets none (`args_to_bring`).
+fn may_join(formats: &[String], proxied: bool) -> bool {
+    !proxied || formats.len() > 1
+}
+
+/// The environment of the program: `given`, with no proxy in it but the one that is meant.
+pub(crate) fn environment(given: &[(OsString, OsString)], way: &Way) -> Vec<(OsString, OsString)> {
+    let is_proxy = |name: &OsString| name.to_string_lossy().to_ascii_lowercase().ends_with("_proxy");
+    let mut env: Vec<_> = given.iter().filter(|(name, _)| *way == Way::System || !is_proxy(name)).cloned().collect();
+    let mut put = |name: &str, value: &str| env.push((name.into(), value.into()));
+    if let Way::Proxy(proxy) = way {
+        // Here and not in the command, which every program on the computer can read, for the proxy's password. With
+        // these set, no list of exceptions of the system is asked either.
+        let proxy = match proxy.strip_prefix("socks5://") {
+            // The names are asked at the proxy as well.
+            Some(rest) => format!("socks5h://{rest}"),
+            None => proxy.clone(),
+        };
+        for name in if cfg!(windows) { &["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"][..] } else { &["http_proxy", "https_proxy", "all_proxy"] } {
+            put(name, &proxy);
+        }
+    }
+    put("PYTHONIOENCODING", "utf-8");
+    put("YTDLP_NO_PLUGINS", "1");
+    // Windows looks for a program in the current folder first, and that is where the files come.
+    put("NoDefaultCurrentDirectoryInExePath", "1");
+    env
+}
+
+// ---- what it says -------------------------------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct Page {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    is_live: Option<bool>,
+    #[serde(default)]
+    duration: Option<f64>,
+    #[serde(default)]
+    formats: Vec<Format>,
+    #[serde(default)]
+    entries: Vec<Option<Page>>,
+}
+
+#[derive(Deserialize)]
+struct Format {
+    format_id: Option<String>,
+    ext: Option<String>,
+    protocol: Option<String>,
+    vcodec: Option<String>,
+    acodec: Option<String>,
+    width: Option<f64>,
+    height: Option<f64>,
+    filesize: Option<f64>,
+    filesize_approx: Option<f64>,
+    tbr: Option<f64>,
+    has_drm: Option<serde_json::Value>,
+}
+
+impl Format {
+    fn id(&self) -> &str {
+        self.format_id.as_deref().unwrap_or_default()
+    }
+
+    /// yt-dlp can bring it by itself, and its name can stand in a command between quotes.
+    fn usable(&self) -> bool {
+        let known = ["http", "https", "m3u8", "m3u8_native", "http_dash_segments"];
+        let id = self.id();
+        let plain = |c: char| c.is_alphanumeric() || " _-.+=:".contains(c);
+        let drm = self.has_drm.as_ref().is_some_and(|d| *d != serde_json::Value::Bool(false) && !d.is_null());
+        (1..=100).contains(&id.len()) && id.chars().all(plain) && !drm
+            && self.protocol.as_deref().is_some_and(|p| known.contains(&p))
+            && (self.picture() || self.sound())
+    }
+
+    /// Only "none" says that it has none: of many it is not known.
+    fn picture(&self) -> bool {
+        self.vcodec.as_deref() != Some("none")
+    }
+
+    fn sound(&self) -> bool {
+        self.acodec.as_deref() != Some("none")
+    }
+
+    /// Of a film on its side it is the width that people call the height.
+    fn quality(&self) -> Option<u32> {
+        let side = match (self.width, self.height) {
+            (Some(w), Some(h)) if w > 0. => w.min(h),
+            (_, h) => h?,
+        };
+        (1. ..=20_000.).contains(&side).then_some(side as u32)
+    }
+
+    fn bytes(&self, secs: Option<f64>) -> Option<(u64, bool)> {
+        let fine = |n: f64| (1. ..1e15).contains(&n).then_some(n as u64);
+        let guess = || self.filesize_approx.or_else(|| Some(self.tbr? * 125. * secs?));
+        self.filesize.and_then(fine).map(|n| (n, false)).or_else(|| Some((fine(guess()?)?, true)))
+    }
+
+    fn is_stream(&self) -> bool {
+        self.protocol.as_deref().is_some_and(|p| p.starts_with("m3u8"))
+    }
+
+    fn ending(&self) -> &str {
+        self.ext.as_deref().unwrap_or_default()
+    }
+}
+
+/// What the page's video is called and the ways to have it. `joins`: ffmpeg is there.
+pub(crate) fn read_page(answer: &[u8], joins: bool, proxied: bool) -> Result<VideoLook, String> {
+    let mut page: Page = serde_json::from_slice(answer).map_err(|_| "yt-dlp gave an answer that cannot be read. Update yt-dlp, sites change often".to_owned())?;
+    // A page that is a list gives its first one, as it was asked to.
+    for _ in 0..3 {
+        if !page.formats.is_empty() {
+            break;
+        }
+        match std::mem::take(&mut page.entries).into_iter().flatten().next() {
+            Some(first) => page = first,
+            None => break,
+        }
+    }
+    if page.is_live == Some(true) {
+        return Err("This is a live broadcast, and only videos that are complete can be downloaded".into());
+    }
+    let none = || "There is no video on this page that can be downloaded".to_owned();
+    let all: Vec<&Format> = page.formats.iter().filter(|f| f.usable()).collect();
+    if all.is_empty() && page.formats.iter().any(|f| f.has_drm.as_ref().is_some_and(|d| d.as_bool() == Some(true))) {
+        return Err("This video is protected against copying and cannot be downloaded".into());
+    }
+    // yt-dlp puts the better ones last.
+    let sounds = || all.iter().rev().copied().filter(|f| !f.picture());
+    let pair_for = |f: &Format| {
+        let fits = |s: &&Format| match f.ending() {
+            "mp4" => s.ending() == "m4a",
+            e => s.ending() == e,
+        };
+        sounds().find(fits).or_else(|| sounds().next())
+    };
+    let made = |f: &Format, sound: Option<&Format>| {
+        let sizes = f.bytes(page.duration).and_then(|(n, about)| match sound {
+            None => Some((n, about)),
+            Some(s) => s.bytes(page.duration).map(|(m, a)| (n + m, about || a)),
+        });
+        let same = sound.is_none_or(|s| s.ending() == f.ending() || (f.ending(), s.ending()) == ("mp4", "m4a"));
+        let ending = if same { f.ending() } else { "mkv" };
+        VideoPick {
+            formats: std::iter::once(f).chain(sound).map(|f| f.id().to_owned()).collect(),
+            height: f.quality().filter(|_| f.picture()),
+            sound: !f.picture(),
+            ending: if is_media(ending) { ending.to_owned() } else { "mp4".to_owned() },
+            bytes: sizes.map(|(n, _)| n),
+            about: sizes.is_some_and(|(_, about)| about),
+        }
+    };
+    let pick = |most: Option<u32>, joins: bool| {
+        let mut films = all.iter().rev().filter(|f| f.picture() && most.is_none_or(|m| f.quality().is_some_and(|q| q <= m)));
+        films.find_map(|f| {
+            if f.sound() {
+                return Some(made(f, None));
+            }
+            match pair_for(f) {
+                // A film without sound is one file.
+                None => Some(made(f, None)),
+                // Behind a proxy a stream goes without ffmpeg, which would go past it: nothing joins its parts.
+                Some(s) => (joins && !(proxied && (f.is_stream() || s.is_stream()))).then(|| made(f, Some(s))),
+            }
+        })
+    };
+    let mut picks: Vec<VideoPick> = Vec::new();
+    for most in std::iter::once(None).chain(LOWER.map(Some)) {
+        if let Some(p) = pick(most, joins)
+            && !picks.iter().any(|had| had.formats == p.formats || had.height.is_some() && had.height == p.height)
+        {
+            picks.push(p);
+        }
+    }
+    let wants_ffmpeg = !joins && pick(None, true).is_some_and(|best| picks.first().is_none_or(|p| p.height < best.height));
+    picks.extend(sounds().next().map(|s| made(s, None)));
+    if picks.is_empty() {
+        return Err(match wants_ffmpeg {
+            true => "The picture and the sound of this video come apart, and joining them needs ffmpeg. Choose it in Settings → Downloads → Video pages".into(),
+            false => none(),
+        });
+    }
+    // The name of a file is far shorter; this is kept with the link until it is added.
+    let title = page.title.unwrap_or_default().chars().take(500).collect();
+    Ok(VideoLook { title, picks, wants_ffmpeg })
+}
+
+pub(crate) fn is_media(ending: &str) -> bool {
+    ENDINGS.iter().any(|e| e.eq_ignore_ascii_case(ending))
+}
+
+/// The file's name without the ending of a video.
+pub(crate) fn stem_of(name: &str) -> &str {
+    name.rsplit_once('.').filter(|(_, e)| is_media(e)).map_or(name, |(stem, _)| stem)
+}
+
+/// A name for the file of a video, of a title from the page.
+pub(crate) fn name_for(title: &str, ending: &str) -> String {
+    let title = title.replace(['/', '\\'], "_");
+    let title = if title.trim().is_empty() { "video" } else { title.trim() };
+    crate::direct::clean_name(&format!("{title}.{ending}"))
+}
+
+/// Of a line of progress: the format, and how large it is when that is known.
+pub(crate) fn read_progress(line: &str) -> Option<(&str, Option<u64>)> {
+    let (_, said) = line.split_once(MARK)?;
+    let mut parts = said.trim_end().splitn(3, '|');
+    let (total, guess, id) = (parts.next()?, parts.next()?, parts.next()?);
+    let number = |s: &str| s.trim().parse::<f64>().ok().filter(|n| (1. ..1e15).contains(n)).map(|n| n as u64);
+    Some((id, number(total).or_else(|| number(guess))))
+}
+
+/// Why it ended without the file, in plain words, and whether asking again may help. `link` is kept out of them.
+pub(crate) fn why(err: &str, link: &str) -> (String, bool) {
+    let last = err.lines().rev().map(str::trim).find(|l| l.starts_with("ERROR:"));
+    let last = last.or_else(|| err.lines().rev().map(str::trim).find(|l| !l.is_empty())).unwrap_or_default();
+    let low = last.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
+    let fixed = |text: &str| (text.to_owned(), false);
+    if has(&["no such option"]) {
+        return fixed("This yt-dlp is too old. Update it");
+    }
+    if has(&["drm"]) {
+        return fixed("This video is protected against copying and cannot be downloaded");
+    }
+    if has(&["unsupported url", "no video formats found", "no video could be found"]) {
+        return fixed("There is no video on this page that can be downloaded");
+    }
+    if has(&["requested format is not available"]) {
+        return fixed("The page does not offer this quality any more. Add it again and choose another one");
+    }
+    if has(&["sign in", "log in", "login", "logged in", "cookies", "private video", "members-only"]) {
+        return fixed("This page gives its video only after a sign-in, and that is not possible here");
+    }
+    if has(&["no space left", "errno 28", "winerror 112"]) {
+        return fixed("Not enough space on the disk for the file");
+    }
+    if has(&["timed out", "timeout", "getaddrinfo", "connection", "resolve", "http error 5", "http error 429", "incompleteread", "proxy"]) {
+        return ("The page or its video did not answer".to_owned(), true);
+    }
+    if has(&["http error 4", "unable to extract", "unable to download", "failed to extract", "please report"]) {
+        return fixed("yt-dlp could not get the video. Update yt-dlp, sites change often");
+    }
+    let said = last.trim_start_matches("ERROR:").trim().replace(link, "…");
+    let said: String = sanitize(&said).chars().filter(|c| !c.is_control()).take(200).collect();
+    if said.is_empty() {
+        return fixed("yt-dlp ended without a file");
+    }
+    (format!("yt-dlp stopped: {said}"), false)
+}
+
+/// "2026.11.04" and the like; a nightly has more numbers after them.
+pub fn read_version(said: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = said.trim().split('.').map(|p| p.parse::<u32>().ok());
+    let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
+    (2020..3000).contains(&year).then_some((year, month, day))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn film(id: &str, height: u32, mb: u64) -> serde_json::Value {
+        json!({ "format_id": id, "ext": "mp4", "protocol": "https", "vcodec": "avc1", "acodec": "none", "width": height * 16 / 9, "height": height, "filesize": mb << 20 })
+    }
+
+    fn sound() -> serde_json::Value {
+        json!({ "format_id": "140", "ext": "m4a", "protocol": "https", "vcodec": "none", "acodec": "mp4a", "filesize_approx": 5 << 20 })
+    }
+
+    fn look(page: serde_json::Value, joins: bool, proxied: bool) -> Result<VideoLook, String> {
+        read_page(page.to_string().as_bytes(), joins, proxied)
+    }
+
+    fn ids(l: &VideoLook) -> Vec<String> {
+        l.picks.iter().map(|p| p.formats.join("+")).collect()
+    }
+
+    #[test]
+    fn the_best_and_the_lower_ones_are_offered() {
+        let whole = json!({ "format_id": "18", "ext": "mp4", "protocol": "https", "height": 360, "tbr": 800. });
+        let page = json!({ "title": "A", "duration": 100, "formats": [sound(), whole, film("135", 480, 20), film("136", 720, 50), film("137", 1080, 90), film("313", 2160, 400)] });
+        let all = look(page.clone(), true, false).unwrap();
+        assert_eq!(ids(&all), ["313+140", "137+140", "136+140", "135+140", "140"]);
+        assert_eq!(all.picks.iter().map(|p| p.height).collect::<Vec<_>>(), [Some(2160), Some(1080), Some(720), Some(480), None]);
+        assert_eq!((all.picks[1].bytes, all.picks[1].about, all.picks[1].ending.as_str()), (Some(95 << 20), true, "mp4"));
+        assert!(all.picks[4].sound && !all.wants_ffmpeg);
+        // Without ffmpeg only what is one file, and that there is more is told.
+        let few = look(page, false, false).unwrap();
+        assert_eq!(ids(&few), ["18", "140"]);
+        assert_eq!((few.picks[0].bytes, few.wants_ffmpeg), (Some(10_000_000), true));
+        // A film on its side is called by its shorter side.
+        let tall = json!({ "formats": [{ "format_id": "1", "protocol": "https", "width": 1080, "height": 1920 }] });
+        assert_eq!(look(tall, true, false).unwrap().picks[0].height, Some(1080));
+    }
+
+    /// ffmpeg would go past a SOCKS proxy with a stream.
+    #[test]
+    fn behind_a_proxy_no_stream_meets_ffmpeg() {
+        let stream = |id: &str, acodec: &str| json!({ "format_id": id, "ext": "mp4", "protocol": "m3u8_native", "vcodec": "avc1", "acodec": acodec, "height": 720 });
+        let page = json!({ "formats": [sound(), film("137", 1080, 9), stream("hls-whole", "mp4a"), stream("hls-1", "none")] });
+        assert_eq!(ids(&look(page.clone(), true, false).unwrap())[0], "hls-1+140");
+        assert_eq!(ids(&look(page, true, true).unwrap())[0], "hls-whole");
+        let args = |formats: &[&str], way: &Way| {
+            let pick = VideoPick { formats: formats.iter().map(|f| (*f).to_owned()).collect(), ..VideoPick::default() };
+            args_to_bring("https://h.example/a", &pick, way, Some("/bin/ffmpeg"), "/nowhere", None)
+        };
+        let after = |args: &[String], name: &str| args[args.iter().position(|a| a == name).unwrap() + 1].clone();
+        let proxy = Way::Proxy("socks5://me:geheim@127.0.0.1:1".into());
+        let one = args(&["hls-whole"], &proxy);
+        assert_eq!(after(&one, "--ffmpeg-location"), "/nowhere");
+        let two = args(&["137", "140"], &proxy);
+        assert_eq!(after(&two, "--ffmpeg-location"), "/bin/ffmpeg");
+        assert_eq!(after(&two, "--format"), "b*[format_id='137'][protocol!*=m3u8]+b*[format_id='140'][protocol!*=m3u8]");
+        assert_eq!(after(&args(&["hls-whole"], &Way::Straight), "--ffmpeg-location"), "/bin/ffmpeg");
+        assert!(!two.iter().any(|a| a.contains("geheim")), "no password in a command");
+    }
+
+    #[test]
+    fn a_command_holds_nothing_it_should_not() {
+        let link = "https://h.example/watch?v=--exec";
+        let pick = VideoPick { formats: vec!["1".into()], ..VideoPick::default() };
+        for args in [args_to_look(link, &Way::Straight), args_to_bring(link, &pick, &Way::Straight, None, "n", Some(5000))] {
+            assert_eq!(args[args.len() - 2..], ["--", link]);
+            for must in ["--ignore-config", "--no-plugin-dirs", "--no-update", "--no-playlist"] {
+                assert!(args.iter().any(|a| a == must), "{must}");
+            }
+            assert!(!args[..args.len() - 1].iter().any(|a| a.contains("exec") || a.contains("cookies")));
+            let at = args.iter().position(|a| a == "--proxy").unwrap();
+            assert_eq!(args[at + 1], "", "not the proxy of the system's settings");
+        }
+        for no in ["ftp://h/a", "file:///etc/passwd", "--exec", "https://h/a b", "https://", "javascript:1"] {
+            assert!(!link_ok(no), "{no}");
+        }
+        assert!(link_ok(link) && !link_ok(&format!("https://h/{}", "a".repeat(LONGEST_LINK))));
+    }
+
+    #[test]
+    fn the_proxy_that_is_meant_is_the_only_one() {
+        let given = [("PATH", "/bin"), ("https_proxy", "http://other"), ("NO_PROXY", "h.example")].map(|(a, b)| (OsString::from(a), OsString::from(b)));
+        let said = |way: &Way| -> Vec<String> {
+            let env = environment(&given, way).into_iter().map(|(a, b)| format!("{}={}", a.display(), b.display()).to_lowercase());
+            env.filter(|l| l.contains("_proxy")).collect()
+        };
+        assert!(said(&Way::Straight).is_empty());
+        assert_eq!(said(&Way::System).len(), 2);
+        let own = said(&Way::Proxy("socks5://u:p@h:1".into()));
+        assert_eq!(own, ["http_proxy=socks5h://u:p@h:1", "https_proxy=socks5h://u:p@h:1", "all_proxy=socks5h://u:p@h:1"]);
+    }
+
+    #[test]
+    fn what_a_page_says_is_not_trusted() {
+        for bad in ["x'] --exec", "a/b", "", "a|b", "a'", "a]b", "a,b"] {
+            let page = json!({ "formats": [{ "format_id": bad, "protocol": "https" }] });
+            assert!(look(page, true, false).is_err(), "{bad}");
+        }
+        for protocol in ["rtmp", "file", "websocket_frag", "mhtml"] {
+            assert!(look(json!({ "formats": [{ "format_id": "1", "protocol": protocol }] }), true, false).is_err());
+        }
+        assert!(look(json!({ "is_live": true, "formats": [film("1", 720, 1)] }), true, false).unwrap_err().contains("live"));
+        let locked = json!({ "formats": [{ "format_id": "1", "protocol": "https", "has_drm": true }] });
+        assert!(look(locked, true, false).unwrap_err().contains("protected"));
+        assert!(read_page(b"<html>", true, false).is_err() && look(json!({}), true, false).is_err());
+        let list = json!({ "_type": "playlist", "entries": [null, { "title": "x", "formats": [film("1", 720, 1)] }] });
+        assert_eq!(ids(&look(list, true, false).unwrap()), ["1"]);
+        for (title, name) in [("..\\..\\a/b", ".._.._a_b.mp4"), ("", "video.mp4"), ("CON", "_CON.mp4"), ("a\u{202e}b: c?", "ab_ c_.mp4")] {
+            assert_eq!(name_for(title, "mp4"), name);
+        }
+        assert_eq!((stem_of("a.b.webm"), stem_of("v1.2"), stem_of("a")), ("a.b", "v1.2", "a"));
+    }
+
+    #[test]
+    fn lines_and_errors_are_read() {
+        assert_eq!(read_progress("bt227|1000|NA|137"), Some(("137", Some(1000))));
+        assert_eq!(read_progress("\u{1b}[Kbt227|NA|2000.7|a b\r"), Some(("a b", Some(2000))));
+        assert_eq!(read_progress("bt227|NA|NA|1"), Some(("1", None)));
+        assert_eq!((read_progress("[download] 5%"), read_progress("bt227|1")), (None, None));
+        let link = "https://h.example/w?key=geheim";
+        let (text, again) = why(&format!("WARNING: x\nERROR: [a] 1: Odd thing at {link} and https://h/x?k=geheim2\n"), link);
+        assert!(text.contains("Odd thing") && !text.contains("geheim") && !again, "{text}");
+        assert!(why("ERROR: [a] 1: Unable to extract x; please report this issue", link).0.contains("Update yt-dlp"));
+        assert!(why("ERROR: unable to download video data: <urlopen error timed out>", link).1);
+        assert!(!why("", link).0.is_empty());
+        assert_eq!(read_version("2026.11.04\n"), Some((2026, 11, 4)));
+        assert_eq!(read_version("2026.11.04.232843"), Some((2026, 11, 4)));
+        assert_eq!((read_version("3.12.1"), read_version("nope")), (None, None));
+    }
+}

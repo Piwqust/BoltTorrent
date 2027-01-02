@@ -1,7 +1,7 @@
 //! `--scenario links`: files from http(s) links (issue #46) in every state they have, beside a few
 //! torrents, and what the demo says of a link to a file in the add dialog.
 
-use super::{ContentHint, DirectLook, DirectRetry, DirectRow, Fits, GB, Kind, MB, MockFile, MockTorrent, NewLink, Preview, PreviewFile, Seed, State, StateName};
+use super::{AddRequest, VideoTool, VideoToolTrouble, VideoToolsView, ContentHint, DirectLook, DirectRetry, DirectRow, Fits, GB, Kind, MB, MockFile, MockTorrent, NewLink, Preview, PreviewFile, Seed, State, StateName};
 
 struct File {
     name: &'static str,
@@ -85,7 +85,7 @@ fn become_file(m: &mut MockTorrent, name: &str, host: &str, bytes: u64) {
     if t.folder.starts_with(FOLDER) {
         t.folder = FOLDER.to_owned();
     }
-    t.direct = Some(DirectRow { host: host.to_owned(), size_known: bytes > 0, resumes: true, retry: None, connections: 0, needs_sign_in: false });
+    t.direct = Some(DirectRow { host: host.to_owned(), size_known: bytes > 0, resumes: true, retry: None, connections: 0, needs_sign_in: false, video: false });
 }
 
 /// A second of one that waits to be asked for again.
@@ -113,7 +113,7 @@ fn file_in(url: &str) -> Option<(String, String)> {
     let (host, path) = rest.split_once('/')?;
     let name = path.rsplit('/').next()?;
     let ending = name.rsplit_once('.')?.1.to_ascii_lowercase();
-    let known = ["zip", "7z", "rar", "iso", "exe", "msi", "dmg", "pdf", "mp4", "mkv", "mp3", "gz", "zst"];
+    let known = ["zip", "7z", "rar", "iso", "exe", "msi", "dmg", "pdf", "mp4", "mkv", "mp3", "gz", "zst", "m3u8", "mpd"];
     known.contains(&ending.as_str()).then(|| (host.to_owned(), name.to_owned()))
 }
 
@@ -134,8 +134,92 @@ pub(super) fn preview(st: &State, url: &str) -> Option<Preview> {
         air: None,
         select_only: None,
         info_hash_v2: None,
-        direct: Some(DirectLook { host, size_known: length > 0, resumes: true }),
+        direct: Some(DirectLook { host, size_known: length > 0, resumes: true, video: None }),
     })
+}
+
+/// yt-dlp and ffmpeg: there with the scenario of links, or once they were chosen; "old" in the path: a version that is.
+pub(super) fn tools(st: &State) -> VideoToolsView {
+    let there = st.torrents.iter().any(|m| m.t.direct.is_some());
+    let tool = |chosen: &Option<String>, name: &str, version: &str| {
+        let path = chosen.clone().or_else(|| there.then(|| format!("C:\\Tools\\{name}.exe")));
+        let trouble = match &path {
+            Some(p) if p.contains("old") => Some(VideoToolTrouble::TooOld),
+            Some(p) if !p.contains(name) => Some(VideoToolTrouble::NotIt),
+            _ => None,
+        };
+        VideoTool { version: path.as_ref().filter(|_| trouble != Some(VideoToolTrouble::NotIt)).map(|_| version.to_owned()), path, trouble }
+    };
+    VideoToolsView { ytdlp: tool(&st.app.ytdlp, "yt-dlp", "2026.12.12"), ffmpeg: tool(&st.app.ffmpeg, "ffmpeg", "8.0.1") }
+}
+
+const LIGHTHOUSE: &str = "How a lighthouse works";
+
+/// The video of a page: "nothing" in the address has none, "few" one file only, as without ffmpeg.
+pub(super) fn look_at_page(st: &State, url: &str) -> anyhow::Result<Preview> {
+    anyhow::ensure!(!url.contains("nothing"), "There is no video on this page that can be downloaded");
+    let host = bolttorrent_core::SignedLink::from(url).host();
+    let id = bolttorrent_core::direct::id_of(url);
+    let pick = |formats: &[&str], height: Option<u32>, mb: f64, ending: &str| bolttorrent_core::VideoPick {
+        formats: formats.iter().map(|f| (*f).to_owned()).collect(),
+        height,
+        sound: height.is_none(),
+        ending: ending.to_owned(),
+        bytes: Some((mb * MB) as u64),
+        about: height != Some(1080),
+    };
+    let few = url.contains("few");
+    let picks = match few {
+        true => vec![pick(&["18"], Some(480), 96., "mp4"), pick(&["140"], None, 14., "m4a")],
+        false => vec![
+            pick(&["313", "251"], Some(2160), 1840., "webm"),
+            pick(&["137", "140"], Some(1080), 412., "mp4"),
+            pick(&["136", "140"], Some(720), 214., "mp4"),
+            pick(&["135", "140"], Some(480), 121., "mp4"),
+            pick(&["140"], None, 14., "m4a"),
+        ],
+    };
+    let first = &picks[0];
+    let (name, length) = (format!("{LIGHTHOUSE}.{}", first.ending), first.bytes.unwrap_or(0));
+    Ok(Preview {
+        already: st.torrents.iter().any(|m| m.t.info_hash == id).then_some(Kind::Intake),
+        info_hash: id,
+        total_bytes: length,
+        private: false,
+        tracker_hosts: Vec::new(),
+        files: vec![PreviewFile { index: 0, path: vec![name.clone()], length }],
+        name,
+        multi_file: false,
+        air: None,
+        select_only: None,
+        info_hash_v2: None,
+        direct: Some(DirectLook { host, size_known: true, resumes: true, video: Some(bolttorrent_core::VideoLook { title: LIGHTHOUSE.to_owned(), picks, wants_ffmpeg: few }) }),
+    })
+}
+
+pub(super) fn add_video(st: &mut State, link: &bolttorrent_core::VideoLink, req: &AddRequest) -> anyhow::Result<String> {
+    let pick = link.pick.as_ref().ok_or_else(|| anyhow::anyhow!("Choose a quality first"))?;
+    let p = look_at_page(st, &link.url)?;
+    anyhow::ensure!(p.already.is_none(), "This download is already in the list");
+    let name = req.opts.renames.get(&0).and_then(|n| n.last().cloned()).unwrap_or_else(|| format!("{}.{}", link.title, pick.ending));
+    let bytes = pick.bytes.unwrap_or(0);
+    let seed = Seed {
+        state: Some(if req.start_paused { StateName::Paused } else { StateName::Downloading }),
+        down: (!req.start_paused).then_some(7.2 * MB),
+        folder: req.folder.clone(),
+        ..Seed::new("file", Kind::Intake, (bytes as f64).max(1.), ContentHint::Video, 0.)
+    };
+    let now = crate::model::unix_now();
+    let mut m = super::make_torrent(&mut st.r, &mut st.hash_n, &seed, now);
+    become_file(&mut m, &name, &bolttorrent_core::SignedLink::from(link.url.as_str()).host(), bytes);
+    (m.t.progress_bytes, m.t.added_unix) = (0, now);
+    m.t.category = req.opts.category.clone().filter(|c| !c.is_empty());
+    m.t.info_hash.clone_from(&p.info_hash);
+    if let Some(d) = &mut m.t.direct {
+        d.video = true;
+    }
+    st.torrents.push(m);
+    Ok(p.info_hash)
 }
 
 /// "Use a new link": what the demo's servers say goes by a word in the address.

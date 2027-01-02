@@ -17,6 +17,14 @@ impl SettingsApi for DemoCalls {
         })
     }
 
+    fn video_tools(&self) -> VideoToolsView {
+        links::tools(&self.state.lock())
+    }
+
+    fn look_for_video_tools(&self) -> Call<VideoToolsView> {
+        self.now(|s| Ok(links::tools(s)))
+    }
+
     fn associations(&self) -> Call<Associations> {
         self.now(|s| Ok(s.assoc))
     }

@@ -56,6 +56,8 @@ mod folder_menu;
 pub(super) mod here;
 /// The download's own folder and its name.
 mod root;
+/// The video of a page (issue #227).
+mod video;
 
 /// A magnet or an http(s) link to a .torrent, as typed or pasted (`linkSource` of Gate.tsx).
 pub fn link_source(s: &str) -> Option<Source> {
@@ -503,6 +505,7 @@ impl GateView {
         let Some(link) = self.one.source.clone() else {
             return;
         };
+        self.stop_videos(cx);
         self.model.update(cx, |m, cx| m.ask_again(cx));
         if let Some(i) = &self.inputs {
             // Not a paste: it waits to be put right. A copied request is copied anew: its address alone is of no use.
@@ -980,6 +983,10 @@ impl GateView {
     fn render_wait(&self, p: &Palette) -> Div {
         let air = self.kind == Kind::Air;
         let (text, more) = match &self.one.source {
+            Some(Source::Video(_)) => (
+                L("Looking for a video on this page…", "Ищем видео на этой странице…"),
+                Some(L("This can take up to a minute", "Это может занять до минуты")),
+            ),
             Some(Source::File(_)) | None => (L("Reading the .torrent…", "Читаем .torrent…"), None),
             Some(link) if !super::links::surely_torrent(link) => (
                 L("Looking at what this address gives…", "Смотрим, что по этому адресу…"),
@@ -1105,6 +1112,7 @@ impl Render for GateView {
             }
         }
         if gate.is_none() {
+            self.stop_videos(cx);
             self.menus.close();
             self.folders.close(cx);
         }
@@ -1302,6 +1310,7 @@ impl Render for GateView {
                 b = b.child(self.render_error(e, &p, cx));
             }
             b = b.children(self.render_sign_in(&p));
+            b = b.children(self.render_list_of_parts(&p, cx));
             b = b.children(self.render_newer(&self.one, &p, cx));
             b = b.children(self.render_twin(&p, cx));
             let known = preview.is_some() && !self.one.loading && already.is_none();
@@ -1361,6 +1370,7 @@ impl Render for GateView {
                     ));
             }
             if !air && already.is_none() {
+                b = b.children(self.render_quality(&p, window, cx));
                 b = b.children(self.render_category(&categories, &p, window, cx));
                 b = b.child(self.render_folder(&p, cx));
                 // Over the files: under them the line was cut by the buttons in every longer torrent.
@@ -1641,9 +1651,17 @@ impl GateView {
             None => button("g-retry", L("Retry", "Повторить"))
                 .on_click(cx.listener(|this, _, _, cx| this.load(this.one.id, cx))),
         };
+        let video = self.page_with_video(cx).map(|link| {
+            btn("g-video", Btn::Ghost, Size::Sm, None, L("Look for a video on it", "Найти на ней видео"), false, p)
+                .debug_selector(|| "g-video".into())
+                .on_click(cx.listener(move |this, _, _, cx| this.look_for_video(link.clone(), cx)))
+        });
+        // Three ways on are too many for one line with the words.
+        let wide = video.is_some();
         note(false, why.to_owned(), p)
             .debug_selector(|| "g-error".into())
-            .child(div().flex_shrink_0().flex().gap(px(8.)).child(other).child(again))
+            .when(wide, |d| d.flex_wrap())
+            .child(div().flex_shrink_0().flex().flex_wrap().gap(px(8.)).when(wide, |d| d.w_full().pl(px(26.))).children(video).child(other).child(again))
     }
 
     /// The line that opens and closes the options (`dialogs::more_line`).

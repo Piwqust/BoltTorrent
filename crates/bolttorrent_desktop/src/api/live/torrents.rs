@@ -26,6 +26,10 @@ impl TorrentsApi for LiveCalls {
         })
     }
 
+    fn stop_looking_for_video(&self, url: &str) {
+        self.services.stop_looking_for_video(url);
+    }
+
     fn look_at_new_link(&self, id: &str, link: core::SignedLink) -> Call<NewLink> {
         let id = id.to_owned();
         self.call(async move |s| s.look_at_new_link(&id, link).await)

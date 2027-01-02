@@ -20,6 +20,14 @@ impl SettingsApi for LiveCalls {
         self.call(async move |s| s.change_app_settings(base.into(), next.into()).await)
     }
 
+    fn video_tools(&self) -> VideoToolsView {
+        self.services.video_tools()
+    }
+
+    fn look_for_video_tools(&self) -> Call<VideoToolsView> {
+        self.call(async move |s| Ok(s.look_for_video_tools().await))
+    }
+
     fn associations(&self) -> Call<Associations> {
         self.call(async move |s| s.associations().map(Into::into))
     }

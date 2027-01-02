@@ -123,6 +123,20 @@ impl Services {
         self.state.engine.preview_any(kind, source, air_folder).await
     }
 
+    /// yt-dlp and ffmpeg for videos from pages (issue #227), looked for anew.
+    pub async fn look_for_video_tools(&self) -> crate::VideoToolsView {
+        crate::video::look(&self.state).await
+    }
+
+    /// As they were found last.
+    pub fn video_tools(&self) -> crate::VideoToolsView {
+        self.state.video_tools.lock().clone()
+    }
+
+    pub fn stop_looking_for_video(&self, url: &str) {
+        self.state.engine.stop_looking_for_video(url);
+    }
+
     /// What another link would give for a direct download (issue #226).
     pub async fn look_at_new_link(&self, id: &str, link: impl Into<bolttorrent_core::SignedLink>) -> Result<bolttorrent_core::NewLink> {
         self.state.engine.look_at_new_link(id, link).await

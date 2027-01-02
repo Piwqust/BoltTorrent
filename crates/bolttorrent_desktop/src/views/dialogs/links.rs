@@ -142,7 +142,7 @@ pub fn name_of(source: &Source) -> String {
         return if site.is_empty() { "https://…".to_owned() } else { site };
     }
     let path = match source {
-        Source::Url(_) | Source::Signed(_) => key.split(['?', '#']).next().unwrap_or(key),
+        Source::Url(_) | Source::Signed(_) | Source::Video(_) => key.split(['?', '#']).next().unwrap_or(key),
         _ => key,
     };
     let name = path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(path);
@@ -151,7 +151,7 @@ pub fn name_of(source: &Source) -> String {
     let stem = if ending && cut > 0 { &name[..cut] } else { name };
     match source {
         _ if stem.is_empty() => short(key),
-        Source::Url(_) | Source::Signed(_) => unescaped(stem, false),
+        Source::Url(_) | Source::Signed(_) | Source::Video(_) => unescaped(stem, false),
         _ => stem.to_owned(),
     }
 }
@@ -197,7 +197,12 @@ pub fn merges_into(p: &Preview, merge: bool) -> bool {
 /// Whether a link is one to a torrent by its looks: a magnet, or an address of a .torrent. Any
 /// other web address may as well be a page: what it is shows only when it answers.
 pub fn surely_torrent(source: &Source) -> bool {
-    let (Source::Url(url) | Source::Signed(bolttorrent_core::SignedLink { url, .. })) = source else { return true };
+    let url = match source {
+        Source::Url(url) => url,
+        Source::Signed(link) => &link.url,
+        Source::Video(_) => return false,
+        _ => return true,
+    };
     let path = url.split(['?', '#']).next().unwrap_or(url);
     path.to_ascii_lowercase().ends_with(".torrent")
 }

@@ -265,6 +265,7 @@ impl std::ops::DerefMut for Torrent {
 }
 
 /// Direct downloads: the engine's own types (issue #46).
+pub use bolttorrent_services::{VideoTool, VideoToolTrouble, VideoToolsView};
 pub use bolttorrent_core::{DirectLook, DirectRetry, DirectRow, Fits, NewLink};
 
 /// A check of chosen files, and what it found: the engine's own types (issue #42).
@@ -848,6 +849,8 @@ pub enum Source {
     /// An http(s) link with the sign-in of a request copied in a browser (issue #226). It says nothing of that
     /// sign-in, and what is kept or handed on of a source is its `key`: the address alone.
     Signed(bolttorrent_core::SignedLink),
+    /// A page whose video yt-dlp brings (issue #227).
+    Video(bolttorrent_core::VideoLink),
 }
 
 impl Source {
@@ -856,7 +859,13 @@ impl Source {
         match self {
             Source::File(s) | Source::Magnet(s) | Source::Url(s) => s,
             Source::Signed(link) => &link.url,
+            Source::Video(link) => &link.url,
         }
+    }
+
+    /// Only this computer can take it: a server would be told an address that says nothing to it.
+    pub fn stays_here(&self) -> bool {
+        matches!(self, Source::Signed(_) | Source::Video(_))
     }
 
     /// The site whose sign-in goes along.
@@ -984,6 +993,9 @@ pub struct AppSettings {
     pub run_on_done: Option<String>,
     /// The program that Play opens films and music in; None: the system's choice.
     pub player: Option<String>,
+    /// yt-dlp and ffmpeg for videos from pages; None: as they are found.
+    pub ytdlp: Option<String>,
+    pub ffmpeg: Option<String>,
     pub watch_dirs: Vec<String>,
     pub schedule: Schedule,
     pub rss_refresh_mins: u32,

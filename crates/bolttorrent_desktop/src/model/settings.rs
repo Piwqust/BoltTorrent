@@ -268,6 +268,11 @@ impl AppModel {
         Saving(saved)
     }
 
+    /// A change of the app's settings is not saved yet.
+    pub fn app_settings_change(&self) -> bool {
+        self.saves.app_changing()
+    }
+
     /// How the settings want a time left written.
     pub fn time_left(&self) -> crate::format::TimeLeft {
         crate::format::TimeLeft { seconds: self.app.as_ref().is_some_and(|a| a.eta_seconds) }

@@ -34,6 +34,9 @@ pub struct Page {
     masks: Option<Entity<TextareaState>>,
     /// The saved list the box last showed.
     synced: Option<String>,
+    /// yt-dlp and ffmpeg as they are, and the choice they were looked for with.
+    pub(super) video: Option<crate::api::VideoToolsView>,
+    pub(super) video_of: Option<(Option<String>, Option<String>)>,
     _sub: Option<Subscription>,
 }
 
@@ -41,6 +44,7 @@ impl Page {
     /// The section opens again: the box shows the saved list again.
     pub(super) fn forget(&mut self) {
         self.synced = None;
+        self.video_of = None;
     }
 }
 
@@ -738,6 +742,8 @@ impl SettingsView {
             ))
             .row(remove);
 
+        let video = self.video_pages(app, p, cx);
+
         // By how often people need them: folders, adding and categories first; the
         // automatic management last.
         div()
@@ -749,6 +755,7 @@ impl SettingsView {
             .child(watched.build(p))
             .child(files.build(p))
             .child(unfinished.build(p))
+            .children(video.map(|v| v.build(p)))
             .child(copies.build(p))
             .child(removing.build(p))
             .child(management.build(p))

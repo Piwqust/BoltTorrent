@@ -30,6 +30,7 @@ use crate::{
 
 mod new_link;
 mod parts;
+mod video;
 
 /// How long a server may send nothing.
 const SILENCE: Duration = Duration::from_secs(60);
@@ -109,6 +110,10 @@ pub(super) struct Directs {
     looked: Mutex<VecDeque<Looked>>,
     /// The link looked at last for a download that is here, with its id (`new_link.rs`).
     offered: Mutex<Option<(String, Looked)>>,
+    /// yt-dlp and ffmpeg, once the services looked for them (`video.rs`).
+    tools: Mutex<Option<Arc<crate::video::VideoTools>>>,
+    /// Pages that are looked at, and how to stop that.
+    looks: Mutex<Vec<(String, CancellationToken)>>,
     /// Taken off the list without their files a moment ago, with their places (`undo.rs`).
     kept: Mutex<Vec<(usize, Direct, Instant)>>,
     /// One writer of the file at a time: the last list taken is the last one written.
@@ -136,6 +141,8 @@ impl Directs {
             held: Mutex::default(),
             looked: Mutex::default(),
             offered: Mutex::default(),
+            tools: Mutex::default(),
+            looks: Mutex::default(),
             kept: Mutex::default(),
             file: Mutex::default(),
         }
@@ -315,6 +322,9 @@ impl Engine {
     pub fn preview_any(&self, kind: Kind, source: Source, air_folder: Option<PathBuf>) -> Answer<Preview> {
         let source = if kind == Kind::Intake { source.signed() } else { source };
         self.run(|sh| async move {
+            if let Source::Video(link) = &source {
+                return sh.preview_video(kind, link).await;
+            }
             match sh.link_to_a_file(kind, &source).await? {
                 Some(looked) => Ok(sh.preview_direct(&looked)),
                 None => sh.preview(kind, source, air_folder).await,
@@ -328,8 +338,12 @@ impl Engine {
             req.source = req.source.signed();
         }
         self.run(|sh| async move {
+            if let Source::Video(link) = &req.source {
+                let (link, kind) = (link.clone(), req.kind);
+                return sh.add_video(kind, link, req).await;
+            }
             match sh.link_to_a_file(req.kind, &req.source).await? {
-                Some(looked) => sh.add_direct(req, looked).await,
+                Some(looked) => sh.add_direct(req, looked, None).await,
                 None => Ok(sh.add_request(req).await?.hash),
             }
         })
@@ -349,6 +363,7 @@ impl Shared {
         let (link, sign_in) = match source {
             Source::Url(l) | Source::Magnet(l) => (l.clone(), SignIn::default()),
             Source::Signed(l) => (l.url.clone(), l.sign_in.clone()),
+            Source::Video(_) => return Ok(None),
             Source::File(p) => (p.to_string_lossy().into_owned(), SignIn::default()),
         };
         if kind != Kind::Intake || link_scheme(&link)? != LinkScheme::Http {
@@ -458,6 +473,7 @@ impl Shared {
                 host: direct::host(&looked.url),
                 size_known: total.is_some(),
                 resumes,
+                video: None,
             }),
         }
     }
@@ -466,7 +482,7 @@ impl Shared {
 // ---- the list ------------------------------------------------------------------------------------
 
 impl Shared {
-    async fn add_direct(self: &Arc<Self>, req: AddRequest, looked: Looked) -> anyhow::Result<String> {
+    async fn add_direct(self: &Arc<Self>, req: AddRequest, looked: Looked, video: Option<crate::video::VideoPick>) -> anyhow::Result<String> {
         ensure!(!self.shutdown.is_cancelled(), "Engine stopped");
         ensure!(!req.folder.as_os_str().is_empty(), "Choose a folder for the download");
         off_workers(|| paths::ensure_not_parts(&req.folder))?;
@@ -531,6 +547,7 @@ impl Shared {
                 display_name: None,
                 error: None,
                 signed: sign_in.is_secret(),
+                video,
             };
             // Not begun by a tick before it is saved and told: it could be done before it was added.
             let held = self.directs.hold(&id);
@@ -642,6 +659,9 @@ impl Shared {
             "The file is there already: {}",
             file.display()
         );
+        if old.video.is_some() && old.finished_unix.is_none() {
+            video::clear(old.part()).await;
+        }
         self.directs.edit(id, |d| {
             d.start_over();
             (d.finished_unix, d.paused, d.paused_with_all, d.error) = (None, None, false, None);
@@ -720,8 +740,15 @@ impl Shared {
                 pace.goes(&d.folder, &d.folder);
                 let kept = tokio::task::spawn_blocking(move || {
                     let file = if d.finished_unix.is_some() { d.file() } else { d.part() };
-                    let files: Vec<PathBuf> = [file].into_iter().filter(|f| f.is_file()).collect();
-                    pace.delete(&files, mode, attended)
+                    let parts = d.video.is_some() && d.finished_unix.is_none();
+                    let files = if parts { video::parts_in(&file) } else { vec![file.clone()] };
+                    let files: Vec<PathBuf> = files.into_iter().filter(|f| f.is_file()).collect();
+                    let kept = pace.delete(&files, mode, attended);
+                    if parts {
+                        // Only an empty one goes.
+                        let _ = std::fs::remove_dir(&file);
+                    }
+                    kept
                 });
                 if let Ok(Some(k)) = kept.await.map(|k| k.into_iter().next()) {
                     let text = format!("Removed from the list, but {} stays: {}", k.path.display(), k.why);
@@ -775,7 +802,7 @@ impl Shared {
         let have = self.directs.live.lock().get(id).map_or_else(|| d.here(), |l| l.now.have.load(Ordering::Relaxed));
         Some(vec![FileRow {
             index: 0,
-            path: vec![if d.finished_unix.is_some() { d.name } else { format!("{}{}", d.name, d.ending) }],
+            path: vec![if d.finished_unix.is_some() || d.video.is_some() { d.name } else { format!("{}{}", d.name, d.ending) }],
             length: d.total.unwrap_or(have),
             have_bytes: have,
             included: true,
@@ -849,6 +876,7 @@ impl Shared {
                     connections: running.map_or(0, |l| l.now.connections.load(Ordering::Relaxed)),
                     retry,
                     needs_sign_in: d.signed && d.finished_unix.is_none() && !sign_ins.contains_key(&d.id),
+                    video: d.video.is_some(),
                 }),
                 ..TorrentRow::default()
             }
@@ -873,7 +901,11 @@ impl Shared {
             Some(_) if !held && !self.shutdown.is_cancelled() => {
                 let mut go = direct::wanted(&self.directs.list.lock(), places);
                 let held = self.directs.held.lock();
-                go.retain(|id| !held.contains(id));
+                let unknown = self.directs.tools.lock().is_none();
+                let list = self.directs.list.lock();
+                // A video waits until it is known whether there is a yt-dlp.
+                let waits = |id: &String| unknown && list.iter().any(|d| d.id == *id && d.video.is_some());
+                go.retain(|id| !held.contains(id) && !waits(id));
                 go
             }
             _ => Vec::new(),
@@ -979,6 +1011,9 @@ impl Shared {
     /// One try. Of a file that changed on the server half way, the new one comes whole, over one
     /// connection: that cannot find out again that it changed.
     async fn try_direct(self: &Arc<Self>, id: &str, now: &Now, session: &Arc<Session>, stop: &CancellationToken) -> Result<Got, Failed> {
+        if self.directs.get(id).is_some_and(|d| d.video.is_some()) {
+            return self.try_video(id, now, session, stop).await;
+        }
         let mut splits = true;
         loop {
             match self.try_once(id, now, session, stop, splits).await? {
@@ -1109,7 +1144,10 @@ impl Shared {
     async fn finish_direct(self: &Arc<Self>, id: &str) -> anyhow::Result<()> {
         let Some(d) = self.directs.get(id) else { return Ok(()) };
         let marked = self.store.lock().settings.behaviour.mark_of_the_web;
-        let name = tokio::task::spawn_blocking(move || {
+        let (name, size) = tokio::task::spawn_blocking(move || {
+            if let Some(pick) = &d.video {
+                return video::take_out(&d, pick, marked);
+            }
             // Somebody else's file may have taken the name meanwhile: it is not written over.
             let name = direct::free_name(&d.name, |n| d.folder.join(n).exists());
             let file = d.folder.join(&name);
@@ -1118,12 +1156,15 @@ impl Shared {
             if marked && let Err(e) = crate::behaviour::mark_of_the_web(&file, None) {
                 tracing::debug!("No Mark-of-the-Web on {}: {e}", file.display());
             }
-            anyhow::Ok(name)
+            anyhow::Ok((name, None))
         })
         .await??;
         self.directs.edit(id, |d| {
             d.name = name;
             d.finished_unix = Some(unix_now());
+            if let Some(size) = size {
+                (d.have, d.video) = (size, d.video.take().map(|v| crate::video::VideoPick { bytes: Some(size), about: false, ..v }));
+            }
             d.total = Some(d.have);
             (d.paused, d.forced) = (None, false);
         });

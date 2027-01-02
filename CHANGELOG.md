@@ -60,6 +60,10 @@ items into the signed update file. -->
   request is refused, because their drive may only be away
 - A name and password in the address of a link to a file (`https://name:password@site/file`) are no longer saved on your disk, and now they also work when downloads use a chosen
   network adapter. After a restart an unfinished download asks for them again. Files already in your list go on as before
+- The video of a web page can be downloaded with yt-dlp, a program you install yourself. Add the link of the page, press **Look for a video on it**, choose the quality or only the sound, and it
+  comes as a file in the list, with pause, **Downloads at once** and the download limit. Links to a list of the parts of a video (`.m3u8`, `.mpd`) become one file the same way. With ffmpeg
+  installed you get the better qualities, whose picture and sound come apart. BoltTorrent finds both programs by itself or you choose them in **Settings → Downloads → Video pages**; it does not bring or update them.
+  Not possible while downloads are tied to an adapter or a VPN, because yt-dlp would go past it
 
 ## 2.9.5 — 2027-01-01
 

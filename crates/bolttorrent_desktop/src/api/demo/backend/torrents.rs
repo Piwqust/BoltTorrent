@@ -15,6 +15,9 @@ impl TorrentsApi for DemoCalls {
             self.state.lock().looked_for += 1;
         }
         self.later(ms, move |s| {
+            if let Source::Video(link) = &source {
+                return links::look_at_page(s, &link.url);
+            }
             // A link nobody has the files of.
             anyhow::ensure!(
                 !source.key().contains("dn=nobody"),

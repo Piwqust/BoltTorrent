@@ -48,6 +48,7 @@ pub use telemetry::SHARED_SECS;
 pub mod tracker_server;
 pub mod trend;
 mod unwanted;
+pub mod video;
 pub mod web_seeds;
 
 pub use adapter::{AdapterInfo, AdapterProbe, AdapterRow, SystemProbe};
@@ -87,6 +88,7 @@ pub use share::{
     CategoryShare, Given, Hits, LimitChoice, Origin, Origins, OwnLimits, Resolved, SeedLimits, ShareAction,
     ShareSettings, ShareTry, TorrentTry,
 };
+pub use video::{VideoLink, VideoLook, VideoPick, VideoTools};
 pub use speed_rules::{AltSpeed, PeerRules};
 pub use file_found::{
     CutFiles, FileFound, FileVerdict, FilesCheckEnd, FilesCheckRow, FilesChecked,
