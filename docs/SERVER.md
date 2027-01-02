@@ -215,10 +215,13 @@ strangers reach the page, from the internet least of all.
 - Open the page by its address (`http://192.168.1.5:8080`) or a name of your home network (`nas`, `nas.local`, `nas.lan`). Any other name still
   gets the sign-in page, because a site on the internet could point its own name at your server. If the name is yours, add it:
   `"192.168.1.0/24, torrents.example.org"`
-- Behind a reverse proxy [name the proxy too](#behind-a-reverse-proxy). Then the visitor's address counts. Without that, whoever comes through the proxy signs in.
-  Give the proxy's own address there and not the whole network of Docker, if Sonarr or another program of that network is to come in without a password
-- Docker may hide who comes: with Docker Desktop and rootless Docker every visitor has an address of Docker, such as `172.17.0.1`. The log shows the address
-  of whoever signs in. A network of Docker there means everybody who reaches the port
+- **Behind a reverse proxy** BoltTorrent sees the proxy's address, not the visitor's. A proxy inside the named network can so let in everybody who comes through it,
+  the internet too. Put its own address into [`BOLTTORRENT_WEBUI_PROXY`](#behind-a-reverse-proxy) and let it send `X-Forwarded-For`: then the visitor's address counts.
+  A whole network there, such as `172.16.0.0/12`, is not enough here, because every container in it could say that somebody else comes: through it everybody signs in.
+  Nobody but the proxy may reach BoltTorrent's port then, so publish it as `127.0.0.1:8080:8080` or not at all
+- **Docker may hide who comes.** With Docker Desktop, with rootless Docker, and for visitors over IPv6 when the container has none, everybody has an address of
+  Docker, such as `172.17.0.1`. The log shows the address of whoever signs in. A network of Docker in this line means everybody who reaches the port
+- The page does not open in a frame of another page, such as a dashboard, whatever the settings say
 - Sonarr and the like need no change: whatever name and password they send is taken
 
 ## From other devices
@@ -235,7 +238,7 @@ Tell BoltTorrent the proxy's address, then it believes what the proxy says about
 
 ```yaml
 environment:
-  BOLTTORRENT_WEBUI_PROXY: "172.16.0.0/12"      # the networks Docker makes; or the address of your proxy
+  BOLTTORRENT_WEBUI_PROXY: "172.16.0.0/12"      # the networks Docker makes; better the address of your proxy alone
 ```
 
 Without this line all visitors look like one, and after five wrong passwords everybody is locked out for an hour.

@@ -640,6 +640,16 @@ impl Subnet {
         (prefix <= max).then_some(Self { addr, prefix })
     }
 
+    /// It is one address, not a network.
+    pub fn is_single(&self) -> bool {
+        self.prefix == if self.addr.is_ipv4() { 32 } else { 128 }
+    }
+
+    /// All addresses of its kind.
+    pub fn is_all(&self) -> bool {
+        self.prefix == 0
+    }
+
     pub fn contains(&self, ip: IpAddr) -> bool {
         let ip = canonical(ip);
         match (self.addr, ip) {
@@ -676,6 +686,13 @@ pub fn in_list(list: &str, ip: IpAddr) -> bool {
     split_list(list)
         .filter_map(Subnet::parse)
         .any(|s| s.contains(ip))
+}
+
+/// The list has this very address, not only a network it lies in.
+pub fn has_single(list: &str, ip: IpAddr) -> bool {
+    split_list(list)
+        .filter_map(Subnet::parse)
+        .any(|s| s.is_single() && s.contains(ip))
 }
 
 /// The client's address. Behind a trusted reverse proxy it comes from `X-Forwarded-For`

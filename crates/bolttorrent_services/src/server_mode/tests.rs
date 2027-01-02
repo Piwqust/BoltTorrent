@@ -518,14 +518,18 @@ fn no_login_goes_when_its_option_goes() {
     let e = web_setup(&WebUiSettings::default(), &wrong, None, &mut Given::default(), &[]).err().unwrap();
     assert!(format!("{e:#}").contains(args::NO_LOGIN), "{e:#}");
 
-    let said = |networks| {
+    let said = |networks| said_of(&WebUiSettings::default(), networks);
+    fn said_of(saved: &WebUiSettings, networks: &str) -> String {
         let args = with_env(&[], &[(args::NO_LOGIN, networks)]).unwrap();
-        let web = web_setup(&WebUiSettings::default(), &args, Some("s3cret-pass"), &mut Given::default(), &[]).unwrap();
-        who_needs_no_password(&web.settings, web.no_login.is_some()).unwrap()
-    };
+        let web = web_setup(saved, &args, Some("s3cret-pass"), &mut Given::default(), &[]).unwrap();
+        who_needs_no_password(&web.settings, web.no_login.as_ref()).unwrap()
+    }
     assert_eq!(said("192.168.1.0/24, 10.0.0.7"), "no password is needed from 192.168.1.0/24, 10.0.0.7 (BOLTTORRENT_WEBUI_NO_LOGIN)");
     assert!(said("*").starts_with("nobody needs a password (BOLTTORRENT_WEBUI_NO_LOGIN)"));
-    assert_eq!(who_needs_no_password(&WebUiSettings::default(), false), None);
+    assert!(said("0.0.0.0/0").starts_with("nobody needs a password"), "who writes that means everybody");
+    let saved = WebUiSettings { bypass_whitelist_enabled: true, bypass_whitelist: "10.0.0.0/8".into(), ..Default::default() };
+    assert_eq!(said_of(&saved, "192.168.1.0/24"), "no password is needed from 10.0.0.0/8, 192.168.1.0/24 (BOLTTORRENT_WEBUI_NO_LOGIN and its settings)");
+    assert_eq!(who_needs_no_password(&WebUiSettings::default(), None), None);
 
     let mut s = Server::new(&["--webui-no-login", "127.0.0.1"]);
     let run = s.start();

@@ -54,6 +54,11 @@ impl NoLogin {
         Ok(Self { networks, names, saved: (saved.bypass_whitelist_enabled, saved.bypass_whitelist.clone()) })
     }
 
+    /// The saved settings let somebody in by themselves.
+    pub fn has_saved(&self) -> bool {
+        !self.own().is_empty()
+    }
+
     /// The networks that `saved` lets in by itself.
     fn own(&self) -> Vec<&str> {
         let (on, list) = &self.saved;
@@ -94,6 +99,11 @@ impl NoLogin {
         let Some((name, _)) = host.and_then(super::auth::split_host) else { return false };
         self.names.iter().any(|n| n == name.trim_end_matches('.'))
     }
+}
+
+/// The list has all addresses of a kind, as somebody writes who means everybody.
+pub fn opens_to_all(list: &str) -> bool {
+    split_list(list).filter_map(Subnet::parse).any(|n| n.is_all())
 }
 
 /// The list lets in whoever comes.
@@ -161,5 +171,6 @@ mod tests {
         for (list, all) in [("0.0.0.0/0, ::/0", true), ("10.0.0.0/8\n::/0\n0.0.0.0/0", true), ("0.0.0.0/0", false), ("", false)] {
             assert_eq!(is_everybody(list), all, "{list}");
         }
+        assert!(opens_to_all("10.0.0.0/8, 0.0.0.0/0") && opens_to_all("::/0") && !opens_to_all("10.0.0.0/8"));
     }
 }

@@ -690,6 +690,12 @@ impl Caller {
 }
 
 /// A browser, not a program: it has one cookie jar for every port of a computer.
+/// What only something between the client and us writes.
+const SIGNS_OF_A_PROXY: [&str; 9] = [
+    "x-forwarded-for", "forwarded", "x-real-ip", "via", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port", "x-forwarded-server",
+    "x-forwarded-by",
+];
+
 fn is_browser(headers: &HeaderMap) -> bool {
     header(headers, "user-agent").is_some_and(|v| v.trim_start().starts_with("Mozilla/"))
 }
@@ -770,18 +776,26 @@ async fn handle(conn: &Arc<Conn>, req: Request<Incoming>) -> Response<Full<Bytes
         let exempt = auth::bypassed(ip, &settings);
         let mut bypass = exempt && auth::bypass_allows(ip, host, &settings);
         if let Some(n) = no_login.as_ref().filter(|_| exempt) {
-            // every name there is: a proxy may have put its own into `Host`
+            // every name there is: a proxy may have put its own into `Host`, also one nobody told us of
             let named = |h: &str| auth::bypass_allows(ip, Some(h), &settings) || n.knows(Some(h));
-            let stranger = hosts.iter().find(|h| !h.trim().is_empty() && !named(h));
+            let passed_on = headers.get_all("x-forwarded-host").iter().flat_map(|v| v.to_str().unwrap_or("not.text").split(','));
+            let stranger = host.into_iter().chain(passed_on).find(|h| !h.trim().is_empty() && !named(h));
             // Through a proxy nobody told us of, or one that does not say who comes, every visitor has the
-            // proxy's address: the whole internet may stand behind it.
+            // proxy's address: the whole internet may stand behind it. And in a network that was named as a whole
+            // anybody can say that somebody else comes.
+            let is_exact = auth::has_single(&settings.trusted_proxies, conn.peer.ip());
             let hidden = if proxied {
-                is_trusted_proxy(ip, &settings)
+                !is_exact || is_trusted_proxy(ip, &settings)
             } else {
-                ["x-forwarded-for", "forwarded", "x-real-ip"].iter().any(|h| headers.contains_key(*h))
+                SIGNS_OF_A_PROXY.iter().any(|h| headers.contains_key(*h))
             };
             let hidden = hidden && !super::no_login::is_everybody(&settings.bypass_whitelist);
-            bypass = host.is_some_and(named) && stranger.is_none() && !hidden;
+            // A browser names the page that asks in one of these, as our own page always does. With none of them it
+            // may be a picture or a link on any site (`referrerpolicy`), and `same_origin` took it for a program.
+            let is_blind = is_api
+                && is_browser(headers)
+                && ["origin", "referer", "sec-fetch-site"].iter().all(|h| header(headers, h).is_none_or(|v| v.trim().is_empty()));
+            bypass = host.is_some_and(named) && stranger.is_none() && !hidden && !is_blind;
             if let Some(name) = stranger.filter(|_| is_api) {
                 tracing::warn!(
                     "Web UI: {ip} has to sign in: BoltTorrent does not know the name \"{}\", and a foreign page could hide \
@@ -789,12 +803,17 @@ async fn handle(conn: &Arc<Conn>, req: Request<Incoming>) -> Response<Full<Bytes
                     name.trim()
                 );
             } else if hidden && is_api {
-                let why = if proxied {
+                let why = if proxied && !is_exact {
+                    "BOLTTORRENT_WEBUI_PROXY names its whole network, and anybody there could say who comes. Put the \
+                     proxy's own address there"
+                } else if proxied {
                     "BOLTTORRENT_WEBUI_PROXY has it as a proxy, and it does not say who comes (X-Forwarded-For)"
                 } else {
                     "it is a proxy, and who stands behind it is not known. Put its address into BOLTTORRENT_WEBUI_PROXY"
                 };
                 tracing::warn!("Web UI: {ip} has to sign in: {why}");
+            } else if is_blind {
+                tracing::warn!("Web UI: {ip} has to sign in: a browser asked for {path} and did not say for which page");
             }
         } else if exempt && !bypass {
             // a page on another site whose name now points here (DNS rebinding) gets no
@@ -927,13 +946,16 @@ async fn handle(conn: &Arc<Conn>, req: Request<Incoming>) -> Response<Full<Bytes
         }
     }
     let reply = reply.unless_kept(headers).gzipped(headers).await;
-    finish(reply, &settings, is_api, builtin)
+    // Without a password a page in somebody's frame works at once: a foreign site could steer the clicks.
+    let in_no_frame = settings.clickjacking || conn.state.webui.no_login().is_some();
+    finish(reply, &settings, in_no_frame, is_api, builtin)
 }
 
 /// Adds the headers qBittorrent sends with every reply.
 fn finish(
     reply: Reply,
     settings: &WebUiSettings,
+    in_no_frame: bool,
     is_api: bool,
     builtin: bool,
 ) -> Response<Full<Bytes>> {
@@ -954,12 +976,12 @@ fn finish(
         "Cross-Origin-Opener-Policy",
         HeaderValue::from_static("same-origin"),
     );
-    if settings.clickjacking {
+    if in_no_frame {
         h.insert("X-Frame-Options", HeaderValue::from_static("SAMEORIGIN"));
     }
     if builtin && !is_api {
         let mut csp = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'; object-src 'none'; form-action 'self'; base-uri 'self'".to_owned();
-        if settings.clickjacking {
+        if in_no_frame {
             csp.push_str("; frame-ancestors 'self'");
         }
         if let Ok(v) = HeaderValue::from_str(&csp) {
