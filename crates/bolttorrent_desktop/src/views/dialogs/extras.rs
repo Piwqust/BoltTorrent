@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{ExtraFiles, ExtraLine, ExtrasDone, ExtrasWay, Kind, StateName, Torrent},
+    api::{ExtraFiles, ExtraLine, ExtrasDone, ExtrasWay, Kind, RemoveMode, StateName, Torrent},
     format::bytes,
     i18n::{L, Lf, count, has_trash, here},
     model::{AppModel, ToastAction, ToastRun, ToastTone},
@@ -144,7 +144,8 @@ fn clear(m: &mut AppModel, hash: String, lines: Vec<ExtraLine>, way: ExtrasWay, 
     let Some(ask) = m.dialogs.extras.as_mut().filter(|a| a.hash == hash && a.going.is_none()) else { return };
     ask.going = Some(way);
     let is_all = ask.found.as_ref().is_some_and(|f| f.more == 0 && f.unread.is_empty() && f.lines.len() == lines.len());
-    let call = m.backend().files().clear_extras(&hash, lines, way);
+    let mode = if to_bin { RemoveMode::RecycleBin } else { RemoveMode::Delete };
+    let call = m.backend().files().clear_extras(&hash, lines, way, mode);
     cx.after(call, move |m, done, cx| {
         let of = m.dialogs.extras.as_mut().filter(|a| a.hash == hash);
         match done {

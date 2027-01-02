@@ -167,6 +167,22 @@ fn a_stretch_begins_where_the_keys_stand(cx: &mut TestAppContext) {
     assert!(w.read(|m| m.dialogs.extras.as_ref().unwrap().going.is_none()), "nothing is ticked");
 }
 
+/// The settings change between the question and the yes: nothing is deleted another way than was said.
+#[gpui_kit::test]
+fn the_yes_is_for_what_was_asked(cx: &mut TestAppContext) {
+    let mut w = season(cx, Look::Classic);
+    w.bin_is(true);
+    let hash = w.download("Harbour");
+    w.ask_extras(&hash);
+    w.bin_is(false);
+    w.click_at("ex-row-0");
+    w.click_at("ex-delete");
+    w.tick_until("it says why", |w| w.last_note().is_some_and(|n| n.0.contains("have changed meanwhile")));
+    w.tick_until("the files are looked at again", |w| w.drawn("ex-all"));
+    assert_eq!(w.extra_lines().len(), 5);
+    assert!(!w.read(|m| m.dialogs.extras.as_ref().unwrap().found.as_ref().unwrap().to_bin));
+}
+
 /// A torrent without files of others has no note after its check, and one with them has one that leads to them.
 #[gpui_kit::test]
 fn a_check_says_that_there_are_some(cx: &mut TestAppContext) {

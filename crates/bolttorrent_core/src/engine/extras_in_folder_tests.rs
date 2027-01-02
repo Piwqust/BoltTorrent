@@ -61,7 +61,12 @@ async fn refused(w: &World) -> String {
 }
 
 async fn clear(w: &World, asked: &ExtraFiles, way: ExtrasWay) -> ExtrasDone {
-    w.engine().clear_extras(&w.hash, asked.lines.clone(), way, false).await.unwrap()
+    w.engine().clear_extras(&w.hash, asked.lines.clone(), way, mode_of(asked), false).await.unwrap()
+}
+
+/// Where deleted files go, as the window said.
+fn mode_of(asked: &ExtraFiles) -> RemoveMode {
+    if asked.to_bin { RemoveMode::RecycleBin } else { RemoveMode::Delete }
 }
 
 /// What stays, with the reason, `/` between the parts.
@@ -556,7 +561,7 @@ async fn nothing_comes_in_between() {
     // And the other way round.
     w.sh().moving.lock().insert(hash.clone(), home.clone());
     assert!(refused(&w).await.contains("being moved"));
-    assert!(w.engine().clear_extras(&hash, asked.lines.clone(), ExtrasWay::Delete, false).await.is_err());
+    assert!(w.engine().clear_extras(&hash, asked.lines.clone(), ExtrasWay::Delete, RemoveMode::Delete, false).await.is_err());
     w.sh().moving.lock().clear();
     w.sh().beside.clearing.lock().insert(hash.clone());
     assert!(w.engine().remove(&hash, true).await.is_err());
@@ -578,10 +583,19 @@ async fn into_the_recycle_bin() {
     TEST_BINS.lock().push((home.clone(), None));
     let asked = look(&w).await;
     assert!(asked.to_bin);
-    let error = w.engine().clear_extras(&w.hash, asked.lines.clone(), ExtrasWay::Delete, true).await.unwrap_err();
+    let delete = |mode| w.engine().clear_extras(&w.hash, asked.lines.clone(), ExtrasWay::Delete, mode, true);
+    let error = delete(mode_of(&asked)).await.unwrap_err();
     assert!(format!("{error:#}").contains("without a Recycle Bin") && home.join("b.txt").exists());
     TEST_BINS.lock().retain(|(root, _)| *root != home);
     TEST_BINS.lock().push((home.clone(), Some(bin.clone())));
+    // The settings are not what they were when the question was asked.
+    let set = |sh: &Shared, mode| sh.store.lock().settings.adding.remove_mode = mode;
+    set(w.sh(), RemoveMode::Delete);
+    let error = delete(mode_of(&asked)).await.unwrap_err();
+    assert!(format!("{error:#}").contains("have changed meanwhile"), "{error:#}");
+    set(w.sh(), RemoveMode::RecycleBin);
+    assert!(delete(RemoveMode::Delete).await.is_err());
+    assert!(home.join("b.txt").exists() && home.join("Mine/a.txt").exists());
     // Something has the place of one in the bin: it stays and is named.
     fs::create_dir_all(bin.join("b.txt/in the way")).unwrap();
     let done = clear(&w, &asked, ExtrasWay::Delete).await;

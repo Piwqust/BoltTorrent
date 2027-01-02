@@ -1219,6 +1219,10 @@ const SAYS: &[(&str, &str)] = &[
         "В\u{a0}этой папке лежат и\u{a0}файлы раздачи «{}», поэтому не\u{a0}отличить, что там лишнее",
     ),
     (
+        "The settings for deleted files have changed meanwhile, so nothing was deleted. Look at the files again",
+        "За\u{a0}это время изменилась настройка удаления файлов, поэтому ничего не\u{a0}удалено. Просмотрите файлы ещё раз",
+    ),
+    (
         "Files that are not part of this torrent are being moved or deleted. Wait until that is done",
         "Файлы не\u{a0}из этой раздачи сейчас переносятся или удаляются. Дождитесь конца",
     ),

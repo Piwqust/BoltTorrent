@@ -1086,9 +1086,20 @@ impl Shared {
         hash: &str,
         asked: Vec<ExtraLine>,
         way: ExtrasWay,
+        mode: RemoveMode,
         attended: bool,
     ) -> anyhow::Result<ExtrasDone> {
         ensure!(!asked.is_empty(), "Choose what to move or delete");
+        // Who was asked about the Recycle Bin did not say yes to files that go for good, nor the other way round.
+        let ensure_as_asked = || -> anyhow::Result<()> {
+            let now = self.store.lock().settings.adding.remove_mode;
+            ensure!(
+                way == ExtrasWay::Move || now == mode,
+                "The settings for deleted files have changed meanwhile, so nothing was deleted. Look at the files again"
+            );
+            Ok(())
+        };
+        ensure_as_asked()?;
         // Closing the program waits for it, as for a move.
         let _in_flight = self.moves_in_flight.read().await;
         let (seed, clearing) = {
@@ -1123,8 +1134,9 @@ impl Shared {
         }
 
         // Nobody takes one of these names from here on, and who had one before is seen after that.
-        let mode = {
+        {
             let _guard = self.lock_open().await?;
+            ensure_as_asked()?;
             let meta = self.metainfo(hash)?;
             let mut theirs = (*meta).clone();
             theirs.deleted.clear();
@@ -1143,8 +1155,7 @@ impl Shared {
                 pace: Arc::default(),
             };
             self.deleting.lock().insert(reserved_key(hash), going);
-            self.store.lock().settings.adding.remove_mode
-        };
+        }
         #[cfg(test)]
         tests::reserved(hash);
         let what = if way == ExtrasWay::Move { What::MoveExtras } else { What::DeleteFiles };
@@ -1193,11 +1204,19 @@ impl Engine {
         self.run(|sh| async move { sh.check_and_look(&hash).await })
     }
 
-    /// Moves or deletes what `extra_files` told of. What is not as it was told stays. `attended`: somebody is there to
-    /// answer a question of Windows.
-    pub fn clear_extras(&self, hash: &str, asked: Vec<ExtraLine>, way: ExtrasWay, attended: bool) -> Answer<ExtrasDone> {
+    /// Moves or deletes what `extra_files` told of. What is not as it was told stays. `mode`: where deleted ones go, as
+    /// the person was told; refused when the settings say something else by now. `attended`: somebody is there to answer
+    /// a question of Windows.
+    pub fn clear_extras(
+        &self,
+        hash: &str,
+        asked: Vec<ExtraLine>,
+        way: ExtrasWay,
+        mode: RemoveMode,
+        attended: bool,
+    ) -> Answer<ExtrasDone> {
         let hash = hash.to_owned();
-        self.run(|sh| async move { sh.clear_extras(&hash, asked, way, attended).await })
+        self.run(|sh| async move { sh.clear_extras(&hash, asked, way, mode, attended).await })
     }
 }
 
