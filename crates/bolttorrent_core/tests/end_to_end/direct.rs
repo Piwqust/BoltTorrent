@@ -556,7 +556,7 @@ async fn a_new_link_goes_on_with_what_is_here() {
     let engine = start(dir.path()).await;
     let folder = dir.path().join("in");
     let half_way = async |name: &str| {
-        old.set(|w| (w.status, w.cut) = (None, Some(400_000)));
+        old.set(|w| (w.status, w.cut, w.head) = (None, Some(400_000), "Last-Modified: Mon, 04 Jan 2027 10:00:00 GMT\r\n"));
         let id = engine.add_any(link(old.url(name), &folder)).await.unwrap();
         wait_until("it came half way", 30, || is(&engine, &id, |t| t.progress_bytes == 400_000)).await;
         old.set(|w| w.status = Some("403 Forbidden"));
@@ -572,7 +572,7 @@ async fn a_new_link_goes_on_with_what_is_here() {
     fresh.set(|w| w.data = Arc::new(noise(9, 800_000)));
     let look = engine.look_at_new_link(&id, &fresh.url("b")).await.unwrap();
     assert_eq!((look.fits, look.had, look.total, look.here), (Fits::OtherSize, Some(900_000), Some(800_000), 400_000));
-    assert!(engine.use_new_link(&id, &fresh.url("b"), false).await.is_err());
+    assert!(engine.use_new_link(&id, &fresh.url("b"), look.fits, false).await.is_err());
     fresh.set(|w| (w.data, w.etag) = (Arc::new(data.clone()), "\"two\""));
     assert_eq!(looks(&fresh.url("c")).await, Fits::OtherVersion);
     fresh.set(|w| (w.etag, w.ranges) = ("W/\"two\"", false));
@@ -585,22 +585,33 @@ async fn a_new_link_goes_on_with_what_is_here() {
     assert_eq!((now.progress_bytes, now.state), (400_000, SeedState::Error), "a look changes nothing");
     assert_eq!(engine.magnet_link(&id).unwrap(), old.url("a.bin"));
 
+    // Another date is no certain sign of another file. Somebody who agreed to a link without that sign, and whose
+    // link is looked at again, is asked anew.
+    assert_eq!(looks(&fresh.url("h")).await, Fits::Same);
+    fresh.set(|w| w.head = "Last-Modified: Tue, 05 Jan 2027 10:00:00 GMT\r\n");
+    assert_eq!(looks(&fresh.url("i")).await, Fits::OtherDate);
+    let worse = engine.use_new_link(&id, &fresh.url("h"), Fits::Same, false).await.unwrap_err();
+    assert!(format!("{worse:#}").contains("something else"), "{worse:#}");
+    assert_eq!(engine.magnet_link(&id).unwrap(), old.url("a.bin"));
+    wait_until("it stands as before", 20, || is(&engine, &id, |t| t.state == SeedState::Error && t.progress_bytes == 400_000)).await;
+    fresh.set(|w| w.head = "");
+
     // The same size and no ETag to compare: the same file. It is asked for its rest only.
     let url = fresh.url("e?token=new");
     assert_eq!(looks(&url).await, Fits::Same);
-    engine.use_new_link(&id, &url, false).await.unwrap();
+    engine.use_new_link(&id, &url, Fits::Same, false).await.unwrap();
     done(&engine, &id).await;
     assert_eq!(fresh.last("range").as_deref(), Some("bytes=400000-"));
     assert_eq!(std::fs::read(folder.join("a.bin")).unwrap(), data);
     assert_eq!(engine.magnet_link(&id).unwrap(), url);
-    assert!(engine.use_new_link(&id, &url, false).await.is_err(), "it is whole");
+    assert!(engine.use_new_link(&id, &url, Fits::Same, false).await.is_err(), "it is whole");
 
     // With a yes another file comes from its first byte, and nothing of the old one is in it.
     let id = half_way("f.bin").await;
     let other = noise(10, 500_000);
     fresh.set(|w| w.data = Arc::new(other.clone()));
     assert!(engine.look_at_new_link(&id, &url).await.is_err(), "another download has this link");
-    engine.use_new_link(&id, &fresh.url("g"), true).await.unwrap();
+    engine.use_new_link(&id, &fresh.url("g"), Fits::OtherSize, true).await.unwrap();
     done(&engine, &id).await;
     assert_eq!(std::fs::read(folder.join("f.bin")).unwrap(), other);
     engine.shutdown().await;
@@ -785,7 +796,7 @@ async fn a_new_link_fills_the_gaps_between_the_parts() {
     assert_eq!(look.fits, Fits::Same);
     // The list is told a moment after the download stands.
     wait_until("the row says what the look does", 10, || row(&engine, &id).progress_bytes == look.here).await;
-    engine.use_new_link(&id, &fresh.url("a"), false).await.unwrap();
+    engine.use_new_link(&id, &fresh.url("a"), look.fits, false).await.unwrap();
     done(&engine, &id).await;
     assert!(std::fs::read(folder.join("a")).unwrap() == data, "another file");
     assert_eq!(row(&engine, &id).downloaded_bytes, data.len() as u64, "nothing came twice");
@@ -1028,7 +1039,7 @@ async fn a_whole_answer_fills_the_gaps() {
 }
 
 /// Whole on the disk, and the program was gone before it gave the file its name: no server is needed any
-/// more, and what lies behind the end of the file is no part of it.
+/// more, a new link loses nothing, and what lies behind the end of the file is no part of it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_file_that_is_whole_needs_no_server() {
     let dir = tempfile::tempdir().unwrap();
@@ -1047,6 +1058,10 @@ async fn a_file_that_is_whole_needs_no_server() {
     std::fs::write(settings.join("direct.json"), doc.to_string()).unwrap();
     let engine = start(dir.path()).await;
     wait_until("it is in the list", 10, || is(&engine, &id, |t| t.state == SeedState::Paused)).await;
+    for ranges in [true, false] {
+        server.set(|w| w.ranges = ranges);
+        assert_eq!(engine.look_at_new_link(&id, &server.url("b")).await.unwrap().fits, Fits::Same, "{ranges}");
+    }
     server.set(|w| w.status = Some("403 Forbidden"));
     engine.set_paused(&id, false).await.unwrap();
     done(&engine, &id).await;

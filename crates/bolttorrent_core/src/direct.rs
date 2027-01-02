@@ -73,6 +73,9 @@ pub enum Fits {
     Same,
     /// A size is not known: nobody can tell.
     Unknown,
+    /// The same size and no ETag to compare, but the times of the last change differ. Mirrors do that with the
+    /// same file, and so does a new version of it.
+    OtherDate,
     /// The size is the same and the ETag is not.
     OtherVersion,
     OtherSize,
@@ -82,7 +85,17 @@ pub enum Fits {
 
 impl Fits {
     pub fn goes_on(self) -> bool {
-        matches!(self, Self::Fresh | Self::Same | Self::Unknown)
+        matches!(self, Self::Fresh | Self::Same | Self::Unknown | Self::OtherDate)
+    }
+
+    /// Nothing can be lost and nothing speaks against it.
+    pub fn is_sure(self) -> bool {
+        matches!(self, Self::Fresh | Self::Same)
+    }
+
+    /// Whether the download may go on when somebody agreed to `seen` and it is this now.
+    pub fn is_as_good_as(self, seen: Self) -> bool {
+        self.is_sure() || self.goes_on() && self == seen
     }
 
     pub(crate) fn of(d: &Direct, said: &Said) -> Self {
@@ -92,7 +105,11 @@ impl Fits {
             (Some(had), Some(new)) if had != new => Self::OtherSize,
             (_, Some(new)) if new < Spans::of(d.have, &d.parts).end() => Self::OtherSize,
             _ if differ(&d.etag, &said.etag) => Self::OtherVersion,
+            // All of it is here, and only its name is missing (`try_once`).
+            _ if d.total == Some(d.have) => Self::Same,
             _ if !said.resumes => Self::OnlyWhole,
+            // Where the tags are the same the times say nothing.
+            (Some(_), Some(_)) if (d.etag.is_none() || said.etag.is_none()) && differ(&d.modified, &said.modified) => Self::OtherDate,
             (Some(_), Some(_)) => Self::Same,
             _ => Self::Unknown,
         }
@@ -651,6 +668,19 @@ mod tests {
         assert_eq!(Fits::of(&d, &Said { total: Some(99), ..tagged("\"a\"") }), Fits::OtherSize);
         assert_eq!(Fits::of(&d, &Said { total: None, ..said.clone() }), Fits::Unknown);
         assert_eq!(Fits::of(&d, &Said { resumes: false, ..said.clone() }), Fits::OnlyWhole);
+        let dated = |at: &str| Said { modified: Some(at.into()), ..said.clone() };
+        let old = Direct { modified: Some("Mon".into()), ..d.clone() };
+        assert_eq!(Fits::of(&old, &dated("Tue")), Fits::OtherDate);
+        assert_eq!(Fits::of(&old, &dated("Mon")), Fits::Same);
+        assert_eq!(Fits::of(&d, &dated("Tue")), Fits::Same, "only one of the two is known");
+        assert_eq!(Fits::of(&old, &Said { modified: Some("Tue".into()), ..tagged("\"a\"") }), Fits::Same, "the tags say it");
+        let whole = Direct { have: 100, ..d.clone() };
+        assert_eq!(Fits::of(&whole, &Said { resumes: false, ..said.clone() }), Fits::Same, "nothing is asked for any more");
+        assert_eq!(Fits::of(&whole, &tagged("\"b\"")), Fits::OtherVersion);
+        // What somebody agreed to is no yes to something worse.
+        assert!(Fits::Same.is_as_good_as(Fits::Unknown) && Fits::OtherDate.is_as_good_as(Fits::OtherDate));
+        assert!(!Fits::OtherDate.is_as_good_as(Fits::Same) && !Fits::OtherDate.is_as_good_as(Fits::Unknown));
+        assert!(!Fits::OtherVersion.is_as_good_as(Fits::OtherVersion));
         let unsaid = Direct { total: None, etag: None, ..d.clone() };
         assert_eq!(Fits::of(&unsaid, &said), Fits::Unknown);
         assert_eq!(Fits::of(&unsaid, &Said { total: Some(39), ..said.clone() }), Fits::OtherSize, "less than is here");

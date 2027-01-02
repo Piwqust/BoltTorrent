@@ -90,6 +90,10 @@ const SAYS: &[(&str, &str)] = &[
     ("The file is downloaded already", "Файл уже скачан"),
     ("Connections per direct download must be from 1 to {}", "Соединений на файл по ссылке может быть от 1 до {}"),
     ("The new link gives another file", "По новой ссылке другой файл"),
+    (
+        "The server says something else about the file now. Paste the link once more",
+        "Сервер теперь сообщает о\u{a0}файле другое. Вставьте ссылку ещё раз",
+    ),
     ("The server sent nothing for 60 seconds", "Сервер минуту ничего не присылал"),
     ("The connection broke", "Связь прервалась"),
     ("The connection ended before the file did", "Связь прервалась раньше, чем файл скачался"),

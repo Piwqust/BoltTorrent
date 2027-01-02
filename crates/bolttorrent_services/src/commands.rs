@@ -128,8 +128,8 @@ impl Services {
         self.state.engine.look_at_new_link(id, link).await
     }
 
-    pub async fn use_new_link(&self, id: &str, link: &str, start_over: bool) -> Result<()> {
-        self.state.engine.use_new_link(id, link, start_over).await
+    pub async fn use_new_link(&self, id: &str, link: &str, seen: bolttorrent_core::Fits, start_over: bool) -> Result<()> {
+        self.state.engine.use_new_link(id, link, seen, start_over).await
     }
 
     /// `add` for the window: what the link gives is downloaded, a torrent or a file.

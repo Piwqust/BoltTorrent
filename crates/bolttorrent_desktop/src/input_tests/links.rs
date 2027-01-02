@@ -122,6 +122,17 @@ fn a_new_link_goes_on_or_asks(cx: &mut TestAppContext) {
         let now = named(&mut w, "old-drivers");
         assert_eq!((now.state, now.progress_bytes), (StateName::Error, t.progress_bytes), "Enter throws nothing away");
 
+        // The same size with another date may be the same file: both ways are offered, and Enter takes neither.
+        w.click_at("nl-other");
+        w.clip("https://mirror.example.com/date/drivers.zip?sign=4");
+        w.keys("ctrl-v");
+        w.tick_until("it is known", |w| w.drawn("nl-says"));
+        assert!(w.drawn("nl-over") && w.drawn("nl-go"));
+        w.frames(2);
+        w.keys("enter");
+        w.frames(3);
+        assert!(w.drawn("nl-says") && named(&mut w, "old-drivers").state == StateName::Error, "Enter is not sure");
+
         w.click_at("nl-other");
         w.clip("https://mirror.example.com/drivers.zip?sign=3");
         w.keys("ctrl-v");

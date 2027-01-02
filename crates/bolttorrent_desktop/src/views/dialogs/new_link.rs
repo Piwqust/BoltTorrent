@@ -168,13 +168,14 @@ impl NewLinkView {
     }
 
     fn submit(&mut self, start_over: bool, cx: &mut Context<Self>) {
-        let Step::Knows(link, _) = &self.step else { return };
+        let Step::Knows(link, look) = &self.step else { return };
+        let seen = look.fits;
         let Some(id) = self.of.clone().filter(|_| !self.busy) else { return };
         let link = link.clone();
         self.busy = true;
         cx.notify();
         let model = self.model.clone();
-        let call = model.read(cx).backend().torrents().use_new_link(&id, link.clone(), start_over);
+        let call = model.read(cx).backend().torrents().use_new_link(&id, link.clone(), seen, start_over);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let done = call.await;
             let is_open = this
@@ -268,6 +269,10 @@ fn says(look: &NewLink) -> String {
             "The size of the file is not known, so BoltTorrent can't check that it is the same one. Go on only if you are sure: with another file, the end of a different one would be joined to the {here} you have.",
             "Размер файла неизвестен, поэтому проверить, тот ли это файл, нельзя. Продолжайте, только если уверены: иначе к\u{a0}скачанному ({here}) приклеится конец чужого файла.",
         ),
+        Fits::OtherDate => Lf!(
+            "The size is the same, but the file has another date on this server. That is common with mirrors, though it can also mean a different version. Go on only if you are sure: with a different version, its end would be joined to the {here} you have.",
+            "Размер тот же, но дата у\u{a0}файла на этом сервере другая. У\u{a0}зеркал так бывает, но это может быть и\u{a0}другая версия. Продолжайте, только если уверены: иначе к\u{a0}скачанному ({here}) приклеится конец другой версии.",
+        ),
         Fits::OtherVersion => Lf!(
             "The size is the same, but the server has another version of the file. With this link the download starts over, and the {here} you have is thrown away.",
             "Размер тот же, но на сервере другая версия файла. По этой ссылке загрузка начнётся заново, а\u{a0}скачанное ({here}) пропадёт.",
@@ -358,8 +363,8 @@ impl Render for NewLinkView {
         };
         self.step = step;
         // Enter does only what loses nothing and is sure.
-        let sure = matches!(fits, Some(Fits::Fresh | Fits::Same)) && !self.busy;
-        let over = fits.is_some_and(|f| !matches!(f, Fits::Fresh | Fits::Same));
+        let sure = fits.is_some_and(Fits::is_sure) && !self.busy;
+        let over = fits.is_some_and(|f| !f.is_sure());
         let on = fits.is_none_or(Fits::goes_on);
         let ready = fits.is_some() && !self.busy;
         let mut footer = vec![
@@ -376,7 +381,7 @@ impl Render for NewLinkView {
         }
         if on {
             // Of two ways nobody can be sure of, neither is the loud one.
-            let (go, look_of_go) = if fits == Some(Fits::Unknown) {
+            let (go, look_of_go) = if over {
                 (L("Go on anyway", "Всё равно продолжить"), Btn::Ghost)
             } else {
                 (L("Use this link", "Взять эту ссылку"), Btn::Primary)
