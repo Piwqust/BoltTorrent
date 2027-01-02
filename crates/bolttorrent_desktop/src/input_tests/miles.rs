@@ -116,6 +116,26 @@ fn a_new_rank_is_a_line_in_the_status_bar(cx: &mut TestAppContext) {
     }
 }
 
+/// The main server's page may never be closed: a note is seen over it, the line of this computer's status bar is
+/// not and waits.
+#[gpui_kit::test]
+fn a_new_rank_is_told_over_the_main_servers_page(cx: &mut TestAppContext) {
+    let mut w = open(cx, Look::Tablo);
+    w.update_model(|m, cx| {
+        m.set_main_server(Some("demo-box".into()), cx);
+        m.open_remote(true, cx);
+    });
+    w.frames(3);
+    assert!(w.read(|m| m.main_rests()));
+    w.update_model(|m, _| m.toaster.toasts.clear());
+    mark(&mut w, &[("Blender", 10)]);
+    assert!(notes(&mut w).is_empty() && w.read(|m| m.cup.said.is_empty()));
+    w.update_model(|m, cx| m.tell_awards(AwardNews::Card, cx));
+    mark(&mut w, &[("MIT", 10)]);
+    let one = notes(&mut w);
+    assert!(one.len() == 1 && one[0].starts_with("2 torrents have grown"), "{one:?}");
+}
+
 #[gpui_kit::test]
 fn the_details_show_the_way_ahead_and_fold_what_is_behind(cx: &mut TestAppContext) {
     let start = StartOptions::default();

@@ -1289,7 +1289,7 @@ impl Render for AppView {
             // launch while one of them is open): never behind them. Awards stay over it: a
             // toast's «Open» shows them while it is open.
             .child(self.gate.clone())
-            // The same for a server; the two are never open together.
+            // The same for a server; the two are never over the window together.
             .child(self.server_add.clone())
             // Over the add dialog too: that one may lack the room this one makes.
             .child(self.space.clone())

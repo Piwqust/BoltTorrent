@@ -61,6 +61,8 @@ pub struct DemoRemote {
     pub added: Mutex<Vec<RemoteAdd>>,
     /// The next answer of the list never comes.
     pub silent: AtomicBool,
+    /// While there is a list here, the answers to what is added wait in it, in their order, until they are let go (tests).
+    pub held: Mutex<Option<Vec<futures::channel::oneshot::Sender<()>>>>,
 }
 
 impl Default for DemoRemote {
@@ -113,6 +115,7 @@ impl Default for DemoRemote {
             server_acts: Mutex::default(),
             added: Mutex::default(),
             silent: AtomicBool::new(false),
+            held: Mutex::default(),
         }
     }
 }
@@ -658,7 +661,12 @@ impl RemoteApi for DemoRemote {
 
     fn add(&self, id: String, req: RemoteAdd) -> RemoteCall<RemoteAdded> {
         self.added.lock().push(req.clone());
-        self.answer(|s| {
+        let wait = self.held.lock().as_mut().map(|held| {
+            let (go, wait) = futures::channel::oneshot::channel();
+            held.push(go);
+            wait
+        });
+        let answer = self.answer(|s| {
             let url = s.boxes.iter().find(|b| b.server.id == id).map(|b| b.server.url.clone());
             if url.is_some_and(|u| u.contains("offline.example")) {
                 return Err(RemoteFault::Unreachable("connection refused".into()));
@@ -668,6 +676,12 @@ impl RemoteApi for DemoRemote {
             let r = s.add(&id, &req);
             s.open = was;
             r
+        });
+        Box::pin(async move {
+            if let Some(wait) = wait {
+                let _ = wait.await;
+            }
+            answer.await
         })
     }
 

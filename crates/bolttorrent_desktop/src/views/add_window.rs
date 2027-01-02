@@ -520,7 +520,7 @@ impl Render for AddWindow {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 let items: Vec<String> =
                     paths.paths().iter().map(|p| p.to_string_lossy().into_owned()).collect();
-                this.model.update(cx, |m, cx| m.take_incoming(&items, cx));
+                this.model.update(cx, |m, cx| m.take_here(&items, cx));
             }))
             .child(self.bar(&p, window, cx))
             .child(div().relative().flex_1().min_h_0().child(self.gate.clone()))

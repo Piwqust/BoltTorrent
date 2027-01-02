@@ -483,7 +483,7 @@ impl GateView {
     /// The torrents asked for on the first page, or more of them.
     fn take_sources(&mut self, sources: Vec<Source>, cx: &mut Context<Self>) {
         let kind = self.kind;
-        self.model.update(cx, |m, cx| m.ask_about(kind, sources, cx));
+        self.model.update(cx, |m, cx| m.ask_here(kind, sources, cx));
     }
 
     /// Another file in place of the one that is no torrent.
