@@ -137,6 +137,32 @@ fn a_new_link_goes_on_or_asks(cx: &mut TestAppContext) {
     }
 }
 
+/// Issue #226: the details say how many connections bring a file, and their number is set among the settings of the queue.
+#[gpui_kit::test]
+fn several_connections_are_chosen_and_told(cx: &mut TestAppContext) {
+    let mut w = demo(cx, Look::Tablo);
+    w.cx.simulate_resize(gpui_kit::size(gpui_kit::px(1300.), gpui_kit::px(1100.)));
+    let t = named(&mut w, "ubuntu-26");
+    select(&mut w, &t);
+    assert!(w.drawn("file-connections"));
+    let t = named(&mut w, "backup");
+    select(&mut w, &t);
+    assert!(!w.drawn("file-connections"), "one goes without saying");
+
+    let set = |w: &mut Win| w.read(|m| m.engine_now().unwrap().behaviour.direct_connections);
+    assert_eq!(set(&mut w), 1);
+    w.update_model(|m, cx| m.open_settings_at(crate::model::SettingsSection::Connections, "set-num-DirectConns", cx));
+    w.tick_until("the row is in sight", |w| w.drawn("set-num-DirectConns"));
+    for (typed, is) in [("8", 8), ("17", 8), ("16", 16)] {
+        w.click_at("set-num-DirectConns");
+        w.keys("ctrl-a");
+        w.cx.simulate_input(typed);
+        w.keys("enter");
+        w.frames(3);
+        assert_eq!(set(&mut w), is, "{typed}");
+    }
+}
+
 /// Pause and going on, and another try after an error, from the wide button of the panel.
 #[gpui_kit::test]
 fn a_file_is_paused_resumed_and_tried_again(cx: &mut TestAppContext) {

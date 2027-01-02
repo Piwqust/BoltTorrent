@@ -15,7 +15,7 @@ impl Engine {
                 host: direct::host(&looked.url),
                 total: looked.said.total,
                 had: d.total,
-                here: d.have,
+                here: d.here(),
                 fits: Fits::of(&d, &looked.said),
             })
         })
@@ -49,7 +49,7 @@ impl Shared {
         let said = tokio::select! {
             biased;
             _ = token.cancelled() => bail!(network_unavailable(Kind::Intake)),
-            said = tokio::time::timeout(SILENCE, self.ask_for_the_rest(&session, link, d.have)) =>
+            said = tokio::time::timeout(SILENCE, self.ask_for_the_rest(&session, link, &d)) =>
                 said.context("The server did not answer within 60 seconds")??,
         };
         let looked = Looked { url: link.to_owned(), said, at: Instant::now() };
@@ -58,7 +58,8 @@ impl Shared {
     }
 
     /// Asked for what is missing, as the download will ask: only that shows whether a server gives it.
-    async fn ask_for_the_rest(&self, session: &Session, link: &str, have: u64) -> anyhow::Result<Said> {
+    async fn ask_for_the_rest(&self, session: &Session, link: &str, d: &Direct) -> anyhow::Result<Said> {
+        let have = d.have;
         for ranged in [true, false] {
             let mut headers = plain_headers();
             if ranged {
@@ -80,7 +81,7 @@ impl Shared {
                 said.page |= direct::looks_like_page(&start);
             }
             ensure!(!said.page, direct::PAGE_NOW);
-            if answer.status == 200 && have > 0 {
+            if answer.status == 200 && d.here() > 0 {
                 said.resumes = false;
             }
             return Ok(said);
@@ -118,6 +119,9 @@ impl Shared {
                 } else {
                     // From here on the rest is asked for by what this server calls the file.
                     (d.etag, d.modified) = (said.etag, said.modified);
+                    if said.total.is_none() {
+                        d.parts.clear();
+                    }
                 }
                 (d.url, d.total, d.resumes) = (link.to_owned(), said.total, said.resumes);
                 (d.paused, d.paused_with_all, d.error) = (None, false, None);

@@ -55,6 +55,7 @@ pub(super) fn set(st: &mut State) {
             .then(|| "The server has no such file any more (HTTP 404)".to_owned());
         if let Some(d) = &mut t.direct {
             d.resumes = f.name != "maps-europe.7z";
+            d.connections = if f.name.starts_with("ubuntu") { 4 } else { 1 };
             if f.name.starts_with("blender") {
                 d.retry = Some(DirectRetry { in_secs: 18, tries: 3, why: "The connection ended before the file did".to_owned() });
             }
@@ -84,7 +85,7 @@ fn become_file(m: &mut MockTorrent, name: &str, host: &str, bytes: u64) {
     if t.folder.starts_with(FOLDER) {
         t.folder = FOLDER.to_owned();
     }
-    t.direct = Some(DirectRow { host: host.to_owned(), size_known: bytes > 0, resumes: true, retry: None });
+    t.direct = Some(DirectRow { host: host.to_owned(), size_known: bytes > 0, resumes: true, retry: None, connections: 0 });
 }
 
 /// A second of one that waits to be asked for again.

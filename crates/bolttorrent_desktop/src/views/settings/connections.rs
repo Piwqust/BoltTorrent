@@ -67,6 +67,22 @@ impl SettingsView {
                 window,
                 cx,
             ))
+            .row(self.num_row(
+                Num::new(
+                    Key::DirectConns,
+                    L("Connections per direct download", "Соединений на файл по ссылке"),
+                    Some(s.behaviour.direct_connections),
+                )
+                .hint(L(
+                    "For ordinary files from http and https links. More of them help when a server slows down each connection. Some servers allow only one, and then one is used.",
+                    "Для обычных файлов по ссылкам http и\u{a0}https. Несколько соединений помогают, когда сервер ограничивает скорость каждого. Если сервер разрешает только одно, будет одно",
+                ))
+                .empty("1")
+                .default(Some(d.behaviour.direct_connections)),
+                p,
+                window,
+                cx,
+            ).keywords("direct link http file connections threads segments aria2 ссылка файл потоки соединения"))
             .rows(self.queue_extras(s, p, window, cx));
 
         let seeds = self.num_row(

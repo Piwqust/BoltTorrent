@@ -51,6 +51,9 @@ pub struct Behaviour {
     pub read_cache_mib: u32,
     /// Its longest single read, KiB (`LONGEST_READ_KIB`), never past the end of a piece.
     pub longest_read_kib: u32,
+    /// Issue #226: how many connections may bring one direct download, 1 to
+    /// `MAX_DIRECT_CONNECTIONS`. One by default, so nobody's downloads change by themselves.
+    pub direct_connections: u32,
 }
 
 impl Default for Behaviour {
@@ -68,9 +71,13 @@ impl Default for Behaviour {
             read_mode: ReadMode::Off,
             read_cache_mib: DEFAULT_READ_CACHE_MIB,
             longest_read_kib: DEFAULT_LONGEST_READ_KIB,
+            direct_connections: 1,
         }
     }
 }
+
+/// The most connections for one direct download, as many as aria2 opens to a server.
+pub const MAX_DIRECT_CONNECTIONS: u32 = 16;
 
 pub const DEFAULT_READ_CACHE_MIB: u32 = 64;
 /// The most RAM the read cache may be given, MiB.
@@ -133,6 +140,10 @@ impl Behaviour {
             "The longest read must be from {} to {} KB",
             LONGEST_READ_KIB.start(),
             LONGEST_READ_KIB.end()
+        );
+        anyhow::ensure!(
+            (1..=MAX_DIRECT_CONNECTIONS).contains(&self.direct_connections),
+            "Connections per direct download must be from 1 to {MAX_DIRECT_CONNECTIONS}"
         );
         Ok(self)
     }

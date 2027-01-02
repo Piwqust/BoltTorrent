@@ -59,6 +59,8 @@ pub(in crate::views) enum Key {
     LogKeep,
     /// Downloads whose files are checked at once.
     MaxChecking,
+    /// Connections for one direct download (issue #226).
+    DirectConns,
     /// The read cache for uploading (issue #37): its RAM in MiB, and the longest read.
     ReadCacheMib,
     LongestReadKib,

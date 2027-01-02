@@ -33,13 +33,23 @@ struct Way {
     /// Bytes a second, about.
     pace: Option<usize>,
     head: &'static str,
+    /// Connections it takes at once; the ones over that get this status, or nothing at all ("").
+    most: (usize, &'static str),
+    /// Sends a part of the file that is there now, whatever `If-Range` says.
+    blind: bool,
+    /// Raised by one: what is being sent breaks off.
+    breaks: usize,
 }
+
+/// Connections it has now, and the most there were.
+type Open = Arc<Mutex<(usize, usize)>>;
 
 struct Server {
     base: String,
     way: Arc<Mutex<Way>>,
     /// The heads of the requests, small letters.
     asked: Arc<Mutex<Vec<String>>>,
+    open: Open,
 }
 
 impl Server {
@@ -54,15 +64,29 @@ impl Server {
             status: None,
             pace: None,
             head: "Content-Type: application/octet-stream\r\n",
+            most: (usize::MAX, ""),
+            blind: false,
+            breaks: 0,
         }));
+        let open = Open::default();
         let asked = Arc::new(Mutex::new(Vec::new()));
-        let (w, a) = (way.clone(), asked.clone());
+        let (w, a, o) = (way.clone(), asked.clone(), open.clone());
         tokio::spawn(async move {
             while let Ok((conn, _)) = listener.accept().await {
-                tokio::spawn(answer(conn, w.clone(), a.clone()));
+                let (w, a, o) = (w.clone(), a.clone(), o.clone());
+                tokio::spawn(async move {
+                    answer(conn, w, a, &o).await;
+                    o.lock().0 -= 1;
+                });
             }
         });
-        Self { base, way, asked }
+        Self { base, way, asked, open }
+    }
+
+    /// The most connections there were at once since the last call.
+    fn most_at_once(&self) -> usize {
+        let mut open = self.open.lock();
+        std::mem::replace(&mut open.1, 0)
     }
 
     fn set(&self, f: impl FnOnce(&mut Way)) {
@@ -81,7 +105,13 @@ impl Server {
     }
 }
 
-async fn answer(mut conn: TcpStream, way: Arc<Mutex<Way>>, asked: Arc<Mutex<Vec<String>>>) {
+async fn answer(mut conn: TcpStream, way: Arc<Mutex<Way>>, asked: Arc<Mutex<Vec<String>>>, open: &Open) {
+    let at_once = {
+        let mut open = open.lock();
+        open.0 += 1;
+        open.1 = open.1.max(open.0);
+        open.0
+    };
     let (mut buf, mut chunk) = (Vec::new(), [0u8; 2048]);
     while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
         match conn.read(&mut chunk).await {
@@ -92,7 +122,11 @@ async fn answer(mut conn: TcpStream, way: Arc<Mutex<Way>>, asked: Arc<Mutex<Vec<
     let head = String::from_utf8_lossy(&buf).to_lowercase();
     asked.lock().push(head.clone());
     let w = way.lock().clone();
-    if let Some(status) = w.status {
+    let over = (at_once > w.most.0).then_some(w.most.1);
+    if over == Some("") {
+        return;
+    }
+    if let Some(status) = w.status.or(over) {
         let _ = conn.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await;
         return;
     }
@@ -100,16 +134,19 @@ async fn answer(mut conn: TcpStream, way: Arc<Mutex<Way>>, asked: Arc<Mutex<Vec<
         let line = head.lines().find(|l| l.starts_with(&format!("{name}: ")))?;
         Some(line.split_once(": ")?.1.trim().to_owned())
     };
-    let from = value("range").and_then(|r| r.strip_prefix("bytes=")?.trim_end_matches('-').parse::<usize>().ok());
-    let same = value("if-range").is_none_or(|v| v == w.etag);
-    let (status, from, range) = match from {
-        Some(from) if w.ranges && same && from < w.data.len() => {
+    let range = value("range").and_then(|r| {
+        let (from, to) = r.strip_prefix("bytes=")?.split_once('-')?;
+        Some((from.parse::<usize>().ok()?, to.parse::<usize>().map_or(w.data.len(), |to| w.data.len().min(to + 1))))
+    });
+    let same = w.blind || value("if-range").is_none_or(|v| v == w.etag);
+    let (status, from, to, range) = match range {
+        Some((from, to)) if w.ranges && same && from < w.data.len() => {
             let all = w.data.len();
-            ("206 Partial Content", from, format!("Content-Range: bytes {from}-{}/{all}\r\n", all - 1))
+            ("206 Partial Content", from, to, format!("Content-Range: bytes {from}-{}/{all}\r\n", to - 1))
         }
-        _ => ("200 OK", 0, String::new()),
+        _ => ("200 OK", 0, w.data.len(), String::new()),
     };
-    let body = &w.data[from..];
+    let body = &w.data[from..to];
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Length: {}\r\nETag: {}\r\n{}{range}Connection: close\r\n\r\n",
         body.len(),
@@ -126,7 +163,7 @@ async fn answer(mut conn: TcpStream, way: Arc<Mutex<Way>>, asked: Arc<Mutex<Vec<
         }
         Some(pace) => {
             for part in body.chunks((pace / 20).max(1)) {
-                if conn.write_all(part).await.is_err() {
+                if way.lock().breaks != w.breaks || conn.write_all(part).await.is_err() {
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -520,6 +557,289 @@ async fn a_new_link_goes_on_with_what_is_here() {
     done(&engine, &id).await;
     assert_eq!(std::fs::read(folder.join("f.bin")).unwrap(), other);
     engine.shutdown().await;
+}
+
+// ---- several connections (issue #226) -------------------------------------------------------------
+
+const MB: usize = 1 << 20;
+
+async fn connections(engine: &Engine, n: u32) {
+    let behaviour = bolttorrent_core::behaviour::Behaviour { direct_connections: n, ..Default::default() };
+    engine.set_behaviour(behaviour).await.unwrap();
+}
+
+/// Looked at and added. The connection of the look has gone before the download begins.
+async fn add(engine: &Engine, server: &Server, name: &str, folder: &Path) -> String {
+    let url = server.url(name);
+    wait_until("the one before is over", 20, || server.open.lock().0 == 0).await;
+    engine.preview_any(Kind::Intake, Source::Url(url.clone()), None).await.unwrap();
+    wait_until("the look is over", 20, || server.open.lock().0 == 0).await;
+    server.asked.lock().clear();
+    server.most_at_once();
+    engine.add_any(link(url, folder)).await.unwrap()
+}
+
+/// One, four and sixteen bring the same file, and each byte once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn several_connections_bring_the_same_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = noise(11, 40 * MB + 12_345);
+    let server = Server::start(data.clone()).await;
+    let engine = start(dir.path()).await;
+    let folder = dir.path().join("in");
+    for (n, pace) in [(1, 30), (4, 8), (16, 2)] {
+        connections(&engine, n).await;
+        server.set(|w| w.pace = Some(pace * MB));
+        let name = format!("{n}.bin");
+        let id = add(&engine, &server, &name, &folder).await;
+        let seen = |t: &TorrentRow| t.direct.as_ref().is_some_and(|d| d.connections == n);
+        wait_until("they all run, and the row says so", 20, || is(&engine, &id, seen)).await;
+        done(&engine, &id).await;
+        assert!(std::fs::read(folder.join(&name)).unwrap() == data, "{n}: another file");
+        assert_eq!(server.most_at_once(), n as usize);
+        let t = row(&engine, &id);
+        assert_eq!((t.downloaded_bytes, t.direct.unwrap().connections), (data.len() as u64, 0), "{n}");
+        // Every part was asked for by the version of the file.
+        let asked = server.asked.lock();
+        let parts: Vec<&String> = asked.iter().filter(|h| !h.contains("range: bytes=0-")).collect();
+        assert!(parts.len() + 1 >= n as usize && parts.iter().all(|h| h.contains("if-range: \"one\"")), "{asked:?}");
+    }
+    engine.shutdown().await;
+}
+
+/// One connection where a server knows no parts or does not name the version of its file, and where it
+/// refuses more, in whatever way: the download goes on and never fails.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_that_refuses_more_gets_fewer() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = noise(12, 12 * MB);
+    let server = Server::start(data.clone()).await;
+    let engine = start(dir.path()).await;
+    let folder = dir.path().join("in");
+    connections(&engine, 4).await;
+    server.set(|w| w.pace = Some(12 * MB));
+    let brings = async |name: &str| {
+        let id = add(&engine, &server, name, &folder).await;
+        let trouble = std::cell::Cell::new(false);
+        wait_until("it is here", 40, || {
+            is(&engine, &id, |t| {
+                let now = t.error.is_some() || t.direct.as_ref().is_some_and(|d| d.retry.is_some());
+                trouble.set(trouble.get() || now);
+                t.finished
+            })
+        })
+        .await;
+        assert!(!trouble.get(), "{name}: it stopped on the way");
+        assert!(std::fs::read(folder.join(name)).unwrap() == data, "{name}: another file");
+        server.asked.lock().len()
+    };
+    server.set(|w| w.ranges = false);
+    assert_eq!(brings("whole").await, 1);
+    server.set(|w| (w.ranges, w.etag) = (true, "W/\"one\""));
+    assert_eq!(brings("nameless").await, 1);
+    server.set(|w| w.etag = "\"one\"");
+    for (name, over) in [("403", "403 Forbidden"), ("429", "429 Too Many Requests"), ("503", "503 Busy"), ("reset", "")] {
+        server.set(|w| w.most = (1, over));
+        let asked = brings(name).await;
+        assert!((2..=4).contains(&asked), "{name}: asked {asked} times");
+    }
+    // Two are allowed: two run.
+    server.set(|w| w.most = (2, "429 Too Many Requests"));
+    assert!(brings("two").await >= 2);
+    engine.shutdown().await;
+}
+
+/// The file changes on the server while four connections bring it. What comes is the old one whole or
+/// the new one whole, also from a server that does not look at `If-Range`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_that_changes_half_way_is_never_glued() {
+    let dir = tempfile::tempdir().unwrap();
+    let (old, new) = (noise(13, 24 * MB), noise(14, 24 * MB));
+    let server = Server::start(old.clone()).await;
+    let engine = start(dir.path()).await;
+    let folder = dir.path().join("in");
+    connections(&engine, 4).await;
+    for (name, blind, breaks) in [("a", false, true), ("b", true, true), ("c", true, false)] {
+        server.set(|w| (w.data, w.etag, w.blind, w.pace) = (Arc::new(old.clone()), "\"one\"", blind, Some(3 * MB)));
+        let id = engine.add_any(link(server.url(name), &folder)).await.unwrap();
+        let four = |t: &TorrentRow| t.progress_bytes > 4 << 20 && t.direct.as_ref().is_some_and(|d| d.connections == 4);
+        wait_until("four bring it", 20, || is(&engine, &id, four)).await;
+        server.set(|w| {
+            (w.data, w.etag, w.pace) = (Arc::new(new.clone()), "\"two\"", Some(40 * MB));
+            w.breaks += usize::from(breaks);
+        });
+        done(&engine, &id).await;
+        let got = std::fs::read(folder.join(name)).unwrap();
+        // The connections that were not broken bring the old one to its end.
+        assert!(got == if breaks { &new[..] } else { &old[..] }, "{name}: neither the one nor the other");
+    }
+    engine.shutdown().await;
+}
+
+/// A pause keeps what every connection brought, and going on asks for nothing twice, also with fewer of
+/// them. The limit holds for all of them together.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pause_keeps_every_part_and_the_limit_is_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = noise(15, 24 * MB);
+    let server = Server::start(data.clone()).await;
+    let engine = start(dir.path()).await;
+    let folder = dir.path().join("in");
+    connections(&engine, 4).await;
+    server.set(|w| w.pace = Some(2 * MB));
+    let id = engine.add_any(link(server.url("a"), &folder)).await.unwrap();
+    wait_until("it came a way", 20, || is(&engine, &id, |t| t.progress_bytes > 6 << 20)).await;
+    engine.set_paused(&id, true).await.unwrap();
+    let saved = || std::fs::read_to_string(dir.path().join("bolttorrent-data").join("direct.json")).unwrap_or_default();
+    wait_until("the parts are saved", 10, || saved().contains("\"parts\"")).await;
+    wait_until("nothing comes any more", 10, || server.open.lock().0 == 0).await;
+    let had = row(&engine, &id).progress_bytes;
+    assert!(had > 6 << 20, "{had}");
+    engine.shutdown().await;
+
+    let engine = start(dir.path()).await;
+    assert_eq!(row(&engine, &id).progress_bytes, had, "a restart loses none of it");
+    connections(&engine, 1).await;
+    engine.set_limits(None, Some(6 * 1024)).await.unwrap();
+    server.set(|w| w.pace = None);
+    server.most_at_once();
+    let from = Instant::now();
+    engine.set_paused(&id, false).await.unwrap();
+    wait_until("some more came", 20, || is(&engine, &id, |t| t.progress_bytes > had + (1 << 20))).await;
+    connections(&engine, 4).await;
+    done(&engine, &id).await;
+    let least = (data.len() as u64 - had) as f64 / (6 << 20) as f64 - 0.5;
+    assert!(from.elapsed().as_secs_f64() > least, "{:?} for what takes {least:.1} s", from.elapsed());
+    assert!(std::fs::read(folder.join("a")).unwrap() == data, "another file");
+    assert_eq!(row(&engine, &id).downloaded_bytes, data.len() as u64, "each byte came once");
+    engine.shutdown().await;
+}
+
+/// What several connections brought is kept with a new link too, also when its server names no version
+/// and the rest comes over one connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_link_fills_the_gaps_between_the_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = noise(18, 16 * MB);
+    let old = Server::start(data.clone()).await;
+    let engine = start(dir.path()).await;
+    let folder = dir.path().join("in");
+    connections(&engine, 4).await;
+    old.set(|w| w.pace = Some(2 * MB));
+    let id = engine.add_any(link(old.url("a"), &folder)).await.unwrap();
+    wait_until("it came a way", 20, || is(&engine, &id, |t| t.progress_bytes > 4 << 20)).await;
+    engine.set_paused(&id, true).await.unwrap();
+    wait_until("nothing comes any more", 10, || old.open.lock().0 == 0).await;
+    let list = dir.path().join("bolttorrent-data").join("direct.json");
+    wait_until("the parts are saved", 10, || std::fs::read_to_string(&list).is_ok_and(|s| s.contains("\"parts\""))).await;
+    let fresh = Server::start(data.clone()).await;
+    fresh.set(|w| w.etag = "W/\"x\"");
+    let look = engine.look_at_new_link(&id, &fresh.url("a")).await.unwrap();
+    assert_eq!((look.fits, look.here), (Fits::Same, row(&engine, &id).progress_bytes));
+    engine.use_new_link(&id, &fresh.url("a"), false).await.unwrap();
+    done(&engine, &id).await;
+    assert!(std::fs::read(folder.join("a")).unwrap() == data, "another file");
+    assert_eq!(row(&engine, &id).downloaded_bytes, data.len() as u64, "nothing came twice");
+    engine.shutdown().await;
+}
+
+/// The program is gone without a word, as in a power cut: what the list says is on the disk is there,
+/// and nothing else is believed. The version before goes on from the beginning it knows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn after_a_crash_only_what_was_flushed_is_believed() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = noise(16, 48 * MB);
+    let server = Server::start(data.clone()).await;
+    let engine = start(dir.path()).await;
+    let folder = dir.path().join("in");
+    connections(&engine, 4).await;
+    server.set(|w| w.pace = Some(MB / 2));
+    let id = engine.add_any(link(server.url("a"), &folder)).await.unwrap();
+    let list = dir.path().join("bolttorrent-data").join("direct.json");
+    let saved = || std::fs::read_to_string(&list).unwrap_or_default();
+    wait_until("the parts are saved on the way", 30, || saved().contains("\"parts\"")).await;
+    // First the list, then the file: what is in the file later may be there or not.
+    let text = saved();
+    let mut file = std::fs::read(folder.join("a.!qB")).unwrap();
+    engine.shutdown().await;
+
+    let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let d = &mut doc["downloads"][0];
+    let mut known = vec![(0, d["have"].as_u64().unwrap() as usize)];
+    known.extend(d["parts"].as_array().unwrap().iter().map(|p| (p[0].as_u64().unwrap() as usize, p[1].as_u64().unwrap() as usize)));
+    assert!(known.len() > 2, "{known:?}");
+    for (i, b) in file.iter_mut().enumerate() {
+        if !known.iter().any(|(from, to)| (*from..*to).contains(&i)) {
+            *b = 0xAA;
+        }
+    }
+    let known: usize = known.iter().map(|(from, to)| to - from).sum();
+    server.set(|w| w.pace = None);
+    for knows_parts in [true, false] {
+        let other = tempfile::tempdir().unwrap();
+        let folder = other.path().join("in");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.!qB"), &file).unwrap();
+        let d = &mut doc["downloads"][0];
+        d["folder"] = folder.to_str().unwrap().into();
+        if !knows_parts {
+            d.as_object_mut().unwrap().remove("parts");
+        }
+        let have = d["have"].as_u64().unwrap();
+        let settings = other.path().join("bolttorrent-data");
+        std::fs::create_dir_all(&settings).unwrap();
+        std::fs::write(settings.join("direct.json"), doc.to_string()).unwrap();
+        let engine = start(other.path()).await;
+        let here = if knows_parts { known as u64 } else { have };
+        assert!(row(&engine, &id).progress_bytes >= here);
+        done(&engine, &id).await;
+        assert!(std::fs::read(folder.join("a")).unwrap() == data, "what was not flushed was believed");
+        engine.shutdown().await;
+    }
+}
+
+/// By hand: what several connections bring, and what they cost.
+/// `mbx test -p bolttorrent-core --test end_to_end -- --ignored --nocapture what_connections_bring`
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "measures"]
+async fn what_connections_bring() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = noise(17, 100_000_000);
+    let server = Server::start(data.clone()).await;
+    let engine = start(dir.path()).await;
+    let folder = dir.path().join("in");
+    for (pace, n) in [(Some(2_000_000), 1), (Some(2_000_000), 4), (None, 1), (None, 4), (None, 16), (None, 1), (None, 4), (None, 16)] {
+        connections(&engine, n).await;
+        server.set(|w| w.pace = pace);
+        let url = server.url(&format!("{n}-{}", server.asked.lock().len()));
+        let (from, cpu) = (Instant::now(), processor_time());
+        let id = engine.add_any(link(url, &folder)).await.unwrap();
+        while !is(&engine, &id, |t| t.finished) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        println!("pace {pace:?}, {n} connections: {:.2?}, processor {:.2?}", from.elapsed(), processor_time() - cpu);
+    }
+    engine.shutdown().await;
+}
+
+/// Of this whole process, the server in it too.
+#[cfg(windows)]
+fn processor_time() -> Duration {
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::Threading::{GetCurrentProcess, GetProcessTimes},
+    };
+    let mut times = [FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 }; 4];
+    let [made, gone, kernel, user] = &mut times;
+    // SAFETY: the handle is this process, and the four are writable.
+    unsafe { GetProcessTimes(GetCurrentProcess(), made, gone, kernel, user) };
+    let of = |t: &FILETIME| (u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime)) * 100;
+    Duration::from_nanos(of(&times[2]) + of(&times[3]))
+}
+
+#[cfg(not(windows))]
+fn processor_time() -> Duration {
+    Duration::ZERO
 }
 
 /// By hand, over the internet: `BT_LINK` downloads into `BT_FOLDER`, with a pause half way.

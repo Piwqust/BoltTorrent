@@ -45,6 +45,15 @@ fn resuming(t: &Torrent, d: &DirectRow) -> Option<&'static str> {
     })
 }
 
+/// How many connections bring it, when there are several (issue #226).
+fn connections(t: &Torrent, d: &DirectRow) -> Option<String> {
+    (t.state == StateName::Downloading && d.connections > 1).then(|| crate::format::grouped(d.connections.into()))
+}
+
+fn connections_label() -> &'static str {
+    L("Connections", "Соединений")
+}
+
 impl DetailsView {
     pub(super) fn file_overview(
         &mut self,
@@ -79,6 +88,9 @@ impl DetailsView {
         ];
         if let Some(said) = resuming(t, d) {
             items.push(row(L("Resuming", "Докачка"), said, p).into_any_element());
+        }
+        if let Some(n) = connections(t, d) {
+            items.push(row(connections_label(), n, p).debug_selector(|| "file-connections".into()).into_any_element());
         }
         items.push(row(L("Added", "Добавлен"), added_words(t.added_unix, now), p).into_any_element());
         if let Some(at) = t.finished_unix {
@@ -147,6 +159,9 @@ impl DetailsView {
         ];
         if let Some(said) = resuming(t, d) {
             link.push(Fact::new("pane-resumes", L("Resuming", "Докачка"), said.to_owned()));
+        }
+        if let Some(n) = connections(t, d) {
+            link.push(Fact::new("pane-connections", connections_label(), n));
         }
         link.push(Fact::new("pane-added", L("Added", "Добавлен"), ago(t.added_unix, now)));
         if let Some(at) = t.finished_unix {

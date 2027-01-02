@@ -88,6 +88,7 @@ const SAYS: &[(&str, &str)] = &[
     ("The server did not send the part of the file that was asked for", "Сервер прислал не ту часть файла, которую у\u{a0}него просили"),
     ("Paste a link that starts with http:// or https://", "Вставьте ссылку, которая начинается с\u{a0}http:// или https://"),
     ("The file is downloaded already", "Файл уже скачан"),
+    ("Connections per direct download must be from 1 to {}", "Соединений на файл по ссылке может быть от 1 до {}"),
     ("The new link gives another file", "По новой ссылке другой файл"),
     ("The server sent nothing for 60 seconds", "Сервер минуту ничего не присылал"),
     ("The connection broke", "Связь прервалась"),

@@ -13,6 +13,9 @@ items into the signed update file. -->
 
 - **Use a new link…** for a file from a link that is stopped or failing, in its menu and beside the reason in its details. When a link expires half way, paste a
   fresh one: if it is the same file, the download goes on with what is on your disk. If it is another one, BoltTorrent says so and starts over only when you choose that
+- A file from a link can come over several connections: **Settings → Queue and seeding → Connections per direct download**, from 1 to 16. It stays at 1 until you
+  change it. More of them help with a server that slows down each connection. Where a server allows only one, or doesn't say which version of the
+  file it sends, the file comes over one as before
 
 ## 2.9.5 — 2027-01-01
 
