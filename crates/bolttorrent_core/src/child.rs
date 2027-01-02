@@ -47,20 +47,25 @@ fn start_in(mut cmd: Command, must: bool) -> io::Result<(Child, Family)> {
 /// programs look for other programs there first (yt-dlp for a deno.exe), so nobody else may ever have written into it.
 pub struct EmptyFolder(PathBuf);
 
-/// What they are made in, in the data folder.
-const RUNS: &str = "runs";
+/// What they are made in, in the data folder: the first of these that is no file or link of somebody's.
+const RUNS: [&str; 3] = ["runs", "runs-2", "runs-3"];
 
 impl EmptyFolder {
     pub fn new(data_dir: &Path) -> io::Result<Self> {
-        let all = data_dir.join(RUNS);
-        match std::fs::create_dir(&all) {
-            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
-            _ => {}
+        let mut all = None;
+        for name in RUNS {
+            let dir = data_dir.join(name);
+            match std::fs::create_dir(&dir) {
+                Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+                _ => {}
+            }
+            // Not a link to where somebody else can write.
+            if std::fs::symlink_metadata(&dir)?.is_dir() {
+                all = Some(dir);
+                break;
+            }
         }
-        // Not a link to where somebody else can write.
-        if !std::fs::symlink_metadata(&all)?.is_dir() {
-            return Err(io::Error::other(format!("{} is no folder", all.display())));
-        }
+        let all = all.ok_or_else(|| io::Error::other(format!("{} is no folder", data_dir.join(RUNS[0]).display())))?;
         let own = all.join(format!("{:016x}", rand::random::<u64>()));
         // Never one that is there already.
         std::fs::create_dir(&own)?;
@@ -77,8 +82,10 @@ impl EmptyFolder {
 
     /// Those of a run that was cut off. Before any program is started.
     pub(crate) fn sweep(data_dir: &Path) {
-        let all = data_dir.join(RUNS);
-        if std::fs::symlink_metadata(&all).is_ok_and(|m| m.is_dir()) {
+        for all in RUNS.map(|name| data_dir.join(name)) {
+            if !std::fs::symlink_metadata(&all).is_ok_and(|m| m.is_dir()) {
+                continue;
+            }
             for one in std::fs::read_dir(&all).into_iter().flatten().flatten() {
                 let _ = std::fs::remove_dir(one.path());
             }
@@ -327,8 +334,10 @@ mod tests {
         EmptyFolder::sweep(dir.path());
         assert!(!left.exists());
         // Something else in the place of the folder for them.
-        std::fs::remove_dir(dir.path().join(RUNS)).unwrap();
-        std::fs::write(dir.path().join(RUNS), "x").unwrap();
-        assert!(EmptyFolder::new(dir.path()).is_err());
+        std::fs::remove_dir(dir.path().join("runs")).unwrap();
+        std::fs::write(dir.path().join("runs"), "x").unwrap();
+        let other = EmptyFolder::new(dir.path()).unwrap();
+        assert!(other.path().is_dir() && other.path().starts_with(dir.path().join("runs-2")));
+        assert_eq!(std::fs::read_to_string(dir.path().join("runs")).unwrap(), "x");
     }
 }
