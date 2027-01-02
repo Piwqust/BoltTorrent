@@ -148,6 +148,68 @@ fn a_new_link_goes_on_or_asks(cx: &mut TestAppContext) {
     }
 }
 
+/// As a browser copies it, for bash and for cmd.
+const COPIED: &str = "curl 'https://members.example.com/files/field%20notes.zip?id=7' \\\n  -H 'accept: */*' \\\n  -b 'sid=geheim'";
+const COPIED_CMD: &str = "curl ^\"https://members.example.com/drivers.zip?id=7^\" ^\r\n  -b ^\"sid=geheim^\"";
+
+/// Issue #226: a request copied in a browser is one link with somebody's sign-in. The dialog says that it goes along, and
+/// keeps nothing of it; what is no such request says why.
+#[gpui_kit::test]
+fn a_copied_request_brings_its_sign_in(cx: &mut TestAppContext) {
+    use crate::api::Source;
+    let source = |w: &mut Win| w.read(|m| m.adding.gate.as_ref().and_then(|g| g.source.clone()));
+    for look in [Look::Tablo, Look::Classic] {
+        let mut w = demo(cx, look);
+        // Ctrl+V over the list, and into the box of the dialog that asks for a link.
+        for box_first in [false, true] {
+            if box_first {
+                w.update_model(|m, cx| m.open_links(Some(String::new()), cx));
+                w.frames(3);
+            }
+            w.clip(COPIED);
+            w.keys("ctrl-v");
+            w.tick_until("the sign-in is told", |w| w.drawn("g-sign-in"));
+            let got = source(&mut w).unwrap();
+            assert!(matches!(&got, Source::Signed(l) if l.sign_in.is_secret()), "{got:?}");
+            assert!(!format!("{got:?}").contains("geheim"));
+            assert_eq!(got.signed_in_at().as_deref(), Some("members.example.com"));
+            let note = w.read(|m| format!("{:?}", m.open_now()));
+            assert!(!note.contains("geheim"), "what the next start reads: {note}");
+            if !box_first {
+                w.keys("escape");
+                w.tick_until("it closed", |w| w.read(|m| m.adding.gate.is_none()));
+                w.frames(3);
+            }
+        }
+        w.tick_until("it is known", |w| {
+            w.keys("enter");
+            w.read(|m| m.adding.gate.is_none())
+        });
+        w.tick_until("it is in the list", |w| {
+            w.read(|m| m.snap.as_ref().unwrap().torrents.iter().any(|t| t.name.contains("notes.zip") && !t.is_coming()))
+        });
+
+        // One that cannot be used says so, and nothing opens.
+        let toasts = w.read(|m| m.toaster.toasts.len());
+        w.clip("Invoke-WebRequest -Uri \"https://members.example.com/a.zip\"");
+        w.keys("ctrl-v");
+        w.frames(2);
+        assert!(w.read(|m| m.toaster.toasts.len()) > toasts && source(&mut w).is_none());
+
+        // A stopped one goes on with it.
+        let t = named(&mut w, "old-drivers");
+        w.update_model(|m, cx| m.ask_new_link(Some(t.info_hash.clone()), cx));
+        w.frames(3);
+        w.clip(COPIED_CMD);
+        w.keys("ctrl-v");
+        w.tick_until("it is known", |w| w.drawn("nl-says"));
+        assert!(w.drawn("nl-sign-in") && w.drawn("nl-go"));
+        w.frames(2);
+        w.keys("enter");
+        w.tick_until("it goes on", |w| named(w, "old-drivers").state == StateName::Downloading);
+    }
+}
+
 /// Issue #226: the details say how many connections bring a file, and their number is set among the settings of the queue.
 #[gpui_kit::test]
 fn several_connections_are_chosen_and_told(cx: &mut TestAppContext) {

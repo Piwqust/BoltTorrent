@@ -85,7 +85,7 @@ fn become_file(m: &mut MockTorrent, name: &str, host: &str, bytes: u64) {
     if t.folder.starts_with(FOLDER) {
         t.folder = FOLDER.to_owned();
     }
-    t.direct = Some(DirectRow { host: host.to_owned(), size_known: bytes > 0, resumes: true, retry: None, connections: 0 });
+    t.direct = Some(DirectRow { host: host.to_owned(), size_known: bytes > 0, resumes: true, retry: None, connections: 0, needs_sign_in: false });
 }
 
 /// A second of one that waits to be asked for again.

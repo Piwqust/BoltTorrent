@@ -5,7 +5,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     path::{Component, Path, PathBuf},
     sync::{
-        Arc, Weak,
+        Arc, OnceLock, Weak,
         atomic::{AtomicU32, AtomicUsize, Ordering},
     },
     time::Duration,
@@ -170,6 +170,10 @@ pub struct Session {
     dht: Option<Dht>,
     pub(crate) connector: Arc<StreamConnector>,
     reqwest_client: reqwest::Client,
+    /// BoltTorrent: the same way out, but it follows no redirect (`http_get_once`). Made when it is first
+    /// asked for: most sessions never do.
+    client_once: OnceLock<reqwest::Client>,
+    make_client_once: Box<dyn Fn() -> anyhow::Result<reqwest::Client> + Send + Sync>,
     pub(crate) tracker_net: Arc<dyn tracker_comms::TrackerNet>,
     bound_net: Option<Arc<crate::bound_net::BoundTrackerNet>>,
     pub(crate) udp_tracker_client: UdpTrackerClient,
@@ -1086,9 +1090,12 @@ impl Session {
                 (None, Some(env)) if opts.bind_device_name.is_none() => crate::HttpRoute::Env(env),
                 _ => crate::HttpRoute::Direct,
             };
-            let make_client = |insecure_tls: bool, user_agent: &str| -> anyhow::Result<reqwest::Client> {
+            let (has_proxy, for_client) = (proxy_url.is_some(), bind_device.clone());
+            let make_client = move |insecure_tls: bool, user_agent: &str, follows: bool| -> anyhow::Result<reqwest::Client> {
+                let bind_device = &for_client;
                 let builder = route.apply(http_client_builder())?;
-                let builder = if proxy_url.is_some() {
+                let builder = if follows { builder } else { builder.redirect(reqwest::redirect::Policy::none()) };
+                let builder = if has_proxy {
                     builder
                 } else if bind_device.as_ref().is_some_and(|bd| bd.virtual_net().is_some()) {
                     // A network of BoltTorrent's own has no address that this client could leave with. Nothing
@@ -1122,13 +1129,15 @@ impl Session {
                     .build()
                     .context("error building HTTP(S) client")
             };
-            let reqwest_client = make_client(false, &client_name_and_version)?;
+            let reqwest_client = make_client(false, &client_name_and_version, true)?;
             let insecure = opts.accept_invalid_tracker_certs;
             let tracker_client = if insecure || tracker_user_agent != client_name_and_version {
-                make_client(insecure, &tracker_user_agent)?
+                make_client(insecure, &tracker_user_agent, true)?
             } else {
                 reqwest_client.clone()
             };
+            let once_user_agent = client_name_and_version.clone();
+            let make_client_once = Box::new(move || make_client(false, &once_user_agent, false));
 
             let bound_net = bind_device.as_ref().map(|bd| {
                 let mut dns = opts.dns_servers.clone();
@@ -1283,6 +1292,8 @@ impl Session {
                 listen_addr: listen_result.as_ref().map(|l| l.addr),
                 default_storage_factory: opts.default_storage_factory,
                 reqwest_client,
+                client_once: OnceLock::new(),
+                make_client_once,
                 tracker_net,
                 bound_net,
                 seed_only: opts.seed_only,
@@ -3132,6 +3143,15 @@ impl Session {
 
     pub(crate) fn http_client(&self) -> &reqwest::Client {
         &self.reqwest_client
+    }
+
+    /// The same way out as `http_client`, and a redirect is an answer.
+    pub(crate) fn http_client_once(&self) -> anyhow::Result<&reqwest::Client> {
+        if let Some(client) = self.client_once.get() {
+            return Ok(client);
+        }
+        let client = (self.make_client_once)()?;
+        Ok(self.client_once.get_or_init(|| client))
     }
 
     /// The adapter-only way out of a session bound to one.

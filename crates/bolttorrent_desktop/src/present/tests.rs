@@ -675,7 +675,7 @@ fn a_file_from_a_link_tells_its_own_story() {
     crate::i18n::set_lang(Lang::En);
     let mut t = crate::views::list::sort::tests::torrent("a.zip", Kind::Intake, StateName::Downloading);
     (t.total_bytes, t.selected_bytes, t.progress_bytes) = (4 << 20, 4 << 20, 1 << 20);
-    t.direct = Some(DirectRow { host: "h.example".into(), size_known: true, resumes: true, retry: None, connections: 1 });
+    t.direct = Some(DirectRow { host: "h.example".into(), size_known: true, resumes: true, retry: None, connections: 1, needs_sign_in: false });
     (t.down_bps, t.eta_secs) = (1 << 20, Some(3));
     let said = line(&t, None);
     assert!(said.contains(" of ") && said.contains("left") && said.ends_with("h.example"), "{said}");

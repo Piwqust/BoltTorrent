@@ -6,7 +6,7 @@
 const root = () => document.getElementById("app");
 
 const S = {
-  rid: 0, torrents: {}, all: [], categories: {}, tags: [], server: {}, prefs: {}, theme: {}, trouble: "", timer: null, asking: false, again: false,
+  rid: 0, torrents: {}, files: {}, all: [], categories: {}, tags: [], server: {}, prefs: {}, theme: {}, trouble: "", timer: null, asking: false, again: false,
   look: kept("look") === "tablo" ? "tablo" : "classic",
   filter: "all", category: null, tag: null, query: "", sort: "state", back: false,
   sel: new Set(), anchor: null, from: null, tab: "general", open: false, many: false, past: null, pastAt: 0,
@@ -22,6 +22,52 @@ const seeds = (x) => ["uploading", "stalledUP", "queuedUP", "forcedUP", "stopped
 const peersOf = (x) => (x.num_seeds || 0) + (x.num_leechs || 0);
 const missing = (x) => (x.amount_left === undefined ? x.size * (1 - x.progress) : x.amount_left);
 
+// A file from a link stands in the list among the torrents, as in the program's window. The server tells of them by calls of
+// their own (direct/…), and what qBittorrent's calls do is never asked for one. `file` is what the server said of it, the rest
+// is in a torrent's words, for the filters, the order and the bars. `whole` is the one state no torrent has.
+const FILE_STATES = { done: "whole", error: "error", paused: "stoppedDL", queued: "queuedDL", waiting_network: "stalledDL", retrying: "stalledDL", downloading: "downloading" };
+// Why a file does not come, for the reasons that are met most: the server says them in English. The number of an HTTP answer
+// stays in them, and a reason that is not here is told as it came.
+const FILE_TROUBLES = [[/^The server refused the file \(HTTP (\d+)\)/, "fileRefused"], [/^The server has no such file any more \(HTTP (\d+)\)/, "fileGone"], [/^The server is busy or has a problem \(HTTP (\d+)\)/, "fileBusy"], [/^The link opens a web page now/, "filePage"], [/^The connection (ended before the file did|broke)/, "fileBroke"], [/^The server did not answer within 60 seconds/, "fileSilent"], [/^The sign-in of this link was not saved/, "signGone"],
+  [/^This is another form of a copied/, "copiedOther"], [/^There are several requests here/, "copiedMany"], [/^There is no http:\/\/ or https:\/\/ address/, "copiedNone"], [/^This request sends something/, "copiedSends"], [/^This command is not whole/, "copiedCut"]];
+function fileTrouble(text, short) {
+  for (const [re, k] of FILE_TROUBLES) { const m = (text || "").match(re); if (m) return t(short && T.en[`${k}Short`] ? `${k}Short` : k, { n: m[1] }); }
+  return text || "";
+}
+// A request copied in a browser's developer tools ("Copy as cURL"): a link with the sign-in of its site. The server reads it;
+// here it is only told from a link, and whose sign-in it has. Nothing of it is kept.
+const isCopied = (text) => /^\s*curl(\.exe)?(\s|$)/i.test(text);
+const isOtherCopy = (text) => /^\s*(invoke-webrequest|invoke-restmethod|iwr|wget|\$session)\b.*:\/\//is.test(text) || /^\s*(await\s+)?fetch\(/i.test(text);
+function signNote() {
+  const box = el("div", { class: "signs", role: "status" });
+  const show = (text) => {
+    const host = isCopied(text) && /\s\^?["'$]*(-b|--cookie)\s|cookie:|authorization:\s*basic/i.test(text) && (text.match(/https?:\/\/([^/\s'"^?#]+)/i) || [])[1], l = [];
+    if (isOtherCopy(text)) l.push(el("p", { class: "red" }, t("copiedOther")));
+    if (host) l.push(el("p", { class: "t2" }, t("signGoes", { host })));
+    // Typed into a page without HTTPS it goes to BoltTorrent for everybody on the way to read.
+    if (host && globalThis.isSecureContext === false) l.push(el("p", { class: "t2" }, t("signOpen")));
+    box.replaceChildren(...l); box.hidden = !l.length;
+  };
+  show("");
+  return Object.assign(box, { show });
+}
+const asFile = (d) => ({ hash: d.id, name: d.name, file: d, state: FILE_STATES[d.state] || "stalledDL", stop_reason: d.stop_reason, error: d.error || "", size: d.size || (d.state === "done" ? d.downloaded : 0), progress: d.progress || 0, category: d.category || "", tags: (d.tags || []).join(", "), added_on: d.added_on, dlspeed: d.speed, upspeed: 0, eta: d.eta || NEVER, ratio: 0, uploaded: 0, priority: 0 });
+const whole = (x) => x.state === "whole";
+const sized = (x) => !x.file || whole(x) || x.file.size !== null;
+// How much of it is here: "12 MB of 40 MB", or only what came while the server does not say how large the file is.
+const got = (x) => (x.file ? x.file.downloaded : Math.max(0, x.size - missing(x)));
+const amount = (x) => (!x.file ? t("ofSize", { done: size(x.size * x.progress), total: size(x.size) }) : whole(x) ? size(got(x)) : t(sized(x) ? "ofSize" : "ofUnknown", { done: size(got(x)), total: size(x.size) }));
+// Stands until it is told to go on: a file that failed is asked for again by the same button.
+const rests = (x) => isStopped(x) || (!!x.file && bad(x));
+const torrentsOf = (list) => list.filter((x) => !x.file), filesOf = (list) => list.filter((x) => x.file);
+// What these are called together: "3 torrents", "2 files", "5 downloads".
+const things = (list) => count(filesOf(list).length === 0 ? "torrents" : torrentsOf(list).length === 0 ? "files" : "downloads", list.length);
+// The same done to both kinds, each by its own call.
+async function both(list, torrents, files) {
+  const a = torrentsOf(list), b = filesOf(list);
+  await Promise.all([a.length && torrents(hashesOf(a)), b.length && files(hashesOf(b))]);
+}
+
 const FILTERS = ["all", "active", "downloading", "seeding", "completed", "running", "stopped", "inactive", "stalled", "checking", "errored"];
 function stateMatches(f, x) {
   const s = x.state, stopped = isStopped(x), active = x.dlspeed > 0 || x.upspeed > 0;
@@ -29,8 +75,8 @@ function stateMatches(f, x) {
     case "downloading": return loads(x);
     case "seeding": return ["uploading", "stalledUP", "checkingUP", "queuedUP", "forcedUP"].includes(s);
     // Issue #24: not while its files are checked (checkingUP), as the server's filter=completed.
-    case "completed": return seeds(x);
-    case "running": return !stopped;
+    case "completed": return seeds(x) || whole(x);
+    case "running": return !stopped && !whole(x);
     case "stopped": return stopped;
     case "active": return active;
     case "inactive": return !active;
@@ -45,6 +91,7 @@ function stateMatches(f, x) {
 // or not opened yet and unfinished last time (a finished one keeps its 100 %; of the rest the list kept no share, issue
 // #24). What came from the peers is here for sure, whatever the check of the rest finds.
 function have(x) {
+  if (x.file) return sized(x) ? x.progress : null;
   if (x.bolttorrent_unchecked > 0) return x.progress || 0;
   if (x.bolttorrent_check_paused === true) return null;
   if (x.state === "checkingResumeData" && (x.bolttorrent_waits !== "load" || !(x.progress >= 1))) return null;
@@ -52,7 +99,7 @@ function have(x) {
 }
 
 // Whose turn is it: the first of those that wait is no. 1.
-const place = (x) => 1 + S.all.reduce((n, o) => n + (o.state === "queuedDL" && o.priority < x.priority ? 1 : 0), 0);
+const place = (x) => 1 + S.all.reduce((n, o) => n + (!o.file && o.state === "queuedDL" && o.priority < x.priority ? 1 : 0), 0);
 
 const STEPS = [0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 const goal = (r) => STEPS.find((g) => g > r) || Math.ceil(r + 1);
@@ -63,7 +110,8 @@ const goal = (r) => STEPS.find((g) => g > r) || Math.ceil(r + 1);
 function told(x) {
   const lost = !!S.trouble, word = stateLabel(x), known = have(x), all = size(x.size);
   const say = (sign, cls, sub, right, more) => ({ icon: sign, cls, word, hint: stateHint(x), sub, right: right || "", ...more });
-  const part = t("ofSize", { done: size(x.size * x.progress), total: all }), sent = t("sent", { size: size(x.uploaded) });
+  if (x.file) return toldFile(x, say, lost);
+  const part = amount(x), sent = t("sent", { size: size(x.uploaded) });
   if (bad(x)) return say("triangle-alert-fill", "bad", x.error || word);
   if (x.bolttorrent_check_paused === true) return say("circle-pause", "dim", word, t("paused"));
   if (x.state === "checkingResumeData") return say("hourglass", "dim", word);
@@ -91,11 +139,30 @@ function told(x) {
     moves ? `↑${NB}${speed(x.upspeed)}` : "—", { live: moves, short: sent });
 }
 
+// The same of a file: what it does, how much is here and where it comes from.
+function toldFile(x, say, lost) {
+  const d = x.file, from = d.host, moves = d.state === "downloading" && d.speed > 0 && !lost;
+  const line1 = (...l) => l.filter(Boolean).join(" · ");
+  // On a phone only what happened: what may be done about it stands in the details.
+  if (bad(x)) { const why = fileTrouble(x.error) || stateLabel(x); return say("triangle-alert-fill", "bad", why, "", { word: S.look === "classic" ? stateLabel(x) : why, hint: why, short: fileTrouble(x.error, true) }); }
+  if (whole(x)) return say("circle-check", "dim", line1(size(got(x)), from), "", { word: t("downloadedT") });
+  if (isStopped(x)) return say("circle-pause", "dim", line1(d.stop_reason !== "user" && stateLabel(x), amount(x), from), t("paused"));
+  if (d.state === "queued") return say("clock", "dim", line1(amount(x), from));
+  if (d.state === "waiting_network") return say("hourglass", "dim", line1(t("waitsNetwork"), amount(x), from), "", { word: t("waitsNetwork") });
+  if (d.retry) {
+    const when = d.retry.in > 0 ? t("againIn", { time: d.retry.in < 60 ? t("secs", { n: d.retry.in }) : span(d.retry.in) }) : t("againNow");
+    return say("circle-arrow-down-fill", "dim", line1(amount(x), when, from), "—", { word: t("retries"), hint: fileTrouble(d.retry.reason), short: when });
+  }
+  const time = moves && x.eta < NEVER ? t("timeLeft", { time: eta(x.eta) }) : "", word = t("fileLoads");
+  return say("circle-arrow-down-fill", moves || (!lost && S.look === "classic") ? "" : "dim", line1(amount(x), time, from), moves ? `↓${NB}${speed(d.speed)}` : "—", { word, live: moves, short: line1(time, sized(x) ? size(x.size) : amount(x)) });
+}
+
 // How long the bar is and its colour. Classic shows the files, as every such table does; Tablo, once they are all here,
 // the way to the next whole number of copies given.
 function part(x) {
   const lost = !!S.trouble, known = have(x);
   if (known === null) return [0, "dim"];
+  if (whole(x)) return [1, lost ? "dim" : "seed"];
   if (!seeds(x)) return [known, bad(x) || isStopped(x) || x.state === "queuedDL" || lost ? "dim" : CHECKING.includes(x.state) ? "check" : ""];
   const off = isStopped(x) || lost;
   if (S.look === "classic" || x.progress < 1) return [x.progress, off ? "dim" : "seed"];
@@ -112,7 +179,7 @@ function shareWord(x, digits) {
 // ---- which torrents, in what order ----------------------------------------------------------------------
 
 const SORTS = { state: "byState", name: "byName", size: "bySize", progress: "byProgress", dlspeed: "byDown", upspeed: "byUp", eta: "byEta", ratio: "byRatio", added_on: "byAdded" };
-const rank = (x) => (bad(x) ? 0 : CHECKING.includes(x.state) ? 5 : x.state === "queuedDL" ? 3 : loads(x) ? (isStopped(x) ? 4 : x.state === "stalledDL" ? 2 : 1) : isStopped(x) ? 7 : 6);
+const rank = (x) => (bad(x) ? 0 : CHECKING.includes(x.state) ? 5 : x.state === "queuedDL" ? 3 : loads(x) ? (isStopped(x) ? 4 : x.state === "stalledDL" ? 2 : 1) : isStopped(x) || whole(x) ? 7 : 6);
 const tagsOf = (text) => [...new Set((text || "").split(",").map((x) => x.trim()).filter(Boolean))];
 function visible() {
   const q = S.query.trim().toLowerCase();
@@ -163,9 +230,9 @@ function number({ value, keep, min = 0, max = Infinity, none, unit, label, say, 
 
 // Starts them when all are stopped, else stops those that run. What it did can be taken back at once.
 async function toggle(list) {
-  const go = list.length > 0 && list.every(isStopped), l = list.filter((x) => isStopped(x) === go);
+  const can = list.filter((x) => !whole(x)), go = can.length > 0 && can.every(rests), l = can.filter((x) => rests(x) === go);
   if (!l.length || S.trouble) return;
-  const hashes = hashesOf(l), send = (on) => act(async () => { await api(on ? "torrents/start" : "torrents/stop", { hashes }); refresh(); });
+  const send = (on) => act(async () => { await both(l, (hashes) => api(on ? "torrents/start" : "torrents/stop", { hashes }), (ids) => api(on ? "direct/resume" : "direct/pause", { ids })); refresh(); });
   await send(go);
   toast(go ? t("goesOn") : l.length > 1 ? t("nPaused", { n: l.length }) : t("pause"), () => send(!go));
 }
@@ -201,26 +268,28 @@ async function dhtEnd(hash, line) {
 const NAMES_SHOWN = 5;
 function removeDialog(list = chosen()) {
   if (!list.length || S.trouble) return;
-  const one = list.length === 1, total = size(list.reduce((n, x) => n + Math.max(0, x.size - missing(x)), 0));
+  const one = list.length === 1, total = size(list.reduce((n, x) => n + got(x), 0));
   let files = false;
   const go = submit(t("remove"), null, "solid"), say = el("p", { class: "t2" }, t("filesStay"));
   const names = list.slice(0, NAMES_SHOWN).map((x) => el("li", { class: "cut", title: x.name }, x.name));
   if (list.length > NAMES_SHOWN) names.push(el("li", { class: "t2" }, t("more", { n: list.length - NAMES_SHOWN })));
-  dialog(one ? t("removeOne") : t("removeMany", { torrents: count("torrents", list.length) }), one ? list[0].name : null,
+  dialog(one ? t("removeOne") : t("removeMany", { torrents: things(list) }), one ? list[0].name : null,
     [!one && el("ul", {}, names), say, check(t("deleteToo", { size: total }), false, (e) => { files = e.target.checked; mark(go, `btn press ${files ? "kill" : "solid"}`); put(go.lastChild, t(files ? "deleteWith" : "remove")); put(say, t(files ? "filesGo" : "filesStay")); })],
     (close) => [cancel(close), go],
-    { wide: "460px", go: async () => { await api("torrents/delete", { hashes: hashesOf(list), deleteFiles: files ? "true" : "false" }); for (const x of list) S.sel.delete(x.hash); if (!S.sel.size) shut(); refresh(); } });
+    { wide: "460px", go: async () => { const deleteFiles = files ? "true" : "false"; await both(list, (hashes) => api("torrents/delete", { hashes, deleteFiles }), (ids) => api("direct/remove", { ids, deleteFiles })); for (const x of list) S.sel.delete(x.hash); if (!S.sel.size) shut(); refresh(); } });
 }
 
 function moreMenu(at, list, key) {
   if (!list.length) return;
-  const x = list[0], one = list.length === 1, off = !!S.trouble, stopped = list.every(isStopped);
+  const x = list[0], one = list.length === 1, off = !!S.trouble, can = list.filter((o) => !whole(o)), stopped = can.length > 0 && can.every(rests), files = filesOf(list).length;
   menu(at, one ? x.name : t("nSelected", { n: list.length }), (close) => {
     const run = (f) => () => { close(); f(); };
-    return [mi(t(stopped ? "resume" : "pause"), stopped ? "play-fill" : "pause-fill", run(() => toggle(list)), { off }), sep(),
+    const go = mi(t(stopped ? "resume" : "pause"), stopped ? "play-fill" : "pause-fill", run(() => toggle(list)), { off: off || !can.length }), bin = mi(t("removeDots"), "trash", run(() => removeDialog(list)), { red: true, k: touch.matches ? "" : "Delete", off });
+    // The rest is for torrents only.
+    if (files) return [go, one && !whole(x) && mi(t("newLink"), "link", run(() => newLinkDialog(x)), { off }), sep(), bin];
+    return [go, sep(),
       mi(t("recheck"), "file-check", run(() => recheck(list)), { off }), mi(t("reannounce"), "refresh-cw", run(() => bulk("torrents/reannounce", list, t("askingTrackers"))), { off }), mi(t("searchDht"), "radar", run(() => searchDht(list)), { off }), sep(),
-      mi(t("setCategory"), "folder", run(() => categoryDialog(list)), { k: one ? x.category : "", off }), mi(t("setTags"), "tag", run(() => tagsDialog(list)), { k: one ? x.tags : "", off }), mi(t("addTrackersDots"), "server", run(() => trackersDialog(list)), { off }), one && mi(t("renameDots"), "pencil", run(() => renameDialog(x.hash)), { off }), sep(),
-      mi(t("removeDots"), "trash", run(() => removeDialog(list)), { red: true, k: touch.matches ? "" : "Delete", off })];
+      mi(t("setCategory"), "folder", run(() => categoryDialog(list)), { k: one ? x.category : "", off }), mi(t("setTags"), "tag", run(() => tagsDialog(list)), { k: one ? x.tags : "", off }), mi(t("addTrackersDots"), "server", run(() => trackersDialog(list)), { off }), one && mi(t("renameDots"), "pencil", run(() => renameDialog(x.hash)), { off }), sep(), bin];
   }, key);
 }
 
@@ -333,6 +402,45 @@ function renameFileDialog(hash, path) {
   nameAsk(last, async (name) => { await api("torrents/renameFile", { hash, oldPath: path, newPath: [...parts, name].join("/") }); loadDetails(); });
 }
 
+// A fresh link for a file whose link expired. It is looked at first: what is the same file for sure goes on at once, and
+// anything else says what would come of it. Nothing that is here is thrown away before that is pressed.
+function newLinkDialog(x = chosen()[0]) {
+  let look = null;
+  const box = el("textarea", { rows: 2, placeholder: "https://…", "aria-label": t("newLinkOne"), "data-first": "", ...plain }), f = el("label", { class: "inp" }, icon("link", 17), box);
+  const signs = signNote(), hint = el("p", { class: "t2" }, t("curlHint")), say = el("p", { class: "t2", role: "status" }, t("newLinkHint")), go = submit(t("useThisLink")), over = btn(t("startOver"), null, () => end(true), "");
+  const shows = () => {
+    const on = !look || look.goes_on;
+    over.hidden = !look || look.sure || !on;
+    mark(go, `btn press ${on ? "main" : "kill"}`); put(go.lastChild, t(!look || look.sure ? "useThisLink" : on ? "goAnyway" : "startOver"));
+    put(say, look ? linkSays(look) : t("newLinkHint")); say.classList.toggle("t2", !look); hint.hidden = !!look;
+  };
+  const use = async (startOver) => { await api("direct/useLink", { id: x.hash, link: box.value.trim(), seen: look.fits, startOver: String(startOver) }); toast(t("newLinkDone")); refresh(); };
+  // The other button does what the form would, and its refusal is told where the form's is.
+  const end = (startOver) => { over.disabled = true; use(startOver).then(() => dismiss(d), (e) => { if (e.message !== "signed out") put(d.querySelector(".fault"), fileTrouble(e.message)); }).finally(() => { over.disabled = false; }); };
+  const d = dialog(t("newLink").replace("…", ""), x.name, [f, signs, say, hint], (close) => [cancel(close), over, go], { cls: "threes", wide: "520px", go: async () => {
+    if (!box.value.trim()) { f.classList.add("bad"); box.focus(); return false; }
+    if (look) { await use(!look.goes_on); return true; }
+    const link = box.value.trim();
+    put(say, t("askingServer"));
+    let said1 = null;
+    // What is in the box by now may be another link.
+    try { said1 = await api("direct/checkLink", { id: x.hash, link }); } catch (e) { throw new Error(fileTrouble(e.message)); } finally { if (box.value.trim() === link) look = said1; shows(); }
+    if (!look || !look.sure) return false;
+    await use(false);
+    return true;
+  } });
+  box.addEventListener("input", () => { look = null; signs.show(box.value); f.classList.remove("bad"); shows(); });
+  shows();
+}
+// What comes of another link, in the words of the program's window.
+function linkSays(look) {
+  const here = size(look.here), sizes = look.size !== null && look.had !== null && look.size !== look.had;
+  const word = { same: "linkSame", fresh: "linkFresh", unknown: "linkUnknown", other_date: "linkDate", other_version: "linkVersion", other_size: sizes ? "linkSize" : "linkSmall", only_whole: "linkWhole" }[look.fits];
+  // Two sizes that read the same in short are told to the byte.
+  const exact = (n, other) => (size(n) !== size(other) ? size(n) : t("nBytes", { n: num(n, 0) }));
+  return t(word, { here, new: sizes ? exact(look.size, look.had) : "", had: sizes ? exact(look.had, look.size) : "" });
+}
+
 function addDialog(text, given) {
   let files = given || [];
   const usual = S.prefs.save_path || "";
@@ -342,17 +450,18 @@ function addDialog(text, given) {
   const folder = field({ value: usual, "aria-label": t("savePath") }, "folder"), cat = choose([["", t("none")], ...Object.keys(S.categories).sort().map((v) => [v, v])], "", null, t("category"));
   const rest = el("span", {}, ""), stopped = check(t("startStopped"), S.prefs.add_stopped_enabled, () => told2()), skip = check(t("skipCheck")), seq = check(t("sequential"), S.prefs.bolttorrent_sequential_download), on = (c) => c.querySelector("input").checked;
   const told2 = () => put(rest, t(on(stopped) ? "addsPaused" : "startNow"));
-  const go = submit(t("download"), "download"), lines = () => links.value.split("\n").filter((l) => l.trim()).length;
-  const ready = () => { const n = files.length + lines(); go.disabled = !n; put(go.lastChild, n > 1 ? t("downloadMany", { torrents: count("torrents", n) }) : t("download")); };
+  const go = submit(t("download"), "download"), signs = signNote(), lines = () => (isCopied(links.value) ? 1 : links.value.split("\n").filter((l) => l.trim()).length);
+  const ready = () => { const n = files.length + lines(); signs.show(links.value); go.disabled = !n || isOtherCopy(links.value); put(go.lastChild, n > 1 ? t("downloadMany", { torrents: count("torrents", n) }) : t("download")); };
   dialog(t("addTorrent"), null, [
-    el("label", { class: "inp" }, icon("link", 17), links),
+    el("label", { class: "inp" }, icon("link", 17), links), signs,
     el("div", { class: "drop" }, icon("file-plus", 26), el("div", { class: "grow" }, el("b", {}, t("dropHere")), names), btn(t("chooseTorrent"), "folder-open", () => pick.click()), pick),
     el("div", { class: "box" }, icon("folder", 20), el("div", { class: "grow" }, el("b", { class: "cut", title: usual }, usual), el("div", { class: "t2" }, t("sizeFree", { size: size(S.server.free_space_on_disk) }))), btn(t("change"), null, (e) => { e.currentTarget.parentNode.replaceWith(folder); folder.querySelector("input").select(); })),
     el("details", { class: "more" }, el("summary", { class: "press" }, icon("chevron-right", 15), t("moreOptions"), rest), el("div", {}, el("div", { class: "lab" }, el("span", {}, t("category")), cat), stopped, seq, skip))],
   (close) => [cancel(close), go], { wide: "576px", go: async () => {
     const n = files.length + lines(), path = folder.querySelector("input").value.trim(), fd = new FormData();
     if (!n) return false;
-    if (links.value.trim()) fd.append("urls", links.value.trim());
+    const copied = isCopied(links.value);
+    if (links.value.trim() && !copied) fd.append("urls", links.value.trim());
     for (const f of files) fd.append("torrents", f, f.name);
     // The usual folder is not sent: named, it would go before the category's own.
     if (path && path !== usual) fd.append("savepath", path);
@@ -361,8 +470,24 @@ function addDialog(text, given) {
     fd.append("stopped", String(on(stopped)));
     fd.append("skip_checking", String(on(skip)));
     fd.append("sequentialDownload", String(on(seq)));
+    // What an https:// link gives, a torrent or a file, shows when it is opened, and both are wanted here.
+    fd.append("bolttorrent_files", "true");
+    if (copied) {
+      // It waits for what the site says: a sign-in that is no good is told here, while the box is still open. What was
+      // added is not sent again when something else of it failed.
+      fd.append("link", links.value.trim());
+      const files1 = fd.getAll("torrents"); fd.delete("torrents");
+      let came;
+      try { came = await api("direct/add", null, { form: fd }); } catch (e) { throw new Error(fileTrouble(e.message)); }
+      links.value = ""; ready();
+      fd.delete("link");
+      if (files1.length) { for (const f of files1) fd.append("torrents", f, f.name); await api("torrents/add", null, { form: fd }); }
+      toast(t("nAdded", { torrents: files1.length ? count("downloads", n) : count(came.torrent ? "torrents" : "files", 1) }));
+      refresh();
+      return true;
+    }
     await api("torrents/add", null, { form: fd });
-    toast(t("nAdded", { torrents: count("torrents", n) }));
+    toast(/^\s*https?:/im.test(links.value) ? t("linksOpening") : t("nAdded", { torrents: count("torrents", n) }));
     refresh();
     return true;
   } });
@@ -753,7 +878,7 @@ function row() {
   return r;
 }
 function patch(r, x) {
-  const p = r.p, s = told(x), sel = S.sel.has(x.hash), can = !bad(x) && !CHECKING.includes(x.state) && x.state !== "moving" && !S.trouble, tick1 = phone.matches && S.many, stopped = isStopped(x), sig = tick1 ? `box${sel}` : `${s.icon} ${can} ${stopped} ${lang}`;
+  const p = r.p, s = told(x), sel = S.sel.has(x.hash), can = !bad(x) && !whole(x) && !CHECKING.includes(x.state) && x.state !== "moving" && !S.trouble, tick1 = phone.matches && S.many, stopped = isStopped(x), sig = tick1 ? `box${sel}` : `${s.icon} ${can} ${stopped} ${lang}`;
   mark(r, `row ${sel ? "sel" : ""} ${bad(x) ? "err" : ""}`); set(r, "aria-selected", String(sel));
   mark(p.st, `st ${s.cls} ${can ? "can" : ""}`);
   if (p.st.dataset.of !== sig) {
@@ -767,7 +892,7 @@ function patch(r, x) {
   const [v, kind] = part(x);
   mark(p.line, `line ${kind}`); slide(p.line, v); put(p.pct, bad(x) ? "" : shareWord(x));
   mark(p.spd, `spd ${s.live ? "" : "dim"}`);
-  if (bad(x)) { if (!p.spd.firstElementChild) p.spd.replaceChildren(btn(t("checkOne"), null, null, "fix")); } else put(p.spd, s.right);
+  if (bad(x)) { if (!p.spd.firstElementChild) p.spd.replaceChildren(btn("", null, null, "fix")); put(p.spd.firstElementChild.lastChild, t(!x.file ? "checkOne" : x.file.needs_sign_in ? "newLinkShort" : "tryAgain")); } else put(p.spd, s.right);
 }
 
 // Classic's table. The name keeps its room: on a narrow window the columns that are looked at least go first.
@@ -792,22 +917,22 @@ function table() {
 function trow() {
   const r = el("tr"), p = r.p = {};
   for (const [k, , c] of COLS) { p[k] = el("td", { class: c, role: "gridcell" }); if (L.cols.some((o) => o[0] === k)) r.append(p[k]); }
-  p.nm = el("span", { class: "cut nm1" }); p.air = sheets() ? el("span", { class: "onair", title: t("air"), "aria-label": t("air"), role: "img" }, icon("radio-tower", 15)) : el("span", { class: "tagl air" }); p.name.append(el("div", { class: "n" }, p.nm, p.air));
+  p.nm = el("span", { class: "cut nm1" }); p.air = sheets() ? el("span", { class: "onair", title: t("air"), "aria-label": t("air"), role: "img" }, icon("radio-tower", 15)) : el("span", { class: "tagl air" }); p.link = el("span", { class: "onair", title: t("fromLink"), "aria-label": t("fromLink"), role: "img" }, icon("link", 14)); p.name.append(el("div", { class: "n" }, p.nm, p.link, p.air));
   p.line = line(0); p.pc = el("span", { class: "pc num" }); p.progress.append(el("div", { class: "pr" }, p.line, p.pc));
   p.st = el("span"); p.word = el("span", { class: "cut" }); p.state.append(el("div", { class: "s" }, p.st, p.word));
   return r;
 }
 function tpatch(r, x) {
-  const p = r.p, s = told(x), sel = S.sel.has(x.hash), lost = !!S.trouble, waits = CHECKING.includes(x.state) || isStopped(x) || bad(x) || lost || x.progress >= 1;
+  const p = r.p, s = told(x), sel = S.sel.has(x.hash), lost = !!S.trouble, waits = CHECKING.includes(x.state) || isStopped(x) || bad(x) || lost || x.progress >= 1 || (x.file && !(x.dlspeed > 0));
   mark(r, `trow ${sel ? "sel" : ""} ${bad(x) ? "err" : ""}`); set(r, "aria-selected", String(sel)); mark(p.st, `st ${s.cls}`);
   if (p.st.dataset.of !== s.icon) { p.st.dataset.of = s.icon; p.st.replaceChildren(icon(s.icon, 17)); }
   // What there is nothing to say of is a dash; on sheets nothing at all, and what is whole has no bar.
   const plain1 = sheets(), nothing = plain1 ? "" : "—", bare = plain1 && (bad(x) || have(x) === null || x.progress >= 1);
-  put(p.nm, x.name); set(p.nm, "title", x.name); if (plain1) p.air.hidden = x.bolttorrent_kind !== "air"; else put(p.air, x.bolttorrent_kind === "air" ? t("air") : ""); put(p.word, s.word); set(p.word, "title", s.hint || s.word);
+  p.link.hidden = !x.file; put(p.nm, x.name); set(p.nm, "title", x.name); if (plain1) p.air.hidden = x.bolttorrent_kind !== "air"; else put(p.air, x.bolttorrent_kind === "air" ? t("air") : ""); put(p.word, s.word); set(p.word, "title", s.hint || s.word);
   const [v, kind] = part(x);
   mark(p.line, `line ${kind} ${bare ? "bare" : ""}`); slide(p.line, v); put(p.pc, plain1 && (bad(x) || have(x) === null) ? "" : shareWord(x, 1)); p.pc.classList.toggle("no", bare);
   const cell = (k, text) => { put(p[k], text || nothing); p[k].classList.toggle("no", !text); };
-  cell("size", x.size > 0 ? size(x.size) : ""); cell("dlspeed", !lost && x.dlspeed > 0 ? speed(x.dlspeed) : ""); cell("upspeed", !lost && x.upspeed > 0 ? speed(x.upspeed) : ""); cell("eta", waits || (plain1 && !(x.eta > 0 && x.eta < NEVER)) ? "" : eta(x.eta)); cell("ratio", num(x.ratio || 0, 2)); put(p.category, x.category || ""); set(p.category, "title", x.category || ""); cell("added_on", date(x.added_on, true)); set(p.added_on, "title", date(x.added_on));
+  cell("size", x.size > 0 ? size(x.size) : ""); cell("dlspeed", !lost && x.dlspeed > 0 ? speed(x.dlspeed) : ""); cell("upspeed", !lost && x.upspeed > 0 ? speed(x.upspeed) : ""); cell("eta", waits || (plain1 && !(x.eta > 0 && x.eta < NEVER)) ? "" : eta(x.eta)); cell("ratio", x.file ? "" : num(x.ratio || 0, 2)); put(p.category, x.category || ""); set(p.category, "title", x.category || ""); cell("added_on", date(x.added_on, true)); set(p.added_on, "title", date(x.added_on));
 }
 
 // ---- choosing ----------------------------------------------------------------------------------------------
@@ -838,7 +963,7 @@ function rowEvents(list) {
     const x = of(e);
     if (!x) return;
     if (swallow) { swallow = false; return; }
-    if (e.target.closest(".fix")) recheck([x]);
+    if (e.target.closest(".fix")) { if (!x.file) recheck([x]); else if (x.file.needs_sign_in) newLinkDialog(x); else toggle([x]); }
     else if (e.target.closest("button.st.can")) toggle([x]);
     else pick(x, e);
   });
@@ -886,7 +1011,8 @@ async function loadDetails() {
   clearTimeout(D.timer);
   const hash = one(), tab = S.tab;
   if (D.hash !== hash) { D.hash = hash; D.data = {}; }
-  if (!hash || S.trouble) return;
+  // The list says all there is of a file.
+  if (!hash || S.trouble || S.files[hash]) return;
   const path = { general: `torrents/properties?hash=${hash}`, trackers: `torrents/trackers?hash=${hash}`, peers: `sync/torrentPeers?hash=${hash}&rid=0`, files: `torrents/files?hash=${hash}` }[tab];
   try {
     const d = await get(path);
@@ -978,12 +1104,28 @@ const PANES = {
       !own(r) && rowBtn(`m${r.url}`, "ellipsis", t("trackerMore", { url: address(r) }), (e) => menu(e.currentTarget, address(r), (close) => [mi(t("changeAddress"), "pencil", () => { close(); change(r); }), mi(t("remove"), "trash", () => { close(); drop(r); }, { red: true })], byKey(e))))), foot];
   },
 };
+// A file from a link has no peers, trackers or pieces: where it comes from and where it goes.
+function filePane(x) {
+  const d = () => x.file, path = () => d().folder || "";
+  const more = d().retry || bad(x) || isStopped(x) ? btn(t("newLink"), "link", () => newLinkDialog(x)) : null;
+  if (more) { more.dataset.id = "newlink"; more.disabled = !!S.trouble; }
+  // Elsewhere it stands under the name already.
+  const trouble = grid() && (bad(x) || d().retry) && el("p", { class: bad(x) ? "red" : "t2" }, fileTrouble(bad(x) ? x.error : d().retry.reason));
+  const from = [kv(t("from"), el("div", { class: "cut", title: d().host }, d().host)), d().connections > 1 && kv(t("connections"), T1(() => String(d().connections))), !whole(x) && !d().resumes && got(x) > 0 && kv(t("resuming"), t("noResume")), kv(t("downloadedT"), T1(() => amount(x)))];
+  const where = [kv(t("savePath"), T1(path, "div", { class: "mono cut", title: path() }), copy(t("copyPath"), path)), kv(t("added"), date(x.added_on)), whole(x) && kv(t("fileCame"), date(d().completion_on))];
+  const about = [kv(t("category"), x.category || "—"), kv(t("tags"), x.tags || "—")];
+  const top = (trouble || more) && el("div", { class: "mend" }, trouble, more);
+  if (!grid()) return [top, el("dl", {}, from), el("dl", {}, where), el("dl", {}, about)];
+  const facts = el("div", { class: "facts" }, el("dl", {}, from), el("dl", {}, where), el("dl", {}, about));
+  return summary() ? el("div", { class: "sumup" }, el("div", {}, sumOf(x), top), facts) : [top, el("div", { class: "have" }, el("span", {}, t("progress")), shareNode(x), T1(() => shareWord(x, 1), "span", { class: "num" })), facts];
+}
+const paneOf = (x) => (x.file ? filePane(x) : PANES[S.tab](x));
 // What one looks for first: the state, how much is here in large figures, and the bar under them.
 function sumOf(x) {
   const now = told(x), known = have(x), left = () => (loads(x) && x.dlspeed > 0 && x.eta > 0 && x.eta < NEVER && !S.trouble ? ` · ${t("timeLeft", { time: eta(x.eta) })}` : "");
   const figure = () => { const v = have(x); return v === null ? "—" : v >= 1 ? "100" : num(Math.min(99.9, v * 100), 1); };
   return el("div", { class: "sum" }, el("div", { class: `now2 ${bad(x) ? "red" : ""}` }, el("span", { class: `st ${now.cls}` }, icon(now.icon, 17)), T1(() => now.word + left(), "span", { title: now.hint || now.word })),
-    el("div", { class: "big2" }, T1(figure, "b"), known !== null && el("small", {}, "%"), T1(() => t("ofSize", { done: size(x.size * x.progress), total: size(x.size) }), "span", { class: "cut" })), shareNode(x));
+    el("div", { class: "big2" }, T1(figure, "b"), known !== null && el("small", {}, "%"), T1(() => amount(x), "span", { class: "cut" })), shareNode(x));
 }
 function shareNode(x) { const [v, k] = part(x), l = line(v, k); live.panel.push(() => { const [w, c] = part(x); mark(l, `line ${c}`); slide(l, w); }); return l; }
 
@@ -992,9 +1134,10 @@ function dockFor() {
   const bin = ico("trash", t("remove"), () => removeDialog(), "round", 18, "Delete"), test = phone.matches ? null : ico("file-check", t("recheck"), () => recheck(chosen()), "round", 18), more = ico("ellipsis", t("moreActions"), (e) => moreMenu(e.currentTarget, chosen(), byKey(e)), "round", 19);
   more.setAttribute("aria-haspopup", "menu");
   follow(() => {
-    const l = chosen(), run = l.length > 0 && l.every(isStopped), d = l.reduce((n, x) => n + x.dlspeed, 0), u = l.reduce((n, x) => n + x.upspeed, 0), off = !l.length || !!S.trouble;
+    const l = chosen(), can = l.filter((x) => !whole(x)), run = can.length > 0 && can.every(rests), d = l.reduce((n, x) => n + x.dlspeed, 0), u = l.reduce((n, x) => n + x.upspeed, 0), off = !l.length || !!S.trouble;
     go.toggleAttribute("data-run", run); put(word, t(run ? "resume" : "pause")); put(now, S.trouble ? "" : d > 0 ? `↓${NB}${speed(d)}` : u > 0 ? `↑${NB}${speed(u)}` : "");
-    for (const b of [bin, test, go]) if (b) b.disabled = off;
+    for (const b of [bin, test, go]) if (b) b.disabled = off || (b === go && !can.length) || (b === test && filesOf(l).length > 0);
+    if (test) test.hidden = filesOf(l).length > 0;
     more.disabled = !l.length;
   });
   return [bin, test, go, more].filter(Boolean);
@@ -1004,25 +1147,26 @@ function panel(force) {
   const list = chosen(), open = S.open && list.length > 0, x = list[0], one1 = list.length === 1;
   V.body.classList.toggle("open", open); V.side.inert = !open; V.left.inert = open && phone.matches; V.bar.inert = V.left.inert;
   if (!open) { clearTimeout(D.timer); D.hash = null; D.data = {}; return; }
-  if (one1 && (D.hash !== x.hash || !(S.tab in D.data)) && !D.asked) { D.asked = true; Promise.resolve().then(() => { D.asked = false; loadDetails(); }); }
+  if (one1 && !x.file && (D.hash !== x.hash || !(S.tab in D.data)) && !D.asked) { D.asked = true; Promise.resolve().then(() => { D.asked = false; loadDetails(); }); }
   const data = D.hash === x.hash ? D.data : {}, now = S.tab === "general" ? !!(data.general || {}).comment : data[S.tab];
-  const sig = JSON.stringify([one1 ? x.hash : [...S.sel], S.tab, !!S.trouble, lang, one1 && [stateLabel(x), x.name, x.category, x.tags, x.progress >= 1, x.dlspeed > 0, x.upspeed > 0, peersOf(x), x.error, (data.files || []).length, now]]);
+  const sig = JSON.stringify([one1 ? x.hash : [...S.sel], S.tab, !!S.trouble, lang, one1 && [stateLabel(x), x.name, x.category, x.tags, x.progress >= 1, x.dlspeed > 0, x.upspeed > 0, peersOf(x), x.error, (data.files || []).length, now], one1 && x.file && [x.file.state, x.file.resumes, x.file.folder, x.file.size, x.file.connections > 1, got(x) > 0, (x.file.retry || {}).reason]]);
   // A list that is being chosen from, or a menu that is open over it, is not pulled away.
   const held = !force && ((popped && popped.anchor instanceof Node && V.side.contains(popped.anchor)) || (V.side.contains(document.activeElement) && document.activeElement.tagName === "SELECT"));
   if (!force && (sig === V.side.dataset.of || held)) { again(live.panel); return; }
-  const who = (one1 ? x.hash : "many") + S.tab, top = V.side.dataset.who === who && V.side.querySelector(".pane") ? V.side.querySelector(".pane").scrollTop : 0, focus = V.side.contains(document.activeElement) ? document.activeElement : null, onTab = focus && focus.getAttribute("role") === "tab", onBtn = focus && focus.dataset.id;
+  const TABS1 = one1 && x.file ? TABS.slice(0, 1) : TABS, tab1 = one1 && x.file ? "general" : S.tab;
+  const who = (one1 ? x.hash : "many") + tab1, top = V.side.dataset.who === who && V.side.querySelector(".pane") ? V.side.querySelector(".pane").scrollTop : 0, focus = V.side.contains(document.activeElement) ? document.activeElement : null, onTab = focus && focus.getAttribute("role") === "tab", onBtn = focus && focus.dataset.id;
   V.side.dataset.of = sig; V.side.dataset.who = who; scope = live.panel = [];
   const fact = (b, word) => el("div", {}, el("b", {}, b), el("span", {}, word));
   const to = (k) => { S.tab = k; panel(); loadDetails(); };
-  const tabs = () => el("div", { class: "tabs", role: "tablist", onkeydown: (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = TABS.findIndex(([k]) => k === S.tab); to(TABS[(i + d + TABS.length) % TABS.length][0]); V.side.querySelector('[role=tab][aria-selected="true"]').focus(); } }, TABS.map(([k, i]) => {
+  const tabs = () => el("div", { class: "tabs", role: "tablist", onkeydown: (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); if (TABS1.length < 2) return; const i = TABS.findIndex(([k]) => k === S.tab); to(TABS[(i + d + TABS.length) % TABS.length][0]); V.side.querySelector('[role=tab][aria-selected="true"]').focus(); } }, TABS1.map(([k, i]) => {
     const n = { files: (data.files || []).length, peers: peersOf(x), trackers: x.trackers_count || 0 }[k];
-    return el("button", { type: "button", role: "tab", tabIndex: S.tab === k ? 0 : -1, "aria-selected": String(S.tab === k), onclick: () => to(k) }, grid() && [icon(i, 17), icon(`${i}-fill`, 17)].map((s, z) => { s.setAttribute("class", `f${z}`); return s; }), el("span", {}, t(k)), n > 1 && el("small", {}, n));
+    return el("button", { type: "button", role: "tab", tabIndex: tab1 === k ? 0 : -1, "aria-selected": String(tab1 === k), onclick: () => to(k) }, grid() && [icon(i, 17), icon(`${i}-fill`, 17)].map((s, z) => { s.setAttribute("class", `f${z}`); return s; }), el("span", {}, t(k)), n > 1 && el("small", {}, n));
   }));
-  const pane = (kids) => el("div", { class: "pane scroll", role: "tabpanel", "aria-label": t(S.tab) }, kids);
+  const pane = (kids) => el("div", { class: "pane scroll", role: "tabpanel", "aria-label": t(tab1) }, kids);
   const head = (word) => (phone.matches ? el("div", { class: "cap" }, el("button", { type: "button", class: "press back", onclick: () => shut() }, icon("chevron-left", 24), t("torrentsWord"))) : el("div", { class: "cap" }, el("span", { class: "cut", title: word }, word), ico("x", t("close"), () => shut(), "", 17, "Esc")));
   if (grid()) {
-    V.side.replaceChildren(el("div", { class: "panel" }, el("div", { class: "phead" }, one1 ? tabs() : el("b", { class: "grow only" }, t("nSelected", { n: list.length })), one1 && el("span", { class: "who1 cut", title: x.name }, x.name), one1 && ico("pencil", t("rename"), () => renameDialog(x.hash), "", 15), ico("chevron-down", t("close"), () => shut(), "", 17, "Esc")),
-      pane(one1 ? PANES[S.tab](x) : list.slice(0, 200).map((o) => el("div", { class: "ck" }, el("span", { class: `st ${told(o).cls}` }, icon(told(o).icon, 17)), el("span", { class: "cut", title: o.name }, o.name))))));
+    V.side.replaceChildren(el("div", { class: "panel" }, el("div", { class: "phead" }, one1 ? tabs() : el("b", { class: "grow only" }, t("nSelected", { n: list.length })), one1 && el("span", { class: "who1 cut", title: x.name }, x.name), one1 && !x.file && ico("pencil", t("rename"), () => renameDialog(x.hash), "", 15), ico("chevron-down", t("close"), () => shut(), "", 17, "Esc")),
+      pane(one1 ? paneOf(x) : list.slice(0, 200).map((o) => el("div", { class: "ck" }, el("span", { class: `st ${told(o).cls}` }, icon(told(o).icon, 17)), el("span", { class: "cut", title: o.name }, o.name))))));
   } else if (!one1) {
     const total = list.reduce((n, o) => n + o.size, 0), left = () => list.reduce((n, o) => n + missing(o), 0), way = line(0);
     follow(() => slide(way, total ? 1 - left() / total : 0));
@@ -1031,8 +1175,8 @@ function panel(force) {
   } else {
     const s = told(x), full = seeds(x) && x.progress >= 1, known = have(x) !== null;
     const huge = el("div", { class: "huge" }, T1(() => (full ? times(x.ratio).slice(0, -1) : known ? String(Math.floor((x.progress || 0) * 100 + 1e-6)) : "—")), known && el("small", {}, full ? "×" : "%"));
-    V.side.replaceChildren(el("div", { class: "card panel" }, el("div", { class: "phead" }, head(x.category ? `${t("details")} · ${x.category}` : t("details")), el("h1", {}, x.name), el("div", { class: `now1 ${bad(x) ? "red" : ""}` }, el("i", { class: `dot ${bad(x) ? "off" : s.cls === "dim" ? "dim" : ""}` }), el("div", {}, bad(x) ? x.error || s.word : s.word, T1(() => { const o = told(x); return o.live ? ` · ${o.right}` : ""; }))), s.hint && !bad(x) && el("p", { class: "t2 why" }, s.hint),
-      el("div", { class: "nums" }, huge, full ? [fact(T1(() => size(x.uploaded)), t("sentWord")), fact(size(x.size), t("sizeWord"))] : [x.dlspeed > 0 && !S.trouble && x.eta < NEVER && fact(T1(() => eta(x.eta)), t("remaining")), fact(T1(() => size(x.size * x.progress)), t("outOf", { total: size(x.size) }))], fact(String(peersOf(x)), form("peersAre", peersOf(x)))), shareNode(x), tabs()), pane(PANES[S.tab](x)), el("div", { class: "dock" }, dockFor())));
+    V.side.replaceChildren(el("div", { class: "card panel" }, el("div", { class: "phead" }, head(x.category ? `${t("details")} · ${x.category}` : t("details")), el("h1", {}, x.name), el("div", { class: `now1 ${bad(x) ? "red" : ""}` }, el("i", { class: `dot ${bad(x) ? "off" : s.cls === "dim" ? "dim" : ""}` }), el("div", {}, bad(x) ? (x.file ? s.hint : x.error) || s.word : s.word, T1(() => { const o = told(x); return o.live ? ` · ${o.right}` : ""; }))), s.hint && !bad(x) && el("p", { class: "t2 why" }, s.hint),
+      el("div", { class: "nums" }, huge, full ? [fact(T1(() => size(x.uploaded)), t("sentWord")), fact(size(x.size), t("sizeWord"))] : [x.dlspeed > 0 && !S.trouble && x.eta < NEVER && fact(T1(() => eta(x.eta)), t("remaining")), fact(T1(() => size(got(x))), sized(x) ? t("outOf", { total: size(x.size) }) : t("sizeUnknown"))], !x.file && fact(String(peersOf(x)), form("peersAre", peersOf(x)))), shareNode(x), tabs()), pane(paneOf(x)), el("div", { class: "dock" }, dockFor())));
   }
   if (onTab) V.side.querySelector('[role=tab][aria-selected="true"]')?.focus();
   else if (onBtn) ([...V.side.querySelectorAll("[data-id]")].find((b) => b.dataset.id === onBtn) || V.side.querySelector('[data-id="add"]'))?.focus({ preventScroll: true });
@@ -1043,11 +1187,11 @@ function panel(force) {
 
 function bottom() {
   const d = S.server, lost = !!S.trouble, list = chosen(), f = V.foot, none = lost ? "—" : "", inBrackets = (s) => (S.look === "classic" ? `(${s})` : s);
-  put(f.n, S.all.length); put(f.size, `· ${size(S.all.reduce((n, x) => n + (x.size || 0), 0))}`); mark(f.dot, `dot ${lost || d.connection_status === "disconnected" ? "off" : d.connection_status === "connected" ? "" : "dim"}`);
+  put(f.n, torrentsOf(S.all).length); put(f.size, `· ${size(torrentsOf(S.all).reduce((n, x) => n + (x.size || 0), 0))}`); mark(f.dot, `dot ${lost || d.connection_status === "disconnected" ? "off" : d.connection_status === "connected" ? "" : "dim"}`);
   put(f.net, lost ? t("disconnected") : t(d.connection_status || "disconnected")); set(f.net, "title", f.net.textContent); put(f.port, lost || !S.prefs.listen_port ? "" : `· ${t("portN", { n: S.prefs.listen_port })}`); put(f.dht, none || d.dht_nodes || 0);
   put(f.dl, none || speed(d.dl_info_speed || 0)); put(f.dls, inBrackets(size(d.dl_info_data || 0))); put(f.ul, none || speed(d.up_info_speed || 0)); put(f.uls, inBrackets(size(d.up_info_data || 0))); put(f.free, size(d.free_space_on_disk || 0));
   put(f.shown, L.list.length === S.all.length ? "" : t("nShown", { n: L.list.length }));
-  if (V.go) { V.go.disabled = lost || !list.some(isStopped); V.stop.disabled = lost || !list.some((x) => !isStopped(x)); V.bin.disabled = lost || !list.length; V.more.disabled = !list.length; }
+  if (V.go) { V.go.disabled = lost || !list.some(rests); V.stop.disabled = lost || !list.some((x) => !rests(x) && !whole(x)); V.bin.disabled = lost || !list.length; V.more.disabled = !list.length; }
   V.picking.hidden = !S.many; V.usual.hidden = S.many; V.add.disabled = V.add2.disabled = lost;
   if (S.many) again(live.dock);
 }
@@ -1075,7 +1219,7 @@ function layout() {
   V.add = btn(t(classic ? "addTorrent" : "add"), "plus", () => addDialog(), classic ? "main desk" : "main pill desk");
   if (classic && wide) {
     const act1 = (word, name, f, key) => { const b = btn(word, name, f, "bare"); b.dataset.tip = word.replace("…", ""); if (key) b.dataset.key = key; return b; };
-    V.go = act1(t("resume"), "play-fill", () => toggle(chosen().filter(isStopped))); V.stop = act1(t("pause"), "pause-fill", () => toggle(chosen().filter((x) => !isStopped(x)))); V.bin = act1(t("removeDots"), "trash", () => removeDialog(), "Delete"); V.more = menuBtn(ico("ellipsis", t("moreActions"), (e) => moreMenu(e.currentTarget, chosen(), byKey(e)), "", 19));
+    V.go = act1(t("resume"), "play-fill", () => toggle(chosen().filter(rests))); V.stop = act1(t("pause"), "pause-fill", () => toggle(chosen().filter((x) => !rests(x)))); V.bin = act1(t("removeDots"), "trash", () => removeDialog(), "Delete"); V.more = menuBtn(ico("ellipsis", t("moreActions"), (e) => moreMenu(e.currentTarget, chosen(), byKey(e)), "", 19));
     V.caps = [el("b"), el("b")];
     V.gauge = menuBtn(el("button", { class: "speeds press", type: "button", "aria-label": t("speed"), "data-tip": t("speed"), onclick: open(speedMenu) }, ["arrow-down", "arrow-up"].map((i, k) => el("span", {}, icon(i, 14), V.caps[k]))));
     const rule = () => el("i", { class: "rule" });
@@ -1158,28 +1302,30 @@ function showTrouble(text) {
 
 // ---- the server's list ---------------------------------------------------------------------------------------
 
-function merge(d) {
+function merge(d, files) {
   // A torrent stays the same object: the rows, the panel and what is chosen point at it.
   const was = S.torrents;
   if (d.full_update) { S.torrents = {}; S.categories = {}; S.tags = []; S.server = {}; }
   for (const [h, v] of Object.entries(d.torrents || {})) S.torrents[h] = Object.assign(was[h] || {}, v, { hash: h });
   for (const h of d.torrents_removed || []) delete S.torrents[h];
-  for (const h of S.sel) if (!S.torrents[h]) S.sel.delete(h);
+  // One that did not come (an older answer) is as it was.
+  if (Array.isArray(files)) S.files = Object.fromEntries(files.map((f) => [f.id, Object.assign(S.files[f.id] || {}, asFile(f))]));
+  for (const h of S.sel) if (!S.torrents[h] && !S.files[h]) S.sel.delete(h);
   Object.assign(S.categories, d.categories || {});
   for (const n of d.categories_removed || []) delete S.categories[n];
   S.tags = S.tags.filter((x) => !(d.tags_removed || []).includes(x));
   for (const n of d.tags || []) if (!S.tags.includes(n)) S.tags.push(n);
   Object.assign(S.server, d.server_state || {});
-  S.rid = d.rid; S.all = Object.values(S.torrents);
+  S.rid = d.rid; S.all = [...Object.values(S.torrents), ...Object.values(S.files)];
 }
 async function tick() {
   clearTimeout(S.timer);
   if (S.asking) { S.again = true; return; }
   S.asking = true;
   try {
-    const d = await get(`sync/maindata?rid=${S.rid}`), back = S.trouble;
+    const [d, files] = await Promise.all([get(`sync/maindata?rid=${S.rid}`), get("direct/list").catch(() => null)]), back = S.trouble;
     S.trouble = "";
-    merge(d);
+    merge(d, files);
     render();
     tellFailed();
     if (back) loadDetails();
@@ -1250,7 +1396,7 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("paste", (e) => {
   if (!V.shell || S.trouble || e.target.closest("input, textarea") || $("dialog[open]")) return;
   const text = e.clipboardData.getData("text").trim();
-  if (/^(magnet:|https?:)/i.test(text)) addDialog(text);
+  if (/^(magnet:|https?:)/i.test(text) || isCopied(text) || isOtherCopy(text)) addDialog(text);
 });
 let over = null;
 const uncover = () => { if (over) over.remove(); over = null; };

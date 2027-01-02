@@ -1,5 +1,5 @@
 //! WebAPI v2: dispatch, `auth/*`, `sync/*`, `transfer/*` and `log/*`. The other groups live in
-//! `api_app`, `api_torrents` and `api_extra`.
+//! `api_app`, `api_torrents`, `api_direct` and `api_extra`.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use bolttorrent_core::{Batch, SpeedMode, TorrentRow, UpDown};
 
 use super::{
-    api_app, api_extra, api_torrents, auth,
+    api_app, api_direct, api_extra, api_torrents, auth,
     form::{Params, pipe_list},
     http::{Caller, Conn, Reply},
     qb,
@@ -249,6 +249,12 @@ const POST_ONLY: &[&str] = &[
     "torrents/addWebSeeds",
     "torrents/editWebSeed",
     "torrents/removeWebSeeds",
+    "direct/add",
+    "direct/pause",
+    "direct/resume",
+    "direct/remove",
+    "direct/checkLink",
+    "direct/useLink",
     "rss/addFolder",
     "rss/addFeed",
     "rss/removeItem",
@@ -333,6 +339,7 @@ pub async fn dispatch(
         "auth" => auth_call(&mut ctx, name).await,
         "app" => api_app::call(&mut ctx, name).await,
         "torrents" => api_torrents::call(&mut ctx, name).await,
+        "direct" => api_direct::call(&mut ctx, name).await,
         "sync" => sync_call(&ctx, name).await,
         "transfer" => transfer_call(&ctx, name).await,
         "log" => log_call(&ctx, name),

@@ -214,7 +214,8 @@ impl ServerAddView {
     /// The box of the links changed.
     fn typed(&mut self, cx: &mut Context<Self>) {
         let Some(b) = &mut self.boxes else { return };
-        let (links, _) = parse_links(&b.links.read(cx).value());
+        let (mut links, _) = parse_links(&b.links.read(cx).value());
+        links.retain(|s| !matches!(s, Source::Signed(_)));
         if links != b.seen {
             b.seen.clone_from(&links);
             self.model.update(cx, |m, cx| {
@@ -266,7 +267,17 @@ impl ServerAddView {
         if self.model.read(cx).on_its_way(&a) {
             return;
         }
-        let (_, bad) = parse_links(&b.links.read(cx).value());
+        let (links, bad) = parse_links(&b.links.read(cx).value());
+        if links.iter().any(|s| matches!(s, Source::Signed(_))) {
+            self.bad = Some(
+                L(
+                    "A sign-in copied from the browser is not sent to another computer. Add this link to this computer.",
+                    "Вход на сайт, скопированный из браузера, на другой компьютер не отправляется. Добавьте эту ссылку на этот компьютер.",
+                )
+                .to_owned(),
+            );
+            return cx.notify();
+        }
         if !bad.is_empty() {
             let few = bad.iter().take(3).cloned().collect::<Vec<_>>().join(crate::i18n::comma());
             self.bad = Some(Lf!(

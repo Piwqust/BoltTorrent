@@ -303,6 +303,9 @@ impl AppModel {
 
 /// A dropped path, pasted text or command-line item as something to add.
 pub fn source_of(item: &str) -> Option<Source> {
+    if let Some(read) = crate::views::dialogs::links::copied(item) {
+        return read.ok();
+    }
     let mended = bolttorrent_core::mended_magnet(item.trim());
     let s = &*mended;
     let lower = s.to_lowercase();

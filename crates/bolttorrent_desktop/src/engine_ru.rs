@@ -83,6 +83,10 @@ const SAYS: &[(&str, &str)] = &[
         "The link opens a web page now, not the file. It may have expired or need a sign-in",
         "По ссылке теперь открывается страница, а не файл. Возможно, ссылка устарела или нужен вход на сайт",
     ),
+    (
+        "The sign-in of this link was not saved and is gone. Copy the request in the browser as cURL once more and use it as the new link",
+        "Вход на сайт для этой ссылки не сохранялся, и\u{a0}его больше нет. Ещё раз скопируйте запрос в\u{a0}браузере как cURL и\u{a0}вставьте вместо новой ссылки",
+    ),
     ("Not enough space on the disk for the file", "На диске не хватает места для файла"),
     ("The server did not answer within 60 seconds", "Сервер не ответил за минуту"),
     ("The server did not send the part of the file that was asked for", "Сервер прислал не ту часть файла, которую у\u{a0}него просили"),

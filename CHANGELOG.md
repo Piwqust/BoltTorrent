@@ -49,6 +49,13 @@ items into the signed update file. -->
   and it says why
 - When BoltTorrent puts a file such as `page.html` into the Recycle Bin, the folder `page_files` beside it stays. Windows takes the two for one saved web page, so until now
   the folder went along without a word. Earlier versions had this fault too, wherever files of a torrent are deleted to the Recycle Bin
+  your other torrents, links and system files are never offered, and nothing is ticked beforehand, because some of the files may be yours
+- Web API: files from links that are not torrents can be listed, added, paused, resumed and removed, and given a new link, with calls of their own (`direct/list`, `direct/add`
+  and others, in docs/WEB-API.md). Sonarr, Radarr and other programs for qBittorrent still see torrents only
+- The Web UI shows files from links among the torrents, with pause, resume, remove and **Use a new link…**. **Add torrent** takes a link to any file, so a server or a computer
+  you left at home can download it for you
+- Files that a site gives only after a sign-in can be downloaded: in the browser where you are signed in, open the developer tools (F12), choose **Copy as cURL** for the file and
+  paste it where a link goes, in the window or in the Web UI. Your sign-in goes to that site only and is never saved, so after a restart an unfinished download asks for a fresh copy
 
 ## 2.9.5 — 2027-01-01
 

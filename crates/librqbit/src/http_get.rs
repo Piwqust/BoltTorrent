@@ -45,6 +45,20 @@ impl HttpAnswer {
         is_magnet(to).then(|| to.to_owned())
     }
 
+    /// Where it sends whoever asked on to, of an answer nobody followed (`Session::http_get_once`). None: it
+    /// is the last one, or leads to a magnet link.
+    pub fn leads_to(&self) -> anyhow::Result<Option<url::Url>> {
+        if !matches!(self.status, 301 | 302 | 303 | 307 | 308) {
+            return Ok(None);
+        }
+        let Some(to) = self.headers.get(http::header::LOCATION) else { return Ok(None) };
+        let to = String::from_utf8_lossy(to.as_bytes());
+        // The address stays out of the message: it can hold a key.
+        let mut next = self.url.join(to.trim()).ok().context("the server redirected to a bad address")?;
+        next.set_fragment(None);
+        Ok((next.scheme() != "magnet").then_some(next))
+    }
+
     /// The next bytes; None at the end. A body that ends before the length the server gave is an
     /// error.
     pub async fn chunk(&mut self) -> anyhow::Result<Option<Bytes>> {
@@ -107,6 +121,20 @@ impl Session {
         let response = self.http_client().get(url).headers(headers).send().await;
         Ok(HttpAnswer::of(response.map_err(|e| e.without_url())?))
     }
+
+    /// `http_get` that follows nothing: what is asked of the next address, and with which headers, is the
+    /// caller's to say (`HttpAnswer::leads_to`).
+    pub async fn http_get_once(&self, url: url::Url, headers: HeaderMap) -> anyhow::Result<HttpAnswer> {
+        if !matches!(url.scheme(), "http" | "https") {
+            bail!("unsupported URL scheme {:?}", url.scheme());
+        }
+        if let Some(net) = self.bound_net() {
+            let (status, headers, body) = net.get_once(&url, headers).await?;
+            return Ok(HttpAnswer { status, url, headers, body: Body::Bound(body) });
+        }
+        let response = self.http_client_once()?.get(url).headers(headers).send().await;
+        Ok(HttpAnswer::of(response.map_err(|e| e.without_url())?))
+    }
 }
 
 #[cfg(test)]
@@ -145,6 +173,12 @@ mod tests {
         };
         assert_eq!(link, magnet);
         assert!(session.fetch_torrent_url(&format!("{base}/first"), 1000, 5).await.is_err());
+
+        // Asked once, a redirect is the answer, and where it leads is for the caller to say.
+        let first = session.http_get_once(format!("{base}/first").parse().unwrap(), Default::default()).await.unwrap();
+        assert_eq!((first.status, first.leads_to().unwrap().unwrap().path()), (302, "/then"));
+        let then = session.http_get_once(format!("{base}/then").parse().unwrap(), Default::default()).await.unwrap();
+        assert!(then.leads_to().unwrap().is_none() && then.magnet().is_some());
         session.stop().await;
     }
 }

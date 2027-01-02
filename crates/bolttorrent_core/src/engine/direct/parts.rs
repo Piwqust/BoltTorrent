@@ -35,6 +35,7 @@ pub(super) struct Job<'a> {
     pub d: Direct,
     /// Its link as it is asked for.
     pub own: String,
+    pub sign_in: SignIn,
     /// Where the redirects of the last good answer led. The parts are asked for there: the link itself may
     /// lead to another server each time.
     pub at: Mutex<String>,
@@ -385,7 +386,7 @@ impl Shared {
         if let Some(v) = d.version().and_then(|s| HeaderValue::from_str(s).ok()) {
             headers.insert(header::IF_RANGE, v);
         }
-        let asking = tokio::time::timeout(SILENCE, self.open_link(job.session, at, headers));
+        let asking = tokio::time::timeout(SILENCE, self.open_link(job.session, at, headers, &job.sign_in));
         let answer = tokio::select! {
             biased;
             _ = halt.cancelled() => return Err(No::Stopped),

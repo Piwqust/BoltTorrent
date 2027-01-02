@@ -12,9 +12,10 @@ use hyper::StatusCode;
 use serde_json::{Map, Value, json};
 
 use bolttorrent_core::{
+    adding::category_folder,
     web_seeds::HttpSource,
     AddOptions, AddRequest, Category, ContentLayout, FileCheck, FileRow, FoundFiles, Kind,
-    LimitChoice, SeedLimits, Source, StopCondition, TorrentMeta, TorrentRow,
+    LimitChoice, SeedLimits, SignedLink, Source, StopCondition, TorrentMeta, TorrentRow, copied_request,
 };
 
 use super::{
@@ -37,6 +38,7 @@ mod categories;
 mod edit;
 /// The list and the details.
 mod read;
+pub(super) use add::add_link;
 use add::*;
 use categories::*;
 use edit::*;

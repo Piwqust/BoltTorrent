@@ -16,9 +16,53 @@ use crate::{
     },
 };
 
+/// A request copied in a browser with "Copy as cURL" (issue #226), or why it is of no use. None: no such thing.
+pub fn copied(text: &str) -> Option<Result<Source, &'static str>> {
+    use bolttorrent_core::CopiedTrouble::*;
+    Some(match bolttorrent_core::copied_request(text)? {
+        Ok(link) if link.sign_in.is_empty() => Ok(Source::Url(link.url)),
+        Ok(link) => Ok(Source::Signed(link)),
+        Err(OtherKind) => Err(L(
+            "This is a request copied in another form. In the browser choose Copy as cURL, for bash or for cmd.",
+            "Это запрос, скопированный в\u{a0}другом виде. В\u{a0}браузере выберите «Копировать как cURL», для bash или для cmd.",
+        )),
+        Err(Several) => Err(L(
+            "There are several requests here. Copy only the one that gives the file.",
+            "Здесь несколько запросов. Скопируйте только тот, который отдаёт файл.",
+        )),
+        Err(NoAddress) => Err(L(
+            "There is no http:// or https:// address in this command.",
+            "В\u{a0}этой команде нет адреса http:// или https://.",
+        )),
+        Err(SendsData) => Err(L(
+            "This request sends something to the site. Copy the one that gives the file.",
+            "Этот запрос отправляет данные на сайт. Скопируйте тот, который отдаёт файл.",
+        )),
+        Err(Broken) => Err(L(
+            "This command is not whole. Copy it in the browser once more.",
+            "Команда скопирована не целиком. Скопируйте её в\u{a0}браузере ещё раз.",
+        )),
+    })
+}
+
+/// What is said where such a link is shown. `hosts`: whose sign-ins they are.
+pub fn sign_in_words(hosts: &str) -> String {
+    Lf!(
+        "Your sign-in at {hosts} goes along. It is sent only there and is not saved.",
+        "Вместе со ссылкой идёт ваш вход на {hosts}. Он отправляется только туда и\u{a0}не сохраняется.",
+    )
+}
+
 /// The links in the box, each once, in order; and the words that are not links. Links are
 /// split at spaces and new lines (neither has one inside).
 pub fn parse_links(text: &str) -> (Vec<Source>, Vec<String>) {
+    // The addresses in a copied request are not all links to add, and its words are nobody's to show.
+    if let Some(read) = copied(text) {
+        return match read {
+            Ok(source) => (vec![source], Vec::new()),
+            Err(_) => (Vec::new(), vec!["curl".to_owned()]),
+        };
+    }
     let mut links: Vec<Source> = Vec::new();
     let mut bad = Vec::new();
     for word in text.split_whitespace() {
@@ -93,7 +137,7 @@ pub fn name_of(source: &Source) -> String {
         return site.split(['/', '?', '#']).next().unwrap_or(site).to_owned();
     }
     let path = match source {
-        Source::Url(_) => key.split(['?', '#']).next().unwrap_or(key),
+        Source::Url(_) | Source::Signed(_) => key.split(['?', '#']).next().unwrap_or(key),
         _ => key,
     };
     let name = path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(path);
@@ -102,7 +146,7 @@ pub fn name_of(source: &Source) -> String {
     let stem = if ending && cut > 0 { &name[..cut] } else { name };
     match source {
         _ if stem.is_empty() => short(key),
-        Source::Url(_) => unescaped(stem, false),
+        Source::Url(_) | Source::Signed(_) => unescaped(stem, false),
         _ => stem.to_owned(),
     }
 }
@@ -148,7 +192,7 @@ pub fn merges_into(p: &Preview, merge: bool) -> bool {
 /// Whether a link is one to a torrent by its looks: a magnet, or an address of a .torrent. Any
 /// other web address may as well be a page: what it is shows only when it answers.
 pub fn surely_torrent(source: &Source) -> bool {
-    let Source::Url(url) = source else { return true };
+    let (Source::Url(url) | Source::Signed(bolttorrent_core::SignedLink { url, .. })) = source else { return true };
     let path = url.split(['?', '#']).next().unwrap_or(url);
     path.to_ascii_lowercase().ends_with(".torrent")
 }

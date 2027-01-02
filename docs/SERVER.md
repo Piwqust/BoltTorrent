@@ -87,6 +87,9 @@ Two things to know about gluetun:
 - Peers can connect to you only if your VPN forwards a port. Give its number to both: `FIREWALL_VPN_INPUT_PORTS` and
   `BOLTTORRENT_PEER_PORT`
 
+The Web UI also downloads ordinary files from links. The server opens whatever http(s) address it is given, in your home network too, as it always did for
+links to a `.torrent`: let in only people you trust with that.
+
 **Air**, BoltTorrent's own way to [seed through a VPN adapter](VPN.md), is for the window: the Web UI cannot add torrents to it. A list you
 bring from the window can have such torrents. In a container Air then takes a VPN's tunnel (`tun0`, `wg0`) and nothing else. The
 container's ordinary network, `eth0`, is refused under any name, because Air would go out through it without a VPN. If the

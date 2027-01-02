@@ -845,6 +845,9 @@ pub enum Source {
     File(String),
     Magnet(String),
     Url(String),
+    /// An http(s) link with the sign-in of a request copied in a browser (issue #226). It says nothing of that
+    /// sign-in, and what is kept or handed on of a source is its `key`: the address alone.
+    Signed(bolttorrent_core::SignedLink),
 }
 
 impl Source {
@@ -852,7 +855,14 @@ impl Source {
     pub fn key(&self) -> &str {
         match self {
             Source::File(s) | Source::Magnet(s) | Source::Url(s) => s,
+            Source::Signed(link) => &link.url,
         }
+    }
+
+    /// The site whose sign-in goes along.
+    pub fn signed_in_at(&self) -> Option<String> {
+        let Source::Signed(link) = self else { return None };
+        link.sign_in.is_secret().then(|| link.host())
     }
 }
 

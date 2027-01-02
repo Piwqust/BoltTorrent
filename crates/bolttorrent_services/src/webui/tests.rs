@@ -4092,3 +4092,203 @@ async fn a_torrent_with_no_file_chosen_waits_for_one() {
     })
     .await;
 }
+
+/// Issue #226: files from links are added, listed and changed by calls of their own, and no program that takes every
+/// row for a torrent meets one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn files_from_links_have_calls_of_their_own() {
+    use crate::testserver::{Reply, serve_heads};
+    let data = vec![7u8; 300_000];
+    let body = data.clone();
+    let site = serve_heads(move |head| {
+        let path = head.split_whitespace().nth(1).unwrap_or("/").to_owned();
+        if path.starts_with("/gone") {
+            return Reply::status(404);
+        }
+        // Another file is longer.
+        let body = if path.contains("other") { [body.clone(), vec![1]].concat() } else { body.clone() };
+        let from = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("range: bytes=")?.trim_end_matches('-').parse::<usize>().ok());
+        let (code, range) = match from {
+            Some(from) => (206, format!("Content-Range: bytes {from}-{}/{}\r\n", body.len() - 1, body.len())),
+            None => (200, "Accept-Ranges: bytes\r\n".to_owned()),
+        };
+        Reply::Full(code, format!("ETag: \"one\"\r\n{range}"), body[from.unwrap_or(0)..].to_vec())
+    })
+    .await;
+    let mut t = start_engine(|_| {}, true).await;
+    until("downloads have their session", || t.state.engine.snapshot().intake_link.is_up()).await;
+    let changes = ["add", "pause", "resume", "remove", "checkLink", "useLink"].map(|c| format!("direct/{c}"));
+    for call in &changes {
+        assert_eq!(t.post(call, &[("ids", "all")]).await.0, 403, "{call}: signed in first");
+    }
+    assert_eq!(t.get("direct/list").await.0, 403);
+    t.login().await;
+    let link = format!("{site}/get/geheim/film.iso?key=geheim");
+    for call in &changes {
+        // A picture on a foreign page can ask by GET, and a form there by POST.
+        assert_eq!(t.get(&format!("{call}?link={site}/x.iso&ids=all")).await.0, 405, "{call}");
+        let foreign = t.post_with(call, &[("link", &link), ("ids", "all")], &[("origin", "https://evil.example")]).await;
+        assert_eq!(foreign.0, 401, "{call}");
+    }
+    assert_eq!(t.json("direct/list").await, serde_json::json!([]));
+    let (torrent, hash) = make_torrent("other.bin", &data, "http://127.0.0.1:1/announce");
+    assert_eq!(t.add_files(&[("a.torrent", torrent.clone())], &[("stopped", "true")]).await.0, 200);
+
+    // The folder goes by the rules of `torrents/add`.
+    let folder = t.dir.path().join("files");
+    let at = folder.display().to_string();
+    assert_eq!(t.post("direct/add", &[("link", &link), ("savepath", "files")]).await.0, 400);
+    for wrong in ["", "magnet:?xt=urn:btih:aa", "file:///C:/a", "C:\\a.iso", "ftp://h/a", "http://h/a http://h/b"] {
+        assert_eq!(t.post("direct/add", &[("link", wrong), ("savepath", &at)]).await.0, 400, "{wrong}");
+    }
+    let (status, why) = t.post("direct/add", &[("link", &format!("{site}/gone?key=geheim"))]).await;
+    assert!(status == 409 && why.contains("404") && !why.contains("geheim"), "{status} {why}");
+    let sent = [("link", link.as_str()), ("savepath", &at), ("stopped", "true"), ("category", "films"), ("tags", "a, b")];
+    let (status, added) = t.post("direct/add", &sent).await;
+    assert_eq!(status, 200, "{added}");
+    let added: Value = serde_json::from_str(&added).unwrap();
+    assert_eq!(added["torrent"], false);
+    let id = added["id"].as_str().unwrap().to_owned();
+    assert_eq!(t.post("direct/add", &sent).await.0, 409, "it is in the list");
+
+    let text = t.get("direct/list").await.1;
+    assert!(!text.contains("geheim"), "only the host of a link is told: {text}");
+    let row = t.json("direct/list").await[0].clone();
+    let is = |k: &str, v: Value| assert_eq!(row[k], v, "{k} in {row}");
+    is("id", id.clone().into());
+    is("name", "film.iso".into());
+    is("host", "127.0.0.1".into());
+    is("folder", at.clone().into());
+    is("category", "films".into());
+    is("tags", serde_json::json!(["a", "b"]));
+    is("state", "paused".into());
+    is("stop_reason", "user".into());
+    is("size", 300_000.into());
+    is("progress", 0.0.into());
+    is("error", Value::Null);
+
+    // Nobody who reads the torrents sees it.
+    assert_eq!(t.json("torrents/info").await.as_array().unwrap().len(), 1);
+    let main = t.json("sync/maindata?rid=0").await;
+    assert_eq!(main["torrents"].as_object().unwrap().keys().collect::<Vec<_>>(), [&hash]);
+    assert_eq!(t.get("torrents/count").await.1, "1");
+    assert_eq!(t.get(&format!("torrents/properties?hash={id}")).await.0, 404);
+    t.post("torrents/delete", &[("hashes", &id), ("deleteFiles", "true")]).await;
+    t.post("torrents/delete", &[("hashes", "all"), ("deleteFiles", "false")]).await;
+    assert_eq!(t.json("direct/list").await.as_array().unwrap().len(), 1, "what removes torrents leaves it");
+    assert!(t.json("torrents/info").await.as_array().unwrap().is_empty());
+
+    // Another link for it is looked at first, and what it says is what it is taken for.
+    let (status, look) = t.post("direct/checkLink", &[("id", &id), ("link", &format!("{site}/fresh?key=geheim"))]).await;
+    let look: Value = serde_json::from_str(&look).unwrap();
+    assert_eq!((status, &look["fits"], &look["size"], &look["sure"]), (200, &"fresh".into(), &300_000.into(), &true.into()));
+    assert!(!look.to_string().contains("geheim"));
+    assert_eq!(t.post("direct/checkLink", &[("id", "nobody"), ("link", &link)]).await.0, 404);
+    assert_eq!(t.post("direct/useLink", &[("id", &id), ("link", &link), ("seen", "nonsense")]).await.0, 400);
+    let used = t.post("direct/useLink", &[("id", &id), ("link", &format!("{site}/fresh")), ("seen", "fresh")]).await;
+    assert_eq!(used.0, 200, "{}", used.1);
+    let state = |id: &str| {
+        let snap = t.state.engine.snapshot();
+        snap.torrents.iter().find(|r| r.info_hash == id).map(|r| r.state.clone())
+    };
+    until("it is here", || state(&id) == Some(bolttorrent_core::SeedState::Done)).await;
+    assert_eq!(std::fs::read(folder.join("film.iso")).unwrap(), data);
+    let row = t.json("direct/list").await[0].clone();
+    assert_eq!((&row["state"], &row["progress"]), (&"done".into(), &1.0.into()));
+
+    // Sonarr's way: such a link is one that failed. The page's own says that it takes files.
+    assert_eq!(t.post("torrents/add", &[("urls", &format!("{site}/b.iso"))]).await.0, 202);
+    until("it failed", || !t.state.webui.failed.lock().is_empty()).await;
+    assert_eq!(t.json("direct/list").await.as_array().unwrap().len(), 1);
+    let sent = [("urls", format!("{site}/b.iso")), ("savepath", at.clone()), ("bolttorrent_files", "true".into()), ("stopped", "true".into())];
+    let sent: Vec<(&str, &str)> = sent.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    assert_eq!(t.post("torrents/add", &sent).await.0, 202);
+    until("it is in the list", || t.state.engine.snapshot().torrents.len() == 2).await;
+    let list = t.json("direct/list").await;
+    let b = list[1]["id"].as_str().unwrap().to_owned();
+    assert_eq!(list[1]["state"], "paused");
+
+    // A torrent's hash among the ids is not theirs to touch.
+    t.add_files(&[("a.torrent", torrent)], &[("stopped", "true")]).await;
+    assert_eq!(t.post("direct/remove", &[("ids", &hash), ("deleteFiles", "true")]).await.0, 200);
+    assert_eq!(t.json("torrents/info").await.as_array().unwrap().len(), 1);
+    assert_eq!(t.post("direct/resume", &[("ids", &b)]).await.0, 200);
+    until("it is here", || state(&b) == Some(bolttorrent_core::SeedState::Done)).await;
+    assert_eq!(t.post("direct/pause", &[("ids", "all")]).await.0, 200);
+    let mut adding = t.state.engine.snapshot().settings.adding.clone();
+    adding.remove_mode = bolttorrent_core::RemoveMode::Delete;
+    t.state.engine.set_adding(adding).await.unwrap();
+    assert_eq!(t.post("direct/remove", &[("ids", &b), ("deleteFiles", "true")]).await.0, 200);
+    assert!(!folder.join("b.iso").exists());
+    assert_eq!(t.post("direct/remove", &[("ids", "all")]).await.0, 200);
+    assert!(folder.join("film.iso").exists() && t.json("direct/list").await.as_array().unwrap().is_empty());
+}
+
+/// Issue #226: a request copied in a browser is added with its sign-in, and no answer and no log has a word of that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_copied_request_is_added_and_its_sign_in_told_to_nobody() {
+    use crate::testserver::{Reply, serve_heads};
+    let site = serve_heads(|head| match head.to_lowercase().contains("\r\ncookie: sid=geheim\r\n") {
+        true => Reply::ok("file"),
+        false => Reply::status(403),
+    })
+    .await;
+    let mut t = start_engine(|_| {}, true).await;
+    until("downloads have their session", || t.state.engine.snapshot().intake_link.is_up()).await;
+    t.login().await;
+    let curl = |more: &str| format!("curl '{site}/a.bin' \\\n  -H 'accept: */*' \\\n  -b 'sid=geheim'{more}");
+    let mut told = Vec::new();
+    assert_eq!(t.post("direct/add", &[("link", &format!("{site}/a.bin"))]).await.0, 409, "refused without it");
+    for wrong in [curl(" --data-raw 'x=geheim'"), curl(" -H 'x"), format!("fetch(\"{site}/a?geheim\")"), format!("{0} ;\n{0}", curl(""))] {
+        let (status, why) = t.post("direct/add", &[("link", &wrong)]).await;
+        assert_eq!(status, 400, "{why}");
+        told.push(why);
+    }
+    let (status, why) = t.post("torrents/add", &[("urls", &curl(""))]).await;
+    assert_eq!(status, 400, "{why}");
+    told.push(why);
+    let (status, added) = t.post("direct/add", &[("link", &curl("")), ("stopped", "true")]).await;
+    assert_eq!(status, 200, "{added}");
+    told.push(added.clone());
+    let id = serde_json::from_str::<Value>(&added).unwrap()["id"].as_str().unwrap().to_owned();
+    told.push(t.post("direct/checkLink", &[("id", &id), ("link", &curl(""))]).await.1);
+    assert_eq!(t.json("direct/list").await[0]["needs_sign_in"], false);
+    let used = t.post("direct/useLink", &[("id", &id), ("link", &curl("")), ("seen", "fresh")]).await;
+    assert_eq!(used.0, 200, "{}", used.1);
+    until("it is here", || t.state.engine.snapshot().torrents[0].finished).await;
+    for call in ["direct/list", "sync/maindata?rid=0", "log/main?last_known_id=-1", "transfer/diskJobs"] {
+        told.push(t.get(call).await.1);
+    }
+    assert!(!told.join("\n").contains("geheim"), "{told:?}");
+}
+
+/// In automatic mode a file goes to the folder of its category, as a torrent does; a folder that is named wins.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_from_a_link_goes_to_the_folder_of_its_category() {
+    let site = crate::testserver::serve(|_| crate::testserver::Reply::ok("file")).await;
+    let mut t = start_engine(|_| {}, true).await;
+    until("downloads have their session", || t.state.engine.snapshot().intake_link.is_up()).await;
+    t.login().await;
+    let (films, own) = (t.dir.path().join("films"), t.dir.path().join("own"));
+    let (films, own) = (films.display().to_string(), own.display().to_string());
+    assert_eq!(t.post("torrents/createCategory", &[("category", "films"), ("savePath", &films)]).await.0, 200);
+    let sent = |name: &str, more: &[(&'static str, String)]| {
+        let mut all = vec![("link", format!("{site}/{name}")), ("category", "films".into()), ("stopped", "true".into())];
+        all.extend_from_slice(more);
+        all
+    };
+    let usual = t.state.settings.lock().download_dir.clone();
+    for (name, more, folder) in [
+        ("a.bin", vec![], &usual),
+        ("b.bin", vec![("autoTMM", "true".to_owned())], &films),
+        ("c.bin", vec![("savepath", own.clone())], &own),
+    ] {
+        let sent = sent(name, &more);
+        let sent: Vec<(&str, &str)> = sent.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let (status, said) = t.post("direct/add", &sent).await;
+        assert_eq!(status, 200, "{said}");
+        let list = t.json("direct/list").await;
+        let row = list.as_array().unwrap().iter().find(|r| r["name"] == name).unwrap().clone();
+        assert_eq!(row["folder"].as_str(), Some(folder.as_str()), "{name}");
+    }
+}

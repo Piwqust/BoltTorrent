@@ -96,7 +96,8 @@ impl AppModel {
     /// what joins this computer's own dialog, which is open because the person chose so: over the window it
     /// has everything, in a window of its own what is added there (`ask_here`, `take_here`).
     pub(crate) fn goes_to_server(&mut self, kind: Kind, sources: &[Source], cx: &mut Context<Self>) -> bool {
-        if self.main.here || self.adding.here() {
+        // A sign-in is for this computer: a server would be told the address alone.
+        if self.main.here || self.adding.here() || sources.iter().any(|s| matches!(s, Source::Signed(_))) {
             return false;
         }
         let Some(server) = self.main.server.clone() else {
@@ -115,6 +116,14 @@ impl AppModel {
         category: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        // Nobody's sign-in goes to another computer: such a link opens in this one's own dialog.
+        let (signed, sources): (Vec<_>, Vec<_>) = sources.into_iter().partition(|s| matches!(s, Source::Signed(_)));
+        if !signed.is_empty() {
+            self.ask_here(Kind::Intake, signed, cx);
+            if sources.is_empty() {
+                return;
+            }
+        }
         let main = self.main.server.as_ref().is_some_and(|m| m.id == server.id);
         // Another server's dialog is open, or this computer's: they come after it.
         let other = self.dialogs.server_add.as_ref().is_some_and(|a| a.server.id != server.id);

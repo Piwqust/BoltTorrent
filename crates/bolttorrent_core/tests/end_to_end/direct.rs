@@ -8,7 +8,7 @@ use std::{
 };
 
 use bolttorrent_core::{
-    AddRequest, Engine, EventKind, Fits, Kind, PauseReason, SeedState, Source, TorrentRow,
+    AddRequest, Engine, EventKind, Fits, Kind, PauseReason, SeedState, SignedLink, Source, TorrentRow, copied_request,
     engine::NOT_A_TORRENT,
 };
 use crate::common::*;
@@ -49,6 +49,8 @@ struct Way {
     says: Option<fn(usize, usize) -> String>,
     /// Sends no more than this at once, and not how large the file is.
     cap: Option<usize>,
+    /// Refuses whoever does not send this cookie.
+    wants: Option<&'static str>,
 }
 
 /// Connections it has now, and the most there were.
@@ -82,6 +84,7 @@ impl Server {
             other: (0, ""),
             says: None,
             cap: None,
+            wants: None,
         }));
         let open = Open::default();
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -154,6 +157,10 @@ async fn answer(mut conn: TcpStream, way: Arc<Mutex<Way>>, asked: Arc<Mutex<Vec<
     if !w.leads.is_empty() {
         let to = &w.leads[turn % w.leads.len()];
         let _ = conn.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {to}{path}-{turn}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await;
+        return;
+    }
+    if w.wants.is_some_and(|c| !head.contains(&format!("\r\ncookie: {c}\r\n"))) {
+        let _ = conn.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
         return;
     }
     if w.once && used {
@@ -616,6 +623,174 @@ async fn a_new_link_goes_on_with_what_is_here() {
     assert_eq!(std::fs::read(folder.join("f.bin")).unwrap(), other);
     engine.shutdown().await;
 }
+
+// ---- a link that needs a sign-in (issue #226) -------------------------------------------------------------------
+
+const COOKIE: &str = "sid=geheim; t=1";
+
+/// What "Copy as cURL" gives for `url`.
+fn copied(url: &str) -> SignedLink {
+    let text = format!(
+        "curl '{url}' \\\n -H 'accept: */*' \\\n -b '{COOKIE}' \\\n -H 'referer: {url}/geheim-page' \\\n -H 'user-agent: tester/9' \\\n -H 'authorization: Basic geheim'"
+    );
+    copied_request(&text).unwrap().unwrap()
+}
+
+fn signed(url: String, folder: &Path) -> AddRequest {
+    AddRequest { source: Source::Signed(copied(&url)), ..link(url, folder) }
+}
+
+/// The server the command was copied for gets all of it with every request, over one connection and over several;
+/// whoever it leads to gets the browser's name and nothing else, by another name, by another port, and through an
+/// adapter as well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_goes_to_its_own_server_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = noise(31, 24 * MB);
+    let (site, other) = (Server::start(data.clone()).await, Server::start(data.clone()).await);
+    let engine = start(dir.path()).await;
+    let folder = dir.path().join("in");
+    connections(&engine, 3).await;
+    site.set(|w| (w.wants, w.pace) = (Some(COOKIE), Some(2 * MB)));
+    let refused = engine.add_any(link(site.url("plain.bin"), &folder)).await.unwrap_err();
+    assert!(format!("{refused:#}").contains("403"), "{refused:#}");
+    for bound in [false, true] {
+        if bound {
+            engine.set_intake_adapter(Some(loopback_adapter_name())).await.unwrap();
+            let mut net = engine.net_extras().settings;
+            net.system_dns = true;
+            engine.set_net_extras(net).await.unwrap();
+            wait_until("Intake is bound", 20, || engine.snapshot().intake_link.is_up()).await;
+        }
+        site.asked.lock().clear();
+        site.most_at_once();
+        site.set(|w| w.leads.clear());
+        let name = format!("own-{bound}.bin");
+        let id = engine.add_any(signed(site.url(&name), &folder)).await.unwrap();
+        done(&engine, &id).await;
+        assert_eq!(std::fs::read(folder.join(&name)).unwrap(), data);
+        assert!(site.most_at_once() > 1, "over several connections");
+        let agents = |h: &str| h.matches("\r\nuser-agent: tester/9\r\n").count();
+        for head in site.asked.lock().iter() {
+            assert!(head.contains(&format!("\r\ncookie: {COOKIE}\r\n")) && head.contains("\r\nauthorization: basic geheim\r\n"), "{head}");
+            assert!(head.contains("geheim-page\r\n") && agents(head) == 1, "{head}");
+            assert!(head.matches("\r\nhost: ").count() == 1, "{head}");
+        }
+
+        for to in [other.base.clone(), other.base.replace("127.0.0.1", "localhost")] {
+            other.asked.lock().clear();
+            site.set(|w| w.leads = vec![format!("{to}/")]);
+            let name = format!("led-{bound}-{}.bin", to.contains("localhost"));
+            let id = engine.add_any(signed(site.url(&name), &folder)).await.unwrap();
+            done(&engine, &id).await;
+            let asked = other.asked.lock();
+            assert!(asked.len() > 1);
+            for head in asked.iter() {
+                assert!(!head.contains("geheim") && !head.contains("\r\ncookie:") && !head.contains("\r\nreferer:"), "{head}");
+                assert!(!head.contains("\r\nauthorization:") && agents(head) == 1, "{head}");
+            }
+        }
+    }
+    engine.shutdown().await;
+}
+
+/// Everything under `dir` that holds `text`.
+fn files_with(dir: &Path, text: &str) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = e.path();
+        if path.is_dir() {
+            out.extend(files_with(&path, text));
+        } else if std::fs::read(&path).unwrap_or_default().windows(text.len()).any(|w| w.eq_ignore_ascii_case(text.as_bytes())) {
+            out.push(path);
+        }
+    }
+    out
+}
+
+/// The sign-in is in no file, no event and no row. After a restart nothing is asked without it: the download says
+/// what is missing, and goes on with what it has once the request is copied again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_is_never_written_down() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = noise(32, 900_000);
+    let site = Server::start(data.clone()).await;
+    let engine = start(dir.path()).await;
+    let folder = dir.path().join("in");
+    site.set(|w| (w.wants, w.cut) = (Some(COOKIE), Some(400_000)));
+    let id = engine.add_any(signed(site.url("a.bin"), &folder)).await.unwrap();
+    wait_until("it came half way", 30, || is(&engine, &id, |t| t.progress_bytes == 400_000)).await;
+    assert!(!row(&engine, &id).direct.unwrap().needs_sign_in);
+    site.set(|w| w.status = Some("404 geheim"));
+    wait_until("it is refused", 30, || is(&engine, &id, |t| t.state == SeedState::Error)).await;
+    let told = format!("{:?} {:?} {:?}", engine.events(), engine.snapshot(), engine.magnet_link(&id));
+    assert!(!told.contains("geheim") && !told.contains("sid="), "{told}");
+    // With another sign-in for the same address the server is asked again: what one got says nothing of the other.
+    site.set(|w| (w.status, w.cut) = (None, None));
+    let asked = site.asked.lock().len();
+    assert!(engine.look_at_new_link(&id, &site.url("a.bin")).await.is_err(), "without one it is refused");
+    assert_eq!(engine.look_at_new_link(&id, copied(&site.url("a.bin"))).await.unwrap().fits, Fits::Same);
+    assert!(site.asked.lock().len() >= asked + 2);
+    engine.shutdown().await;
+    assert_eq!(files_with(dir.path(), "geheim"), Vec::<std::path::PathBuf>::new());
+
+    let engine = start(dir.path()).await;
+    let asked = site.asked.lock().len();
+    engine.resume(vec![id.clone()]).await.unwrap();
+    wait_until("it says what is missing", 20, || {
+        is(&engine, &id, |t| t.error.as_deref().is_some_and(|e| e.contains("sign-in") && e.contains("cURL")) && t.direct.as_ref().unwrap().needs_sign_in)
+    })
+    .await;
+    assert_eq!(site.asked.lock().len(), asked, "nobody is asked without it");
+    engine.use_new_link(&id, copied(&site.url("a.bin")), Fits::Same, false).await.unwrap();
+    done(&engine, &id).await;
+    assert_eq!(site.last("range").as_deref(), Some("bytes=400000-"));
+    assert_eq!(std::fs::read(folder.join("a.bin")).unwrap(), data);
+
+    // It went with the end of the download, and it goes with one that leaves the list.
+    std::fs::remove_file(folder.join("a.bin")).unwrap();
+    engine.download_again(&id).await.unwrap();
+    wait_until("it is gone", 20, || is(&engine, &id, |t| t.direct.as_ref().unwrap().needs_sign_in && t.state == SeedState::Error)).await;
+    let mut paused = signed(site.url("b.bin"), &folder);
+    paused.start_paused = true;
+    let b = engine.add_any(paused).await.unwrap();
+    assert!(!row(&engine, &b).direct.unwrap().needs_sign_in);
+    engine.remove_many(vec![b.clone()], false, true).await.unwrap();
+    engine.bring_back(vec![b.clone()]).await.unwrap();
+    assert!(row(&engine, &b).direct.unwrap().needs_sign_in);
+
+    // A plain link that needs none takes its place.
+    site.set(|w| w.wants = None);
+    engine.use_new_link(&b, &site.url("free.bin"), Fits::Fresh, false).await.unwrap();
+    done(&engine, &b).await;
+    assert_eq!(site.last("cookie"), None);
+    engine.shutdown().await;
+}
+
+/// A .torrent that only members get is added as a torrent, to downloads only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_torrent_behind_a_sign_in_is_a_torrent() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = start(dir.path()).await;
+    let folder = dir.path().join("in");
+    let torrent = TORRENT_OF_ONE_FILE.to_vec();
+    let site = Server::start(torrent).await;
+    site.set(|w| w.wants = Some(COOKIE));
+    let source = Source::Signed(copied(&site.url("get.php")));
+    let air = engine.preview_any(Kind::Air, source.clone(), Some(folder.clone())).await.unwrap_err();
+    assert!(format!("{air:#}").contains(NOT_A_TORRENT) && site.asked.lock().is_empty(), "{air:#}");
+    let look = engine.preview_any(Kind::Intake, source, None).await.unwrap();
+    assert!(look.direct.is_none() && look.name == "one.bin");
+    let mut req = signed(site.url("get.php"), &folder);
+    req.start_paused = true;
+    let id = engine.add_any(req).await.unwrap();
+    assert!(row(&engine, &id).direct.is_none());
+    engine.shutdown().await;
+}
+
+/// "one.bin", one piece, no trackers.
+const TORRENT_OF_ONE_FILE: &[u8] =
+    b"d4:infod6:lengthi5e4:name7:one.bin12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee";
 
 // ---- several connections (issue #226) -------------------------------------------------------------
 
