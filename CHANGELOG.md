@@ -60,6 +60,8 @@ items into the signed update file. -->
   request is refused, because their drive may only be away
 - A name and password in the address of a link to a file (`https://name:password@site/file`) are no longer saved on your disk, and now they also work when downloads use a chosen
   network adapter. After a restart an unfinished download asks for them again. Files already in your list go on as before
+- **Settings → Downloads → When adding → Download over other files of the same name**: a new download no longer stops to ask when a longer file with other contents
+  lies where one of its own goes. Off by default, because the other file can't be restored
 
 ## 2.9.5 — 2027-01-01
 

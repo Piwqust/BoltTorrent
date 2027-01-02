@@ -1950,11 +1950,12 @@ async fn creator_makes_hybrid_and_v2_and_the_session_pauses() {
 async fn an_add_takes_the_piece_order_of_the_settings_unless_it_says_another() {
     let mut t = start(|_| {}).await;
     t.login().await;
-    let on = r#"{"bolttorrent_sequential_download":true,"bolttorrent_first_last_piece_prio":true}"#;
+    let on = r#"{"bolttorrent_sequential_download":true,"bolttorrent_first_last_piece_prio":true,"bolttorrent_write_over_other_files":true}"#;
     assert_eq!(t.post("app/setPreferences", &[("json", on)]).await.0, 200);
     let prefs = t.json("app/preferences").await;
     assert_eq!(prefs["bolttorrent_sequential_download"], true);
     assert_eq!(prefs["bolttorrent_first_last_piece_prio"], true);
+    assert_eq!(prefs["bolttorrent_write_over_other_files"], true);
     let save = t.dir.path().join("downloads").display().to_string();
     let asked = [
         (vec![], (true, true)),

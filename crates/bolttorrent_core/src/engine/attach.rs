@@ -553,6 +553,7 @@ impl Shared {
             && !recheck
             && saved_bitfield
             && (hand_made || self.store.lock().settings.behaviour.verify_on_upload);
+        let writes_over = seed.finished_unix.is_none() && self.store.lock().settings.adding.write_over_others;
         let options = AddTorrentOptions {
             ratelimits,
             peer_limit: seed.peer_limit.map(|n| n as usize),
@@ -605,8 +606,9 @@ impl Shared {
             full_check_waits: true,
             // The list says first whether these are its files (`again::not_its_files`).
             stop_if_incomplete: intake && seed.finished_unix.is_some(),
-            // Nor does one that never was complete write over somebody else's (issue #115).
-            ask_about_other_files: intake && !seed.fetch_again,
+            // Nor does one that never was complete write over somebody else's (issue #115), unless that is
+            // what the person chose (issue #229).
+            ask_about_other_files: intake && !seed.fetch_again && !writes_over,
             ..Default::default()
         };
         // Paused, its files are checked all the same, as before the line: Air's paused ones at

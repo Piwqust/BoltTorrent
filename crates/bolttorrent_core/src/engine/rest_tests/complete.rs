@@ -296,6 +296,37 @@ async fn a_start_looks_for_somebody_elses_file() {
     }
 }
 
+/// Issue #229: whoever switched the question off gets the download at once. What was complete still asks: those are files
+/// it had, not a place for new ones.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_the_setting_a_new_download_writes_over_other_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let other = noise(994, 5 * PIECE);
+    for was_complete in [false, true] {
+        let root = dir.path().join(was_complete.to_string());
+        let d = Done::new(&root, 170, |s| s.finished_unix = was_complete.then_some(1)).await;
+        let mut adding = d.b.engine.snapshot().settings.adding.clone();
+        assert!(!adding.write_over_others, "it asks unless somebody says otherwise");
+        adding.write_over_others = true;
+        d.b.engine.set_adding(adding).await.unwrap();
+        for (name, data) in &d.made {
+            put_file(&d.b.engine, &d.seed, name, if *name == "a.bin" { &other } else { data });
+        }
+        let file = d.record().folder.join("a.bin");
+        d.b.attach(&d.seed, vec![d.peer]).await;
+        if was_complete {
+            d.b.until("told", || d.record().found_part.is_some()).await;
+            d.b.tick().await;
+            assert!(std::fs::read(&file).unwrap() == other);
+        } else {
+            d.b.until("complete", || d.b.row(&d.seed).finished).await;
+            d.b.assert_whole(&d.seed, &d.made);
+            assert!(d.record().found_part.is_none());
+        }
+        d.b.stop().await;
+    }
+}
+
 /// Unticking the files that are gone leaves a complete download complete: what is left of it is
 /// there. Ticking another one while they are gone does not turn it into a new download.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
