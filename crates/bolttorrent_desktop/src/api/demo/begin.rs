@@ -304,6 +304,7 @@ impl State {
             previews: HashMap::new(),
             prio: HashMap::new(),
             own_names: HashMap::new(),
+            extras_gone: Default::default(),
             extra_trackers: HashMap::new(),
             gone_trackers: HashMap::new(),
             journal: journal::DemoJournal::default(),

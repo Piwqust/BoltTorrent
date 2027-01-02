@@ -5,7 +5,9 @@ use super::*;
 /// [`event_text`] of an event known by its kind and its text alone.
 pub fn event_words(kind: EventKind, text: &str) -> String {
     /// How such a one begins.
-    const CHECK_SAYS: [&str; 5] = [
+    const CHECK_SAYS: [&str; 6] = [
+        // What else lay in the folder was moved or deleted (discussion #222).
+        "Files that are not part of the torrent",
         // A new version took its place (issue #196).
         "Updated with a new torrent",
         // Marked complete without a check (issue #29): no check was done.

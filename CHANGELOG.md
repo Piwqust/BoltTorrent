@@ -9,6 +9,13 @@ commit that makes the change; tools/release.ps1 gives it the version and the dat
 its cover and a link to its story (docs/releases), then the items under "###" headings. bolttorrent-sign puts the
 items into the signed update file. -->
 
+## Next
+
+- **Files not in the torrent…** in the menu of a torrent shows what else lies in its folder, such as episodes an update left behind. Tick what you do not need and
+  move it into a folder beside the torrent's, with its folders kept, or delete it: to the Recycle Bin, or for good after a question, as you chose for removed torrents.
+  After **Check files** of one torrent a note says by itself when there are such files. It is for torrents of many files in a folder of their own; files of
+  your other torrents, links and system files are never offered, and nothing is ticked beforehand, because some of the files may be yours
+
 ## 2.9.5 — 2027-01-01
 
 ![BoltTorrent 2.9.5: quiet awards](docs/media/releases/2.9.5/cover.png)

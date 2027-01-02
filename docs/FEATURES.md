@@ -142,6 +142,9 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
   over the list, which is there while unticked files are still on the disk. **Apply and delete…** unticks and deletes in one step.
   When all of them are deleted, the torrent stays in the list with its category, tags and history
 - From a file's menu on the Files tab, **Show in folder** opens the file manager with that file selected. A folder has **Open folder**
+- **Files not in the torrent…** shows what else lies in the folder of a torrent: what an update left behind, or what you put there. Move it into a folder
+  beside it, with its folders kept, or delete it. After **Check files** BoltTorrent says by itself when there is something. Files of other torrents, links and
+  files of the system are never listed
 - Check a whole torrent again (**Check files** over the list does it too), or only the files you pick: one film of a huge torrent is checked
   quickly. BoltTorrent offers to cut off what is extra at the end of a file
 - Pull a drive out in the middle of a download or a check, and nothing of what is on it is forgotten: the torrent stops with an error, and goes on from

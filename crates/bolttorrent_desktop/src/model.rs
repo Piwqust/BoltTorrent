@@ -539,6 +539,9 @@ impl AppModel {
         if self.dialogs.updating.as_ref().is_some_and(|u| !here(&u.hash)) {
             self.dialogs.updating = None;
         }
+        if self.dialogs.extras.as_ref().is_some_and(|e| !here(&e.hash)) {
+            self.dialogs.extras = None;
+        }
         if self.dialogs.rename_files.as_ref().is_some_and(|r| !here(&r.hash)) {
             self.dialogs.rename_files = None;
         }

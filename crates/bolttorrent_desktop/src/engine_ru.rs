@@ -1177,6 +1177,42 @@ const SAYS: &[(&str, &str)] = &[
     ),
     ("Could not check {}", "Не удалось проверить {}"),
     ("Files deleted from the disk", "Удалено файлов с\u{a0}диска"),
+    // Files beside a torrent's (discussion #222).
+    ("Files that are not part of the torrent, moved beside its folder", "Файлы не\u{a0}из раздачи перенесены в\u{a0}соседнюю папку, всего"),
+    ("Files that are not part of the torrent, deleted", "Удалено файлов не\u{a0}из раздачи"),
+    ("it changed meanwhile, so it was left alone", "за это время изменился, поэтому оставлен"),
+    ("it is not there any more", "его там уже нет"),
+    ("it may belong to a torrent in the list, so it was left alone", "может относиться к\u{a0}раздаче из списка, поэтому оставлен"),
+    ("the program was closed before its turn came", "программу закрыли раньше, чем до\u{a0}него дошла очередь"),
+    ("its place in {} is taken", "его место в\u{a0}{} занято"),
+    ("There is no place beside {} for these files", "Рядом с\u{a0}{} для этих файлов нет места"),
+    (
+        "The place beside {} is on another drive, so nothing was moved",
+        "Место рядом с\u{a0}{} уже на\u{a0}другом диске, поэтому ничего не\u{a0}перенесено",
+    ),
+    (
+        "This torrent has no folder of its own, so what else is there cannot be told apart",
+        "У\u{a0}этой раздачи нет своей папки, поэтому не\u{a0}отличить, что там чужое",
+    ),
+    (
+        "Other downloads are saved in {} too, so what else is there cannot be told apart",
+        "В\u{a0}{} сохраняются и\u{a0}другие загрузки, поэтому не\u{a0}отличить, что там лишнее",
+    ),
+    (
+        "The torrent \"{}\" has its files in this folder too, so what else is there cannot be told apart",
+        "В\u{a0}этой папке лежат и\u{a0}файлы раздачи «{}», поэтому не\u{a0}отличить, что там лишнее",
+    ),
+    (
+        "Files that are not part of this torrent are being moved or deleted. Wait until that is done",
+        "Файлы не\u{a0}из этой раздачи сейчас переносятся или удаляются. Дождитесь конца",
+    ),
+    (
+        "The torrent is downloading now. Pause it or wait until it is done, and try again",
+        "Раздача сейчас скачивается. Поставьте её на\u{a0}паузу или дождитесь конца и\u{a0}повторите",
+    ),
+    ("The look was stopped", "Просмотр остановлен"),
+    ("Could not read {}", "Не удалось прочитать {}"),
+    ("Choose what to move or delete", "Отметьте, что перенести или удалить"),
     ("Files deleted from the disk before, noted now", "Отмечено удалёнными, на\u{a0}диске их уже не\u{a0}было"),
     // A check of chosen files (issue #42).
     ("Chosen files checked", "Проверено выбранных файлов"),

@@ -521,6 +521,7 @@ fn every_non_caption_glyph_draws_from_the_set() {
         glyph::QUEUE_BOTTOM,
         glyph::BACK,
         glyph::REPLACE,
+        glyph::EXTRAS,
     ] {
         let key = glyph_key(g).unwrap_or_else(|| panic!("no icon for glyph {g:?}"));
         let path = icon_path(key, false);

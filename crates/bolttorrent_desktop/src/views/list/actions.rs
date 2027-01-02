@@ -22,6 +22,7 @@ use crate::{
     i18n::{L, Lf},
     keys,
     model::{AppModel, Gate, SettingsSection, ToastAction, ToastTone},
+    views::dialogs::extras,
 };
 
 use super::{
@@ -65,6 +66,8 @@ actions!(
         ReplaceTrackerAddress,
         /// "Update the torrent…": a new .torrent for the selected one (issue #196)
         UpdateThisTorrent,
+        /// "Files not in the torrent…" of the selected one (discussion #222)
+        FindExtraFiles,
         /// "Rename files…" of the selected torrent, and the torrent's own names back (issue #170)
         RenameTorrentFiles,
         PutNamesBack,
@@ -213,6 +216,7 @@ pub fn wire<E: InteractiveElement, V: 'static>(
             run(m, RowAct::ReplaceTrackers, None, cx)
         },
         UpdateThisTorrent => |m: &Entity<AppModel>, cx: &mut Context<V>| run(m, RowAct::UpdateTorrent, None, cx),
+        FindExtraFiles => |m: &Entity<AppModel>, cx: &mut Context<V>| run(m, RowAct::Extras, None, cx),
         RenameTorrentFiles => |m: &Entity<AppModel>, cx: &mut Context<V>| run(m, RowAct::RenameFiles, None, cx),
         PutNamesBack => |m: &Entity<AppModel>, cx: &mut Context<V>| run(m, RowAct::FormerNames, None, cx),
         QueueTop => |m: &Entity<AppModel>, cx: &mut Context<V>| run(m, RowAct::QueueTop, None, cx),
@@ -828,8 +832,7 @@ pub(crate) fn check_all_files<V: 'static>(model: &Entity<AppModel>, list: Vec<St
         // "Confirm torrent recheck" (Advanced): the check runs once answered.
         let n = list.len();
         let go: crate::model::ToastRun = std::rc::Rc::new(move |m, cx| {
-            let list = list.clone();
-            batch_in(m, what, |t| t.recheck_many(list), None, cx)
+            check_these(m, what, list.clone(), cx)
         });
         model.update(cx, |m, cx| {
             crate::views::session_ctl::ask(
@@ -839,7 +842,18 @@ pub(crate) fn check_all_files<V: 'static>(model: &Entity<AppModel>, list: Vec<St
             )
         });
     } else {
-        batch(model, what, |t| t.recheck_many(list), None, cx)
+        model.update(cx, |m, cx| check_these(m, what, list, cx));
+    }
+}
+
+/// After the check of one torrent with a folder of its own the window tells what else lies there (discussion #222). Of
+/// several that would be as many notes.
+fn check_these(m: &mut AppModel, what: &'static str, list: Vec<String>, cx: &mut Context<AppModel>) {
+    match &list[..] {
+        [one] if m.torrent(one).is_some_and(|t| extras::can(t) && !t.no_files) => {
+            extras::check_and_tell(m, one.clone(), what, cx)
+        }
+        _ => batch_in(m, what, |t| t.recheck_many(list), None, cx),
     }
 }
 
@@ -1071,6 +1085,8 @@ pub(crate) fn run<V: 'static>(
         RowAct::UpdateTorrent => {
             model.update(cx, |m, cx| m.ask_update(Some(crate::model::UpdateAsk { hash: h, source: None }), cx))
         }
+        RowAct::Extras if !extras::can(&t) => {}
+        RowAct::Extras => model.update(cx, |m, cx| extras::open(m, h, None, cx)),
         // Of one torrent: another one has another show.
         RowAct::RenameFiles => model.update(cx, |m, cx| m.ask_rename_files(h, Vec::new(), cx)),
         RowAct::FormerNames => model.update(cx, |m, cx| m.put_names_back(h, cx)),

@@ -44,6 +44,8 @@ pub struct Dialogs {
     pub replacing_trackers: Option<Vec<String>>,
     /// "Update the torrent" (issue #196).
     pub updating: Option<UpdateAsk>,
+    /// "Files not in the torrent" (discussion #222).
+    pub extras: Option<crate::views::dialogs::extras::ExtrasAsk>,
     /// "Rename files" of a torrent (issue #170).
     pub rename_files: Option<RenameFiles>,
     /// The settings go into a file, or come from one (issue #37).
@@ -81,6 +83,7 @@ impl Dialogs {
             || self.add_peers_for.is_some()
             || self.replacing_trackers.is_some()
             || self.updating.is_some()
+            || self.extras.is_some()
             || self.rename_files.is_some()
             || self.settings_file.is_some()
             || self.session_stats_open
@@ -108,6 +111,7 @@ impl Dialogs {
         self.add_peers_for = None;
         self.replacing_trackers = None;
         self.updating = None;
+        self.extras = None;
         self.rename_files = None;
         self.settings_file = None;
         self.session_stats_open = false;
@@ -131,6 +135,7 @@ impl Dialogs {
             || self.add_peers_for.take().is_some()
             || self.replacing_trackers.take().is_some()
             || self.updating.take().is_some()
+            || self.extras.take().is_some()
             // It asks first when something typed there would be lost.
             || self.rename_files.as_mut().map(|r| r.closing = true).is_some()
             || std::mem::take(&mut self.session_stats_open)

@@ -41,6 +41,29 @@ impl FilesApi for LiveCalls {
         self.call(async move |s| s.delete_files(&hash, asked).await)
     }
 
+    fn extra_files(&self, hash: &str) -> Call<ExtraFiles> {
+        let hash = hash.to_owned();
+        self.call(async move |s| s.extra_files(&hash).await)
+    }
+
+    fn stop_looking(&self, hash: &str) -> Call<()> {
+        let hash = hash.to_owned();
+        self.call(async move |s| {
+            s.stop_looking(&hash);
+            Ok(())
+        })
+    }
+
+    fn check_and_look(&self, hash: &str) -> Call<Option<ExtraFiles>> {
+        let hash = hash.to_owned();
+        self.call(async move |s| s.check_and_look(&hash).await)
+    }
+
+    fn clear_extras(&self, hash: &str, asked: Vec<ExtraLine>, way: ExtrasWay) -> Call<ExtrasDone> {
+        let hash = hash.to_owned();
+        self.call(async move |s| s.clear_extras(&hash, asked, way).await)
+    }
+
     fn check_files(&self, hash: &str, files: Vec<u32>) -> Call<FilesChecked> {
         let hash = hash.to_owned();
         self.call(async move |s| s.check_files(&hash, indices(files)).await)

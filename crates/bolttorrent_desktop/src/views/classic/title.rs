@@ -34,7 +34,7 @@ use crate::{
     theme::{self, Palette},
     views::list::{
         actions::{
-            self as row_actions, PutNamesBack, RenameTorrentFiles, UpdateThisTorrent, AddPeersTo, AfterDoneNothing,
+            self as row_actions, PutNamesBack, RenameTorrentFiles, UpdateThisTorrent, FindExtraFiles, AddPeersTo, AfterDoneNothing,
             AfterDoneQuit, AfterDoneShutdown, AfterDoneSleep, CopyComment, CopyContentPath,
             CopyHash, CopyHashV2, CopyMagnet,
             CopyName, EditTorrents, ForceStart, LockWindow, OpenFolder, OpenQueueSettings,
@@ -387,6 +387,12 @@ fn lines(which: Menu, n: &Now) -> Vec<Line> {
                 "folder-search",
                 UseFolder,
                 any,
+            ),
+            item_if(
+                crate::views::dialogs::extras::label(),
+                "folder-tree",
+                FindExtraFiles,
+                n.one && t.is_some_and(crate::views::dialogs::extras::can),
             ),
             item_if(
                 crate::views::dialogs::update_torrent::label(),
@@ -1224,6 +1230,7 @@ mod tests {
                 R::Rename => RenameTorrent.name(),
                 R::ReplaceTrackers => ReplaceTrackerAddress.name(),
                 R::UpdateTorrent => UpdateThisTorrent.name(),
+                R::Extras => FindExtraFiles.name(),
                 R::RenameFiles => RenameTorrentFiles.name(),
                 R::FormerNames => PutNamesBack.name(),
                 R::SaveTorrent => SaveTorrentFile.name(),
