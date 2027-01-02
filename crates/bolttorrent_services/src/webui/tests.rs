@@ -678,7 +678,7 @@ impl T {
 #[tokio::test(flavor = "multi_thread")]
 async fn without_a_login_no_foreign_page_gets_in() {
     // whoever switched the checks off for their signed-in pages has them here all the same
-    let t = start(|s| (s.csrf, s.host_validation) = (false, false)).await;
+    let t = start(|s| (s.csrf, s.host_validation, s.clickjacking) = (false, false, false)).await;
     assert_eq!(t.get("app/version").await.0, 403);
     t.open("127.0.0.0/8, torrents.example.org");
     let own = format!("127.0.0.1:{}", t.port);
@@ -703,6 +703,14 @@ async fn without_a_login_no_foreign_page_gets_in() {
     ] {
         assert_eq!(change(vec![(foreign.0, foreign.1.to_owned())]).await, 401, "{foreign:?}");
     }
+    // a picture or a link on a site that hides where it is: a browser that does not say for which page it asks
+    let browser = ("user-agent", "Mozilla/5.0");
+    assert_eq!(t.get_with("app/preferences", &[browser]).await.0, 403);
+    assert_eq!(t.get_with("app/preferences", &[browser, ("referer", &format!("http://{own}/"))]).await.0, 200, "our page says it");
+    // nor does the page work in a frame of another site
+    let page = reqwest::get(format!("http://{own}/")).await.unwrap();
+    assert_eq!(page.headers()["x-frame-options"], "SAMEORIGIN");
+    assert!(page.headers()["content-security-policy"].to_str().unwrap().contains("frame-ancestors 'self'"));
     // a name pointed here (DNS rebinding): to the browser that page is ours
     for (name, status) in [("evil.example", 403), ("torrents.example.org.evil.example", 403), ("torrents.example.org", 200), ("nas.lan", 200), ("localhost", 200)] {
         let host = format!("{name}:{}", t.port);
@@ -735,7 +743,14 @@ async fn without_a_login_the_visitor_counts_and_not_the_proxy() {
     };
     // nobody said that there is a proxy, but what comes in went through one
     assert_eq!(ask(vec![]).await, 200);
-    for told in [("x-forwarded-for", "10.9.9.5"), ("x-real-ip", "203.0.113.7"), ("forwarded", "for=203.0.113.7")] {
+    for told in [
+        ("x-forwarded-for", "10.9.9.5"),
+        ("x-real-ip", "203.0.113.7"),
+        ("forwarded", "for=203.0.113.7"),
+        ("via", "1.1 proxy"),
+        ("x-forwarded-host", "torrents.example.org"),
+        ("x-forwarded-proto", "https"),
+    ] {
         assert_eq!(ask(vec![told]).await, 403, "{told:?}");
     }
     let mut s = t.state.webui.settings.lock().clone();
@@ -750,11 +765,22 @@ async fn without_a_login_the_visitor_counts_and_not_the_proxy() {
     let named = |name| vec![("x-forwarded-for", "10.9.9.5"), ("x-forwarded-host", name)];
     assert_eq!(ask(named("torrents.example.org")).await, 200);
     assert_eq!(ask(named("evil.example")).await, 403);
+    // in a network named as a whole anybody could say that somebody else comes
+    for (proxies, status) in [("127.0.0.0/8", 403), ("127.0.0.0/8, 127.0.0.1", 200), ("127.0.0.1/32", 200)] {
+        let mut s = t.state.webui.settings.lock().clone();
+        s.trusted_proxies = proxies.into();
+        t.state.webui.store_settings(s).unwrap();
+        assert_eq!(ask(vec![("x-forwarded-for", "10.9.9.5")]).await, status, "{proxies}");
+    }
     // for everybody it does not matter who stands behind it, but the name does
     t.open("*");
     assert_eq!(ask(vec![]).await, 200);
     assert_eq!(ask(vec![("x-forwarded-for", "203.0.113.7")]).await, 200);
     assert_eq!(ask(vec![("x-forwarded-for", "203.0.113.7"), ("host", "evil.example")]).await, 403);
+    let mut s = t.state.webui.settings.lock().clone();
+    (s.reverse_proxy, s.trusted_proxies) = (false, String::new());
+    t.state.webui.store_settings(s).unwrap();
+    assert_eq!(ask(vec![("x-forwarded-host", "evil.example")]).await, 403, "a proxy nobody told us of changed `Host`");
 }
 
 /// Whatever is saved while the networks hold, the files and a copy of the settings do not have them.

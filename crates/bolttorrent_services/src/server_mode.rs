@@ -56,7 +56,7 @@ use crate::{
     launch::{LaunchServer, QUIT_ITEM},
 };
 use args::ServerArgs;
-use crate::webui::no_login::is_everybody;
+use crate::webui::no_login::{NoLogin, opens_to_all};
 use signals::Stop;
 
 /// The server's whole run: parses `args` (the first one is the program), runs until it is asked
@@ -333,9 +333,9 @@ async fn run(
         (None, false) => tracing::info!("Web UI: {}", web.url),
         (None, true) => tracing::warn!("Web UI: not listening"),
     }
-    let everybody = web.settings.bypass_whitelist_enabled && is_everybody(&web.settings.bypass_whitelist);
-    if web.plain_on_network && everybody {
-        // `warn_of_open_doors` has said what that means.
+    // Who is let in without a password gets no sign-in page, and `warn_of_open_doors` has said who that is.
+    let is_open = web.settings.bypass_whitelist_enabled && (in_container() || opens_to_all(&web.settings.bypass_whitelist));
+    if web.plain_on_network && is_open {
     } else if web.plain_on_network && in_container() {
         tracing::info!(
             "Web UI: whoever reaches the port you publish gets the sign-in page, over plain HTTP. Fine at \
@@ -585,11 +585,15 @@ async fn add_items(services: &Services, items: Vec<String>) {
     }
 }
 
-/// `by_option`: the server was started with `--webui-no-login`.
-fn who_needs_no_password(web: &crate::webui::WebUiSettings, by_option: bool) -> Option<String> {
-    let by = if by_option { args::NO_LOGIN } else { "its settings" };
+/// `option`: what the server was started with as `--webui-no-login`.
+fn who_needs_no_password(web: &crate::webui::WebUiSettings, option: Option<&NoLogin>) -> Option<String> {
+    let by = match option {
+        None => "its settings".to_owned(),
+        Some(n) if n.has_saved() => format!("{} and its settings", args::NO_LOGIN),
+        Some(_) => args::NO_LOGIN.to_owned(),
+    };
     web.bypass_whitelist_enabled.then(|| {
-        if is_everybody(&web.bypass_whitelist) {
+        if opens_to_all(&web.bypass_whitelist) {
             format!(
                 "nobody needs a password ({by}). Whoever reaches it can start programs here and change every file this server may"
             )
@@ -605,7 +609,7 @@ fn warn_of_open_doors(services: &Services) {
     if web.bypass_local_auth {
         tracing::warn!("Web UI: clients on this computer sign in without a password (its settings)");
     }
-    if let Some(line) = who_needs_no_password(&web, services.state.webui.no_login().is_some()) {
+    if let Some(line) = who_needs_no_password(&web, services.state.webui.no_login().as_deref()) {
         tracing::warn!("Web UI: {line}");
     }
     if web.upnp {
