@@ -113,7 +113,7 @@ impl Runner {
 
     /// Starts Python. What it starts itself ends with it, when the second value is dropped.
     fn start(&self, args: &[&str]) -> anyhow::Result<(Child, Family)> {
-        child::start(self.command(args)).context("Python didn't start")
+        child::start_anyway(self.command(args)).context("Python didn't start")
     }
 
     /// Runs to the end or the time limit.

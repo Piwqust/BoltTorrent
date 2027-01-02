@@ -18,8 +18,8 @@ use std::{
 
 use bolttorrent_core::{
     VideoTools,
-    child::{self, Tail},
-    video::{OLDEST, read_version},
+    child::{self, EmptyFolder, Tail},
+    video::{BESIDE, NOT_IT, OLDEST, TOO_OLD, read_version},
 };
 
 use crate::{
@@ -55,6 +55,8 @@ pub enum VideoToolTrouble {
     NotIt,
     /// Older than what BoltTorrent can ask.
     TooOld,
+    /// A torrent put a program beside it that it would run.
+    Beside,
 }
 
 impl VideoTool {
@@ -100,9 +102,11 @@ fn in_places(name: &str, places: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// What it prints when it is asked for its version; None: it does not run.
-async fn said(program: &Path, arg: &str) -> Option<String> {
+async fn said(program: &Path, arg: &str, data_dir: &Path) -> Option<String> {
+    // Not where others write: Windows and the program itself look for more programs there.
+    let place = EmptyFolder::new(data_dir).ok()?;
     let mut cmd = tokio::process::Command::new(program);
-    cmd.arg(arg).env_clear().envs(environment()).current_dir(std::env::temp_dir());
+    cmd.arg(arg).env_clear().envs(environment()).current_dir(place.path());
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let (mut child, family) = child::start(cmd).ok()?;
     let out = Tail::default();
@@ -113,7 +117,7 @@ async fn said(program: &Path, arg: &str) -> Option<String> {
     });
     let ended = tokio::time::timeout(ANSWER, child.wait()).await;
     // Before the rest is read: what it has left running holds its output open.
-    family.end().await;
+    family.end(&mut child).await;
     let _ = read.await;
     ended.ok()?.ok()?.success().then(|| out.text())
 }
@@ -153,6 +157,8 @@ fn found(state: &AppState, name: &str, chosen: Option<String>, places: &[PathBuf
         tracing::warn!("Videos from pages: {why}");
         VideoToolTrouble::NotIt
     });
+    let beside = || !matches!(state.engine.brought_beside(Path::new(&path)), Ok(None));
+    let trouble = trouble.or_else(|| beside().then_some(VideoToolTrouble::Beside));
     VideoTool { path: Some(path), version: None, trouble }
 }
 
@@ -165,7 +171,7 @@ async fn asked(state: &AppState, tool: VideoTool, arg: &str, ytdlp: bool) -> Vid
     let said = match known {
         Some(said) => said,
         None => {
-            let said = said(&path, arg).await;
+            let said = said(&path, arg, state.engine.data_dir()).await;
             state.video_answers.lock().insert(file, said.clone());
             said
         }
@@ -199,7 +205,8 @@ fn find(state: &AppState) -> VideoToolsView {
 }
 
 fn tell(state: &AppState, view: &VideoToolsView) {
-    state.engine.set_video_tools(VideoTools { program: view.ytdlp.usable(), joins: view.ffmpeg.usable(), env: environment() });
+    let refused = view.ytdlp.trouble.map(words);
+    state.engine.set_video_tools(VideoTools { program: view.ytdlp.usable(), joins: view.ffmpeg.usable(), refused, env: environment() });
     *state.video_tools.lock() = view.clone();
 }
 
@@ -213,13 +220,17 @@ pub(crate) async fn look(state: &AppState) -> VideoToolsView {
     view
 }
 
+fn words(trouble: VideoToolTrouble) -> &'static str {
+    match trouble {
+        VideoToolTrouble::TooOld => TOO_OLD,
+        VideoToolTrouble::Beside => BESIDE,
+        VideoToolTrouble::NotIt => NOT_IT,
+    }
+}
+
 /// Before a page is looked at: the program is one that can be asked.
 pub(crate) async fn ready(state: &AppState) -> anyhow::Result<()> {
-    match look(state).await.ytdlp.trouble {
-        Some(VideoToolTrouble::TooOld) => anyhow::bail!("This yt-dlp is too old. Update it"),
-        Some(VideoToolTrouble::NotIt) => anyhow::bail!("yt-dlp does not start, or it is another program. Choose it in Settings → Downloads → Video pages"),
-        None => Ok(()),
-    }
+    look(state).await.ytdlp.trouble.map_or(Ok(()), |t| Err(anyhow::Error::msg(words(t))))
 }
 
 /// Sees at the start whether they are there, and asks when others are chosen.
@@ -304,5 +315,23 @@ mod tests {
         look(&state).await;
         assert_eq!(state.video_answers.lock().len(), 2, "another file is asked again");
         run.abort();
+    }
+
+    /// The dialog is closed while the program is still asked for its version.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_look_is_stopped_before_it_begins() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::testserver::offline_state(dir.path());
+        let services = crate::Services { state: state.clone() };
+        // Somebody else asks just now: this one waits for the turn.
+        let turn = state.video_look.lock().await;
+        let url = "https://films.example/1";
+        let link = bolttorrent_core::VideoLink { url: url.into(), title: String::new(), pick: None };
+        let look = tokio::spawn(async move { services.preview_any(bolttorrent_core::Source::Video(link), None, bolttorrent_core::Kind::Intake).await });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        state.engine.stop_looking_for_video(url);
+        let no = tokio::time::timeout(Duration::from_secs(5), look).await.expect("at once").unwrap().unwrap_err();
+        assert!(no.to_string().contains("stopped"), "{no:#}");
+        drop(turn);
     }
 }

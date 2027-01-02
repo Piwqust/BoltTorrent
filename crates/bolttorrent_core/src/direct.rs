@@ -189,11 +189,17 @@ impl Direct {
         self.folder.join(&self.name)
     }
 
-    /// The file while it downloads; of a video the folder its parts are in, with a short name: a program cannot be
-    /// started in a folder with a long one.
+    /// It is a video from a page, or was one before a version that does not know of them saved the list: that one drops
+    /// `video` and hands `ending` on.
+    pub fn is_video(&self) -> bool {
+        self.video.is_some() || crate::video::is_parts_ending(&self.ending)
+    }
+
+    /// The file while it downloads; of a video the folder its parts are in, whose name `ending` has after a dot
+    /// (`video::new_ending`).
     pub fn part(&self) -> PathBuf {
-        if self.video.is_some() {
-            return self.folder.join(format!("{}.video-parts", self.id.get(..12).unwrap_or(&self.id)));
+        if self.is_video() {
+            return self.folder.join(self.ending.trim_start_matches('.'));
         }
         self.folder.join(format!("{}{}", self.name, self.ending))
     }
@@ -298,7 +304,7 @@ pub(crate) fn load(path: &Path) -> Vec<Direct> {
 /// What `save` says to an older version is none of this one's errors.
 fn of_ours(file: Option<File>) -> Vec<Direct> {
     let mut list = file.unwrap_or_default().downloads;
-    for d in list.iter_mut().filter(|d| d.video.is_some() && d.error.as_deref() == Some(crate::video::OLD_VERSION)) {
+    for d in list.iter_mut().filter(|d| d.video.is_some() && d.error.as_deref().is_some_and(crate::video::is_old_version)) {
         d.error = None;
     }
     list

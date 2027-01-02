@@ -40,7 +40,16 @@ pub(crate) fn is_ours(name: &str) -> bool {
         let is_hashed = stem.len() == 6 && stem.starts_with("bo") && stem.bytes().skip(2).all(|b| b.is_ascii_hexdigit());
         (stem == "boltto" || is_hashed) && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
     });
-    name == KEPT_FOLDER || name == PARTS_FOLDER || is_short
+    name == KEPT_FOLDER || name == PARTS_FOLDER || is_short || is_of_a_video(&name)
+}
+
+/// The ending of the folder a video's parts are in while it comes (`crate::video`).
+pub(crate) const VIDEO_PARTS: &str = ".video-parts";
+
+/// `name`, as a drive reads it, is one of those, or the short name Windows gives one: 3098EE~1.VID.
+fn is_of_a_video(name: &str) -> bool {
+    let is_short = name.strip_suffix(".vid").and_then(|n| n.split_once('~')).is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    name.ends_with(VIDEO_PARTS) || is_short
 }
 
 /// It is the name of the folder for parts beside a download, however it is written.

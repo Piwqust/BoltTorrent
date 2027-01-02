@@ -253,6 +253,11 @@ fn is(engine: &Engine, id: &str, f: impl Fn(&TorrentRow) -> bool) -> bool {
     engine.snapshot().torrents.iter().find(|t| t.info_hash == id).is_some_and(f)
 }
 
+/// The last bytes are counted a moment after the row says that it is here.
+async fn counted(engine: &Engine, id: &str, bytes: usize) {
+    wait_until("all of it is counted", 5, || row(engine, id).downloaded_bytes >= bytes as u64).await;
+}
+
 async fn done(engine: &Engine, id: &str) {
     wait_until("it is here", 40, || is(engine, id, |t| t.finished)).await;
 }
@@ -1056,6 +1061,7 @@ async fn a_new_link_fills_the_gaps_between_the_parts() {
     engine.use_new_link(&id, &fresh.url("a"), look.fits, false).await.unwrap();
     done(&engine, &id).await;
     assert!(std::fs::read(folder.join("a")).unwrap() == data, "another file");
+    counted(&engine, &id, data.len()).await;
     assert_eq!(row(&engine, &id).downloaded_bytes, data.len() as u64, "nothing came twice");
     engine.shutdown().await;
 }
@@ -1182,6 +1188,7 @@ async fn mirrors_behind_one_address_cost_nothing() {
         wait_until("four bring it", 20, || is(&engine, &id, four)).await;
         done(&engine, &id).await;
         assert!(std::fs::read(engine.direct_file(&id).unwrap()).unwrap() == data, "{name}: another file");
+        counted(&engine, &id, data.len()).await;
         assert_eq!(row(&engine, &id).downloaded_bytes, data.len() as u64, "{name}: some came twice");
         assert_eq!(engine.magnet_link(&id).unwrap(), front.url(&name), "the link stays the person's own");
     }
@@ -1261,6 +1268,7 @@ async fn a_piece_of_unknown_size_is_not_the_whole_file() {
     done(&engine, &id).await;
     let got = std::fs::read(folder.join("a.bin")).unwrap();
     assert!(got == data, "{} bytes of {}", got.len(), data.len());
+    counted(&engine, &id, data.len()).await;
     assert_eq!(row(&engine, &id).downloaded_bytes, data.len() as u64, "nothing came twice");
     engine.shutdown().await;
 }

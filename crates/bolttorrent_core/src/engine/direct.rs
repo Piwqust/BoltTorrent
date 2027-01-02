@@ -31,6 +31,7 @@ use crate::{
 mod new_link;
 mod parts;
 mod video;
+pub use video::Looking;
 
 /// How long a server may send nothing.
 const SILENCE: Duration = Duration::from_secs(60);
@@ -113,7 +114,7 @@ pub(super) struct Directs {
     /// yt-dlp and ffmpeg, once the services looked for them (`video.rs`).
     tools: Mutex<Option<Arc<crate::video::VideoTools>>>,
     /// Pages that are looked at, and how to stop that.
-    looks: Mutex<Vec<(String, CancellationToken)>>,
+    looks: Mutex<Vec<video::Look>>,
     /// Taken off the list without their files a moment ago, with their places (`undo.rs`).
     kept: Mutex<Vec<(usize, Direct, Instant)>>,
     /// One writer of the file at a time: the last list taken is the last one written.
@@ -131,6 +132,7 @@ impl Drop for Held<'_> {
 
 impl Directs {
     pub(super) fn load(data_dir: &Path) -> Self {
+        crate::child::EmptyFolder::sweep(data_dir);
         let path = data_dir.join("direct.json");
         Self {
             list: Mutex::new(direct::load(&path)),
@@ -529,7 +531,8 @@ impl Shared {
                 url: looked.url,
                 name,
                 folder,
-                ending,
+                // A video's folder gets its name when it is made.
+                ending: if video.is_some() { String::new() } else { ending },
                 added_unix: unix_now(),
                 finished_unix: None,
                 total: looked.said.total,
@@ -659,7 +662,7 @@ impl Shared {
             "The file is there already: {}",
             file.display()
         );
-        if old.video.is_some() && old.finished_unix.is_none() {
+        if old.is_video() && old.finished_unix.is_none() {
             video::clear(old.part()).await;
         }
         self.directs.edit(id, |d| {
@@ -740,7 +743,7 @@ impl Shared {
                 pace.goes(&d.folder, &d.folder);
                 let kept = tokio::task::spawn_blocking(move || {
                     let file = if d.finished_unix.is_some() { d.file() } else { d.part() };
-                    let parts = d.video.is_some() && d.finished_unix.is_none();
+                    let parts = d.is_video() && d.finished_unix.is_none();
                     let files = if parts { video::parts_in(&file) } else { vec![file.clone()] };
                     let files: Vec<PathBuf> = files.into_iter().filter(|f| f.is_file()).collect();
                     let kept = pace.delete(&files, mode, attended);
@@ -802,7 +805,7 @@ impl Shared {
         let have = self.directs.live.lock().get(id).map_or_else(|| d.here(), |l| l.now.have.load(Ordering::Relaxed));
         Some(vec![FileRow {
             index: 0,
-            path: vec![if d.finished_unix.is_some() || d.video.is_some() { d.name } else { format!("{}{}", d.name, d.ending) }],
+            path: vec![if d.finished_unix.is_some() || d.is_video() { d.name } else { format!("{}{}", d.name, d.ending) }],
             length: d.total.unwrap_or(have),
             have_bytes: have,
             included: true,
@@ -876,7 +879,7 @@ impl Shared {
                     connections: running.map_or(0, |l| l.now.connections.load(Ordering::Relaxed)),
                     retry,
                     needs_sign_in: d.signed && d.finished_unix.is_none() && !sign_ins.contains_key(&d.id),
-                    video: d.video.is_some(),
+                    video: d.is_video(),
                 }),
                 ..TorrentRow::default()
             }
@@ -1011,7 +1014,7 @@ impl Shared {
     /// One try. Of a file that changed on the server half way, the new one comes whole, over one
     /// connection: that cannot find out again that it changed.
     async fn try_direct(self: &Arc<Self>, id: &str, now: &Now, session: &Arc<Session>, stop: &CancellationToken) -> Result<Got, Failed> {
-        if self.directs.get(id).is_some_and(|d| d.video.is_some()) {
+        if self.directs.get(id).is_some_and(|d| d.is_video()) {
             return self.try_video(id, now, session, stop).await;
         }
         let mut splits = true;

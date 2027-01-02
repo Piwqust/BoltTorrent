@@ -36,7 +36,7 @@ impl Shared {
         let list = self.directs.list.lock();
         let d = list.iter().find(|d| d.id == id).context("Torrent not found in the list")?;
         ensure!(d.finished_unix.is_none(), "The file is downloaded already");
-        ensure!(d.video.is_none(), "This is a video from a page. Add the page again instead");
+        ensure!(!d.is_video(), "This is a video from a page. Add the page again instead");
         ensure!(!list.iter().any(|d| d.id != id && d.is_from(link)), "This download is already in the list");
         Ok(d.clone())
     }

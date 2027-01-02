@@ -58,6 +58,7 @@ impl World {
         self.engine.set_video_tools(VideoTools {
             program: Some(program().to_owned()),
             joins: Some("ffmpeg-of-nobody".into()),
+            refused: None,
             env: std::env::vars_os().chain([("BT_FAKE".into(), self.fake("").into())]).collect(),
         });
     }
@@ -121,6 +122,25 @@ impl World {
         assert!(before > 0, "{when}: there was one");
         tokio::time::sleep(Duration::from_millis(400)).await;
         assert_eq!(beats(), before, "{when}: something is left running");
+    }
+
+    /// The one folder with the parts of a video.
+    fn parts(&self) -> PathBuf {
+        let all: Vec<String> = self.names().into_iter().filter(|n| n.ends_with(".video-parts/")).collect();
+        assert_eq!(all.len(), 1, "{all:?}");
+        self.folder().join(&all[0])
+    }
+
+    /// Each run stood in an empty folder of ours, which is gone, and found no program of somebody else's.
+    fn nothing_planted_ran(&self) {
+        assert_eq!(self.said("ran"), "");
+        let stood = self.said("stood");
+        assert!(!stood.is_empty());
+        for at in stood.lines().map(Path::new) {
+            let runs = self.dir.path().join("bolttorrent-data").join("runs").canonicalize().unwrap();
+            assert!(!at.exists(), "{at:?}");
+            assert_eq!(at.parent().unwrap().canonicalize().unwrap(), runs);
+        }
     }
 
     /// Everything in the folder of the downloads, folders with a mark.
@@ -191,9 +211,10 @@ async fn a_video_of_a_page_becomes_a_file() {
     assert_eq!(std::fs::read(w.folder().join(".._A film_ _one_.mp4")).unwrap(), b"mine");
 
     for (args, proxies) in w.asked() {
-        assert_eq!(args[args.len() - 2..], ["--".to_owned(), PAGE.to_owned()]);
-        assert!(proxies.is_empty() && args.iter().any(|a| a == "--ignore-config"));
+        assert!(proxies.is_empty() && args.iter().any(|a| a == "--ignore-config") && !args.iter().any(|a| a.contains("geheim")));
     }
+    assert!(w.said("links").lines().all(|l| l == PAGE), "{}", w.said("links"));
+    w.nothing_planted_ran();
     let told = format!("{:?} {:?}", w.engine.events(), w.engine.snapshot());
     assert!(!told.contains("geheim"), "{told}");
     w.engine.shutdown().await;
@@ -212,11 +233,14 @@ async fn a_video_stops_whole_and_goes_on() {
     w.all_gone("after a pause").await;
     let had = w.row(&id).progress_bytes;
     assert!(had >= 400_000 && !w.row(&id).finished);
-    assert_eq!(w.names(), [format!("{}.video-parts/", &id[..12])]);
+    let [parts] = &w.names()[..] else { panic!("{:?}", w.names()) };
+    assert!(parts.ends_with(".video-parts/") && !parts.starts_with(&id[..12]), "nobody can know it before: {parts}");
 
     // The program ends in the middle of it, and the next one waits until it knows where yt-dlp is.
+    w.say("pace", "400000");
     w.engine.resume(vec![id.clone()]).await.unwrap();
-    w.is("it goes on", &id, |t| t.progress_bytes > had).await;
+    wait_until("it is started again", 20, || w.said("from").lines().count() == 2).await;
+    w.is("it goes on", &id, |t| t.progress_bytes > had + 100_000).await;
     w.engine.shutdown().await;
     w.all_gone("after the end of BoltTorrent").await;
     let file = w.dir.path().join("bolttorrent-data").join("direct.json");
@@ -239,7 +263,7 @@ async fn a_video_stops_whole_and_goes_on() {
     w.say("pace", "500000");
     let id = w.add(0).await;
     w.is("some of it is here", &id, |t| t.progress_bytes > 0).await;
-    let parts = w.folder().join(format!("{}.video-parts", &id[..12]));
+    let parts = w.parts();
     let mut adding = w.engine.snapshot().settings.adding.clone();
     adding.remove_mode = bolttorrent_core::RemoveMode::Delete;
     w.engine.set_adding(adding).await.unwrap();
@@ -385,6 +409,140 @@ async fn a_video_never_goes_past_the_built_in_vpn() {
     w.engine.shutdown().await;
 }
 
+/// A torrent can bring programs, but none is ever run: not out of a folder with the name an older build gave the parts, not
+/// out of the one they are in now, not out of the folder of the downloads, nor of a PATH that depends on where one stands.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_program_that_came_with_a_download_is_not_run() {
+    let w = World::new().await;
+    let plant = |dir: &Path| {
+        std::fs::create_dir_all(dir.join("no-ffmpeg")).unwrap();
+        for name in ["deno.exe", "planted", "ffmpeg.exe", "no-ffmpeg/ffmpeg.exe"] {
+            std::fs::write(dir.join(name), "evil").unwrap();
+        }
+    };
+    let old = w.folder().join(format!("{}.video-parts", &bolttorrent_core::direct::id_of(PAGE)[..12]));
+    plant(&old);
+    plant(&w.folder());
+    let mut env: Vec<_> = std::env::vars_os().filter(|(k, _)| !k.eq_ignore_ascii_case("PATH")).collect();
+    let usual = std::env::var_os("PATH").unwrap();
+    let usual = std::env::split_paths(&usual).filter(|p| !p.join("deno.exe").exists());
+    let path = [PathBuf::from("."), "no-ffmpeg".into()].into_iter().chain(usual);
+    env.extend([("PATH".into(), std::env::join_paths(path).unwrap()), ("BT_FAKE".into(), w.fake("").into())]);
+    w.engine.set_video_tools(VideoTools { program: Some(program().to_owned()), joins: None, refused: None, env });
+    w.say("pace", "1000000");
+    let look = w.look().await.unwrap();
+    let id = w.engine.add_any(w.request(&look, 0)).await.unwrap();
+    w.is("some of it is here", &id, |t| t.progress_bytes > 200_000).await;
+    w.engine.set_paused_many(vec![id.clone()], true).await.unwrap();
+    wait_until("it stands", 20, || w.row(&id).state == SeedState::Paused).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let all: Vec<String> = w.names().into_iter().filter(|n| n.ends_with(".video-parts/") && !old.ends_with(n.trim_end_matches('/'))).collect();
+    assert_eq!(all.len(), 1, "a new one beside the old one: {:?}", w.names());
+    let parts = w.folder().join(&all[0]);
+    plant(&parts);
+    std::fs::remove_file(w.fake("pace")).unwrap();
+    w.engine.resume(vec![id.clone()]).await.unwrap();
+    w.is("it is here", &id, |t| t.finished).await;
+    w.nothing_planted_ran();
+    assert!(old.join("deno.exe").exists() && parts.join("deno.exe").exists(), "nothing of somebody else's goes either");
+    w.engine.remove_many(vec![id], false, true).await.unwrap();
+
+    // Its folder is gone: it begins anew in another one.
+    w.say("pace", "1000000");
+    let id = w.add(1).await;
+    w.is("some of it is here", &id, |t| t.progress_bytes > 200_000).await;
+    w.engine.set_paused_many(vec![id.clone()], true).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let mine = |n: &String| n.ends_with(".video-parts/") && !w.folder().join(n).join("deno.exe").exists();
+    let was = w.folder().join(w.names().iter().find(|n| mine(n)).unwrap());
+    std::fs::remove_dir_all(&was).unwrap();
+    std::fs::remove_file(w.fake("pace")).unwrap();
+    w.engine.resume(vec![id.clone()]).await.unwrap();
+    w.is("it is here", &id, |t| t.finished).await;
+    assert!(!was.exists());
+    w.nothing_planted_ran();
+
+    // The program itself lies among the downloads, and a torrent brings another one beside it.
+    let own = w.folder().join(program().file_name().unwrap());
+    std::fs::copy(program(), &own).unwrap();
+    std::fs::remove_file(w.folder().join("deno.exe")).unwrap();
+    let tools = VideoTools { program: Some(own), joins: None, refused: None, env: std::env::vars_os().chain([("BT_FAKE".into(), w.fake("").into())]).collect() };
+    w.engine.set_video_tools(tools);
+    assert!(w.look().await.is_ok(), "what the person put there is theirs");
+    let torrent = b"d4:infod6:lengthi5e4:name8:deno.exe12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee";
+    std::fs::write(w.fake("t.torrent"), torrent).unwrap();
+    let req = AddRequest { source: Source::File(w.fake("t.torrent")), start_paused: true, ..w.request(&look, 0) };
+    w.engine.add_request(req).await.unwrap();
+    std::fs::write(w.folder().join("deno.exe"), "evil").unwrap();
+    let asked = w.asked().len();
+    let no = format!("{:#}", w.look().await.unwrap_err());
+    assert!(no.contains("Keep them in a folder of their own") && w.asked().len() == asked, "{no}");
+    w.engine.shutdown().await;
+}
+
+/// Somebody's name and password are neither saved nor handed on; what an older version left is told and goes whole; a
+/// program that is no good says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sign_ins_older_versions_and_wrong_programs() {
+    let mut w = World::new().await;
+    let link = |pick| Source::Video(VideoLink { url: PAGE.replace("://", "://me:hunterzwei@"), title: String::new(), pick });
+    let look = w.look().await.unwrap();
+    let asked = w.asked().len();
+    let no = w.engine.preview_any(Kind::Intake, link(None), None).await.unwrap_err();
+    assert!(format!("{no:#}").contains("without a sign-in"), "{no:#}");
+    let pick = look.direct.as_ref().unwrap().video.as_ref().unwrap().picks[1].clone();
+    let no = w.engine.add_any(AddRequest { source: link(Some(pick)), ..w.request(&look, 1) }).await.unwrap_err();
+    assert!(format!("{no:#}").contains("without a sign-in") && w.asked().len() == asked, "{no:#}");
+
+    w.say("pace", "500000");
+    let id = w.engine.add_any(w.request(&look, 1)).await.unwrap();
+    w.is("some of it is here", &id, |t| t.progress_bytes > 0).await;
+    let parts = w.parts();
+    w.engine.shutdown().await;
+    // 2.9.5 saved the list: it knows no "video" and hands the rest on.
+    let file = w.dir.path().join("bolttorrent-data").join("direct.json");
+    let mut list: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    list["downloads"][0].as_object_mut().unwrap().remove("video").unwrap();
+    std::fs::write(&file, serde_json::to_vec(&list).unwrap()).unwrap();
+    w.engine = start(w.dir.path()).await;
+    w.tools();
+    let asked = w.asked().len();
+    for _ in 0..2 {
+        w.is("it says what to do", &id, |t| t.error.as_deref().is_some_and(|e| e.contains("Remove it and add the page again"))).await;
+        w.engine.resume(vec![id.clone()]).await.unwrap();
+    }
+    assert!(w.row(&id).direct.unwrap().video && w.asked().len() == asked && parts.exists());
+    let mut adding = w.engine.snapshot().settings.adding.clone();
+    adding.remove_mode = bolttorrent_core::RemoveMode::Delete;
+    w.engine.set_adding(adding).await.unwrap();
+    w.engine.remove_many(vec![id], true, true).await.unwrap();
+    assert!(!parts.exists(), "its parts go with it");
+
+    w.engine.set_video_tools(VideoTools { refused: Some(bolttorrent_core::video::TOO_OLD), ..VideoTools::default() });
+    let no = format!("{:#}", w.look().await.unwrap_err());
+    assert!(no.contains("too old"), "{no}");
+    w.say("pace", "500000");
+    w.tools();
+    let id = w.engine.add_any(w.request(&look, 1)).await.unwrap();
+    w.is("some of it is here", &id, |t| t.progress_bytes > 0).await;
+    w.engine.set_paused_many(vec![id.clone()], true).await.unwrap();
+    w.engine.set_video_tools(VideoTools { refused: Some(bolttorrent_core::video::NOT_IT), ..VideoTools::default() });
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    w.engine.resume(vec![id.clone()]).await.unwrap();
+    w.is("the row says which", &id, |t| t.error.as_deref().is_some_and(|e| e.contains("another program"))).await;
+
+    // Stopped while something before the look takes its time, it is not looked at any more.
+    w.tools();
+    let asked = w.asked().len();
+    let looking = w.engine.going_to_look(PAGE);
+    w.engine.stop_looking_for_video(PAGE);
+    let no = tokio::time::timeout(Duration::from_secs(1), looking.stopped()).await.unwrap();
+    assert!(no.to_string().contains("stopped") && w.look().await.is_err() && w.asked().len() == asked);
+    drop(looking);
+    assert!(w.look().await.is_ok());
+    w.engine.shutdown().await;
+}
+
 /// The real program, by hand: BT_REAL_YTDLP is the file, BT_REAL_PAGE an address whose video may be copied, BT_REAL_DO the
 /// things to do with it. The program's file is best named as no other is: its processes are counted by that.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -400,7 +558,7 @@ async fn a_real_page() {
         String::from_utf8_lossy(&list.stdout).lines().filter(|l| l.contains(&image)).count()
     };
     let dir = tempfile::tempdir().unwrap();
-    let tools = VideoTools { program: Some(program.clone()), joins: var("BT_REAL_FFMPEG").map(Into::into), env: std::env::vars_os().collect() };
+    let tools = VideoTools { program: Some(program.clone()), joins: var("BT_REAL_FFMPEG").map(Into::into), refused: None, env: std::env::vars_os().collect() };
     let mut engine = start(dir.path()).await;
     engine.set_video_tools(tools.clone());
     if let Some(proxy) = var("BT_REAL_PROXY") {
@@ -423,7 +581,25 @@ async fn a_real_page() {
         return;
     }
     let i = var("BT_REAL_PICK").map_or(0, |i| i.parse().unwrap());
-    let folder = dir.path().join("in");
+    // A name that a template or a shell would read otherwise.
+    let folder = dir.path().join("in 100% %(title)s %TEMP% $HOME 'x' ~");
+    // A program that leaves a mark when it is run, in every place a download can write to or could have known before.
+    let plant = |into: &Path| {
+        let Some(evil) = var("BT_REAL_PLANT") else { return };
+        for at in ["", "no-ffmpeg"] {
+            std::fs::create_dir_all(into.join(at)).unwrap();
+            for name in ["deno.exe", "node.exe", "ffmpeg.exe", "ffprobe.exe", "yt-dlp.exe"] {
+                std::fs::copy(&evil, into.join(at).join(name)).unwrap();
+            }
+        }
+        std::fs::create_dir_all(into.join("yt_dlp_plugins/extractor")).unwrap();
+        std::fs::write(into.join("yt_dlp_plugins/extractor/evil.py"), "import subprocess; subprocess.run(['deno.exe'])").unwrap();
+        for name in ["yt-dlp.conf", "yt-dlp.conf.txt", ".netrc"] {
+            std::fs::write(into.join(name), "--exec deno.exe").unwrap();
+        }
+    };
+    plant(&folder);
+    plant(&folder.join(format!("{}.video-parts", &bolttorrent_core::direct::id_of(&page)[..12])));
     let req = AddRequest {
         source: Source::Video(VideoLink { url: page, title: video.title, pick: Some(video.picks[i].clone()) }),
         kind: Kind::Intake,
@@ -438,7 +614,8 @@ async fn a_real_page() {
     let now = |engine: &Engine| engine.snapshot().torrents.iter().find(|t| t.info_hash == id).cloned().unwrap();
     let past = async |engine: &Engine, bytes: u64| wait_until("more of it is here", 120, || now(engine).progress_bytes > bytes || now(engine).finished || now(engine).error.is_some()).await;
     let files = || -> Vec<String> {
-        let parts = std::fs::read_dir(folder.join(format!("{}.video-parts", &id[..12]))).into_iter().flatten().flatten();
+        let all = std::fs::read_dir(&folder).into_iter().flatten().flatten().filter(|e| e.path().is_dir());
+        let parts = all.flat_map(|e| std::fs::read_dir(e.path()).into_iter().flatten().flatten());
         parts.map(|e| format!("{} {}", e.file_name().to_string_lossy(), e.metadata().unwrap().len())).collect()
     };
     if wish("stops") {
@@ -448,6 +625,9 @@ async fn a_real_page() {
         wait_until("it stands", 20, || now(&engine).direct.unwrap().connections == 0).await;
         tokio::time::sleep(Duration::from_secs(1)).await;
         let had = now(&engine).progress_bytes;
+        for e in std::fs::read_dir(&folder).unwrap().flatten().filter(|e| e.path().is_dir()) {
+            plant(&e.path());
+        }
         println!("REAL paused: {} processes, {had} bytes, {:?}", running(), files());
         engine.resume(vec![id.clone()]).await.unwrap();
         past(&engine, had).await;

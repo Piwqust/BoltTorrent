@@ -74,7 +74,8 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
 - The video of a web page, when you have yt-dlp: **Look for a video on it** in the add dialog, then the best quality, 1080p, 720p, 480p or only the sound, as far as the page has them. `.m3u8` and `.mpd` links
   become one file the same way. ffmpeg, if you have it, joins picture and sound that come apart. Without it a stream stays as it was sent, a `.ts` file, and a few streams do not come at all. Both are programs you install and update yourself: Settings → Downloads → Video pages. Pause, resume, a restart,
   **Downloads at once** and the download limit work as for other files; the limit is shared by the videos and counted beside the torrents' own. The proxy of your downloads is used. While downloads are
-  tied to an adapter or a VPN, videos are refused, because another program would go past it. No live broadcasts, sign-ins, playlists or protected videos, and not in the Web UI
+  tied to an adapter or a VPN, videos are refused, because another program would go past it. No live broadcasts, sign-ins (nor links with a name and password), playlists or protected videos, and not in the Web UI.
+  Keep yt-dlp and ffmpeg in a folder of their own: they run what lies beside them, so BoltTorrent stops when a torrent has put a program there
 
 ## While it downloads
 

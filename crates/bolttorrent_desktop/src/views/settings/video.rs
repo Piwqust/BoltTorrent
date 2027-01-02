@@ -95,6 +95,11 @@ impl SettingsView {
         };
         let trouble = trouble.map(|t| match t {
             VideoToolTrouble::NotIt => Lf!("This is not {name}, or it does not start.", "Это не {name}, или он не запускается"),
+            VideoToolTrouble::Beside => L(
+                "A torrent put a program beside it that it would run. Keep it in a folder of its own.",
+                "Рядом с\u{a0}ним лежит программа из раздачи, и\u{a0}он бы её запустил. Держите его в\u{a0}отдельной папке",
+            )
+            .to_owned(),
             VideoToolTrouble::TooOld => Lf!("This {name} is too old. Update it.", "Этот {name} слишком старый. Обновите его"),
         });
         let choose = ui::button(pick, None, L("Choose a program…", "Выбрать программу…"), p).on_click(cx.listener(move |this, _, _, cx| {

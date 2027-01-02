@@ -77,11 +77,12 @@ fn names_leave_room_for_the_downloads_ending() {
     for ours in [
         ".bolttorrent", ".bolttorrent-parts", ".BoltTorrent-Parts", ".bolttorrent-parts. .", ".bolt\u{200c}torrent-parts",
         ".bolttorrent-part\u{17f}", "BOLTTO~1", "boltto~12", "BO3F2A~1",
+        "3098ee2481fd.video-parts", "x.Video-Parts. ", ".video-parts", "3098EE~1.VID",
     ] {
         assert!(is_ours(ours), "{ours:?}");
         assert!(validate_file_name(ours).is_err(), "{ours:?}");
     }
-    for other in ["bolttorrent", ".bolttorrent-part", "_.bolttorrent-parts", ".bolttorrents", "BOLTON~1", "boltto~", "bo~1", "жжж~1", "~"] {
+    for other in ["bolttorrent", ".bolttorrent-part", "_.bolttorrent-parts", ".bolttorrents", "BOLTON~1", "boltto~", "bo~1", "жжж~1", "~", "video-parts", "a.video-parts.mp4", "a~b.vid"] {
         assert!(!is_ours(other), "{other:?}");
     }
     validate_file_name_with("film.mkv", ".part").unwrap();
