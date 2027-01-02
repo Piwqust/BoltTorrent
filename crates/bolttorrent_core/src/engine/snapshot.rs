@@ -439,6 +439,7 @@ fn says(record: &TorrentRecord, seed: &Seed, meta: Option<&Metainfo>, at_unix: u
         info_hash_v2: _, // of the files alone
         found_part,
         no_files,
+        own_folder,
     } = record;
     *info_hash == seed.info_hash
         && name == seed.shown_name()
@@ -454,6 +455,11 @@ fn says(record: &TorrentRecord, seed: &Seed, meta: Option<&Metainfo>, at_unix: u
         && path(apart_folder, seed.split.as_ref().map(|s| &s.folder))
         && *found_part == seed.found_part
         && *no_files == seed.has_no_files()
+        && *own_folder == has_own_folder(seed, meta)
+}
+
+fn has_own_folder(seed: &Seed, meta: Option<&Metainfo>) -> bool {
+    seed.kind == Kind::Intake && meta.is_some_and(|meta| meta.multi_file && seed.owns_folder(true))
 }
 
 fn root_of<'a>(seed: &'a Seed, meta: Option<&Metainfo>) -> Option<std::borrow::Cow<'a, str>> {
@@ -489,6 +495,7 @@ fn record_of(seed: &Seed, meta: Option<&Metainfo>, at_unix: u64) -> TorrentRecor
         info_hash_v2: meta.and_then(|meta| meta.info_hash_v2.clone()),
         found_part: seed.found_part.clone(),
         no_files: seed.has_no_files(),
+        own_folder: has_own_folder(seed, meta),
     }
 }
 

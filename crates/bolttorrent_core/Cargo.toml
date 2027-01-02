@@ -28,6 +28,8 @@ futures.workspace = true
 rand.workspace = true
 hex.workspace = true
 bytes.workspace = true
+# Names of files as drives compare them (`engine/extras_in_folder.rs`); a part of `url` already.
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tempfile.workspace = true
 

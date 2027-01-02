@@ -66,6 +66,7 @@ impl Shared {
         let session = self.require_session(seed.kind)?;
         self.settle_held_move(hash, true)?;
         self.ensure_not_moving(hash)?;
+        self.ensure_not_clearing(hash)?;
         // A file without its name would be a missing one.
         self.settle_left_names(hash)?;
         // It may have asked for the check that begins here.
@@ -90,6 +91,7 @@ impl Shared {
         {
             return Err(e.context("Could not clear the saved piece verification data"));
         }
+        self.beside.check_begins(hash);
         self.seed_errors.lock().remove(hash);
         self.passing.over(hash);
         self.telemetry.lock().observed.remove(hash);

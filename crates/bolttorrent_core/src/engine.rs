@@ -175,6 +175,8 @@ mod more_peers;
 mod relocate;
 /// Files of a torrent deleted from the disk while it stays (issue #34).
 mod drop_files;
+/// Files in the folder of a torrent that are not part of it (discussion #222).
+mod extras_in_folder;
 /// Issue #181: what is done with the disk now, and what waits.
 mod disk_jobs;
 /// How far each piece of that work is.
@@ -220,6 +222,7 @@ mod parts;
 pub use paths::InUse;
 pub use play::FileStream;
 pub use drop_files::{DeletedFiles, FileDeletion};
+pub use extras_in_folder::{ExtraFiles, ExtraLine, ExtrasDone, ExtrasWay, MOST_LINES as MOST_EXTRA_LINES};
 pub use trust::{CompleteFile, CompleteReport};
 pub(crate) use journal_api::tell_event;
 
@@ -484,6 +487,8 @@ struct Shared {
     directs: direct::Directs,
     /// Issue #55: the folder for parts of files left out (`parts.rs`).
     parts: parts::PartsState,
+    /// Discussion #222: the looks beside a torrent's files, and the folders being cleared.
+    beside: extras_in_folder::Beside,
 }
 
 impl Engine {
@@ -681,6 +686,7 @@ impl Engine {
             file_checks: Default::default(),
             directs,
             parts: Default::default(),
+            beside: Default::default(),
         });
         undo::sweep(&shared.data_dir, |hash| shared.seed(hash).is_ok(), |parts| shared.parts_folder_over(parts));
         // Nothing else runs yet: this thread waits for the disk itself.

@@ -788,6 +788,7 @@ impl Shared {
     async fn old_is_over(&self, old: &Seed, new: &Seed) {
         let (was, now) = (old.info_hash.as_str(), new.info_hash.as_str());
         self.file_checks.forget(was);
+        self.beside.forget(was);
         self.loaded(was);
         self.telemetry.lock().goes_on_as(was, now);
         self.move_shares.lock().remove(was);

@@ -370,6 +370,19 @@ impl Shared {
         }
     }
 
+    /// The torrents that can come back, each with its files where they are known. Reads the disk.
+    pub(super) fn removed_a_moment_ago(&self) -> Vec<(Seed, Option<Arc<Metainfo>>)> {
+        let kept: Vec<Seed> = self.kept.lock().iter().map(|k| k.seed.clone()).collect();
+        let read = |seed: Seed| {
+            let at = aside(&self.data_dir, &seed.info_hash, "torrent");
+            // Back in its place, if it came back in this moment.
+            let bytes = std::fs::read(at).or_else(|_| std::fs::read(&seed.torrent_file)).ok();
+            let meta = bytes.and_then(|bytes| with_names(&seed, bytes.into()).ok()).map(|(_, meta)| Arc::new(meta));
+            (seed, meta)
+        };
+        kept.into_iter().map(read).collect()
+    }
+
     /// Those whose time is over (each second, `tick`).
     pub(super) fn let_go_of_old(&self) {
         if !self.kept.lock().is_empty() {

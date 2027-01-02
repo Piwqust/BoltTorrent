@@ -129,6 +129,8 @@ impl Pace {
 pub(super) enum What {
     /// Finished files of a download that goes on.
     MoveFiles,
+    /// Files in a torrent's folder that are not part of it (discussion #222).
+    MoveExtras,
     DeleteFiles,
     /// The file of a removed download from a link.
     DeleteLink,

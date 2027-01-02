@@ -52,6 +52,7 @@ impl Shared {
     ) -> anyhow::Result<Option<placing::Deletion>> {
         self.settle_held_move(hash, delete_files)?;
         self.ensure_not_moving(hash)?;
+        self.ensure_not_clearing(hash)?;
         // While the list still has the names its files are to have. What is held by a program now is
         // settled at the next start (`hand_over_names`).
         if let Err(e) = self.settle_left_names(hash) {
@@ -155,6 +156,7 @@ impl Shared {
         let keep = keep.filter(|_| deletion.is_none() && self.can_keep(hash));
         self.end_file_check(hash, FilesCheckEnd::Interrupted).await;
         self.file_checks.forget(hash);
+        self.beside.forget(hash);
         // Not to be loaded any more, if it was still waiting for that.
         self.loaded(hash);
         let days = self.telemetry.lock().remove_seed(hash);

@@ -184,6 +184,11 @@ impl Shared {
                 telemetry.record_event(EventKind::CheckDone, Some(seed), &text);
                 self.journal_checked(&seed.info_hash, &stats);
             }
+            if checked && read {
+                self.beside.check_is_over(&seed.info_hash);
+            } else if errored {
+                self.beside.check_broke_off(&seed.info_hash);
+            }
             // Pieces that are on the disk, since it came into its session anew. What was only fetched says nothing: it
             // may be what could not be written.
             if live && handle.traffic_totals().2 > 0 {
