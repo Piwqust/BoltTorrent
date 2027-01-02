@@ -522,7 +522,7 @@ impl Shared {
 }
 
 /// Lets the file have parts nobody wrote yet, without room taken for them. False: this drive knows no
-/// such files. Elsewhere every file is one.
+/// such files, or nobody can tell.
 fn make_hollow(file: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -531,7 +531,6 @@ fn make_hollow(file: &Path) -> bool {
     }
     #[cfg(not(windows))]
     {
-        let _ = file;
-        true
+        std::fs::File::open(file).is_ok_and(|f| crate::disk::takes_hollow(&f))
     }
 }
