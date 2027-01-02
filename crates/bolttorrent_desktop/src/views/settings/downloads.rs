@@ -478,6 +478,19 @@ impl SettingsView {
             cx,
         )
         .help(Term::Metadata);
+        let over = self.adding_switch(
+            "set-dl-over",
+            L("Download over other files of the same name", "Качать поверх других файлов с\u{a0}тем же именем"),
+            L(
+                "A longer file with other contents may lie where a file of a new download goes. Off: the download waits and asks. On: it writes over that file, which can't be restored.",
+                "На месте файла новой загрузки может лежать другой, длиннее и\u{a0}с\u{a0}другим содержимым. Выключено: загрузка ждёт и\u{a0}спрашивает. Включено: пишет поверх, и\u{a0}вернуть тот файл будет нельзя",
+            ),
+            |a| &mut a.write_over_others,
+            &a,
+            p,
+            window,
+            cx,
+        );
         let merge = self.adding_switch(
             "set-dl-merge",
             L(
@@ -504,7 +517,7 @@ impl SettingsView {
             .row(delete_manual)
             .row(paused)
             .row(top)
-            .rows([order, ends, stop, merge]);
+            .rows([order, ends, stop, over, merge]);
 
         // ---- where the files go -----------------------------------------------------------
         let layout = self.adding_choice(

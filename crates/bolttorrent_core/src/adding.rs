@@ -101,6 +101,9 @@ pub struct AddingSettings {
     /// New downloads are added paused ("Do not start the download automatically").
     pub start_paused: bool,
     pub stop_condition: StopCondition,
+    /// A download that was never complete writes over other files that lie in the place of its own, longer and with
+    /// nothing of it, and does not stop to ask about them (issues #115 and #229).
+    pub write_over_others: bool,
     /// New downloads go first in the queue instead of last.
     pub add_to_top: bool,
     /// New downloads take their pieces in order (`Seed::sequential`, issue #112).
@@ -141,6 +144,7 @@ impl Default for AddingSettings {
             delete_manual_torrent: false,
             start_paused: false,
             stop_condition: StopCondition::None,
+            write_over_others: false,
             add_to_top: false,
             sequential: false,
             first_last_pieces: false,

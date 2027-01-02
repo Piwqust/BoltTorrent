@@ -242,6 +242,7 @@ and changes nothing.
 | --- | --- |
 | `bolttorrent_incomplete_files_ext` | the ending of unfinished files, such as `.part`; `incomplete_files_ext` turns it on and off |
 | `bolttorrent_sequential_download` | new downloads take their pieces in order; `sequentialDownload` of `torrents/add` wins over it |
+| `bolttorrent_write_over_other_files` | a new download writes over a longer file with other contents that lies in the place of one of its own. Off: it stops and asks |
 | `bolttorrent_first_last_piece_prio` | new downloads take the first and last pieces of each file first; `firstLastPiecePrio` wins over it |
 | `proxy_rss` (qBittorrent's) | feeds go through the SOCKS5 proxy, here with the indexers and the search of archive.org |
 | `bolttorrent_resolve_peer_providers` | show whom the addresses of peers belong to |

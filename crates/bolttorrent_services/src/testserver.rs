@@ -30,23 +30,23 @@ impl Reply {
 /// A port nothing listens on, for a server to take a moment later. Not one the system picks:
 /// those come from the range it gives outgoing connections (49152 and up on Windows and macOS),
 /// and a connection of another test, or of another test program, could get it in between
-/// ("Port 62951 is not available"). Each test program takes 200 ports of 20000-39999 for
+/// ("Port 62951 is not available"). Each test program takes 400 ports of 20000-39999 for
 /// itself, held by a listener on the first of them while it runs, and gives each test its own.
 pub fn free_port() -> u16 {
     use std::{net::TcpListener, sync::OnceLock};
     static BLOCK: OnceLock<(TcpListener, std::sync::Mutex<u16>)> = OnceLock::new();
     let (held, next) = BLOCK.get_or_init(|| {
         let first = std::process::id() as usize;
-        (0..100)
-            .map(|i| 20_000 + ((first + i) % 100) as u16 * 200)
+        (0..50)
+            .map(|i| 20_000 + ((first + i) % 50) as u16 * 400)
             .find_map(|base| Some((TcpListener::bind(("127.0.0.1", base)).ok()?, base.into())))
             .expect("every block of ports is taken")
     });
-    let end = held.local_addr().unwrap().port() + 200;
+    let end = held.local_addr().unwrap().port() + 400;
     let mut next = next.lock().unwrap();
     loop {
         *next += 1;
-        assert!(*next < end, "this test program has used its 200 ports");
+        assert!(*next < end, "this test program has used its 400 ports");
         if TcpListener::bind(("127.0.0.1", *next)).is_ok() {
             return *next;
         }

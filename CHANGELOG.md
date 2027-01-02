@@ -64,6 +64,8 @@ items into the signed update file. -->
   comes as a file in the list, with pause, **Downloads at once** and the download limit. Links to a list of the parts of a video (`.m3u8`, `.mpd`) become one file the same way. With ffmpeg
   installed you get the better qualities, whose picture and sound come apart. BoltTorrent finds both programs by itself or you choose them in **Settings → Downloads → Video pages**; it does not bring or update them.
   Not possible while downloads are tied to an adapter or a VPN, because yt-dlp would go past it
+- **Settings → Downloads → When adding → Download over other files of the same name**: a new download no longer stops to ask when a longer file with other contents
+  lies where one of its own goes. Off by default, because the other file can't be restored
 
 ## 2.9.5 — 2027-01-01
 

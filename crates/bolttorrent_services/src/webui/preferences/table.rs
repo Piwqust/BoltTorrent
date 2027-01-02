@@ -221,6 +221,7 @@ pub(super) const ADDING: &[Pref<AddingSettings>] = &[
     pref!("start_paused_enabled", start_paused),
     pref!("add_stopped_enabled", start_paused),
     pref!("torrent_stop_condition", stop_condition named STOPS),
+    pref!("bolttorrent_write_over_other_files", write_over_others),
     pref!("merge_trackers", merge_trackers),
     pref!("auto_delete_mode", watch_after in AFTER_WATCH),
     pref!("auto_tmm_enabled", auto_tmm),

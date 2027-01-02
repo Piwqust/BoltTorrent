@@ -86,6 +86,7 @@ const NAMES: &[(&str, &str, &str, As)] = &[
     ("adding.sequential", "Download in sequential order", "Качать по порядку", Plain),
     ("adding.first_last_pieces", "Download first and last pieces first", "Сначала начало и конец файлов", Plain),
     ("adding.stop_condition", "Pause after adding", "Пауза после добавления", Plain),
+    ("adding.write_over_others", "Download over other files of the same name", "Качать поверх других файлов с\u{a0}тем же именем", Plain),
     ("adding.merge_trackers", "Add the trackers of a torrent that's already listed", "Добавлять трекеры, если раздача уже есть", Plain),
     ("adding.content_layout", "Torrent content layout", "Раскладка файлов", Plain),
     ("adding.excluded_names", "Files to skip", "Какие файлы пропускать", Plain),
