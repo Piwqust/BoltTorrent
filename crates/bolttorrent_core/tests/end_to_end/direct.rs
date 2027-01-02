@@ -798,6 +798,47 @@ async fn after_a_crash_only_what_was_flushed_is_believed() {
     }
 }
 
+/// The disk refuses a piece on the way, and takes everything again later. What it did not take is not
+/// believed, and what it took is kept: the file is whole and right.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_the_disk_did_not_take_is_asked_for_again() {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{LockFile, UnlockFile};
+    let dir = tempfile::tempdir().unwrap();
+    let data = noise(19, 24 * MB);
+    let server = Server::start(data.clone()).await;
+    let engine = start(dir.path()).await;
+    let folder = dir.path().join("in");
+    for (n, pace) in [(1, 200 << 10), (2, 100 << 10)] {
+        connections(&engine, n).await;
+        server.set(|w| w.pace = Some(pace));
+        let name = format!("{n}.bin");
+        let id = add(&engine, &server, &name, &folder).await;
+        let part = folder.join(format!("{name}.!qB"));
+        wait_until("the file is there", 20, || part.exists()).await;
+        let file = std::fs::OpenOptions::new().read(true).write(true).open(&part).unwrap();
+        // So slow that only the second time the buffers are passed on, eight seconds from the start, comes here:
+        // then it is the flush that fails, and the next one would say that all is well.
+        let at = (pace * 6) as u32;
+        // SAFETY: the handle lives to the end of the turn.
+        assert_ne!(unsafe { LockFile(file.as_raw_handle(), at, 0, 64 << 10, 0) }, 0);
+        wait_until("the disk refuses", 30, || is(&engine, &id, |t| t.state == SeedState::Error)).await;
+        assert!(row(&engine, &id).error.unwrap().contains("Could not write"));
+        // SAFETY: as above.
+        assert_ne!(unsafe { UnlockFile(file.as_raw_handle(), at, 0, 64 << 10, 0) }, 0);
+        drop(file);
+        server.set(|w| w.pace = None);
+        server.asked.lock().clear();
+        engine.set_paused(&id, false).await.unwrap();
+        done(&engine, &id).await;
+        let first = server.asked.lock()[0].clone();
+        assert!(!first.contains("range: bytes=0-"), "{n}: all of it was thrown away: {first}");
+        assert!(std::fs::read(folder.join(&name)).unwrap() == data, "{n}: wrong bytes in a finished file");
+    }
+    engine.shutdown().await;
+}
+
 /// By hand: what several connections bring, and what they cost.
 /// `mbx test -p bolttorrent-core --test end_to_end -- --ignored --nocapture what_connections_bring`
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

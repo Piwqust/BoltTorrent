@@ -12,6 +12,9 @@
 //! All of it is one task: the connections are futures of it and never run at the same moment, so what
 //! one reads of another's place is true. Each writes through a file handle of its own. `Seg::out` is
 //! what the system was given; it is saved as received once the file was flushed after that.
+//!
+//! A write or a flush that failed is never tried again on the same bytes: the system says it once and may
+//! have dropped them, and the next flush says that all is well. What was known before it stands.
 
 use futures::{FutureExt as _, StreamExt as _, future::BoxFuture, stream::FuturesUnordered};
 
@@ -131,6 +134,8 @@ impl Shared {
         let mut is_hollow = false;
         let mut end: Option<End> = None;
         let (mut is_keeping, mut kept) = (false, Instant::now());
+        // A flush failed: what was written since the one before it is not known to be there.
+        let mut is_lost = false;
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         let mut work: FuturesUnordered<BoxFuture<'_, Event>> = FuturesUnordered::new();
         work.push(self.bring_part(job, segs[0].clone(), first, self.buffer(), &halt).boxed());
@@ -188,7 +193,7 @@ impl Shared {
                 }
                 Some(event) = work.next() => event,
                 _ = tick.tick() => {
-                    if end.is_none() && !is_keeping && kept.elapsed() >= FLUSH_EVERY {
+                    if end.is_none() && !is_keeping && !is_lost && kept.elapsed() >= FLUSH_EVERY {
                         is_keeping = true;
                         let mut here = done.clone();
                         for s in &segs {
@@ -205,6 +210,7 @@ impl Shared {
                 Event::Kept(result) => {
                     (is_keeping, kept) = (false, Instant::now());
                     if let Err(e) = result {
+                        is_lost = true;
                         trouble = Some(on_disk(e));
                     }
                 }
@@ -275,6 +281,10 @@ impl Shared {
         drop(work);
         job.now.connections.store(0, Ordering::Relaxed);
         let end = end.expect("it ends with a reason");
+        if is_lost {
+            // A flush of the same file would say now that all is well.
+            return end;
+        }
         // Whatever ended it: what came is kept.
         match self.keep_direct(job.id, &file, done).await {
             Err(e) if end.is_ok() => Err(on_disk(e)),
@@ -398,26 +408,21 @@ impl Shared {
                 _ = halt.cancelled() => break Ok(false),
                 _ = job.session.ratelimits.prepare_for_download(size) => {}
             }
-            if let Err(e) = file.write_all(chunk).await {
-                break Err(on_disk(e));
-            }
+            // An error of the disk ends it here: nothing is flushed after it, and `out` stays where it was.
+            file.write_all(chunk).await.map_err(on_disk)?;
             written += u64::from(size.get());
             job.now.have.fetch_add(u64::from(size.get()), Ordering::Relaxed);
             job.now.fresh.fetch_add(u64::from(size.get()), Ordering::Relaxed);
             if passed.elapsed() >= PASS_ON {
-                if let Err(e) = file.flush().await {
-                    break Err(on_disk(e));
-                }
+                file.flush().await.map_err(on_disk)?;
                 seg.out.store(written, Ordering::Relaxed);
                 passed = Instant::now();
             }
         };
         // The server hears that no more is wanted before the disk is waited for.
         drop(answer);
-        match file.flush().await {
-            Ok(()) => seg.out.store(written, Ordering::Relaxed),
-            Err(e) => return Err(on_disk(e)),
-        }
+        file.flush().await.map_err(on_disk)?;
+        seg.out.store(written, Ordering::Relaxed);
         end
     }
 
