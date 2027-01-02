@@ -97,8 +97,8 @@ const SAYS: &[(&str, &str)] = &[
         "Загрузки привязаны к\u{a0}сетевому адаптеру или VPN, а\u{a0}yt-dlp пошёл бы в\u{a0}обход. Поэтому, пока это выбрано, видео со\u{a0}страниц не скачиваются",
     ),
     (
-        "This download is a video from a page, and this version of BoltTorrent cannot go on with it. Add the page again",
-        "Это видео со\u{a0}страницы, и\u{a0}эта версия BoltTorrent не может его докачать. Добавьте страницу заново",
+        "This download is a video from a page, and this version of BoltTorrent cannot go on with it. Remove it and add the page again",
+        "Это видео со\u{a0}страницы, и\u{a0}эта версия BoltTorrent не может его докачать. Удалите его и\u{a0}добавьте страницу заново",
     ),
     (
         "yt-dlp gave an answer that cannot be read. Update yt-dlp, sites change often",
@@ -123,6 +123,14 @@ const SAYS: &[(&str, &str)] = &[
     (
         "yt-dlp does not start, or it is another program. Choose it in Settings → Downloads → Video pages",
         "yt-dlp не запускается, или это другая программа. Выберите её в\u{a0}«Настройки → Загрузки → Страницы с\u{a0}видео»",
+    ),
+    (
+        "This link has a name or a password in it, and videos from pages are downloaded without a sign-in only",
+        "В\u{a0}этой ссылке есть имя или пароль, а\u{a0}видео со\u{a0}страниц скачиваются только без входа на сайт",
+    ),
+    (
+        "A torrent put a program beside yt-dlp or ffmpeg, and they would run it. Keep them in a folder of their own",
+        "Рядом с\u{a0}yt-dlp или ffmpeg лежит программа из раздачи, и\u{a0}они бы её запустили. Держите их в\u{a0}отдельной папке",
     ),
     ("This yt-dlp is too old. Update it", "Эта версия yt-dlp слишком старая. Обновите её"),
     (

@@ -53,6 +53,12 @@ impl Engine {
         off_workers(|| self.shared.brought_by(path))
     }
 
+    /// The torrent or link that put something beside `program` which that one would run or load (`video::runs_beside`).
+    /// Asks the disk.
+    pub fn brought_beside(&self, program: &Path) -> anyhow::Result<Option<String>> {
+        off_workers(|| self.shared.brought_beside(program))
+    }
+
     pub fn program_values(&self, hash: &str) -> anyhow::Result<ProgramValues> {
         if let Some(file) = self.shared.direct_file(hash) {
             return Ok(ProgramValues { content_path: file, files: 1, ..Default::default() });
@@ -75,5 +81,21 @@ impl Engine {
                 .next()
                 .map(|t| t.url),
         })
+    }
+}
+
+impl Shared {
+    pub(super) fn brought_beside(&self, program: &Path) -> anyhow::Result<Option<String>> {
+        // Where it is, and where the name in PATH leads to.
+        let mut folders: Vec<PathBuf> = [Some(program.to_owned()), program.canonicalize().ok()].into_iter().flatten().filter_map(|p| Some(p.parent()?.to_owned())).collect();
+        folders.dedup();
+        for entry in folders.iter().filter_map(|f| std::fs::read_dir(f).ok()).flatten().flatten() {
+            if crate::video::runs_beside(&entry.file_name().to_string_lossy())
+                && let Some(by) = self.brought_by(&entry.path())?
+            {
+                return Ok(Some(by));
+            }
+        }
+        Ok(None)
     }
 }

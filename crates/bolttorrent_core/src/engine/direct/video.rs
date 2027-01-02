@@ -1,6 +1,10 @@
 //! A video from a page (issue #227): a direct download that a yt-dlp of the person's brings (`crate::video` says what
-//! it is asked). It is one program of a family that ends with the task (`crate::child`), in a folder of ours beside
-//! where the file goes; what is finished there is moved out under our own name.
+//! it is asked). It is one program of a family that ends with the task (`crate::child`). What it brings goes into a folder
+//! of ours beside where the file goes; what is finished there is moved out under our own name.
+//!
+//! Nothing that somebody else could have put there is ever run. A program is started in an empty folder made for it
+//! (`EmptyFolder`), never where files come to. The folder for the parts is made new under a name nobody knew
+//! (`video::new_ending`), and no torrent may use such a name (`disk::is_ours`).
 //!
 //! The network is not ours then. Behind the proxy of the downloads it gets that proxy; where they are tied to an
 //! adapter nothing is asked at all, for a program of somebody else's would go out past it.
@@ -9,7 +13,7 @@ use tokio::io::AsyncReadExt as _;
 
 use super::*;
 use crate::{
-    child::{self, Tail},
+    child::{self, EmptyFolder, Tail},
     netx::{HttpUser, http_route},
     video::{self, VideoLink, VideoPick, VideoTools, Way},
 };
@@ -34,11 +38,59 @@ impl Engine {
 
     /// Ends a look at this page that is on its way (`preview_any` of `Source::Video`).
     pub fn stop_looking_for_video(&self, url: &str) {
-        for (_, stop) in self.shared.directs.looks.lock().iter().filter(|(of, _)| of == url) {
-            stop.cancel();
+        for look in self.shared.directs.looks.lock().iter().filter(|l| l.url == url.trim()) {
+            look.stop.cancel();
         }
     }
+
+    /// Something before the look itself takes time: from here on that is stopped as well.
+    pub fn going_to_look(&self, url: &str) -> Looking {
+        Looking::new(self.shared.clone(), url)
+    }
 }
+
+/// A page that is looked at now, or is about to be.
+pub(super) struct Look {
+    id: u64,
+    url: String,
+    stop: CancellationToken,
+}
+
+/// As long as it lives `Engine::stop_looking_for_video` stops it.
+pub struct Looking {
+    sh: Arc<Shared>,
+    id: u64,
+    stop: CancellationToken,
+}
+
+impl Looking {
+    fn new(sh: Arc<Shared>, url: &str) -> Self {
+        let (id, url, stop) = (rand::random(), url.trim().to_owned(), CancellationToken::new());
+        {
+            let mut all = sh.directs.looks.lock();
+            // One that was stopped before its look began is not looked at either.
+            if all.iter().any(|l| l.url == url && l.stop.is_cancelled()) {
+                stop.cancel();
+            }
+            all.push(Look { id, url, stop: stop.clone() });
+        }
+        Self { sh, id, stop }
+    }
+
+    /// Ends when it is stopped, with what is said then.
+    pub async fn stopped(&self) -> anyhow::Error {
+        self.stop.cancelled().await;
+        anyhow!(STOPPED)
+    }
+}
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        self.sh.directs.looks.lock().retain(|l| l.id != self.id);
+    }
+}
+
+const STOPPED: &str = "The search for a video was stopped";
 
 /// Every file of yt-dlp's in the folder of a video.
 pub(super) fn parts_in(dir: &Path) -> Vec<PathBuf> {
@@ -84,35 +136,63 @@ fn is_stream_of_parts(file: &Path) -> bool {
     read.is_ok() && [0, 188, 376].iter().all(|&i| start[i] == 0x47)
 }
 
+/// The folder for the parts of `d`: the one it has, else a new one that nobody had before. Its ending is for the row.
+fn folder_for_parts(d: &Direct) -> std::io::Result<(String, PathBuf)> {
+    std::fs::create_dir_all(&d.folder)?;
+    if video::is_parts_ending(&d.ending) && is_folder(&d.part()) {
+        return Ok((d.ending.clone(), d.part()));
+    }
+    loop {
+        let ending = video::new_ending();
+        let dir = d.folder.join(&ending[1..]);
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok((ending, dir)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Moves `from` into `folder` under `wanted`, or the next name that is free. `taken` is only a look: a name that somebody
+/// takes after it is never written over, and another one is chosen.
+fn give_name(from: &Path, folder: &Path, wanted: &str, taken: impl Fn(&Path) -> bool) -> std::io::Result<String> {
+    let mut lost = HashSet::new();
+    let mut tries = 0;
+    loop {
+        let name = direct::free_name(wanted, |n| lost.contains(n) || taken(&folder.join(n)));
+        match crate::disk::rename_noreplace(from, &folder.join(&name)) {
+            Ok(()) => return Ok(name),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                lost.insert(name);
+            }
+            // A scanner may still be reading what was written a moment ago.
+            Err(_) if tries < 9 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// The finished file gets its name in the folder of the download; its name there and its size. Which one it is the
-/// names of the formats say, never a path that was printed.
+/// name we asked for says (`video::file_stem`), never a path that was printed.
 pub(super) fn take_out(d: &Direct, pick: &VideoPick, marked: bool) -> anyhow::Result<(String, Option<u64>)> {
     let dir = d.part();
     let ending_of = |p: &Path| Some(p.extension()?.to_str()?.to_ascii_lowercase()).filter(|e| video::is_media(e));
     let mut files: Vec<(PathBuf, String)> =
         parts_in(&dir).into_iter().filter_map(|p| ending_of(&p).map(|e| (p, e))).filter(|(p, _)| !p.to_string_lossy().contains(".temp.")).collect();
-    let whole = format!("video.{}", pick.formats.join("+"));
-    if files.len() > 1 {
-        files.retain(|(p, _)| p.file_stem().is_some_and(|s| *s == *whole));
-    }
+    let whole = video::file_stem(pick);
+    files.retain(|(p, _)| p.file_stem().is_some_and(|s| *s == *whole));
     let [(from, ending)] = &files[..] else { bail!("yt-dlp ended without a file") };
     let size = from.metadata()?.len();
     ensure!(size > 0, "yt-dlp ended without a file");
     // Without ffmpeg a stream stays as it was sent, and that is no MP4, whatever its name says.
     let ending = if is_stream_of_parts(from) { "ts" } else { ending.as_str() };
     let wanted = format!("{}.{ending}", video::stem_of(&d.name));
-    // Somebody else's file may have taken the name meanwhile: it is not written over.
-    let name = direct::free_name(&wanted, |n| d.folder.join(n).exists());
+    let name = give_name(from, &d.folder, &wanted, |p| std::fs::symlink_metadata(p).is_ok())
+        .with_context(|| format!("Could not give the file its name in {}", d.folder.display()))?;
     let file = d.folder.join(&name);
-    let mut tries = 0;
-    // A scanner may still be reading what was written a moment ago.
-    while let Err(e) = std::fs::rename(from, &file) {
-        tries += 1;
-        if tries == 10 {
-            return Err(e).with_context(|| format!("Could not give the file its name in {}", d.folder.display()));
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
     if marked && let Err(e) = crate::behaviour::mark_of_the_web(&file, None) {
         tracing::debug!("No Mark-of-the-Web on {}: {e}", file.display());
     }
@@ -150,35 +230,52 @@ impl Shared {
         self.directs.tools.lock().clone().unwrap_or_default()
     }
 
-    fn video_command(tools: &VideoTools, way: &Way, args: Vec<String>, dir: Option<&Path>) -> anyhow::Result<tokio::process::Command> {
-        let program = tools.program.as_ref().context(video::NO_PROGRAM)?;
+    /// yt-dlp, asked for `url`, with an empty folder of ours as its current one; that goes after the program has ended.
+    /// `to`: where what it brings goes.
+    async fn start_ytdlp(
+        &self,
+        tools: &VideoTools,
+        way: &Way,
+        args: Vec<String>,
+        url: &str,
+        to: Option<&Path>,
+    ) -> anyhow::Result<(tokio::process::Child, child::Family, EmptyFolder)> {
+        let program = tools.program.as_ref().context(tools.refused.unwrap_or(video::NO_PROGRAM))?;
+        let data = self.data_dir.clone();
+        // Each time: a torrent may have come since they were looked at.
+        for tool in [Some(program), tools.joins.as_ref()].into_iter().flatten() {
+            let beside = off_workers(|| self.brought_beside(tool))?;
+            ensure!(beside.is_none(), video::BESIDE);
+        }
+        let place = tokio::task::spawn_blocking(move || EmptyFolder::new(&data)).await?;
+        let place = place.context("Could not start yt-dlp")?;
         let mut cmd = tokio::process::Command::new(program);
-        cmd.args(args).env_clear().envs(video::environment(&tools.env, way));
-        cmd.current_dir(dir.map_or_else(std::env::temp_dir, Path::to_owned));
-        cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-        Ok(cmd)
+        cmd.args(args).env_clear().envs(video::environment(tools, way, to)).current_dir(place.path());
+        cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        let (mut child, family) = child::start(cmd).context("Could not start yt-dlp")?;
+        if let Some(mut input) = child.stdin.take() {
+            let link = format!("{url}\n");
+            tokio::spawn(async move {
+                // The end of the input is the end of the list.
+                let _ = input.write_all(link.as_bytes()).await;
+            });
+        }
+        Ok((child, family, place))
     }
 
     /// What the page has.
-    pub(super) async fn preview_video(&self, kind: Kind, link: &VideoLink) -> anyhow::Result<Preview> {
+    pub(super) async fn preview_video(self: &Arc<Self>, kind: Kind, link: &VideoLink) -> anyhow::Result<Preview> {
         ensure!(kind == Kind::Intake, NOT_A_TORRENT);
         let url = link.url.trim();
-        ensure!(video::link_ok(url), "Paste a link that starts with http:// or https://");
+        let looking = Looking::new(self.clone(), url);
+        video::link_ok(url).map_err(anyhow::Error::msg)?;
         // First: with a VPN that is still connecting there is no session either, and this is the reason to tell.
         let way = self.video_way().map_err(anyhow::Error::msg)?;
         let session = self.require_session(Kind::Intake)?;
         let token = session.cancellation_token().clone();
         let tools = self.video_tools();
-        let cmd = Self::video_command(&tools, &way, video::args_to_look(url, &way), None)?;
-        let stop = CancellationToken::new();
-        self.directs.looks.lock().push((url.to_owned(), stop.clone()));
-        let (mut child, family) = match child::start(cmd) {
-            Ok(started) => started,
-            Err(e) => {
-                self.directs.looks.lock().retain(|(of, _)| of != url);
-                return Err(anyhow!("Could not start yt-dlp: {e}"));
-            }
-        };
+        ensure!(!looking.stop.is_cancelled(), STOPPED);
+        let (mut child, family, _place) = self.start_ytdlp(&tools, &way, video::args_to_look(&way), url, None).await?;
         let (out, err) = (child.stdout.take().context("no output")?, child.stderr.take().context("no output")?);
         let said = Tail::default();
         let reads = tokio::spawn({
@@ -191,7 +288,7 @@ impl Shared {
         });
         let ended = tokio::select! {
             biased;
-            _ = stop.cancelled() => Err("The search for a video was stopped".to_owned()),
+            _ = looking.stop.cancelled() => Err(STOPPED.to_owned()),
             _ = token.cancelled() => Err(network_unavailable(Kind::Intake).to_string()),
             ended = tokio::time::timeout(LOOK, child.wait()) => match ended {
                 Ok(Ok(status)) => Ok(status.success()),
@@ -200,8 +297,7 @@ impl Shared {
             },
         };
         // Before the rest is read: what it has left running holds its output open.
-        family.end().await;
-        self.directs.looks.lock().retain(|(of, _)| of != url);
+        family.end(&mut child).await;
         let well = ended.map_err(anyhow::Error::msg)?;
         let answer = reads.await.unwrap_or_default();
         ensure!(well, "{}", video::why(&said.text(), url).0);
@@ -232,9 +328,10 @@ impl Shared {
     pub(super) async fn add_video(self: &Arc<Self>, kind: Kind, link: VideoLink, req: AddRequest) -> anyhow::Result<String> {
         ensure!(kind == Kind::Intake, NOT_A_TORRENT);
         let url = link.url.trim();
-        ensure!(video::link_ok(url), "Paste a link that starts with http:// or https://");
+        video::link_ok(url).map_err(anyhow::Error::msg)?;
         self.video_way().map_err(anyhow::Error::msg)?;
-        ensure!(self.video_tools().program.is_some(), video::NO_PROGRAM);
+        let tools = self.video_tools();
+        ensure!(tools.program.is_some(), "{}", tools.refused.unwrap_or(video::NO_PROGRAM));
         let pick = link.pick.filter(|p| (1..=2).contains(&p.formats.len())).context("Choose a quality first")?;
         // They stand between quotes in the command (`args_to_bring`).
         ensure!(pick.formats.iter().all(|f| !f.contains(['\'', '"', '[', ']', '\\']) && !f.contains(char::is_control)), "Choose a quality first");
@@ -256,16 +353,20 @@ impl Shared {
     /// One try: to the whole file, a pause or an error.
     pub(super) async fn try_video(self: &Arc<Self>, id: &str, now: &Now, session: &Arc<Session>, stop: &CancellationToken) -> Result<Got, Failed> {
         let Some(d) = self.directs.get(id) else { return Ok(Got::Stopped) };
-        let Some(pick) = d.video.clone() else { return Ok(Got::Stopped) };
-        let (dir, folder) = (d.part(), d.folder.clone());
+        // An older version had the list and dropped what was chosen.
+        let Some(pick) = d.video.clone() else { return Err(Failed::for_good(video::OLD_VERSION)) };
+        // Before anything is asked with them.
+        video::link_ok(&d.url).map_err(Failed::for_good)?;
         let ready = {
-            let dir = dir.clone();
-            tokio::task::spawn_blocking(move || {
-                std::fs::create_dir_all(&dir)?;
-                if is_folder(&dir) { Ok(here(&dir)) } else { Err(std::io::Error::other("there is something else in its place")) }
-            })
+            let d = d.clone();
+            tokio::task::spawn_blocking(move || folder_for_parts(&d).map(|(ending, dir)| (ending, here(&dir), dir)))
         };
-        let have = ready.await.map_err(|e| Failed::for_good(e.to_string()))?.map_err(|e| Failed::on_disk(&folder, &e))?;
+        let (ending, have, dir) = ready.await.map_err(|e| Failed::for_good(e.to_string()))?.map_err(|e| Failed::on_disk(&d.folder, &e))?;
+        if ending != d.ending {
+            self.directs.edit(id, |d| (d.ending, d.have) = (ending, 0));
+            // On the disk before there is anything in it: after a crash nobody else would know whose it is.
+            let _ = self.save_directs().await;
+        }
         now.start(have, d.total);
         loop {
             match self.run_video(id, &d.url, &pick, &dir, now, session, stop).await? {
@@ -298,15 +399,13 @@ impl Shared {
         let gone = session.cancellation_token().clone();
         let tools = self.video_tools();
         let limit = self.video_limit();
-        let joins = tools.joins.as_ref().and_then(|p| p.to_str());
-        let nowhere = dir.join("no-ffmpeg");
         let each = limit.map(|(whole, n)| whole / n);
-        let args = video::args_to_bring(url, pick, &way, joins, &nowhere.to_string_lossy(), each);
-        let cmd = Self::video_command(&tools, &way, args, Some(dir)).map_err(|e| Failed::for_good(format!("{e:#}")))?;
+        let args = video::args_to_bring(pick, &way, tools.joins.is_some(), each);
         if stop.is_cancelled() || gone.is_cancelled() {
             return Ok(Ended::Stopped);
         }
-        let (mut child, family) = child::start(cmd).map_err(|e| Failed::for_good(format!("Could not start yt-dlp: {e}")))?;
+        let started = self.start_ytdlp(&tools, &way, args, url, Some(dir)).await;
+        let (mut child, family, _place) = started.map_err(|e| Failed::for_good(format!("{e:#}")))?;
         now.connections.store(1, Ordering::Relaxed);
         let (Some(mut out), Some(err)) = (child.stdout.take(), child.stderr.take()) else { return Ok(Ended::Badly(String::new())) };
         let said = Tail::default();
@@ -367,8 +466,7 @@ impl Shared {
                 },
             }
         };
-        family.end().await;
-        let _ = child.wait().await;
+        family.end(&mut child).await;
         // A program it left behind is gone as well, so this is at its end.
         let _ = tokio::time::timeout(Duration::from_secs(2), errors).await;
         now.connections.store(0, Ordering::Relaxed);
@@ -393,5 +491,48 @@ impl Shared {
             d.have = have;
             now.total.store(d.total.unwrap_or(0), Ordering::Relaxed);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Somebody takes the name between the look and the move: theirs stays, and ours is called otherwise.
+    #[test]
+    fn a_name_that_is_taken_meanwhile_is_not_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("video.1.mp4");
+        std::fs::write(&from, "film").unwrap();
+        for theirs in ["A.mp4", "A (2).mp4"] {
+            std::fs::write(dir.path().join(theirs), "theirs").unwrap();
+        }
+        // The look sees none of them.
+        assert_eq!(give_name(&from, dir.path(), "A.mp4", |_| false).unwrap(), "A (3).mp4");
+        assert_eq!(std::fs::read_to_string(dir.path().join("A.mp4")).unwrap(), "theirs");
+        assert_eq!(std::fs::read_to_string(dir.path().join("A (3).mp4")).unwrap(), "film");
+    }
+
+    /// Only the file that was asked for, also when it is the only one there.
+    #[test]
+    fn another_file_is_not_taken_for_the_video() {
+        let dir = tempfile::tempdir().unwrap();
+        let pick = VideoPick { formats: vec!["137".into(), "140".into()], ending: "mp4".into(), ..VideoPick::default() };
+        let mut d: Direct = serde_json::from_value(serde_json::json!({
+            "id": "1", "url": "https://h/a", "name": "A.mp4", "folder": dir.path(), "ending": "", "added_unix": 1
+        }))
+        .unwrap();
+        d.video = Some(pick.clone());
+        let (ending, parts) = folder_for_parts(&d).unwrap();
+        d.ending = ending;
+        assert!(parts.is_dir() && d.part() == parts && folder_for_parts(&d).unwrap().1 == parts);
+        let stem = video::file_stem(&pick);
+        std::fs::write(parts.join(format!("{stem}.f137.mp4")), "only the picture").unwrap();
+        assert!(take_out(&d, &pick, false).is_err());
+        std::fs::write(parts.join(format!("{stem}.mp4")), "both").unwrap();
+        assert_eq!(take_out(&d, &pick, false).unwrap(), ("A.mp4".to_owned(), Some(4)));
+        assert!(!parts.exists());
+        // It is gone: another one is made, and never one that is there.
+        assert_ne!(folder_for_parts(&d).unwrap().1, parts);
     }
 }

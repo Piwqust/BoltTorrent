@@ -88,6 +88,7 @@ pub use share::{
     CategoryShare, Given, Hits, LimitChoice, Origin, Origins, OwnLimits, Resolved, SeedLimits, ShareAction,
     ShareSettings, ShareTry, TorrentTry,
 };
+pub use engine::Looking as LookingForVideo;
 pub use video::{VideoLink, VideoLook, VideoPick, VideoTools};
 pub use speed_rules::{AltSpeed, PeerRules};
 pub use file_found::{

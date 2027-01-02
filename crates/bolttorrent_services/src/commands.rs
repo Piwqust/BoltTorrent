@@ -120,10 +120,18 @@ impl Services {
         air_folder: Option<PathBuf>,
         kind: Kind,
     ) -> Result<Preview> {
-        if matches!(source, Source::Video(_)) {
-            crate::video::ready(&self.state).await?;
+        let engine = &self.state.engine;
+        let Source::Video(link) = &source else {
+            return engine.preview_any(kind, source, air_folder).await;
+        };
+        // The questions for the versions take their time, and the dialog may be closed meanwhile.
+        let looking = engine.going_to_look(&link.url);
+        tokio::select! {
+            biased;
+            stopped = looking.stopped() => return Err(stopped),
+            ready = crate::video::ready(&self.state) => ready?,
         }
-        self.state.engine.preview_any(kind, source, air_folder).await
+        engine.preview_any(kind, source, air_folder).await
     }
 
     /// yt-dlp and ffmpeg for videos from pages (issue #227), looked for anew.
