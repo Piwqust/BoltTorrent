@@ -61,6 +61,8 @@ pub(super) struct Ticked {
     /// The sizes of all its files, and how much of those not ticked is on the disk (issue #217).
     pub(super) all: u64,
     pub(super) kept: u64,
+    /// Files not ticked that the check has not told of yet.
+    pub(super) untold: usize,
 }
 
 impl Ticked {
@@ -84,14 +86,15 @@ impl Ticked {
         self.waiting + self.reading > 0
     }
 
-    /// None of its files is ticked, and so much of them all is on the disk: its line tells of them all then.
+    /// None of its files is ticked, and so much of them all is on the disk: its line tells of them all then. Nothing till
+    /// the check has told of each.
     fn kept_share(&self) -> Option<f64> {
-        (self.on == 0 && self.kept > 0 && self.all > 0).then(|| self.kept as f64 / self.all as f64)
+        (self.on == 0 && self.untold == 0 && self.kept > 0 && self.all > 0).then(|| self.kept as f64 / self.all as f64)
     }
 
-    /// The size on the folder's line: of its ticked files, or of them all (`kept_share`).
+    /// The size on the folder's line: of its ticked files, or of them all when none is.
     pub(super) fn shown_size(&self) -> u64 {
-        if self.kept_share().is_some() { self.all } else { self.size }
+        if self.on == 0 { self.all } else { self.size }
     }
 
     /// What the folder's line shows, for its order among its neighbours.
@@ -165,6 +168,7 @@ impl FileTree {
             sum.all += found.map_or(0, |(length, ..)| length);
             if !sel.contains(&f.index) {
                 sum.kept += found.map_or(0, |(.., kept)| kept);
+                sum.untold += usize::from(found.is_some_and(|(_, _, _, check, _)| unknown_yet(check)));
                 continue;
             }
             sum.on += 1;
@@ -192,6 +196,7 @@ impl FileTree {
             sum.reading += x.reading;
             sum.all += x.all;
             sum.kept += x.kept;
+            sum.untold += x.untold;
         }
         out.insert(node.id.clone(), sum);
         sum
