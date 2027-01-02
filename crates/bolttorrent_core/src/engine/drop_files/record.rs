@@ -39,6 +39,10 @@ pub(super) struct Record {
     /// The other way: files deleted before that come back (`back.rs`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub back: bool,
+    /// The folders made for the torrent that stood empty and were about to go (`clean`): one of them that is not there
+    /// went by that, and nobody renamed it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub emptied: BTreeSet<PathBuf>,
 }
 
 /// One file of it.
@@ -283,11 +287,11 @@ impl Record {
     }
 
     /// The deletion is in the list: what no file needs any more goes, then the folders left
-    /// empty behind the files that are gone, then the record. Nothing here can fail for good:
+    /// empty behind the files that are gone. Nothing here can fail for good:
     /// a small file that stays takes little room, and the next deletion sweeps it. `own`: the folder of the files
-    /// goes too once it is empty. Returns those that went.
+    /// goes too once it is empty. Returns those that went, now or the last time, when it was cut off after that. The record
+    /// stays until the list has heard of it (`forget`).
     pub fn clean(&self, data: &Path, outcome: &Outcome, own: bool) -> BTreeSet<PathBuf> {
-        let mut went = BTreeSet::new();
         sweep_sides(&self.home, &self.hash, |index| outcome.sides.contains(&index));
         let mut by_folder: HashMap<&Path, Vec<PathBuf>> = HashMap::new();
         for file in self.files.iter().filter(|f| outcome.gone.contains_key(&f.index)) {
@@ -296,13 +300,25 @@ impl Record {
         for (folder, rels) in by_folder {
             disk::remove_empty_parents(folder, &rels);
         }
-        for folder in self.files.iter().map(|f| &f.folder).chain([&self.home]).filter(|_| own) {
-            // Never a link to one: that is somebody's.
-            if std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()) && std::fs::remove_dir(folder).is_ok() {
-                went.insert(folder.clone());
-            }
+        let is_absent = |folder: &Path| std::fs::symlink_metadata(folder).is_err_and(|e| paths::is_absent(&e));
+        let mut noted = self.clone();
+        let mut went: BTreeSet<PathBuf> = noted.emptied.iter().filter(|f| own && is_absent(f)).cloned().collect();
+        let folders: BTreeSet<&PathBuf> = self.files.iter().map(|f| &f.folder).chain([&self.home]).filter(|_| own).collect();
+        // Never a link to one: that is somebody's.
+        let is_plain = |folder: &Path| std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir());
+        let is_empty = |folder: &Path| std::fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none());
+        let empty: BTreeSet<PathBuf> =
+            folders.into_iter().filter(|f| is_plain(f) && is_empty(f)).cloned().collect();
+        if empty.is_empty() {
+            return went;
         }
-        self.forget(data);
+        noted.emptied.extend(empty.iter().cloned());
+        if let Err(e) = noted.save(data) {
+            // An empty folder that stays does no harm.
+            tracing::warn!("{e:#}");
+            return went;
+        }
+        went.extend(empty.into_iter().filter(|folder| std::fs::remove_dir(folder).is_ok()));
         went
     }
 

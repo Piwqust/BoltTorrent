@@ -23,6 +23,10 @@ pub(in crate::engine) enum At {
     AfterDelete,
     PiecesSaved,
     ListSaved,
+    /// The folder went, the list has not heard of it.
+    FolderWent,
+    /// It has, and the record is still there.
+    Counted,
     /// A deleted file has its own name again, the list still has it as deleted.
     BackOnDisk,
 }

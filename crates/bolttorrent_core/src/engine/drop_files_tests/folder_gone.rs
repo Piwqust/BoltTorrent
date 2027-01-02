@@ -185,6 +185,67 @@ async fn a_power_cut_before_the_folder_goes() {
     w.close().await;
 }
 
+/// The same once the folder is gone, before the list has heard of it, and before the record of the deletion went.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_power_cut_after_the_folder_went() {
+    for step in [At::FolderWent, At::Counted] {
+        let mut w = without_c().await;
+        w.copy_at(step, |_| ());
+        w.delete(&["a.bin", "b.bin"]).await.unwrap();
+        w.power_cut().await;
+        assert!(!w.home().exists(), "{step:?}");
+        assert!(record::path_of(&w.root().join("state"), &w.hash).exists(), "{step:?}: the record waits for the list");
+        w.open().await;
+        assert_eq!(w.here(), [0; 3], "{step:?}");
+        w.stands_empty().await;
+        w.close().await;
+    }
+}
+
+/// The list cannot be saved at that moment: the record stays, and what is done with the torrent next finishes it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_list_that_cannot_be_saved_keeps_the_record() {
+    let mut w = without_c().await;
+    let list = w.root().join("state").join("seeds.json");
+    let at = list.clone();
+    HOOKS.lock().push((
+        w.hash.clone(),
+        Arc::new(move |step| {
+            if step == At::FolderWent {
+                // Nothing can take the place of a folder with a file in it.
+                fs::rename(&at, at.with_extension("aside")).unwrap();
+                fs::create_dir(&at).unwrap();
+                fs::write(at.join("in the way"), b"x").unwrap();
+            }
+        }),
+    ));
+    w.delete(&["a.bin", "b.bin"]).await.unwrap_err();
+    HOOKS.lock().retain(|(hash, _)| *hash != w.hash);
+    assert!(!w.home().exists() && record::path_of(&w.sh().data_dir, &w.hash).exists());
+    fs::remove_dir_all(&list).unwrap();
+    fs::rename(list.with_extension("aside"), &list).unwrap();
+    // Any command of the kind finishes it first.
+    let _ = w.engine().file_deletion(&w.hash, vec![2]).await;
+    assert_eq!(w.here(), [0; 3]);
+    w.no_record();
+    w.close().await;
+}
+
+/// Cut off before the folder went, and its person renamed it meanwhile: what is in it is not taken for gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_renamed_after_a_power_cut_did_not_go() {
+    let mut w = World::new(PACK).await;
+    w.tick_files(&[]).await;
+    w.copy_at(At::ListSaved, |_| ());
+    w.delete(&["a.bin", "b.bin"]).await.unwrap();
+    w.power_cut().await;
+    fs::rename(w.home(), w.root().join("dl").join("Pack seen")).unwrap();
+    w.open().await;
+    assert_eq!(w.here()[2], 9000);
+    w.stands_empty().await;
+    w.close().await;
+}
+
 /// What else is done with such a torrent does not take its drive for away.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn other_commands_know_that_the_folder_went() {

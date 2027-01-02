@@ -478,6 +478,7 @@ impl Plan {
                 })
                 .collect::<anyhow::Result<_>>()?,
             back: false,
+            emptied: BTreeSet::new(),
         };
         let prepared = (|| {
             self.keep_shared(&record, &found, data)?;
@@ -929,18 +930,21 @@ impl Shared {
             work.not_there(&outcome, &went, &now)
         });
         match cleaned.await {
-            Ok(not_there) => self.count_no_more(&record.hash, &not_there).await,
+            Ok(not_there) => {
+                self.count_no_more(&record.hash, &not_there).await?;
+                record.forget(&self.data_dir);
+            }
             Err(e) => tracing::warn!("Could not clear up after a deletion of files: {e}"),
         }
         Ok(done)
     }
 
     /// Nothing of these files is on the disk: the list of one with no file chosen counts nothing of them (issue #215).
-    async fn count_no_more(&self, hash: &str, files: &BTreeSet<usize>) {
-        if files.is_empty() {
-            return;
-        }
-        let counted = async {
+    /// With an error the record of the deletion has to stay: this is done again from there.
+    async fn count_no_more(&self, hash: &str, files: &BTreeSet<usize>) -> anyhow::Result<()> {
+        #[cfg(test)]
+        tests::reached(hash, tests::At::FolderWent);
+        if !files.is_empty() {
             let meta = self.metainfo(hash)?;
             let forget = |seed: &mut Seed| {
                 if let Some(had) = &mut seed.before_none {
@@ -953,11 +957,11 @@ impl Shared {
                 }
                 Ok(())
             };
-            self.edit_seed(hash, forget).await
-        };
-        if let Err(e) = counted.await {
-            tracing::warn!("Could not note which files are not on the disk: {e:#}");
+            self.edit_seed(hash, forget).await?;
         }
+        #[cfg(test)]
+        tests::reached(hash, tests::At::Counted);
+        Ok(())
     }
 
     /// It has no file chosen, and a folder made for it: once that is empty it goes, as with a torrent that is removed.
@@ -1136,7 +1140,8 @@ impl Shared {
         self.commit_drop(record, &outcome).await?;
         let went = record.clean(&self.data_dir, &outcome, self.leaves_its_folder(&record.hash));
         let not_there = record.not_there(&outcome, &went, &self.seed(&record.hash)?);
-        self.count_no_more(&record.hash, &not_there).await;
+        self.count_no_more(&record.hash, &not_there).await?;
+        record.forget(&self.data_dir);
         Ok(())
     }
 
