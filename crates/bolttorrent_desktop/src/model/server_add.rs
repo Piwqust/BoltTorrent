@@ -325,7 +325,7 @@ impl AppModel {
     }
 
     /// The main server wants to be signed in to first: its page comes with the form, and what was
-    /// being added waits there.
+    /// being added waits there, until the server lets us in or the page is closed.
     pub fn sign_in_to_main(&mut self, cx: &mut Context<Self>) {
         self.put_by_server_add();
         self.close_all_dialogs(cx);

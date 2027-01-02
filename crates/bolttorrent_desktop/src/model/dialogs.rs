@@ -248,6 +248,10 @@ impl AppModel {
     /// The screen of a qBittorrent on another computer (`views::remote`).
     pub fn open_remote(&mut self, open: bool, cx: &mut Context<Self>) {
         self.dialogs.remote_open = open;
+        if !open {
+            // What waited there for a sign-in is asked about again: out of sight it would be forgotten.
+            self.take_unsent(cx);
+        }
         cx.notify();
     }
 

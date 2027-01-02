@@ -995,6 +995,31 @@ fn a_plain_file_is_downloaded_here_whatever_tab_was_open(cx: &mut TestAppContext
     assert_eq!(w.read(|m| m.adding.gate.as_ref().map(|g| g.kind)), Some(Kind::Intake), "Air cannot take it");
 }
 
+#[gpui_kit::test]
+fn what_waits_for_a_sign_in_comes_back_when_the_page_is_closed(cx: &mut TestAppContext) {
+    for by_key in [false, true] {
+        let (mut w, _) = on_main(cx, Look::Tablo, Prefs::default(), |d| *d.failing.lock() = Some(RemoteFault::WrongLogin));
+        w.opened_outside(&[MAGNET_A]);
+        w.click_at("rq-add-ok");
+        w.frames(3);
+        w.click_at("rq-add-sign-in");
+        w.frames(3);
+        assert!(w.drawn("rq-unsent") && !w.drawn("rq-add-ok"));
+        if by_key {
+            w.update_model(|m, cx| assert!(m.close_top_dialog(cx)));
+        } else {
+            w.click_at("rq-back");
+        }
+        w.frames(3);
+        assert!(w.drawn("rq-add-ok") && !w.drawn("remote-page"));
+        assert_eq!(w.in_dialog(), [MAGNET_A]);
+        // Given up, nothing of it holds an update back.
+        w.click_at("rq-add-cancel");
+        w.frames(3);
+        assert!(w.for_main().is_empty() && w.read(|m| m.main.unsent.is_empty() && !m.open_over_main()));
+    }
+}
+
 /// One link through all that can come between: it is in one place at every moment, and is sent once.
 #[gpui_kit::test]
 fn a_link_for_the_main_server_is_never_lost_and_never_sent_twice(cx: &mut TestAppContext) {
