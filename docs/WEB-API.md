@@ -35,6 +35,8 @@ Both the Web UI and the local API are off until you switch them on, in **Setting
 - In a torrent's details, **Trackers** adds trackers, changes an address and removes one. To give trackers to several torrents, select
   them and choose **Add trackers…** in the menu. An address is shown without your personal key until you change it. For new downloads the page's **Settings** have a list of
   their own, **Add these trackers to new downloads**
+- Files from ordinary links stand in the page's list among the torrents, with the site they come from. **Add** takes such a link as well, on a server too, and a file that is
+  stopped or failing has **Use a new link…** in its details and its menu
 - The page of its own can be replaced by another web UI for qBittorrent, such as VueTorrent (**Alternative Web UI**)
 - There are also: no sign-in for this computer or for chosen subnets, a reverse proxy, CSRF and `Host` checks, extra HTTP
   headers, forwarding the port on the router, a dynamic DNS name

@@ -126,7 +126,7 @@ function page(torrents, opts) {
   const server = {
     status: {}, down: false,
     prefs: { locale: "en", save_path: "D:\\Downloads", max_active_downloads: 3, max_ratio_enabled: true, max_ratio: 1.25, web_ui_username: "admin", ...o1.prefs },
-    torrents, look: o1.look || {}, state: {},
+    torrents, look: o1.look || {}, state: {}, direct: o1.direct || [],
   };
   const answer = (url) => {
     // `words?lang=hu`: a language the page itself does not have.
@@ -140,6 +140,7 @@ function page(torrents, opts) {
     if (name === "sync/maindata") {
       return [200, JSON.parse(JSON.stringify({ rid: 1, full_update: true, torrents: server.torrents, categories: { films: {}, tv: {} }, tags: ["a", "b", "c"], server_state: server.state }))];
     }
+    if (name === "direct/list") return [200, JSON.parse(JSON.stringify(server.direct))];
     if (name === "torrents/files") return [200, server.files || []];
     if (name === "torrents/trackers") return [200, server.trackers || []];
     if (name.startsWith("torrents/properties") || name.startsWith("transfer/") || name.startsWith("sync/")) return [200, {}];
@@ -200,6 +201,8 @@ function page(torrents, opts) {
 
 const torrent = (name, more) => ({ name, state: "stalledUP", progress: 1, size: 1, ratio: 0, uploaded: 0, dlspeed: 0, upspeed: 0, eta: 8640000, tags: "", category: "", added_on: 1, ...more });
 const three = () => ({ h1: torrent("One", { tags: "a, b" }), h2: torrent("Two", { tags: "a, c", category: "tv" }), h3: torrent("Other", { tags: "a" }) });
+// As `direct/list` tells of a file from a link.
+const fromLink = (id, more) => ({ id, name: `${id}.iso`, host: "files.example", folder: "D:\\Downloads", category: null, tags: [], state: "downloading", stop_reason: "", error: null, retry: null, size: 4e6, downloaded: 1e6, progress: 0.25, speed: 2e5, eta: 15, connections: 1, resumes: true, added_on: 1, completion_on: null, ...more });
 const nb = (s) => s.replaceAll("\u00a0", " ");
 
 const TABLES = "Object.values(TABLES)";
@@ -248,7 +251,10 @@ const checks = {
         6: torrent("006", { hash: "6", state: "stoppedDL", stop_reason: "low_disk", progress: 0.5, added_on: 0 }),
         7: torrent("007", { hash: "7", state: "uploading", upspeed: 9000, added_on: 0 }),
         8: torrent("008", { hash: "8", state: "missingFiles", added_on: 0 }),
-      }, { prefs: { save_path: "/1", bolttorrent_one_time_password: true, web_ui_username: "0" }, stored: { "bt-look": look }, phone });
+      }, { direct: [
+        fromLink("21", { connections: 4, tags: ["7"] }), fromLink("22", { state: "retrying", retry: { in: 18, tries: 2, reason: "The connection broke" }, speed: 0, eta: null }), fromLink("23", { state: "error", error: "The server refused the file (HTTP 403). The link may have expired or need a sign-in", size: null, progress: null, resumes: false }),
+        fromLink("24", { state: "done", progress: 1, downloaded: 4e6, completion_on: 2 }), fromLink("25", { state: "waiting_network" }), fromLink("26", { state: "queued" }), fromLink("27", { state: "paused", stop_reason: "low_disk" }), fromLink("28", { state: "retrying", retry: { in: 0, tries: 2, reason: "9" } }),
+      ].map((f) => ({ ...f, name: f.id, host: "0", folder: "/1", added_on: 0 })), prefs: { save_path: "/1", bolttorrent_one_time_password: true, web_ui_username: "0" }, stored: { "bt-look": look }, phone });
       await p.settle();
       p.server.files = [{ index: 0, name: "1/2", size: 5, progress: 0.5, priority: 6, bolttorrent_check: "waiting" }, { index: 1, name: "3", size: 5, progress: 1, priority: 0 }];
       p.server.answers = {
@@ -263,7 +269,7 @@ const checks = {
       }
       lang = "zz"; layout(); S.server.connection_status = "firewalled"; S.server.dl_rate_limit = 5000`);
       // Not words, and the names the server gave (`page`).
-      const names = ["Verdana", "udp://tracker.example.org:1337/announce", "BoltTorrent", "IP", "DHT:", "UPnP, NAT-PMP", "films", "tv", "a", "b", "c", "10.0.0.2:8080", "Esc", "Delete"];
+      const names = ["Verdana", "udp://tracker.example.org:1337/announce", "BoltTorrent", "IP", "DHT:", "UPnP, NAT-PMP", "https://…", "films", "tv", "a", "b", "c", "10.0.0.2:8080", "Esc", "Delete"];
       const looked = (where) => {
         // A date's own words come from the browser, in the language it is given.
         const texts = (e) => (e instanceof Text ? [e.text] : [e.attrs.placeholder, e.attrs.title, e.attrs["aria-label"], e.attrs["data-tip"], ...e.kids.flatMap(texts)]);
@@ -277,11 +283,13 @@ const checks = {
       for (const tab of ["general", "trackers", "peers", "files"]) {
         p.js(`S.tab = "${tab}"`); p.choose("1"); await p.settle(); looked(tab);
       }
+      for (const id of [21, 22, 23, 24, 25, 26, 27, 28]) { p.choose(String(id)); await p.settle(); looked(`file ${id}`); }
+      p.choose("21", "1"); looked("both kinds");
       for (const kind of ["zero", "none"]) { p.js(kind === "none" ? "S.query = '0000'; render(true)" : "S.all = []; render(true)"); looked(kind); p.js("S.query = ''; S.all = Object.values(S.torrents); render(true)"); }
       for (const f of functions) {
         for (const chosen of [["1"], ["1", "2"]]) {
           p.choose(...chosen);
-          p.js(`{ const at = V.shell.querySelector("button"), many = chosen(); ({ renameFileDialog: () => renameFileDialog("1", "1/2"), trackerDialog: () => trackerDialog("1", { url: "1", bolttorrent_masked_url: "2" }), moreMenu: () => moreMenu(at, many), speedMenu: () => speedMenu(at), labelMenu: () => labelMenu(at), sortMenu: () => sortMenu(at) }[${JSON.stringify(f)}] || (() => ${f}()))(); }`);
+          p.js(`{ const at = V.shell.querySelector("button"), many = chosen(); ({ renameFileDialog: () => renameFileDialog("1", "1/2"), newLinkDialog: () => newLinkDialog(S.files["23"]), trackerDialog: () => trackerDialog("1", { url: "1", bolttorrent_masked_url: "2" }), moreMenu: () => moreMenu(at, many), speedMenu: () => speedMenu(at), labelMenu: () => labelMenu(at), sortMenu: () => sortMenu(at) }[${JSON.stringify(f)}] || (() => ${f}()))(); }`);
           await p.settle();
           const over = p.dialog() || p.menu();
           assert.ok(over, `${f} opens something`);
@@ -531,6 +539,105 @@ const checks = {
     p.server.trackers = rows(1, 7); await p.tick();
     assert.notEqual(bin(), was);
     assert.equal(p.js("document.activeElement"), bin());
+  },
+
+  async "files from links stand in the list, and no call for torrents is asked for one"() {
+    const p = page(three(), { direct: [fromLink("f1"), fromLink("f2", { state: "done", progress: 1, downloaded: 4e6, speed: 0 }), fromLink("f3", { state: "error", error: "No file (HTTP 404)", size: null, progress: null, speed: 0 })] });
+    await p.settle();
+    let rows = p.rows();
+    assert.deepEqual([rows["f1.iso"].progress, rows["f1.iso"].state, rows["f2.iso"].state, rows["f3.iso"].size], ["25.0 %", "Downloading", "Downloaded", ""]);
+    assert.equal(rows["f1.iso"].ratio, rows["f3.iso"].size, "it has no ratio");
+    const counts = p.side();
+    assert.deepEqual([counts.All, counts.Downloading, counts.Completed, counts.Seeding, counts.Errors], ["6", "1", "4", "3", "1"]);
+    assert.match(nb(p.body.querySelector(".status").textContent), /Torrents:3/, "they are no torrents");
+    const calls = (from) => p.calls.slice(from), ids = (c) => c.ids || c.hashes;
+    // Both kinds at once: each by its own call, and what is whole is left alone.
+    p.choose("h1", "f1", "f2");
+    let at = p.calls.length;
+    await p.click("Pause");
+    assert.deepEqual(calls(at).sort(), [["direct/pause", { ids: "f1" }], ["torrents/stop", { hashes: "h1" }]]);
+    p.choose("h1", "f1");
+    at = p.calls.length;
+    await p.click("Remove…");
+    assert.match(nb(p.dialog().textContent), /Remove 2 downloads\?/);
+    const box = p.dialog().querySelector("input"); box.checked = true; await fire(box, "change");
+    await p.submit(p.dialog()); await p.wait(300);
+    assert.deepEqual(calls(at).sort(), [["direct/remove", { ids: "f1", deleteFiles: "true" }], ["torrents/delete", { hashes: "h1", deleteFiles: "true" }]]);
+    // One that failed is asked for again. Its menu has nothing of a torrent's.
+    p.choose("f3");
+    at = p.calls.length;
+    await p.click("Resume");
+    assert.deepEqual(calls(at), [["direct/resume", { ids: "f3" }]]);
+    p.js(`moreMenu(V.more, chosen())`);
+    assert.deepEqual(p.menu().querySelectorAll(".mi").map((b) => b.children[1].textContent), ["Resume", "Use a new link…", "Remove…"]);
+    p.js("unpop()");
+    assert.ok(!p.body.querySelectorAll("[role=tab]").some((b) => /Trackers|Peers|Files/.test(b.textContent)), "it has none of these");
+    assert.match(p.body.querySelector(".pane").textContent, /files\.example/);
+    p.choose("f2");
+    assert.ok(p.js("V.go.disabled && V.stop.disabled"), "a whole one has nothing to pause");
+    // Gone on the server: gone here, and no longer chosen.
+    p.server.direct = [];
+    await p.tick();
+    rows = p.rows();
+    assert.deepEqual([Object.keys(rows).sort(), p.js("S.sel.size")], [["One", "Other", "Two"], 0]);
+    // An answer that did not come takes nothing away.
+    p.server.direct = [fromLink("f4")]; await p.tick();
+    p.server.status = { "direct/list": 500 }; await p.tick();
+    assert.ok(p.rows()["f4.iso"]);
+    assert.ok(p.calls.every(([c, data]) => c.startsWith("direct/") || !/\bf\d/.test(ids(data) || "")), "no call for torrents had one");
+  },
+
+  async "a new link goes on at once when it is the same file, and asks when it is not"() {
+    const p = page(three(), { direct: [fromLink("f1", { state: "error", error: "HTTP 403", speed: 0 })] });
+    await p.settle();
+    const open = async (look) => {
+      p.server.answers = { "direct/checkLink": { host: "h", size: 4e6, had: 4e6, here: 1e6, goes_on: true, sure: true, fits: "same", ...look } };
+      p.choose("f1");
+      await p.click("Use a new link…");
+      const d = p.dialog(), box = d.querySelector("textarea");
+      box.value = "https://h/new?key=1"; await fire(box, "input");
+      const at = p.calls.length;
+      await p.submit(d);
+      return [d, () => p.calls.slice(at).filter(([c]) => c.startsWith("direct/"))];
+    };
+    const sent = { id: "f1", link: "https://h/new?key=1" };
+    let [d, calls] = await open({});
+    assert.deepEqual(calls(), [["direct/checkLink", sent], ["direct/useLink", { ...sent, seen: "same", startOver: "false" }]]);
+    await p.wait(300);
+    // Another date: both ways stand there, and neither was taken.
+    [d, calls] = await open({ fits: "other_date", sure: false });
+    assert.deepEqual(calls().map(([c]) => c), ["direct/checkLink"]);
+    assert.match(d.textContent, /another date/);
+    assert.ok(!p.button("Start over").hidden);
+    await p.click("Go on anyway");
+    assert.deepEqual(calls().at(-1), ["direct/useLink", { ...sent, seen: "other_date", startOver: "false" }]);
+    await p.wait(300);
+    // Another file: only from its beginning.
+    [d, calls] = await open({ fits: "other_size", size: 4000001, sure: false, goes_on: false });
+    assert.match(d.textContent, /4,000,001 bytes, and yours is 4,000,000 bytes/);
+    assert.ok(!p.button("Use this link") && !p.button("Go on anyway"));
+    await p.click("Start over");
+    assert.deepEqual(calls().at(-1), ["direct/useLink", { ...sent, seen: "other_size", startOver: "true" }]);
+    await p.wait(300);
+    // Another link in the box is another question.
+    [d, calls] = await open({ fits: "unknown", sure: false, size: null });
+    const box = d.querySelector("textarea"); box.value = "https://h/third"; await fire(box, "input");
+    assert.ok(p.button("Use this link") && !p.button("Go on anyway"));
+  },
+
+  async "a link may give a file, and the page says that it takes one"() {
+    const p = page(three());
+    await p.settle();
+    for (const [links, said] of [["https://files.example/a.iso", /comes into the list/], ["magnet:?xt=urn:btih:aa", /Added: 1.torrent/]]) {
+      await p.click("Add torrent");
+      const d = p.dialog(), box = d.querySelector("textarea");
+      box.value = links; await fire(box, "input");
+      await p.submit(d);
+      const [, data] = p.calls.filter(([c]) => c === "torrents/add").at(-1);
+      assert.deepEqual([data.urls, data.bolttorrent_files], [links, "true"]);
+      assert.match(p.body.querySelector(".toast").textContent, said);
+      await p.wait(300);
+    }
   },
 
   async "the folder is sent only when it is another one"() {

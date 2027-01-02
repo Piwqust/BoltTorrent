@@ -27,6 +27,9 @@ const SIZES = { wide: [1366, 820], small: [960, 640], phone: [360, 740] };
 const VIEWS = {
   list: { view: "list" }, ...Object.fromEntries(TABS.map((k) => [k, { view: "list", tab: k }])), several: { view: "list", several: true },
   ...Object.fromEntries(OPENS.map((f) => [f, { view: "list", open: f }])),
+  // Files from links among the torrents: the details of one that runs and of one that failed, and what another link gives.
+  links: { view: "links" }, "links-runs": { view: "links", link: "raspios" }, "links-failed": { view: "links", link: "old-drivers" },
+  ...Object.fromEntries(["", "other_date", "other_size"].map((fits) => [`links-new${fits && `-${fits}`}`, { view: "links", link: "old-drivers", newLink: fits ? `https://mirror.example.org/${fits}?sign=3` : " " }])),
   // The settings are longer than any window: what lies below, a screen at a time.
   ...Object.fromEntries([2, 3, 4, 5, 6, 7].map((n) => [`settingsDialog-${n}`, { view: "list", open: "settingsDialog", page: n - 1 }])),
   startup: { view: "startup" }, onetime: { view: "onetime" }, empty: { view: "empty" }, door: { view: "door" }, refused: { view: "refused" }, lost: { view: "list", lost: true }, nothing: { view: "list", query: "zzz" }, failed: { view: "list", failed: true },
@@ -49,6 +52,16 @@ async function look(job) {
   await until(() => document.querySelector(asked ? ".door" : job.view === "empty" ? ".none" : ".row, .trow"), "the page");
   await document.fonts.ready;
   const one = () => S.all.find((x) => x.name.startsWith("Kdenlive")).hash;
+  if (job.link) {
+    const x = S.all.find((o) => o.name.startsWith(job.link));
+    S.sel = new Set([x.hash]); S.open = true; render(true);
+    if (job.newLink) {
+      window.eval("newLinkDialog")(x);
+      const d = document.querySelector("dialog[open]"), box = d.querySelector("textarea"), was = d.querySelector(".dbody p").textContent;
+      box.value = job.newLink.trim();
+      if (box.value) { box.dispatchEvent(new Event("input", { bubbles: true })); d.querySelector("form").requestSubmit(); await until(() => !d.querySelector(".dfoot [type=submit]").disabled && d.querySelector(".dbody p").textContent !== was, "what the link gives"); }
+    }
+  }
   if (job.tab || job.open) { S.tab = job.tab || "general"; S.sel = new Set([one()]); S.open = Boolean(job.tab) || job.size !== "phone"; render(true); if (S.open) await until(() => D.data[S.tab], "the details"); }
   if (job.several || ["removeDialog", "categoryDialog", "tagsDialog", "trackersDialog"].includes(job.open)) { S.sel = new Set(S.all.map((x) => x.hash)); S.open = job.size !== "phone"; S.many = !S.open; render(true); }
   if (job.lost) { S.trouble = window.eval("t")("lost"); clearTimeout(S.timer); render(true); }
@@ -56,7 +69,7 @@ async function look(job) {
   if (job.query) { S.query = V.query.value = job.query; render(true); }
   if (job.open) {
     const at = job.open === "speedMenu" ? V.gauge : V.shell.querySelector(".bar1").lastElementChild, call = window.eval(job.open);
-    const args = { renameFileDialog: [one(), "Kdenlive, editing lessons/01 part 1.mkv"], trackerDialog: [one(), { url: "https://tracker.example.org/announce?key=6fd1c2a9", bolttorrent_masked_url: "https://tracker.example.org/announce?…" }], moreMenu: [at, chosen()], speedMenu: [at], labelMenu: [at], sortMenu: [at] }[job.open] || [];
+    const args = { newLinkDialog: [{ ...S.all[0], file: {} }], renameFileDialog: [one(), "Kdenlive, editing lessons/01 part 1.mkv"], trackerDialog: [one(), { url: "https://tracker.example.org/announce?key=6fd1c2a9", bolttorrent_masked_url: "https://tracker.example.org/announce?…" }], moreMenu: [at, chosen()], speedMenu: [at], labelMenu: [at], sortMenu: [at] }[job.open] || [];
     call(...args);
     await until(() => document.querySelector("dialog[open], .pop"), job.open);
     for (const d of document.querySelectorAll("details")) d.open = true;

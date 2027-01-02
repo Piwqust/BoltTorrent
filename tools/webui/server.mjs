@@ -45,6 +45,18 @@ function torrents(many) {
   const all = many ? Array.from({ length: many }, (_, i) => ({ ...l[i % 16], name: i < 16 ? l[i].name : `${l[i % 16].name} · ${i}` })) : l;
   return Object.fromEntries(all.map((x, i) => [HASH(i), { ...x, amount_left: Math.round(x.size * (1 - x.progress)) }]));
 }
+// Files from links (direct/list), in every state they have.
+function links() {
+  const n = now(), one = (i, name, x) => ({ id: HASH(700 + i), name, host: "releases.example.org", folder: "D:\\Downloads", category: null, tags: [], state: "downloading", stop_reason: "", error: null, retry: null, size: GB, downloaded: 0, progress: 0, speed: 0, eta: null, connections: 1, resumes: true, added_on: n - 1800, completion_on: null, ...x });
+  const l = [
+    one(0, "raspios-trixie-arm64.img.xz", { size: 1.2 * GB, downloaded: 0.5 * GB, speed: 9.4 * MB, eta: 76, connections: 4, category: "Linux" }),
+    one(1, "old-drivers.zip", { host: "archive.example.com", state: "error", error: "The server refused the file (HTTP 403). The link may have expired or need a sign-in", size: 210 * MB, downloaded: 25 * MB }),
+    one(2, "backup-2026-12-20.tar.zst", { host: "files.example.net", size: null, downloaded: 734 * MB, speed: 3.1 * MB, resumes: false }),
+    one(3, "maps-europe.7z", { host: "tiles.example.org", state: "retrying", retry: { in: 18, tries: 3, reason: "The connection ended before the file did" }, size: 9.8 * GB, downloaded: 2.6 * GB }),
+    one(4, "field-guide-to-birds.pdf", { host: "library.example.org", state: "done", size: 88 * MB, downloaded: 88 * MB, completion_on: n - 600, tags: ["work"] }),
+  ];
+  return l.map((d) => ({ ...d, progress: d.size ? d.downloaded / d.size : null }));
+}
 const SERIES = /Kdenlive|Sintel|Blender|MIT|Moby|Photo/;
 
 function world(lang, view) {
@@ -53,6 +65,7 @@ function world(lang, view) {
     lang, view, signed: !["login", "door"].includes(view), rid: 0, files: {}, trackers: {}, limits: { dl_limit: 0, up_limit: 0, alt_dl_limit: 2048 * KB, alt_up_limit: 512 * KB }, quiet: false,
     torrents: view === "empty" ? {} : torrents(many), categories: { Linux: {}, "Films and series": { ratio_limit: 2 } }, tags: ["iso", "private", "work"], calls: [],
     vpn: vpnsOf(),
+    links: view === "links" ? links() : [],
     webList: { trackers: 20, age: 7500, error: null },
     prefs: { locale: lang, save_path: "D:\\Downloads", max_active_downloads: 3, max_ratio_enabled: true, max_ratio: 2, listen_port: 51413, dht: true, lsd: true, upnp: true, add_stopped_enabled: false, add_trackers_enabled: true, add_trackers: "udp://open.example.net:1337/announce\n\nhttps://backup.example.org/announce", add_trackers_from_url_enabled: true, add_trackers_url: "https://lists.example.org/trackers_best.txt", web_ui_username: "admin", bolttorrent_one_time_password: view === "onetime" },
   };
@@ -93,6 +106,7 @@ const READS = {
   "app/trackerList": (w) => w.webList,
   "app/windowLook": () => ({ tablo_dark: "graphite", tablo_light: "chalk", tablo_accent: "#e4f21a" }),
   "sync/maindata": (w) => ({ rid: ++w.rid, full_update: true, torrents: w.torrents, categories: w.categories, tags: w.tags, server_state: state(w) }),
+  "direct/list": (w) => w.links,
   "torrents/properties": (w, q) => { const x = w.torrents[q.get("hash")]; return x && { save_path: `${x.save_path}\\${x.name}`, total_size: x.size, pieces_have: Math.round(x.size * x.progress / 4 / MB), pieces_num: Math.round(x.size / 4 / MB), piece_size: 4 * MB, total_uploaded: x.uploaded, total_downloaded: x.size * x.progress, share_ratio: x.ratio, creation_date: now() - 400 * DAY, comment: "https://example.org/about" }; },
   "torrents/trackers": (w, q) => trackersOf(w, q.get("hash")),
   "torrents/files": (w, q) => w.torrents[q.get("hash")] && filesOf(w, q.get("hash")),
@@ -101,6 +115,7 @@ const READS = {
   "transfer/speedHistory": () => ({ step: 15, down: Array.from({ length: 120 }, (_, i) => (i < 24 ? 3e5 : 6e6 + 2.2e6 * Math.sin(i / 5) * Math.cos(i / 11))), up: Array.from({ length: 120 }, (_, i) => 4e6 + 1.6e6 * Math.sin(i / 7 + 2)) }),
 };
 const each = (w, p, f) => { for (const h of (p.get("hashes") || p.get("hash") || "").split("|")) if (w.torrents[h]) f(w.torrents[h], h); };
+const linked = (w, p, f) => { for (const x of w.links) if (p.get("ids").split("|").includes(x.id)) f(x); };
 const words = (p) => (p.get("tags") || "").split(",").filter(Boolean);
 const WRITES = {
   "auth/login": (w, p) => { if (p.get("password") !== "right-one") return null; w.signed = true; return "Ok."; },
@@ -121,6 +136,11 @@ const WRITES = {
   "torrents/removeTrackers": (w, p) => each(w, p, (x, h) => { w.trackers[h] = trackersOf(w, h).filter((r) => !p.get("urls").split("|").includes(r.url)); }),
   "torrents/searchDht": (w, p) => Object.fromEntries(p.get("hashes").split("|").map((h) => [h, { result: "too_soon", wait_secs: 9 }])),
   "torrents/add": (w, p) => { const name = decodeURIComponent((p.get("urls") || "").match(/dn=([^&\n]+)/)?.[1] || "New torrent").replaceAll("+", " "), stop = p.get("stopped") === "true", i = Object.keys(w.torrents).length + 100; w.torrents[HASH(i)] = { ...Object.values(torrents())[1], name, category: p.get("category") || "", tags: "", state: stop ? "stoppedDL" : "downloading", stop_reason: stop ? "user" : "", progress: 0.001, dlspeed: stop ? 0 : 3.4 * MB, eta: 930, added_on: now() }; },
+  "direct/pause": (w, p) => linked(w, p, (x) => { Object.assign(x, { state: "paused", stop_reason: "user", speed: 0, eta: null, retry: null }); }),
+  "direct/resume": (w, p) => linked(w, p, (x) => { Object.assign(x, { state: "downloading", stop_reason: "", speed: 4 * MB, eta: 300, error: null, retry: null }); }),
+  "direct/remove": (w, p) => { w.links = w.links.filter((x) => !p.get("ids").split("|").includes(x.id)); },
+  "direct/checkLink": (w, p) => { const x = w.links.find((o) => o.id === p.get("id")), fits = ["other_date", "other_size", "unknown"].find((f) => p.get("link").includes(f)) || "same"; return { host: "mirror.example.org", size: fits === "other_size" ? x.size * 2 : x.size, had: x.size, here: x.downloaded, fits, goes_on: fits !== "other_size", sure: fits === "same" }; },
+  "direct/useLink": (w, p) => linked(w, new URLSearchParams({ ids: p.get("id") }), (x) => { Object.assign(x, { state: "downloading", speed: 4 * MB, eta: 300, error: null, retry: null, host: "mirror.example.org" }); }),
   "app/setPreferences": (w, p) => { const j = JSON.parse(p.get("json")); Object.assign(w.prefs, j); if (j.web_ui_password || j.web_ui_username) w.signed = false; delete w.prefs.web_ui_password; },
   "app/loadTrackerList": (w) => { w.webList = { trackers: 21, age: 0, error: null }; return { trackers: 21 }; },
   "app/vpnUse": (w, p) => { w.vpnWas = structuredClone(w.vpn); through(w.vpn, p.get("way")); },

@@ -62,8 +62,8 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
   half of the slowest part left
 - When its link expires half way, **Use a new link…** in its menu takes a fresh one and goes on with what is on the disk. A link to another file says so first
 - It uses the same adapter, proxy and download limit as your downloads
-- The finished file stays in the folder you chose. The Web UI, the local API and RSS rules know torrents only and do not
-  see these files
+- The finished file stays in the folder you chose. The Web UI shows these files in its list, adds them and gives them a new link. RSS rules, the local API and programs
+  such as Sonarr know torrents only and do not see them
 - A link to a web page does not pass for a torrent: the add dialog says what it is and opens the page
 
 ## While it downloads

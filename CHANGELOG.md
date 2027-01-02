@@ -47,6 +47,8 @@ items into the signed update file. -->
   your other torrents, links and system files are never offered, and nothing is ticked beforehand, because some of the files may be yours
 - Web API: files from links that are not torrents can be listed, added, paused, resumed and removed, and given a new link, with calls of their own (`direct/list`, `direct/add`
   and others, in docs/WEB-API.md). Sonarr, Radarr and other programs for qBittorrent still see torrents only
+- The Web UI shows files from links among the torrents, with pause, resume, remove and **Use a new link…**. **Add torrent** takes a link to any file, so a server or a computer
+  you left at home can download it for you
 
 ## 2.9.5 — 2027-01-01
 
