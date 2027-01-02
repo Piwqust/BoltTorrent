@@ -443,6 +443,8 @@ pub(super) async fn supervise(sh: Arc<Shared>) {
                             sh.save_trend();
                             sh.save_peers(false);
                             crate::memory::give_back();
+                            // Last: its file may be on a drive of another computer that does not answer.
+                            sh.look_at_blocklist_file();
                         });
                     }
                 }

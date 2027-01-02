@@ -177,3 +177,29 @@ fn all_are_unbanned_at_once_and_back(cx: &mut TestAppContext) {
         w.undo_until("all are banned again", |w| banned(w) == before);
     }
 }
+
+/// Issue #225: "Load again" beside the blocklist says what came of it; there is none without a list.
+#[gpui_kit::test]
+fn the_blocklist_is_loaded_again_at_a_press(cx: &mut TestAppContext) {
+    for look in [Look::Classic, Look::Tablo] {
+        let mut w = on_privacy(cx, look);
+        assert!(!w.drawn("set-list-again"), "there is no list");
+        for (list, said, count) in [
+            ("C:\\Lists\\list.p2p", "312 518 ranges", 312_518),
+            ("C:\\Lists\\missing.p2p", "the one from before stays in force", 312_406),
+        ] {
+            w.update_model(|m, cx| {
+                let _ = m.save_engine_options("list", |o| o.blocklist = Some(list.to_owned()), cx);
+            });
+            w.tick_until("the list is there", |w| {
+                w.drawn("set-list-again") && w.read(|m| m.snap.as_ref().unwrap().settings.blocklist.as_deref() == Some(list))
+            });
+            w.scroll_to("set-list-again");
+            w.click_at("set-list-again");
+            w.tick_until("it says what came of it", |w| {
+                w.read(|m| m.toaster.toasts.iter().any(|t| t.text.replace('\u{a0}', " ").replace(',', " ").contains(said)))
+            });
+            assert_eq!(w.read(|m| m.snap.as_ref().unwrap().settings.blocklist_count), count, "{look:?}");
+        }
+    }
+}

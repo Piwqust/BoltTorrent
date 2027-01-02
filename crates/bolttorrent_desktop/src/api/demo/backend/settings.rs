@@ -45,6 +45,20 @@ impl SettingsApi for DemoCalls {
         })
     }
 
+    /// A list named "missing" does not load, as a file that is gone.
+    fn reload_blocklist(&self) -> Call<u64> {
+        self.now(|s| {
+            let source = s.settings.blocklist.clone().unwrap_or_default();
+            anyhow::ensure!(
+                !source.contains("missing"),
+                "Could not load the blocklist from {source}: error reading {source}. Check the address or the file"
+            );
+            s.settings.blocklist_count = 312_518;
+            s.emit();
+            Ok(s.settings.blocklist_count)
+        })
+    }
+
     fn set_engine_behaviour(&self, behaviour: EngineBehaviour) -> Call<()> {
         self.demo_engine_behaviour(behaviour)
     }

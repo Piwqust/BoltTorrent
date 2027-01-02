@@ -21,6 +21,8 @@ pub trait SettingsApi: Send + Sync + 'static {
     fn associations(&self) -> Call<Associations>;
     fn set_associations(&self, a: Associations) -> Call<()>;
     fn set_engine_options(&self, o: EngineOptions) -> Call<()>;
+    /// Loads the IP blocklist again from its address or file: how many ranges it has now.
+    fn reload_blocklist(&self) -> Call<u64>;
     /// Start paused, Mark-of-the-Web, peer timeouts and DHT entry points.
     fn set_engine_behaviour(&self, behaviour: EngineBehaviour) -> Call<()>;
     /// Replaces the adding options; the engine keeps the download folder of automatic mode.

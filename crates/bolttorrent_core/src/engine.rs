@@ -453,6 +453,10 @@ struct Shared {
     blocklist: Mutex<Option<(String, Arc<IpRanges>)>>,
     /// Told when saved options name another list, or none (`blocklist.rs`).
     blocklist_changed: tokio::sync::Notify,
+    /// Told when the file of the list was written since it was read.
+    blocklist_stale: tokio::sync::Notify,
+    /// The file the list was read from and how it was then; None for one from the network.
+    blocklist_read: Mutex<Option<(String, blocklist::Stamp)>>,
     /// One change of the engine options at a time, the blocklist download included; kept apart
     /// from `op_lock` so a slow blocklist never holds up the kill switch.
     options_lock: tokio::sync::Mutex<()>,
@@ -666,6 +670,8 @@ impl Engine {
             moving_soon: Mutex::new(Vec::new()),
             blocklist: Mutex::new(None),
             blocklist_changed: tokio::sync::Notify::new(),
+            blocklist_stale: tokio::sync::Notify::new(),
+            blocklist_read: Mutex::new(None),
             options_lock: tokio::sync::Mutex::new(()),
             udp_skipped: Mutex::new(HashSet::new()),
             retracker_skipped: Mutex::new(HashSet::new()),

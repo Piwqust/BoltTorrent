@@ -48,6 +48,8 @@ pub(super) struct NetPage {
     pub(super) ban_lines: Lines,
     /// What the search under way looks for: of a long list only the addresses that hold it are given to it.
     pub(super) asked: Vec<Ask>,
+    /// The IP blocklist is being loaded again.
+    pub(super) list_loads: bool,
     _list_sub: Option<Subscription>,
 }
 

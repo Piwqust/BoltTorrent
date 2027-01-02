@@ -4,7 +4,8 @@
 use bolttorrent_core::netx::bans_file;
 use gpui_kit::{
     AppContext as _, AsyncApp, ClipboardItem, Context, Div, Focusable as _, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
+    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::{Key, SettingsView, category_rules::rules_line, defaults, fields::same_path, fmt_num, help::Term, ui};
@@ -15,6 +16,7 @@ use crate::{
     model::Lane,
     theme::Palette,
     views::{
+        after::After as _,
         dialogs::{downloads_dir, leaf},
         list::viewport::line_key,
     },
@@ -93,11 +95,16 @@ impl SettingsView {
                     )
                 });
             }));
+        let loads = self.net.list_loads;
+        let again = s.blocklist.is_some().then(|| {
+            ui::button_if("set-list-again", Some("refresh-cw"), L("Load again", "Загрузить заново"), !loads, p)
+                .when(!loads, |b| b.on_click(cx.listener(|this, _, _, cx| this.load_list_again(cx))))
+        });
         let blocklist = ui::Row::new("set-blocklist", list_title)
             .hint(list_hint)
             .warn(list_warn)
             .error(list_error.clone())
-            .keywords("blocklist ip filter p2p dat чёрный список фильтр")
+            .keywords("blocklist ip filter p2p dat reload load again refresh чёрный список фильтр перезагрузить обновить заново")
             .help(Term::Blocklist)
             .focus_on_label(list_focus.clone())
             .wide()
@@ -113,7 +120,8 @@ impl SettingsView {
                         None,
                         p,
                     ))
-                    .child(file_btn),
+                    .child(file_btn)
+                    .children(again),
             )
             .changed(
                 s.blocklist != d.blocklist,
@@ -207,6 +215,35 @@ impl SettingsView {
             .child(intake.build(p))
             .child(lists.build(p))
             .child(banned.build(p))
+    }
+
+    /// «Загрузить заново»: says how many ranges the list has now, or why the one from before stays.
+    fn load_list_again(&mut self, cx: &mut Context<Self>) {
+        self.net.list_loads = true;
+        let call = self.model.read(cx).backend().settings().reload_blocklist();
+        cx.after(call, |this, r, cx| {
+            this.net.list_loads = false;
+            match r {
+                Ok(n) => {
+                    let said = Lf!(
+                        "The blocklist is loaded again: {n} {word}",
+                        "Чёрный список загружен заново: {n} {word}",
+                        n = fmt_num(n),
+                        word = plural(n, ["range", "ranges"], ["диапазон", "диапазона", "диапазонов"]),
+                    );
+                    this.toast_info(&said, cx);
+                }
+                Err(e) => {
+                    let what = L(
+                        "The blocklist did not load again, the one from before stays in force",
+                        "Чёрный список не загрузился заново, действует прежний",
+                    );
+                    this.model.update(cx, |m, cx| m.failed(what, &e, cx));
+                }
+            }
+            cx.notify();
+        });
+        cx.notify();
     }
 
     /// «Заблокированные пиры»: the list in the order of the addresses, how it is taken out, and a box for more.

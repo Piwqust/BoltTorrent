@@ -738,6 +738,8 @@ const SAYS: &[(&str, &str)] = &[
         "The blocklist at {} did not load within 2 minutes. Check the address",
         "Список блокировок {} не загрузился за 2 минуты. Проверьте адрес",
     ),
+    ("There is no blocklist to load", "Чёрный список не задан"),
+    ("Another blocklist was chosen meanwhile", "Тем временем выбран другой чёрный список"),
     (
         "{}. Check the address or the file",
         "{}. Проверьте адрес или файл",

@@ -46,6 +46,10 @@ impl SettingsApi for LiveCalls {
         })
     }
 
+    fn reload_blocklist(&self) -> Call<u64> {
+        self.call(async move |s| Ok(s.reload_blocklist().await? as u64))
+    }
+
     fn set_engine_behaviour(&self, behaviour: EngineBehaviour) -> Call<()> {
         self.call(async move |s| s.set_engine_behaviour(behaviour).await)
     }

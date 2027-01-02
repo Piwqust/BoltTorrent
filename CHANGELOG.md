@@ -9,6 +9,11 @@ commit that makes the change; tools/release.ps1 gives it the version and the dat
 its cover and a link to its story (docs/releases), then the items under "###" headings. bolttorrent-sign puts the
 items into the signed update file. -->
 
+## Next
+
+- **Settings → Privacy → IP blocklist** has **Load again**: it reads the file or asks the address once more and says how many ranges it found. When that fails, the
+  list from before stays in force. A list in a file on your computer is also read again by itself within ten minutes of a change, no longer once a day
+
 ## 2.9.5 — 2027-01-01
 
 ![BoltTorrent 2.9.5: quiet awards](docs/media/releases/2.9.5/cover.png)
