@@ -261,15 +261,17 @@ impl Shared {
     ) -> anyhow::Result<(tokio::process::Child, child::Family, EmptyFolder)> {
         let program = tools.program.as_ref().context(tools.refused.unwrap_or(video::NO_PROGRAM))?;
         let data = self.data_dir.clone();
-        // Each time: a torrent may have come since they were looked at.
-        for tool in [Some(program), tools.joins.as_ref()].into_iter().flatten() {
-            let beside = off_workers(|| self.brought_beside(tool))?;
-            ensure!(beside.is_none(), video::BESIDE);
-        }
+        // Each time: another folder may have been chosen since they were looked at.
+        let env = off_workers(|| {
+            let into = self.downloads_into();
+            ensure!(!into.are_beside(program), video::YTDLP_AMONG);
+            ensure!(!tools.joins.as_ref().is_some_and(|p| into.are_beside(p)), video::FFMPEG_AMONG);
+            Ok(video::environment(tools, way, to, |path| into.out_of(path)))
+        })?;
         let place = tokio::task::spawn_blocking(move || EmptyFolder::new(&data)).await?;
         let place = place.context("Could not start yt-dlp")?;
         let mut cmd = tokio::process::Command::new(program);
-        cmd.args(args).env_clear().envs(video::environment(tools, way, to)).current_dir(place.path());
+        cmd.args(args).env_clear().envs(env).current_dir(place.path());
         cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
         let (mut child, family) = child::start(cmd).context("Could not start yt-dlp")?;
         if let Some(mut input) = child.stdin.take() {

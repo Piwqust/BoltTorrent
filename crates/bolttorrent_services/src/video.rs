@@ -17,15 +17,14 @@ use std::{
 };
 
 use bolttorrent_core::{
-    VideoTools,
+    Engine, VideoTools,
     child::{self, EmptyFolder, Tail},
-    video::{BESIDE, NOT_IT, OLDEST, TOO_OLD, read_version},
+    video::{NOT_IT, OLDEST, TOO_OLD, YTDLP_AMONG, read_version},
 };
 
 use crate::{
     RunMode,
     player::check_player,
-    programs::not_brought,
     state::AppState,
 };
 
@@ -55,8 +54,8 @@ pub enum VideoToolTrouble {
     NotIt,
     /// Older than what BoltTorrent can ask.
     TooOld,
-    /// A torrent put a program beside it that it would run.
-    Beside,
+    /// Downloads go into its folder, and it runs what lies beside it.
+    Among,
 }
 
 impl VideoTool {
@@ -102,11 +101,15 @@ fn in_places(name: &str, places: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// What it prints when it is asked for its version; None: it does not run.
-async fn said(program: &Path, arg: &str, data_dir: &Path) -> Option<String> {
+async fn said(program: &Path, arg: &str, engine: &Engine) -> Option<String> {
     // Not where others write: Windows and the program itself look for more programs there.
-    let place = EmptyFolder::new(data_dir).ok()?;
+    let place = EmptyFolder::new(engine.data_dir()).ok()?;
     let mut cmd = tokio::process::Command::new(program);
-    cmd.arg(arg).env_clear().envs(environment()).current_dir(place.path());
+    let path_for = |(name, value): (OsString, OsString)| match name.eq_ignore_ascii_case("PATH") {
+        true => (name, engine.path_without_downloads(&value)),
+        false => (name, value),
+    };
+    cmd.arg(arg).env_clear().envs(environment().into_iter().map(path_for)).current_dir(place.path());
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let (mut child, family) = child::start(cmd).ok()?;
     let out = Tail::default();
@@ -153,12 +156,12 @@ fn found(state: &AppState, name: &str, chosen: Option<String>, places: &[PathBuf
     let Some(path) = chosen.or_else(|| in_places(name, places).map(|p| p.display().to_string())) else {
         return VideoTool::default();
     };
-    let trouble = check_player(&path).and_then(|()| not_brought(&state.engine, &path)).err().map(|why| {
+    let trouble = check_player(&path).err().map(|why| {
         tracing::warn!("Videos from pages: {why}");
         VideoToolTrouble::NotIt
     });
-    let beside = || !matches!(state.engine.brought_beside(Path::new(&path)), Ok(None));
-    let trouble = trouble.or_else(|| beside().then_some(VideoToolTrouble::Beside));
+    let among = || state.engine.downloads_go_beside(Path::new(&path));
+    let trouble = trouble.or_else(|| among().then_some(VideoToolTrouble::Among));
     VideoTool { path: Some(path), version: None, trouble }
 }
 
@@ -171,7 +174,7 @@ async fn asked(state: &AppState, tool: VideoTool, arg: &str, ytdlp: bool) -> Vid
     let said = match known {
         Some(said) => said,
         None => {
-            let said = said(&path, arg, state.engine.data_dir()).await;
+            let said = said(&path, arg, &state.engine).await;
             state.video_answers.lock().insert(file, said.clone());
             said
         }
@@ -223,7 +226,7 @@ pub(crate) async fn look(state: &AppState) -> VideoToolsView {
 fn words(trouble: VideoToolTrouble) -> &'static str {
     match trouble {
         VideoToolTrouble::TooOld => TOO_OLD,
-        VideoToolTrouble::Beside => BESIDE,
+        VideoToolTrouble::Among => YTDLP_AMONG,
         VideoToolTrouble::NotIt => NOT_IT,
     }
 }
@@ -286,6 +289,27 @@ mod tests {
         let view = look(&state).await;
         assert_eq!((view.ytdlp.trouble, view.ffmpeg.trouble), (Some(VideoToolTrouble::NotIt), Some(VideoToolTrouble::NotIt)));
         assert_eq!(*state.video_tools.lock(), view);
+    }
+
+    /// Chosen or found, it is not used out of a folder that downloads go into, and is not run to see what it is.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_program_among_the_downloads_is_not_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::testserver::offline_state(dir.path());
+        let exe = dir.path().join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" });
+        std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+        {
+            let mut s = state.settings.lock();
+            (s.ytdlp, s.ffmpeg) = (Some(exe.display().to_string()), Some(exe.display().to_string()));
+        }
+        state.engine.set_save_path(Some(dir.path().to_owned())).await.unwrap();
+        let no = format!("{:#}", ready(&state).await.unwrap_err());
+        assert!(no.contains("Downloads go into the folder of yt-dlp"), "{no}");
+        let view = state.video_tools.lock().clone();
+        assert_eq!((view.ytdlp.trouble, view.ffmpeg.trouble), (Some(VideoToolTrouble::Among), Some(VideoToolTrouble::Among)));
+        assert!(state.video_answers.lock().is_empty());
+        state.engine.set_save_path(Some(dir.path().join("new"))).await.unwrap();
+        assert!(ready(&state).await.unwrap_err().to_string().contains("another program"), "now it is asked");
     }
 
     /// Starting BoltTorrent runs none of them; a question runs each once, until its file is another one.

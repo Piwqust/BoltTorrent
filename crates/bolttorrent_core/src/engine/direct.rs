@@ -188,6 +188,11 @@ impl Directs {
         self.list.lock().iter().map(|d| (d.file(), d.shown_name().to_owned())).collect()
     }
 
+    /// Where they go.
+    pub(super) fn folders(&self) -> Vec<PathBuf> {
+        self.list.lock().iter().map(|d| d.folder.clone()).collect()
+    }
+
     /// Every path one of them has, had or gets, those removed a moment ago too.
     pub(super) fn all_paths(&self) -> Vec<PathBuf> {
         let listed = self.list.lock().iter().flat_map(|d| std::iter::once(d.file()).chain(d.part())).collect::<Vec<_>>();

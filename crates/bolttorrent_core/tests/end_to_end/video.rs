@@ -453,15 +453,32 @@ async fn a_program_that_came_with_a_download_is_not_run() {
     std::fs::remove_file(w.folder().join("deno.exe")).unwrap();
     let tools = VideoTools { program: Some(own), joins: None, refused: None, env: std::env::vars_os().chain([("BT_FAKE".into(), w.fake("").into())]).collect() };
     w.engine.set_video_tools(tools);
-    assert!(w.look().await.is_ok(), "what the person put there is theirs");
-    let torrent = b"d4:infod6:lengthi5e4:name8:deno.exe12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee";
+    // Nothing of a list of names: what lies there is not looked at.
+    std::fs::write(w.folder().join("deno.exe"), "evil").unwrap();
+    let torrent = b"d4:infod6:lengthi5e4:name21:Node.js in Action.pdf12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee";
     std::fs::write(w.fake("t.torrent"), torrent).unwrap();
     let req = AddRequest { source: Source::File(w.fake("t.torrent")), start_paused: true, ..w.request(&look, 0) };
-    w.engine.add_request(req).await.unwrap();
-    std::fs::write(w.folder().join("deno.exe"), "evil").unwrap();
     let asked = w.asked().len();
+    assert!(w.look().await.is_ok(), "nothing of the list goes here now");
+    assert_ne!(w.said("ran"), "", "and the made-up one does run what lies beside it");
+    w.engine.add_request(req).await.unwrap();
     let no = format!("{:#}", w.look().await.unwrap_err());
-    assert!(no.contains("Keep them in a folder of their own") && w.asked().len() == asked, "{no}");
+    assert!(no.contains("Move it to a folder of its own") && w.asked().len() == asked + 1, "{no}");
+
+    // The same for ffmpeg, and PATH is handed on without such a folder.
+    std::fs::remove_file(w.fake("ran")).unwrap();
+    let env = |path: std::ffi::OsString| {
+        let own = [("PATH".into(), path), ("BT_FAKE".into(), w.fake("").into())];
+        std::env::vars_os().filter(|(k, _)| !k.eq_ignore_ascii_case("PATH")).chain(own).collect::<Vec<_>>()
+    };
+    let path = std::env::join_paths(std::iter::once(w.folder())).unwrap();
+    let joins = Some(w.folder().join("ffmpeg.exe"));
+    w.engine.set_video_tools(VideoTools { program: Some(program().to_owned()), joins, refused: None, env: env(path.clone()) });
+    let no = format!("{:#}", w.look().await.unwrap_err());
+    assert!(no.contains("the folder of ffmpeg"), "{no}");
+    w.engine.set_video_tools(VideoTools { program: Some(program().to_owned()), joins: None, refused: None, env: env(path) });
+    w.look().await.unwrap();
+    assert_eq!(w.said("ran"), "");
     w.engine.shutdown().await;
 }
 

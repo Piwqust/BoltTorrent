@@ -129,8 +129,8 @@ const SAYS: &[(&str, &str)] = &[
         "В\u{a0}этой ссылке есть имя или пароль, а\u{a0}видео со\u{a0}страниц скачиваются только без входа на сайт",
     ),
     (
-        "A torrent put a program beside yt-dlp or ffmpeg, and they would run it. Keep them in a folder of their own",
-        "Рядом с\u{a0}yt-dlp или ffmpeg лежит программа из раздачи, и\u{a0}они бы её запустили. Держите их в\u{a0}отдельной папке",
+        "Downloads go into the folder of {}, and it runs programs that lie beside it. Move it to a folder of its own",
+        "В\u{a0}папку, где лежит {}, попадают загрузки, а\u{a0}он запускает программы, которые лежат рядом с\u{a0}ним. Перенесите его в\u{a0}отдельную папку",
     ),
     ("This yt-dlp is too old. Update it", "Эта версия yt-dlp слишком старая. Обновите её"),
     (
