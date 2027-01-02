@@ -520,6 +520,8 @@ pub struct EngineSettings {
     pub blocklist: Option<String>,
     pub blocklist_count: u64,
     pub banned: Vec<String>,
+    /// Banned until the program ends, for hiding their progress.
+    pub banned_for_now: Vec<String>,
     /// socks5:// or socks5h:// for Intake only.
     pub intake_proxy: Option<String>,
     /// Peer protocol encryption (MSE/PE) per tab.

@@ -81,6 +81,7 @@ pub enum Term {
     EmbeddedTracker,
     GeoIp,
     PeerProviders,
+    HiddenProgress,
     Mica,
 }
 
@@ -923,13 +924,22 @@ pub fn help(t: Term) -> Help {
         PeerProviders => h(
             L("Providers of peers", "Провайдеры пиров"),
             L(
-                "BoltTorrent looks up whom each peer's address belongs to in a free database (IP to ASN Lite by DB-IP). Nothing is sent anywhere.",
-                "BoltTorrent узнаёт, кому принадлежит адрес пира, в бесплатной базе (IP to ASN Lite от DB-IP). Никуда ничего не отправляется.",
+                "BoltTorrent looks up whom each peer's address belongs to in a free database (IP to ASN Lite by DB-IP). Nothing is sent anywhere. An address of a data center says nothing bad about a peer: everybody behind a VPN has one.",
+                "BoltTorrent узнаёт, кому принадлежит адрес пира, в бесплатной базе (IP to ASN Lite от DB-IP). Никуда ничего не отправляется. Адрес дата-центра ничего плохого о пире не говорит: он у каждого, кто сидит через VPN.",
+            ),
+            None,
+            None,
+        ),
+        HiddenProgress => h(
+            L("Peers that hide what they took", "Пиры, которые скрывают полученное"),
+            L(
+                "Each peer reports the pieces it has. A few take and take and report nothing. One that took 64 MB, 64 pieces and a fiftieth of the torrent from you, and two minutes later reports less than half of it, is banned until you close BoltTorrent.",
+                "Каждый пир сообщает, какие куски у него есть. Некоторые только берут и молчат. Кто взял у вас 64 МБ, 64 куска и пятидесятую часть раздачи, а через две минуты сообщил меньше чем о половине, тот заблокирован, пока вы не закроете BoltTorrent.",
             ),
             None,
             Some(L(
-                "An address of a data center says nothing bad about a peer: everybody behind a VPN has one.",
-                "Адрес дата-центра ничего плохого о пире не говорит: он у каждого, кто сидит через VPN.",
+                "Somebody downloads the same torrent from you again and again.",
+                "Кто-то снова и снова качает у вас одну и ту же раздачу.",
             )),
         ),
         Mica => h(
@@ -985,7 +995,7 @@ mod tests {
             Prealloc, QbExt, Watch, Torznab, Jackett, ApiKey, Plugins, RssRules, Repack, EpisodeFilter,
             WebUi, HttpApi, Https, DynDns, Csrf, Clickjacking, HostHeader, ReverseProxy, Magnet,
             Metadata, Tmm, Layout, Masks, Motw, I2p, Sam, Tunnels, I2pMixed, Smtp, Tls, Quiet,
-            Recheck, EmbeddedTracker, GeoIp, PeerProviders, Mica,
+            Recheck, EmbeddedTracker, GeoIp, PeerProviders, HiddenProgress, Mica,
         ];
         for lang in [crate::i18n::Lang::En, crate::i18n::Lang::Ru] {
             crate::i18n::set_lang(lang);

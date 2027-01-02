@@ -267,7 +267,7 @@ fn section_keywords(s: SettingsSection) -> &'static str {
             "vpn впн wireguard amnezia amneziawg proton protonvpn mullvad nordvpn surfshark airvpn warp hiddify v2ray v2rayn nekobox throne clash happ vless vmess trojan hysteria shadowsocks openvpn socks proxy tunnel kill switch ip address туннель прокси адрес конфиг ключ обход блокировка"
         }
         SettingsSection::Privacy => {
-            "blocklist proxy socks anonymous ban range cidr прокси приватность анонимный блокировка диапазон"
+            "blocklist proxy socks anonymous ban range cidr leech leecher cheat progress прокси приватность анонимный блокировка диапазон личер прогресс"
         }
         SettingsSection::Search => {
             "torznab jackett prowlarr indexers индексаторы поиск plugins python history tabs middle плагины питон история вкладки"

@@ -54,6 +54,7 @@ mod rest_check;
 mod retries;
 pub(crate) mod speed;
 mod superseed;
+pub mod takers;
 pub(crate) mod unwritable;
 mod v2_hashes;
 mod webseed;

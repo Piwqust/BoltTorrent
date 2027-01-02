@@ -221,6 +221,7 @@ impl Shared {
                 .lock()
                 .as_ref()
                 .map_or(0, |(_, list)| list.len()),
+            banned_for_now: self.for_now.lock().banned.clone(),
             startup,
             parts_gone: self.parts_gone(),
         }

@@ -203,3 +203,30 @@ fn the_blocklist_is_loaded_again_at_a_press(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// Issue #225: those banned for hiding what they took stand apart, are let in again, and leave no ban for good.
+#[gpui_kit::test]
+fn bans_until_the_end_stand_apart(cx: &mut TestAppContext) {
+    for look in [Look::Classic, Look::Tablo] {
+        let mut w = open_with(cx, look, Scenario::Bans, Prefs::default(), StartOptions::default());
+        w.update_model(|m, cx| m.open_settings(true, Some(SettingsSection::Privacy), cx));
+        w.frames(3);
+        let now = |w: &mut Win| w.read(|m| m.snap.as_ref().unwrap().settings.banned_for_now.len());
+        let before = banned(&mut w);
+        assert_eq!(now(&mut w), 2);
+        w.scroll_to("set-unban-hidden-0");
+        w.click_at("set-unban-hidden-0");
+        w.tick_until("one is let in", |w| now(w) == 1 && !w.drawn("set-unban-hidden-1"));
+        assert!(!w.drawn("set-unban-hidden-all"), "one has its own button");
+        w.scroll_to("set-unban-hidden-0");
+        w.click_at("set-unban-hidden-0");
+        w.tick_until("the other too", |w| now(w) == 0 && !w.drawn("set-hidden-all"));
+        assert_eq!(banned(&mut w), before);
+
+        let on = |w: &mut Win| w.read(|m| m.snap.as_ref().unwrap().settings.rules.ban_hidden_progress);
+        assert!(on(&mut w));
+        w.scroll_to("set-ban-hidden");
+        w.click_at("set-ban-hidden");
+        w.tick_until("it is off", |w| !on(w));
+    }
+}

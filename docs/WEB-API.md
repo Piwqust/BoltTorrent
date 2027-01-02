@@ -218,6 +218,7 @@ and changes nothing.
 | `bolttorrent_longest_read_kib` | the longest single read, 64 to 8192 KiB |
 | `bolttorrent_remembered_peers` | how many useful peers a torrent remembers, to connect to them again by itself: 0 to 500, 0 turns it off |
 | `bolttorrent_search_when_slow` | a download slower than its share of the channel looks for more peers |
+| `bolttorrent_ban_hidden_progress` | ban a peer that takes much and reports less than half of it, until the program is closed. `banned_IPs` has such addresses too, and one left out of it is let in again |
 | `bolttorrent_seed_rotation` | “Rarest downloads first” |
 | `bolttorrent_seed_rotation_interval` | minutes between two comparisons |
 | `bolttorrent_seed_rotation_min_active` | minutes each torrent seeds at least |

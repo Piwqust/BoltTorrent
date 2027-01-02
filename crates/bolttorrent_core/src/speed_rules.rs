@@ -31,6 +31,9 @@ pub struct PeerRules {
     pub remembered_peers: u32,
     /// Issue #53: a download slower than its share of the channel looks for more peers (Intake).
     pub search_when_slow: bool,
+    /// Issue #225: a peer that takes much and reports little of it is banned until the restart. Off by
+    /// default; the engine looks (`engine/hidden_takers.rs`), the sessions know nothing of it.
+    pub ban_hidden_progress: bool,
 }
 
 /// The most a torrent can remember.
@@ -49,6 +52,7 @@ impl Default for PeerRules {
             max_peer_requests: None,
             remembered_peers: librqbit::REMEMBERED_PEERS as u32,
             search_when_slow: true,
+            ban_hidden_progress: false,
         }
     }
 }

@@ -536,6 +536,8 @@ pub struct Snapshot {
     pub notice: Option<String>,
     /// IP ranges of the loaded blocklist (`settings.blocklist`); 0 when none is loaded.
     pub blocklist_count: usize,
+    /// Addresses banned until the program ends, for they hid their progress (issue #225). Not in the settings.
+    pub banned_for_now: Vec<std::net::IpAddr>,
     /// The download session's start with its list: its step and how far it got. None once the
     /// list is in and the checks the start found are over.
     pub startup: Option<Startup>,
@@ -621,6 +623,7 @@ impl Snapshot {
             updated: SystemTime::now(),
             notice: None,
             blocklist_count: 0,
+            banned_for_now: Vec::new(),
             startup: None,
             air_question: None,
             parts_gone: None,

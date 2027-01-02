@@ -222,6 +222,7 @@ impl State {
                 blocklist: None,
                 blocklist_count: 0,
                 banned: Vec::new(),
+                banned_for_now: Vec::new(),
                 intake_proxy: None,
                 air_encryption: Encryption::Prefer,
                 intake_encryption: Encryption::Prefer,
@@ -571,6 +572,8 @@ impl State {
             let near = (1..=36).map(|i| format!("198.51.100.{}", i * 47 % 251));
             let more = ["203.0.113.0/24", "2001:db8:5::/48", "192.0.2.7", "192.0.2.40-192.0.2.77"].map(str::to_owned);
             self.settings.banned = near.chain(more).collect();
+            self.settings.banned_for_now = ["198.18.4.77", "2001:db8:9::21"].map(str::to_owned).to_vec();
+            self.settings.rules.ban_hidden_progress = true;
             self.settings.blocklist = Some("C:\\Lists\\ipfilter.dat".to_owned());
             self.settings.blocklist_count = 312_406;
             self.app.resolve_peer_providers = true;

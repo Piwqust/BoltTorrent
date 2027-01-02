@@ -67,6 +67,7 @@ const NAMES: &[(&str, &str, &str, As)] = &[
     ("rules.max_peer_requests", "Requests from one peer", "Запросов от одного пира", Limit),
     ("rules.remembered_peers", "Peers a torrent remembers", "Скольких пиров помнит раздача", Plain),
     ("rules.search_when_slow", "Look for more peers when a download is slow", "Искать ещё пиров, когда загрузка идёт медленно", Plain),
+    ("rules.ban_hidden_progress", "Ban peers that hide what they took", "Блокировать пиров, которые скрывают полученное", Plain),
     ("rules.seeding_outgoing", "Finished downloads connect to peers", "Готовые загрузки сами подключаются к\u{a0}пирам", Plain),
     ("rules.upload_slots", "Upload to at once: peers in total", "Отдавать одновременно: пиров всего", Limit),
     ("rules.upload_slots_per_torrent", "Upload to at once: peers per torrent", "Отдавать одновременно: пиров на\u{a0}раздачу", Limit),

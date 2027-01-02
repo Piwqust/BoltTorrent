@@ -263,7 +263,7 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
 - Peers with client, address, country, provider (DB-IP Lite) and host name if you switch them on, TCP or uTP, encryption,
   progress, the files a peer has, what came from it and went to it, and qBittorrent's flags with a legend. One that dropped
   off says when it is connected to again. A box finds them by address, client, country, provider or flag. Add peers by hand, copy the addresses of those you select, or
-  ban them
+  ban them. Peers that take much and hide it can be banned by themselves until BoltTorrent is closed (off by default)
 - Trackers with what each of them says: the seeds and peers it counts, how many peers it sent, when it is asked next. A table
   that sorts by any column in Classic. Add, remove, edit, announce now, copy the
   addresses of those you select, and replace the start of an address in many torrents at once. Personal keys are hidden

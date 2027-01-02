@@ -100,6 +100,12 @@ fn said(e: &JournalEvent) -> String {
             "Снова и снова шлёт испорченное: не общаемся с ним до перезапуска BoltTorrent",
         )
         .to_owned(),
+        JournalEvent::PeerHidesProgress { taken, told } => Lf!(
+            "Took {taken} from us and reported {told}: banned until BoltTorrent is closed",
+            "Взял у нас {taken}, а сообщил о {told}: заблокирован до закрытия BoltTorrent",
+            taken = bytes(*taken),
+            told = bytes(*told),
+        ),
         JournalEvent::PieceBad { piece, mixed: false } => Lf!(
             "Piece {piece} from this peer is damaged: downloading it again",
             "Прислал испорченный кусок {piece}: качаем его заново",
@@ -204,6 +210,7 @@ mod tests {
             JournalEvent::FilesMoved { files: Some(3), to: "D:\\Films".into() },
             JournalEvent::LooksForPeers { bps: 800 * 1024, share: 3 << 20 },
             JournalEvent::LooksForPeers { bps: 0, share: 3 << 20 },
+            JournalEvent::PeerHidesProgress { taken: 300 << 20, told: 0 },
         ]
     }
 

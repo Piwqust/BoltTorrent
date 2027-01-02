@@ -164,6 +164,7 @@ pub(super) fn convert_snapshot(
             blocklist: settings.blocklist.clone(),
             blocklist_count: s.blocklist_count as u64,
             banned: settings.banned.clone(),
+            banned_for_now: s.banned_for_now.iter().map(ToString::to_string).collect(),
             intake_proxy: settings.intake_proxy.clone(),
             air_encryption: settings.air_encryption.into(),
             intake_encryption: settings.intake_encryption.into(),

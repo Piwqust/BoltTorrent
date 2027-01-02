@@ -267,6 +267,9 @@ fn past(t: &Torrent, peers: &[PeerDetail]) -> Vec<Past> {
             say(884, Some(bad), told(JournalEvent::PieceBad { piece: 415, mixed: false }));
             say(884, Some(bad), told(JournalEvent::PeerDistrusted));
         }
+        if !intake {
+            say(884, Some(bad), told(JournalEvent::PeerHidesProgress { taken: 318 << 20, told: 2 << 20 }));
+        }
         say(883, Some(bad), told(JournalEvent::PeerLeft { why: PeerEnd::Banned }));
         say(410, Some(&alone(bad)), told(JournalEvent::PeerBanned { incoming: true }));
     }

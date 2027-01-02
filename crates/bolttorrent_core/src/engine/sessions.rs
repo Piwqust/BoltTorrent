@@ -483,7 +483,8 @@ impl Shared {
             .as_ref()
             .map_or_else(|| Arc::new(IpRanges::default()), |(_, list)| list.clone());
         session.set_blocklist(list);
-        let (banned, ranges) = crate::netx::split_bans(&self.store.lock().settings.banned);
+        let (mut banned, ranges) = crate::netx::split_bans(&self.store.lock().settings.banned);
+        banned.extend(&self.for_now.lock().banned);
         session.set_banned(banned);
         session.set_banned_ranges(Arc::new(ranges));
     }

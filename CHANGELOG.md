@@ -17,6 +17,8 @@ items into the signed update file. -->
   the **Peers** tab gets a **Provider** column. The search over the peers finds it too. The table comes from DB-IP once a month and is looked up on your computer
 - A seed now hears of every piece BoltTorrent takes from it, as from other programs. Until now it heard of none, and tools against leechers such as PeerBanHelper
   could take BoltTorrent for a program that hides its progress, and ban you
+- **Settings → Privacy → Banned peers → Ban peers that hide what they took**, off at first: an address that takes much from you (64 MB or more) and reports less
+  than half of it is banned until you close BoltTorrent. The torrent's log says how much it took, and you can unban it in the same place
 
 ## 2.9.5 — 2027-01-01
 

@@ -18,6 +18,7 @@ impl SwarmApi for DemoCalls {
             if let Some(change) = bolttorrent_core::netx::change_bans(&s.settings.banned, &add, &remove)? {
                 s.settings.banned = change.list;
             }
+            s.settings.banned_for_now.retain(|b| !add.contains(b) && !remove.contains(b));
             s.emit();
             Ok(())
         })

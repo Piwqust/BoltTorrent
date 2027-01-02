@@ -427,6 +427,7 @@ pub(super) const RULES: &[Pref<PeerRules>] = &[
         Ok(())
     }),
     pref!("bolttorrent_search_when_slow", search_when_slow),
+    pref!("bolttorrent_ban_hidden_progress", ban_hidden_progress),
 ];
 
 pub(super) const NET: &[Pref<NetExtras>] = &[
