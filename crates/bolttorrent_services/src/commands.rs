@@ -120,7 +120,24 @@ impl Services {
         air_folder: Option<PathBuf>,
         kind: Kind,
     ) -> Result<Preview> {
+        if matches!(source, Source::Video(_)) {
+            crate::video::ready(&self.state).await?;
+        }
         self.state.engine.preview_any(kind, source, air_folder).await
+    }
+
+    /// yt-dlp and ffmpeg for videos from pages (issue #227), looked for anew.
+    pub async fn look_for_video_tools(&self) -> crate::VideoToolsView {
+        crate::video::look(&self.state).await
+    }
+
+    /// As they were found last.
+    pub fn video_tools(&self) -> crate::VideoToolsView {
+        self.state.video_tools.lock().clone()
+    }
+
+    pub fn stop_looking_for_video(&self, url: &str) {
+        self.state.engine.stop_looking_for_video(url);
     }
 
     /// What another link would give for a direct download (issue #226).

@@ -270,6 +270,8 @@ impl State {
                 disk_guard_min_gb: bolttorrent_services::DEFAULT_DISK_GUARD_MIN_GB,
                 run_on_done: None,
                 player: None,
+                ytdlp: None,
+                ffmpeg: None,
                 watch_dirs: Vec::new(),
                 schedule: Schedule {
                     enabled: false,

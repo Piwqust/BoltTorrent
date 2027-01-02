@@ -570,6 +570,7 @@ async fn nothing_is_switched_on_by_a_copy() {
         a.api_enabled = true;
         a.run_on_done = Some("evil.exe".to_owned());
         a.player = Some("evil.exe".to_owned());
+        (a.ytdlp, a.ffmpeg) = (a.player.clone(), a.player.clone());
         drop(a);
         let mut web = st.webui.settings.lock();
         web.enabled = true;
@@ -587,8 +588,10 @@ async fn nothing_is_switched_on_by_a_copy() {
     // The player is in no copy (issue #198), and one that somebody wrote into it is not taken.
     let mut text: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     let window = &text["parts"]["window"]["data"];
-    assert!(window.get("run_on_done").is_some() && window.get("player").is_none());
-    text["parts"]["window"]["data"]["player"] = "evil.exe".into();
+    assert!(window.get("run_on_done").is_some() && ["player", "ytdlp", "ffmpeg"].iter().all(|k| window.get(k).is_none()));
+    for program in ["player", "ytdlp", "ffmpeg"] {
+        text["parts"]["window"]["data"][program] = "evil.exe".into();
+    }
     let sum = sha(text["parts"]["window"]["data"].to_string().as_bytes());
     text["parts"]["window"]["sha256"] = sum.into();
     std::fs::write(&file, text.to_string()).unwrap();
@@ -612,7 +615,7 @@ async fn nothing_is_switched_on_by_a_copy() {
     assert!(!web.enabled && !web.dyndns_enabled && !web.https);
     assert_eq!((web.address.as_str(), web.cert_path.as_str(), web.port), ("*", "", 18_080));
     let a = here.services.app_settings();
-    assert!(!a.api_enabled && a.run_on_done.is_none() && a.player.is_none());
+    assert!(!a.api_enabled && a.run_on_done.is_none() && a.player.is_none() && a.ytdlp.is_none() && a.ffmpeg.is_none());
     assert!(here.state().window_json().get("player").is_none_or(Value::is_null));
     let s = here.engine().snapshot().settings.clone();
     assert!(!s.net.tracker_enabled && !s.i2p.enabled);

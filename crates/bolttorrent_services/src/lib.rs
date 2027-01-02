@@ -55,6 +55,7 @@ pub mod sys;
 /// The background jobs, and the word to stop.
 mod tasks;
 pub mod update;
+mod video;
 /// The VPN the torrents go through (issue #75).
 mod vpn;
 #[cfg(test)]
@@ -89,6 +90,7 @@ pub use plugins::{
     SavedFilter, SavedTab, SearchPlugin, SearchSession,
 };
 pub use player::check_player;
+pub use video::{VideoTool, VideoToolTrouble, VideoToolsView};
 pub use qb_import::{QbImported, QbLook, QbLost, QbTake};
 pub use remote::{
     CertTrouble, Remote, RemoteAct, RemoteAdd, RemoteAdded, RemoteAuth, RemoteCan, RemoteCategory,
@@ -323,6 +325,7 @@ async fn start_tasks(state: &Arc<AppState>) -> anyhow::Result<()> {
             }
         }
     }
+    state.tasks.spawn(video::run(state.clone()));
     automation::start(state);
     webui::sync(state).await;
     webui::start_jobs(state);

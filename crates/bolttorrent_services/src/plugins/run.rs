@@ -5,16 +5,16 @@ use std::{
     ffi::OsString,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::Arc,
     time::Duration,
 };
 
 use anyhow::{Context as _, bail};
-use parking_lot::Mutex;
 use tokio::{
-    io::{AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, BufReader},
+    io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader},
     process::Child,
 };
+
+use bolttorrent_core::child::{self, Family, Tail};
 
 use super::meta::{self, ResultLine};
 
@@ -25,8 +25,6 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_RESULTS: usize = 10_000;
 /// What one plugin may print in one search.
 const MAX_PRINTED: u64 = 32 * 1024 * 1024;
-/// How much of an output is kept, from its end.
-const KEPT: usize = 1024 * 1024;
 /// Plugins asked about themselves one by one, at once.
 const ASKED_AT_ONCE: usize = 4;
 /// "1" when plugins may go through the environment's proxies (`helpers.proxies`).
@@ -109,21 +107,13 @@ impl Runner {
             .env(ENV_PROXIES, if self.system_proxy { "1" } else { "0" })
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        // A group of its own, so that `Family` can end what Python starts.
-        #[cfg(unix)]
-        cmd.process_group(0);
+            .stderr(Stdio::piped());
         cmd
     }
 
     /// Starts Python. What it starts itself ends with it, when the second value is dropped.
     fn start(&self, args: &[&str]) -> anyhow::Result<(Child, Family)> {
-        let child = self.command(args).spawn().context("Python didn't start")?;
-        let family = Family::of(&child);
-        Ok((child, family))
+        child::start(self.command(args)).context("Python didn't start")
     }
 
     /// Runs to the end or the time limit.
@@ -286,102 +276,6 @@ impl Output {
         match self.ok {
             None => anyhow::anyhow!("the plugin didn't finish in {} s", self.limit.as_secs()),
             Some(_) => anyhow::anyhow!("{}", last_line(&self.err).unwrap_or(unknown)),
-        }
-    }
-}
-
-/// The end of a program's output: all of it is read, so the program never waits, and a program
-/// that prints without end does not fill the memory. What has come is there at any time.
-#[derive(Clone, Default)]
-struct Tail(Arc<Mutex<Vec<u8>>>);
-
-impl Tail {
-    async fn read(&self, mut from: impl AsyncRead + Unpin) {
-        let mut buf = vec![0; 16 * 1024];
-        while let Ok(n @ 1..) = from.read(&mut buf).await {
-            let mut kept = self.0.lock();
-            kept.extend_from_slice(&buf[..n]);
-            if kept.len() > 2 * KEPT {
-                let extra = kept.len() - KEPT;
-                kept.drain(..extra);
-            }
-        }
-    }
-
-    fn text(&self) -> String {
-        String::from_utf8_lossy(&self.0.lock()).into_owned()
-    }
-}
-
-/// The programs a plugin starts: they end with it. (On Windows ending a program leaves those it
-/// started; a job object takes them along. Elsewhere they share a process group.)
-#[cfg(windows)]
-struct Family(windows_sys::Win32::Foundation::HANDLE);
-
-// SAFETY: a job handle may be used and closed from any thread.
-#[cfg(windows)]
-unsafe impl Send for Family {}
-#[cfg(windows)]
-unsafe impl Sync for Family {}
-
-#[cfg(windows)]
-impl Family {
-    fn of(child: &Child) -> Self {
-        use windows_sys::Win32::System::JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-            SetInformationJobObject,
-        };
-        // SAFETY: a job without a name or attributes; the limits outlive the call that reads
-        // them; the child's handle is alive while `child` is.
-        unsafe {
-            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let set = !job.is_null()
-                && SetInformationJobObject(
-                    job,
-                    JobObjectExtendedLimitInformation,
-                    (&raw const limits).cast(),
-                    size_of_val(&limits) as u32,
-                ) != 0;
-            if let Some(process) = child.raw_handle()
-                && !(set && AssignProcessToJobObject(job, process) != 0)
-            {
-                tracing::debug!("Search plugins: what a plugin starts may outlive it");
-            }
-            Self(job)
-        }
-    }
-}
-
-#[cfg(windows)]
-impl Drop for Family {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: our own handle, closed once.
-            unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
-        }
-    }
-}
-
-#[cfg(unix)]
-struct Family(Option<i32>);
-
-#[cfg(unix)]
-impl Family {
-    fn of(child: &Child) -> Self {
-        Self(child.id().and_then(|id| i32::try_from(id).ok()))
-    }
-}
-
-#[cfg(unix)]
-impl Drop for Family {
-    fn drop(&mut self) {
-        if let Some(group) = self.0.filter(|g| *g > 1) {
-            // SAFETY: the group this child was started as the leader of; with nobody left in it
-            // the call only fails.
-            unsafe { libc::killpg(group, libc::SIGKILL) };
         }
     }
 }

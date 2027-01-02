@@ -454,6 +454,7 @@ impl From<Source> for core::Source {
             Source::Magnet(m) => Self::Magnet(m),
             Source::Url(u) => Self::Url(u),
             Source::Signed(l) => Self::Signed(l),
+            Source::Video(l) => Self::Video(l),
         }
     }
 }
@@ -755,6 +756,8 @@ impl From<service::AppSettings> for AppSettings {
             disk_guard_min_gb: v.disk_guard_min_gb,
             run_on_done: v.run_on_done,
             player: v.player,
+            ytdlp: v.ytdlp,
+            ffmpeg: v.ffmpeg,
             watch_dirs: v.watch_dirs,
             rss_refresh_mins: v.rss_refresh_mins,
             notify_adapter: v.notify_adapter,
@@ -791,6 +794,8 @@ impl From<AppSettings> for service::AppSettings {
             disk_guard_min_gb: v.disk_guard_min_gb,
             run_on_done: v.run_on_done,
             player: v.player,
+            ytdlp: v.ytdlp,
+            ffmpeg: v.ffmpeg,
             watch_dirs: v.watch_dirs,
             rss_refresh_mins: v.rss_refresh_mins,
             notify_adapter: v.notify_adapter,

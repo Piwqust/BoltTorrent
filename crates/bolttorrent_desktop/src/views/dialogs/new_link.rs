@@ -34,7 +34,7 @@ pub fn can(t: &Torrent) -> bool {
     !t.finished
         && !t.is_coming()
         && t.direct.as_ref().is_some_and(|d| {
-            d.retry.is_some() || matches!(t.state, StateName::Error | StateName::Paused)
+            !d.video && (d.retry.is_some() || matches!(t.state, StateName::Error | StateName::Paused))
         })
 }
 

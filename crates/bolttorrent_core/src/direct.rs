@@ -33,6 +33,8 @@ pub struct DirectRow {
     pub connections: u32,
     /// It came with a sign-in, which is kept in memory only and is gone: a fresh one is needed to go on.
     pub needs_sign_in: bool,
+    /// A video from a page (issue #227), which yt-dlp brings.
+    pub video: bool,
 }
 
 /// A direct download between two tries; its state is still "downloading".
@@ -51,6 +53,8 @@ pub struct DirectLook {
     pub host: String,
     pub size_known: bool,
     pub resumes: bool,
+    /// The ways to have the video of a page (issue #227); `Preview::name` and the size are those of the first.
+    pub video: Option<crate::video::VideoLook>,
 }
 
 /// What another link would give for a download that is not whole yet ("Use a new link", issue #226).
@@ -170,6 +174,10 @@ pub(crate) struct Direct {
     /// Its link came with a sign-in (`copied.rs`). Only that it did: the sign-in itself is never written down.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signed: bool,
+    /// A video from the page at `url` (issue #227). A version without this field sees a download that stopped with
+    /// `video::OLD_VERSION` (`save`), so it asks nobody for the page as a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<crate::video::VideoPick>,
 }
 
 impl Direct {
@@ -181,8 +189,12 @@ impl Direct {
         self.folder.join(&self.name)
     }
 
-    /// The file while it downloads.
+    /// The file while it downloads; of a video the folder its parts are in, with a short name: a program cannot be
+    /// started in a folder with a long one.
     pub fn part(&self) -> PathBuf {
+        if self.video.is_some() {
+            return self.folder.join(format!("{}.video-parts", self.id.get(..12).unwrap_or(&self.id)));
+        }
         self.folder.join(format!("{}{}", self.name, self.ending))
     }
 
@@ -269,7 +281,7 @@ pub(crate) fn load(path: &Path) -> Vec<Direct> {
         }
     };
     let e = match read(path) {
-        Ok(file) => return file.unwrap_or_default().downloads,
+        Ok(file) => return of_ours(file),
         Err(e) => e,
     };
     let aside = path.with_extension("json.damaged");
@@ -278,13 +290,26 @@ pub(crate) fn load(path: &Path) -> Vec<Direct> {
         tracing::error!("Could not keep {}: {e}", aside.display());
     }
     match read(&path.with_extension("json.bak")) {
-        Ok(file) => file.unwrap_or_default().downloads,
+        Ok(file) => of_ours(file),
         Err(_) => Vec::new(),
     }
 }
 
+/// What `save` says to an older version is none of this one's errors.
+fn of_ours(file: Option<File>) -> Vec<Direct> {
+    let mut list = file.unwrap_or_default().downloads;
+    for d in list.iter_mut().filter(|d| d.video.is_some() && d.error.as_deref() == Some(crate::video::OLD_VERSION)) {
+        d.error = None;
+    }
+    list
+}
+
 pub(crate) fn save(path: &Path, list: &[Direct]) -> anyhow::Result<()> {
-    crate::store::save_json_with_backup(path, &File { downloads: list.to_vec() })
+    let mut downloads = list.to_vec();
+    for d in downloads.iter_mut().filter(|d| d.video.is_some() && d.finished_unix.is_none() && d.error.is_none()) {
+        d.error = Some(crate::video::OLD_VERSION.to_owned());
+    }
+    crate::store::save_json_with_backup(path, &File { downloads })
 }
 
 /// An id in the form of an info hash, the same for the same link.
@@ -729,6 +754,7 @@ mod tests {
             display_name: None,
             error: None,
             signed: false,
+            video: None,
         }
     }
 

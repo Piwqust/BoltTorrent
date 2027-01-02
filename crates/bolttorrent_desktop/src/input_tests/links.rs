@@ -299,3 +299,100 @@ fn a_file_is_paused_resumed_and_tried_again(cx: &mut TestAppContext) {
     w.click_at("panel-mend");
     w.tick_until("it is asked again", |w| named(w, "old-drivers").state != StateName::Error);
 }
+
+/// Issue #227: from a page to its video in both looks: the button, the choice of quality, the row; with a page that has none,
+/// and with one that comes only as a file without ffmpeg.
+#[gpui_kit::test]
+fn the_video_of_a_page_is_found_and_downloaded(cx: &mut TestAppContext) {
+    use crate::api::Source;
+    for look in [Look::Tablo, Look::Classic] {
+        let mut w = demo(cx, look);
+        w.cx.simulate_resize(gpui_kit::size(gpui_kit::px(1300.), gpui_kit::px(900.)));
+        w.clip("https://films.example.com/watch?v=7");
+        w.keys("ctrl-v");
+        w.tick_until("it is a page", |w| w.drawn("g-error"));
+        assert!(!w.drawn("g-quality-row"));
+        w.click_at("g-video");
+        w.tick_until("its video is found", |w| w.drawn("g-quality-row"));
+        assert!(!w.drawn("g-wants-ffmpeg"));
+        let note = w.read(|m| format!("{:?}", m.open_now()));
+        assert!(note.contains("films.example.com/watch?v=7"), "what comes back after a restart is the page: {note}");
+        // The third of them: 720p.
+        w.click_on("g-quality-sel");
+        w.frames(2);
+        w.keys("down down enter");
+        w.frames(2);
+        w.tick_until("it goes", |w| {
+            w.keys("enter");
+            w.read(|m| m.adding.gate.is_none())
+        });
+        w.tick_until("it is in the list", |w| {
+            w.read(|m| m.snap.as_ref().unwrap().torrents.iter().any(|t| t.name == "How a lighthouse works.mp4" && !t.is_coming()))
+        });
+        let t = named(&mut w, "How a lighthouse");
+        assert!(t.direct.as_ref().unwrap().video && t.total_bytes == (214. * 1024. * 1024.) as u64, "{t:?}");
+        if look == Look::Tablo {
+            select(&mut w, &t);
+            w.click_at("panel-pause");
+            w.tick_until("it stands", |w| named(w, "How a lighthouse").state == StateName::Paused);
+            assert!(!acts(&named(&mut w, "How a lighthouse")).contains(&RowAct::NewLink), "the page is added again instead");
+        }
+
+        w.clip("https://films.example.com/nothing");
+        w.keys("ctrl-v");
+        w.tick_until("it is a page", |w| w.drawn("g-video"));
+        w.click_at("g-video");
+        w.tick_until("it says that there is none", |w| w.drawn("g-error") && !w.drawn("g-video"));
+        assert!(matches!(w.read(|m| m.adding.gate.as_ref().and_then(|g| g.source.clone())), Some(Source::Video(_))));
+        w.keys("escape");
+        w.tick_until("it closed", |w| w.read(|m| m.adding.gate.is_none()));
+
+        w.clip("https://films.example.com/few");
+        w.keys("ctrl-v");
+        w.tick_until("it is a page", |w| w.drawn("g-video"));
+        w.click_at("g-video");
+        w.tick_until("there is more with ffmpeg", |w| w.drawn("g-wants-ffmpeg"));
+        w.keys("escape");
+        w.tick_until("it closed", |w| w.read(|m| m.adding.gate.is_none()));
+
+        // A list of the parts of a video is a file, and the video is one press away.
+        w.clip("https://films.example.com/one/index.m3u8?key=1");
+        w.keys("ctrl-v");
+        w.tick_until("it says what it is", |w| w.drawn("g-parts-list"));
+        w.click_at("g-video");
+        w.tick_until("the video instead", |w| w.drawn("g-quality-row") && !w.drawn("g-parts-list"));
+    }
+}
+
+/// Without a yt-dlp nothing speaks of videos but the setting. There one is chosen, what it is stands beside it, and one press
+/// goes back to finding it.
+#[gpui_kit::test]
+fn without_ytdlp_only_the_setting_speaks_of_it(cx: &mut TestAppContext) {
+    for look in [Look::Classic, Look::Tablo] {
+        let mut w = super::open(cx, look);
+        w.clip("https://films.example.com/watch?v=7");
+        w.keys("ctrl-v");
+        w.tick_until("it is a page", |w| w.drawn("g-error"));
+        assert!(!w.drawn("g-video"));
+        w.keys("escape");
+        w.tick_until("it closed", |w| w.read(|m| m.adding.gate.is_none()));
+
+        w.update_model(|m, cx| m.open_settings(true, Some(crate::model::SettingsSection::Downloads), cx));
+        w.frames(3);
+        w.scroll_to("set-video-ytdlp-pick");
+        assert!(!w.drawn("set-video-ytdlp-back"));
+        let dir = std::env::temp_dir().join(format!("bt-video-{}-{look:?}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" });
+        std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+        w.click_at("set-video-ytdlp-pick");
+        let picked = exe.clone();
+        w.cx.simulate_path_prompt_response(move |_| Some(vec![picked]));
+        let works = |w: &mut Win| w.read(|m| m.backend().settings().video_tools().ytdlp.works());
+        w.tick_until("it is there", works);
+        w.scroll_to("set-video-ytdlp-back");
+        w.click_at("set-video-ytdlp-back");
+        w.tick_until("there is none again", |w| !works(w));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

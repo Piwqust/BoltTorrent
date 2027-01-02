@@ -2974,10 +2974,12 @@ async fn play_opens_whole_files_from_the_disk() {
     assert_eq!(look(&state, &hash, Some(0)).await.unwrap(), Play::List(format!("#EXTM3U\n{}\n", url(0))));
 
     // Nobody chooses the player from outside.
-    let set = serde_json::json!({ "player": "C:\\evil.exe", "bolttorrent_player": "C:\\evil.exe" }).to_string();
+    let set = serde_json::json!({ "player": "C:\\evil.exe", "bolttorrent_player": "C:\\evil.exe", "ytdlp": "C:\\evil.exe", "ffmpeg": "C:\\evil.exe" }).to_string();
     assert_eq!(t.post("app/setPreferences", &[("json", &set)]).await.0, 200);
-    assert_eq!(state.settings.lock().player, None);
-    assert!(!t.get("app/preferences").await.1.contains("player"));
+    let set = state.settings.lock().clone();
+    assert_eq!((set.player, set.ytdlp, set.ffmpeg), (None, None, None));
+    let told = t.get("app/preferences").await.1;
+    assert!(!["player", "ytdlp", "ffmpeg"].iter().any(|k| told.contains(k)));
     t.state.engine.shutdown().await;
 }
 

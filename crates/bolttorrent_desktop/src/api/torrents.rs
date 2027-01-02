@@ -9,6 +9,8 @@ use super::{
 pub trait TorrentsApi: Send + Sync + 'static {
     /// A link for Air is resolved through the adapter, one for Intake on the regular network.
     fn preview(&self, source: Source, air_folder: Option<String>, kind: Kind) -> Call<Preview>;
+    /// Ends the look at a page for its video (`Source::Video`) that is on its way.
+    fn stop_looking_for_video(&self, _url: &str) {}
     /// Returns the info hash of the added torrent.
     fn add(&self, req: AddRequest) -> Call<String>;
     /// Issue #226: what another link would give for a direct download. Changes nothing.

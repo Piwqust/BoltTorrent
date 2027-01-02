@@ -137,6 +137,11 @@ impl AppModel {
                     source: (!o.src_none).then(|| {
                         let file = "C:\\Users\\you\\Downloads\\Fedora-Workstation-Live-43.torrent";
                         let src = o.src.clone().unwrap_or_else(|| file.into());
+                        // "video:https://…", for pictures: that page looked at for its video already.
+                        if let Some(url) = src.strip_prefix("video:").filter(|_| self.is_demo()) {
+                            let link = bolttorrent_core::VideoLink { url: url.to_owned(), title: String::new(), pick: None };
+                            return Source::Video(link);
+                        }
                         source_of(&src).unwrap_or(Source::File(src))
                     }),
                 })

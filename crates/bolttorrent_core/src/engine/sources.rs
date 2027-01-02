@@ -16,6 +16,8 @@ pub enum Source {
     Url(String),
     /// One with a sign-in that goes along (issue #226).
     Signed(crate::SignedLink),
+    /// A page whose video yt-dlp brings (issue #227). Only `Engine::preview_any` and `add_any` take it.
+    Video(crate::VideoLink),
 }
 
 impl Source {
@@ -24,7 +26,7 @@ impl Source {
         let link = match &self {
             Self::Url(l) | Self::Magnet(l) => l.trim(),
             Self::File(p) => p.to_str().unwrap_or_default(),
-            Self::Signed(_) => return self,
+            Self::Signed(_) | Self::Video(_) => return self,
         };
         let link = crate::SignedLink::from(link);
         if link.sign_in.is_empty() { self } else { Self::Signed(link) }
@@ -224,6 +226,7 @@ impl Shared {
             Source::File(path) => path.to_string_lossy().into_owned(),
             Source::Magnet(url) | Source::Url(url) => url.clone(),
             Source::Signed(link) => link.url.clone(),
+            Source::Video(_) => bail!(NOT_A_TORRENT),
         };
         if link_scheme(&link)? == LinkScheme::Http {
             match self.load_url(kind, &link).await? {
@@ -256,7 +259,7 @@ impl Shared {
                 })
             }
             Source::Magnet(url) => self.load_magnet(kind, url, preview).await,
-            Source::Url(_) | Source::Signed(_) => bail!("Expected an http:// or https:// link to a .torrent file"),
+            Source::Url(_) | Source::Signed(_) | Source::Video(_) => bail!("Expected an http:// or https:// link to a .torrent file"),
         }
     }
 
@@ -577,7 +580,7 @@ pub(super) fn magnet_select_only(source: &Source, files: &[PreviewFile]) -> Opti
     let link = match source {
         Source::Magnet(link) => link.as_str(),
         Source::File(path) => path.to_str()?,
-        Source::Url(_) | Source::Signed(_) => return None,
+        Source::Url(_) | Source::Signed(_) | Source::Video(_) => return None,
     };
     let link = link.trim();
     if !link.starts_with("magnet:") {

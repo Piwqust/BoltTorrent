@@ -38,4 +38,5 @@ mod share_limits;
 mod stands;
 mod update_torrent;
 mod v2;
+mod video;
 mod vpn;

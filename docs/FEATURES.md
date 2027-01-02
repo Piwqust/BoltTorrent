@@ -69,6 +69,10 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
 - The finished file stays in the folder you chose. The Web UI shows these files in its list, adds them and gives them a new link. RSS rules, the local API and programs
   such as Sonarr know torrents only and do not see them
 - A link to a web page does not pass for a torrent: the add dialog says what it is and opens the page
+- The video of a web page, when you have yt-dlp: **Look for a video on it** in the add dialog, then the best quality, 1080p, 720p, 480p or only the sound, as far as the page has them. `.m3u8` and `.mpd` links
+  become one file the same way. ffmpeg, if you have it, joins picture and sound that come apart. Without it a stream stays as it was sent, a `.ts` file, and a few streams do not come at all. Both are programs you install and update yourself: Settings → Downloads → Video pages. Pause, resume, a restart,
+  **Downloads at once** and the download limit work as for other files; the limit is shared by the videos and counted beside the torrents' own. The proxy of your downloads is used. While downloads are
+  tied to an adapter or a VPN, videos are refused, because another program would go past it. No live broadcasts, sign-ins, playlists or protected videos, and not in the Web UI
 
 ## While it downloads
 

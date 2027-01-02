@@ -87,6 +87,73 @@ const SAYS: &[(&str, &str)] = &[
         "The sign-in of this link was not saved and is gone. Give it once more with a new link, as the request copied in the browser as cURL or as the address with the name and password in it",
         "Вход на сайт для этой ссылки не сохранялся, и\u{a0}его больше нет. Передайте его ещё раз с\u{a0}новой ссылкой: вставьте запрос, скопированный в\u{a0}браузере как cURL, или адрес с\u{a0}именем и\u{a0}паролем",
     ),
+    // ---- a video of a page (issue #227)
+    (
+        "yt-dlp was not found. Choose it in Settings → Downloads → Video pages",
+        "Программа yt-dlp не найдена. Выберите её в\u{a0}«Настройки → Загрузки → Страницы с\u{a0}видео»",
+    ),
+    (
+        "Downloads are tied to a network adapter or a VPN, and yt-dlp would go past it. So videos from pages are not downloaded while that is chosen",
+        "Загрузки привязаны к\u{a0}сетевому адаптеру или VPN, а\u{a0}yt-dlp пошёл бы в\u{a0}обход. Поэтому, пока это выбрано, видео со\u{a0}страниц не скачиваются",
+    ),
+    (
+        "This download is a video from a page, and this version of BoltTorrent cannot go on with it. Add the page again",
+        "Это видео со\u{a0}страницы, и\u{a0}эта версия BoltTorrent не может его докачать. Добавьте страницу заново",
+    ),
+    (
+        "yt-dlp gave an answer that cannot be read. Update yt-dlp, sites change often",
+        "Ответ yt-dlp не удалось прочитать. Обновите yt-dlp, сайты часто меняются",
+    ),
+    (
+        "This is a live broadcast, and only videos that are complete can be downloaded",
+        "Это прямой эфир, а\u{a0}скачать можно только законченное видео",
+    ),
+    (
+        "This video is protected against copying and cannot be downloaded",
+        "Это видео защищено от копирования, скачать его нельзя",
+    ),
+    (
+        "There is no video on this page that can be downloaded",
+        "На этой странице нет видео, которое можно скачать",
+    ),
+    (
+        "The picture and the sound of this video come apart, and joining them needs ffmpeg. Choose it in Settings → Downloads → Video pages",
+        "Картинка и\u{a0}звук этого видео лежат отдельно, и\u{a0}соединить их может ffmpeg. Выберите его в\u{a0}«Настройки → Загрузки → Страницы с\u{a0}видео»",
+    ),
+    (
+        "yt-dlp does not start, or it is another program. Choose it in Settings → Downloads → Video pages",
+        "yt-dlp не запускается, или это другая программа. Выберите её в\u{a0}«Настройки → Загрузки → Страницы с\u{a0}видео»",
+    ),
+    ("This yt-dlp is too old. Update it", "Эта версия yt-dlp слишком старая. Обновите её"),
+    (
+        "The page does not offer this quality any more. Add it again and choose another one",
+        "На странице больше нет видео в\u{a0}этом качестве. Добавьте её заново и\u{a0}выберите другое",
+    ),
+    (
+        "This page gives its video only after a sign-in, and that is not possible here",
+        "Эта страница отдаёт видео только после входа на сайт, а\u{a0}здесь это невозможно",
+    ),
+    (
+        "Only ffmpeg can bring this stream. Without it that is not possible, nor behind a proxy, which ffmpeg would go past",
+        "Этот поток может скачать только ffmpeg. Без него никак, за прокси тоже: ffmpeg пошёл бы в\u{a0}обход",
+    ),
+    ("A part of the video did not come", "Одна из частей видео не пришла"),
+    ("There is no such page", "Такой страницы нет"),
+    ("The page or its video did not answer", "Страница или само видео не отвечает"),
+    (
+        "yt-dlp could not get the video. Update yt-dlp, sites change often",
+        "Не удалось получить видео. Обновите yt-dlp, сайты часто меняются",
+    ),
+    ("yt-dlp ended without a file", "yt-dlp закончил работу, но файла нет"),
+    ("yt-dlp stopped", "yt-dlp остановился"),
+    ("Could not start yt-dlp", "Не удалось запустить yt-dlp"),
+    ("yt-dlp found nothing on this page within 60 seconds", "За 60 секунд yt-dlp ничего не нашёл на этой странице"),
+    ("The search for a video was stopped", "Поиск видео остановлен"),
+    (
+        "This is a video from a page. Add the page again instead",
+        "Это видео со\u{a0}страницы. Вместо новой ссылки добавьте страницу заново",
+    ),
+    ("Choose a quality first", "Сначала выберите качество"),
     ("Not enough space on the disk for the file", "На диске не хватает места для файла"),
     ("The server did not answer within 60 seconds", "Сервер не ответил за минуту"),
     ("The server did not send the part of the file that was asked for", "Сервер прислал не ту часть файла, которую у\u{a0}него просили"),

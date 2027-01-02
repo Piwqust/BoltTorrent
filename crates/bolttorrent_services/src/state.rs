@@ -83,6 +83,11 @@ pub struct AppSettings {
     /// preference of the WebAPI and in no copy of the settings (`player.rs`).
     #[serde(default)]
     pub player: Option<String>,
+    /// yt-dlp and ffmpeg for videos from pages (`video.rs`); None: as they are found. In the window only, as `player`.
+    #[serde(default)]
+    pub ytdlp: Option<String>,
+    #[serde(default)]
+    pub ffmpeg: Option<String>,
     /// Watch folders; `watch_dir` above is the first of them, for older pages.
     #[serde(default)]
     pub watch_dirs: Vec<String>,
@@ -216,6 +221,8 @@ struct Saved {
     disk_guard_min_gb: Option<u32>,
     run_on_done: Option<String>,
     player: Option<String>,
+    ytdlp: Option<String>,
+    ffmpeg: Option<String>,
     watch_dirs: Option<Vec<String>>,
     schedule: Option<Schedule>,
     rss_refresh_mins: Option<u32>,
@@ -355,6 +362,11 @@ pub struct AppState {
     pub peers: crate::peerinfo::PeerInfo,
     /// The programs that were not started, once told (`programs`).
     pub refused: crate::programs::Refused,
+    /// yt-dlp and ffmpeg as they were found last, one look at a time, and the word to look again.
+    pub video_tools: Mutex<crate::video::VideoToolsView>,
+    pub video_look: tokio::sync::Mutex<()>,
+    pub(crate) video_answers: Mutex<crate::video::Answers>,
+    pub video_wake: tokio::sync::Notify,
     /// Torrents done and all of them, while qBittorrent's list is brought in (`qb_import`).
     pub qb_running: Mutex<Option<(usize, usize)>>,
 }
@@ -409,6 +421,8 @@ impl AppState {
                 .max(1),
             run_on_done: saved.run_on_done,
             player: saved.player,
+            ytdlp: saved.ytdlp,
+            ffmpeg: saved.ffmpeg,
             watch_dirs,
             schedule: saved
                 .schedule
@@ -489,6 +503,10 @@ impl AppState {
             importing: Arc::default(),
             peers: Default::default(),
             refused: Default::default(),
+            video_tools: Default::default(),
+            video_look: Default::default(),
+            video_answers: Default::default(),
+            video_wake: Default::default(),
             qb_running: Mutex::default(),
         }
     }
@@ -562,12 +580,16 @@ impl AppState {
         {
             crate::notify::check_program(program).map_err(anyhow::Error::msg)?;
         }
-        let player = next.player.map(|p| p.trim().to_owned()).filter(|p| !p.is_empty());
-        if player != cur.player
-            && let Some(player) = &player
-        {
-            crate::player::check_player(player).map_err(anyhow::Error::msg)?;
+        let own = |path: Option<String>| path.map(|p| p.trim().to_owned()).filter(|p| !p.is_empty());
+        let (player, ytdlp, ffmpeg) = (own(next.player), own(next.ytdlp), own(next.ffmpeg));
+        for (chosen, was) in [(&player, &cur.player), (&ytdlp, &cur.ytdlp), (&ffmpeg, &cur.ffmpeg)] {
+            if chosen != was
+                && let Some(program) = chosen
+            {
+                crate::player::check_player(program).map_err(anyhow::Error::msg)?;
+            }
         }
+        let other_tools = (&ytdlp, &ffmpeg) != (&cur.ytdlp, &cur.ffmpeg);
         let switch_log = (behaviour.log_file != cur.behaviour.log_file)
             .then(|| {
                 self.logging
@@ -589,6 +611,7 @@ impl AppState {
         let disk_guard_min_gb = next.disk_guard_min_gb.max(1);
         cur.run_on_done = run_on_done;
         cur.player = player;
+        (cur.ytdlp, cur.ffmpeg) = (ytdlp, ffmpeg);
         cur.schedule = schedule;
         cur.rss_refresh_mins = next.rss_refresh_mins.clamp(1, MAX_RSS_MINS);
         cur.api_enabled = next.api_enabled;
@@ -618,6 +641,8 @@ impl AppState {
             disk_guard_min_gb: Some(disk_guard_min_gb),
             run_on_done: cur.run_on_done.clone(),
             player: cur.player.clone(),
+            ytdlp: cur.ytdlp.clone(),
+            ffmpeg: cur.ffmpeg.clone(),
             watch_dirs: Some(cur.watch_dirs.clone()),
             schedule: Some(cur.schedule.clone()),
             rss_refresh_mins: Some(cur.rss_refresh_mins),
@@ -651,6 +676,9 @@ impl AppState {
         cur.disk_guard = next.disk_guard;
         cur.disk_guard_min_gb = disk_guard_min_gb;
         *active = cur;
+        if other_tools {
+            self.video_wake.notify_one();
+        }
         Ok(())
     }
 

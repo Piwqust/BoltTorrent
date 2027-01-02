@@ -18,6 +18,10 @@ pub trait SettingsApi: Send + Sync + 'static {
     fn edit_app_settings(&self, _base: AppSettings, next: AppSettings) -> Call<()> {
         self.set_app_settings(next)
     }
+    /// yt-dlp and ffmpeg as they were found last.
+    fn video_tools(&self) -> super::VideoToolsView;
+    /// Looks for them again.
+    fn look_for_video_tools(&self) -> Call<super::VideoToolsView>;
     fn associations(&self) -> Call<Associations>;
     fn set_associations(&self, a: Associations) -> Call<()>;
     fn set_engine_options(&self, o: EngineOptions) -> Call<()>;
