@@ -83,8 +83,7 @@ pub struct FileDeletion {
     /// (`Engine::delete_files_told`).
     pub not_known: Vec<usize>,
     /// Those not there (`not_there`) may only be away, with a drive or in a folder somebody renamed: none of the torrent's
-    /// files was seen in the folder they were in, nor is that on a drive that was noted and is mounted. They are noted as
-    /// deleted only with a yes of somebody who was told of this (`Engine::delete_files_told`).
+    /// files was seen in the folder they were in. They are noted as deleted only with a yes of somebody who was told of this (`Engine::delete_files_told`).
     pub may_be_away: bool,
     /// Those of them that are chosen now, by index. Who was told that one is not does not say yes to leaving it out.
     pub chosen: Vec<usize>,
@@ -444,13 +443,9 @@ impl Plan {
         }
     }
 
-    /// What is not in `folder` is gone for certain: another file of the torrent is there, or the drive that was noted for it
-    /// is mounted and has the folder. Else another drive may stand in its place, or another folder.
+    /// What is not in `folder` is gone for certain: another file of the torrent is there. Else another drive may stand in its
+    /// place, mounted where the noted one was too, or another folder.
     fn is_certain(&self, folder: &Path) -> bool {
-        let noted = self.seed.drive.as_deref().filter(|d| folder.starts_with(d));
-        if noted.is_some_and(crate::disk::is_mounted) && folder.is_dir() {
-            return true;
-        }
         let is_here = |f: &&PreviewFile| {
             !self.seed.deleted_files.contains_key(&f.index) && self.seed.file_folder(f.index) == folder
         };
@@ -1255,8 +1250,19 @@ impl Engine {
     /// the rest is seeded on. `attended`: somebody is there to answer a question of Windows. Nobody was asked about files that
     /// may be somebody's own (`FileDeletion::not_known`), or may only be away: with one of them it is refused.
     pub fn delete_files(&self, hash: &str, files: Vec<usize>, attended: bool) -> Answer<DeletedFiles> {
+        self.delete_files_or_note(hash, files, attended, false)
+    }
+
+    /// `delete_files`; `may_be_away`: those that may only be away are noted as deleted too, somebody said yes to that.
+    pub fn delete_files_or_note(
+        &self,
+        hash: &str,
+        files: Vec<usize>,
+        attended: bool,
+        may_be_away: bool,
+    ) -> Answer<DeletedFiles> {
         let hash = hash.to_owned();
-        let told = Told { not_known: Some(BTreeSet::new()), may_be_away: Some(false), ..Told::default() };
+        let told = Told { not_known: Some(BTreeSet::new()), may_be_away: Some(may_be_away), ..Told::default() };
         self.run(|sh| async move { sh.delete_files(&hash, files, told, attended).await })
     }
 

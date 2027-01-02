@@ -45,7 +45,7 @@ items into the signed update file. -->
   move it into a folder beside the torrent's, with its folders kept, or delete it: to the Recycle Bin, or for good after a question, as you chose for removed torrents.
   After **Check files** of one torrent a note says by itself when there are such files. It is for torrents of many files in a folder of their own; files of
   your other torrents, links and system files are never offered, and nothing is ticked beforehand, because some of the files may be yours.
-  The window says how many things it left out. When your torrents are on network shares and it cannot be told whether two addresses lead to one folder, nothing is offered,
+  The window says how many things it left out. When your torrents are on network shares (on Linux and macOS, on FUSE drives too) and it cannot be told whether two addresses lead to one folder, nothing is offered,
   and it says why
 - When BoltTorrent puts a file such as `page.html` into the Recycle Bin, the folder `page_files` beside it stays. Windows takes the two for one saved web page, so until now
   the folder went along without a word. Earlier versions had this fault too, wherever files of a torrent are deleted to the Recycle Bin
@@ -56,6 +56,8 @@ items into the signed update file. -->
   you left at home can download it for you
 - Files that a site gives only after a sign-in can be downloaded: in the browser where you are signed in, open the developer tools (F12), choose **Copy as cURL** for the file and
   paste it where a link goes, in the window or in the Web UI. Your sign-in goes to that site only and is never saved, so after a restart an unfinished download asks for a fresh copy
+- Web API: `torrents/deleteFiles` takes `mayBeAway=true`. With it, files that were not found anywhere in the torrent's folder are marked as deleted; without it the
+  request is refused, because their drive may only be away
 
 ## 2.9.5 — 2027-01-01
 

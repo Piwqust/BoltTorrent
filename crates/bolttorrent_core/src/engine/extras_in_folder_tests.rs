@@ -1,11 +1,14 @@
 //! See `extras_in_folder.rs`. Real files in a folder of the test's own.
-use std::fs;
+use std::{fs, time::Instant};
 
 use super::*;
 use crate::{
     adding::{AddOptions, ContentLayout, TEST_BINS},
     disk::{MOUNTS, link_folder},
-    engine::drop_files::tests::{World, a_torrent, tree},
+    engine::{
+        drop_files::tests::{World, a_torrent, tree},
+        paths::tests::questions,
+    },
 };
 
 type Hook = Box<dyn Fn() + Send>;
@@ -21,6 +24,53 @@ pub(super) fn reserved(hash: &str) {
     if let Some(hook) = hook {
         hook();
     }
+}
+
+/// Drives that are away: how long it takes to hear that, and how often it was asked.
+static AWAY: Mutex<Vec<(PathBuf, Duration, u32)>> = Mutex::new(Vec::new());
+
+pub(super) fn away(root: &Path) -> Option<Duration> {
+    let mut all = AWAY.lock();
+    let (_, takes, times) = all.iter_mut().find(|(at, ..)| at == root)?;
+    *times += 1;
+    Some(*takes)
+}
+
+/// A folder of the test that is a drive of its own, and away.
+fn drive_away(w: &World, name: &str, takes: Duration) -> PathBuf {
+    let root = w.root().join(name);
+    crate::disk::MORE_DRIVES.lock().push(root.clone());
+    AWAY.lock().push((root.clone(), takes, 0));
+    root
+}
+
+/// How often it was asked for since the last time.
+fn times(root: &Path) -> u32 {
+    std::mem::take(&mut AWAY.lock().iter_mut().find(|(at, ..)| at == root).unwrap().2)
+}
+
+/// Another name for a folder, as of a share. `by`: with other numbers than the folder has by its own name.
+fn share(w: &World, name: &str, to: &Path, by: Option<u64>) -> PathBuf {
+    let at = w.root().join(name);
+    link_folder(&at, to);
+    crate::disk::SHARES.lock().push(at.clone());
+    crate::disk::TELLS.lock().extend(by.map(|by| (at.clone(), Some(by))));
+    at
+}
+
+fn put_at(w: &World, hash: &str, folder: &Path) {
+    let mut store = w.sh().store.lock();
+    let seed = store.seeds.iter_mut().find(|s| s.info_hash == hash).unwrap();
+    // The folder for its parts stays behind, and would be somebody's too.
+    (seed.folder, seed.parts) = (folder.to_owned(), None);
+}
+
+/// The test is over: its folders are as others again.
+fn forget(w: &World) {
+    crate::disk::SHARES.lock().retain(|at| !at.starts_with(w.root()));
+    crate::disk::TELLS.lock().retain(|(at, _)| !at.starts_with(w.root()));
+    crate::disk::MORE_DRIVES.lock().retain(|at| !at.starts_with(w.root()));
+    AWAY.lock().retain(|(at, ..)| !at.starts_with(w.root()));
 }
 
 const SHOW: &[(&str, usize)] = &[("e1.mkv", 5000), ("Subs/e1.srt", 700), ("Subs/more/e2.srt", 800)];
@@ -293,7 +343,7 @@ async fn what_may_be_a_file_of_the_torrent() {
     };
     let real = tempfile::tempdir().unwrap();
     put(real.path(), "Subs/there.srt");
-    let mut guard = Guard::new(real.path()).unwrap();
+    let mut guard = Guard::new(real.path(), Arc::default()).unwrap();
     let strange = (real.path().join("Subs/there.srt"), "subs/not as it is listed".to_owned());
     guard.files.push(Known { at: vec![(folder.join("gone"), "gone".into()), strange], length: Some(50) });
     let mut walk = of_walk(&["subs/a", "subs/deep/b", "c"]);
@@ -503,7 +553,8 @@ async fn another_torrent_by_another_address() {
             // Not there yet: its folder will be.
             put_at(&inside, other.join("later/theirs"));
             assert_eq!(listed(&w).await, ["mine.txt", "theirs/ 2"]);
-            assert!(w.sh().guard(&w.seed()).unwrap().shut.contains("later/theirs"));
+            let guard = w.sh().guard(&w.seed(), Arc::default(), &CancellationToken::new());
+            assert!(guard.unwrap().shut.contains("later/theirs"));
         }
         // On its way to this folder, or a folder of the settings.
         put_at(&inside, w.root().join("made"));
@@ -532,7 +583,7 @@ async fn another_torrent_by_another_address() {
     put_at(&inside, r"\\127.0.0.1\no such share of bolttorrent\theirs".into());
     assert_eq!(listed(&w).await, ["laid.bin", "mine.txt", "theirs/ 2"]);
     put_at(&w.hash, named.clone());
-    assert!(refused(&w).await.contains("by another network address"));
+    assert!(refused(&w).await.contains("does not answer and may be this folder by another address"));
     w.close().await;
 }
 
@@ -546,27 +597,15 @@ async fn a_share_inside_another_one() {
     }
     let (theirs, _) = a_torrent(w.root(), "theirs", 300).await;
     let hash = add(&w, &theirs, &home.join("Sub"), Kind::Intake, ContentLayout::NoSubfolder).await.unwrap();
-    let share = |name: &str, to: &Path| {
-        let at = w.root().join(name);
-        link_folder(&at, to);
-        crate::disk::SHARES.lock().push(at.clone());
-        at
-    };
-    let put_at = |hash: &str, folder: PathBuf| {
-        let mut store = w.sh().store.lock();
-        let seed = store.seeds.iter_mut().find(|s| s.info_hash == hash).unwrap();
-        // The folder for its parts stays behind, and would be somebody's too.
-        (seed.folder, seed.parts) = (folder, None);
-    };
     // The other one is on a share of a folder in this one.
-    let inner = share("inner", &home.join("Sub"));
-    put_at(&hash, inner.clone());
+    let inner = share(&w, "inner", &home.join("Sub"), None);
+    put_at(&w, &hash, &inner);
     assert_eq!(listed(&w).await, ["laid.bin", "mine.txt"]);
-    put_at(&hash, inner.join("deep"));
+    put_at(&w, &hash, &inner.join("deep"));
     assert_eq!(listed(&w).await, ["Sub/theirs.bin", "laid.bin", "mine.txt"]);
 
     // Who comes to such a folder after the last look keeps its files.
-    put_at(&hash, w.root().join("made"));
+    put_at(&w, &hash, &w.root().join("made"));
     let asked = look(&w).await;
     assert_eq!(asked.files, 4);
     let (sh, of) = (w.sh().clone(), hash.clone());
@@ -583,17 +622,189 @@ async fn a_share_inside_another_one() {
     assert!(home.join("Sub/theirs.bin").exists());
 
     // This one is on a share inside the folder the other one is laid into: its files are named with more folders.
-    let outer = share("outer", &dl);
-    put_at(&w.hash, outer.join("Pack"));
-    put_at(&hash, w.root().to_owned());
+    let outer = share(&w, "outer", &dl, None);
+    put_at(&w, &w.hash, &outer.join("Pack"));
+    put_at(&w, &hash, w.root());
     let mut meta = (*w.sh().metainfo(&hash).unwrap()).clone();
     meta.files[0].path = ["dl", "Pack", "laid.bin"].map(str::to_owned).to_vec();
     w.sh().metadata.lock().insert(hash.clone(), Arc::new(meta));
     assert_eq!(listed(&w).await, ["Sub/ 2", "mine.txt"]);
     w.sh().store.lock().seeds.iter_mut().find(|s| s.info_hash == hash).unwrap().root = Some(Root::Own);
     assert!(refused(&w).await.contains("has its files in this folder too"));
-    crate::disk::SHARES.lock().retain(|s| !s.starts_with(w.root()));
+    forget(&w);
     w.close().await;
+}
+
+/// Samba gives a folder another number, and its drive too, in a share that begins elsewhere. When it was made is the same.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shares_that_number_a_folder_anew() {
+    let mut w = show().await;
+    let home = w.home();
+    for rel in ["mine.txt", "Sub/theirs.bin", "Sub/beside it.txt"] {
+        put(&home, rel);
+    }
+    let (theirs, _) = a_torrent(w.root(), "theirs", 300).await;
+    let hash = add(&w, &theirs, &home.join("Sub"), Kind::Intake, ContentLayout::NoSubfolder).await.unwrap();
+    let tank = share(&w, "tank", &w.root().join("dl"), Some(1));
+    let media = share(&w, "media", &home.join("Sub"), Some(2));
+    let whole = share(&w, "whole", &home, Some(3));
+    fs::create_dir(w.root().join("made elsewhere")).unwrap();
+    let other = share(&w, "other", &w.root().join("made elsewhere"), Some(4));
+    put_at(&w, &w.hash, &tank.join("Pack"));
+    put_at(&w, &hash, &other);
+    assert_eq!(listed(&w).await, ["Sub/ 2", "mine.txt"]);
+    put_at(&w, &hash, &media);
+    assert_eq!(listed(&w).await, ["mine.txt"]);
+    put_at(&w, &hash, &whole);
+    assert!(refused(&w).await.contains("by another network address"));
+    forget(&w);
+    w.close().await;
+}
+
+/// A drive of this computer and a mount that shows the same files with numbers of its own, as mergerfs does: nothing says
+/// that they are one, so what may be a file of the other torrent is left out. Two such mounts do not tell at all.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mount_over_a_drive_of_this_computer() {
+    let mut w = show().await;
+    let home = w.home();
+    let (theirs, from) = a_torrent(w.root(), "theirs", 300).await;
+    let hash = add(&w, &theirs, &home, Kind::Intake, ContentLayout::NoSubfolder).await.unwrap();
+    for rel in ["mine.txt", "Sub/theirs.bin", "theirs.bin.!qB"] {
+        put(&home, rel);
+    }
+    fs::copy(from.join("theirs.bin"), home.join("theirs.bin")).unwrap();
+    let pool = share(&w, "pool", &w.root().join("dl"), Some(1));
+    for (ours, other) in [(home.clone(), pool.join("Pack")), (pool.join("Pack"), home.clone())] {
+        put_at(&w, &w.hash, &ours);
+        put_at(&w, &hash, &other);
+        // Of another length it is not that file.
+        assert_eq!(listed(&w).await, ["Sub/ 1", "mine.txt"], "{}", ours.display());
+        assert_eq!(look(&w).await.left_out, 2);
+    }
+    let second = share(&w, "second", &w.root().join("dl"), Some(2));
+    put_at(&w, &hash, &second.join("Pack"));
+    assert!(refused(&w).await.contains("network and FUSE mounts do not tell"));
+    forget(&w);
+    w.close().await;
+}
+
+/// A folder above the torrent's that does not let itself be asked says nothing against the folders of this computer. Who
+/// has files in the torrent's folder by way of one above it is seen all the same, and so it is when that is a share itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_folder_above_that_denies_access() {
+    let mut w = show().await;
+    let (home, dl) = (w.home(), w.root().join("dl"));
+    put(&home, "mine.txt");
+    put(&home, "laid.bin");
+    let (laid, _) = a_torrent(w.root(), "laid", 300).await;
+    let hash = add(&w, &laid, &home, Kind::Intake, ContentLayout::NoSubfolder).await.unwrap();
+    let outer = share(&w, "outer", &dl, None);
+    let bare = share(&w, "bare", &home, None);
+    crate::disk::TELLS.lock().push((outer.clone(), None));
+    for ours in [outer.join("Pack"), bare] {
+        put_at(&w, &w.hash, &ours);
+        put_at(&w, &hash, &w.root().join("made"));
+        assert_eq!(listed(&w).await, ["laid.bin", "mine.txt"], "{}", ours.display());
+        let was = w.sh().metainfo(&hash).unwrap();
+        let mut meta = (*was).clone();
+        meta.files[0].path = ["Pack", "laid.bin"].map(str::to_owned).to_vec();
+        w.sh().metadata.lock().insert(hash.clone(), Arc::new(meta));
+        put_at(&w, &hash, &dl);
+        assert_eq!(listed(&w).await, ["mine.txt"], "{}", ours.display());
+        w.sh().metadata.lock().insert(hash.clone(), was);
+    }
+    forget(&w);
+    w.close().await;
+}
+
+/// Drives that are away are asked once in a look and side by side, however many torrents are on them, and nothing else is
+/// asked of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn torrents_on_drives_that_are_away() {
+    const TAKES: Duration = Duration::from_millis(1500);
+    let mut w = show().await;
+    put(&w.home(), "mine.txt");
+    let drives = ["away", "gone"].map(|name| drive_away(&w, name, TAKES));
+    let meta = w.sh().metainfo(&w.hash).unwrap();
+    for n in 0..20 {
+        let hash = format!("{n:040}");
+        w.sh().metadata.lock().insert(hash.clone(), meta.clone());
+        let folder = drives[n % 2].join(format!("{n}"));
+        w.sh().store.lock().seeds.push(Seed { info_hash: hash, folder, kind: Kind::Intake, ..Seed::default() });
+    }
+    let begun = Instant::now();
+    let (asked, lines) = questions(&drives[0], listed(&w)).await;
+    assert_eq!((asked, lines), (0, vec!["mine.txt".to_owned()]));
+    assert!(begun.elapsed() < TAKES * 2, "{:?}", begun.elapsed());
+    assert_eq!(drives.each_ref().map(|d| times(d)), [1, 1]);
+    // On a share itself, it may be theirs.
+    let outer = share(&w, "outer", &w.root().join("dl"), None);
+    put_at(&w, &w.hash, &outer.join("Pack"));
+    #[cfg(unix)]
+    assert!(refused(&w).await.contains("does not answer and may be this folder by another address"));
+    // On Windows a drive with a letter is not one.
+    #[cfg(windows)]
+    assert_eq!(listed(&w).await, ["mine.txt"]);
+    forget(&w);
+    w.close().await;
+}
+
+/// Neither who closes the window nor the end of the program waits for such a drive.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nobody_waits_for_a_drive_that_is_away() {
+    const SOON: Duration = Duration::from_secs(10);
+    let mut w = show().await;
+    put(&w.home(), "mine.txt");
+    let asked = look(&w).await;
+    let away = drive_away(&w, "away", Duration::from_secs(40));
+    w.sh().moving.lock().insert("2".repeat(40), away.join("theirs"));
+    let begins = async || {
+        while times(&away) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let looks = tokio::spawn(w.engine().extra_files(&w.hash));
+    begins().await;
+    w.engine().stop_looking(&w.hash);
+    let error = tokio::time::timeout(SOON, looks).await.unwrap().unwrap().unwrap_err();
+    assert!(format!("{error:#}").contains("The look was stopped"));
+    let clears = tokio::spawn(w.engine().clear_extras(&w.hash, asked.lines.clone(), ExtrasWay::Delete, mode_of(&asked), false));
+    begins().await;
+    assert!(w.engine().moves_running());
+    tokio::time::timeout(SOON, w.engine().shutdown()).await.unwrap();
+    clears.await.unwrap().unwrap_err();
+    assert!(w.home().join("mine.txt").exists());
+    forget(&w);
+    w.close().await;
+}
+
+/// A look that takes no step is given up, and one that goes on is not, however long it takes.
+#[tokio::test]
+async fn a_look_that_stands_still_is_given_up() {
+    let (stop, pulse) = (CancellationToken::new(), Arc::new(Pulse::default()));
+    let watch = || Some((pulse.clone(), Duration::from_secs(2)));
+    pulse.asks(Path::new("the share"));
+    let (ends, over) = std::sync::mpsc::channel();
+    let stands = move |stop: &CancellationToken| {
+        while !stop.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(ends.send(())?)
+    };
+    let error = apart(&stop, watch(), stands).await.unwrap_err();
+    assert_eq!(error.to_string(), "the share does not answer, so what else is there cannot be told apart");
+    over.recv_timeout(Duration::from_secs(10)).expect("its thread hears that nobody waits any more");
+    let of = pulse.clone();
+    let goes_on = move |_: &CancellationToken| {
+        for _ in 0..40 {
+            of.asks(Path::new("the share"));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(7)
+    };
+    assert_eq!(apart(&stop, watch(), goes_on).await.unwrap(), 7);
 }
 
 /// A torrent saved straight in `/`, the folder around every other one.
@@ -907,7 +1118,7 @@ async fn very_many() {
     assert_eq!((found.lines.len(), found.more, found.files), (MOST_LINES, 30, MOST_LINES as u64 + 30));
     let stop = CancellationToken::new();
     stop.cancel();
-    let error = w.sh().look_in(&w.seed(), &stop).err().unwrap();
+    let error = w.sh().look_in(&w.seed(), &stop).await.err().unwrap();
     assert!(format!("{error:#}").contains("stopped"));
     let done = clear(&w, &found, ExtrasWay::Delete).await;
     assert_eq!((done.files, done.kept.len()), (MOST_LINES as u64, 0));

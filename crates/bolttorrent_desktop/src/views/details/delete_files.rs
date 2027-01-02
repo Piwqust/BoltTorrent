@@ -230,7 +230,7 @@ fn nothing_left(name: Option<&str>) -> String {
 fn question_of_none(d: &FileDeletion, name: Option<&str>, rest: Rest, run: ToastRun) -> Confirm {
     let n = d.files.len();
     if d.may_be_away {
-        return question_of_away(n, name, run);
+        return question_of_away(n, name, rest, run);
     }
     let title = match name.filter(|_| n == 1) {
         Some(name) => Lf!("“{name}” is not on the disk", "«{name}» нет на\u{a0}диске"),
@@ -258,12 +258,18 @@ fn question_of_none(d: &FileDeletion, name: Option<&str>, rest: Rest, run: Toast
 }
 
 /// The same when they may only be away (`FileDeletion::may_be_away`): nobody can tell, so their person is asked.
-fn question_of_away(n: usize, name: Option<&str>, run: ToastRun) -> Confirm {
+fn question_of_away(n: usize, name: Option<&str>, rest: Rest, run: ToastRun) -> Confirm {
     let title = match name.filter(|_| n == 1) {
         Some(name) => Lf!("“{name}” was not found", "«{name}» не\u{a0}найден"),
         None => Lf!("Not found: {files}", "Не\u{a0}найдено: {files}", files = files_n(n)),
     };
-    let text = [
+    let stands = matches!(rest, Rest::Unticked | Rest::Nothing).then(|| {
+        L(
+            "The torrent stays in the list, stopped, with no files chosen.",
+            "Раздача останется в\u{a0}списке: остановленной, без выбранных файлов.",
+        )
+    });
+    let mut text = vec![
         L("None of the torrent's files is in its folder.", "В\u{a0}папке раздачи нет ни\u{a0}одного её файла."),
         L(
             "They may only be away: on a drive that is not connected, or in a folder that was renamed or moved.",
@@ -280,12 +286,13 @@ fn question_of_away(n: usize, name: Option<&str>, run: ToastRun) -> Confirm {
                 "Если продолжить, BoltTorrent забудет об этих файлах: они будут считаться удалёнными, и\u{a0}удаление раздачи вместе с\u{a0}файлами их не\u{a0}тронет.",
             )
         },
-        L(
-            "A whole file that turns up later is read from the disk when you tick it.",
-            "Если целый файл потом найдётся, отметьте его: он будет прочитан с\u{a0}диска.",
-        ),
-    ]
-    .join(" ");
+    ];
+    text.extend(stands);
+    text.push(L(
+        "A whole file that turns up later is read from the disk when you tick it.",
+        "Если целый файл потом найдётся, отметьте его: он будет прочитан с\u{a0}диска.",
+    ));
+    let text = text.join(" ");
     let ok = if n == 1 { L("Forget it", "Забыть о\u{a0}нём") } else { L("Forget them", "Забыть о\u{a0}них") };
     Confirm { title, about: None, text, ok: ok.to_owned(), danger: false, run, other: None }
 }
@@ -896,6 +903,10 @@ mod tests {
         assert!(text.contains("forgets the file: it counts as deleted"), "{text}");
         let (_, text, _) = asked(FileDeletion { on_disk: 1, ..many.clone() }, None, true);
         assert!(text.contains("Of these, 1 is on the disk. The others may only be away"), "{text}");
+        for rest in [Rest::Unticked, Rest::Nothing] {
+            let (_, text, _) = asked_of(many.clone(), None, rest);
+            assert!(text.contains("where they are. The torrent stays in the list, stopped, with no files chosen. A whole"), "{text}");
+        }
         set_lang(Lang::Ru);
         let (title, text, _) = asked(many, None, true);
         assert_eq!(title.replace('\u{a0}', " "), "Не найдено: 2 файла");
