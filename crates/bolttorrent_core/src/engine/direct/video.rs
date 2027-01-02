@@ -264,7 +264,7 @@ impl Shared {
         cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
         let (mut child, family) = child::start(cmd).context("Could not start yt-dlp")?;
         if let Some(mut input) = child.stdin.take() {
-            let link = format!("{url}\n");
+            let link = video::line_of(url);
             tokio::spawn(async move {
                 // The end of the input is the end of the list.
                 let _ = input.write_all(link.as_bytes()).await;

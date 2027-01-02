@@ -140,6 +140,12 @@ pub(crate) fn link_ok(link: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The link as a line of the input: every letter in ASCII, as it goes to the server. The standalone yt-dlp for Windows
+/// reads its input in the system's own code page, whatever it is told.
+pub(crate) fn line_of(link: &str) -> String {
+    url::Url::parse(link).map_or_else(|_| link.to_owned(), |u| u.to_string()) + "\n"
+}
+
 /// What goes before every question. No settings of the person, no plugins, no update; nothing of it can run a program.
 fn basics(way: &Way) -> Vec<String> {
     let mut args: Vec<String> = ["--ignore-config", "--no-plugin-dirs", "--no-update", "--color", "never"].map(str::to_owned).into();
@@ -464,7 +470,7 @@ pub(crate) fn why(err: &str, link: &str) -> (String, bool) {
     if has(&["http error 4", "unable to extract", "unable to download", "failed to extract", "please report"]) {
         return fixed("yt-dlp could not get the video. Update yt-dlp, sites change often");
     }
-    let said = first.trim_start_matches("ERROR:").trim().replace(link, "…");
+    let said = first.trim_start_matches("ERROR:").trim().replace(link, "…").replace(line_of(link).trim_end(), "…");
     let said: String = sanitize(&said).chars().filter(|c| !c.is_control()).take(200).collect();
     if said.is_empty() {
         return fixed("yt-dlp ended without a file");
@@ -575,6 +581,15 @@ mod tests {
         assert_eq!(said(&Way::System).len(), 2);
         let own = said(&Way::Proxy("socks5://u:p@h:1".into()));
         assert_eq!(own, ["http_proxy=socks5h://u:p@h:1", "https_proxy=socks5h://u:p@h:1", "all_proxy=socks5h://u:p@h:1"]);
+    }
+
+    #[test]
+    fn a_link_goes_in_letters_every_code_page_has() {
+        let said = line_of("https://films.example/смотреть/фильм?имя=ё&b=1#я");
+        assert!(said.is_ascii() && said.ends_with('\n') && said.lines().count() == 1, "{said}");
+        assert!(said.starts_with("https://films.example/%D1%81") && said.contains("&b=1#%D1%8F"), "{said}");
+        assert_eq!(line_of("https://пример.рф/a"), "https://xn--e1afmkfd.xn--p1ai/a\n");
+        assert_eq!(line_of("https://h.example/a%20b?c=%D1%8F"), "https://h.example/a%20b?c=%D1%8F\n", "never twice");
     }
 
     /// The folders stand in variables, and a place that depends on where one stands gives no programs.
