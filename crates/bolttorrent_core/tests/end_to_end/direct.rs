@@ -646,7 +646,7 @@ fn signed(url: String, folder: &Path) -> AddRequest {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_sign_in_goes_to_its_own_server_only() {
     let dir = tempfile::tempdir().unwrap();
-    let data = noise(31, 3 * MB);
+    let data = noise(31, 24 * MB);
     let (site, other) = (Server::start(data.clone()).await, Server::start(data.clone()).await);
     let engine = start(dir.path()).await;
     let folder = dir.path().join("in");
