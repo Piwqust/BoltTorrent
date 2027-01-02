@@ -285,8 +285,9 @@ impl Record {
     /// The deletion is in the list: what no file needs any more goes, then the folders left
     /// empty behind the files that are gone, then the record. Nothing here can fail for good:
     /// a small file that stays takes little room, and the next deletion sweeps it. `own`: the folder of the files
-    /// goes too once it is empty.
-    pub fn clean(&self, data: &Path, outcome: &Outcome, own: bool) {
+    /// goes too once it is empty. Returns those that went.
+    pub fn clean(&self, data: &Path, outcome: &Outcome, own: bool) -> BTreeSet<PathBuf> {
+        let mut went = BTreeSet::new();
         sweep_sides(&self.home, &self.hash, |index| outcome.sides.contains(&index));
         let mut by_folder: HashMap<&Path, Vec<PathBuf>> = HashMap::new();
         for file in self.files.iter().filter(|f| outcome.gone.contains_key(&f.index)) {
@@ -297,11 +298,40 @@ impl Record {
         }
         for folder in self.files.iter().map(|f| &f.folder).chain([&self.home]).filter(|_| own) {
             // Never a link to one: that is somebody's.
-            if std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()) {
-                let _ = std::fs::remove_dir(folder);
+            if std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()) && std::fs::remove_dir(folder).is_ok() {
+                went.insert(folder.clone());
             }
         }
         self.forget(data);
+        went
+    }
+
+    /// The files of a torrent with none chosen that the list (`seed`, as it is after this) counts bytes of, and that are
+    /// not on the disk (issue #215): those of a folder that `went`, for it was empty, and those the pieces of the files
+    /// deleted now reach into, whose bytes may never have been in a file of their own. The others are not looked for.
+    pub fn not_there(&self, outcome: &Outcome, went: &BTreeSet<PathBuf>, seed: &Seed) -> BTreeSet<usize> {
+        let Some(had) = seed.before_none.as_deref().filter(|_| seed.has_no_files()) else { return BTreeSet::new() };
+        let Ok((torrent, meta)) = read_seed_metainfo(seed) else { return BTreeSet::new() };
+        let Ok(layout) = TorrentLayout::of(torrent, seed.name_rules()) else { return BTreeSet::new() };
+        let beside: BTreeSet<usize> = (outcome.gone.keys())
+            .flat_map(|index| ends_of(&layout, *index))
+            .flat_map(|piece| layout.files_of_piece(piece).collect::<Vec<_>>())
+            .collect();
+        // Their drives were there a moment ago (`outcome`).
+        let folders: BTreeSet<&Path> = self.files.iter().map(|f| f.folder.as_path()).collect();
+        let is_gone = |index: usize, rel: &Path| {
+            let folder = seed.file_folder(index);
+            went.contains(folder)
+                || beside.contains(&index)
+                    && folders.contains(folder)
+                    && folder.is_dir()
+                    && is_there(folder, rel, &meta.endings).is_ok_and(|there| !there)
+        };
+        (meta.files.iter())
+            .filter(|f| !seed.deleted_files.contains_key(&f.index) && seed.part_of(f.index).is_none())
+            .filter(|f| had.have_of(f.index, f.length) > 0 && is_gone(f.index, &f.path.iter().collect::<PathBuf>()))
+            .map(|f| f.index)
+            .collect()
     }
 
     pub fn save(&self, data: &Path) -> anyhow::Result<()> {

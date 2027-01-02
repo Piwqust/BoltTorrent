@@ -13,7 +13,7 @@ const HEAD_OF_B: usize = PIECE - 5000;
 
 impl World {
     /// The whole torrent is in the list, and only these files were ever chosen.
-    async fn with_only(rels: &[&str]) -> Self {
+    pub(super) async fn with_only(rels: &[&str]) -> Self {
         let w = Self::listed(PACK, Make::default()).await;
         let files = rels.iter().map(|rel| w.index(rel)).collect();
         w.sh().edit_seed(&w.hash, |s| {
@@ -26,23 +26,23 @@ impl World {
         w
     }
 
-    fn put(&self, rel: &str, data: &[u8]) -> PathBuf {
+    pub(super) fn put(&self, rel: &str, data: &[u8]) -> PathBuf {
         let path = self.home().join(rel);
         fs::write(&path, data).unwrap();
         path
     }
 
-    async fn tick_files(&self, rels: &[&str]) {
+    pub(super) async fn tick_files(&self, rels: &[&str]) {
         let files = rels.iter().map(|rel| self.index(rel)).collect();
         self.engine().set_only_files(&self.hash, files).await.unwrap();
     }
 
-    fn here(&self) -> Vec<u64> {
+    pub(super) fn here(&self) -> Vec<u64> {
         self.engine().files(&self.hash).unwrap().iter().map(|f| f.have_bytes).collect()
     }
 
     /// It stands in the list with no file chosen, out of its session, and nothing is wrong with it.
-    async fn stands_empty(&self) {
+    pub(super) async fn stands_empty(&self) {
         self.tick().await;
         self.sh().publish();
         let row = self.engine().snapshot().torrents.iter().find(|r| r.info_hash == self.hash).cloned().unwrap();

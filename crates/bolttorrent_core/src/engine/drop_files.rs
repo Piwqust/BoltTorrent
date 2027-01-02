@@ -410,11 +410,40 @@ impl Plan {
                 crate::disk::names_of(&own, &self.meta.endings).iter().any(|p| p.is_file())
             });
         ensure!(
-            crate::disk::volume_is_there(&crate::disk::volume_root(folder)) && folder.is_dir() && is_mounted,
+            crate::disk::volume_is_there(&crate::disk::volume_root(folder)) && folder.is_dir() && is_mounted
+                || self.took_folder(folder),
             "Could not open {}. Is its drive connected?",
             folder.display()
         );
         Ok(())
+    }
+
+    /// `folder` is not there because this program took it, empty, with files deleted before (`Record::clean`, issue
+    /// #215). Said only when nothing speaks for a drive that is away: a folder that somebody renamed, a mount point that
+    /// stands empty and a letter another disk may have by now all look alike.
+    fn took_folder(&self, folder: &Path) -> bool {
+        let seed = &self.seed;
+        let is_absent = std::fs::symlink_metadata(folder).is_err_and(|e| paths::is_absent(&e));
+        let goes_with_files =
+            seed.has_no_files() && !seed.deleted_files.is_empty() && seed.owns_folder(self.meta.multi_file);
+        let Some(parent) = folder.parent().filter(|_| is_absent && goes_with_files) else { return false };
+        // Behind a link too.
+        let Ok(real) = parent.canonicalize() else { return false };
+        let is_on_drive = |path: &Path| {
+            let root = crate::disk::volume_root(path);
+            crate::disk::volume_is_there(&root) && (root == Path::new("/") || crate::disk::is_mounted(&root))
+        };
+        if !(parent.is_dir() && is_on_drive(parent) && is_on_drive(&real)) {
+            return false;
+        }
+        match seed.drive.as_deref().filter(|d| folder.starts_with(d)) {
+            Some(drive) => crate::disk::is_mounted(drive),
+            // Which drive it was on nobody noted: every disk has a root, and a mount point without its drive is empty.
+            None => {
+                crate::disk::volume_root(parent) != parent
+                    && std::fs::read_dir(parent).is_ok_and(|mut entries| entries.next().is_some())
+            }
+        }
     }
 
     /// Deletes the files, the download being out of its session. An error: nothing was deleted,
@@ -893,12 +922,42 @@ impl Shared {
         let done = self.commit_drop(record, &outcome).await?;
         #[cfg(test)]
         tests::reached(&record.hash, tests::At::ListSaved);
-        let (record, data, own) = (record.clone(), self.data_dir.clone(), self.leaves_its_folder(&record.hash));
-        let cleaned = tokio::task::spawn_blocking(move || record.clean(&data, &outcome, own)).await;
-        if let Err(e) = cleaned {
-            tracing::warn!("Could not clear up after a deletion of files: {e}");
+        let (work, data, own) = (record.clone(), self.data_dir.clone(), self.leaves_its_folder(&record.hash));
+        let now = self.seed(&record.hash)?;
+        let cleaned = tokio::task::spawn_blocking(move || {
+            let went = work.clean(&data, &outcome, own);
+            work.not_there(&outcome, &went, &now)
+        });
+        match cleaned.await {
+            Ok(not_there) => self.count_no_more(&record.hash, &not_there).await,
+            Err(e) => tracing::warn!("Could not clear up after a deletion of files: {e}"),
         }
         Ok(done)
+    }
+
+    /// Nothing of these files is on the disk: the list of one with no file chosen counts nothing of them (issue #215).
+    async fn count_no_more(&self, hash: &str, files: &BTreeSet<usize>) {
+        if files.is_empty() {
+            return;
+        }
+        let counted = async {
+            let meta = self.metainfo(hash)?;
+            let forget = |seed: &mut Seed| {
+                if let Some(had) = &mut seed.before_none {
+                    had.leave_out(meta.files.iter().map(|f| f.index), |i| files.contains(&i));
+                    for index in files {
+                        if let Some(have) = had.have.get_mut(*index) {
+                            *have = 0;
+                        }
+                    }
+                }
+                Ok(())
+            };
+            self.edit_seed(hash, forget).await
+        };
+        if let Err(e) = counted.await {
+            tracing::warn!("Could not note which files are not on the disk: {e:#}");
+        }
     }
 
     /// It has no file chosen, and a folder made for it: once that is empty it goes, as with a torrent that is removed.
@@ -1075,7 +1134,9 @@ impl Shared {
             record::forget_pieces(&self.data_dir, id)?;
         }
         self.commit_drop(record, &outcome).await?;
-        record.clean(&self.data_dir, &outcome, self.leaves_its_folder(&record.hash));
+        let went = record.clean(&self.data_dir, &outcome, self.leaves_its_folder(&record.hash));
+        let not_there = record.not_there(&outcome, &went, &self.seed(&record.hash)?);
+        self.count_no_more(&record.hash, &not_there).await;
         Ok(())
     }
 

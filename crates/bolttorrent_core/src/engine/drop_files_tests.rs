@@ -5,6 +5,8 @@ use super::*;
 mod carried;
 #[path = "drop_files_tests/endings.rs"]
 mod endings;
+#[path = "drop_files_tests/folder_gone.rs"]
+mod folder_gone;
 #[path = "drop_files_tests/gone.rs"]
 mod gone;
 #[path = "drop_files_tests/none_left.rs"]
