@@ -49,7 +49,7 @@ pub fn tell_let_go(m: &mut AppModel) {
         m.tell(&text);
     }
     // The next BoltTorrent is told what was not sent, one that is started later is not.
-    let unsent = m.main.unsent.len();
+    let unsent = m.for_main().len();
     if let Some(server) = m.main.server.as_ref().filter(|_| unsent > 0 && !m.win.makes_way) {
         m.tell(&Lf!(
             "BoltTorrent was closed before {torrents} could be sent to “{server}”. Add again what you still need.",

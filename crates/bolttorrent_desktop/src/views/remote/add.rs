@@ -49,8 +49,9 @@ pub struct ServerAddView {
     category: Option<String>,
     stopped: bool,
     sequential: bool,
-    /// What is on its way.
-    sending: Option<Vec<Source>>,
+    /// The number of the last sending from this dialog (`AppModel::server_sends`), 0 before it: an answer to another
+    /// one has nothing to say here.
+    sending: u64,
     /// What is wrong with the links, before anything is sent.
     bad: Option<String>,
     fault: Option<RemoteFault>,
@@ -114,7 +115,7 @@ impl ServerAddView {
             category: None,
             stopped: false,
             sequential: false,
-            sending: None,
+            sending: 0,
             bad: None,
             fault: None,
         }
@@ -123,6 +124,7 @@ impl ServerAddView {
     /// The window goes with the dialog closed in it (`AppView::leave`), and what was made for it.
     pub fn leave_window(&mut self) {
         self.boxes = None;
+        self.sending = 0;
         self.menus.close();
     }
 
@@ -133,7 +135,7 @@ impl ServerAddView {
             self.menus.close();
             let m = self.model.read(cx);
             let waits = m.win.locked || !m.main.unsent.is_empty() || m.main.after.is_some();
-            if !waits && self.sending.is_none() {
+            if !waits && !m.still_sends(self.sending) {
                 self.boxes = None;
             }
         }
@@ -179,7 +181,7 @@ impl ServerAddView {
         self.boxes = Some(Boxes { links, folder, tags, seen: Vec::new(), _subs: subs });
         self.of.clone_from(&a.server.id);
         self.category.clone_from(&a.category);
-        (self.bad, self.fault, self.known, self.sending) = (None, None, None, None);
+        (self.bad, self.fault, self.known, self.sending) = (None, None, None, 0);
         // Its categories, from the session that is open anyway; nobody is signed in to for them.
         let api = self.model.read(cx).backend().remote();
         if api.connected().is_some_and(|s| s.id == a.server.id) {
@@ -261,7 +263,7 @@ impl ServerAddView {
         let (Some(b), Some(a)) = (&self.boxes, self.model.read(cx).dialogs.server_add.clone()) else {
             return;
         };
-        if self.sending.is_some() || a.items.iter().any(plain_file) {
+        if self.model.read(cx).on_its_way(&a) || a.items.iter().any(plain_file) {
             return;
         }
         let (_, bad) = parse_links(&b.links.read(cx).value());
@@ -294,30 +296,38 @@ impl ServerAddView {
             tags: tags_in(&b.tags.read(cx).value()),
             sequential: self.sequential,
         };
-        self.sending = Some(a.items.clone());
+        let no = self.model.update(cx, |m, _| m.server_sends(&a));
+        self.sending = no;
         self.fault = None;
         let call = self.model.read(cx).backend().remote().add(a.server.id.clone(), req);
         cx.after(call, move |this, got, cx| {
-            this.sending = None;
-            let m = this.model.clone();
+            let (m, mine) = (this.model.clone(), this.sending == no);
             match got {
                 Ok(n) => {
                     m.update(cx, |m, cx| {
                         said_added(m, n, &a.server.name, cx);
-                        m.server_took(&a.server.id, &a.items, cx);
+                        m.server_took(no, cx);
                     });
-                    if !this.was_open {
+                    if mine && !this.was_open {
                         this.boxes = None;
                     }
                 }
                 Err(f) => m.update(cx, |m, cx| {
-                    let here = m.dialogs.server_add.as_ref().is_some_and(|x| x.server.id == a.server.id);
-                    if !here && m.main.server.as_ref().is_none_or(|x| x.id != a.server.id) {
-                        // Closed meanwhile: the word goes to a note.
+                    m.server_refused(no, cx);
+                    let here = mine && m.dialogs.server_add.as_ref().is_some_and(|x| x.server.id == a.server.id);
+                    let main = m.main.server.as_ref().is_some_and(|x| x.id == a.server.id);
+                    if mine && (here || main) {
+                        this.fault = Some(f);
+                    } else {
+                        // Closed meanwhile, or another dialog is open: the word goes to a note.
                         m.say(super::fault_text(&f), ToastTone::Error, cx);
+                    }
+                    if !here && !main {
+                        if mine {
+                            this.boxes = None;
+                        }
                         return;
                     }
-                    this.fault = Some(f);
                     // The main server's comes back with what was not sent, and says why.
                     m.add_to_server(a.server, a.kind, a.items, a.category, cx)
                 }),
@@ -441,7 +451,8 @@ impl ServerAddView {
             }),
             self.menus.open == Some("rq-add-category"),
         );
-        let lead = if plain.is_empty() { None } else { Some(render_plain(&plain, p, cx)) };
+        let busy = self.model.read(cx).on_its_way(a);
+        let lead = if plain.is_empty() { None } else { Some(render_plain(&plain, busy, p, cx)) };
         let fault = self.render_fault(main, p, cx);
         let tick = |id: &'static str, on: bool, label: &'static str, flip: fn(&mut Self)| {
             check(id, on, false, label, p)
@@ -514,7 +525,6 @@ impl ServerAddView {
                     p,
                 ))
             });
-        let busy = self.sending.is_some();
         let label = if busy {
             L("Sending…", "Отправляем…")
         } else if self.fault.is_some() {
@@ -623,7 +633,7 @@ fn notice(id: &'static str, icon: &'static str, tone: gpui_kit::Hsla) -> gpui_ki
 }
 
 /// Links to plain files (issue #46): qBittorrent does not download those.
-fn render_plain(plain: &[Source], p: &Palette, cx: &mut Context<ServerAddView>) -> AnyElement {
+fn render_plain(plain: &[Source], busy: bool, p: &Palette, cx: &mut Context<ServerAddView>) -> AnyElement {
     let text = match plain {
         [one] => Lf!(
             "“{name}” is a file, not a torrent. qBittorrent can't download it; this computer can.",
@@ -647,12 +657,14 @@ fn render_plain(plain: &[Source], p: &Palette, cx: &mut Context<ServerAddView>) 
                         Size::Sm,
                         None,
                         L("Download on this computer", "Скачать на этот компьютер"),
-                        false,
+                        busy,
                         p,
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.model.update(cx, |m, cx| m.add_here(some.clone(), cx));
-                    })),
+                    .when(!busy, |d| {
+                        d.on_click(cx.listener(move |this, _, _, cx| {
+                            this.model.update(cx, |m, cx| m.add_here(some.clone(), cx));
+                        }))
+                    }),
                 ),
             ),
         )

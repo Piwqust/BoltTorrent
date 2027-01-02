@@ -45,11 +45,7 @@ impl AppModel {
             logs: self.dialogs.logs_open,
             rss: self.dialogs.rss_open,
             adding: adding.map(words).collect(),
-            to_server: {
-                let main = |a: &&ServerAdd| self.main.server.as_ref().is_some_and(|m| m.id == a.server.id);
-                let open = self.dialogs.server_add.iter().chain(&self.main.after).filter(main).flat_map(|a| a.items.iter().map(|s| (a.kind, s)));
-                open.chain(self.main.unsent.iter().map(|(k, s)| (*k, s))).map(words).collect()
-            },
+            to_server: self.for_main().iter().map(|(k, s)| words((*k, s))).collect(),
             main_page: self.main.server.is_some().then_some(self.dialogs.remote_open || self.main.after_lock),
             scrolls: self
                 .resume

@@ -215,7 +215,7 @@ pub fn set_locked(m: &mut AppModel, locked: bool, cx: &mut Context<AppModel>) {
         if held.contains(&Held::Quit) {
             if exit_needs_asking(m) {
                 ask_exit(m, cx);
-            } else if m.adding.gate.is_some() {
+            } else if m.adding.gate.is_some() || m.dialogs.server_add.is_some() {
                 ask(m, exit_unadded(Rc::new(leave)), cx);
             } else {
                 leave(m, cx);

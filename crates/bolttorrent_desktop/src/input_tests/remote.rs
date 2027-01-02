@@ -863,3 +863,171 @@ fn the_page_under_the_dialog_leaves_it_the_keys(cx: &mut TestAppContext) {
     w.frames(3);
     assert!(!w.drawn("rq-add-ok"), "and it is sent with the same keys");
 }
+
+// ---- what a review of the main server found ----------------------------------------------------
+
+impl DemoRemote {
+    /// From now on what is added is answered only when `let_go` says so.
+    fn hold(&self) {
+        *self.held.lock() = Some(Vec::new());
+    }
+
+    /// The first answer that waits goes out.
+    fn let_go(&self) {
+        let go = self.held.lock().as_mut().expect("nothing is held").remove(0);
+        let _ = go.send(());
+    }
+}
+
+impl Win {
+    fn locked(&mut self, on: bool) {
+        self.update_model(|m, cx| crate::views::session_ctl::set_locked(m, on, cx));
+        self.frames(3);
+    }
+
+    /// The answer that waits comes.
+    fn answered(&mut self, demo: &DemoRemote) {
+        demo.let_go();
+        self.settle();
+        self.frames(3);
+    }
+
+    fn in_dialog(&mut self) -> Vec<String> {
+        self.read(|m| m.dialogs.server_add.iter().flat_map(|a| a.items.iter().map(|s| s.key().to_owned())).collect())
+    }
+
+    /// All that is meant for the main server and not known to be there.
+    fn for_main(&mut self) -> Vec<String> {
+        self.read(|m| m.for_main().iter().map(|(_, s)| s.key().to_owned()).collect())
+    }
+}
+
+#[gpui_kit::test]
+fn what_the_server_took_under_the_lock_is_not_asked_about_again(cx: &mut TestAppContext) {
+    let (mut w, demo) = on_main(cx, Look::Tablo, Prefs::default(), |_| {});
+    demo.hold();
+    w.opened_outside(&[MAGNET_A]);
+    w.click_at("rq-add-ok");
+    w.frames(2);
+    w.locked(true);
+    w.answered(&demo);
+    w.locked(false);
+    assert!(!w.drawn("rq-add-ok"), "it is there already");
+    assert!(w.for_main().is_empty());
+    assert_eq!(demo.added.lock().len(), 1);
+}
+
+#[gpui_kit::test]
+fn quitting_under_the_lock_asks_about_a_link_for_the_main_server(cx: &mut TestAppContext) {
+    use crate::{model_gate::TOLD, views::session_ctl};
+    let (mut w, _) = on_main(cx, Look::Tablo, Prefs::default(), |_| {});
+    super::lock(&mut w);
+    w.opened_outside(&[MAGNET_A]);
+    w.update_model(session_ctl::ask_exit);
+    // Nothing else is there to ask about.
+    w.update_model(|m, cx| {
+        m.save_app_settings("", |a| a.behaviour.confirm_exit = false, cx);
+    });
+    w.locked(false);
+    assert!(w.drawn("confirm-ok") && w.drawn("rq-add-ok"), "asked, over the dialog with the link");
+    TOLD.take();
+    w.update_model(|m, _| crate::views::dialogs::quick::tell_let_go(m));
+    let told = TOLD.take();
+    assert!(told.len() == 1 && told[0].contains("Seedbox") && told[0].contains("1 torrent "), "{told:?}");
+    w.click_at("confirm-cancel");
+    w.frames(3);
+    assert_eq!(w.in_dialog(), [MAGNET_A]);
+}
+
+#[gpui_kit::test]
+fn the_answer_of_one_server_leaves_the_dialog_of_another_alone(cx: &mut TestAppContext) {
+    let (mut w, demo) = far(cx, Look::Tablo);
+    let servers = crate::api::RemoteApi::servers(&*demo).0;
+    let ask = |w: &mut Win, i: usize, link: &str| {
+        let (server, source) = (servers[i].clone(), crate::api::Source::Magnet(link.into()));
+        w.update_model(|m, cx| m.add_to_server(server, Kind::Intake, vec![source], None, cx));
+        w.frames(3);
+    };
+    demo.hold();
+    *demo.failing.lock() = Some(RemoteFault::NothingAdded);
+    ask(&mut w, 0, MAGNET_A);
+    w.click_at("rq-add-ok");
+    w.frames(2);
+    w.click_at("rq-add-cancel");
+    w.frames(3);
+    *demo.failing.lock() = None;
+    ask(&mut w, 1, MAGNET_B);
+    w.click_at("rq-add-ok");
+    w.frames(2);
+    let before = w.told().len();
+    w.answered(&demo);
+    assert!(!w.drawn("rq-add-fault"), "the fault is the other server's");
+    assert_eq!(w.told().len(), before + 1, "a note says it");
+    w.click_at("rq-add-ok");
+    w.frames(2);
+    assert_eq!(demo.added.lock().len(), 2, "this one is still on its way: not sent twice");
+    w.answered(&demo);
+    assert!(!w.drawn("rq-add-ok"));
+}
+
+/// One link through all that can come between: it is in one place at every moment, and is sent once.
+#[gpui_kit::test]
+fn a_link_for_the_main_server_is_never_lost_and_never_sent_twice(cx: &mut TestAppContext) {
+    use crate::model_gate::TOLD;
+    for look in [Look::Tablo, Look::Classic] {
+        let (mut w, demo) = on_main(cx, look, Prefs::default(), |_| {});
+        let places = |w: &mut Win| {
+            let (unsent, after) = w.read(|m| (m.main.unsent.len(), m.main.after.iter().map(|a| a.items.len()).sum::<usize>()));
+            (w.in_dialog().len(), unsent, after)
+        };
+        // Opened under the lock, it waits there; then it is in the dialog.
+        w.locked(true);
+        w.opened_outside(&[MAGNET_A]);
+        assert_eq!(places(&mut w), (0, 0, 0), "{look:?}: with what the lock holds");
+        w.locked(false);
+        assert_eq!(places(&mut w), (1, 0, 0), "{look:?}");
+        // Refused; put by for the sign-in, through a lock, and back.
+        *demo.failing.lock() = Some(RemoteFault::WrongLogin);
+        w.click_at("rq-add-ok");
+        w.frames(3);
+        w.click_at("rq-add-sign-in");
+        w.frames(3);
+        assert_eq!(places(&mut w), (0, 1, 0), "{look:?}");
+        w.locked(true);
+        assert_eq!(places(&mut w), (0, 1, 0), "{look:?}");
+        *demo.failing.lock() = None;
+        w.locked(false);
+        assert_eq!(places(&mut w), (1, 0, 0), "{look:?}");
+        // Sent; the lock comes and goes before the answer.
+        demo.hold();
+        let n = demo.added.lock().len();
+        w.click_at("rq-add-ok");
+        w.frames(2);
+        w.locked(true);
+        assert_eq!(places(&mut w), (0, 1, 0), "{look:?}");
+        w.locked(false);
+        assert_eq!(places(&mut w), (1, 0, 0), "{look:?}");
+        w.click_at("rq-add-ok");
+        w.frames(2);
+        assert_eq!(demo.added.lock().len(), n + 1, "{look:?}: it is on its way");
+        // Closed by hand and asked for again: still the same one.
+        w.click_at("rq-add-cancel");
+        w.frames(3);
+        assert_eq!((places(&mut w), w.for_main().len()), ((0, 0, 0), 1), "{look:?}: only being sent");
+        TOLD.take();
+        w.update_model(|m, _| crate::views::dialogs::quick::tell_let_go(m));
+        assert_eq!(TOLD.take().len(), 1, "{look:?}: quitting now says it");
+        w.opened_outside(&[MAGNET_A, MAGNET_B]);
+        assert_eq!(w.for_main().len(), 2, "{look:?}: each once");
+        w.answered(&demo);
+        assert_eq!(w.in_dialog(), [MAGNET_B], "{look:?}: what came meanwhile stays");
+        w.click_at("rq-add-ok");
+        w.frames(2);
+        w.answered(&demo);
+        assert!(!w.drawn("rq-add-ok") && w.for_main().is_empty(), "{look:?}");
+        let sent: Vec<String> = demo.added.lock()[n..].iter().flat_map(|a| a.links.clone()).collect();
+        assert_eq!(sent, [MAGNET_A, MAGNET_B], "{look:?}");
+        w.update_model(|m, _| crate::views::dialogs::quick::tell_let_go(m));
+        assert!(TOLD.take().is_empty(), "{look:?}");
+    }
+}

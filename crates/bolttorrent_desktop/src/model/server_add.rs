@@ -2,6 +2,10 @@
 //! window opens on it, and what a person adds goes there. `goes_to_server` is the one place where that is
 //! settled: everything that is added by hand, dropped, pasted or opened from the system comes through it. This computer's
 //! own add dialog (`Adding::gate`) never holds what is meant for a server, nor the other way round.
+//!
+//! What is meant for the main server stands in one place: its dialog, `after` (a dialog that made way) or `unsent`.
+//! While it is being sent it stays there, and `sending` says so: the answer finds it wherever it is by then
+//! (`server_took`), and no dialog sends it twice. `for_main` is all of it, for who quits.
 
 use super::*;
 use crate::api::RemoteServer;
@@ -18,6 +22,14 @@ pub struct ServerAdd {
     pub category: Option<String>,
 }
 
+/// Something on its way to a server, which has not answered yet.
+pub struct Sending {
+    no: u64,
+    server: String,
+    kind: Kind,
+    items: Vec<Source>,
+}
+
 #[derive(Default)]
 pub struct MainServer {
     pub server: Option<RemoteServer>,
@@ -31,6 +43,9 @@ pub struct MainServer {
     pub form: bool,
     /// How many times something was sent to a server: its page asks for the list at once.
     pub sent: u64,
+    /// What is on its way, to whatever server.
+    pub(super) sending: Vec<Sending>,
+    pub(super) last_sending: u64,
     /// What is being added now was chosen to go to this computer.
     pub(super) here: bool,
 }
@@ -62,11 +77,8 @@ impl AppModel {
             return;
         }
         (self.remote_saved, self.main.server) = (saved, main);
-        if self.main.server.is_none() && !self.main.unsent.is_empty() && !self.win.locked {
-            // There is nobody to send them to any more: this computer's dialog asks about them.
-            for (kind, source) in std::mem::take(&mut self.main.unsent) {
-                self.ask_about(kind, vec![source], cx);
-            }
+        if self.main.server.is_none() {
+            self.take_unsent(cx);
         }
         cx.notify();
     }
@@ -174,8 +186,31 @@ impl AppModel {
             return;
         }
         if let Some(server) = self.main.server.clone() {
-            self.add_to_server(server, Kind::Intake, Vec::new(), None, cx);
+            return self.add_to_server(server, Kind::Intake, Vec::new(), None, cx);
         }
+        // There is nobody to send them to any more: this computer's dialog asks about them.
+        for (kind, source) in std::mem::take(&mut self.main.unsent) {
+            self.ask_about(kind, vec![source], cx);
+        }
+    }
+
+    /// All that is meant for the main server and that it has not said it took, each once.
+    pub(crate) fn for_main(&self) -> Vec<(Kind, Source)> {
+        let Some(main) = &self.main.server else { return Vec::new() };
+        let dialogs = self.dialogs.server_add.iter().chain(&self.main.after).filter(|a| a.server.id == main.id);
+        let sent = self.main.sending.iter().filter(|s| s.server == main.id);
+        let all = dialogs
+            .map(|a| (a.kind, &a.items))
+            .chain(sent.map(|s| (s.kind, &s.items)))
+            .flat_map(|(kind, items)| items.iter().map(move |s| (kind, s)))
+            .chain(self.main.unsent.iter().map(|(kind, s)| (*kind, s)));
+        let mut out: Vec<(Kind, Source)> = Vec::new();
+        for (kind, s) in all {
+            if !out.iter().any(|(_, x)| x == s) {
+                out.push((kind, s.clone()));
+            }
+        }
+        out
     }
 
     /// The dialog goes without sending; what is meant for the main server waits. `take_unsent` brings it back.
@@ -197,9 +232,45 @@ impl AppModel {
         }
     }
 
-    /// The server took these: what came meanwhile stays in the dialog, and with nothing left it goes.
-    pub fn server_took(&mut self, id: &str, sent: &[Source], cx: &mut Context<Self>) {
+    /// What is in the dialog goes out. Returns the number of this sending, for its answer.
+    pub fn server_sends(&mut self, a: &ServerAdd) -> u64 {
+        self.main.last_sending += 1;
+        let no = self.main.last_sending;
+        self.main.sending.push(Sending { no, server: a.server.id.clone(), kind: a.kind, items: a.items.clone() });
+        no
+    }
+
+    /// Something in this dialog is on its way already.
+    pub fn on_its_way(&self, a: &ServerAdd) -> bool {
+        self.main.sending.iter().any(|s| s.server == a.server.id && s.items.iter().any(|x| a.items.contains(x)))
+    }
+
+    /// The sending with this number has no answer yet.
+    pub fn still_sends(&self, no: u64) -> bool {
+        self.main.sending.iter().any(|s| s.no == no)
+    }
+
+    /// The server did not take it. Where it stands, it stays.
+    pub fn server_refused(&mut self, no: u64, cx: &mut Context<Self>) {
+        self.main.sending.retain(|s| s.no != no);
+        cx.notify();
+    }
+
+    /// The server took it, wherever that is by now: in the dialog, or put by for the lock or a sign-in. What came
+    /// meanwhile stays, and a dialog with nothing left goes.
+    pub fn server_took(&mut self, no: u64, cx: &mut Context<Self>) {
+        let Some(i) = self.main.sending.iter().position(|s| s.no == no) else { return };
+        let Sending { server: id, items: sent, .. } = self.main.sending.remove(i);
         self.main.sent += 1;
+        if self.main.server.as_ref().is_some_and(|m| m.id == id) {
+            self.main.unsent.retain(|(_, s)| !sent.contains(s));
+        }
+        if let Some(a) = self.main.after.as_mut().filter(|a| a.server.id == id) {
+            a.items.retain(|s| !sent.contains(s));
+            if a.items.is_empty() {
+                self.main.after = None;
+            }
+        }
         if let Some(a) = self.dialogs.server_add.as_mut().filter(|a| a.server.id == id) {
             a.items.retain(|s| !sent.contains(s));
             if a.items.is_empty() {
