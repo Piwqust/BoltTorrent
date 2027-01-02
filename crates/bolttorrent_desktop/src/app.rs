@@ -199,6 +199,7 @@ pub struct AppView {
     new_link: Entity<crate::views::dialogs::new_link::NewLinkView>,
     update_torrent: Entity<crate::views::dialogs::update_torrent::UpdateTorrentView>,
     rename_files: Entity<crate::views::dialogs::rename_files::RenameFilesView>,
+    extras: Entity<crate::views::dialogs::extras::ExtrasView>,
     speeds: Entity<crate::views::dialogs::speeds::SpeedsView>,
     settings_file: Entity<crate::views::dialogs::settings_file::SettingsFileView>,
     session_stats: Entity<crate::views::dialogs::session_stats::SessionStatsView>,
@@ -313,6 +314,7 @@ impl AppView {
                 crate::views::dialogs::rename_files::RenameFilesView::new(m.clone(), cx)
             }),
             new_link: cx.new(|cx| crate::views::dialogs::new_link::NewLinkView::new(m.clone(), cx)),
+            extras: cx.new(|cx| crate::views::dialogs::extras::ExtrasView::new(m.clone(), cx)),
             update_torrent: cx.new(|cx| {
                 crate::views::dialogs::update_torrent::UpdateTorrentView::new(m.clone(), cx)
             }),
@@ -471,12 +473,13 @@ impl AppView {
         self.remote.update(cx, |v, cx| v.leave_window(cx));
         self.plugins.update(cx, |v, cx| v.leave_window(cx));
         let m = self.model.clone();
-        use crate::views::dialogs::{lock::LockView, new_link::NewLinkView, rename_files::RenameFilesView, replace_trackers::ReplaceTrackersView, speeds::SpeedsView, update_torrent::UpdateTorrentView};
+        use crate::views::dialogs::{extras::ExtrasView, lock::LockView, new_link::NewLinkView, rename_files::RenameFilesView, replace_trackers::ReplaceTrackersView, speeds::SpeedsView, update_torrent::UpdateTorrentView};
         self.add_peers = cx.new(|cx| AddPeersView::new(m.clone(), cx));
         self.replace_trackers = cx.new(|cx| ReplaceTrackersView::new(m.clone(), cx));
         self.new_link = cx.new(|cx| NewLinkView::new(m.clone(), cx));
         self.update_torrent = cx.new(|cx| UpdateTorrentView::new(m.clone(), cx));
         self.rename_files = cx.new(|cx| RenameFilesView::new(m.clone(), cx));
+        self.extras = cx.new(|cx| ExtrasView::new(m.clone(), cx));
         self.speeds = cx.new(|cx| SpeedsView::new(m.clone(), cx));
         self.edit = cx.new(|cx| EditView::new(m.clone(), cx));
         self.lock = cx.new(|cx| LockView::new(m.clone(), cx));
@@ -1262,6 +1265,7 @@ impl Render for AppView {
             .child(self.replace_trackers.clone())
             .child(self.update_torrent.clone())
             .child(self.new_link.clone())
+            .child(self.extras.clone())
             .child(self.rename_files.clone())
             .child(self.session_stats.clone())
             // Under the journal and the settings it opens: closing them comes back to it.

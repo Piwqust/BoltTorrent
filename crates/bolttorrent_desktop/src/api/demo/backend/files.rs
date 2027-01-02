@@ -67,6 +67,38 @@ impl FilesApi for DemoCalls {
         self.now(|s| s.delete_files(hash, asked))
     }
 
+    fn extra_files(&self, hash: &str) -> Call<ExtraFiles> {
+        let hash = hash.to_owned();
+        self.later(if cfg!(test) { 20 } else { 400 }, move |s| s.extra_files(&hash))
+    }
+
+    fn stop_looking(&self, _hash: &str) -> Call<()> {
+        ready(Ok(()))
+    }
+
+    fn check_and_look(&self, hash: &str) -> Call<Option<ExtraFiles>> {
+        let begun = self.now(|s| {
+            s.recheck(hash)?;
+            Ok(s.has_extras(hash))
+        });
+        match begun.now_or_never_result() {
+            Ok(true) => {
+                let hash = hash.to_owned();
+                self.later(if cfg!(test) { 600 } else { 3200 }, move |s| {
+                    s.end_check(&hash)?;
+                    Ok(Some(s.extra_files(&hash)?).filter(|found| found.files > 0))
+                })
+            }
+            Ok(false) => ready(Ok(None)),
+            Err(e) => ready(Err(e)),
+        }
+    }
+
+    fn clear_extras(&self, hash: &str, asked: Vec<ExtraLine>, way: ExtrasWay) -> Call<ExtrasDone> {
+        let hash = hash.to_owned();
+        self.later(if cfg!(test) { 20 } else { 700 }, move |s| s.clear_extras(&hash, asked, way))
+    }
+
     fn check_files(&self, hash: &str, indices: Vec<u32>) -> Call<FilesChecked> {
         let asked = self.now(|s| s.ask_check_files(hash, indices)).now_or_never_result();
         if let Err(e) = asked {

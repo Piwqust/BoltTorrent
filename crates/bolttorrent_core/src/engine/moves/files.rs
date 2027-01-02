@@ -196,6 +196,7 @@ impl Shared {
                 || leftovers.contains(hash)
                 || self.names_left(hash)
                 || self.file_checks.is_on(hash)
+                || self.ensure_not_clearing(hash).is_err()
             {
                 continue;
             }
@@ -363,6 +364,7 @@ impl Shared {
                 || self.moving.lock().contains_key(hash)
                 || self.held_moves.lock().contains_key(hash)
                 || self.names_left(hash)
+                || self.ensure_not_clearing(hash).is_err()
             {
                 return Ok(());
             }

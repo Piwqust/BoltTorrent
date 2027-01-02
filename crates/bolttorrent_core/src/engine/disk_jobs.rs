@@ -146,7 +146,7 @@ impl Shared {
         self.files_on_their_way(&mut jobs);
         for work in self.works.now() {
             let kind = match work.what {
-                What::MoveFiles => JobKind::Moving,
+                What::MoveFiles | What::MoveExtras => JobKind::Moving,
                 What::DeleteFiles => JobKind::DeletingFiles,
                 What::DeleteLink => JobKind::Deleting,
                 What::Rename => JobKind::Renaming,
@@ -157,6 +157,7 @@ impl Shared {
             draft.job.files = work.files.and_then(|n| u32::try_from(n).ok());
             match work.what {
                 What::DeleteLink => draft.job.to = None,
+                What::MoveExtras => draft.job.unit = JobUnit::Files,
                 // Too short to be counted, and nothing says how far it is.
                 What::Rename | What::MoveParts => draft.job.at_once = true,
                 _ => {}

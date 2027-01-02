@@ -49,7 +49,7 @@ mod record;
 pub(super) use back::{is_same_file, rebuild};
 use record::bytes_had;
 pub(super) use record::{
-    UNFINISHED, forget_hashed, forget_pieces, has_unread, is_whole as is_kept_whole, saved_pieces, side_of as kept_file, write_side,
+    UNFINISHED, named_files, forget_hashed, forget_pieces, has_unread, is_whole as is_kept_whole, saved_pieces, side_of as kept_file, write_side,
 };
 
 /// The event of files deleted while their torrent stays begins with this; their number follows.
@@ -683,6 +683,7 @@ impl Shared {
     /// Files of this download are being deleted now, or a deletion that was cut off waits for
     /// its drive: nothing else may touch its files.
     pub(super) fn ensure_drop_over(&self, hash: &str) -> anyhow::Result<()> {
+        self.ensure_not_clearing(hash)?;
         let state = self.drops.lock().get(hash).cloned();
         match state {
             // Nor while a rename that was cut off has left one with a wrong name.

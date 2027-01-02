@@ -1,7 +1,7 @@
 //! The commands for the torrents that are selected now.
 
 use super::*;
-use crate::views::dialogs::{new_link, rename_files, update_torrent};
+use crate::views::dialogs::{extras, new_link, rename_files, update_torrent};
 
 /// The torrent commands the palette offers for the selection; `t` is its first torrent, `many`:
 /// there are more; `other_names`: its files are called otherwise than it calls them.
@@ -125,6 +125,15 @@ pub(crate) fn selection_commands(t: &Torrent, many: bool, other_names: bool) -> 
             RowAct::ReplaceTrackers,
         ),
     ];
+    if !many && extras::can(t) {
+        out.push((
+            "folder-tree",
+            extras::label().to_owned(),
+            "extra files not in the torrent folder clean up leftovers extras лишние файлы не из раздачи почистить папку мусор",
+            None,
+            RowAct::Extras,
+        ));
+    }
     if !many && update_torrent::can(t) {
         out.push((
             "refresh-cw",

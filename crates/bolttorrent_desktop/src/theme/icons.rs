@@ -112,6 +112,8 @@ pub mod glyph {
     pub const REPLACE: char = '\u{F82A}';
     pub const RENAME_FILES: char = '\u{F82B}';
     pub const FORMER_NAMES: char = '\u{F82C}';
+    /// Files in the folder of a torrent that are not part of it (discussion #222).
+    pub const EXTRAS: char = '\u{F82D}';
 }
 
 /// The icon key (`crate::icons`) a glyph constant draws. `None` only for the window caption
@@ -204,6 +206,7 @@ pub fn glyph_key(g: char) -> Option<&'static str> {
         glyph::REPLACE => "replace",
         glyph::RENAME_FILES => "files",
         glyph::FORMER_NAMES => "undo-2",
+        glyph::EXTRAS => "folder-tree",
         _ => return None,
     })
 }

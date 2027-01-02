@@ -311,7 +311,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                 )
             }
             "--open" => {
-                const OPEN: [&str; 56] = [
+                const OPEN: [&str; 57] = [
                     // What a newer version brings (`--update`), and what this one did.
                     "news",
                     "whatsnew",
@@ -354,6 +354,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                     "update",
                     // "Use a new link" for the file from a link that is picked (issue #226; `--src`: with this link).
                     "newlink",
+                    // "Files not in the torrent" of the torrent picked (discussion #222).
+                    "extras",
                     // "Rename files" of the torrent picked (issue #170).
                     "renamefiles",
                     // The settings into a file and out of one (issue #37; `--src`: the file).

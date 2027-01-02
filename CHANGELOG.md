@@ -41,6 +41,10 @@ items into the signed update file. -->
   could take BoltTorrent for a program that hides its progress, and ban you
 - **Settings → Privacy → Banned peers → Ban peers that hide what they took**, off at first: an address that takes much from you (64 MB or more) and reports less
   than half of it is banned until you close BoltTorrent. The torrent's log says how much it took, and you can unban it in the same place
+- **Files not in the torrent…** in the menu of a torrent shows what else lies in its folder, such as episodes an update left behind. Tick what you do not need and
+  move it into a folder beside the torrent's, with its folders kept, or delete it: to the Recycle Bin, or for good after a question, as you chose for removed torrents.
+  After **Check files** of one torrent a note says by itself when there are such files. It is for torrents of many files in a folder of their own; files of
+  your other torrents, links and system files are never offered, and nothing is ticked beforehand, because some of the files may be yours
 
 ## 2.9.5 — 2027-01-01
 

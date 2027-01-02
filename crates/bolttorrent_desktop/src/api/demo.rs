@@ -53,6 +53,7 @@ mod stop_states;
 mod tracker_states;
 mod check_files;
 mod drop_files;
+mod extras;
 mod queue;
 mod limits;
 mod update;
@@ -96,6 +97,7 @@ mod settings_file;
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 const MB: f64 = 1024.0 * 1024.0;
+const KB: f64 = 1024.0;
 /// Seconds of history kept: half an hour.
 const SPAN: usize = 1800;
 const DL: &str = "D:\\Downloads";
@@ -119,6 +121,8 @@ thread_local! {
     pub static REVEALED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Nothing of it is on the disk any more.
     pub static FOLDERS_GONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The first of the files that are not part of a torrent stays where it is.
+    pub static A_FILE_STAYS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -234,6 +238,8 @@ struct State {
     prio: HashMap<String, HashMap<u32, Priority>>,
     /// The paths the files of a renamed torrent had first, for "Put the original names back".
     own_names: HashMap<String, Vec<Vec<String>>>,
+    /// Files beside a torrent's that were moved or deleted (`extras.rs`).
+    extras_gone: std::collections::HashSet<std::path::PathBuf>,
     extra_trackers: HashMap<String, Vec<String>>,
     /// Trackers taken off with their state, by their address: "Undo" puts them back.
     gone_trackers: HashMap<String, Tracker>,

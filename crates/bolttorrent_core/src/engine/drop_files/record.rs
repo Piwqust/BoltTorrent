@@ -419,6 +419,23 @@ pub(super) fn all(data: &Path) -> Vec<Record> {
     out
 }
 
+/// Every file a record of a deletion names, by the torrent's name for it. An error: one of them cannot be read.
+pub(in crate::engine) fn named_files(data: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(folder_of(data)) {
+        Err(e) if paths::is_absent(&e) => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let name = entry?.file_name();
+        let Some(hash) = name.to_str().and_then(|n| n.strip_suffix(".json")) else { continue };
+        for file in read(data, hash)?.into_iter().flat_map(|r| r.files) {
+            names.push(file.folder.join(file.rel));
+        }
+    }
+    Ok(names)
+}
+
 /// The saved pieces of a download out of its session (`Shared::save_pieces`).
 pub(super) fn pieces_path(data: &Path, id: librqbit::dht::Id20) -> PathBuf {
     data.join("session-intake").join(format!("{id:?}.bitv"))

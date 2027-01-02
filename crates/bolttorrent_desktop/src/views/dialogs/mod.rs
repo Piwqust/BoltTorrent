@@ -11,6 +11,7 @@ pub mod confirm;
 pub mod create;
 pub mod edit;
 pub mod enter;
+pub mod extras;
 pub mod gate;
 pub mod health;
 pub mod links;

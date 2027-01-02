@@ -146,6 +146,13 @@ impl Directs {
         self.list.lock().iter().map(|d| (d.file(), d.shown_name().to_owned())).collect()
     }
 
+    /// Every path one of them has, had or gets, those removed a moment ago too.
+    pub(super) fn all_paths(&self) -> Vec<PathBuf> {
+        let listed = self.list.lock().iter().flat_map(|d| [d.file(), d.part()]).collect::<Vec<_>>();
+        let kept = self.kept.lock().iter().flat_map(|(_, d, _)| [d.file(), d.part()]).collect::<Vec<_>>();
+        listed.into_iter().chain(kept).collect()
+    }
+
     pub(super) fn get(&self, id: &str) -> Option<Direct> {
         self.list.lock().iter().find(|d| d.id == id).cloned()
     }

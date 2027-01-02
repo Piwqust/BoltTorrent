@@ -99,6 +99,7 @@ pub(super) fn set(st: &mut State) {
         let mut t = make_torrent(&mut st.r, &mut st.hash_n, &seed, st.now);
         let total: u64 = files.iter().map(|f| f.length).sum();
         t.t.original_name = own.to_owned();
+        t.t.own_folder = true;
         t.files = files;
         (t.t.total_bytes, t.t.selected_bytes) = (total, total);
         t.t.progress_bytes = (total as f64 * amount) as u64;

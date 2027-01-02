@@ -213,6 +213,11 @@ impl AppModel {
             Some("newlink") => {
                 self.dialogs.new_link = pick.clone().map(|hash| UpdateAsk { hash, source: o.src.as_deref().and_then(source_of) });
             }
+            Some("extras") => {
+                if let Some(hash) = pick.clone() {
+                    crate::views::dialogs::extras::open(self, hash, None, cx);
+                }
+            }
             Some("exportsettings") => self.dialogs.settings_file = Some(SettingsFile::Export),
             Some("importsettings") => {
                 let file = o.src.clone().unwrap_or_else(|| {

@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use super::{
-    Call, CutFiles, DeletedFiles, FileDeletion, FileRow, FilesChecked, FolderLook, FoundFiles,
+    Call, CutFiles, DeletedFiles, ExtraFiles, ExtraLine, ExtrasDone, ExtrasWay, FileDeletion, FileRow, FilesChecked, FolderLook, FoundFiles,
     Haves, Priority,
 };
 
@@ -18,6 +18,14 @@ pub trait FilesApi: Send + Sync + 'static {
     /// Deletes the files the user said yes to from the disk and unticks them; the torrent keeps the rest. Refused when
     /// one that was not there has come back meanwhile.
     fn delete_files(&self, hash: &str, asked: FileDeletion) -> Call<DeletedFiles>;
+    /// What lies in the folder of a torrent and is not part of it (discussion #222). Nothing is changed.
+    fn extra_files(&self, hash: &str) -> Call<ExtraFiles>;
+    /// Ends that look: nobody waits for it any more.
+    fn stop_looking(&self, hash: &str) -> Call<()>;
+    /// Checks all files of a torrent, and answers when that is over, with what lies beside them if there is anything.
+    fn check_and_look(&self, hash: &str) -> Call<Option<ExtraFiles>>;
+    /// Moves or deletes what `extra_files` told of; what changed since stays and is named.
+    fn clear_extras(&self, hash: &str, asked: Vec<ExtraLine>, way: ExtrasWay) -> Call<ExtrasDone>;
     /// Checks these files of a torrent and no others (issue #42). Answers when they are read, or
     /// the check ended before that.
     fn check_files(&self, hash: &str, indices: Vec<u32>) -> Call<FilesChecked>;

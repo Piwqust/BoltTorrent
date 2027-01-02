@@ -55,7 +55,8 @@ pub(crate) fn is_among_parts(path: &Path) -> bool {
     names.windows(3).any(|n| is_ours(&n[0]) && is_hash(&as_a_drive_reads(&n[1])))
 }
 
-fn as_a_drive_reads(name: &str) -> String {
+/// See `is_ours`.
+pub(crate) fn as_a_drive_reads(name: &str) -> String {
     let unseen = |c: &char| {
         matches!(c, '\u{ad}' | '\u{34f}' | '\u{180b}'..='\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}')

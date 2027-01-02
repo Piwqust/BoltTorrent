@@ -980,6 +980,7 @@ dependencies = [
  "chrono",
  "futures",
  "hex 0.4.3",
+ "icu_normalizer",
  "libc",
  "librqbit",
  "librqbit-i2p-sam",

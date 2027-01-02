@@ -528,6 +528,30 @@ impl Services {
         self.state.engine.delete_files_told(hash, asked).await
     }
 
+    /// What lies in the folder of a torrent and is not part of it (discussion #222).
+    pub async fn extra_files(&self, hash: &str) -> Result<bolttorrent_core::ExtraFiles> {
+        self.state.engine.extra_files(hash).await
+    }
+
+    pub fn stop_looking(&self, hash: &str) {
+        self.state.engine.stop_looking(hash);
+    }
+
+    /// `recheck` that answers when the check is over, with what lies beside the files.
+    pub async fn check_and_look(&self, hash: &str) -> Result<Option<bolttorrent_core::ExtraFiles>> {
+        self.state.engine.check_and_look(hash).await
+    }
+
+    /// Moves or deletes what the user ticked of `extra_files`.
+    pub async fn clear_extras(
+        &self,
+        hash: &str,
+        asked: Vec<bolttorrent_core::ExtraLine>,
+        way: bolttorrent_core::ExtrasWay,
+    ) -> Result<bolttorrent_core::ExtrasDone> {
+        self.state.engine.clear_extras(hash, asked, way, true).await
+    }
+
     pub fn trackers(&self, hash: &str) -> Result<Vec<TrackerListRow>> {
         self.state.engine.trackers(hash)
     }

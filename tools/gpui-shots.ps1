@@ -374,6 +374,10 @@ $views = [ordered]@{
     # Commands for many torrents at once: "Add links", the bulk edit, the event journal.
     "links"          = "mode=intake&open=links"
     # Issue #170: the files of a season renamed at once, and the button on the Files tab.
+    # Discussion #222: what lies in the folder of a torrent and is not part of it, and nothing of that kind.
+    "extras"               = "mode=intake&scenario=season&open=extras&pick=Harbour"
+    "extras-classic"       = "look=classic&mode=intake&scenario=season&open=extras&pick=Harbour&theme=light"
+    "extras-none"          = "mode=intake&scenario=season&open=extras&pick=Tide"
     "rename-files"         = "mode=intake&scenario=season&open=renamefiles&pick=Keeper"
     "rename-files-classic" = "look=classic&mode=intake&scenario=season&open=renamefiles&pick=Keeper&theme=light"
     "rename-files-large"   = "mode=intake&scenario=season&open=renamefiles&pick=Keeper&appearance={'text_size':125}"

@@ -26,7 +26,7 @@ const OPENS: [&str; 9] = ["open", "section", "tab", "pick", "mode", "rss", "q", 
 /// What no command line opens, only a press in a scene (`Glass::press_all`): a question over the
 /// files of a torrent, a dialog of the remote page. The presses go one after another: a name of
 /// `debug_selector`, or `=` and the English words (or the name) on screen; `^` is the right button.
-const PRESSED: [&str; 113] = [
+const PRESSED: [&str; 115] = [
     // Issue #226: "Use a new link" with all it can say of one.
     "mode=intake&scenario=links&open=newlink&pick=maps&src=https://mirror.example.com/maps.7z",
     "mode=intake&scenario=links&open=newlink&pick=maps&src=https://mirror.example.com/other/maps.7z",
@@ -34,6 +34,9 @@ const PRESSED: [&str; 113] = [
     "mode=intake&scenario=links&open=newlink&pick=maps&src=https://mirror.example.com/whole/maps.7z",
     "mode=intake&scenario=links&open=newlink&pick=maps&src=https://mirror.example.com/unknown/maps.7z",
     "mode=intake&scenario=links&open=newlink&pick=old-drivers&src=https://mirror.example.com/expired/maps.7z",
+    // Discussion #222: files beside a torrent's, one ticked, and the question before they go for good.
+    "mode=intake&scenario=season&open=extras&pick=Harbour&press=ex-row-1",
+    "mode=intake&scenario=season&open=extras&pick=Harbour&press=ex-all+ex-delete",
     // Issue #196: "Update the torrent" with all it can say of the new one, refused, and the hint in the add dialog.
     "mode=intake&scenario=season&open=update&pick=Harbour",
     "mode=intake&scenario=season&open=update&pick=Keeper&src=C:\\t\\gone read.torrent",

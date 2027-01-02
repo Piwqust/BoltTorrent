@@ -9,7 +9,7 @@ use crate::{
     layout::{Column, GroupBy, ListTable},
     model::{Filter, Order, SortKey, ViewMode},
     theme::glyph,
-    views::dialogs::{new_link, rename_files, update_torrent},
+    views::dialogs::{extras, new_link, rename_files, update_torrent},
 };
 
 use super::{
@@ -85,6 +85,8 @@ pub enum RowAct {
     UpdateTorrent,
     /// "Use a new link…": a fresh one for a file whose link expired (issue #226).
     NewLink,
+    /// "Files not in the torrent…": what else lies in its folder (discussion #222).
+    Extras,
     /// "Rename files…", and the torrent's own names for all of them again (issue #170).
     RenameFiles,
     FormerNames,
@@ -342,6 +344,9 @@ fn more_menu(t: &Torrent) -> Vec<Entry> {
     if rename_files::can(t) {
         items.push(Entry::Item(row(rename_files::label(), glyph::RENAME_FILES, RowAct::RenameFiles)));
     }
+    if extras::can(t) {
+        items.push(Entry::Item(row(extras::label(), glyph::EXTRAS, RowAct::Extras)));
+    }
     if update_torrent::can(t) {
         items.push(Entry::Item(row(update_torrent::label(), glyph::REFRESH, RowAct::UpdateTorrent)));
     }
@@ -588,11 +593,12 @@ pub fn with_details_shown(mut menu: Vec<Entry>) -> Vec<Entry> {
 }
 
 /// "More ›" where `many` torrents are meant: no two have one season, so their files are not renamed together, nor does one
-/// .torrent update several. And of one whose
+/// .torrent update several, and each has a folder of its own to look into. And of one whose
 /// files have `other_names` than it gives them: they can have the former ones back.
 pub fn with_names(mut menu: Vec<Entry>, many: bool, other_names: bool) -> Vec<Entry> {
     if many {
-        menu.retain(|e| !matches!(e, Entry::Item(i) if matches!(i.pick, Pick::Row(RowAct::UpdateTorrent | RowAct::NewLink))));
+        let of_one = [Pick::Row(RowAct::UpdateTorrent), Pick::Row(RowAct::NewLink), Pick::Row(RowAct::Extras)];
+        menu.retain(|e| !matches!(e, Entry::Item(i) if of_one.contains(&i.pick)));
     }
     let at = menu.iter().position(|e| matches!(e, Entry::Item(i) if i.pick == Pick::Row(RowAct::RenameFiles)));
     let Some(at) = at else { return menu };

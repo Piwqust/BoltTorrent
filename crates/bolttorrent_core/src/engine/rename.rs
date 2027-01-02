@@ -100,6 +100,34 @@ fn read_record(path: &Path) -> anyhow::Result<Option<Record>> {
     }
 }
 
+/// Every name a record of a rename has, of a download in the list or not. An error: one of them cannot be read.
+pub(super) fn named_files(data: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(data.join("renames")) {
+        Err(e) if paths::is_absent(&e) => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_none_or(|e| e != "json" && e != "left") {
+            continue;
+        }
+        let bytes = match std::fs::read(&path) {
+            // It was over in this moment.
+            Err(e) if paths::is_absent(&e) => continue,
+            bytes => bytes?,
+        };
+        let record: Record =
+            serde_json::from_slice(&bytes).with_context(|| format!("{} is damaged", path.display()))?;
+        for step in record.files {
+            let with_ending = [&step.from, &step.to].map(|name| disk::with_incomplete_ext(name, &step.ending));
+            let all = with_ending.into_iter().chain([step.from, step.to]).chain(step.via);
+            names.extend(all.map(|name| step.folder.join(name)));
+        }
+    }
+    Ok(names)
+}
+
 impl Record {
     fn save(&self, data: &Path) -> anyhow::Result<()> {
         let path = record_path(data, &self.hash);

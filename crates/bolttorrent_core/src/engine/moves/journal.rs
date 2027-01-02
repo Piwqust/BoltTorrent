@@ -1281,6 +1281,33 @@ pub(in crate::engine) fn left_records(data: &Path) -> Vec<(String, PathBuf)> {
     found
 }
 
+/// Every file a manifest names, in the folder it left and in the one it goes to: each may still be needed there, or go by
+/// itself. An error: one of the manifests cannot be read.
+pub(in crate::engine) fn named_files(data: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(data.join("moves")) {
+        Err(e) if super::super::paths::is_absent(&e) => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_none_or(|x| x != LEFT && x != "json") {
+            continue;
+        }
+        let bytes = match fs::read(&path) {
+            // It was over in this moment.
+            Err(e) if super::super::paths::is_absent(&e) => continue,
+            bytes => bytes?,
+        };
+        let journal: Journal = serde_json::from_slice(&bytes)
+            .with_context(|| format!("Unreadable move manifest: {}", path.display()))?;
+        for entry in &journal.entries {
+            names.extend([journal.source(entry).join(&entry.rel), journal.to.join(&entry.rel)]);
+        }
+    }
+    Ok(names)
+}
+
 /// `Removed` of downloads none of whose manifests are left (the last one went before it was
 /// written) goes. Call at the start.
 pub(in crate::engine) fn tidy_removed(data: &Path) {

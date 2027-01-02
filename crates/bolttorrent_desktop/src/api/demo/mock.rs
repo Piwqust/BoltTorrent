@@ -521,6 +521,7 @@ pub(super) fn make_torrent(r: &mut Rng, hash_n: &mut u32, s: &Seed, now: u64) ->
                 info_hash,
                 name: s.name.to_owned(),
                 root: intake.then(|| s.name.to_owned()),
+                own_folder: intake && files.len() > 1,
                 category,
                 tags: if s.private {
                     vec!["private".to_owned()]
