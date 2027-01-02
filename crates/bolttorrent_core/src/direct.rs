@@ -196,12 +196,14 @@ impl Direct {
     }
 
     /// The file while it downloads; of a video the folder its parts are in, whose name `ending` has after a dot
-    /// (`video::new_ending`).
-    pub fn part(&self) -> PathBuf {
-        if self.is_video() {
-            return self.folder.join(self.ending.trim_start_matches('.'));
+    /// (`video::new_ending`). None: a video that has not begun has no such folder yet. What is taken for it then is
+    /// the folder of somebody's downloads.
+    pub fn part(&self) -> Option<PathBuf> {
+        if !self.is_video() {
+            return Some(self.folder.join(format!("{}{}", self.name, self.ending)));
         }
-        self.folder.join(format!("{}{}", self.name, self.ending))
+        let name = self.ending.strip_prefix('.').filter(|_| crate::video::is_parts_ending(&self.ending))?;
+        Some(self.folder.join(name))
     }
 
     /// It downloads as soon as there is a place for it.

@@ -26,12 +26,13 @@ fn main() {
     let mut links = String::new();
     std::io::stdin().read_to_string(&mut links).unwrap();
     add(&home.join("links"), &links);
-    // As the real one does on Windows: a deno.exe of the current folder goes before those of PATH, and so does whatever
-    // ffmpeg is in the folder it was given.
+    // As the real one does on Windows: a deno.exe beside it or in the current folder goes before those of PATH, and so does
+    // whatever ffmpeg is in the folder it was given.
+    let beside = env::current_exe().unwrap().parent().unwrap().to_owned();
     let here = env::current_dir().unwrap();
     add(&home.join("stood"), &format!("{}\n", here.display()));
     let path = env::var_os("PATH").unwrap_or_default();
-    let places = std::iter::once(here).chain(env::split_paths(&path));
+    let places = [beside, here].into_iter().chain(env::split_paths(&path));
     for found in places.flat_map(|p| [p.join("deno.exe"), p.join("planted")]).filter(|p| p.is_file()).take(1) {
         add(&home.join("ran"), &format!("{}\n", found.display()));
     }

@@ -152,6 +152,7 @@ mod limits_api;
 /// Its category and its tags.
 mod categories;
 /// qBittorrent's content and root paths and current tracker, for external programs.
+mod downloads_into;
 mod program_values;
 
 // Its files on the disk.

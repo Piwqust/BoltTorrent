@@ -447,36 +447,124 @@ async fn a_program_that_came_with_a_download_is_not_run() {
     assert!(old.join("deno.exe").exists() && parts.join("deno.exe").exists(), "nothing of somebody else's goes either");
     w.engine.remove_many(vec![id], false, true).await.unwrap();
 
-    // Its folder is gone: it begins anew in another one.
-    w.say("pace", "1000000");
-    let id = w.add(1).await;
-    w.is("some of it is here", &id, |t| t.progress_bytes > 200_000).await;
-    w.engine.set_paused_many(vec![id.clone()], true).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(1200)).await;
-    let mine = |n: &String| n.ends_with(".video-parts/") && !w.folder().join(n).join("deno.exe").exists();
-    let was = w.folder().join(w.names().iter().find(|n| mine(n)).unwrap());
-    std::fs::remove_dir_all(&was).unwrap();
-    std::fs::remove_file(w.fake("pace")).unwrap();
-    w.engine.resume(vec![id.clone()]).await.unwrap();
-    w.is("it is here", &id, |t| t.finished).await;
-    assert!(!was.exists());
-    w.nothing_planted_ran();
-
     // The program itself lies among the downloads, and a torrent brings another one beside it.
     let own = w.folder().join(program().file_name().unwrap());
     std::fs::copy(program(), &own).unwrap();
     std::fs::remove_file(w.folder().join("deno.exe")).unwrap();
     let tools = VideoTools { program: Some(own), joins: None, refused: None, env: std::env::vars_os().chain([("BT_FAKE".into(), w.fake("").into())]).collect() };
     w.engine.set_video_tools(tools);
-    assert!(w.look().await.is_ok(), "what the person put there is theirs");
-    let torrent = b"d4:infod6:lengthi5e4:name8:deno.exe12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee";
+    // Nothing of a list of names: what lies there is not looked at.
+    std::fs::write(w.folder().join("deno.exe"), "evil").unwrap();
+    let torrent = b"d4:infod6:lengthi5e4:name21:Node.js in Action.pdf12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee";
     std::fs::write(w.fake("t.torrent"), torrent).unwrap();
     let req = AddRequest { source: Source::File(w.fake("t.torrent")), start_paused: true, ..w.request(&look, 0) };
-    w.engine.add_request(req).await.unwrap();
-    std::fs::write(w.folder().join("deno.exe"), "evil").unwrap();
     let asked = w.asked().len();
+    assert!(w.look().await.is_ok(), "nothing of the list goes here now");
+    assert_ne!(w.said("ran"), "", "and the made-up one does run what lies beside it");
+    w.engine.add_request(req).await.unwrap();
     let no = format!("{:#}", w.look().await.unwrap_err());
-    assert!(no.contains("Keep them in a folder of their own") && w.asked().len() == asked, "{no}");
+    assert!(no.contains("Move it to a folder of its own") && w.asked().len() == asked + 1, "{no}");
+
+    // The same for ffmpeg, and PATH is handed on without such a folder.
+    std::fs::remove_file(w.fake("ran")).unwrap();
+    let env = |path: std::ffi::OsString| {
+        let own = [("PATH".into(), path), ("BT_FAKE".into(), w.fake("").into())];
+        std::env::vars_os().filter(|(k, _)| !k.eq_ignore_ascii_case("PATH")).chain(own).collect::<Vec<_>>()
+    };
+    let path = std::env::join_paths(std::iter::once(w.folder())).unwrap();
+    let joins = Some(w.folder().join("ffmpeg.exe"));
+    w.engine.set_video_tools(VideoTools { program: Some(program().to_owned()), joins, refused: None, env: env(path.clone()) });
+    let no = format!("{:#}", w.look().await.unwrap_err());
+    assert!(no.contains("the folder of ffmpeg"), "{no}");
+    w.engine.set_video_tools(VideoTools { program: Some(program().to_owned()), joins: None, refused: None, env: env(path) });
+    w.look().await.unwrap();
+    assert_eq!(w.said("ran"), "");
+    w.engine.shutdown().await;
+}
+
+/// A video that never began has no folder of its own, and the one it would go to is somebody's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_video_that_never_began_touches_nobody_s_files() {
+    let mut w = World::new().await;
+    let look = w.look().await.unwrap();
+    std::fs::create_dir_all(w.folder()).unwrap();
+    const THEIRS: [&str; 3] = ["video.0123abcd.mp4", "video.mp4", "video.of.the.wedding.mkv"];
+    for name in THEIRS {
+        std::fs::write(w.folder().join(name), name).unwrap();
+    }
+    let mut adding = w.engine.snapshot().settings.adding.clone();
+    adding.remove_mode = bolttorrent_core::RemoveMode::Delete;
+    w.engine.set_adding(adding).await.unwrap();
+    let stays = |w: &World, when: &str| assert_eq!(w.names(), THEIRS, "{when}");
+    for how in ["paused", "without a program", "in the queue"] {
+        let mut req = w.request(&look, 1);
+        req.start_paused = how == "paused";
+        if how == "in the queue" {
+            // Nobody has looked yet whether there is a yt-dlp.
+            req.start_paused = true;
+            let id = w.engine.add_any(req).await.unwrap();
+            w.engine.shutdown().await;
+            w.engine = start(w.dir.path()).await;
+            w.engine.resume(vec![id.clone()]).await.unwrap();
+            w.is(how, &id, |t| t.state == SeedState::Queued).await;
+            w.engine.remove_many(vec![id], true, true).await.unwrap();
+            stays(&w, how);
+            continue;
+        }
+        let id = w.engine.add_any(req).await.unwrap();
+        if how == "without a program" {
+            w.engine.set_video_tools(VideoTools::default());
+            w.engine.set_paused_many(vec![id.clone()], true).await.unwrap();
+            w.is("it stands", &id, |t| t.state == SeedState::Paused).await;
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            w.engine.resume(vec![id.clone()]).await.unwrap();
+            w.is("it has none", &id, |t| t.error.is_some()).await;
+        }
+        w.engine.download_again(&id).await.unwrap();
+        w.engine.set_paused_many(vec![id.clone()], true).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        for name in THEIRS {
+            assert!(w.folder().join(name).exists(), "{how}, begun again: {name}");
+        }
+        // Removed, brought back and removed with its files.
+        w.engine.remove_many(vec![id.clone()], false, true).await.unwrap();
+        w.engine.bring_back(vec![id.clone()]).await.unwrap();
+        w.engine.remove_many(vec![id], true, true).await.unwrap();
+        stays(&w, how);
+        w.tools();
+    }
+    w.engine.shutdown().await;
+}
+
+/// The drive is away for a moment, and in its place is an empty folder: with the drive the parts are back as well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_video_finds_its_parts_when_the_drive_is_back() {
+    let w = World::new().await;
+    w.say("pace", "400000");
+    let id = w.add(1).await;
+    w.is("some of it is here", &id, |t| t.progress_bytes > 500_000).await;
+    let stop = async |w: &World| {
+        w.engine.set_paused_many(vec![id.clone()], true).await.unwrap();
+        w.is("it stands", &id, |t| t.state == SeedState::Paused).await;
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+    };
+    stop(&w).await;
+    let (parts, had) = (w.parts(), w.row(&id).progress_bytes);
+    let away = w.dir.path().join("away");
+    std::fs::rename(w.folder(), &away).unwrap();
+    std::fs::create_dir(w.folder()).unwrap();
+    w.engine.resume(vec![id.clone()]).await.unwrap();
+    wait_until("it begins there", 20, || w.said("from").lines().count() == 2).await;
+    stop(&w).await;
+    assert_eq!(w.parts(), parts, "under the same name");
+    std::fs::remove_dir_all(w.folder()).unwrap();
+    std::fs::rename(&away, w.folder()).unwrap();
+    std::fs::remove_file(w.fake("pace")).unwrap();
+    w.engine.resume(vec![id.clone()]).await.unwrap();
+    w.is("it is here", &id, |t| t.finished).await;
+    let from: Vec<u64> = w.said("from").lines().filter_map(|l| l.split_once(' ')?.1.parse().ok()).collect();
+    assert!(from[1] == 0 && from[2] >= had, "{from:?}, {had}");
+    assert_eq!(std::fs::read(w.folder().join(".._A film_ _one_.mp4")).unwrap(), content(3_000_000));
     w.engine.shutdown().await;
 }
 

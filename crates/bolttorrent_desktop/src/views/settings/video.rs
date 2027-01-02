@@ -95,9 +95,9 @@ impl SettingsView {
         };
         let trouble = trouble.map(|t| match t {
             VideoToolTrouble::NotIt => Lf!("This is not {name}, or it does not start.", "Это не {name}, или он не запускается"),
-            VideoToolTrouble::Beside => L(
-                "A torrent put a program beside it that it would run. Keep it in a folder of its own.",
-                "Рядом с\u{a0}ним лежит программа из раздачи, и\u{a0}он бы её запустил. Держите его в\u{a0}отдельной папке",
+            VideoToolTrouble::Among => L(
+                "Downloads go into its folder, and it runs programs that lie beside it. Move it to a folder of its own.",
+                "В\u{a0}его папку попадают загрузки, а\u{a0}он запускает программы, которые лежат рядом. Перенесите его в\u{a0}отдельную папку",
             )
             .to_owned(),
             VideoToolTrouble::TooOld => Lf!("This {name} is too old. Update it.", "Этот {name} слишком старый. Обновите его"),

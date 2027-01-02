@@ -75,7 +75,8 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
   become one file the same way. ffmpeg, if you have it, joins picture and sound that come apart. Without it a stream stays as it was sent, a `.ts` file, and a few streams do not come at all. Both are programs you install and update yourself: Settings → Downloads → Video pages. Pause, resume, a restart,
   **Downloads at once** and the download limit work as for other files; the limit is shared by the videos and counted beside the torrents' own. The proxy of your downloads is used. While downloads are
   tied to an adapter or a VPN, videos are refused, because another program would go past it. No live broadcasts, sign-ins (nor links with a name and password), playlists or protected videos, and not in the Web UI.
-  Keep yt-dlp and ffmpeg in a folder of their own: they run what lies beside them, so BoltTorrent stops when a torrent has put a program there
+  Keep yt-dlp and ffmpeg in a folder of their own: they run programs that lie beside them, so BoltTorrent uses neither out of a folder that downloads go into: the one for new or unfinished
+  downloads, a category's, or one where a torrent or link of your list has files. A torrent that has left the list is not known any more, even if its files are still there
 
 ## While it downloads
 

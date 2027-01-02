@@ -188,10 +188,15 @@ impl Directs {
         self.list.lock().iter().map(|d| (d.file(), d.shown_name().to_owned())).collect()
     }
 
+    /// Where they go.
+    pub(super) fn folders(&self) -> Vec<PathBuf> {
+        self.list.lock().iter().map(|d| d.folder.clone()).collect()
+    }
+
     /// Every path one of them has, had or gets, those removed a moment ago too.
     pub(super) fn all_paths(&self) -> Vec<PathBuf> {
-        let listed = self.list.lock().iter().flat_map(|d| [d.file(), d.part()]).collect::<Vec<_>>();
-        let kept = self.kept.lock().iter().flat_map(|(_, d, _)| [d.file(), d.part()]).collect::<Vec<_>>();
+        let listed = self.list.lock().iter().flat_map(|d| std::iter::once(d.file()).chain(d.part())).collect::<Vec<_>>();
+        let kept = self.kept.lock().iter().flat_map(|(_, d, _)| std::iter::once(d.file()).chain(d.part())).collect::<Vec<_>>();
         listed.into_iter().chain(kept).collect()
     }
 
@@ -662,8 +667,11 @@ impl Shared {
             "The file is there already: {}",
             file.display()
         );
-        if old.is_video() && old.finished_unix.is_none() {
-            video::clear(old.part()).await;
+        if old.is_video()
+            && old.finished_unix.is_none()
+            && let Some(parts) = old.part()
+        {
+            video::clear(parts).await;
         }
         self.directs.edit(id, |d| {
             d.start_over();
@@ -742,14 +750,17 @@ impl Shared {
                 let pace = working.pace();
                 pace.goes(&d.folder, &d.folder);
                 let kept = tokio::task::spawn_blocking(move || {
-                    let file = if d.finished_unix.is_some() { d.file() } else { d.part() };
-                    let parts = d.is_video() && d.finished_unix.is_none();
-                    let files = if parts { video::parts_in(&file) } else { vec![file.clone()] };
+                    let file = if d.finished_unix.is_some() { Some(d.file()) } else { d.part() };
+                    // The folder with the parts of a video that is not whole.
+                    let parts = file.clone().filter(|_| d.is_video() && d.finished_unix.is_none());
+                    let files = match &parts {
+                        Some(dir) => video::parts_in(dir),
+                        None => file.into_iter().collect(),
+                    };
                     let files: Vec<PathBuf> = files.into_iter().filter(|f| f.is_file()).collect();
                     let kept = pace.delete(&files, mode, attended);
-                    if parts {
-                        // Only an empty one goes.
-                        let _ = std::fs::remove_dir(&file);
+                    if let Some(dir) = parts {
+                        video::remove_folder(&dir);
                     }
                     kept
                 });
@@ -1036,7 +1047,7 @@ impl Shared {
     async fn try_once(self: &Arc<Self>, id: &str, now: &Now, session: &Arc<Session>, stop: &CancellationToken, splits: bool) -> Result<Got, Failed> {
         let gone = session.cancellation_token().clone();
         let Some(mut d) = self.directs.get(id) else { return Ok(Got::Stopped) };
-        let part = d.part();
+        let Some(part) = d.part() else { return Ok(Got::Stopped) };
         let on_disk = |e: std::io::Error| Failed::on_disk(&d.folder, &e);
         tokio::fs::create_dir_all(&d.folder).await.map_err(on_disk)?;
         // Never more than was flushed, and never more than is there.
@@ -1154,7 +1165,7 @@ impl Shared {
             // Somebody else's file may have taken the name meanwhile: it is not written over.
             let name = direct::free_name(&d.name, |n| d.folder.join(n).exists());
             let file = d.folder.join(&name);
-            std::fs::rename(d.part(), &file)
+            std::fs::rename(d.part().context("Torrent not found in the list")?, &file)
                 .with_context(|| format!("Could not give the file its name in {}", d.folder.display()))?;
             if marked && let Err(e) = crate::behaviour::mark_of_the_web(&file, None) {
                 tracing::debug!("No Mark-of-the-Web on {}: {e}", file.display());

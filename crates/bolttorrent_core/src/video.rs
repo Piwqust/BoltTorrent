@@ -93,8 +93,9 @@ pub(crate) enum Way {
 pub(crate) const NO_PROGRAM: &str = "yt-dlp was not found. Choose it in Settings → Downloads → Video pages";
 pub const TOO_OLD: &str = "This yt-dlp is too old. Update it";
 pub const NOT_IT: &str = "yt-dlp does not start, or it is another program. Choose it in Settings → Downloads → Video pages";
-/// Windows and yt-dlp look for more programs beside the one that runs.
-pub const BESIDE: &str = "A torrent put a program beside yt-dlp or ffmpeg, and they would run it. Keep them in a folder of their own";
+/// Both run and load what lies beside them (`engine/downloads_into.rs`).
+pub const YTDLP_AMONG: &str = "Downloads go into the folder of yt-dlp, and it runs programs that lie beside it. Move it to a folder of its own";
+pub const FFMPEG_AMONG: &str = "Downloads go into the folder of ffmpeg, and it runs programs that lie beside it. Move it to a folder of its own";
 const WITH_A_SIGN_IN: &str = "This link has a name or a password in it, and videos from pages are downloaded without a sign-in only";
 pub(crate) const TIED: &str =
     "Downloads are tied to a network adapter or a VPN, and yt-dlp would go past it. So videos from pages are not downloaded while that is chosen";
@@ -138,6 +139,12 @@ pub(crate) fn link_ok(link: &str) -> Result<(), &'static str> {
         return Err(WITH_A_SIGN_IN);
     }
     Ok(())
+}
+
+/// The link as a line of the input: every letter in ASCII, as it goes to the server. The standalone yt-dlp for Windows
+/// reads its input in the system's own code page, whatever it is told.
+pub(crate) fn line_of(link: &str) -> String {
+    url::Url::parse(link).map_or_else(|_| link.to_owned(), |u| u.to_string()) + "\n"
 }
 
 /// What goes before every question. No settings of the person, no plugins, no update; nothing of it can run a program.
@@ -190,15 +197,14 @@ fn may_join(formats: &[String], proxied: bool) -> bool {
     !proxied || formats.len() > 1
 }
 
-/// The environment of the program: `tools.env`, with no proxy in it but the one that is meant. `to`: the folder for what it
+/// The environment of the program: `tools.env`, with no proxy in it but the one that is meant. `path_for`: PATH as it is
+/// handed on. `to`: the folder for what it
 /// brings.
-pub(crate) fn environment(tools: &VideoTools, way: &Way, to: Option<&Path>) -> Vec<(OsString, OsString)> {
+pub(crate) fn environment(tools: &VideoTools, way: &Way, to: Option<&Path>, path_for: impl Fn(&std::ffi::OsStr) -> OsString) -> Vec<(OsString, OsString)> {
     let is_proxy = |name: &OsString| name.to_string_lossy().to_ascii_lowercase().ends_with("_proxy");
     let mut env: Vec<_> = tools.env.iter().filter(|(name, _)| *way == Way::System || !is_proxy(name)).cloned().collect();
-    // A place that is meant from wherever one stands is no place to take programs from.
     for (_, path) in env.iter_mut().filter(|(name, _)| name.eq_ignore_ascii_case("PATH")) {
-        let whole: Vec<PathBuf> = std::env::split_paths(path).filter(|p| p.is_absolute()).collect();
-        *path = std::env::join_paths(whole).unwrap_or_default();
+        *path = path_for(path);
     }
     env.extend(to.map(|to| (TO.into(), to.into())));
     env.extend(tools.joins.as_ref().map(|at| (FFMPEG.into(), at.into())));
@@ -399,6 +405,12 @@ pub(crate) fn name_for(title: &str, ending: &str) -> String {
     crate::direct::clean_name(&format!("{title}.{ending}"))
 }
 
+/// It is a file of `file_stem`'s, whole or a part.
+pub(crate) fn is_part_name(name: &str) -> bool {
+    let rest = name.strip_prefix("video.").and_then(|n| n.split_once('.'));
+    rest.is_some_and(|(id, _)| id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// Of a line of progress: the format, and how large it is when that is known.
 pub(crate) fn read_progress(line: &str) -> Option<(&str, Option<u64>)> {
     let (_, said) = line.split_once(MARK)?;
@@ -406,14 +418,6 @@ pub(crate) fn read_progress(line: &str) -> Option<(&str, Option<u64>)> {
     let (total, guess, id) = (parts.next()?, parts.next()?, parts.next()?);
     let number = |s: &str| s.trim().parse::<f64>().ok().filter(|n| (1. ..1e15).contains(n)).map(|n| n as u64);
     Some((id, number(total).or_else(|| number(guess))))
-}
-
-/// What yt-dlp or ffmpeg would run or load when it lies beside them: `_find_exe` and `_determine_executables` look there,
-/// and so does Windows for libraries.
-pub(crate) fn runs_beside(name: &str) -> bool {
-    let name = name.to_lowercase();
-    let (stem, ending) = name.split_once('.').unwrap_or((&name, ""));
-    ["deno", "node", "bun", "qjs", "ffmpeg", "ffprobe"].contains(&stem) || cfg!(windows) && (ending == "dll" || ending.ends_with(".dll"))
 }
 
 /// Why it ended without the file, in plain words, and whether asking again may help. `link` is kept out of them.
@@ -458,7 +462,7 @@ pub(crate) fn why(err: &str, link: &str) -> (String, bool) {
     if has(&["http error 4", "unable to extract", "unable to download", "failed to extract", "please report"]) {
         return fixed("yt-dlp could not get the video. Update yt-dlp, sites change often");
     }
-    let said = first.trim_start_matches("ERROR:").trim().replace(link, "…");
+    let said = first.trim_start_matches("ERROR:").trim().replace(link, "…").replace(line_of(link).trim_end(), "…");
     let said: String = sanitize(&said).chars().filter(|c| !c.is_control()).take(200).collect();
     if said.is_empty() {
         return fixed("yt-dlp ended without a file");
@@ -562,7 +566,7 @@ mod tests {
     fn the_proxy_that_is_meant_is_the_only_one() {
         let given = [("PATH", "/bin"), ("https_proxy", "http://other"), ("NO_PROXY", "h.example")].map(|(a, b)| (OsString::from(a), OsString::from(b)));
         let said = |way: &Way| -> Vec<String> {
-            let env = environment(&VideoTools { env: given.to_vec(), ..VideoTools::default() }, way, None).into_iter().map(|(a, b)| format!("{}={}", a.display(), b.display()).to_lowercase());
+            let env = environment(&VideoTools { env: given.to_vec(), ..VideoTools::default() }, way, None, |p| p.to_owned()).into_iter().map(|(a, b)| format!("{}={}", a.display(), b.display()).to_lowercase());
             env.filter(|l| l.contains("_proxy")).collect()
         };
         assert!(said(&Way::Straight).is_empty());
@@ -571,16 +575,23 @@ mod tests {
         assert_eq!(own, ["http_proxy=socks5h://u:p@h:1", "https_proxy=socks5h://u:p@h:1", "all_proxy=socks5h://u:p@h:1"]);
     }
 
-    /// The folders stand in variables, and a place that depends on where one stands gives no programs.
+    #[test]
+    fn a_link_goes_in_letters_every_code_page_has() {
+        let said = line_of("https://films.example/смотреть/фильм?имя=ё&b=1#я");
+        assert!(said.is_ascii() && said.ends_with('\n') && said.lines().count() == 1, "{said}");
+        assert!(said.starts_with("https://films.example/%D1%81") && said.contains("&b=1#%D1%8F"), "{said}");
+        assert_eq!(line_of("https://пример.рф/a"), "https://xn--e1afmkfd.xn--p1ai/a\n");
+        assert_eq!(line_of("https://h.example/a%20b?c=%D1%8F"), "https://h.example/a%20b?c=%D1%8F\n", "never twice");
+    }
+
+    /// The folders stand in variables.
     #[test]
     fn folders_go_by_the_environment() {
-        let whole = std::env::temp_dir();
-        let path = std::env::join_paths([Path::new("."), Path::new("bin"), Path::new(""), &whole]).unwrap();
         let odd = Path::new("/a/100%(title)s $HOME ~");
-        let tools = VideoTools { env: vec![("Path".into(), path)], joins: Some("/b/ffmpeg".into()), ..VideoTools::default() };
-        let env = environment(&tools, &Way::Straight, Some(odd));
+        let tools = VideoTools { env: vec![("Path".into(), "a".into())], joins: Some("/b/ffmpeg".into()), ..VideoTools::default() };
+        let env = environment(&tools, &Way::Straight, Some(odd), |p| format!("{}b", p.display()).into());
         let of = |name: &str| env.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone()).unwrap();
-        assert_eq!(of("Path"), whole.as_os_str());
+        assert_eq!(of("Path"), "ab");
         assert_eq!((of("BT_VIDEO_TO"), of("BT_VIDEO_FFMPEG")), (odd.into(), "/b/ffmpeg".into()));
         let args = args_to_bring(&VideoPick { formats: vec!["a:b".into()], ..VideoPick::default() }, &Way::Straight, true, None);
         assert!(args.windows(2).any(|a| a == ["--paths", "$BT_VIDEO_TO"]));
@@ -609,13 +620,6 @@ mod tests {
             assert_eq!(name_for(title, "mp4"), name);
         }
         assert_eq!((stem_of("a.b.webm"), stem_of("v1.2"), stem_of("a")), ("a.b", "v1.2", "a"));
-    }
-
-    #[test]
-    fn what_would_run_beside_a_program_is_known() {
-        assert!(["deno.exe", "Deno.EXE", "node.cmd", "ffprobe", "qjs.exe"].iter().all(|n| runs_beside(n)));
-        assert_eq!(runs_beside("version.dll") && runs_beside("a.b.DLL"), cfg!(windows));
-        assert!(!["film.mkv", "denoise.exe", "readme.txt"].iter().any(|n| runs_beside(n)));
     }
 
     #[test]

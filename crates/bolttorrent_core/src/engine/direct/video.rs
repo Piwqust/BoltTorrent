@@ -92,12 +92,10 @@ impl Drop for Looking {
 
 const STOPPED: &str = "The search for a video was stopped";
 
-/// Every file of yt-dlp's in the folder of a video.
+/// Every file of yt-dlp's in the folder of a video. Of any other folder nothing, whoever asks: what this names is deleted.
 pub(super) fn parts_in(dir: &Path) -> Vec<PathBuf> {
-    let is_ours = |e: &std::fs::DirEntry| {
-        e.file_name().to_string_lossy().starts_with("video.") && e.file_type().is_ok_and(|t| t.is_file())
-    };
-    if !is_folder(dir) {
+    let is_ours = |e: &std::fs::DirEntry| video::is_part_name(&e.file_name().to_string_lossy()) && e.file_type().is_ok_and(|t| t.is_file());
+    if !is_parts_folder(dir) {
         return Vec::new();
     }
     std::fs::read_dir(dir).into_iter().flatten().flatten().filter(is_ours).map(|e| e.path()).collect()
@@ -108,11 +106,23 @@ fn is_folder(dir: &Path) -> bool {
     std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
 }
 
+/// It has a name that only we give, and it is no link.
+fn is_parts_folder(dir: &Path) -> bool {
+    dir.file_name().is_some_and(|n| video::is_parts_ending(&format!(".{}", n.to_string_lossy()))) && is_folder(dir)
+}
+
+/// Only an empty one goes.
+pub(super) fn remove_folder(dir: &Path) {
+    if is_parts_folder(dir) {
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
 fn clear_now(dir: &Path) {
     for file in parts_in(dir) {
         let _ = std::fs::remove_file(file);
     }
-    let _ = std::fs::remove_dir(dir);
+    remove_folder(dir);
 }
 
 pub(super) async fn clear(dir: PathBuf) {
@@ -137,10 +147,19 @@ fn is_stream_of_parts(file: &Path) -> bool {
 }
 
 /// The folder for the parts of `d`: the one it has, else a new one that nobody had before. Its ending is for the row.
+///
+/// The one it has keeps its name when it is not there: the drive may be away for a moment and be a mere empty folder
+/// meanwhile, and what was downloaded is found again when it is back.
 fn folder_for_parts(d: &Direct) -> std::io::Result<(String, PathBuf)> {
     std::fs::create_dir_all(&d.folder)?;
-    if video::is_parts_ending(&d.ending) && is_folder(&d.part()) {
-        return Ok((d.ending.clone(), d.part()));
+    if let Some(dir) = d.part() {
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok((d.ending.clone(), dir)),
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+            Err(_) if is_parts_folder(&dir) => return Ok((d.ending.clone(), dir)),
+            // A file or a link in its place is nothing of ours.
+            Err(_) => {}
+        }
     }
     loop {
         let ending = video::new_ending();
@@ -178,7 +197,7 @@ fn give_name(from: &Path, folder: &Path, wanted: &str, taken: impl Fn(&Path) -> 
 /// The finished file gets its name in the folder of the download; its name there and its size. Which one it is the
 /// name we asked for says (`video::file_stem`), never a path that was printed.
 pub(super) fn take_out(d: &Direct, pick: &VideoPick, marked: bool) -> anyhow::Result<(String, Option<u64>)> {
-    let dir = d.part();
+    let dir = d.part().context("yt-dlp ended without a file")?;
     let ending_of = |p: &Path| Some(p.extension()?.to_str()?.to_ascii_lowercase()).filter(|e| video::is_media(e));
     let mut files: Vec<(PathBuf, String)> =
         parts_in(&dir).into_iter().filter_map(|p| ending_of(&p).map(|e| (p, e))).filter(|(p, _)| !p.to_string_lossy().contains(".temp.")).collect();
@@ -242,19 +261,21 @@ impl Shared {
     ) -> anyhow::Result<(tokio::process::Child, child::Family, EmptyFolder)> {
         let program = tools.program.as_ref().context(tools.refused.unwrap_or(video::NO_PROGRAM))?;
         let data = self.data_dir.clone();
-        // Each time: a torrent may have come since they were looked at.
-        for tool in [Some(program), tools.joins.as_ref()].into_iter().flatten() {
-            let beside = off_workers(|| self.brought_beside(tool))?;
-            ensure!(beside.is_none(), video::BESIDE);
-        }
+        // Each time: another folder may have been chosen since they were looked at.
+        let env = off_workers(|| {
+            let into = self.downloads_into();
+            ensure!(!into.are_beside(program), video::YTDLP_AMONG);
+            ensure!(!tools.joins.as_ref().is_some_and(|p| into.are_beside(p)), video::FFMPEG_AMONG);
+            Ok(video::environment(tools, way, to, |path| into.out_of(path)))
+        })?;
         let place = tokio::task::spawn_blocking(move || EmptyFolder::new(&data)).await?;
         let place = place.context("Could not start yt-dlp")?;
         let mut cmd = tokio::process::Command::new(program);
-        cmd.args(args).env_clear().envs(video::environment(tools, way, to)).current_dir(place.path());
+        cmd.args(args).env_clear().envs(env).current_dir(place.path());
         cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
         let (mut child, family) = child::start(cmd).context("Could not start yt-dlp")?;
         if let Some(mut input) = child.stdin.take() {
-            let link = format!("{url}\n");
+            let link = video::line_of(url);
             tokio::spawn(async move {
                 // The end of the input is the end of the list.
                 let _ = input.write_all(link.as_bytes()).await;
@@ -376,7 +397,8 @@ impl Shared {
                 Ended::Badly(said) => {
                     let (why, again) = video::why(&said, &d.url);
                     // Where nothing came, nothing is left behind either: only an empty one goes.
-                    let _ = tokio::fs::remove_dir(&dir).await;
+                    let empty = dir.clone();
+                    let _ = tokio::task::spawn_blocking(move || remove_folder(&empty)).await;
                     return Err(Failed { why, again, wait: None });
                 }
             }
@@ -513,6 +535,32 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.path().join("A (3).mp4")).unwrap(), "film");
     }
 
+    /// A mistake about which folder it is deletes nothing.
+    #[test]
+    fn only_our_own_folder_is_ever_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let ours = dir.path().join("0123456789abcdef.video-parts");
+        for folder in [dir.path(), &dir.path().join("x.video-parts"), &ours] {
+            std::fs::create_dir_all(folder).unwrap();
+            for name in ["video.mp4", "video.of.the.wedding.mkv", "video.0123abcd.mp4.part", "mine.txt"] {
+                std::fs::write(folder.join(name), "x").unwrap();
+            }
+            assert_eq!(parts_in(folder).len(), usize::from(folder == ours));
+            clear_now(folder);
+            assert_eq!(folder.join("video.0123abcd.mp4.part").exists(), folder != ours);
+            assert!(folder.join("video.mp4").exists() && folder.join("video.of.the.wedding.mkv").exists());
+        }
+        let mut d: Direct = serde_json::from_value(serde_json::json!({
+            "id": "1", "url": "https://h/a", "name": "A.mp4", "folder": dir.path(), "ending": "", "added_unix": 1
+        }))
+        .unwrap();
+        d.video = Some(VideoPick::default());
+        for none in ["", ".", ".!qB", ".video-parts", "..\\0123456789abcdef.video-parts"] {
+            d.ending = none.into();
+            assert_eq!(d.part(), None, "{none}");
+        }
+    }
+
     /// Only the file that was asked for, also when it is the only one there.
     #[test]
     fn another_file_is_not_taken_for_the_video() {
@@ -525,14 +573,19 @@ mod tests {
         d.video = Some(pick.clone());
         let (ending, parts) = folder_for_parts(&d).unwrap();
         d.ending = ending;
-        assert!(parts.is_dir() && d.part() == parts && folder_for_parts(&d).unwrap().1 == parts);
+        assert!(parts.is_dir() && d.part().as_ref() == Some(&parts) && folder_for_parts(&d).unwrap().1 == parts);
         let stem = video::file_stem(&pick);
         std::fs::write(parts.join(format!("{stem}.f137.mp4")), "only the picture").unwrap();
         assert!(take_out(&d, &pick, false).is_err());
         std::fs::write(parts.join(format!("{stem}.mp4")), "both").unwrap();
         assert_eq!(take_out(&d, &pick, false).unwrap(), ("A.mp4".to_owned(), Some(4)));
         assert!(!parts.exists());
-        // It is gone: another one is made, and never one that is there.
-        assert_ne!(folder_for_parts(&d).unwrap().1, parts);
+        // It is gone, as with a drive that is away: made again under its name. Something else there is left alone.
+        assert_eq!(folder_for_parts(&d).unwrap().1, parts);
+        std::fs::remove_dir(&parts).unwrap();
+        std::fs::write(&parts, "somebody's").unwrap();
+        let (ending, other) = folder_for_parts(&d).unwrap();
+        assert!(other != parts && other.is_dir() && ending != d.ending);
+        assert_eq!(std::fs::read_to_string(&parts).unwrap(), "somebody's");
     }
 }
