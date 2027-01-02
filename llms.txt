@@ -6,18 +6,18 @@ Version 2.9.5, 1 January 2027. Free, GPL-3.0-or-later. Windows 10 and 11, macOS 
 
 ## Pages
 
-- [Overview](https://piwqust.github.io/BoltTorrent/): What it is and what it looks like
-- [Features](https://piwqust.github.io/BoltTorrent/features/): Everything it does, line by line
-- [VPN](https://piwqust.github.io/BoltTorrent/vpn/): One file, one press, and your address is hidden
-- [From qBittorrent](https://piwqust.github.io/BoltTorrent/from-qbittorrent/): What comes over, and what stays
-- [How it works](https://piwqust.github.io/BoltTorrent/how-it-works/): A swarm you can take the seed out of
-- [Keyboard](https://piwqust.github.io/BoltTorrent/keyboard/): Every shortcut, and a drill
-- [Awards](https://piwqust.github.io/BoltTorrent/awards/): 45 to look at, 19 to find
-- [Releases](https://piwqust.github.io/BoltTorrent/releases/): What each version brought
-- [Help](https://piwqust.github.io/BoltTorrent/help/): First start, updates, answers
-- [Reviews](https://piwqust.github.io/BoltTorrent/press/): What others write about it
-- [Brand](https://piwqust.github.io/BoltTorrent/brand/): The bolt, the name, the colours
-- [Download](https://piwqust.github.io/BoltTorrent/download/): Every file, checksums, first start
+- [Overview](https://bolttorrent.angleford.co/): What it is and what it looks like
+- [Features](https://bolttorrent.angleford.co/features/): Everything it does, line by line
+- [VPN](https://bolttorrent.angleford.co/vpn/): One file, one press, and your address is hidden
+- [From qBittorrent](https://bolttorrent.angleford.co/from-qbittorrent/): What comes over, and what stays
+- [How it works](https://bolttorrent.angleford.co/how-it-works/): A swarm you can take the seed out of
+- [Keyboard](https://bolttorrent.angleford.co/keyboard/): Every shortcut, and a drill
+- [Awards](https://bolttorrent.angleford.co/awards/): 45 to look at, 19 to find
+- [Releases](https://bolttorrent.angleford.co/releases/): What each version brought
+- [Help](https://bolttorrent.angleford.co/help/): First start, updates, answers
+- [Reviews](https://bolttorrent.angleford.co/press/): What others write about it
+- [Brand](https://bolttorrent.angleford.co/brand/): The bolt, the name, the colours
+- [Download](https://bolttorrent.angleford.co/download/): Every file, checksums, first start
 
 ## Adding and downloading
 

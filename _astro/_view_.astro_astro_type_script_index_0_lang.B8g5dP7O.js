@@ -1,0 +1,1 @@
+import{n as e}from"./live.BNevS7YW.js";e();

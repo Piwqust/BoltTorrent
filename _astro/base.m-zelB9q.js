@@ -1,1 +1,0 @@
-var e=typeof document>`u`?``:`/BoltTorrent`;export{e as t};
