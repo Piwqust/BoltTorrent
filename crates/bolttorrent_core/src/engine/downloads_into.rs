@@ -36,7 +36,8 @@ impl Shared {
             whole.extend([&s.adding.save_path, &s.incomplete_folder, &s.move_completed_to].into_iter().flatten().cloned());
             whole.extend(s.adding.watch.iter().filter_map(|w| w.save_path.clone()));
             for c in &s.categories {
-                whole.extend(c.folder.clone());
+                // One inside another has a folder in that of the other.
+                whole.extend(crate::adding::category_folder(&s.categories, &c.name, None));
                 if let DownloadPath::Folder(own) = &c.rules.download_path {
                     whole.insert(own.clone());
                 }
@@ -71,15 +72,29 @@ impl DownloadFolders<'_> {
     /// Downloads go right into `folder`.
     pub(super) fn have(&self, folder: &Path) -> bool {
         let key = key_of(folder);
-        self.whole.contains(&key)
-            || self.roots.iter().filter(|(root, _)| key.starts_with(root)).any(|(root, hash)| {
-                let meta = self.sh.metainfo(hash).or_else(|_| {
-                    let seed = self.sh.seed(hash)?;
-                    read_seed_metainfo(&seed).map(|(_, meta)| Arc::new(meta))
-                });
-                // Where its files are not known, everything in its folder counts as its.
-                meta.map_or(true, |meta| names_in(root, &meta).any(|file| file.parent() == Some(&key)))
-            })
+        self.whole.contains(&key) || self.files_in(&key, |parent| parent == key)
+    }
+
+    /// Or anywhere below it.
+    fn have_below(&self, folder: &Path) -> bool {
+        let key = key_of(folder);
+        self.whole.iter().chain(self.roots.iter().map(|(root, _)| root)).any(|f| f.starts_with(&key))
+            || self.files_in(&key, |parent| parent.starts_with(&key))
+    }
+
+    /// A torrent rooted in `key` or over it has a file in a folder that `fits`.
+    fn files_in(&self, key: &Path, fits: impl Fn(&Path) -> bool) -> bool {
+        self.roots.iter().filter(|(root, _)| key.starts_with(root)).any(|(root, hash)| {
+            let meta = self.sh.metainfo(hash).or_else(|_| {
+                let seed = self.sh.seed(hash)?;
+                read_seed_metainfo(&seed).map(|(_, meta)| Arc::new(meta))
+            });
+            match meta {
+                Ok(meta) => names_in(root, &meta).any(|file| file.parent().is_some_and(&fits)),
+                // Where its files are not known, they are right in its folder: a whole drive below it is not theirs.
+                Err(_) => root == key,
+            }
+        })
     }
 
     /// They go beside `program`: where it is called and where that leads to, and into the folder a packed program keeps
@@ -87,7 +102,7 @@ impl DownloadFolders<'_> {
     pub(super) fn are_beside(&self, program: &Path) -> bool {
         let real = program.canonicalize().ok();
         let folders = [Some(program), real.as_deref()].into_iter().flatten().filter_map(Path::parent);
-        folders.into_iter().any(|f| self.have(f) || self.have(&f.join("_internal")))
+        folders.into_iter().any(|f| self.have(f) || self.have_below(&f.join("_internal")))
     }
 
     /// `path`, the variable, without them and without places that depend on where one stands.
@@ -166,6 +181,18 @@ mod tests {
         // What a packed program keeps beside itself.
         engine.shared.store.lock().settings.categories[0].folder = Some(root.join("tools/_internal"));
         assert!(beside("tools") && !beside("tool"));
+        engine.shared.store.lock().settings.categories[0].folder = Some(root.join("tools/_internal/PIL/more"));
+        assert!(beside("tools") && !beside("tools/_internal"));
+        // A category inside another one has a folder in that one's.
+        engine.shared.store.lock().settings.categories = vec![crate::store::Category::new("A", Some(root.join("a"))), crate::store::Category::new("A/B", None)];
+        assert!(beside("a") && beside("a/B") && !beside("a/C"));
+        // A torrent whose files nobody can tell: its own folder counts, and not all that is below.
+        {
+            let mut store = engine.shared.store.lock();
+            let lost = Seed { folder: root.join("drive"), info_hash: "ab".repeat(20), torrent_file: root.join("gone"), final_folder: None, ..store.seeds[0].clone() };
+            store.seeds.push(lost);
+        }
+        assert!(beside("drive") && !beside("drive/tools/yt-dlp"));
         if cfg!(any(windows, target_os = "macos")) {
             assert!(beside("NEW") && beside("new/../New"));
         }
