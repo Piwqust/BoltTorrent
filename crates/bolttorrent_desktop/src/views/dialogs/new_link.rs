@@ -261,31 +261,31 @@ fn says(look: &NewLink) -> String {
         )
         .to_owned(),
         Fits::Same => Lf!(
-            "The file has the same size. The {here} you have stay, and the rest comes from this link.",
+            "The file has the same size. The {here} you have stays, and the rest comes from this link.",
             "Размер файла тот же. Скачанное ({here}) останется, остальное докачается по этой ссылке.",
         ),
         Fits::Unknown => Lf!(
-            "The size of the file is not known, so BoltTorrent can't check that it is the same one. Go on only if you are sure: with another file, the {here} you have would be joined to the end of a different one.",
+            "The size of the file is not known, so BoltTorrent can't check that it is the same one. Go on only if you are sure: with another file, the end of a different one would be joined to the {here} you have.",
             "Размер файла неизвестен, поэтому проверить, тот ли это файл, нельзя. Продолжайте, только если уверены: иначе к\u{a0}скачанному ({here}) приклеится конец чужого файла.",
         ),
         Fits::OtherVersion => Lf!(
-            "The size is the same, but the server has another version of the file. With this link the download starts over, and the {here} you have are thrown away.",
+            "The size is the same, but the server has another version of the file. With this link the download starts over, and the {here} you have is thrown away.",
             "Размер тот же, но на сервере другая версия файла. По этой ссылке загрузка начнётся заново, а\u{a0}скачанное ({here}) пропадёт.",
         ),
         Fits::OtherSize => match (look.total, look.had) {
             (Some(new), Some(had)) if new != had => Lf!(
-                "This is another file: {new}, and yours is {had}. With this link the download starts over, and the {here} you have are thrown away.",
+                "This is another file: {new}, and yours is {had}. With this link the download starts over, and the {here} you have is thrown away.",
                 "Это другой файл: {new}, а\u{a0}ваш {had}. По этой ссылке загрузка начнётся заново, а\u{a0}скачанное ({here}) пропадёт.",
                 new = exact(new, had),
                 had = exact(had, new),
             ),
             _ => Lf!(
-                "This is another file: it is smaller than the {here} you have. With this link the download starts over, and they are thrown away.",
+                "This is another file: it is smaller than the {here} you have. With this link the download starts over, and that is thrown away.",
                 "Это другой файл: он меньше, чем уже скачано ({here}). По этой ссылке загрузка начнётся заново, а\u{a0}скачанное пропадёт.",
             ),
         },
         Fits::OnlyWhole => Lf!(
-            "This server sends files only from the beginning. With this link the download starts over, and the {here} you have are thrown away.",
+            "This server sends files only from the beginning. With this link the download starts over, and the {here} you have is thrown away.",
             "Этот сервер отдаёт файлы только с\u{a0}самого начала. По этой ссылке загрузка начнётся заново, а\u{a0}скачанное ({here}) пропадёт.",
         ),
     }
@@ -375,13 +375,14 @@ impl Render for NewLinkView {
             );
         }
         if on {
-            let go = if fits == Some(Fits::Unknown) {
-                L("Go on anyway", "Всё равно продолжить")
+            // Of two ways nobody can be sure of, neither is the loud one.
+            let (go, look_of_go) = if fits == Some(Fits::Unknown) {
+                (L("Go on anyway", "Всё равно продолжить"), Btn::Ghost)
             } else {
-                L("Use this link", "Взять эту ссылку")
+                (L("Use this link", "Взять эту ссылку"), Btn::Primary)
             };
             footer.push(
-                btn("nl-go", Btn::Primary, Size::Md, None, go, !ready, &p)
+                btn("nl-go", look_of_go, Size::Md, None, go, !ready, &p)
                     .when(ready, |b| b.on_click(cx.listener(|this, _, _, cx| this.submit(false, cx))))
                     .into_any_element(),
             );
