@@ -265,6 +265,8 @@ pub struct PeerDetail {
     pub contribution: f32,
     /// Two letters (ISO 3166) of the peer's country, when "resolve peer countries" is on.
     pub country: Option<String>,
+    /// Who the peer's address belongs to, when "show peer providers" is on.
+    pub provider: Option<String>,
     /// The peer's host name, when "resolve peer host names" is on (Intake only).
     pub host: Option<String>,
     /// Issue #51: it dropped off and the torrent calls it back in this many seconds.

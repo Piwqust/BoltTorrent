@@ -83,9 +83,10 @@ next to bolttorrent.exe):
   DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-Peer countries (off by default, Settings -> Connections) use the "IP to Country Lite" database
-by DB-IP (https://db-ip.com), licensed under the Creative Commons Attribution 4.0 International
-License (https://creativecommons.org/licenses/by/4.0/). BoltTorrent downloads it monthly into its
-data folder; it is not part of this repository or the installer.
+Peer countries and peer providers (off by default, Settings -> Network) use the "IP to Country
+Lite" and "IP to ASN Lite" databases by DB-IP (https://db-ip.com), licensed under the Creative
+Commons Attribution 4.0 International License (https://creativecommons.org/licenses/by/4.0/).
+BoltTorrent downloads them monthly into its data folder; they are not part of this repository or
+the installer.
 
 Other third-party components and their licences are listed in THIRD-PARTY-NOTICES.md.

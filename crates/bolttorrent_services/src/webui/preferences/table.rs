@@ -84,6 +84,7 @@ pub(super) const WINDOW: &[Pref<AppSettings>] = &[
         Ok(())
     }),
     pref!("resolve_peer_countries", resolve_peer_countries),
+    pref!("bolttorrent_resolve_peer_providers", resolve_peer_providers),
     pref!("resolve_peer_host_names", resolve_peer_hosts),
     pref!("file_log_enabled", behaviour.log_file.enabled),
     pref!(

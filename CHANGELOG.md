@@ -13,6 +13,8 @@ items into the signed update file. -->
 
 - **Settings → Privacy → IP blocklist** has **Load again**: it reads the file or asks the address once more and says how many ranges it found. When that fails, the
   list from before stays in force. A list in a file on your computer is also read again by itself within ten minutes of a change, no longer once a day
+- The peers of a torrent can show whose address each of them has: an internet provider, a data center. Switch on **Settings → Network → Show peer providers**, and
+  the **Peers** tab gets a **Provider** column. The search over the peers finds it too. The table comes from DB-IP once a month and is looked up on your computer
 
 ## 2.9.5 — 2027-01-01
 

@@ -31,6 +31,8 @@ pub(super) const DISK_GUARD_MIN_GB: u32 = bolttorrent_services::DEFAULT_DISK_GUA
 pub(super) const WATCH_ENABLED: bool = false;
 /// «Показывать страны пиров» (off, as in qBittorrent 5.3).
 pub(super) const PEER_COUNTRIES: bool = false;
+/// «Показывать провайдеров пиров».
+pub(super) const PEER_PROVIDERS: bool = false;
 /// «Показывать имена хостов пиров».
 pub(super) const PEER_HOSTS: bool = false;
 /// «Локальный HTTP API» (off).
@@ -75,6 +77,7 @@ mod tests {
         assert_eq!(fresh.disk_guard_min_gb, DISK_GUARD_MIN_GB);
         assert_eq!(fresh.watch_enabled, WATCH_ENABLED);
         assert_eq!(fresh.resolve_peer_countries, PEER_COUNTRIES);
+        assert_eq!(fresh.resolve_peer_providers, PEER_PROVIDERS);
         assert_eq!(fresh.resolve_peer_hosts, PEER_HOSTS);
         assert_eq!(fresh.api_enabled, API_ENABLED);
         assert_eq!(fresh.api_port, API_PORT);

@@ -29,6 +29,9 @@ fn peer_tip(x: &crate::api::PeerDetail) -> String {
     if let Some(h) = &x.host {
         lines.push(h.clone());
     }
+    if let Some(name) = &x.provider {
+        lines.push(super::super::peer_extra::provider_tip(name));
+    }
     lines.extend(super::super::peers::call_words(x, false));
     if let Some(r) = x.relevance {
         lines.push(Lf!("Relevance {percent}", "Нужность {percent}", percent = pct1(f64::from(r))));
@@ -273,6 +276,14 @@ impl DetailsView {
                         .child(shown_address(&x))
                         .tooltip(ui::tip(peer_tip(&x))),
                 )
+                // Shares the line with the address, each cut short in its half.
+                .children(x.provider.as_ref().map(|name| {
+                    div()
+                        .debug_selector(move || format!("panel-provider-{i}"))
+                        .rest()
+                        .truncate()
+                        .child(name.clone())
+                }))
                 // When it is called back (issue #51) says more than what it once moved.
                 .children(match super::super::peers::call_words(&x, narrow) {
                     Some(call) => Some(
@@ -282,8 +293,16 @@ impl DetailsView {
                             .whitespace_nowrap()
                             .child(call),
                     ),
-                    None => (total > 0)
-                        .then(|| div().flex_shrink_0().whitespace_nowrap().child(bytes(total))),
+                    None => (total > 0).then(|| {
+                        div()
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
+                            // One width, so the providers start under each other.
+                            .when(x.provider.is_some(), |d| {
+                                d.min_w(px(58. * text_scale())).flex().justify_end()
+                            })
+                            .child(bytes(total))
+                    }),
                 });
             let row = div()
                 .id(SharedString::from(format!("panel-peer-{i}")))

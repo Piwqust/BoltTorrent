@@ -1,5 +1,5 @@
 //! The peer list's settings under Connections (qBittorrent's "Resolve peer countries" and
-//! "Resolve peer host names").
+//! "Resolve peer host names", and whom their addresses belong to).
 
 use gpui_kit::{Context, Window, prelude::FluentBuilder as _};
 
@@ -19,7 +19,7 @@ impl SettingsView {
     ) -> Vec<ui::Row> {
         type Words = &'static str;
         let air = self.air_on(cx);
-        let rows: [(&'static str, bool, bool, &'static str, &'static str, Flag, Words); 2] = [
+        let rows: [(&'static str, bool, bool, &'static str, &'static str, Flag, Words); 3] = [
             (
                 "set-peer-countries",
                 app.resolve_peer_countries,
@@ -38,6 +38,25 @@ impl SettingsView {
                 },
                 |a| &mut a.resolve_peer_countries,
                 "geoip geo country countries flag страна страны флаг",
+            ),
+            (
+                "set-peer-providers",
+                app.resolve_peer_providers,
+                defaults::PEER_PROVIDERS,
+                L("Show peer providers", "Показывать провайдеров пиров"),
+                if air {
+                    L(
+                        "A Provider column in the peer tables: whom the peer's address belongs to, such as an internet provider or a data center. The database (DB-IP, CC BY 4.0) is downloaded monthly, never through the VPN's adapter.",
+                        "Колонка «Провайдер» в\u{a0}таблице пиров: кому принадлежит адрес, например интернет-провайдеру или дата-центру. База (DB-IP, CC BY 4.0) скачивается раз в\u{a0}месяц, не через адаптер VPN",
+                    )
+                } else {
+                    L(
+                        "A Provider column in the peer tables: whom the peer's address belongs to, such as an internet provider or a data center. The database (DB-IP, CC BY 4.0) is downloaded monthly.",
+                        "Колонка «Провайдер» в\u{a0}таблице пиров: кому принадлежит адрес, например интернет-провайдеру или дата-центру. База (DB-IP, CC BY 4.0) скачивается раз в\u{a0}месяц",
+                    )
+                },
+                |a| &mut a.resolve_peer_providers,
+                "provider isp asn network owner hosting data center провайдер сеть хостинг дата-центр",
             ),
             (
                 "set-peer-hosts",
@@ -65,6 +84,7 @@ impl SettingsView {
                     .hint(hint)
                     .keywords(words)
                     .when(id == "set-peer-countries", |r| r.help(Term::GeoIp))
+                    .when(id == "set-peer-providers", |r| r.help(Term::PeerProviders))
                     .flips(on, default, cx, move |this, cx, to| this.edit_app(cx, |a| to(flag(a))))
             })
             .collect()

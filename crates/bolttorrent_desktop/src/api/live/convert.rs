@@ -545,6 +545,7 @@ impl From<core::PeerDetail> for PeerDetail {
             files: v.files,
             contribution: v.contribution,
             country: v.country,
+            provider: v.provider,
             host: v.host.or(i2p_short),
             reconnect_in: v.reconnect_in,
         }
@@ -756,6 +757,7 @@ impl From<service::AppSettings> for AppSettings {
             rss_refresh_mins: v.rss_refresh_mins,
             notify_adapter: v.notify_adapter,
             resolve_peer_countries: v.resolve_peer_countries,
+            resolve_peer_providers: v.resolve_peer_providers,
             resolve_peer_hosts: v.resolve_peer_hosts,
             eta_seconds: v.eta_seconds,
             behaviour: v.behaviour,
@@ -791,6 +793,7 @@ impl From<AppSettings> for service::AppSettings {
             rss_refresh_mins: v.rss_refresh_mins,
             notify_adapter: v.notify_adapter,
             resolve_peer_countries: v.resolve_peer_countries,
+            resolve_peer_providers: v.resolve_peer_providers,
             resolve_peer_hosts: v.resolve_peer_hosts,
             eta_seconds: v.eta_seconds,
             behaviour: v.behaviour,

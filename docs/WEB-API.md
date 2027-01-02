@@ -178,6 +178,7 @@ trackers.
 
 `sync/torrentPeers` has `bolttorrent_reconnecting` beside `peers`: the addresses of useful peers that dropped off, each with
 the seconds until the torrent connects to it again by itself. They are not in `peers`, which holds the connected ones only.
+Each of `peers` has `bolttorrent_provider`, whom its address belongs to, or an empty string while `bolttorrent_resolve_peer_providers` is off.
 
 ### Logs
 
@@ -207,6 +208,7 @@ and changes nothing.
 | `bolttorrent_sequential_download` | new downloads take their pieces in order; `sequentialDownload` of `torrents/add` wins over it |
 | `bolttorrent_first_last_piece_prio` | new downloads take the first and last pieces of each file first; `firstLastPiecePrio` wins over it |
 | `proxy_rss` (qBittorrent's) | feeds go through the SOCKS5 proxy, here with the indexers and the search of archive.org |
+| `bolttorrent_resolve_peer_providers` | show whom the addresses of peers belong to |
 | `bolttorrent_use_system_proxy` | use the proxy of `HTTP_PROXY` and `HTTPS_PROXY` |
 | `bolttorrent_use_system_dns` | downloads tied to a network adapter ask the system for the addresses of trackers |
 | `bolttorrent_verify_on_upload` | seed at once and check each piece on its first upload |

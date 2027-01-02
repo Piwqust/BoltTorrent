@@ -80,6 +80,7 @@ pub enum Term {
     Recheck,
     EmbeddedTracker,
     GeoIp,
+    PeerProviders,
     Mica,
 }
 
@@ -919,6 +920,18 @@ pub fn help(t: Term) -> Help {
             None,
             None,
         ),
+        PeerProviders => h(
+            L("Providers of peers", "Провайдеры пиров"),
+            L(
+                "BoltTorrent looks up whom each peer's address belongs to in a free database (IP to ASN Lite by DB-IP). Nothing is sent anywhere.",
+                "BoltTorrent узнаёт, кому принадлежит адрес пира, в бесплатной базе (IP to ASN Lite от DB-IP). Никуда ничего не отправляется.",
+            ),
+            None,
+            Some(L(
+                "An address of a data center says nothing bad about a peer: everybody behind a VPN has one.",
+                "Адрес дата-центра ничего плохого о пире не говорит: он у каждого, кто сидит через VPN.",
+            )),
+        ),
         Mica => h(
             L("Mica background", "Фон Mica"),
             L(
@@ -972,7 +985,7 @@ mod tests {
             Prealloc, QbExt, Watch, Torznab, Jackett, ApiKey, Plugins, RssRules, Repack, EpisodeFilter,
             WebUi, HttpApi, Https, DynDns, Csrf, Clickjacking, HostHeader, ReverseProxy, Magnet,
             Metadata, Tmm, Layout, Masks, Motw, I2p, Sam, Tunnels, I2pMixed, Smtp, Tls, Quiet,
-            Recheck, EmbeddedTracker, GeoIp, Mica,
+            Recheck, EmbeddedTracker, GeoIp, PeerProviders, Mica,
         ];
         for lang in [crate::i18n::Lang::En, crate::i18n::Lang::Ru] {
             crate::i18n::set_lang(lang);

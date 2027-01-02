@@ -15,6 +15,7 @@ pub(super) struct Extra {
     pub files: Vec<String>,
     pub contribution: f32,
     pub country: Option<String>,
+    pub provider: Option<String>,
     pub host: Option<String>,
 }
 
@@ -28,6 +29,19 @@ fn country_of(first: &str) -> &'static str {
         "213" => "GB",
         "2" => "SE",
         _ => "US",
+    }
+}
+
+/// Made up, as the names in DB-IP's table are written.
+fn provider_of(first: &str) -> &'static str {
+    match first {
+        "185" => "Lowland Hosting B.V.",
+        "94" => "Rheinnetz Telekommunikation GmbH",
+        "46" => "Severny Telecom",
+        "79" => "Lumière Réseaux SAS",
+        "213" => "Northern Broadband Ltd",
+        "2" => "Fjordnät AB",
+        _ => "Prairie Cable Communications, LLC",
     }
 }
 
@@ -77,6 +91,9 @@ pub(super) fn demo_peer_extra(
         country: app
             .resolve_peer_countries
             .then(|| country_of(first).to_owned()),
+        provider: app
+            .resolve_peer_providers
+            .then(|| provider_of(first).to_owned()),
         host: (app.resolve_peer_hosts && t.kind == Kind::Intake && r.next() < 0.7)
             .then(|| format!("{}.pool.example.net", ip.replace('.', "-"))),
     }

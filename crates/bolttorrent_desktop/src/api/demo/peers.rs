@@ -101,6 +101,7 @@ impl State {
                 files: extra.files,
                 contribution: extra.contribution,
                 country: extra.country,
+                provider: extra.provider,
                 host: extra.host,
                 reconnect_in: (state == "dead").then_some(40),
             });

@@ -116,7 +116,13 @@ impl DetailsView {
         }
 
         let countries = rows.iter().any(|x| x.country.is_some());
-        let laid = self.lay_peer_columns(t, countries, &shown, room, window, cx);
+        let providers = rows.iter().any(|x| x.provider.is_some());
+        let told = |c: PeerColumn| match c {
+            PeerColumn::Country => countries,
+            PeerColumn::Provider => providers,
+            _ => true,
+        };
+        let laid = self.lay_peer_columns(t, told, &shown, room, window, cx);
         (self.peers_wide_w, self.peer_name_w) = (laid.wide, laid.name_w);
         let room = laid.wide.map_or(room, |w| w - 32.);
         let edges = self.peer_edges(&laid, room, cx);
@@ -210,7 +216,7 @@ impl DetailsView {
     fn lay_peer_columns(
         &self,
         t: &Torrent,
-        countries: bool,
+        told: impl Fn(PeerColumn) -> bool,
         shown: &[&PeerDetail],
         room: f32,
         window: &mut Window,
@@ -223,7 +229,7 @@ impl DetailsView {
         let wide = table.wide;
         let usual = |c: Col| c.usual_width() * s;
         let mut cols: Vec<(Col, f32)> =
-            table.shown().into_iter().filter(|c| countries || *c != Col::Country).map(|c| (c, usual(c))).collect();
+            table.shown().into_iter().filter(|c| told(*c)).map(|c| (c, usual(c))).collect();
         let all: Vec<Col> = cols.iter().map(|c| c.0).collect();
         // One of them has what is left: the client, and without it the address.
         let stretch = if all.contains(&Col::Client) { Col::Client } else { Col::Addr };
@@ -244,6 +250,7 @@ impl DetailsView {
                 Col::Got,
                 Col::Flags,
                 Col::Link,
+                Col::Provider,
                 theirs,
                 Col::Country,
             ];
@@ -439,6 +446,15 @@ impl DetailsView {
                         .font_family(theme::font_mono())
                         .child(c.clone())
                         .tooltip(ui::tip(super::super::peer_extra::country_tip(c)))
+                        .into_any_element(),
+                    None => div().text_color(p.text_3).child("—").into_any_element(),
+                },
+                PeerColumn::Provider => match &x.provider {
+                    Some(name) => div()
+                        .id(SharedString::from(format!("pane-provider-{i}")))
+                        .truncate()
+                        .child(name.clone())
+                        .tooltip(ui::tip(super::super::peer_extra::provider_tip(name)))
                         .into_any_element(),
                     None => div().text_color(p.text_3).child("—").into_any_element(),
                 },

@@ -180,6 +180,7 @@ impl Shared {
                     total_bytes,
                 ),
                 country: None,
+                provider: None,
                 host: None,
                 reconnect_in: peer.reconnect_in,
                 // An I2P peer shows as its `.b32.i2p` address.

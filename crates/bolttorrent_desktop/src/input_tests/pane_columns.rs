@@ -432,8 +432,18 @@ fn the_peers_columns_are_hidden_and_moved(cx: &mut TestAppContext) {
     let mut w = on(cx, PaneTab::Peers);
     w.cx.simulate_resize(gpui_kit::size(px(1900.), px(766.)));
     w.frames(3);
-    let usual = headings(&mut w);
-    assert_eq!(usual, Col::ALL);
+    // The provider's is there once it is asked for in Settings (issue #225).
+    let known: Vec<_> = Col::ALL.into_iter().filter(|c| *c != Col::Provider).collect();
+    assert_eq!(headings(&mut w), known);
+    let provider = |w: &mut Win, on| {
+        w.update_model(|m, cx| {
+            let _ = m.save_app_settings("peers", |a| a.resolve_peer_providers = on, cx);
+        });
+        w.tick_until("the peers say so", |w| w.drawn("pane-th-Provider") == on);
+    };
+    provider(&mut w, true);
+    assert_eq!(headings(&mut w), Col::ALL);
+    provider(&mut w, false);
     press_right(&mut w, "pane-th-Flags");
     w.click_at("peer-columns-hide");
     w.frames(3);
@@ -479,7 +489,7 @@ fn the_peers_columns_are_hidden_and_moved(cx: &mut TestAppContext) {
     w.click_at("peer-columns-reset");
     w.frames(3);
     assert!(!w.drawn("peer-columns"));
-    assert_eq!(headings(&mut w), usual);
+    assert_eq!(headings(&mut w), known);
     assert!(w.read(|m| m.prefs.layout.classic.pane_widths.is_empty()));
 }
 

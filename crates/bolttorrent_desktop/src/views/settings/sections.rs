@@ -261,7 +261,7 @@ fn section_keywords(s: SettingsSection) -> &'static str {
             "queue ratio time slow inactive idle share action remove super seeding outgoing connections очередь предел медленные простой суперсид соединения"
         }
         SettingsSection::Network => {
-            "peers slots requests country countries geoip flag host dns resolve пиры слоты запросы страна страны хост имена vpn adapter dht utp upnp lsd encryption port адаптер сеть шифрование порт nat-pmp natpmp tracker trackers embedded announce tier webtorrent трекер трекеры встроенный анонс уровень роутер проброс i2p sam b32 mixed tunnels pex router смешанный туннели маршрутизатор"
+            "peers slots requests country countries geoip provider providers isp asn flag host dns resolve пиры слоты запросы страна страны провайдер хост имена vpn adapter dht utp upnp lsd encryption port адаптер сеть шифрование порт nat-pmp natpmp tracker trackers embedded announce tier webtorrent трекер трекеры встроенный анонс уровень роутер проброс i2p sam b32 mixed tunnels pex router смешанный туннели маршрутизатор"
         }
         SettingsSection::Vpn => {
             "vpn впн wireguard amnezia amneziawg proton protonvpn mullvad nordvpn surfshark airvpn warp hiddify v2ray v2rayn nekobox throne clash happ vless vmess trojan hysteria shadowsocks openvpn socks proxy tunnel kill switch ip address туннель прокси адрес конфиг ключ обход блокировка"

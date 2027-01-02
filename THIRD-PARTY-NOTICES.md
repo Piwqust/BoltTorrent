@@ -22,7 +22,8 @@ Downloaded at run time, not part of the repository or the installer:
 
 | What | When | Licence |
 | --- | --- | --- |
-| "IP to Country Lite" database by [DB-IP](https://db-ip.com) | Monthly, only when peer countries are switched on (Settings → Connections) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| "IP to Country Lite" database by [DB-IP](https://db-ip.com) | Monthly, only when peer countries are switched on (Settings → Network) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| "IP to ASN Lite" database by [DB-IP](https://db-ip.com) | Monthly, only when peer providers are switched on (Settings → Network) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | qBittorrent search plugins | Only the ones the user installs | Each plugin's own |
 
 ## BoltTorrent's own crates and the rqbit fork

@@ -83,7 +83,8 @@ pub enum Scenario {
     Unticked,
     /// Two finished downloads, one refused by its trackers every few minutes (`demo/again.rs`).
     Again,
-    /// Some forty addresses are banned by hand (issue #95).
+    /// Some forty addresses are banned by hand (issue #95), there is a blocklist, and the peers' providers
+    /// show (issue #225).
     Bans,
     /// Five thousand of them.
     BansLong,

@@ -196,6 +196,7 @@ const NAMES: &[(&str, &str, &str, As)] = &[
     ("window.notify_done", "Notify: download finished", "Уведомлять: загрузка завершена", Plain),
     ("window.notify_adapter", "Notify: seeding through the VPN stopped", "Уведомлять: раздача через VPN остановилась", Plain),
     ("window.resolve_peer_countries", "Resolve peer countries", "Показывать страны пиров", Plain),
+    ("window.resolve_peer_providers", "Show peer providers", "Показывать провайдеров пиров", Plain),
     ("window.resolve_peer_hosts", "Resolve peer host names", "Показывать имена хостов пиров", Plain),
     ("window.rss_refresh_mins", "Check RSS feeds every", "Проверять RSS-ленты каждые", Mins),
     ("window.run_on_done", "Program when a download finishes", "Программа после завершения загрузки", Plain),

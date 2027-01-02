@@ -282,6 +282,7 @@ impl State {
                 notify_adapter: true,
                 // On in the demo so the peer tables show what the settings add.
                 resolve_peer_countries: true,
+                resolve_peer_providers: false,
                 resolve_peer_hosts: true,
                 eta_seconds: false,
                 // The log file on in the demo, so Settings → Log shows its options.
@@ -570,6 +571,9 @@ impl State {
             let near = (1..=36).map(|i| format!("198.51.100.{}", i * 47 % 251));
             let more = ["203.0.113.0/24", "2001:db8:5::/48", "192.0.2.7", "192.0.2.40-192.0.2.77"].map(str::to_owned);
             self.settings.banned = near.chain(more).collect();
+            self.settings.blocklist = Some("C:\\Lists\\ipfilter.dat".to_owned());
+            self.settings.blocklist_count = 312_406;
+            self.app.resolve_peer_providers = true;
         }
         if scenario == Scenario::BansLong {
             self.settings.banned = (0..5000).map(|i| format!("198.{}.{}.{}", 18 + i % 2, i / 250, i % 250 + 1)).collect();
