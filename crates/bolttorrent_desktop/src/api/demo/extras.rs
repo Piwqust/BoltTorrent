@@ -41,6 +41,7 @@ impl State {
             bytes: lines.iter().map(|l| l.bytes).sum(),
             lines,
             to_bin,
+            left_out: if self.has_extras(h) { 2 } else { 0 },
             ..Default::default()
         })
     }

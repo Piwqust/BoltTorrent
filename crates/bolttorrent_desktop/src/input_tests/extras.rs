@@ -183,6 +183,23 @@ fn the_yes_is_for_what_was_asked(cx: &mut TestAppContext) {
     assert!(!w.read(|m| m.dialogs.extras.as_ref().unwrap().found.as_ref().unwrap().to_bin));
 }
 
+/// What was passed over is told of, with lines and without, and then not everything is said to be the torrent's.
+#[gpui_kit::test]
+fn what_was_left_out_is_said(cx: &mut TestAppContext) {
+    let mut w = season(cx, Look::Classic);
+    let (some, none) = (w.download("Harbour"), w.download("Tide"));
+    w.ask_extras(&some);
+    assert!(w.drawn("ex-left-out"));
+    w.click_at("ex-all");
+    w.click_at("ex-move");
+    w.wait(|m| m.dialogs.extras.is_none());
+    w.ask_extras(&some);
+    assert!(w.drawn("ex-none") && w.drawn("ex-left-out"));
+    w.keys("escape");
+    w.ask_extras(&none);
+    assert!(w.drawn("ex-none") && !w.drawn("ex-left-out"));
+}
+
 /// A torrent without files of others has no note after its check, and one with them has one that leads to them.
 #[gpui_kit::test]
 fn a_check_says_that_there_are_some(cx: &mut TestAppContext) {

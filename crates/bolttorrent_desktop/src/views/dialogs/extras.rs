@@ -529,17 +529,29 @@ impl ExtrasView {
             );
             note(true, text, p).mt(px(12.)).mb(px(0.)).debug_selector(|| "ex-unread".into())
         });
+        let left_out = (found.left_out > 0).then(|| {
+            let text = Lf!(
+                "Some things here were left out, because they may belong to other torrents, to programs or to the system: {n}.",
+                "Кое-что из\u{a0}этой папки сюда не\u{a0}попало: оно может относиться к\u{a0}другим раздачам, к\u{a0}программам или к\u{a0}системе. Всего: {n}.",
+                n = found.left_out,
+            );
+            dialogs::hint(text, p).debug_selector(|| "ex-left-out".into())
+        });
         let kept = all_that_stay(&ask.kept).map(|text| note(false, text, p).mb(px(12.)).debug_selector(|| "ex-kept".into()));
         let col = col.children(kept);
         if found.lines.is_empty() {
-            let text = match found.unread.is_empty() {
+            let text = match found.unread.is_empty() && found.left_out == 0 {
                 true => L(
                     "There is nothing else in the folder: everything is part of the torrent.",
                     "Лишнего нет: всё, что лежит в\u{a0}папке, относится к\u{a0}раздаче.",
                 ),
                 false => L("Nothing else was found in the folder.", "Ничего лишнего в\u{a0}папке не\u{a0}нашлось."),
             };
-            return col.child(words(text).debug_selector(|| "ex-none".into())).children(unread).into_any_element();
+            return col
+                .child(words(text).debug_selector(|| "ex-none".into()))
+                .children(left_out)
+                .children(unread)
+                .into_any_element();
         }
         let busy = is_busy(t).then(|| {
             let text = L(
@@ -562,6 +574,7 @@ impl ExtrasView {
             );
             dialogs::hint(text, p).debug_selector(|| "ex-to".into())
         }))
+        .children(left_out)
         .children(unread)
         .children(busy)
         .into_any_element()
