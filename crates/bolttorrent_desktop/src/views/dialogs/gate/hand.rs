@@ -259,7 +259,7 @@ impl Press {
             let sources: Vec<Source> = ones.iter().map(|one| one.source.clone()).collect();
             if !sources.is_empty() {
                 m.adding.again = Some(kept.with(ones));
-                m.ask_about(kind, sources, cx);
+                m.ask_here(kind, sources, cx);
             }
         });
         let id = m.toast(self.failed_words(), ToastTone::Error, None, Some(again), cx);

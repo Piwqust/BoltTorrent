@@ -217,6 +217,7 @@ impl RemoteScreen {
         let view = cx.entity().downgrade();
         let now = self.api.connected().map(|s| s.id);
         let servers = self.servers.clone();
+        let main = self.model.read(cx).main.server.as_ref().map(|s| s.id.clone());
         let menu = PopupMenu::build(window, cx, move |mut menu, _, _| {
             for s in &servers {
                 let on = Some(&s.id) == now.as_ref();
@@ -229,6 +230,13 @@ impl RemoteScreen {
             menu = menu.separator().item(line(&view, L("Servers and sign-in…", "Серверы и вход…"), Some("settings-2"), run(move |this, window, cx| {
                 this.show_servers(of.clone(), window, cx)
             })));
+            if let Some(s) = servers.iter().find(|s| Some(&s.id) == now.as_ref()).cloned() {
+                let on = main.as_ref() == Some(&s.id);
+                let to = (!on).then_some(s.id);
+                menu = menu.item(ticked(&view, L("Main server", "Основной сервер"), None, on, run(move |this, _, cx| {
+                    this.model.update(cx, |m, cx| m.set_main_server(to.clone(), cx))
+                })));
+            }
             menu.item(line(&view, L("Disconnect", "Отключиться"), Some("log-out"), run(|this, window, cx| this.disconnect(window, cx))))
                 .min_w(px(240.))
                 .scrollable(true)

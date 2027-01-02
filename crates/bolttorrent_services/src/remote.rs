@@ -210,6 +210,15 @@ impl Remote {
         self.profiles.last()
     }
 
+    /// The main server (issue #224), if there is one.
+    pub fn main(&self) -> Option<RemoteServer> {
+        self.profiles.main()
+    }
+
+    pub fn set_main(&self, id: Option<&str>) -> Result<()> {
+        self.profiles.set_main(id)
+    }
+
     /// The server of the open session.
     pub fn connected(&self) -> Option<RemoteServer> {
         self.session.lock().as_ref().map(|s| s.server.lock().clone())
@@ -360,6 +369,8 @@ impl Remote {
         self.with(id, async |s| s.details(hash, tab).await).await
     }
 
+    /// Sends links and .torrent files to a saved server: through the open session if it is with that
+    /// one, else signed in just for this with what is saved, beside whatever session is open.
     pub async fn add(&self, id: &str, mut req: RemoteAdd) -> Result<RemoteAdded> {
         req.links = req
             .links
@@ -374,7 +385,28 @@ impl Remote {
         if req.links.is_empty() && files.is_empty() {
             return Err(RemoteFault::NothingAdded);
         }
-        self.with(id, async |s| s.add(&req, &files).await).await
+        if let Some(s) = self.open_one(Some(id)) {
+            let r = s.add(&req, &files).await;
+            if r.as_ref().is_err_and(RemoteFault::ends_session) {
+                let mut open = self.session.lock();
+                if open.as_ref().is_some_and(|o| Arc::ptr_eq(o, &s)) {
+                    *open = None;
+                }
+            }
+            // Left meanwhile or not: what the server took, it took.
+            return r;
+        }
+        let server = self.profiles.all().into_iter().find(|s| s.id == id).ok_or(RemoteFault::NotConnected)?;
+        let c = profiles::check(RemoteEdit::from(&server))?;
+        let secret = self.profiles.secret(&c)?;
+        if secret.is_none() && c.edit.auth == RemoteAuth::Key {
+            return Err(RemoteFault::NoSecret);
+        }
+        let pinned = self.profiles.certificate(&c);
+        let s = Arc::new(Session::open(c.url, server, secret, pinned, &self.route).await?);
+        let r = s.add(&req, &files).await;
+        end(Some(s));
+        r
     }
 
     pub async fn act(&self, id: &str, hashes: Vec<String>, act: RemoteAct) -> Result<()> {

@@ -506,9 +506,9 @@ fn a_server_with_thousands_draws_only_what_is_in_sight(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn leaving_a_server_is_remembered_and_forgetting_one_asks(cx: &mut TestAppContext) {
     let (mut w, demo) = inside(cx, Look::Tablo);
-    // Seedbox, NAS, Servers and sign-in…, Disconnect.
+    // Seedbox, NAS, Servers and sign-in…, Main server, Disconnect.
     w.click_at("rq-server");
-    w.keys("down down down down enter");
+    w.keys("down down down down down enter");
     w.frames(3);
     assert!(w.drawn("rq-connect") && !w.drawn("rq-server"));
     w.page(false);
@@ -549,4 +549,317 @@ fn giving_up_another_server_keeps_the_open_one(cx: &mut TestAppContext) {
     w.frames(3);
     assert!(w.drawn("rq-row-0") && asked(&demo) > before);
     assert_eq!(demo.saved().len(), 2);
+}
+
+// ---- the main server (issue #224) --------------------------------------------------------------
+
+const MAGNET_A: &str = "magnet:?xt=urn:btih:00000000000000000000000000000000000000a1&dn=From+the+browser";
+const MAGNET_B: &str = "magnet:?xt=urn:btih:00000000000000000000000000000000000000b2&dn=The+second";
+
+/// A start with the demo's Seedbox as the main server.
+fn on_main(cx: &mut TestAppContext, look: Look, prefs: Prefs, set: impl FnOnce(&DemoRemote)) -> (Win, Arc<DemoRemote>) {
+    let backend = DemoBackend::without_clock(DemoOptions {
+        scenario: Scenario::Normal,
+        reach_none: false,
+        awards: None,
+        theme: ThemePref::Dark,
+        ..Default::default()
+    });
+    let demo = backend.remote.clone();
+    crate::api::RemoteApi::set_main(&*demo, Some("demo-box".into())).unwrap();
+    set(&demo);
+    let mut w = open_on(cx, look, Arc::new(backend), prefs, StartOptions::default());
+    w.cx.update(|window, _| window.activate_window());
+    w.frames(3);
+    (w, demo)
+}
+
+impl Win {
+    fn opened_outside(&mut self, items: &[&str]) {
+        let items: Vec<String> = items.iter().map(|s| (*s).to_owned()).collect();
+        self.update_model(|m, cx| m.opened_with(&items, cx));
+        self.frames(3);
+    }
+
+    /// Nothing is on its way to this computer's list.
+    fn nothing_here(&mut self) -> bool {
+        self.read(|m| m.adding.gate.is_none() && m.adding.inbox.is_empty() && m.adding.sought.is_empty() && m.adding.under_way.is_empty())
+    }
+}
+
+#[gpui_kit::test]
+fn with_a_main_server_the_window_opens_on_it_and_links_of_the_system_go_there(cx: &mut TestAppContext) {
+    for look in [Look::Tablo, Look::Classic] {
+        let (mut w, demo) = on_main(cx, look, Prefs::default(), |_| {});
+        let own = w.own();
+        assert!(w.drawn("remote-page") && w.drawn("rq-row-0"), "{look:?}: signed in at the start");
+        w.opened_outside(&[MAGNET_A, "D:\\new\\opened.torrent"]);
+        assert!(w.drawn("rq-add-ok") && w.nothing_here(), "{look:?}: the server's dialog, not this computer's");
+        // A second one joins it.
+        w.opened_outside(&[MAGNET_B]);
+        w.click_at("rq-add-ok");
+        w.frames(3);
+        assert!(!w.drawn("rq-add-ok"));
+        let sent = demo.added.lock().last().cloned().unwrap();
+        assert_eq!(sent.links, [MAGNET_A, MAGNET_B], "{look:?}");
+        assert_eq!(sent.files, [PathBuf::from("D:\\new\\opened.torrent")]);
+        // The same from this computer's own list: a paste, the button, a drop, a torrent from Search.
+        w.click_at("rq-back");
+        w.frames(3);
+        w.clip(MAGNET_A);
+        w.keys("ctrl-v");
+        w.frames(3);
+        assert!(w.drawn("rq-add-ok") && w.nothing_here(), "{look:?}: pasted");
+        w.keys("escape");
+        w.frames(2);
+        assert!(!w.drawn("rq-add-ok"));
+        w.keys("ctrl-n");
+        w.frames(3);
+        assert!(w.drawn("rq-add-ok") && w.nothing_here(), "{look:?}: the button");
+        w.click_at("rq-add-cancel");
+        w.frames(2);
+        w.update_model(|m, cx| {
+            let source = crate::api::Source::Magnet(MAGNET_B.into());
+            crate::views::dialogs::quick::add_now(m, vec![source], cx)
+        });
+        w.frames(3);
+        assert!(w.drawn("rq-add-ok") && w.nothing_here(), "{look:?}: at once, without a dialog");
+        w.keys("escape");
+        w.frames(2);
+        assert_eq!(demo.added.lock().len(), 1);
+        assert_eq!(w.own(), own, "{look:?}: this computer adds nothing");
+    }
+}
+
+#[gpui_kit::test]
+fn files_dropped_on_this_computers_list_go_to_the_main_server(cx: &mut TestAppContext) {
+    let (mut w, _) = on_main(cx, Look::Tablo, air_on(), |_| {});
+    w.page(false);
+    // Over the right half, which is Air's while there is no main server.
+    let at = point(px(1100.), px(400.));
+    let paths = ExternalPaths([PathBuf::from("D:\\new\\dropped.torrent")].into_iter().collect());
+    w.cx.simulate_mouse_move(at, None, Modifiers::default());
+    w.cx.simulate_event(FileDropEvent::Entered { position: at, paths });
+    w.frames(1);
+    w.cx.simulate_event(FileDropEvent::Pending { position: at });
+    w.settle();
+    w.cx.simulate_event(FileDropEvent::Submit { position: at });
+    w.frames(3);
+    assert!(w.drawn("rq-add-ok") && w.nothing_here());
+}
+
+#[gpui_kit::test]
+fn what_could_not_be_sent_is_still_there_when_the_server_is_back(cx: &mut TestAppContext) {
+    for look in [Look::Tablo, Look::Classic] {
+        let away = RemoteFault::Unreachable("connection refused".into());
+        let (mut w, demo) = on_main(cx, look, Prefs::default(), |d| *d.failing.lock() = Some(away.clone()));
+        let own = w.own();
+        assert!(w.drawn("rq-fault") && w.drawn("rq-connect"), "{look:?}: it says so, with a way to try again");
+        w.opened_outside(&[MAGNET_A, "D:\\new\\opened.torrent"]);
+        w.fill(&["The server's own folder"], "/srv/other");
+        w.click_at("rq-add-ok");
+        w.frames(3);
+        assert!(w.drawn("rq-add-ok") && w.drawn("rq-add-fault"), "{look:?}: here, with why");
+        assert!(w.nothing_here() && w.own() == own, "{look:?}: never to this computer by itself");
+        // Given up on while it was being sent, it comes back too: here the answer is there at once, so
+        // the lock takes its place.
+        w.update_model(|m, cx| crate::views::session_ctl::set_locked(m, true, cx));
+        w.frames(2);
+        assert!(!w.drawn("rq-add-ok") && !w.drawn("remote-page"), "{look:?}: nothing shows over the lock");
+        w.opened_outside(&[MAGNET_B]);
+        w.update_model(|m, cx| crate::views::session_ctl::set_locked(m, false, cx));
+        w.frames(3);
+        assert!(w.drawn("rq-add-ok") && w.drawn("remote-page"), "{look:?}");
+        *demo.failing.lock() = None;
+        w.click_at("rq-add-ok");
+        w.frames(3);
+        assert!(!w.drawn("rq-add-ok"));
+        let sent = demo.added.lock().last().cloned().unwrap();
+        assert_eq!(sent.links, [MAGNET_A, MAGNET_B], "{look:?}");
+        assert_eq!(sent.files, [PathBuf::from("D:\\new\\opened.torrent")]);
+        assert_eq!(sent.save_path.as_deref(), Some("/srv/other"), "{look:?}: and what was typed");
+    }
+}
+
+#[gpui_kit::test]
+fn a_main_server_that_wants_its_password_gets_it_and_then_the_links(cx: &mut TestAppContext) {
+    let (mut w, demo) = on_main(cx, Look::Tablo, Prefs::default(), |d| *d.failing.lock() = Some(RemoteFault::WrongLogin));
+    w.page(false);
+    w.opened_outside(&[MAGNET_A]);
+    w.click_at("rq-add-ok");
+    w.frames(3);
+    w.click_at("rq-add-sign-in");
+    w.frames(3);
+    assert!(w.drawn("remote-page") && w.drawn("rq-connect") && !w.drawn("rq-add-ok"));
+    assert!(w.drawn("rq-unsent"), "what waits is said");
+    *demo.failing.lock() = None;
+    w.type_secret(DEMO_PASSWORD);
+    w.click_at("rq-connect");
+    w.frames(4);
+    assert!(w.drawn("rq-add-ok"), "signed in: it comes back by itself");
+    w.click_at("rq-add-ok");
+    w.frames(3);
+    assert_eq!(demo.added.lock().last().unwrap().links, [MAGNET_A]);
+    assert!(!w.drawn("rq-unsent") && w.nothing_here());
+}
+
+#[gpui_kit::test]
+fn this_computer_is_chosen_for_once(cx: &mut TestAppContext) {
+    let (mut w, demo) = on_main(cx, Look::Classic, Prefs::default(), |_| {});
+    w.opened_outside(&[MAGNET_A]);
+    w.click_at("rq-add-here");
+    w.frames(3);
+    let here = |m: &AppModel| m.adding.gate.as_ref().and_then(|g| g.source.clone());
+    assert_eq!(w.read(here), Some(crate::api::Source::Magnet(MAGNET_A.into())), "this computer's own dialog");
+    assert!(!w.drawn("rq-add-ok"));
+    // What is opened meanwhile is not taken along: it is the server's, after this one.
+    w.opened_outside(&[MAGNET_B]);
+    assert!(w.read(|m| m.adding.inbox.is_empty()) && !w.drawn("rq-add-ok"));
+    w.update_model(|m, cx| m.open_gate(None, cx));
+    w.frames(3);
+    assert!(w.drawn("rq-add-ok") && w.nothing_here());
+    w.click_at("rq-add-ok");
+    w.frames(3);
+    assert_eq!(demo.added.lock().last().unwrap().links, [MAGNET_B]);
+}
+
+#[gpui_kit::test]
+fn a_link_to_a_plain_file_is_offered_to_this_computer(cx: &mut TestAppContext) {
+    let (mut w, demo) = on_main(cx, Look::Tablo, Prefs::default(), |_| {});
+    let iso = "https://releases.example.org/some.iso";
+    w.opened_outside(&[iso, MAGNET_A]);
+    assert!(w.drawn("rq-add-plain"));
+    w.click_at("rq-add-ok");
+    w.frames(2);
+    assert!(demo.added.lock().is_empty(), "a qBittorrent cannot take it");
+    w.click_at("rq-plain-here");
+    w.frames(3);
+    let here = |m: &AppModel| m.adding.gate.as_ref().and_then(|g| g.source.clone());
+    assert_eq!(w.read(here), Some(crate::api::Source::Url(iso.into())));
+    w.update_model(|m, cx| m.open_gate(None, cx));
+    w.frames(3);
+    assert!(w.drawn("rq-add-ok") && !w.drawn("rq-add-plain"), "the magnet is still asked about");
+    w.click_at("rq-add-ok");
+    w.frames(3);
+    assert_eq!(demo.added.lock().last().unwrap().links, [MAGNET_A]);
+}
+
+#[gpui_kit::test]
+fn the_main_server_is_chosen_on_its_form_and_goes_with_it(cx: &mut TestAppContext) {
+    let (mut w, demo) = inside(cx, Look::Tablo);
+    let main = |d: &DemoRemote| crate::api::RemoteApi::main(d).map(|s| s.name);
+    // Seedbox, NAS, Servers and sign-in….
+    w.click_at("rq-server");
+    w.keys("down down down enter");
+    w.frames(3);
+    assert_eq!(main(&demo), None, "off until it is asked for");
+    w.click_at("rq-main");
+    w.frames(2);
+    assert_eq!(main(&demo).as_deref(), Some("Seedbox"));
+    w.fill(&["From the address"], "Box");
+    w.click_at("rq-save");
+    w.frames(3);
+    assert_eq!(w.read(|m| m.main.server.as_ref().map(|s| s.name.clone())).as_deref(), Some("Box"), "another name keeps it");
+    w.click_at("rq-forget");
+    w.frames(2);
+    w.keys("enter");
+    w.frames(3);
+    assert_eq!((main(&demo), w.read(|m| m.main.server.is_none())), (None, true), "gone with the server");
+    w.page(false);
+    w.opened_outside(&[MAGNET_A]);
+    assert!(w.read(|m| m.adding.gate.is_some()) && !w.drawn("rq-add-ok"));
+}
+
+#[gpui_kit::test]
+fn without_a_main_server_nothing_is_different(cx: &mut TestAppContext) {
+    let (mut w, demo) = far(cx, Look::Tablo);
+    w.frames(3);
+    assert!(!w.drawn("remote-page"), "a saved server alone opens nothing");
+    w.opened_outside(&[MAGNET_A]);
+    assert!(w.read(|m| m.adding.gate.is_some()) && !w.drawn("rq-add-ok"));
+    w.update_model(|m, cx| m.open_gate(None, cx));
+    w.page(true);
+    // Even while the page is open: what the system opens is this computer's.
+    w.opened_outside(&[MAGNET_A]);
+    assert!(w.read(|m| m.adding.gate.is_some()) && !w.drawn("rq-add-ok"));
+    w.update_model(|m, cx| m.open_gate(None, cx));
+    w.frames(2);
+    w.click_at("rq-add");
+    w.frames(3);
+    assert!(w.drawn("rq-add-ok") && !w.drawn("rq-add-here"));
+    assert!(demo.added.lock().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_locked_start_opens_the_main_server_after_the_password(cx: &mut TestAppContext) {
+    let prefs = Prefs { locked: true, ..Prefs::default() };
+    let (mut w, demo) = on_main(cx, Look::Tablo, prefs, |_| {});
+    if w.read(|m| m.win.locked) {
+        assert!(!w.drawn("remote-page") && asked(&demo) == 0);
+        w.update_model(|m, cx| crate::views::session_ctl::set_locked(m, false, cx));
+        w.frames(3);
+    }
+    assert!(w.drawn("remote-page") && w.drawn("rq-row-0"));
+}
+
+/// The page is open for good: an update by itself and the tray, which lets the window go, must not
+/// wait for it, and the next BoltTorrent gets what was not sent.
+#[gpui_kit::test]
+fn the_main_servers_page_holds_nothing_up_and_what_waits_is_handed_over(cx: &mut TestAppContext) {
+    let (mut w, _) = on_main(cx, Look::Tablo, Prefs::default(), |_| {});
+    assert!(w.read(|m| !m.holds_the_window() && !m.open_over_main()));
+    w.click_at("rq-row-0");
+    w.keys("delete");
+    w.frames(2);
+    assert!(w.read(|m| m.holds_the_window()), "a question is open on it");
+    w.keys("escape");
+    w.opened_outside(&[MAGNET_A]);
+    assert!(w.read(|m| m.holds_the_window() && m.open_over_main()));
+    let note = w.read(|m| m.open_now());
+    assert_eq!((note.adding.len(), note.to_server.len(), note.main_page), (0, 1, Some(true)));
+    w.update_model(|m, cx| m.close_server_add(cx));
+    w.update_model(|m, cx| m.reopen(note, cx));
+    w.frames(3);
+    assert!(w.drawn("rq-add-ok") && w.nothing_here(), "asked about again, for the server");
+}
+
+#[gpui_kit::test]
+fn the_main_servers_page_comes_back_out_of_the_tray(cx: &mut TestAppContext) {
+    let mut w = super::add_window::with_windows(cx, Look::Tablo);
+    w.update_model(|m, cx| {
+        m.set_main_server(Some("demo-box".into()), cx);
+        m.open_remote(true, cx);
+    });
+    w.frames(3);
+    assert!(w.drawn("rq-row-0"));
+    let mut w = w.through_the_tray();
+    assert!(w.drawn("remote-page") && w.drawn("rq-row-0"), "the same page, still signed in");
+    w.keys("down");
+    w.frames(2);
+    assert!(w.drawn("rq-details"), "the keys are the list's");
+    // A link that comes while it is there again finds its dialog.
+    w.opened_outside(&[MAGNET_A]);
+    assert!(w.drawn("rq-add-ok"));
+}
+
+/// A link starts the program while the server is away: the page under the dialog fails to sign in, and its
+/// form does not take the keys.
+#[gpui_kit::test]
+fn the_page_under_the_dialog_leaves_it_the_keys(cx: &mut TestAppContext) {
+    let (mut w, demo) = on_main(cx, Look::Tablo, Prefs::default(), |d| *d.failing.lock() = Some(RemoteFault::Timeout));
+    w.page(false);
+    w.update_model(|m, cx| {
+        m.open_remote(true, cx);
+        m.opened_with(&[MAGNET_A.to_owned()], cx);
+    });
+    w.frames(4);
+    assert!(w.drawn("rq-fault") && w.drawn("rq-add-ok"));
+    w.keys("ctrl-enter");
+    w.frames(3);
+    assert!(w.drawn("rq-add-fault"), "the keys are the dialog's");
+    assert_eq!(demo.added.lock().len(), 1);
+    *demo.failing.lock() = None;
+    w.keys("ctrl-enter");
+    w.frames(3);
+    assert!(!w.drawn("rq-add-ok"), "and it is sent with the same keys");
 }

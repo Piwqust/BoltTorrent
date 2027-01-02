@@ -520,9 +520,7 @@ impl RemoteScreen {
             )
             .child(div().mt(px(10.)).child(if bare {
                 svg_btn("rq-add-first", Btn::Primary, Size::Md, "plus", L("Add torrent", "Добавить торрент"), false, p)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_add(Vec::new(), Vec::new(), window, cx)
-                    }))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_add(Vec::new(), cx)))
             } else {
                 btn("rq-show-all", Btn::Ghost, Size::Md, None, L("Show all", "Показать все"), false, p).on_click(
                     cx.listener(|this, _, window, cx| {

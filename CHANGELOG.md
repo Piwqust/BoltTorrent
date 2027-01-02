@@ -29,6 +29,10 @@ items into the signed update file. -->
 - A file from a link can come over several connections: **Settings → Queue and seeding → Connections per direct download**, from 1 to 16. It stays at 1 until you
   change it. More of them help with a server that slows down each connection. Where a server allows only one, or doesn't say which version of the
   file it sends, the file comes over one as before
+- A qBittorrent on another computer can be your **main server**: BoltTorrent opens on its torrents, and every link and .torrent file you add, paste, drop or open from
+  the system goes there. The dialog says which server it is, and **Add to this computer** sends it here for once. If the server does not answer, what you were adding stays in the
+  dialog, so you can try again. Off by default: **Settings → Remote access → Main server**, or the server's own menu. Torrents already on this computer stay here, and
+  RSS rules and watched folders still add to it
 
 ## 2.9.5 — 2027-01-01
 

@@ -42,6 +42,7 @@ struct Box_ {
 struct State {
     boxes: Vec<Box_>,
     last: Option<String>,
+    main: Option<String>,
     open: Option<String>,
     /// How many were added, for their names and hashes.
     added: u32,
@@ -101,6 +102,7 @@ impl Default for DemoRemote {
                     },
                 ],
                 last: Some("demo-box".into()),
+                main: None,
                 open: None,
                 added: 0,
                 now,
@@ -582,7 +584,7 @@ impl DemoRemote {
     pub fn empty(&self) {
         let mut s = self.state.lock();
         s.boxes.clear();
-        (s.last, s.open) = (None, None);
+        (s.last, s.open, s.main) = (None, None, None);
     }
 }
 
@@ -596,6 +598,17 @@ impl RemoteApi for DemoRemote {
         let s = self.state.lock();
         let open = s.open.as_ref()?;
         s.boxes.iter().find(|b| b.server.id == *open).map(|b| b.server.clone())
+    }
+
+    fn main(&self) -> Option<RemoteServer> {
+        let s = self.state.lock();
+        let id = s.main.as_ref()?;
+        s.boxes.iter().find(|b| b.server.id == *id).map(|b| b.server.clone())
+    }
+
+    fn set_main(&self, id: Option<String>) -> Result<(), RemoteFault> {
+        self.state.lock().main = id;
+        Ok(())
     }
 
     fn connect(&self, edit: RemoteEdit, accept: Option<String>) -> RemoteCall<RemoteConnected> {
@@ -619,7 +632,7 @@ impl RemoteApi for DemoRemote {
     fn forget(&self, id: String) -> RemoteCall<()> {
         self.answer(|s| {
             s.boxes.retain(|b| b.server.id != id);
-            for x in [&mut s.open, &mut s.last] {
+            for x in [&mut s.open, &mut s.last, &mut s.main] {
                 x.take_if(|x| *x == id);
             }
             Ok(())
@@ -645,7 +658,17 @@ impl RemoteApi for DemoRemote {
 
     fn add(&self, id: String, req: RemoteAdd) -> RemoteCall<RemoteAdded> {
         self.added.lock().push(req.clone());
-        self.answer(|s| s.add(&id, &req))
+        self.answer(|s| {
+            let url = s.boxes.iter().find(|b| b.server.id == id).map(|b| b.server.url.clone());
+            if url.is_some_and(|u| u.contains("offline.example")) {
+                return Err(RemoteFault::Unreachable("connection refused".into()));
+            }
+            // A server that is not open is signed in to just for this.
+            let was = s.open.replace(id.clone());
+            let r = s.add(&id, &req);
+            s.open = was;
+            r
+        })
     }
 
     fn act(&self, id: String, hashes: Vec<String>, act: RemoteAct) -> RemoteCall<()> {

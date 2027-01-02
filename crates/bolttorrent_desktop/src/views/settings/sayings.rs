@@ -219,6 +219,7 @@ const SAYINGS: &[(&str, &str)] = &[
          phone|from my phone|tablet|browser|remote|remotely|web ui",
     ),
     ("set-api", "api|vlc|скрипты|scripts"),
+    ("set-main-server-row", "удалённый клиент|только сервер|открывать на сервере|remote client|only the server|start on the server|send links to the server"),
     ("set-remote", "другой компьютер|сервер|сидбокс|nas|server|seedbox|another computer"),
     // ---- Search and RSS
     ("set-plug-row", "плагины|поисковые плагины|поиск торрентов|где искать|plugins|search plugins|search sites"),

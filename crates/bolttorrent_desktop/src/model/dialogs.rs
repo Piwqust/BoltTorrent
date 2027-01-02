@@ -19,6 +19,10 @@ pub struct Dialogs {
     pub search_open: bool,
     /// «Remote qBittorrent» (`views::remote`, issue #16).
     pub remote_open: bool,
+    /// Nothing is begun on that page: no question, no form half filled.
+    pub remote_rests: bool,
+    /// «Add to the server» (issue #224).
+    pub server_add: Option<ServerAdd>,
     pub create_open: bool,
     /// The search plugins dialog (qBittorrent's "Search plugins…").
     pub plugins_open: bool,
@@ -73,6 +77,7 @@ impl Dialogs {
     /// about apart from the rest.
     fn any(&self) -> bool {
         self.palette_open
+            || self.server_add.is_some()
             || self.picking_look
             || self.settings_open
             || self.removing.is_some()
@@ -107,6 +112,7 @@ impl Dialogs {
         self.rss_open = false;
         self.search_open = false;
         self.remote_open = false;
+        self.server_add = None;
         self.create_open = false;
         self.add_peers_for = None;
         self.replacing_trackers = None;
@@ -128,6 +134,7 @@ impl Dialogs {
     /// Closes the one on top, in the order they are drawn, top first. False: none is open.
     fn close_top(&mut self) -> bool {
         std::mem::take(&mut self.palette_open)
+            || self.server_add.take().is_some()
             || std::mem::take(&mut self.space_open)
             || self.month_picture.take().is_some()
             || self.news.take().is_some()
@@ -461,7 +468,12 @@ impl AppModel {
     /// Something is open that only the window it is in has: what was typed into a dialog, the page
     /// of a remote server. Under the lock every dialog is closed.
     pub fn holds_the_window(&self) -> bool {
-        self.dialogs.remote_open || self.dialogs.keys_open || self.dialog_without_lock()
+        self.dialogs.remote_open && !self.main_rests() || self.dialogs.keys_open || self.dialog_without_lock()
+    }
+
+    /// `modal_open` for a restart: the main server's page opens again by itself.
+    pub fn open_over_main(&self) -> bool {
+        self.dialogs.remote_open && !self.main_rests() || self.dialog_open()
     }
 
     /// The page of a remote server has the window, with no dialog over it.
@@ -516,6 +528,7 @@ impl AppModel {
             return true;
         }
         if self.win.confirm.take().is_some() || self.dialogs.close_top() {
+            self.take_unsent(cx);
             cx.notify();
             return true;
         }

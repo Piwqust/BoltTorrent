@@ -29,9 +29,10 @@ impl AppModel {
     }
 
     /// The add dialog can do without the main window. It cannot when that is locked (the password
-    /// comes first), and while it waits to be told how to look.
+    /// comes first), while it waits to be told how to look, and when there is a main server: what is opened goes
+    /// to that one's dialog, which stands in the main window.
     fn main_may_stay(&self) -> bool {
-        !self.win.locked && !self.dialogs.picking_look && self.prefs.look.is_some()
+        !self.win.locked && !self.dialogs.picking_look && self.prefs.look.is_some() && self.main.server.is_none()
     }
 
     /// Something comes to the add dialog: `fresh`, it opens for it. One left open in a window that
@@ -52,6 +53,12 @@ impl AppModel {
     /// window already takes them, and comes up with it.
     pub fn opened_with(&mut self, items: &[String], cx: &mut Context<Self>) {
         let known = items.iter().any(|s| source_of(s).is_some());
+        if let Some(server) = self.main.server.clone().filter(|_| known && !self.win.locked) {
+            // Also while this computer's own dialog is open, which would take them: they come after it.
+            let sources = items.iter().filter_map(|s| source_of(s)).collect();
+            self.add_to_server(server, self.mode, sources, None, cx);
+            return cx.defer(mini::show_main);
+        }
         let stays = known && self.main_may_stay() && !mini::main_in_front(cx);
         let quiet = known && self.asks_nothing();
         self.adding.outside = stays;

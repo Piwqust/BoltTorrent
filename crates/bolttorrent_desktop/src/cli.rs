@@ -131,7 +131,7 @@ pub const HELP: &str = "bolttorrent: BoltTorrent's window on GPUI + GPUI Kit
                              addpeers | remove | palette | keys | mini | stats | look |
                              stats-window | details-window | links | edit | limits | speeds |
                              speed | events | achievements | sessionstats | plugins | fixes | disk | health | space |
-                             month | updates | remote | exportsettings | importsettings |
+                             month | updates | remote | remote-main | remote-add | remote-plain | remote-away | exportsettings | importsettings |
                              several | share | news | whatsnew | gate-window |
                              several-window | links-window
   --pick <text>              the torrent whose name contains this text
@@ -311,7 +311,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                 )
             }
             "--open" => {
-                const OPEN: [&str; 52] = [
+                const OPEN: [&str; 56] = [
                     // What a newer version brings (`--update`), and what this one did.
                     "news",
                     "whatsnew",
@@ -386,6 +386,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                     "health",
                     // The remote qBittorrent (issue #16).
                     "remote",
+                    // Its main server (issue #224), in the demo.
+                    "remote-main",
+                    "remote-add",
+                    "remote-plain",
+                    "remote-away",
                 ];
                 let v = value("what to open")?;
                 if !OPEN.contains(&v.as_str()) {

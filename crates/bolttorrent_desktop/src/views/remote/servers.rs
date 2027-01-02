@@ -181,6 +181,10 @@ impl RemoteScreen {
     /// The focus goes to the first box that is still to be filled.
     pub(super) fn focus_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(b) = &self.boxes else { return };
+        // A dialog over the page keeps the keys: «Add to the server», open while the sign-in fails.
+        if !self.model.read(cx).remote_on_top() {
+            return;
+        }
         if self.form.cert.is_some() {
             return focus_later(self.focus.handle.clone(), window, cx);
         }
@@ -218,9 +222,17 @@ impl RemoteScreen {
 
     /// The form is of the server we are signed in to, with nothing changed in it.
     fn form_is_open(&self, cx: &App) -> bool {
-        let (Some(b), Some(s)) = (&self.boxes, &self.form.saved) else { return false };
+        let id = self.form.saved.as_ref().map(|s| &s.id);
         self.view.is_some()
-            && self.api.connected().is_some_and(|o| o.id == s.id)
+            && id.is_some()
+            && self.api.connected().is_some_and(|o| Some(&o.id) == id)
+            && self.form_as_saved(cx)
+    }
+
+    /// The form is of a saved server, with nothing changed in it.
+    pub(super) fn form_as_saved(&self, cx: &App) -> bool {
+        let (Some(b), Some(s)) = (&self.boxes, &self.form.saved) else { return false };
+        self.form.cert.is_none()
             && self.form.id.as_ref() == Some(&s.id)
             && self.form.auth == s.auth
             && self.form.remember == s.has_secret
@@ -678,7 +690,29 @@ impl RemoteScreen {
                     )
                 }))
             });
-        card.child(form).child(foot).when(!busy && !blank, |d| {
+        // The main server is a choice of this computer, not a part of the form: it holds at once.
+        let main = self.form.saved.as_ref().filter(|s| self.form.id.as_ref() == Some(&s.id)).map(|s| {
+            let on = self.model.read(cx).main.server.as_ref().is_some_and(|m| m.id == s.id);
+            let to = (!on).then(|| s.id.clone());
+            div()
+                .mt(px(20.))
+                .pt(px(16.))
+                .border_t_1()
+                .border_color(p.line)
+                .col()
+                .child(
+                    div().flex().child(
+                        check("rq-main", on, false, L("Main server", "Основной сервер"), p)
+                            .debug_selector(|| "rq-main".into())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.model.update(cx, |m, cx| m.set_main_server(to.clone(), cx));
+                                cx.notify();
+                            })),
+                    ),
+                )
+                .child(quiet(main_hint(), p))
+        });
+        card.child(form).child(foot).children(main).when(!busy && !blank, |d| {
             // Enter on «Запомнить…» connects, as it does in the boxes.
             d.on_action(cx.listener(|this, _: &enter::PressMain, _, cx| {
                 if !this.form_is_open(cx) {
@@ -867,6 +901,14 @@ impl RemoteScreen {
                     ),
             )
     }
+}
+
+/// What the main server is, on the page and in Settings.
+pub fn main_hint() -> &'static str {
+    L(
+        "BoltTorrent opens on its torrents, and what you add goes there. Torrents already on this computer stay here, and RSS rules and watched folders still add to it.",
+        "BoltTorrent открывается на его торрентах, и всё, что вы добавляете, уходит туда. Раздачи этого компьютера остаются здесь, и сюда же по-прежнему добавляют правила RSS и папки под наблюдением.",
+    )
 }
 
 /// A line of the servers' list.

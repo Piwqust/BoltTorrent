@@ -47,8 +47,8 @@ use crate::views::after::After as _;
 use crate::theme::Words as _;
 use crate::{
     api::{
-        RemoteAct, RemoteApi, RemoteAuth, RemoteConnected, RemoteEdit, RemoteFault, RemoteServer,
-        RemoteServerAct, RemoteTorrent, RemoteView,
+        Kind, RemoteAct, RemoteApi, RemoteAuth, RemoteConnected, RemoteEdit, RemoteFault, RemoteServer,
+        RemoteServerAct, RemoteTorrent, RemoteView, Source,
     },
     app::{AddTorrent, CloseTop, FindTorrent, PasteLink},
     i18n::{L, count},
@@ -60,6 +60,10 @@ use crate::{
         tablo::anim,
     },
 };
+
+pub use add::ServerAddView;
+pub use bars::drop_card;
+pub use servers::main_hint;
 
 use self::{
     details::Details,
@@ -74,6 +78,15 @@ const POLL: Duration = Duration::from_millis(1500);
 const POLL_MOST: Duration = Duration::from_secs(30);
 /// While the window is hidden or minimized nothing is asked; how soon to look again.
 const HIDDEN: Duration = Duration::from_secs(1);
+
+/// Why something did not work, in a line for a note.
+pub fn fault_text(f: &RemoteFault) -> String {
+    let s = said(f, RemoteAuth::Password);
+    match s.detail.as_str() {
+        "" => s.line(),
+        d => format!("{} ({d})", s.line()),
+    }
+}
 
 /// The page's own colour: Air is green, Intake blue, warnings amber; another machine is violet.
 fn page_tone(dark: bool) -> Hsla {
@@ -174,7 +187,10 @@ pub struct RemoteScreen {
     table_w: f32,
     details: Details,
 
-    add: add::Form,
+    /// `MainServer::sent` as it was last seen.
+    sent: u64,
+    /// How much waits for the main server, and which that is, as it was last drawn.
+    waits: (usize, Option<String>),
     ask: Option<Ask>,
     shown: Shown<Ask>,
     ask_focus: DialogFocus,
@@ -191,8 +207,13 @@ impl RemoteScreen {
         // The local list changes every second; the page cares only for its opening and the look.
         cx.observe(&model, |this, m, cx| {
             let m = m.read(cx);
-            if m.dialogs.remote_open != this.open || (this.open && m.look() != this.look) {
+            let (sent, waits) = (m.main.sent, (m.main.unsent.len(), m.main.server.as_ref().map(|s| s.id.clone())));
+            if m.dialogs.remote_open != this.open || (this.open && (m.look() != this.look || m.main.form || this.waits != waits)) {
+                this.waits = waits;
                 cx.notify();
+            }
+            if std::mem::replace(&mut this.sent, sent) != sent && this.open && this.view.is_some() {
+                this.refresh_now(cx);
             }
         })
         .detach();
@@ -225,7 +246,8 @@ impl RemoteScreen {
             side_scroll: ScrollHandle::new(),
             table_w: 0.,
             details: Details::default(),
-            add: add::Form::default(),
+            sent: 0,
+            waits: Default::default(),
             ask: None,
             shown: Shown::default(),
             ask_focus: DialogFocus::new(cx),
@@ -296,17 +318,37 @@ impl RemoteScreen {
         let m = self.model.read(cx);
         let (open, look) = (m.dialogs.remote_open, m.look());
         self.look = look;
+        let form = open && m.main.form;
+        if form {
+            self.model.update(cx, |m, _| m.main.form = false);
+        }
         if open == self.open {
+            if form {
+                self.show_main_form(window, cx);
+            }
             return;
+        }
+        if let Some(s) = self.model.read(cx).main.server.as_ref().filter(|_| form) {
+            // The form first: a try with what is saved has just failed.
+            self.held.insert(s.id.clone());
         }
         self.open = open;
         self.focus.sync(open, window, cx);
         if open {
             self.make_boxes(window, cx);
             self.opened(window, cx);
+            if form {
+                self.show_main_form(window, cx);
+            }
         } else {
             self.closed(window, cx);
         }
+    }
+
+    /// Something is wrong with the main server: its form, whatever else the page would show.
+    fn show_main_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let main = self.model.read(cx).main.server.clone();
+        self.show_servers(main, window, cx);
     }
 
     fn opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -320,12 +362,15 @@ impl RemoteScreen {
             self.run += 1;
             self.place = Place::Torrents;
             self.poll(Duration::ZERO, cx);
-            crate::views::dialogs::focus_later(self.table_focus.clone(), window, cx);
+            if self.model.read(cx).remote_on_top() {
+                crate::views::dialogs::focus_later(self.table_focus.clone(), window, cx);
+            }
             return;
         }
         self.reset_list();
         self.place = Place::Servers;
-        let was = last.and_then(|id| self.servers.iter().find(|s| s.id == id).cloned());
+        let main = self.model.read(cx).main.server.as_ref().map(|s| s.id.clone());
+        let was = main.or(last).and_then(|id| self.servers.iter().find(|s| s.id == id).cloned());
         let first = was.clone().or_else(|| self.servers.first().cloned());
         self.load_form(first.as_ref(), window, cx);
         match was {
@@ -342,13 +387,7 @@ impl RemoteScreen {
     fn read_servers(&mut self, cx: &mut Context<Self>) -> Option<String> {
         let (servers, last) = self.api.servers();
         self.servers = servers;
-        let some = !self.servers.is_empty();
-        self.model.update(cx, |m, cx| {
-            if m.remote_saved != some {
-                m.remote_saved = some;
-                cx.notify();
-            }
-        });
+        self.model.update(cx, |m, cx| m.look_at_servers(cx));
         last
     }
 
@@ -371,9 +410,15 @@ impl RemoteScreen {
     }
 
     /// The window goes with the page closed in it (`AppView::leave`), and what was made for it.
-    pub fn leave_window(&mut self) {
+    pub fn leave_window(&mut self, cx: &mut Context<Self>) {
         self.boxes = None;
-        self.add = add::Form::default();
+        if std::mem::take(&mut self.open) {
+            // The main server's page (`AppModel::main_rests`): in the next window it opens anew, on the same session.
+            self.run += 1;
+            (self.poll, self.deriving) = (None, None);
+            self.details.stop();
+            self.focus = DialogFocus::new(cx);
+        }
         (self.menu, self.menu_gone) = (None, None);
     }
 
@@ -390,6 +435,17 @@ impl RemoteScreen {
     /// or the person leaves the server: the way back is quick.
     fn close(&mut self, cx: &mut Context<Self>) {
         self.model.update(cx, |m, cx| m.open_remote(false, cx));
+    }
+
+    /// Nothing is begun on the page that another window would not have.
+    fn rests(&self, cx: &App) -> bool {
+        self.ask.is_none()
+            && self.menu.is_none()
+            && self.connecting.is_none()
+            && match self.place {
+                Place::Torrents => self.filter.words.is_empty(),
+                Place::Servers => self.form_as_saved(cx),
+            }
     }
 
     /// Esc: what lies on top goes first, the page last.
@@ -484,6 +540,13 @@ impl RemoteScreen {
         self.set_view(view, cx);
         self.ask_details(cx);
         self.poll(wait, cx);
+        let of = self.server().map(|s| s.id.clone());
+        self.model.update(cx, |m, cx| {
+            if of.is_some() && of == m.main.server.as_ref().map(|s| s.id.clone()) {
+                // What could not be sent before comes back in its dialog.
+                m.take_unsent(cx);
+            }
+        });
         if let Some(f) = unsaved {
             self.toast(said(&f, RemoteAuth::Password).line(), ToastTone::Error, cx);
         }
@@ -492,7 +555,9 @@ impl RemoteScreen {
     /// A sign-in that did not work: the form says why. The server that was open before, if any,
     /// is still there.
     fn not_let_in(&mut self, id: Option<String>, f: RemoteFault, cx: &mut Context<Self>) {
-        if let Some(id) = id {
+        let main = self.model.read(cx).main.server.as_ref().map(|s| s.id.clone());
+        // The main server is tried again at the next opening when nobody answered this time.
+        if let Some(id) = id.filter(|id| !f.passing() || main.as_ref() != Some(id)) {
             self.held.insert(id);
         }
         self.place = Place::Servers;
@@ -821,12 +886,7 @@ impl RemoteScreen {
         if f.ends_session() {
             return self.thrown_out(f, cx);
         }
-        let s = said(&f, RemoteAuth::Password);
-        let text = match s.detail.as_str() {
-            "" => s.line(),
-            d => format!("{} ({d})", s.line()),
-        };
-        self.toast(text, ToastTone::Error, cx);
+        self.toast(fault_text(&f), ToastTone::Error, cx);
     }
 
     /// Runs `act` on the server's torrents, tells `done`, and asks for the list at once.
@@ -907,8 +967,8 @@ impl RemoteScreen {
     // ---- what the window hands over ------------------------------------------------------------
 
     /// Files dropped on the page: .torrent files go into its «Add». Never to this computer.
-    pub fn take_files(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
-        if self.place != Place::Torrents || self.view.is_none() {
+    pub fn take_files(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        if self.adds_to(cx).is_none() {
             self.toast(
                 L("Connect to a server first.", "Сначала подключитесь к серверу.").to_owned(),
                 ToastTone::Info,
@@ -916,10 +976,10 @@ impl RemoteScreen {
             );
             return;
         }
-        let files: Vec<PathBuf> = paths
+        let files: Vec<Source> = paths
             .iter()
             .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("torrent")))
-            .cloned()
+            .map(|p| Source::File(p.to_string_lossy().into_owned()))
             .collect();
         if files.is_empty() {
             self.toast(
@@ -933,20 +993,36 @@ impl RemoteScreen {
             );
             return;
         }
-        self.open_add(Vec::new(), files, window, cx);
+        self.open_add(files, cx);
+    }
+
+    /// The server «Add» of this page is for: the open one, or the main one while none is.
+    fn adds_to(&self, cx: &App) -> Option<RemoteServer> {
+        match self.server().filter(|_| self.place == Place::Torrents) {
+            Some(s) => Some(s.clone()),
+            None => self.model.read(cx).main.server.clone(),
+        }
+    }
+
+    /// Opens «Add to the server» with these in it.
+    fn open_add(&mut self, sources: Vec<Source>, cx: &mut Context<Self>) {
+        let Some(server) = self.adds_to(cx) else { return };
+        // The category of the list on screen is the likely one.
+        let category = self.filter.category.clone().filter(|c| !c.is_empty());
+        self.model.update(cx, |m, cx| m.add_to_server(server, Kind::Intake, sources, category, cx));
     }
 
     /// Ctrl+V outside a text box: the links in the clipboard.
-    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.place != Place::Torrents || self.view.is_none() || self.ask.is_some() {
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        if self.ask.is_some() {
             return;
         }
         let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
             return;
         };
-        let links = add::links_in(&text).0;
+        let (links, _) = crate::views::dialogs::links::parse_links(&text);
         if !links.is_empty() {
-            self.open_add(links, Vec::new(), window, cx);
+            self.open_add(links, cx);
         }
     }
 
@@ -1055,6 +1131,10 @@ impl Render for RemoteScreen {
             return div().into_any_element();
         }
         self.form_wishes(window, cx);
+        let rests = self.rests(cx);
+        if self.model.read(cx).dialogs.remote_rests != rests {
+            self.model.update(cx, |m, _| m.dialogs.remote_rests = rests);
+        }
         let p = page_palette(cx);
         let body: Div = match (self.place, &self.connecting) {
             (_, Some((name, false))) => self.render_connecting(&name.clone(), &p, cx),
@@ -1080,13 +1160,14 @@ impl Render for RemoteScreen {
                     window.focus(&h, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &AddTorrent, window, cx| {
+            .on_action(cx.listener(|this, _: &AddTorrent, _, cx| {
                 if this.ask.is_none() {
-                    this.open_add(Vec::new(), Vec::new(), window, cx);
+                    this.open_add(Vec::new(), cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &PasteLink, window, cx| this.paste(window, cx)))
+            .on_action(cx.listener(|this, _: &PasteLink, _, cx| this.paste(cx)))
             .child(strip)
+            .children(self.render_unsent(&p, cx))
             .child(body)
             .children(ask)
             .children(menu)

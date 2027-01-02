@@ -35,6 +35,30 @@ pub(super) const BESIDE: f32 = 1180.;
 /// Under this width the toolbar's buttons lose their words.
 const WORDS: f32 = 1020.;
 
+/// Where .torrent files held over the window would go.
+pub fn drop_card(server: &str, p: &Palette) -> Div {
+    let k = page_tone(p.dark);
+    div().absolute().inset_0().bg(p.smoke).middle().child(
+        div()
+            .row(12.)
+            .px(px(24.))
+            .py(px(18.))
+            .rounded(theme::r(14.))
+            .bg(p.surface)
+            .border_2()
+            .border_color(k)
+            .text_size(theme::fs(15.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.text)
+            .child(theme::svg_icon("satellite-dish", 20., k))
+            .child(Lf!(
+                "Add to {server}",
+                "Добавить на {server}",
+                server = cl::quoted(server),
+            )),
+    )
+}
+
 impl RemoteScreen {
     // ---- the bar on top ----------------------------------------------------------------------
 
@@ -139,35 +163,8 @@ impl RemoteScreen {
     }
 
     /// Where .torrent files held over the page would go.
-    pub fn drop_card(&self, p: &Palette) -> Option<Div> {
-        let v = self.view.as_ref().filter(|_| self.place == Place::Torrents)?;
-        let k = page_tone(p.dark);
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .bg(p.smoke)
-                .middle()
-                .child(
-                    div()
-                        .row(12.)
-                        .px(px(24.))
-                        .py(px(18.))
-                        .rounded(theme::r(14.))
-                        .bg(p.surface)
-                        .border_2()
-                        .border_color(k)
-                        .text_size(theme::fs(15.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text)
-                        .child(theme::svg_icon("satellite-dish", 20., k))
-                        .child(Lf!(
-                            "Add to {server}",
-                            "Добавить на {server}",
-                            server = cl::quoted(&v.server.name),
-                        )),
-                ),
-        )
+    pub fn drop_card(&self, p: &Palette, cx: &gpui_kit::App) -> Option<Div> {
+        Some(drop_card(&self.adds_to(cx)?.name, p))
     }
 
     // ---- the page of the list ------------------------------------------------------------------
@@ -269,9 +266,7 @@ impl RemoteScreen {
             .row(6.)
             .child(
                 tool("rq-add", "plus", L("Add torrent", "Добавить торрент"), true, true)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_add(Vec::new(), Vec::new(), window, cx)
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_add(Vec::new(), cx))),
             )
             .child(cl::vsep(p))
             .child(
@@ -435,6 +430,39 @@ impl RemoteScreen {
                 .child(
                     btn("rq-try-now", Btn::Ghost, Size::Sm, None, L("Try now", "Попробовать сейчас"), false, p)
                         .on_click(cx.listener(|this, _, _, cx| this.refresh_now(cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// What waits for the main server while something has to be put right with it.
+    pub(super) fn render_unsent(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let main = &self.model.read(cx).main;
+        let (n, server) = (main.unsent.len(), main.server.as_ref().filter(|_| !main.unsent.is_empty())?);
+        let text = Lf!(
+            "Not sent to {server} yet: {some}",
+            "Ещё не отправлено на {server}: {some}",
+            server = cl::quoted(&server.name),
+            some = super::torrents(n),
+        );
+        Some(
+            div()
+                .debug_selector(|| "rq-unsent".into())
+                .flex_shrink_0()
+                .row(10.)
+                .px(px(14.))
+                .py(px(8.))
+                .bg(p.k.opacity(0.1))
+                .border_b_1()
+                .border_color(p.k.opacity(0.35))
+                .text(13., 18.)
+                .child(theme::svg_icon("inbox", 16., p.k))
+                .child(div().rest().text_color(p.text).child(text))
+                .child(
+                    btn("rq-unsent-show", Btn::Ghost, Size::Sm, None, L("Show", "Показать"), false, p)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.model.update(cx, |m, cx| m.take_unsent(cx))
+                        })),
                 )
                 .into_any_element(),
         )

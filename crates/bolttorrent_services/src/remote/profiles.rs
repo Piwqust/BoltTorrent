@@ -21,6 +21,9 @@ struct Saved {
     /// The one that was open last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last: Option<String>,
+    /// The main one (issue #224): the window opens on it, and what a person adds goes there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    main: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -252,6 +255,20 @@ impl Profiles {
             .filter(|id| s.servers.iter().any(|p| p.id == *id))
     }
 
+    /// The main server, if there is one.
+    pub fn main(&self) -> Option<RemoteServer> {
+        let s = self.saved.lock();
+        let id = s.main.as_ref()?;
+        s.servers.iter().find(|p| p.id == *id).map(Profile::shown)
+    }
+
+    /// Makes a saved server the main one; None: there is none any more.
+    pub fn set_main(&self, id: Option<&str>) -> Result<()> {
+        self.change(|s| {
+            s.main = id.filter(|id| s.servers.iter().any(|p| p.id == *id)).map(str::to_owned);
+        })
+    }
+
     /// The password or key for a form: the typed one, or the kept one when it is for the same
     /// address and user.
     pub fn secret(&self, c: &Checked) -> Result<Option<Secret>> {
@@ -390,8 +407,8 @@ impl Profiles {
     pub fn forget(&self, id: &str) -> Result<()> {
         self.change(|s| {
             s.servers.retain(|p| p.id != id);
-            if s.last.as_deref() == Some(id) {
-                s.last = None;
+            for x in [&mut s.last, &mut s.main] {
+                x.take_if(|x| x == id);
             }
         })
     }
@@ -456,6 +473,28 @@ mod tests {
         assert_eq!(p.last(), None);
         assert_eq!(load(dir.path()).all(), p.all());
         assert!(!dir.path().join("remotes.json.bak").exists());
+    }
+
+    #[test]
+    fn the_main_server_keeps_its_place_until_it_is_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        // A list written before there was one.
+        std::fs::write(dir.path().join(FILE), r#"{"servers":[{"id":"a","url":"http://a/"}],"last":"a"}"#).unwrap();
+        let p = load(dir.path());
+        assert!(p.main().is_none());
+        p.set_main(Some("nobody")).unwrap();
+        assert!(p.main().is_none());
+        p.set_main(Some("a")).unwrap();
+        // Another name is the same server, after a start too.
+        let a = load(dir.path()).main().unwrap();
+        save(&p, RemoteEdit { name: "Box".into(), ..(&a).into() });
+        assert_eq!(load(dir.path()).main().unwrap().name, "Box");
+        p.set_main(None).unwrap();
+        assert!(load(dir.path()).main().is_none());
+        p.set_main(Some("a")).unwrap();
+        p.forget("a").unwrap();
+        assert!(load(dir.path()).main().is_none());
+        assert!(!std::fs::read_to_string(dir.path().join(FILE)).unwrap().contains("main"));
     }
 
     #[test]

@@ -26,7 +26,7 @@ const OPENS: [&str; 9] = ["open", "section", "tab", "pick", "mode", "rss", "q", 
 /// What no command line opens, only a press in a scene (`Glass::press_all`): a question over the
 /// files of a torrent, a dialog of the remote page. The presses go one after another: a name of
 /// `debug_selector`, or `=` and the English words (or the name) on screen; `^` is the right button.
-const PRESSED: [&str; 108] = [
+const PRESSED: [&str; 113] = [
     // Issue #226: "Use a new link" with all it can say of one.
     "mode=intake&scenario=links&open=newlink&pick=maps&src=https://mirror.example.com/maps.7z",
     "mode=intake&scenario=links&open=newlink&pick=maps&src=https://mirror.example.com/other/maps.7z",
@@ -77,6 +77,12 @@ const PRESSED: [&str; 108] = [
     "open=month&press=month-named",
     "open=events&scenario=troubles&press=es-bad+ev-times-6",
     "open=remote&press=rq-add",
+    // Issue #224: the main server, its dialog with the server away, and what waits for the sign-in.
+    "open=remote-away&press=rq-add-ok",
+    "open=remote-away&press=rq-add-ok+rq-add-sign-in",
+    "open=remote-main&press=rq-server+=Servers and sign-in…",
+    "open=remote-main&press=rq-server",
+    "open=remote-plain&press=rq-plain-here",
     "open=remote&press=rq-limits",
     "open=remote&press=rq-server",
     "open=remote&press=rq-server+=Servers and sign-in…",
