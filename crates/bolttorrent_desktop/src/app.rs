@@ -247,6 +247,12 @@ impl AppView {
         self.stats.clone()
     }
 
+    /// "Use a new link" as this window shows it.
+    #[cfg(test)]
+    pub fn new_link_view(&self) -> Entity<crate::views::dialogs::new_link::NewLinkView> {
+        self.new_link.clone()
+    }
+
     /// The column beside the list, as this window shows it.
     #[cfg(test)]
     pub fn side_view(&self) -> Entity<SideView> {

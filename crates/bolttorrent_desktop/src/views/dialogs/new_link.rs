@@ -87,6 +87,12 @@ impl NewLinkView {
         }
     }
 
+    /// Whether it holds a link, in its box or in what it shows.
+    #[cfg(test)]
+    pub(crate) fn holds_a_link(&self, cx: &gpui_kit::App) -> bool {
+        !matches!(self.step, Step::Asks) || self.link.as_ref().is_some_and(|l| !l.read(cx).value().is_empty())
+    }
+
     fn ensure_link(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         if let Some(link) = &self.link {
             return link.clone();
@@ -234,10 +240,8 @@ impl NewLinkView {
     /// Whose link it is, with the way to another.
     fn render_source(&self, link: &SignedLink, size: Option<u64>, p: &Palette, cx: &mut Context<Self>) -> Div {
         let said = Source::Signed(link.clone()).signed_in_at().map(|host| note(true, links::sign_in_words(&host), p).mb(px(12.)).debug_selector(|| "nl-sign-in".into()));
-        let link = link.url.as_str();
-        let host = link.split("://").nth(1).and_then(|r| r.split(['/', '?', '#']).next()).unwrap_or(link);
-        // Never a name and a password before it.
-        let host = host.rsplit('@').next().unwrap_or(host).to_owned();
+        // The one that is asked, by the same reading of the address; of one that cannot be read nothing is shown.
+        let host = Some(link.host()).filter(|h| !h.is_empty()).unwrap_or_else(|| "https://…".to_owned());
         let other = btn("nl-other", Btn::Ghost, Size::Sm, None, L("Another…", "Другая…"), self.busy, p)
             .when(!self.busy, |b| b.on_click(cx.listener(|this, _, window, cx| this.another(window, cx))));
         let source = div()
@@ -251,7 +255,10 @@ impl NewLinkView {
             .border_1()
             .border_color(p.line_2)
             .child(theme::icon(glyph::LINK, 20., p.text_2))
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(host))
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(p.text).debug_selector({
+                let host = host.clone();
+                move || format!("nl-host-{host}")
+            }).child(host))
             .children(size.map(|n| div().flex_shrink_0().text_color(p.text_3).font_features(theme::tnum()).child(bytes(n))))
             .child(other);
         div().child(source).children(said)
@@ -353,6 +360,11 @@ impl Render for NewLinkView {
         let Some((target, at)) = self.shown.tick(target, window, cx) else {
             self.of = None;
             self.turn += 1;
+            // Closed: nobody's sign-in stays behind.
+            (self.step, self.error) = (Step::Asks, None);
+            if let Some(link) = self.link.as_ref().filter(|l| !l.read(cx).value().is_empty()) {
+                link.update(cx, |s, cx| s.set_value("", window, cx));
+            }
             return div().into_any_element();
         };
         let step = std::mem::take(&mut self.step);

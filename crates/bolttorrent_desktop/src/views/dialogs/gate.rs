@@ -1116,7 +1116,10 @@ impl Render for GateView {
             self.shown.tick_open(gate.is_some(), window, cx)
         };
         let Some(at) = at else {
-            // Closed: nobody's sign-in stays behind in what it showed last.
+            // Closed: nobody's sign-in stays behind in its box and in what it showed last.
+            if let Some(i) = self.inputs.as_ref().filter(|i| !i.link.read(cx).value().is_empty()) {
+                i.link.update(cx, |s, cx| s.set_value("", window, cx));
+            }
             if self.ones().any(|one| matches!(one.source, Some(Source::Signed(_)))) {
                 self.one = self.blank(cx);
                 self.all.clear();
