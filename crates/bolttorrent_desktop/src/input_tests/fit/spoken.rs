@@ -15,6 +15,8 @@ const NAMES: &[&str] = &[
     // A folder of the season in the demo, and the rule read from the names of its files.
     "Season 1",
     "episode {} - {} - {}",
+    // What a release says of itself; the qualities of a page's video are written the same way.
+    "1080p",
 ];
 
 /// A name, a path, a key (a Mac's has its signs before it), or a page that is not translated: what a

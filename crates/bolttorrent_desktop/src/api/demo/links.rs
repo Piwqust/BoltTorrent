@@ -143,9 +143,11 @@ pub(super) fn tools(st: &State) -> VideoToolsView {
     let there = st.torrents.iter().any(|m| m.t.direct.is_some());
     let tool = |chosen: &Option<String>, name: &str, version: &str| {
         let path = chosen.clone().or_else(|| there.then(|| format!("C:\\Tools\\{name}.exe")));
-        let trouble = match &path {
-            Some(p) if p.contains("old") => Some(VideoToolTrouble::TooOld),
-            Some(p) if !p.contains(name) => Some(VideoToolTrouble::NotIt),
+        // By the file's own name: a Mac's folder for passing things is in /var/folders.
+        let file = path.as_ref().map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p));
+        let trouble = match file {
+            Some(f) if f.contains("old") => Some(VideoToolTrouble::TooOld),
+            Some(f) if !f.contains(name) => Some(VideoToolTrouble::NotIt),
             _ => None,
         };
         VideoTool { version: path.as_ref().filter(|_| trouble != Some(VideoToolTrouble::NotIt)).map(|_| version.to_owned()), path, trouble }
