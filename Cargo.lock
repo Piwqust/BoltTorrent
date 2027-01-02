@@ -974,6 +974,7 @@ name = "bolttorrent-core"
 version = "2.9.5"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "bolttorrent-lang",
  "bolttorrent-vpn",
  "bytes",

@@ -18,6 +18,19 @@ pub enum Source {
     Signed(crate::SignedLink),
 }
 
+impl Source {
+    /// A link with a name and a password in its address is one with a sign-in; anything else stays as it is.
+    pub(super) fn signed(self) -> Self {
+        let link = match &self {
+            Self::Url(l) | Self::Magnet(l) => l.trim(),
+            Self::File(p) => p.to_str().unwrap_or_default(),
+            Self::Signed(_) => return self,
+        };
+        let link = crate::SignedLink::from(link);
+        if link.sign_in.is_empty() { self } else { Self::Signed(link) }
+    }
+}
+
 /// Largest .torrent file downloaded from a link.
 pub(super) const MAX_TORRENT_DOWNLOAD: usize = 10 * 1024 * 1024;
 

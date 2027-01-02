@@ -70,10 +70,16 @@ pub fn link_source(s: &str) -> Option<Source> {
         .or_else(|| lower.strip_prefix("https://"));
     match rest {
         Some(r) if !r.is_empty() && !r.contains(char::is_whitespace) => {
-            Some(Source::Url(t.to_owned()))
+            Some(web_source(t))
         }
         _ => None,
     }
+}
+
+/// A web address. A name and a password in it are a sign-in that goes along, as with a copied request.
+pub fn web_source(address: &str) -> Source {
+    let link = bolttorrent_core::SignedLink::from(address);
+    if link.sign_in.is_empty() { Source::Url(link.url) } else { Source::Signed(link) }
 }
 
 /// "s02" as a part of the name, "*.mkv, episode 0?" as globs, "/…/flags" as a regular expression;
@@ -1088,8 +1094,8 @@ impl Render for GateView {
             && let Some(i) = &self.inputs
         {
             let link = i.link.focus_handle(cx);
-            // A copied request is taken over: the box does not keep somebody's sign-in.
-            if !self.on_first_page() && super::links::copied(&i.link.read(cx).value()).is_some() {
+            // What was taken over: the box does not keep somebody's sign-in.
+            if !self.on_first_page() && super::links::has_sign_in(&i.link.read(cx).value()) {
                 i.link.update(cx, |s, cx| s.set_value("", window, cx));
             }
             if self.on_first_page() && fresh {

@@ -56,6 +56,8 @@ items into the signed update file. -->
   you left at home can download it for you
 - Files that a site gives only after a sign-in can be downloaded: in the browser where you are signed in, open the developer tools (F12), choose **Copy as cURL** for the file and
   paste it where a link goes, in the window or in the Web UI. Your sign-in goes to that site only and is never saved, so after a restart an unfinished download asks for a fresh copy
+- A name and password in the address of a link to a file (`https://name:password@site/file`) are no longer saved on your disk, and now they also work when downloads use a chosen
+  network adapter. After a restart an unfinished download asks for them again. Files already in your list go on as before
 
 ## 2.9.5 — 2027-01-01
 

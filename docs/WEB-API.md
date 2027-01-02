@@ -165,7 +165,7 @@ A link to a file that is no torrent downloads too. Programs such as Sonarr take 
 | `added_on`, `completion_on` | Unix time |
 
 `link` in the calls below is an http(s) link, or a request copied in a browser with **Copy as cURL** (bash or cmd) for a file behind a sign-in. The command is read and never run.
-Its cookies are kept in memory only, go to that site alone and are in no answer. Use HTTPS for the Web UI when you send one over a network.
+Its cookies, and a name and password in the address of any link, are kept in memory only, go to that site alone and are in no answer. Use HTTPS for the Web UI when you send one over a network.
 
 | Call (all `POST`) | What it does |
 | --- | --- |

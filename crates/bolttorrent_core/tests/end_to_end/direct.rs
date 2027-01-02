@@ -767,6 +767,88 @@ async fn a_sign_in_is_never_written_down() {
     engine.shutdown().await;
 }
 
+/// A name and a password in the address, in a copied request and in an ordinary link, are a sign-in as well: sent to
+/// that server, through an adapter too, and in no file. What a version before saved with them goes on as it did.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_password_in_an_address_is_never_written_down() {
+    const SENT: &str = "basic bwu6ahvudgvyendlaq=="; // "me:hunterzwei", in small letters as the server keeps them
+    let hides = |dir: &Path| {
+        for word in ["hunterzwei", "bwu6ahvudgvyendlaq"] {
+            assert_eq!(files_with(dir, word), Vec::<std::path::PathBuf>::new());
+        }
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let data = noise(33, 900_000);
+    let site = Server::start(data.clone()).await;
+    let with = |name: &str| site.url(name).replace("://", "://me:hunterzwei@");
+    let engine = start(dir.path()).await;
+    let folder = dir.path().join("in");
+    site.set(|w| w.cut = Some(400_000));
+    let request = copied_request(&format!("curl '{}' -b 'sid=x'", with("copied.bin"))).unwrap().unwrap();
+    let copied = AddRequest { source: Source::Signed(request), ..link(String::new(), &folder) };
+    let mut ids = Vec::new();
+    for req in [copied, link(with("plain.bin"), &folder), AddRequest { source: Source::File(with("file.bin").into()), ..link(String::new(), &folder) }] {
+        let look = engine.preview_any(Kind::Intake, req.source.clone(), None).await.unwrap();
+        assert!(look.direct.is_some() && look.already.is_none());
+        assert_eq!(site.last("authorization").as_deref(), Some(SENT));
+        let id = engine.add_any(req).await.unwrap();
+        wait_until("it came half way", 30, || is(&engine, &id, |t| t.progress_bytes == 400_000)).await;
+        ids.push(id);
+    }
+    site.set(|w| w.status = Some("404 Not Found"));
+    for id in &ids {
+        wait_until("it is refused", 30, || is(&engine, id, |t| t.state == SeedState::Error)).await;
+        let told = format!("{:?} {:?} {:?}", engine.events(), engine.snapshot(), engine.magnet_link(id));
+        assert!(!told.to_lowercase().contains("hunterzwei") && !told.to_lowercase().contains("bwu6"), "{told}");
+    }
+    assert!(engine.add_any(link(with("plain.bin"), &folder)).await.is_err(), "it is in the list");
+    hides(dir.path());
+    engine.shutdown().await;
+    hides(dir.path());
+
+    // It is asked for again after a restart, and the same link brings it.
+    site.set(|w| (w.status, w.cut) = (None, None));
+    let engine = start(dir.path()).await;
+    let asked = site.asked.lock().len();
+    engine.resume(ids.clone()).await.unwrap();
+    for id in &ids {
+        wait_until("it says what is missing", 20, || is(&engine, id, |t| t.error.is_some() && t.direct.as_ref().unwrap().needs_sign_in)).await;
+    }
+    assert_eq!(site.asked.lock().len(), asked, "nobody is asked without it");
+    engine.use_new_link(&ids[1], &with("plain.bin"), Fits::Same, false).await.unwrap();
+    done(&engine, &ids[1]).await;
+    assert_eq!((site.last("authorization").as_deref(), site.last("range").as_deref()), (Some(SENT), Some("bytes=400000-")));
+    assert_eq!(std::fs::read(folder.join("plain.bin")).unwrap(), data);
+
+    engine.set_intake_adapter(Some(loopback_adapter_name())).await.unwrap();
+    wait_until("Intake is bound", 20, || engine.snapshot().intake_link.is_up()).await;
+    site.asked.lock().clear();
+    let id = engine.add_any(link(with("bound.bin"), &folder)).await.unwrap();
+    done(&engine, &id).await;
+    assert_eq!(site.last("authorization").as_deref(), Some(SENT));
+    engine.set_intake_adapter(None).await.unwrap();
+    engine.shutdown().await;
+    hides(dir.path());
+
+    let file = files_with(dir.path(), "\"downloads\"").into_iter().find(|p| p.ends_with("direct.json")).unwrap();
+    let mut list: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let old = list["downloads"].as_array_mut().unwrap().iter_mut().find(|d| d["id"] == ids[2].as_str()).unwrap();
+    old["url"] = with("file.bin").into();
+    (old["error"], old["paused"]) = (serde_json::Value::Null, "manual".into());
+    old.as_object_mut().unwrap().remove("signed").unwrap();
+    std::fs::write(&file, serde_json::to_vec(&list).unwrap()).unwrap();
+    let engine = start(dir.path()).await;
+    assert!(!row(&engine, &ids[2]).direct.unwrap().needs_sign_in);
+    let twice = engine.add_any(link(with("file.bin"), &folder)).await.unwrap_err();
+    assert!(format!("{twice:#}").contains("already in the list"), "{twice:#}");
+    site.asked.lock().clear();
+    engine.resume(vec![ids[2].clone()]).await.unwrap();
+    done(&engine, &ids[2]).await;
+    assert_eq!(site.last("authorization").as_deref(), Some(SENT));
+    assert_eq!(std::fs::read(folder.join("file.bin")).unwrap(), data);
+    engine.shutdown().await;
+}
+
 /// A .torrent that only members get is added as a torrent, to downloads only.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_torrent_behind_a_sign_in_is_a_torrent() {

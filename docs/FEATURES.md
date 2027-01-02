@@ -63,7 +63,7 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
 - When its link expires half way, **Use a new link…** in its menu takes a fresh one and goes on with what is on the disk. A link to another file says so first
 - A file that a site gives only after a sign-in: where you are signed in, open the browser's developer tools (F12), find the file under **Network**, choose **Copy as cURL** in its
   menu (bash or cmd) and paste that in place of a link. BoltTorrent takes the address, the cookies, the referrer, the browser's name and the password of a plain HTTP sign-in from it
-  and leaves the rest. The sign-in goes to that site only, never to another one it leads to, and stays in memory: it is gone when the file is complete or removed, or when
+  and leaves the rest. A name and password in the address of a link (`https://name:password@site/file`) are treated the same. The sign-in goes to that site only, never to another one it leads to, and stays in memory: it is gone when the file is complete or removed, or when
   BoltTorrent is closed. A download that is not complete by then asks for a fresh copy under **Use a new link…**
 - It uses the same adapter, proxy and download limit as your downloads
 - The finished file stays in the folder you chose. The Web UI shows these files in its list, adds them and gives them a new link. RSS rules, the local API and programs
