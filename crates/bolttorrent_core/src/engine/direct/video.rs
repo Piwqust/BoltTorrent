@@ -555,6 +555,10 @@ mod tests {
         }))
         .unwrap();
         d.video = Some(VideoPick::default());
+        // What an older version leaves of one: no video and, from the first builds, no ending.
+        let left = Direct { video: None, ..d.clone() };
+        assert_eq!((left.part(), d.part()), (None, None));
+        assert!(crate::disk::validate_incomplete_suffix("").is_err(), "an ordinary one always has an ending");
         for none in ["", ".", ".!qB", ".video-parts", "..\\0123456789abcdef.video-parts"] {
             d.ending = none.into();
             assert_eq!(d.part(), None, "{none}");

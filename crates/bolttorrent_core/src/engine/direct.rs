@@ -504,7 +504,7 @@ impl Shared {
         let (ending, category) = {
             let store = self.store.lock();
             let known = |c: &String| store.settings.categories.iter().any(|k| k.name == *c);
-            (store.settings.incomplete_suffix.clone(), req.opts.category.filter(known))
+            (crate::disk::checked_suffix(Some(&store.settings.incomplete_suffix)).to_owned(), req.opts.category.filter(known))
         };
         let sign_in = match req.source {
             Source::Signed(link) => link.sign_in,
@@ -536,8 +536,9 @@ impl Shared {
                 url: looked.url,
                 name,
                 folder,
-                // A video's folder gets its name when it is made.
-                ending: if video.is_some() { String::new() } else { ending },
+                // Of a video the folder for its parts is made later under this name. It stands in the row from the first moment:
+                // it is what is left of a video once an older version has saved the list.
+                ending: if video.is_some() { crate::video::new_ending() } else { ending },
                 added_unix: unix_now(),
                 finished_unix: None,
                 total: looked.said.total,
@@ -1047,7 +1048,7 @@ impl Shared {
     async fn try_once(self: &Arc<Self>, id: &str, now: &Now, session: &Arc<Session>, stop: &CancellationToken, splits: bool) -> Result<Got, Failed> {
         let gone = session.cancellation_token().clone();
         let Some(mut d) = self.directs.get(id) else { return Ok(Got::Stopped) };
-        let Some(part) = d.part() else { return Ok(Got::Stopped) };
+        let Some(part) = d.part() else { return Err(Failed::for_good(crate::video::OLD_VERSION)) };
         let on_disk = |e: std::io::Error| Failed::on_disk(&d.folder, &e);
         tokio::fs::create_dir_all(&d.folder).await.map_err(on_disk)?;
         // Never more than was flushed, and never more than is there.

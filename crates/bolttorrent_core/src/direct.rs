@@ -196,9 +196,12 @@ impl Direct {
     }
 
     /// The file while it downloads; of a video the folder its parts are in, whose name `ending` has after a dot
-    /// (`video::new_ending`). None: a video that has not begun has no such folder yet. What is taken for it then is
-    /// the folder of somebody's downloads.
+    /// (`video::new_ending`). None: nothing on the disk is its part. Without an ending that would be the folder of
+    /// somebody's downloads, or a file there that has the name this one is to get.
     pub fn part(&self) -> Option<PathBuf> {
+        if self.ending.is_empty() && self.finished_unix.is_none() {
+            return None;
+        }
         if !self.is_video() {
             return Some(self.folder.join(format!("{}{}", self.name, self.ending)));
         }

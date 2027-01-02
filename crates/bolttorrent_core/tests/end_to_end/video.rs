@@ -536,6 +536,49 @@ async fn a_video_that_never_began_touches_nobody_s_files() {
     w.engine.shutdown().await;
 }
 
+/// One that never began, after a stay in 2.9.5, which drops what it does not know: the file that somebody has made under its
+/// name meanwhile is theirs. So it is where a build from before this left no ending either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_2_9_5_leaves_of_a_video_that_never_began_is_harmless() {
+    for ending in [true, false] {
+        let mut w = World::new().await;
+        let mut adding = w.engine.snapshot().settings.adding.clone();
+        adding.remove_mode = bolttorrent_core::RemoveMode::Delete;
+        w.engine.set_adding(adding).await.unwrap();
+        let look = w.look().await.unwrap();
+        let id = w.engine.add_any(AddRequest { start_paused: true, ..w.request(&look, 1) }).await.unwrap();
+        w.engine.shutdown().await;
+        let file = w.dir.path().join("bolttorrent-data").join("direct.json");
+        let mut list: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let row = list["downloads"][0].as_object_mut().unwrap();
+        assert!(row["ending"].as_str().unwrap().ends_with(".video-parts"), "{row:?}");
+        // So 2.9.5 starts nothing by itself, and its part is a name nobody has.
+        assert!(row["error"].as_str().unwrap().contains("cannot go on with it"));
+        row.remove("video").unwrap();
+        if !ending {
+            row["ending"] = "".into();
+        }
+        std::fs::write(&file, serde_json::to_vec(&list).unwrap()).unwrap();
+        std::fs::create_dir_all(w.folder()).unwrap();
+        let theirs = w.folder().join(".._A film_ _one_.mp4");
+        std::fs::write(&theirs, "mine").unwrap();
+        w.engine = start(w.dir.path()).await;
+        w.tools();
+        let asked = w.asked().len();
+        for again in [false, true] {
+            match again {
+                true => w.engine.download_again(&id).await.unwrap(),
+                false => drop(w.engine.resume(vec![id.clone()]).await.unwrap()),
+            }
+            w.is("it says what to do", &id, |t| t.error.as_deref().is_some_and(|e| e.contains("Remove it and add the page again"))).await;
+        }
+        w.engine.remove_many(vec![id], true, true).await.unwrap();
+        assert_eq!((w.names(), w.asked().len()), (vec![".._A film_ _one_.mp4".to_owned()], asked), "{ending}");
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"mine");
+        w.engine.shutdown().await;
+    }
+}
+
 /// The drive is away for a moment, and in its place is an empty folder: with the drive the parts are back as well.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_video_finds_its_parts_when_the_drive_is_back() {
