@@ -11,6 +11,8 @@ use gpui_kit::{
     WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use bolttorrent_core::SignedLink;
+
 use crate::theme::Words as _;
 use crate::{
     api::{Fits, NewLink, Source, StateName, Torrent},
@@ -44,10 +46,10 @@ const PASTED: usize = 12;
 enum Step {
     #[default]
     Asks,
-    Looks(String),
-    Knows(String, NewLink),
+    Looks(SignedLink),
+    Knows(SignedLink, NewLink),
     /// It gives no file: why.
-    Refused(String, String),
+    Refused(SignedLink, String),
 }
 
 pub struct NewLinkView {
@@ -113,8 +115,14 @@ impl NewLinkView {
         let Some(link) = &self.link else { return };
         let text = link.read(cx).value().trim().to_owned();
         let (found, words) = links::parse_links(&text);
-        if let ([Source::Url(url)], true) = (found.as_slice(), words.is_empty()) {
-            return self.look(url.clone(), cx);
+        match (found.as_slice(), words.is_empty()) {
+            ([Source::Url(url)], true) => return self.look(url.into(), cx),
+            ([Source::Signed(link)], true) => return self.look(link.clone(), cx),
+            _ => {}
+        }
+        if let Some(Err(why)) = links::copied(&text) {
+            self.error = Some(why.to_owned());
+            return cx.notify();
         }
         if says {
             self.error = Some(
@@ -128,7 +136,7 @@ impl NewLinkView {
         }
     }
 
-    fn look(&mut self, link: String, cx: &mut Context<Self>) {
+    fn look(&mut self, link: SignedLink, cx: &mut Context<Self>) {
         let Some(id) = self.of.clone().filter(|_| !self.busy) else { return };
         self.turn += 1;
         let turn = self.turn;
@@ -217,16 +225,22 @@ impl NewLinkView {
             )))
             .child(div().mt(px(14.)).child(boxed))
             .children(self.error.clone().map(|e| field_err(e, p)))
+            .child(div().mt(px(10.)).text(12.5, 17.).text_color(p.text_3).child(L(
+                "For a file that needs a sign-in, paste its request, copied in the browser with “Copy as cURL”.",
+                "Если файл отдают только после входа на сайт, вставьте его запрос, скопированный в\u{a0}браузере через «Копировать как cURL».",
+            )))
     }
 
     /// Whose link it is, with the way to another.
-    fn render_source(&self, link: &str, size: Option<u64>, p: &Palette, cx: &mut Context<Self>) -> Div {
+    fn render_source(&self, link: &SignedLink, size: Option<u64>, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let said = Source::Signed(link.clone()).signed_in_at().map(|host| note(true, links::sign_in_words(&host), p).mb(px(12.)).debug_selector(|| "nl-sign-in".into()));
+        let link = link.url.as_str();
         let host = link.split("://").nth(1).and_then(|r| r.split(['/', '?', '#']).next()).unwrap_or(link);
         // Never a name and a password before it.
         let host = host.rsplit('@').next().unwrap_or(host).to_owned();
         let other = btn("nl-other", Btn::Ghost, Size::Sm, None, L("Another…", "Другая…"), self.busy, p)
             .when(!self.busy, |b| b.on_click(cx.listener(|this, _, window, cx| this.another(window, cx))));
-        div()
+        let source = div()
             .flex()
             .items_center()
             .gap(px(12.))
@@ -239,7 +253,8 @@ impl NewLinkView {
             .child(theme::icon(glyph::LINK, 20., p.text_2))
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(host))
             .children(size.map(|n| div().flex_shrink_0().text_color(p.text_3).font_features(theme::tnum()).child(bytes(n))))
-            .child(other)
+            .child(other);
+        div().child(source).children(said)
     }
 }
 
@@ -318,8 +333,10 @@ impl Render for NewLinkView {
             self.of = of;
             self.busy = false;
             self.another(window, cx);
-            if let Some(Source::Url(link)) = ask.and_then(|a| a.source) {
-                self.look(link, cx);
+            match ask.and_then(|a| a.source) {
+                Some(Source::Url(link)) => self.look((&link).into(), cx),
+                Some(Source::Signed(link)) => self.look(link, cx),
+                _ => {}
             }
         }
         // With no box on the page the keys are the card's, or Enter and Esc go nowhere.
@@ -327,6 +344,10 @@ impl Render for NewLinkView {
             && !matches!(self.step, Step::Asks)
             && self.link.as_ref().is_some_and(|l| l.focus_handle(cx).is_focused(window))
         {
+            // The box does not keep somebody's sign-in.
+            if let Some(link) = &self.link {
+                link.update(cx, |s, cx| s.set_value("", window, cx));
+            }
             dialogs::focus_later(self.focus.handle.clone(), window, cx);
         }
         let Some((target, at)) = self.shown.tick(target, window, cx) else {

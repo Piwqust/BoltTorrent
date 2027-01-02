@@ -453,6 +453,7 @@ impl From<Source> for core::Source {
             Source::File(p) => Self::File(p.into()),
             Source::Magnet(m) => Self::Magnet(m),
             Source::Url(u) => Self::Url(u),
+            Source::Signed(l) => Self::Signed(l),
         }
     }
 }

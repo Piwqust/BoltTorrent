@@ -61,14 +61,14 @@ impl TorrentsApi for DemoCalls {
         })
     }
 
-    fn look_at_new_link(&self, id: &str, link: String) -> Call<NewLink> {
+    fn look_at_new_link(&self, id: &str, link: bolttorrent_core::SignedLink) -> Call<NewLink> {
         let id = id.to_owned();
-        self.later(900, move |s| links::look_at_new(s, &id, &link))
+        self.later(900, move |s| links::look_at_new(s, &id, &link.url))
     }
 
-    fn use_new_link(&self, id: &str, link: String, seen: Fits, start_over: bool) -> Call<()> {
+    fn use_new_link(&self, id: &str, link: bolttorrent_core::SignedLink, seen: Fits, start_over: bool) -> Call<()> {
         let id = id.to_owned();
-        self.later(200, move |s| links::use_new(s, &id, &link, seen, start_over))
+        self.later(200, move |s| links::use_new(s, &id, &link.url, seen, start_over))
     }
 
     fn update_plan(&self, hash: &str, source: Source) -> Call<UpdatePlan> {

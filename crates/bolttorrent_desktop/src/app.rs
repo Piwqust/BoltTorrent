@@ -730,6 +730,10 @@ impl AppView {
             self.model.update(cx, |m, cx| m.ask_about(Kind::Intake, links, cx));
             return;
         }
+        if let Some(Err(why)) = crate::views::dialogs::links::copied(&text) {
+            self.model.update(cx, |m, cx| m.toast(why, crate::model::ToastTone::Error, None, None, cx));
+            return;
+        }
         let Some(source) = source_of(&text) else {
             return;
         };

@@ -195,7 +195,7 @@ impl One {
     }
 
     pub(super) fn is_link(&self) -> bool {
-        matches!(self.source, Some(Source::Magnet(_) | Source::Url(_)))
+        matches!(self.source, Some(Source::Magnet(_) | Source::Url(_) | Source::Signed(_)))
     }
 
     /// A link that can be downloaded before its files are known. An address that may be a page

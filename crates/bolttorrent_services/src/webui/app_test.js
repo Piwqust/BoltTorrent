@@ -253,7 +253,7 @@ const checks = {
         8: torrent("008", { hash: "8", state: "missingFiles", added_on: 0 }),
       }, { direct: [
         fromLink("21", { connections: 4, tags: ["7"] }), fromLink("22", { state: "retrying", retry: { in: 18, tries: 2, reason: "The connection broke" }, speed: 0, eta: null }), fromLink("23", { state: "error", error: "The server refused the file (HTTP 403). The link may have expired or need a sign-in", size: null, progress: null, resumes: false }),
-        fromLink("24", { state: "done", progress: 1, downloaded: 4e6, completion_on: 2 }), fromLink("25", { state: "waiting_network" }), fromLink("26", { state: "queued" }), fromLink("27", { state: "paused", stop_reason: "low_disk" }), fromLink("28", { state: "retrying", retry: { in: 0, tries: 2, reason: "9" } }),
+        fromLink("24", { state: "done", progress: 1, downloaded: 4e6, completion_on: 2 }), fromLink("25", { state: "waiting_network" }), fromLink("26", { state: "queued" }), fromLink("27", { state: "paused", stop_reason: "low_disk" }), fromLink("29", { state: "error", needs_sign_in: true, error: "The sign-in of this link was not saved and is gone" }), fromLink("28", { state: "retrying", retry: { in: 0, tries: 2, reason: "9" } }),
       ].map((f) => ({ ...f, name: f.id, host: "0", folder: "/1", added_on: 0 })), prefs: { save_path: "/1", bolttorrent_one_time_password: true, web_ui_username: "0" }, stored: { "bt-look": look }, phone });
       await p.settle();
       p.server.files = [{ index: 0, name: "1/2", size: 5, progress: 0.5, priority: 6, bolttorrent_check: "waiting" }, { index: 1, name: "3", size: 5, progress: 1, priority: 0 }];
@@ -283,7 +283,7 @@ const checks = {
       for (const tab of ["general", "trackers", "peers", "files"]) {
         p.js(`S.tab = "${tab}"`); p.choose("1"); await p.settle(); looked(tab);
       }
-      for (const id of [21, 22, 23, 24, 25, 26, 27, 28]) { p.choose(String(id)); await p.settle(); looked(`file ${id}`); }
+      for (const id of [21, 22, 23, 24, 25, 26, 27, 28, 29]) { p.choose(String(id)); await p.settle(); looked(`file ${id}`); }
       p.choose("21", "1"); looked("both kinds");
       for (const kind of ["zero", "none"]) { p.js(kind === "none" ? "S.query = '0000'; render(true)" : "S.all = []; render(true)"); looked(kind); p.js("S.query = ''; S.all = Object.values(S.torrents); render(true)"); }
       for (const f of functions) {
@@ -638,6 +638,37 @@ const checks = {
       assert.match(p.body.querySelector(".toast").textContent, said);
       await p.wait(300);
     }
+  },
+
+  async "a copied request goes as one link, and what is said of it has no word of the sign-in"() {
+    const p = page(three(), { direct: [fromLink("f1", { state: "error", error: "The sign-in of this link was not saved and is gone. Copy", speed: 0, needs_sign_in: true })] });
+    await p.settle();
+    const text = "curl 'https://files.example/a.iso' \\\n  -H 'accept: */*' \\\n  -b 'sid=geheim'";
+    p.server.answers = { "direct/add": { id: "f9", torrent: false } };
+    await p.click("Add torrent");
+    const d = p.dialog(), box = d.querySelector("textarea");
+    box.value = "Invoke-WebRequest -Uri \"https://files.example/a\""; await fire(box, "input");
+    assert.match(d.querySelector(".signs").textContent, /Copy as cURL/);
+    assert.ok(p.button("Download").disabled);
+    box.value = text; await fire(box, "input");
+    assert.match(d.querySelector(".signs").textContent, /Your sign-in at files\.example goes along.*not saved/);
+    assert.ok(!d.querySelector(".signs").textContent.includes("geheim"));
+    const at = p.calls.length;
+    await p.submit(d);
+    const sent = p.calls.slice(at);
+    assert.deepEqual(sent.map(([c, data]) => [c, data.link, data.urls]), [["direct/add", text, undefined]], "one link, whole");
+    assert.match(nb(p.body.querySelector(".toast").textContent), /Added: 1 file/);
+    assert.ok(![...p.stored.values()].join().includes("geheim"), "nothing is kept in the browser");
+    await p.wait(300);
+    // Without cookies there is nothing to say, and two windows forms are known.
+    const says = (s) => p.js(`{ const n = signNote(); n.show(${JSON.stringify(s)}); n.textContent; }`);
+    assert.equal(says("curl 'https://h.example/a' -H 'user-agent: M'"), "");
+    assert.match(says("curl ^\"https://h.example/a^\" ^\n -b ^\"a=1^\""), /at h\.example goes/);
+    assert.match(says("curl 'https://h.example/a' -H 'Cookie: a=1'"), /at h\.example goes/);
+    // One whose sign-in is gone asks for a new link where another would be tried again.
+    p.js("S.look = 'tablo'; layout()");
+    await p.click("New link…");
+    assert.match(p.dialog().textContent, /f1\.iso/);
   },
 
   async "the folder is sent only when it is another one"() {

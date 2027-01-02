@@ -161,7 +161,11 @@ A link to a file that is no torrent downloads too. Programs such as Sonarr take 
 | `size`, `progress`, `eta` | null while the server does not say how large the file is; `progress` is from 0 to 1, `eta` in seconds |
 | `downloaded`, `speed`, `connections` | bytes on the disk, bytes a second, and how many connections bring it |
 | `resumes` | false: this server sends a file only whole, so after a pause it starts over |
+| `needs_sign_in` | its link came with a sign-in that is gone, as after a restart: give it one with `direct/useLink` |
 | `added_on`, `completion_on` | Unix time |
+
+`link` in the calls below is an http(s) link, or a request copied in a browser with **Copy as cURL** (bash or cmd) for a file behind a sign-in. The command is read and never run.
+Its cookies are kept in memory only, go to that site alone and are in no answer. Use HTTPS for the Web UI when you send one over a network.
 
 | Call (all `POST`) | What it does |
 | --- | --- |

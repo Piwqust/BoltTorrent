@@ -215,14 +215,18 @@ async fn params(ctx: &Ctx<'_>) -> Result<AddParams, ApiError> {
 }
 
 /// Adds one link with the options sent beside it, whatever it gives, and waits for that (`direct/add`).
-pub(in crate::webui) async fn add_link(ctx: &Ctx<'_>, link: String) -> Result<String, ApiError> {
+pub(in crate::webui) async fn add_link(ctx: &Ctx<'_>, link: SignedLink) -> Result<String, ApiError> {
     let params = AddParams { takes_files: true, ..params(ctx).await? };
     remember_tags(ctx.state, &params.tags);
-    Ok(add_one(ctx.state.clone(), Source::Url(link), params).await?)
+    Ok(add_one(ctx.state.clone(), Source::Signed(link), params).await?)
 }
 
 pub(super) async fn add(ctx: &mut Ctx<'_>) -> ApiResult {
     let p = &ctx.p;
+    // Read line by line its sign-in would come back in the answer about what is no link.
+    if copied_request(p.get("urls").unwrap_or("")).is_some() {
+        return Err(bad("A request copied from a browser goes to direct/add, as \"link\""));
+    }
     let urls: Vec<String> = p
         .get("urls")
         .unwrap_or("")

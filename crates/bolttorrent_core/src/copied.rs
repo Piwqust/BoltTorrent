@@ -73,6 +73,12 @@ pub struct SignedLink {
     pub sign_in: SignIn,
 }
 
+impl SignedLink {
+    pub fn host(&self) -> String {
+        crate::direct::host(&self.url)
+    }
+}
+
 impl From<&str> for SignedLink {
     fn from(url: &str) -> Self {
         Self { url: url.to_owned(), sign_in: SignIn::default() }

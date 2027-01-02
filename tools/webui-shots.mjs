@@ -30,6 +30,8 @@ const VIEWS = {
   // Files from links among the torrents: the details of one that runs and of one that failed, and what another link gives.
   links: { view: "links" }, "links-runs": { view: "links", link: "raspios" }, "links-failed": { view: "links", link: "old-drivers" },
   ...Object.fromEntries(["", "other_date", "other_size"].map((fits) => [`links-new${fits && `-${fits}`}`, { view: "links", link: "old-drivers", newLink: fits ? `https://mirror.example.org/${fits}?sign=3` : " " }])),
+  // A request copied in a browser, and one copied in a form that is not read.
+  "links-copied": { view: "links", paste: "curl 'https://members.example.org/files/field-notes.zip?id=7' \\\n  -H 'accept: */*' \\\n  -b 'sid=1'" }, "links-copied-other": { view: "links", paste: "Invoke-WebRequest -Uri \"https://members.example.org/a.zip\"" },
   // The settings are longer than any window: what lies below, a screen at a time.
   ...Object.fromEntries([2, 3, 4, 5, 6, 7].map((n) => [`settingsDialog-${n}`, { view: "list", open: "settingsDialog", page: n - 1 }])),
   startup: { view: "startup" }, onetime: { view: "onetime" }, empty: { view: "empty" }, door: { view: "door" }, refused: { view: "refused" }, lost: { view: "list", lost: true }, nothing: { view: "list", query: "zzz" }, failed: { view: "list", failed: true },
@@ -62,6 +64,7 @@ async function look(job) {
       if (box.value) { box.dispatchEvent(new Event("input", { bubbles: true })); d.querySelector("form").requestSubmit(); await until(() => !d.querySelector(".dfoot [type=submit]").disabled && d.querySelector(".dbody p").textContent !== was, "what the link gives"); }
     }
   }
+  if (job.paste) window.eval("addDialog")(job.paste);
   if (job.tab || job.open) { S.tab = job.tab || "general"; S.sel = new Set([one()]); S.open = Boolean(job.tab) || job.size !== "phone"; render(true); if (S.open) await until(() => D.data[S.tab], "the details"); }
   if (job.several || ["removeDialog", "categoryDialog", "tagsDialog", "trackersDialog"].includes(job.open)) { S.sel = new Set(S.all.map((x) => x.hash)); S.open = job.size !== "phone"; S.many = !S.open; render(true); }
   if (job.lost) { S.trouble = window.eval("t")("lost"); clearTimeout(S.timer); render(true); }

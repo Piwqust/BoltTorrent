@@ -4224,6 +4224,44 @@ async fn files_from_links_have_calls_of_their_own() {
     assert!(folder.join("film.iso").exists() && t.json("direct/list").await.as_array().unwrap().is_empty());
 }
 
+/// Issue #226: a request copied in a browser is added with its sign-in, and no answer and no log has a word of that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_copied_request_is_added_and_its_sign_in_told_to_nobody() {
+    use crate::testserver::{Reply, serve_heads};
+    let site = serve_heads(|head| match head.to_lowercase().contains("\r\ncookie: sid=geheim\r\n") {
+        true => Reply::ok("file"),
+        false => Reply::status(403),
+    })
+    .await;
+    let mut t = start_engine(|_| {}, true).await;
+    until("downloads have their session", || t.state.engine.snapshot().intake_link.is_up()).await;
+    t.login().await;
+    let curl = |more: &str| format!("curl '{site}/a.bin' \\\n  -H 'accept: */*' \\\n  -b 'sid=geheim'{more}");
+    let mut told = Vec::new();
+    assert_eq!(t.post("direct/add", &[("link", &format!("{site}/a.bin"))]).await.0, 409, "refused without it");
+    for wrong in [curl(" --data-raw 'x=geheim'"), curl(" -H 'x"), format!("fetch(\"{site}/a?geheim\")"), format!("{0} ;\n{0}", curl(""))] {
+        let (status, why) = t.post("direct/add", &[("link", &wrong)]).await;
+        assert_eq!(status, 400, "{why}");
+        told.push(why);
+    }
+    let (status, why) = t.post("torrents/add", &[("urls", &curl(""))]).await;
+    assert_eq!(status, 400, "{why}");
+    told.push(why);
+    let (status, added) = t.post("direct/add", &[("link", &curl("")), ("stopped", "true")]).await;
+    assert_eq!(status, 200, "{added}");
+    told.push(added.clone());
+    let id = serde_json::from_str::<Value>(&added).unwrap()["id"].as_str().unwrap().to_owned();
+    told.push(t.post("direct/checkLink", &[("id", &id), ("link", &curl(""))]).await.1);
+    assert_eq!(t.json("direct/list").await[0]["needs_sign_in"], false);
+    let used = t.post("direct/useLink", &[("id", &id), ("link", &curl("")), ("seen", "fresh")]).await;
+    assert_eq!(used.0, 200, "{}", used.1);
+    until("it is here", || t.state.engine.snapshot().torrents[0].finished).await;
+    for call in ["direct/list", "sync/maindata?rid=0", "log/main?last_known_id=-1", "transfer/diskJobs"] {
+        told.push(t.get(call).await.1);
+    }
+    assert!(!told.join("\n").contains("geheim"), "{told:?}");
+}
+
 /// In automatic mode a file goes to the folder of its category, as a torrent does; a folder that is named wins.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_file_from_a_link_goes_to_the_folder_of_its_category() {

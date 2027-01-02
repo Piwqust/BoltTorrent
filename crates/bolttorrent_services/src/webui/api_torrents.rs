@@ -15,7 +15,7 @@ use bolttorrent_core::{
     adding::category_folder,
     web_seeds::HttpSource,
     AddOptions, AddRequest, Category, ContentLayout, FileCheck, FileRow, FoundFiles, Kind,
-    LimitChoice, SeedLimits, Source, StopCondition, TorrentMeta, TorrentRow,
+    LimitChoice, SeedLimits, SignedLink, Source, StopCondition, TorrentMeta, TorrentRow, copied_request,
 };
 
 use super::{

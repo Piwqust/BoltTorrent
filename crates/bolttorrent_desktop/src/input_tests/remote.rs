@@ -741,6 +741,20 @@ fn a_link_to_a_plain_file_is_offered_to_this_computer(cx: &mut TestAppContext) {
     assert_eq!(demo.added.lock().last().unwrap().links, [MAGNET_A]);
 }
 
+/// Issue #226: somebody's sign-in never goes to another computer, and its link not without it.
+#[gpui_kit::test]
+fn a_copied_request_stays_on_this_computer(cx: &mut TestAppContext) {
+    let (mut w, demo) = on_main(cx, Look::Tablo, Prefs::default(), |_| {});
+    let before = demo.added.lock().len();
+    w.clip("curl 'https://members.example.org/a.iso' -b 'sid=geheim'");
+    w.keys("ctrl-v");
+    w.frames(3);
+    let here = |m: &AppModel| m.adding.gate.as_ref().and_then(|g| g.source.clone());
+    assert!(matches!(w.read(here), Some(crate::api::Source::Signed(_))), "this computer's own dialog");
+    assert!(!w.drawn("rq-add-ok"));
+    assert_eq!(demo.added.lock().len(), before);
+}
+
 #[gpui_kit::test]
 fn the_main_server_is_chosen_on_its_form_and_goes_with_it(cx: &mut TestAppContext) {
     let (mut w, demo) = inside(cx, Look::Tablo);

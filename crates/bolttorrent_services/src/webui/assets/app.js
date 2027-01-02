@@ -28,10 +28,28 @@ const missing = (x) => (x.amount_left === undefined ? x.size * (1 - x.progress) 
 const FILE_STATES = { done: "whole", error: "error", paused: "stoppedDL", queued: "queuedDL", waiting_network: "stalledDL", retrying: "stalledDL", downloading: "downloading" };
 // Why a file does not come, for the reasons that are met most: the server says them in English. The number of an HTTP answer
 // stays in them, and a reason that is not here is told as it came.
-const FILE_TROUBLES = [[/^The server refused the file \(HTTP (\d+)\)/, "fileRefused"], [/^The server has no such file any more \(HTTP (\d+)\)/, "fileGone"], [/^The server is busy or has a problem \(HTTP (\d+)\)/, "fileBusy"], [/^The link opens a web page now/, "filePage"], [/^The connection (ended before the file did|broke)/, "fileBroke"], [/^The server did not answer within 60 seconds/, "fileSilent"]];
+const FILE_TROUBLES = [[/^The server refused the file \(HTTP (\d+)\)/, "fileRefused"], [/^The server has no such file any more \(HTTP (\d+)\)/, "fileGone"], [/^The server is busy or has a problem \(HTTP (\d+)\)/, "fileBusy"], [/^The link opens a web page now/, "filePage"], [/^The connection (ended before the file did|broke)/, "fileBroke"], [/^The server did not answer within 60 seconds/, "fileSilent"], [/^The sign-in of this link was not saved/, "signGone"],
+  [/^This is another form of a copied/, "copiedOther"], [/^There are several requests here/, "copiedMany"], [/^There is no http:\/\/ or https:\/\/ address/, "copiedNone"], [/^This request sends something/, "copiedSends"], [/^This command is not whole/, "copiedCut"]];
 function fileTrouble(text, short) {
   for (const [re, k] of FILE_TROUBLES) { const m = (text || "").match(re); if (m) return t(short && T.en[`${k}Short`] ? `${k}Short` : k, { n: m[1] }); }
   return text || "";
+}
+// A request copied in a browser's developer tools ("Copy as cURL"): a link with the sign-in of its site. The server reads it;
+// here it is only told from a link, and whose sign-in it has. Nothing of it is kept.
+const isCopied = (text) => /^\s*curl(\.exe)?(\s|$)/i.test(text);
+const isOtherCopy = (text) => /^\s*(invoke-webrequest|invoke-restmethod|iwr|wget|\$session)\b.*:\/\//is.test(text) || /^\s*(await\s+)?fetch\(/i.test(text);
+function signNote() {
+  const box = el("div", { class: "signs", role: "status" });
+  const show = (text) => {
+    const host = isCopied(text) && /\s\^?["'$]*(-b|--cookie)\s|cookie:|authorization:\s*basic/i.test(text) && (text.match(/https?:\/\/([^/\s'"^?#]+)/i) || [])[1], l = [];
+    if (isOtherCopy(text)) l.push(el("p", { class: "red" }, t("copiedOther")));
+    if (host) l.push(el("p", { class: "t2" }, t("signGoes", { host })));
+    // Typed into a page without HTTPS it goes to BoltTorrent for everybody on the way to read.
+    if (host && globalThis.isSecureContext === false) l.push(el("p", { class: "t2" }, t("signOpen")));
+    box.replaceChildren(...l); box.hidden = !l.length;
+  };
+  show("");
+  return Object.assign(box, { show });
 }
 const asFile = (d) => ({ hash: d.id, name: d.name, file: d, state: FILE_STATES[d.state] || "stalledDL", stop_reason: d.stop_reason, error: d.error || "", size: d.size || (d.state === "done" ? d.downloaded : 0), progress: d.progress || 0, category: d.category || "", tags: (d.tags || []).join(", "), added_on: d.added_on, dlspeed: d.speed, upspeed: 0, eta: d.eta || NEVER, ratio: 0, uploaded: 0, priority: 0 });
 const whole = (x) => x.state === "whole";
@@ -389,29 +407,29 @@ function renameFileDialog(hash, path) {
 function newLinkDialog(x = chosen()[0]) {
   let look = null;
   const box = el("textarea", { rows: 2, placeholder: "https://…", "aria-label": t("newLinkOne"), "data-first": "", ...plain }), f = el("label", { class: "inp" }, icon("link", 17), box);
-  const say = el("p", { class: "t2", role: "status" }, t("newLinkHint")), go = submit(t("useThisLink")), over = btn(t("startOver"), null, () => end(true), "");
+  const signs = signNote(), hint = el("p", { class: "t2" }, t("curlHint")), say = el("p", { class: "t2", role: "status" }, t("newLinkHint")), go = submit(t("useThisLink")), over = btn(t("startOver"), null, () => end(true), "");
   const shows = () => {
     const on = !look || look.goes_on;
     over.hidden = !look || look.sure || !on;
     mark(go, `btn press ${on ? "main" : "kill"}`); put(go.lastChild, t(!look || look.sure ? "useThisLink" : on ? "goAnyway" : "startOver"));
-    put(say, look ? linkSays(look) : t("newLinkHint")); say.classList.toggle("t2", !look);
+    put(say, look ? linkSays(look) : t("newLinkHint")); say.classList.toggle("t2", !look); hint.hidden = !!look;
   };
   const use = async (startOver) => { await api("direct/useLink", { id: x.hash, link: box.value.trim(), seen: look.fits, startOver: String(startOver) }); toast(t("newLinkDone")); refresh(); };
   // The other button does what the form would, and its refusal is told where the form's is.
-  const end = (startOver) => { over.disabled = true; use(startOver).then(() => dismiss(d), (e) => { if (e.message !== "signed out") put(d.querySelector(".fault"), e.message); }).finally(() => { over.disabled = false; }); };
-  const d = dialog(t("newLink").replace("…", ""), x.name, [f, say], (close) => [cancel(close), over, go], { cls: "threes", wide: "520px", go: async () => {
+  const end = (startOver) => { over.disabled = true; use(startOver).then(() => dismiss(d), (e) => { if (e.message !== "signed out") put(d.querySelector(".fault"), fileTrouble(e.message)); }).finally(() => { over.disabled = false; }); };
+  const d = dialog(t("newLink").replace("…", ""), x.name, [f, signs, say, hint], (close) => [cancel(close), over, go], { cls: "threes", wide: "520px", go: async () => {
     if (!box.value.trim()) { f.classList.add("bad"); box.focus(); return false; }
     if (look) { await use(!look.goes_on); return true; }
     const link = box.value.trim();
     put(say, t("askingServer"));
     let said1 = null;
     // What is in the box by now may be another link.
-    try { said1 = await api("direct/checkLink", { id: x.hash, link }); } finally { if (box.value.trim() === link) look = said1; shows(); }
+    try { said1 = await api("direct/checkLink", { id: x.hash, link }); } catch (e) { throw new Error(fileTrouble(e.message)); } finally { if (box.value.trim() === link) look = said1; shows(); }
     if (!look || !look.sure) return false;
     await use(false);
     return true;
   } });
-  box.addEventListener("input", () => { look = null; f.classList.remove("bad"); shows(); });
+  box.addEventListener("input", () => { look = null; signs.show(box.value); f.classList.remove("bad"); shows(); });
   shows();
 }
 // What comes of another link, in the words of the program's window.
@@ -432,17 +450,18 @@ function addDialog(text, given) {
   const folder = field({ value: usual, "aria-label": t("savePath") }, "folder"), cat = choose([["", t("none")], ...Object.keys(S.categories).sort().map((v) => [v, v])], "", null, t("category"));
   const rest = el("span", {}, ""), stopped = check(t("startStopped"), S.prefs.add_stopped_enabled, () => told2()), skip = check(t("skipCheck")), seq = check(t("sequential"), S.prefs.bolttorrent_sequential_download), on = (c) => c.querySelector("input").checked;
   const told2 = () => put(rest, t(on(stopped) ? "addsPaused" : "startNow"));
-  const go = submit(t("download"), "download"), lines = () => links.value.split("\n").filter((l) => l.trim()).length;
-  const ready = () => { const n = files.length + lines(); go.disabled = !n; put(go.lastChild, n > 1 ? t("downloadMany", { torrents: count("torrents", n) }) : t("download")); };
+  const go = submit(t("download"), "download"), signs = signNote(), lines = () => (isCopied(links.value) ? 1 : links.value.split("\n").filter((l) => l.trim()).length);
+  const ready = () => { const n = files.length + lines(); signs.show(links.value); go.disabled = !n || isOtherCopy(links.value); put(go.lastChild, n > 1 ? t("downloadMany", { torrents: count("torrents", n) }) : t("download")); };
   dialog(t("addTorrent"), null, [
-    el("label", { class: "inp" }, icon("link", 17), links),
+    el("label", { class: "inp" }, icon("link", 17), links), signs,
     el("div", { class: "drop" }, icon("file-plus", 26), el("div", { class: "grow" }, el("b", {}, t("dropHere")), names), btn(t("chooseTorrent"), "folder-open", () => pick.click()), pick),
     el("div", { class: "box" }, icon("folder", 20), el("div", { class: "grow" }, el("b", { class: "cut", title: usual }, usual), el("div", { class: "t2" }, t("sizeFree", { size: size(S.server.free_space_on_disk) }))), btn(t("change"), null, (e) => { e.currentTarget.parentNode.replaceWith(folder); folder.querySelector("input").select(); })),
     el("details", { class: "more" }, el("summary", { class: "press" }, icon("chevron-right", 15), t("moreOptions"), rest), el("div", {}, el("div", { class: "lab" }, el("span", {}, t("category")), cat), stopped, seq, skip))],
   (close) => [cancel(close), go], { wide: "576px", go: async () => {
     const n = files.length + lines(), path = folder.querySelector("input").value.trim(), fd = new FormData();
     if (!n) return false;
-    if (links.value.trim()) fd.append("urls", links.value.trim());
+    const copied = isCopied(links.value);
+    if (links.value.trim() && !copied) fd.append("urls", links.value.trim());
     for (const f of files) fd.append("torrents", f, f.name);
     // The usual folder is not sent: named, it would go before the category's own.
     if (path && path !== usual) fd.append("savepath", path);
@@ -453,6 +472,20 @@ function addDialog(text, given) {
     fd.append("sequentialDownload", String(on(seq)));
     // What an https:// link gives, a torrent or a file, shows when it is opened, and both are wanted here.
     fd.append("bolttorrent_files", "true");
+    if (copied) {
+      // It waits for what the site says: a sign-in that is no good is told here, while the box is still open. What was
+      // added is not sent again when something else of it failed.
+      fd.append("link", links.value.trim());
+      const files1 = fd.getAll("torrents"); fd.delete("torrents");
+      let came;
+      try { came = await api("direct/add", null, { form: fd }); } catch (e) { throw new Error(fileTrouble(e.message)); }
+      links.value = ""; ready();
+      fd.delete("link");
+      if (files1.length) { for (const f of files1) fd.append("torrents", f, f.name); await api("torrents/add", null, { form: fd }); }
+      toast(t("nAdded", { torrents: files1.length ? count("downloads", n) : count(came.torrent ? "torrents" : "files", 1) }));
+      refresh();
+      return true;
+    }
     await api("torrents/add", null, { form: fd });
     toast(/^\s*https?:/im.test(links.value) ? t("linksOpening") : t("nAdded", { torrents: count("torrents", n) }));
     refresh();
@@ -859,7 +892,7 @@ function patch(r, x) {
   const [v, kind] = part(x);
   mark(p.line, `line ${kind}`); slide(p.line, v); put(p.pct, bad(x) ? "" : shareWord(x));
   mark(p.spd, `spd ${s.live ? "" : "dim"}`);
-  if (bad(x)) { if (!p.spd.firstElementChild) p.spd.replaceChildren(btn("", null, null, "fix")); put(p.spd.firstElementChild.lastChild, t(x.file ? "tryAgain" : "checkOne")); } else put(p.spd, s.right);
+  if (bad(x)) { if (!p.spd.firstElementChild) p.spd.replaceChildren(btn("", null, null, "fix")); put(p.spd.firstElementChild.lastChild, t(!x.file ? "checkOne" : x.file.needs_sign_in ? "newLinkShort" : "tryAgain")); } else put(p.spd, s.right);
 }
 
 // Classic's table. The name keeps its room: on a narrow window the columns that are looked at least go first.
@@ -930,7 +963,7 @@ function rowEvents(list) {
     const x = of(e);
     if (!x) return;
     if (swallow) { swallow = false; return; }
-    if (e.target.closest(".fix")) { if (x.file) toggle([x]); else recheck([x]); }
+    if (e.target.closest(".fix")) { if (!x.file) recheck([x]); else if (x.file.needs_sign_in) newLinkDialog(x); else toggle([x]); }
     else if (e.target.closest("button.st.can")) toggle([x]);
     else pick(x, e);
   });
@@ -1363,7 +1396,7 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("paste", (e) => {
   if (!V.shell || S.trouble || e.target.closest("input, textarea") || $("dialog[open]")) return;
   const text = e.clipboardData.getData("text").trim();
-  if (/^(magnet:|https?:)/i.test(text)) addDialog(text);
+  if (/^(magnet:|https?:)/i.test(text) || isCopied(text) || isOtherCopy(text)) addDialog(text);
 });
 let over = null;
 const uncover = () => { if (over) over.remove(); over = null; };

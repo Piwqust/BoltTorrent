@@ -499,9 +499,10 @@ impl GateView {
         };
         self.model.update(cx, |m, cx| m.ask_again(cx));
         if let Some(i) = &self.inputs {
-            // Not a paste: it waits to be put right.
-            self.link_len = link.key().len();
-            i.link.update(cx, |s, cx| s.set_value(link.key().to_owned(), window, cx));
+            // Not a paste: it waits to be put right. A copied request is copied anew: its address alone is of no use.
+            let text = if matches!(link, Source::Signed(_)) { "" } else { link.key() }.to_owned();
+            self.link_len = text.len();
+            i.link.update(cx, |s, cx| s.set_value(text, window, cx));
             dialogs::focus_later(i.link.focus_handle(cx), window, cx);
         }
         cx.notify();
@@ -520,6 +521,7 @@ impl GateView {
             if !links.is_empty() && words.is_empty() {
                 return self.take_sources(links, cx);
             }
+            self.src_error = super::links::copied(&text).and_then(Result::err).map(str::to_owned);
         }
         cx.notify();
     }
@@ -555,6 +557,10 @@ impl GateView {
         let (links, words) = super::links::parse_links(&text);
         if !links.is_empty() && words.is_empty() {
             return self.take_sources(links, cx);
+        }
+        if let Some(Err(why)) = super::links::copied(&text) {
+            self.src_error = Some(why.to_owned());
+            return cx.notify();
         }
         self.src_error = Some(
             L(
@@ -1082,6 +1088,10 @@ impl Render for GateView {
             && let Some(i) = &self.inputs
         {
             let link = i.link.focus_handle(cx);
+            // A copied request is taken over: the box does not keep somebody's sign-in.
+            if !self.on_first_page() && super::links::copied(&i.link.read(cx).value()).is_some() {
+                i.link.update(cx, |s, cx| s.set_value("", window, cx));
+            }
             if self.on_first_page() && fresh {
                 dialogs::focus_later(link, window, cx);
             } else if !self.on_first_page() && link.is_focused(window) {
@@ -1100,6 +1110,13 @@ impl Render for GateView {
             self.shown.tick_open(gate.is_some(), window, cx)
         };
         let Some(at) = at else {
+            // Closed: nobody's sign-in stays behind in what it showed last.
+            if self.ones().any(|one| matches!(one.source, Some(Source::Signed(_)))) {
+                self.one = self.blank(cx);
+                self.all.clear();
+                self.again.clear();
+                self.at = None;
+            }
             return div().into_any_element();
         };
         let p = tinted(&theme::colors(cx), self.kind);
@@ -1275,6 +1292,7 @@ impl Render for GateView {
             if let Some(e) = &self.one.error {
                 b = b.child(self.render_error(e, &p, cx));
             }
+            b = b.children(self.render_sign_in(&p));
             b = b.children(self.render_newer(&self.one, &p, cx));
             b = b.children(self.render_twin(&p, cx));
             let known = preview.is_some() && !self.one.loading && already.is_none();
@@ -1543,6 +1561,14 @@ fn why_not(e: &anyhow::Error) -> String {
     if super::links::gave_a_page(e) {
         return super::links::page_words().to_owned();
     }
+    if text.starts_with("The server refused the file") {
+        // It works in the browser, where one is signed in: how that is brought here.
+        return Lf!(
+            "{why}. If it works in your browser, open the developer tools there (F12), find the file under Network, choose Copy as cURL in its menu and paste that here",
+            "{why}. Если в\u{a0}браузере файл скачивается, откройте там инструменты разработчика (F12), найдите его на вкладке «Сеть», выберите в\u{a0}меню «Копировать как cURL» и\u{a0}вставьте сюда",
+            why = crate::present::engine_text(&text),
+        );
+    }
     if ["Corrupt .torrent file", "Invalid .torrent file"].iter().any(|s| text.starts_with(s)) {
         // What the parser stumbled over says nothing to a reader.
         return L(
@@ -1575,6 +1601,14 @@ impl GateView {
                 .on_click(cx.listener(|this, _, window, cx| this.rename_alone(window, cx)))
                 .into_any_element(),
         )
+    }
+
+    /// Somebody's sign-in goes along with a link of these (issue #226).
+    fn render_sign_in(&self, p: &Palette) -> Option<Div> {
+        let mut hosts: Vec<String> = self.ones().filter_map(|one| one.source.as_ref()?.signed_in_at()).collect();
+        hosts.dedup();
+        let said = (!hosts.is_empty()).then(|| super::links::sign_in_words(&hosts.join(crate::i18n::comma())))?;
+        Some(note(true, said, p).debug_selector(|| "g-sign-in".into()))
     }
 
     /// What went wrong with the files, and the ways on from it.

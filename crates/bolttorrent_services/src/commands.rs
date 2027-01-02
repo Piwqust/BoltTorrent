@@ -124,11 +124,17 @@ impl Services {
     }
 
     /// What another link would give for a direct download (issue #226).
-    pub async fn look_at_new_link(&self, id: &str, link: &str) -> Result<bolttorrent_core::NewLink> {
+    pub async fn look_at_new_link(&self, id: &str, link: impl Into<bolttorrent_core::SignedLink>) -> Result<bolttorrent_core::NewLink> {
         self.state.engine.look_at_new_link(id, link).await
     }
 
-    pub async fn use_new_link(&self, id: &str, link: &str, seen: bolttorrent_core::Fits, start_over: bool) -> Result<()> {
+    pub async fn use_new_link(
+        &self,
+        id: &str,
+        link: impl Into<bolttorrent_core::SignedLink>,
+        seen: bolttorrent_core::Fits,
+        start_over: bool,
+    ) -> Result<()> {
         self.state.engine.use_new_link(id, link, seen, start_over).await
     }
 
