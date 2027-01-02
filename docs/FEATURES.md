@@ -46,6 +46,8 @@ torrent's name and size, the download folder, one line with the other options, a
   window comes up, and a notification says that it was added
 - Settings → Downloads → When adding → **Delete the original .torrent** permanently deletes a file you open or drop
   only after a new download is saved, even when added paused. Off by default. Watch folders have their own setting.
+- Settings → Downloads → When adding → **Download over other files of the same name**: no question when a longer file with other
+  contents lies where a file of the new torrent goes. Off by default, because that file can't be restored
 - `.torrent` files and magnet links open in BoltTorrent, if you want
 - Magnet links with `so=`, `ws=` and `x.pe=`; BitTorrent v2 and hybrid torrents (BEP 52)
 
@@ -399,7 +401,10 @@ All of it: [VPN](VPN.md).
   also carries DHT and uTP, if it can. RSS feeds, indexers and the search of archive.org go through the same proxy if you turn that on; an
   indexer on this computer is asked directly
 - An IP blocklist from a URL or a file (P2P or eMule format); bans of a peer, an address, a subnet or a range,
-  one or a pasted list, copied or saved as an `ipfilter.dat`, lifted one by one or all at once
+  one or a pasted list, copied or saved as an `ipfilter.dat`, lifted one by one or all at once. **Load again** reads the blocklist once
+  more and says how many ranges it found
+- Settings → Privacy → Banned peers → **Ban peers that hide what they took**: an address that took 64 MB or more from you and reports
+  less than half of it is banned until you close BoltTorrent. Off by default
 - Anonymous mode
 - Lock the window with a password, which is then also asked before BoltTorrent quits. Only its hash is kept
 - Saved passwords are encrypted: by Windows (DPAPI), on a Mac with a key from the login keychain
@@ -415,6 +420,7 @@ Besides the peers and trackers of your torrents:
 | DHT, your router, your local network | While it runs, to find peers and to open the port | Settings → Network |
 | DNS servers of Cloudflare, Google and OpenDNS | While **Settings → VPN** is open or your torrents go through a VPN, to tell whether anything comes through it and what address others see. They learn that address and nothing about your torrents | Nothing is asked unless you open that page or use a VPN |
 | RSS feeds | Those you added | Off until you add one |
+| The site of a link | When you add a file from a link; for the video of a page, your yt-dlp asks the page and the servers it names | Nothing is asked until you add one |
 | Search | When you search: the sources that are on in **Where to search…**. With no source of your own that is the Internet Archive | **Where to search…** |
 | A list of trackers by URL, a blocklist by URL | Every 6 hours; once a day | Off until you give an address |
 | Peer countries, providers, host names | The DB-IP Lite tables once a month, and countries and providers are looked up on your computer; host names from your system's DNS | Off by default |
