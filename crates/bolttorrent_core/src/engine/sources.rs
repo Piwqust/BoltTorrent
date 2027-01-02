@@ -14,6 +14,8 @@ pub enum Source {
     Magnet(String),
     /// An http(s) link to a .torrent file.
     Url(String),
+    /// One with a sign-in that goes along (issue #226).
+    Signed(crate::SignedLink),
 }
 
 /// Largest .torrent file downloaded from a link.
@@ -199,9 +201,16 @@ impl Shared {
         source: &mut Source,
         preview: bool,
     ) -> anyhow::Result<ResolvedMagnet> {
+        if let Source::Signed(link) = &*source {
+            // Air sends nobody's sign-in anywhere: the window takes this answer for "look at it as a download".
+            ensure!(kind == Kind::Intake && self.gives_torrent(source).await?, NOT_A_TORRENT);
+            // What it gave is kept under its address (`ask_link`).
+            *source = Source::Url(link.url.clone());
+        }
         let link = match &*source {
             Source::File(path) => path.to_string_lossy().into_owned(),
             Source::Magnet(url) | Source::Url(url) => url.clone(),
+            Source::Signed(link) => link.url.clone(),
         };
         if link_scheme(&link)? == LinkScheme::Http {
             match self.load_url(kind, &link).await? {
@@ -234,7 +243,7 @@ impl Shared {
                 })
             }
             Source::Magnet(url) => self.load_magnet(kind, url, preview).await,
-            Source::Url(_) => bail!("Expected an http:// or https:// link to a .torrent file"),
+            Source::Url(_) | Source::Signed(_) => bail!("Expected an http:// or https:// link to a .torrent file"),
         }
     }
 
@@ -555,7 +564,7 @@ pub(super) fn magnet_select_only(source: &Source, files: &[PreviewFile]) -> Opti
     let link = match source {
         Source::Magnet(link) => link.as_str(),
         Source::File(path) => path.to_str()?,
-        Source::Url(_) => return None,
+        Source::Url(_) | Source::Signed(_) => return None,
     };
     let link = link.trim();
     if !link.starts_with("magnet:") {

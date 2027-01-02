@@ -12,6 +12,7 @@ pub mod adding;
 pub mod behaviour;
 pub mod category;
 pub mod config;
+pub mod copied;
 pub mod direct;
 pub mod disk;
 mod disk_jobs;
@@ -54,6 +55,7 @@ pub use adding::{
     StopCondition, TmmChange, TorrentFileAfter, WatchFolder, folder_name_problem,
 };
 pub use config::{Config, DnsServer, EXAMPLE_DIR};
+pub use copied::{CopiedTrouble, SignIn, SignedLink, copied_request};
 /// BEP 52: the format of a torrent being created (v1, v2, hybrid).
 pub use librqbit::TorrentFormat;
 pub use engine::{

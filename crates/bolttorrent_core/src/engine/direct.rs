@@ -6,6 +6,9 @@
 //! (`Shared::fetch_direct`), as many at once as "Downloads at once" says, counted apart from the
 //! torrents. Their list is `direct.json`: `seeds.json` holds torrents only.
 //!
+//! The sign-in a link came with (issue #226, `copied.rs`) is in memory only, and goes when the file is whole or the
+//! download leaves the list. `direct.json` knows that there was one: without it nothing is asked of the server.
+//!
 //! What is saved as received is on the disk for certain: the file is flushed before the numbers are
 //! written, and what is not among them is asked for again when the download goes on.
 
@@ -20,6 +23,7 @@ use super::{
     *,
 };
 use crate::{
+    copied::{SignIn, SignedLink},
     direct::{self, Direct, DirectLook, DirectRetry, DirectRow, Said, Spans},
     status::TorrentRecord,
 };
@@ -41,6 +45,8 @@ const BEFORE_ASKING_AGAIN: Duration = Duration::from_secs(1);
 #[derive(Clone)]
 pub(super) struct Looked {
     url: String,
+    /// With which sign-in it was asked (`Directs::mark_of`): without it, the answer is another one.
+    signed: u64,
     said: Said,
     at: Instant,
 }
@@ -95,6 +101,9 @@ pub(super) struct Directs {
     path: PathBuf,
     list: Mutex<Vec<Direct>>,
     live: Mutex<HashMap<String, Live>>,
+    /// The sign-ins of those that came with one, by their ids.
+    sign_ins: Mutex<HashMap<String, SignIn>>,
+    marks: std::hash::RandomState,
     /// None of these is started: its file or its record is being changed (`hold`).
     held: Mutex<HashSet<String>>,
     looked: Mutex<VecDeque<Looked>>,
@@ -122,6 +131,8 @@ impl Directs {
             list: Mutex::new(direct::load(&path)),
             path,
             live: Mutex::default(),
+            sign_ins: Mutex::default(),
+            marks: Default::default(),
             held: Mutex::default(),
             looked: Mutex::default(),
             offered: Mutex::default(),
@@ -135,6 +146,24 @@ impl Directs {
     fn hold(&self, id: &str) -> Held<'_> {
         self.held.lock().insert(id.to_owned());
         Held(self, id.to_owned())
+    }
+
+    /// Tells two sign-ins apart without keeping them.
+    fn mark_of(&self, sign_in: &SignIn) -> u64 {
+        std::hash::BuildHasher::hash_one(&self.marks, sign_in)
+    }
+
+    /// From here on `id` has this sign-in, or none.
+    fn keep_sign_in(&self, id: &str, sign_in: &SignIn) {
+        let mut all = self.sign_ins.lock();
+        match sign_in.is_empty() {
+            true => all.remove(id),
+            false => all.insert(id.to_owned(), sign_in.clone()),
+        };
+    }
+
+    fn sign_in_of(&self, id: &str) -> SignIn {
+        self.sign_ins.lock().get(id).cloned().unwrap_or_default()
     }
 
     pub(super) fn has(&self, id: &str) -> bool {
@@ -254,6 +283,32 @@ fn without_fragment(url: &str) -> anyhow::Result<url::Url> {
     Ok(url)
 }
 
+/// `link` asked with a sign-in. Each redirect is followed here and not by the HTTP client: every address is asked
+/// anew what it may have (`SignIn::join`), so nothing of a sign-in comes along to another server, and a way that
+/// leads back has it again, as in a browser. `is_local`: see `Shared::open_link`.
+async fn open_signed(
+    session: &Session,
+    mut url: url::Url,
+    headers: HeaderMap,
+    sign_in: &SignIn,
+    mut is_local: bool,
+) -> anyhow::Result<HttpAnswer> {
+    for _ in 0..=REDIRECTS {
+        let mut headers = headers.clone();
+        sign_in.join(&url, &mut headers);
+        is_local &= is_loopback_url(url.as_str());
+        let answer = match is_local {
+            true => librqbit::get_local(url, headers, |_| false).await?,
+            false => session.http_get_once(url, headers).await?,
+        };
+        match answer.leads_to()? {
+            Some(next) => url = next,
+            None => return Ok(answer),
+        }
+    }
+    bail!("too many redirects")
+}
+
 impl Engine {
     /// `preview_for` for somebody at the window: a link to a file that is no torrent is one to
     /// download as it is (`Preview::direct`). Rules, scripts and the Web API keep `preview_for`.
@@ -280,11 +335,17 @@ impl Engine {
 // ---- looking at a link ---------------------------------------------------------------------------
 
 impl Shared {
+    /// Whether a link gives a .torrent, or leads to a magnet link; then that is kept for `load_source`.
+    pub(super) async fn gives_torrent(&self, source: &Source) -> anyhow::Result<bool> {
+        Ok(self.link_to_a_file(Kind::Intake, source).await?.is_none())
+    }
+
     /// What an http(s) link for Intake gives, when that is a file and no .torrent.
     async fn link_to_a_file(&self, kind: Kind, source: &Source) -> anyhow::Result<Option<Looked>> {
-        let link = match source {
-            Source::Url(l) | Source::Magnet(l) => l.clone(),
-            Source::File(p) => p.to_string_lossy().into_owned(),
+        let (link, sign_in) = match source {
+            Source::Url(l) | Source::Magnet(l) => (l.clone(), SignIn::default()),
+            Source::Signed(l) => (l.url.clone(), l.sign_in.clone()),
+            Source::File(p) => (p.to_string_lossy().into_owned(), SignIn::default()),
         };
         if kind != Kind::Intake || link_scheme(&link)? != LinkScheme::Http {
             return Ok(None);
@@ -293,7 +354,8 @@ impl Shared {
         if self.fetched(Kind::Intake, link).is_some() {
             return Ok(None);
         }
-        let fresh = |l: &&Looked| l.url == link && l.at.elapsed() < FETCHED_URL_LIFE;
+        let signed = self.directs.mark_of(&sign_in);
+        let fresh = |l: &&Looked| l.url == link && l.signed == signed && l.at.elapsed() < FETCHED_URL_LIFE;
         if let Some(looked) = self.directs.looked.lock().iter().find(fresh) {
             return Ok(Some(looked.clone()));
         }
@@ -302,15 +364,15 @@ impl Shared {
         tokio::select! {
             biased;
             _ = token.cancelled() => bail!(network_unavailable(Kind::Intake)),
-            looked = tokio::time::timeout(SILENCE, self.ask_link(&session, link)) =>
+            looked = tokio::time::timeout(SILENCE, self.ask_link(&session, link, &sign_in)) =>
                 looked.context("The server did not answer within 60 seconds")?,
         }
     }
 
     /// Asks once: a .torrent is read whole and kept for the preview and the add, so a link that
     /// works one time works for it as before. So is a magnet link it redirects to.
-    async fn ask_link(&self, session: &Session, link: &str) -> anyhow::Result<Option<Looked>> {
-        let mut answer = self.open_link(session, link, plain_headers()).await
+    async fn ask_link(&self, session: &Session, link: &str, sign_in: &SignIn) -> anyhow::Result<Option<Looked>> {
+        let mut answer = self.open_link(session, link, plain_headers(), sign_in).await
             .map_err(|e| anyhow!("Could not open the link: {}", sanitize(&format!("{e:#}"))))?;
         if let Some(magnet) = answer.magnet() {
             self.keep_magnet(Kind::Intake, link, magnet)?;
@@ -339,7 +401,7 @@ impl Shared {
         // "you have no right" in plain text, never what was asked for.
         let torrent_asked = without_fragment(link)?.path().to_ascii_lowercase().ends_with(".torrent");
         ensure!(!said.page && !direct::looks_like_page(&start) && !torrent_asked, NOT_A_TORRENT);
-        let looked = Looked { url: link.to_owned(), said, at: Instant::now() };
+        let looked = Looked { url: link.to_owned(), signed: self.directs.mark_of(sign_in), said, at: Instant::now() };
         let mut kept = self.directs.looked.lock();
         kept.retain(|l| l.url != link);
         kept.push_front(looked.clone());
@@ -348,10 +410,14 @@ impl Shared {
     }
 
     /// One GET, on the way a .torrent link goes (`load_url`).
-    async fn open_link(&self, session: &Session, link: &str, headers: HeaderMap) -> anyhow::Result<HttpAnswer> {
+    async fn open_link(&self, session: &Session, link: &str, headers: HeaderMap, sign_in: &SignIn) -> anyhow::Result<HttpAnswer> {
         let url = without_fragment(link)?;
         // A server on this computer is asked past the proxies, unless an adapter is chosen.
-        if is_loopback_url(link) && self.store.lock().settings.intake_adapter.is_none() {
+        let is_local = is_loopback_url(link) && self.store.lock().settings.intake_adapter.is_none();
+        if !sign_in.is_empty() {
+            return open_signed(session, url, headers, sign_in, is_local).await;
+        }
+        if is_local {
             let local = |u: &url::Url| is_loopback_url(u.as_str());
             let answer = librqbit::get_local(url, headers.clone(), local).await?;
             let away = ((300..400).contains(&answer.status) && answer.magnet().is_none())
@@ -413,6 +479,10 @@ impl Shared {
             let known = |c: &String| store.settings.categories.iter().any(|k| k.name == *c);
             (store.settings.incomplete_suffix.clone(), req.opts.category.filter(known))
         };
+        let sign_in = match req.source {
+            Source::Signed(link) => link.sign_in,
+            _ => SignIn::default(),
+        };
         let folder = req.folder;
         let seen = folder.clone();
         let there: HashSet<String> = tokio::task::spawn_blocking(move || {
@@ -456,15 +526,18 @@ impl Shared {
                 tags: Vec::new(),
                 display_name: None,
                 error: None,
+                signed: sign_in.is_secret(),
             };
             // Not begun by a tick before it is saved and told: it could be done before it was added.
             let held = self.directs.hold(&id);
+            self.directs.keep_sign_in(&id, &sign_in);
             if req.opts.add_to_top == Some(true) { list.insert(0, fresh) } else { list.push(fresh) }
             (id, held)
         };
         let sh = self.clone();
         if let Err(e) = tokio::task::spawn_blocking(move || sh.directs.save()).await? {
             self.directs.list.lock().retain(|d| d.id != id);
+            self.directs.keep_sign_in(&id, &SignIn::default());
             return Err(e);
         }
         self.direct_event(EventKind::Added, &id, "Download added");
@@ -634,6 +707,7 @@ impl Shared {
                 let mut list = self.directs.list.lock();
                 list.iter().position(|d| d.id == id).map(|at| (at, list.remove(at)))
             };
+            self.directs.keep_sign_in(&id, &SignIn::default());
             let Some((at, d)) = gone else { continue };
             batch.done.push(id.clone());
             if delete_files {
@@ -714,6 +788,7 @@ impl Shared {
         // In the order `run_directs` takes them.
         let live = self.directs.live.lock();
         let list = self.directs.list.lock();
+        let sign_ins = self.directs.sign_ins.lock();
         let row = |d: &Direct| {
             let running = live.get(&d.id).filter(|l| d.runs() && !l.stop.is_cancelled());
             // One that is stopping still knows better than the list what it has: that is saved last.
@@ -769,6 +844,7 @@ impl Shared {
                     resumes: d.resumes,
                     connections: running.map_or(0, |l| l.now.connections.load(Ordering::Relaxed)),
                     retry,
+                    needs_sign_in: d.signed && d.finished_unix.is_none() && !sign_ins.contains_key(&d.id),
                 }),
                 ..TorrentRow::default()
             }
@@ -933,6 +1009,11 @@ impl Shared {
             end_at(&part, done.have()).await.map_err(on_disk)?;
             return Ok(Got::Whole);
         }
+        let sign_in = self.directs.sign_in_of(id);
+        // Asked without it, the server would send its page for signing in, or nothing.
+        if d.signed && !sign_in.is_secret() {
+            return Err(Failed::for_good(direct::SIGN_IN_GONE));
+        }
         let (mut ranged, mut answers) = (true, 0);
         let (answer, said) = loop {
             let have = done.have();
@@ -946,7 +1027,7 @@ impl Shared {
                     headers.insert(header::IF_RANGE, v);
                 }
             }
-            let asked = tokio::time::timeout(SILENCE, self.open_link(session, &d.url, headers));
+            let asked = tokio::time::timeout(SILENCE, self.open_link(session, &d.url, headers, &sign_in));
             let answer = tokio::select! {
                 biased;
                 _ = stop.cancelled() => return Ok(Got::Stopped),
@@ -1017,7 +1098,7 @@ impl Shared {
         let splits = splits && d.resumes && d.total.is_some() && d.version().is_some();
         let own = without_fragment(&d.url).map_err(|e| Failed::of(&e))?.to_string();
         let at = Mutex::new(answer.url.to_string());
-        self.bring_direct(&parts::Job { id, d, own, at, now, session, part }, answer, done, splits, stop).await
+        self.bring_direct(&parts::Job { id, d, own, sign_in, at, now, session, part }, answer, done, splits, stop).await
     }
 
     /// The whole file is here: it gets its name.
@@ -1042,6 +1123,7 @@ impl Shared {
             d.total = Some(d.have);
             (d.paused, d.forced) = (None, false);
         });
+        self.directs.keep_sign_in(id, &SignIn::default());
         let _ = self.save_directs().await;
         self.direct_event(EventKind::DownloadDone, id, "Download complete");
         self.run_directs();

@@ -190,6 +190,17 @@ impl BoundTrackerNet {
         Err(too_many_redirects())
     }
 
+    /// `get_streamed` that asks once: a redirect is an answer.
+    pub(crate) async fn get_once(
+        &self,
+        url: &Url,
+        headers: http::HeaderMap,
+    ) -> anyhow::Result<(u16, http::HeaderMap, BoundBody)> {
+        let (resp, conn) = self.send(url, http::Method::GET, headers, Bytes::new()).await?;
+        let (head, body) = resp.into_parts();
+        Ok((head.status.as_u16(), head.headers, BoundBody { body, _conn: conn }))
+    }
+
     /// Sends one request through the adapter; its answer's body is still to come, over the
     /// connection that goes with the answer.
     async fn send(

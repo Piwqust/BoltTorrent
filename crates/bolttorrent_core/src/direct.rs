@@ -31,6 +31,8 @@ pub struct DirectRow {
     pub retry: Option<DirectRetry>,
     /// Connections that bring it now (issue #226).
     pub connections: u32,
+    /// It came with a sign-in, which is kept in memory only and is gone: a fresh one is needed to go on.
+    pub needs_sign_in: bool,
 }
 
 /// A direct download between two tries; its state is still "downloading".
@@ -165,6 +167,9 @@ pub(crate) struct Direct {
     /// It stopped and does not go on by itself.
     #[serde(default)]
     pub error: Option<String>,
+    /// Its link came with a sign-in (`copied.rs`). Only that it did: the sign-in itself is never written down.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signed: bool,
 }
 
 impl Direct {
@@ -571,6 +576,9 @@ pub(crate) fn refusal(status: u16) -> (String, bool) {
     }
 }
 
+pub(crate) const SIGN_IN_GONE: &str =
+    "The sign-in of this link was not saved and is gone. Copy the request in the browser as cURL once more and use it as the new link";
+
 pub(crate) const PAGE_NOW: &str =
     "The link opens a web page now, not the file. It may have expired or need a sign-in";
 
@@ -710,6 +718,7 @@ mod tests {
             tags: Vec::new(),
             display_name: None,
             error: None,
+            signed: false,
         }
     }
 
