@@ -2259,16 +2259,17 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         if self.state.shared.options.disable_upload() {
             return false;
         }
-        // Every peer but a full seed hears about the piece, also one that seems to have it
-        // (as libtorrent's default "redundant HAVE"): a peer that has sent no bitfield has
-        // nothing yet, and a super seed (BEP 16) learns from it that its piece arrived. A
-        // peer we super seed to hears only about the pieces offered to it.
-        let (seed, superseeded) = self
+        // Every peer hears about the piece, also one that seems to have it and a full seed (as
+        // libtorrent's default "redundant HAVE"): a peer that has sent no bitfield has nothing
+        // yet, a super seed (BEP 16) learns from it that its piece arrived, and a seed that gives
+        // us much and hears of nothing takes us for a client that hides its progress (issue #225;
+        // PeerBanHelper bans for it, and so may BoltTorrent). A peer we super seed to hears only
+        // about the pieces offered to it.
+        !self
             .state
             .peers
-            .with_live(self.addr, |l| (l.seeder, l.superseed_hidden))
-            .unwrap_or((true, true));
-        !seed && !superseeded
+            .with_live(self.addr, |l| l.superseed_hidden)
+            .unwrap_or(true)
     }
 
     fn update_my_extended_handshake(

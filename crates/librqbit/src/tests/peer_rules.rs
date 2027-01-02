@@ -336,6 +336,32 @@ async fn raw_peer(
     (rb, r, w)
 }
 
+/// Issue #225: a full seed hears of each piece we took from it too, or it takes us for a client that hides
+/// its progress.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_seed_hears_of_every_piece_taken_from_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let rules = PeerRulesConfig::default();
+    let (seed, torrent) = seeder(&dir.path().join("s"), 30, false, rules, Some(256)).await;
+    let a = session(&dir.path().join("a"), false, rules, None).await;
+    let ha = leech(&a, torrent, &dir.path().join("a"), seed.listen_addr().unwrap()).await;
+    let live = seed.with_torrents(|it| it.map(|(_, t)| t.clone()).next().unwrap()).live().unwrap();
+    let told = || {
+        let mut told = None;
+        live.each_connected_peer(|_, progress, _| told = told.or(progress));
+        told
+    };
+    let mut on_the_way = false;
+    let end = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < end && !ha.stats().finished {
+        on_the_way |= told().is_some_and(|p| p > 0.2 && p < 1.);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(ha.stats().finished && on_the_way, "{:?}", told());
+    a.stop().await;
+    seed.stop().await;
+}
+
 /// The `reqq` of the next extended handshake the raw peer reads.
 async fn next_reqq(
     rb: &mut crate::read_buf::ReadBuf,

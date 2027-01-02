@@ -345,7 +345,7 @@ impl TorrentStateLive {
             let Some(live) = peer.value().get_live() else {
                 continue;
             };
-            if live.seeder || live.superseed_hidden {
+            if live.superseed_hidden {
                 continue;
             }
             for piece in pieces {

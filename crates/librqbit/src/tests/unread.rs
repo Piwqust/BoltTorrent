@@ -540,7 +540,9 @@ async fn saved_progress_says_what_is_missing() {
         assert!(disk.read.lock().is_empty());
         assert!(handle.check_rest());
         drop(slot);
-        if damaged {
+        // It stays to the end: closed with our HAVEs unread, its connection would be reset, and the last block
+        // lost with it.
+        let _seed = if damaged {
             // Everything the saved progress said is forgotten, so what it called missing was
             // read before it is downloaded over.
             wait_for("all is read", SOON, || unread(&handle) == 0).await;
@@ -548,13 +550,15 @@ async fn saved_progress_says_what_is_missing() {
             let mut seed = peer(&session, &handle).await;
             seed.offer_all(PIECES).await;
             assert_eq!(feed(&mut seed, &r, 9).await, set(4..PIECES));
+            seed
         } else {
             wait_for("the sample is read", SOON, || unread(&handle) == 0).await;
             assert!(disk.read.lock().is_subset(&had));
             let mut seed = peer(&session, &handle).await;
             seed.offer_all(PIECES).await;
             assert_eq!(feed(&mut seed, &r, 8).await, &set(0..PIECES) - &had);
-        }
+            seed
+        };
         wait_for("it is finished", SOON, || handle.stats().finished).await;
         place.assert_whole(&r);
         session.stop().await;
