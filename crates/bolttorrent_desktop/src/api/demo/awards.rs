@@ -144,9 +144,9 @@ impl State {
                 Metric::Streak => streak_day(r.target),
                 _ => None,
             };
-            // The last such day there was.
+            // The last such day there was, but not of this month: the full moon is the newest on every day of the year.
             let last = |fits: fn(chrono::NaiveDate) -> bool| {
-                (today.iter_days().rev().skip(1).take(400)).find(|d| fits(*d))
+                (today.iter_days().rev().skip(30).take(400)).find(|d| fits(*d))
             };
             let day = day.or_else(|| match a {
                 Award::NewYear => last(|d| d.ordinal() == 1),

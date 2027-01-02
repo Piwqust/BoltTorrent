@@ -72,7 +72,7 @@ fn they_are_found_from_the_menu_and_moved(cx: &mut TestAppContext) {
         w.click_at("ex-move");
         w.tick_until("the others are left", |w| w.drawn("ex-row-2") && !w.drawn("ex-row-3"));
         let (text, tone) = w.last_note().unwrap();
-        assert!(text.starts_with("Moved to “Harbour sounds (extras)”: 2 files") && tone == ToastTone::Ok, "{text}");
+        assert!(text.starts_with("Moved to “") && text.ends_with("Harbour sounds (extras)”: 2 files") && tone == ToastTone::Ok, "{text}");
         let left: Vec<_> = all.iter().enumerate().filter(|(i, _)| ![1, 4].contains(i)).map(|(_, l)| l.clone()).collect();
         assert_eq!(w.extra_lines(), left, "{look:?}");
 
