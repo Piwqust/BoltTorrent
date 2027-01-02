@@ -62,15 +62,20 @@ pub(super) async fn session_with(dir: &Path, change: impl FnOnce(&mut SessionOpt
 
 /// A seeding session with one random file of `pieces` pieces of 16 KiB.
 pub(super) async fn seeder(dir: &Path, pieces: usize) -> (Arc<Session>, ManagedTorrentHandle, bytes::Bytes) {
+    seeder_of(dir, pieces * PIECE, PIECE).await
+}
+
+/// `seeder` of `bytes` in pieces of `piece`.
+async fn seeder_of(dir: &Path, bytes: usize, piece: usize) -> (Arc<Session>, ManagedTorrentHandle, bytes::Bytes) {
     std::fs::create_dir_all(dir).unwrap();
     let file = dir.join("data.bin");
-    create_new_file_with_random_content(&file, pieces * PIECE);
+    create_new_file_with_random_content(&file, bytes);
     let session = session(dir).await;
     let (torrent, handle) = session
         .create_and_serve_torrent(
             &file,
             CreateTorrentOptions {
-                piece_length: Some(PIECE as u32),
+                piece_length: Some(piece as u32),
                 ..Default::default()
             },
         )
@@ -940,12 +945,13 @@ async fn cancelled_requests_are_not_answered() {
     seed.stop().await;
 }
 
-/// A seed hears a keep-alive from us in time while pieces from others arrive.
+/// A seed hears a keep-alive from us in time while blocks from others arrive. They are of one large piece that is not whole
+/// before that: of a whole one the seed hears too, and then it needs no keep-alive.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn keep_alives_go_out_while_pieces_arrive() {
-    const PIECES: usize = 40;
+    const BLOCKS: usize = 64;
     let dir = tempfile::tempdir().unwrap();
-    let (seed, seed_handle, torrent) = seeder(&dir.path().join("s"), PIECES).await;
+    let (seed, seed_handle, torrent) = seeder_of(&dir.path().join("s"), BLOCKS * PIECE, BLOCKS * PIECE).await;
     let data = std::fs::read(dir.path().join("s").join("data.bin")).unwrap();
     let hash = seed_handle.info_hash();
     seed.stop().await;
@@ -961,10 +967,10 @@ async fn keep_alives_go_out_while_pieces_arrive() {
     let _handle = leech(&s, &torrent, &leech_dir, None).await;
     let to = s.listen_addr().unwrap();
     let mut quiet = FakePeer::connect(to, hash).await;
-    quiet.offer_all(PIECES).await;
+    quiet.offer_all(1).await;
     quiet.send(Message::Choke).await;
     let mut slow = FakePeer::connect(to, hash).await;
-    slow.offer_all(PIECES).await;
+    slow.offer_all(1).await;
     let sender = tokio::spawn(async move {
         loop {
             let r = slow.next_request(Duration::from_secs(60)).await;
