@@ -147,10 +147,19 @@ fn is_stream_of_parts(file: &Path) -> bool {
 }
 
 /// The folder for the parts of `d`: the one it has, else a new one that nobody had before. Its ending is for the row.
+///
+/// The one it has keeps its name when it is not there: the drive may be away for a moment and be a mere empty folder
+/// meanwhile, and what was downloaded is found again when it is back.
 fn folder_for_parts(d: &Direct) -> std::io::Result<(String, PathBuf)> {
     std::fs::create_dir_all(&d.folder)?;
-    if let Some(dir) = d.part().filter(|dir| is_parts_folder(dir)) {
-        return Ok((d.ending.clone(), dir));
+    if let Some(dir) = d.part() {
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok((d.ending.clone(), dir)),
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+            Err(_) if is_parts_folder(&dir) => return Ok((d.ending.clone(), dir)),
+            // A file or a link in its place is nothing of ours.
+            Err(_) => {}
+        }
     }
     loop {
         let ending = video::new_ending();
@@ -569,7 +578,12 @@ mod tests {
         std::fs::write(parts.join(format!("{stem}.mp4")), "both").unwrap();
         assert_eq!(take_out(&d, &pick, false).unwrap(), ("A.mp4".to_owned(), Some(4)));
         assert!(!parts.exists());
-        // It is gone: another one is made, and never one that is there.
-        assert_ne!(folder_for_parts(&d).unwrap().1, parts);
+        // It is gone, as with a drive that is away: made again under its name. Something else there is left alone.
+        assert_eq!(folder_for_parts(&d).unwrap().1, parts);
+        std::fs::remove_dir(&parts).unwrap();
+        std::fs::write(&parts, "somebody's").unwrap();
+        let (ending, other) = folder_for_parts(&d).unwrap();
+        assert!(other != parts && other.is_dir() && ending != d.ending);
+        assert_eq!(std::fs::read_to_string(&parts).unwrap(), "somebody's");
     }
 }

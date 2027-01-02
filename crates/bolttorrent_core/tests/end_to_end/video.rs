@@ -447,21 +447,6 @@ async fn a_program_that_came_with_a_download_is_not_run() {
     assert!(old.join("deno.exe").exists() && parts.join("deno.exe").exists(), "nothing of somebody else's goes either");
     w.engine.remove_many(vec![id], false, true).await.unwrap();
 
-    // Its folder is gone: it begins anew in another one.
-    w.say("pace", "1000000");
-    let id = w.add(1).await;
-    w.is("some of it is here", &id, |t| t.progress_bytes > 200_000).await;
-    w.engine.set_paused_many(vec![id.clone()], true).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(1200)).await;
-    let mine = |n: &String| n.ends_with(".video-parts/") && !w.folder().join(n).join("deno.exe").exists();
-    let was = w.folder().join(w.names().iter().find(|n| mine(n)).unwrap());
-    std::fs::remove_dir_all(&was).unwrap();
-    std::fs::remove_file(w.fake("pace")).unwrap();
-    w.engine.resume(vec![id.clone()]).await.unwrap();
-    w.is("it is here", &id, |t| t.finished).await;
-    assert!(!was.exists());
-    w.nothing_planted_ran();
-
     // The program itself lies among the downloads, and a torrent brings another one beside it.
     let own = w.folder().join(program().file_name().unwrap());
     std::fs::copy(program(), &own).unwrap();
@@ -531,6 +516,38 @@ async fn a_video_that_never_began_touches_nobody_s_files() {
         stays(&w, how);
         w.tools();
     }
+    w.engine.shutdown().await;
+}
+
+/// The drive is away for a moment, and in its place is an empty folder: with the drive the parts are back as well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_video_finds_its_parts_when_the_drive_is_back() {
+    let w = World::new().await;
+    w.say("pace", "400000");
+    let id = w.add(1).await;
+    w.is("some of it is here", &id, |t| t.progress_bytes > 500_000).await;
+    let stop = async |w: &World| {
+        w.engine.set_paused_many(vec![id.clone()], true).await.unwrap();
+        w.is("it stands", &id, |t| t.state == SeedState::Paused).await;
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+    };
+    stop(&w).await;
+    let (parts, had) = (w.parts(), w.row(&id).progress_bytes);
+    let away = w.dir.path().join("away");
+    std::fs::rename(w.folder(), &away).unwrap();
+    std::fs::create_dir(w.folder()).unwrap();
+    w.engine.resume(vec![id.clone()]).await.unwrap();
+    wait_until("it begins there", 20, || w.said("from").lines().count() == 2).await;
+    stop(&w).await;
+    assert_eq!(w.parts(), parts, "under the same name");
+    std::fs::remove_dir_all(w.folder()).unwrap();
+    std::fs::rename(&away, w.folder()).unwrap();
+    std::fs::remove_file(w.fake("pace")).unwrap();
+    w.engine.resume(vec![id.clone()]).await.unwrap();
+    w.is("it is here", &id, |t| t.finished).await;
+    let from: Vec<u64> = w.said("from").lines().filter_map(|l| l.split_once(' ')?.1.parse().ok()).collect();
+    assert!(from[1] == 0 && from[2] >= had, "{from:?}, {had}");
+    assert_eq!(std::fs::read(w.folder().join(".._A film_ _one_.mp4")).unwrap(), content(3_000_000));
     w.engine.shutdown().await;
 }
 
