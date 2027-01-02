@@ -761,12 +761,12 @@ impl ListedNames {
     }
 }
 
-/// root has already been canonicalized. All components below it are checked for links.
 /// `download_names` of a folder that is a key already.
 pub(super) fn names_in(root: &Path, meta: &Metainfo) -> impl Iterator<Item = PathBuf> {
     download_names(root, meta)
 }
 
+/// root has already been canonicalized. All components below it are checked for links.
 fn download_names(root: &Path, meta: &Metainfo) -> impl Iterator<Item = PathBuf> {
     meta.paths()
         .flat_map(move |(rel, _)| crate::disk::names_of(&root.join(rel), &meta.endings))

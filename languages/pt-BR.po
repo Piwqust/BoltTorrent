@@ -26315,10 +26315,10 @@ msgstr "Versão {version}, {path}"
 msgid "This is not {name}, or it does not start."
 msgstr "Este não é o {name}, ou ele não inicia."
 
-#. Russian: Рядом с ним лежит программа из раздачи, и он бы её запустил. Держите его в отдельной папке
+#. Russian: В его папку попадают загрузки, а он запускает программы, которые лежат рядом. Перенесите его в отдельную папку
 #: crates/bolttorrent_desktop/src/views/settings/video.rs
-msgid "A torrent put a program beside it that it would run. Keep it in a folder of its own."
-msgstr "Um torrent colocou ao lado dele um programa que ele executaria. Deixe-o em uma pasta só dele."
+msgid "Downloads go into its folder, and it runs programs that lie beside it. Move it to a folder of its own."
+msgstr "Há downloads indo para a pasta dele, e ele executa programas que estão ao lado. Mova-o para uma pasta só dele."
 
 #. Russian: Этот {name} слишком старый. Обновите его
 #: crates/bolttorrent_desktop/src/views/settings/video.rs
@@ -34597,10 +34597,11 @@ msgstr "O yt-dlp não inicia, ou é outro programa. Escolha-o em Configurações
 msgid "This link has a name or a password in it, and videos from pages are downloaded without a sign-in only"
 msgstr "Este link tem um nome ou uma senha, e os vídeos de páginas só são baixados sem login"
 
-#. Russian: Рядом с yt-dlp или ffmpeg лежит программа из раздачи, и они бы её запустили. Держите их в отдельной папке
+#. Russian: В папку, где лежит {}, попадают загрузки, а он запускает программы, которые лежат рядом с ним. Перенесите его в отдельную папку
 #: crates/bolttorrent_desktop/src/engine_ru.rs
-msgid "A torrent put a program beside yt-dlp or ffmpeg, and they would run it. Keep them in a folder of their own"
-msgstr "Um torrent colocou um programa ao lado do yt-dlp ou do ffmpeg, e eles o executariam. Deixe-os em uma pasta só deles"
+#, python-brace-format
+msgid "Downloads go into the folder of {}, and it runs programs that lie beside it. Move it to a folder of its own"
+msgstr "Há downloads indo para a pasta do {}, e ele executa programas que estão ao lado. Mova-o para uma pasta só dele"
 
 #. Russian: Эта версия yt-dlp слишком старая. Обновите её
 #: crates/bolttorrent_desktop/src/engine_ru.rs
@@ -38212,6 +38213,12 @@ msgstr "Carregar agora"
 #: crates/bolttorrent_services/src/webui/assets/words.json
 msgid "Wrong user name or password"
 msgstr "Nome de usuário ou senha incorretos"
+
+#~ msgid "A torrent put a program beside it that it would run. Keep it in a folder of its own."
+#~ msgstr "Um torrent colocou ao lado dele um programa que ele executaria. Deixe-o em uma pasta só dele."
+
+#~ msgid "A torrent put a program beside yt-dlp or ffmpeg, and they would run it. Keep them in a folder of their own"
+#~ msgstr "Um torrent colocou um programa ao lado do yt-dlp ou do ffmpeg, e eles o executariam. Deixe-os em uma pasta só deles"
 
 #~ msgid "A file of address ranges BoltTorrent never connects to: known spies of rights holders, broken clients. Lists come in eMule (.dat) and PeerGuardian (.p2p) formats. BoltTorrent reads the list again once a day."
 #~ msgstr "Um arquivo com faixas de endereços aos quais o BoltTorrent nunca se conecta: espiões conhecidos de detentores de direitos e clientes com defeito. As listas vêm nos formatos eMule (.dat) e PeerGuardian (.p2p). O BoltTorrent relê a lista uma vez por dia."

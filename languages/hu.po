@@ -26315,10 +26315,10 @@ msgstr "{version} verzió, {path}"
 msgid "This is not {name}, or it does not start."
 msgstr "Ez nem {name}, vagy nem indul el."
 
-#. Russian: Рядом с ним лежит программа из раздачи, и он бы её запустил. Держите его в отдельной папке
+#. Russian: В его папку попадают загрузки, а он запускает программы, которые лежат рядом. Перенесите его в отдельную папку
 #: crates/bolttorrent_desktop/src/views/settings/video.rs
-msgid "A torrent put a program beside it that it would run. Keep it in a folder of its own."
-msgstr "Egy torrent olyan programot tett mellé, amelyet elindítana. Tartsd külön mappában."
+msgid "Downloads go into its folder, and it runs programs that lie beside it. Move it to a folder of its own."
+msgstr "A mappájába letöltések kerülnek, és elindítja a mellette lévő programokat. Tedd át külön mappába."
 
 #. Russian: Этот {name} слишком старый. Обновите его
 #: crates/bolttorrent_desktop/src/views/settings/video.rs
@@ -34597,10 +34597,11 @@ msgstr "A yt-dlp nem indul el, vagy ez egy másik program. Itt adhatod meg: Beá
 msgid "This link has a name or a password in it, and videos from pages are downloaded without a sign-in only"
 msgstr "Ebben a linkben név vagy jelszó van, az oldalak videói pedig csak bejelentkezés nélkül tölthetők le"
 
-#. Russian: Рядом с yt-dlp или ffmpeg лежит программа из раздачи, и они бы её запустили. Держите их в отдельной папке
+#. Russian: В папку, где лежит {}, попадают загрузки, а он запускает программы, которые лежат рядом с ним. Перенесите его в отдельную папку
 #: crates/bolttorrent_desktop/src/engine_ru.rs
-msgid "A torrent put a program beside yt-dlp or ffmpeg, and they would run it. Keep them in a folder of their own"
-msgstr "Egy torrent programot tett a yt-dlp vagy az ffmpeg mellé, és azok elindítanák. Tartsd őket külön mappában"
+#, python-brace-format
+msgid "Downloads go into the folder of {}, and it runs programs that lie beside it. Move it to a folder of its own"
+msgstr "A(z) {} mappájába letöltések kerülnek, és elindítja a mellette lévő programokat. Tedd át külön mappába"
 
 #. Russian: Эта версия yt-dlp слишком старая. Обновите её
 #: crates/bolttorrent_desktop/src/engine_ru.rs
@@ -38212,6 +38213,12 @@ msgstr "Betöltés most"
 #: crates/bolttorrent_services/src/webui/assets/words.json
 msgid "Wrong user name or password"
 msgstr "Hibás felhasználónév vagy jelszó"
+
+#~ msgid "A torrent put a program beside it that it would run. Keep it in a folder of its own."
+#~ msgstr "Egy torrent olyan programot tett mellé, amelyet elindítana. Tartsd külön mappában."
+
+#~ msgid "A torrent put a program beside yt-dlp or ffmpeg, and they would run it. Keep them in a folder of their own"
+#~ msgstr "Egy torrent programot tett a yt-dlp vagy az ffmpeg mellé, és azok elindítanák. Tartsd őket külön mappában"
 
 #~ msgid "A file of address ranges BoltTorrent never connects to: known spies of rights holders, broken clients. Lists come in eMule (.dat) and PeerGuardian (.p2p) formats. BoltTorrent reads the list again once a day."
 #~ msgstr "IP-címtartományokat felsoroló fájl, amelyekhez a BoltTorrent sosem kapcsolódik: jogvédők ismert megfigyelői, hibás kliensek. A listák eMule (.dat) és PeerGuardian (.p2p) formátumban léteznek. A BoltTorrent naponta egyszer újraolvassa a listát."

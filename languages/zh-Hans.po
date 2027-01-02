@@ -26251,10 +26251,10 @@ msgstr "版本 {version}，{path}"
 msgid "This is not {name}, or it does not start."
 msgstr "这不是 {name}，或者它无法启动。"
 
-#. Russian: Рядом с ним лежит программа из раздачи, и он бы её запустил. Держите его в отдельной папке
+#. Russian: В его папку попадают загрузки, а он запускает программы, которые лежат рядом. Перенесите его в отдельную папку
 #: crates/bolttorrent_desktop/src/views/settings/video.rs
-msgid "A torrent put a program beside it that it would run. Keep it in a folder of its own."
-msgstr "有种子在它旁边放了一个它会运行的程序。请把它放在单独的文件夹里。"
+msgid "Downloads go into its folder, and it runs programs that lie beside it. Move it to a folder of its own."
+msgstr "下载的文件会进入它所在的文件夹，而它会运行旁边的程序。请把它移到单独的文件夹里。"
 
 #. Russian: Этот {name} слишком старый. Обновите его
 #: crates/bolttorrent_desktop/src/views/settings/video.rs
@@ -34524,10 +34524,11 @@ msgstr "yt-dlp 无法启动，或者这是别的程序。请在“设置 → 下
 msgid "This link has a name or a password in it, and videos from pages are downloaded without a sign-in only"
 msgstr "这个链接里有用户名或密码，而网页上的视频只能在不登录的情况下下载"
 
-#. Russian: Рядом с yt-dlp или ffmpeg лежит программа из раздачи, и они бы её запустили. Держите их в отдельной папке
+#. Russian: В папку, где лежит {}, попадают загрузки, а он запускает программы, которые лежат рядом с ним. Перенесите его в отдельную папку
 #: crates/bolttorrent_desktop/src/engine_ru.rs
-msgid "A torrent put a program beside yt-dlp or ffmpeg, and they would run it. Keep them in a folder of their own"
-msgstr "有种子在 yt-dlp 或 ffmpeg 旁边放了程序，它们会运行它。请把它们放在单独的文件夹里"
+#, python-brace-format
+msgid "Downloads go into the folder of {}, and it runs programs that lie beside it. Move it to a folder of its own"
+msgstr "下载的文件会进入 {} 所在的文件夹，而它会运行旁边的程序。请把它移到单独的文件夹里"
 
 #. Russian: Эта версия yt-dlp слишком старая. Обновите её
 #: crates/bolttorrent_desktop/src/engine_ru.rs
@@ -38139,6 +38140,12 @@ msgstr "立即加载"
 #: crates/bolttorrent_services/src/webui/assets/words.json
 msgid "Wrong user name or password"
 msgstr "用户名或密码错误"
+
+#~ msgid "A torrent put a program beside it that it would run. Keep it in a folder of its own."
+#~ msgstr "有种子在它旁边放了一个它会运行的程序。请把它放在单独的文件夹里。"
+
+#~ msgid "A torrent put a program beside yt-dlp or ffmpeg, and they would run it. Keep them in a folder of their own"
+#~ msgstr "有种子在 yt-dlp 或 ffmpeg 旁边放了程序，它们会运行它。请把它们放在单独的文件夹里"
 
 #~ msgid "A file of address ranges BoltTorrent never connects to: known spies of rights holders, broken clients. Lists come in eMule (.dat) and PeerGuardian (.p2p) formats. BoltTorrent reads the list again once a day."
 #~ msgstr "一个 IP 段文件，BoltTorrent 绝不连接其中的地址：版权方的已知监视者、有问题的客户端。名单有 eMule（.dat）和 PeerGuardian（.p2p）两种格式。BoltTorrent 每天重新读取一次。"

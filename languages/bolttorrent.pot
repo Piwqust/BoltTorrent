@@ -26315,9 +26315,9 @@ msgstr ""
 msgid "This is not {name}, or it does not start."
 msgstr ""
 
-#. Russian: Рядом с ним лежит программа из раздачи, и он бы её запустил. Держите его в отдельной папке
+#. Russian: В его папку попадают загрузки, а он запускает программы, которые лежат рядом. Перенесите его в отдельную папку
 #: crates/bolttorrent_desktop/src/views/settings/video.rs
-msgid "A torrent put a program beside it that it would run. Keep it in a folder of its own."
+msgid "Downloads go into its folder, and it runs programs that lie beside it. Move it to a folder of its own."
 msgstr ""
 
 #. Russian: Этот {name} слишком старый. Обновите его
@@ -34597,9 +34597,10 @@ msgstr ""
 msgid "This link has a name or a password in it, and videos from pages are downloaded without a sign-in only"
 msgstr ""
 
-#. Russian: Рядом с yt-dlp или ffmpeg лежит программа из раздачи, и они бы её запустили. Держите их в отдельной папке
+#. Russian: В папку, где лежит {}, попадают загрузки, а он запускает программы, которые лежат рядом с ним. Перенесите его в отдельную папку
 #: crates/bolttorrent_desktop/src/engine_ru.rs
-msgid "A torrent put a program beside yt-dlp or ffmpeg, and they would run it. Keep them in a folder of their own"
+#, python-brace-format
+msgid "Downloads go into the folder of {}, and it runs programs that lie beside it. Move it to a folder of its own"
 msgstr ""
 
 #. Russian: Эта версия yt-dlp слишком старая. Обновите её
