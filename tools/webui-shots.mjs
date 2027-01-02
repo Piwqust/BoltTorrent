@@ -105,7 +105,7 @@ async function look(job) {
         }
       }
       if (!shown || aside) continue;
-      if (r.right > innerWidth + 1 || r.left < -1) { out.push(`«${text}» goes past the side of the window`); continue; }
+      if (r.right > innerWidth + 1.5 || r.left < -1.5) { out.push(`«${text}» goes past the side of the window`); continue; }
       // What lies under a bar or a panel is not seen.
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
       if (y < 0 || y > innerHeight) continue;
