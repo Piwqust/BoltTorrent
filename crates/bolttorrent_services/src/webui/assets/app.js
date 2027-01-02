@@ -555,7 +555,7 @@ async function settingsDialog(at) {
   const signs = (word, rule, least, f, k) => {
     const box = f.querySelector("input"), say = el("small", {}, rule), wrong = (on) => { f.classList.toggle("bad", on); say.classList.toggle("red", on); box.setAttribute("aria-invalid", String(on)); };
     box.addEventListener("input", () => { if (f.classList.contains("bad") && box.value.trim().length >= least) wrong(false); });
-    return el("form", { class: "opt", novalidate: true, onsubmit: (e) => { e.preventDefault(); const v = k === "web_ui_username" ? box.value.trim() : box.value; if (v.trim().length < least) { wrong(true); box.focus(); return; } if (v === P[k]) return; act(async () => { await api("app/setPreferences", { json: JSON.stringify({ [k]: v }) }); door(); toast(t("signAgain")); }); } },
+    return el("form", { class: "opt", novalidate: true, onsubmit: (e) => { e.preventDefault(); const v = k === "web_ui_username" ? box.value.trim() : box.value; if (v.trim().length < least) { wrong(true); box.focus(); return; } if (v === P[k]) return; act(async () => { await api("app/setPreferences", { json: JSON.stringify({ [k]: v }) }); if (P.bolttorrent_no_login) { S.prefs = await get("app/preferences"); frame(); toast(t("saved")); } else { door(); toast(t("signAgain")); } }); } },
       el("div", { class: "grow" }, el("b", {}, word), say), el("div", { class: "two" }, f, submit(t("change"), null, "")));
   };
   const user = field({ value: P.web_ui_username || "", "aria-label": t("user"), autocomplete: "username" }), pass = field({ type: "password", autocomplete: "new-password", placeholder: t("newPass"), "aria-label": t("newPass") });
@@ -567,7 +567,7 @@ async function settingsDialog(at) {
       nums(t("seedTo"), t("seedToHint"), { value: P.max_ratio_enabled ? P.max_ratio : null, none: true, max: 9999, unit: "×", keep: (v) => send({ max_ratio_enabled: v !== null, max_ratio: v === null ? -1 : v }) }), sw(t("addPaused"), t("addPausedHint"), "add_stopped_enabled")),
     part1("net", t("network"), nums(t("port"), t("portHint"), { value: P.listen_port || null, min: 1, max: 65535, whole: true, keep: (v) => send({ listen_port: v }) }), sw(t("upnp"), "UPnP, NAT-PMP", "upnp"), sw(t("dht"), t("dhtHint"), "dht"), sw(t("pex"), t("pexHint"), "pex"), sw(t("lsd"), t("lsdHint"), "lsd"), sw(t("addToNew"), t("addToNewHint"), "add_trackers_enabled", listShown), listRow, webListRows(P, send, sw, webList)),
     vpn && vpn.ways && vpnPart(vpn),
-    part1("sign", t("signInPart"), P.bolttorrent_one_time_password && el("p", { class: "opt t2" }, t("oneTime")), signs(t("user"), t("min3"), 3, user, "web_ui_username"), signs(t("pass"), t("min6"), 6, pass, "web_ui_password"), opt(t("thisDevice"), t("signedInAt", { address: location.host }), btn(t("logout"), "log-out", leave)))));
+    part1("sign", t("signInPart"), P.bolttorrent_one_time_password && !P.bolttorrent_no_login && el("p", { class: "opt t2" }, t("oneTime")), signs(t("user"), t("min3"), 3, user, "web_ui_username"), signs(t("pass"), t("min6"), 6, pass, "web_ui_password"), P.bolttorrent_no_login ? opt(t("thisDevice"), t("noLogin")) : opt(t("thisDevice"), t("signedInAt", { address: location.host }), btn(t("logout"), "log-out", leave)))));
   opened(d);
   for (const p of d.querySelectorAll(".pic")) { const pair = accentOn(p, PALETTES[S.look].dark.includes(p.dataset.palette)); if (pair) p.style.setProperty("--k", pair[0]); }
   if (at === "sign") { d.querySelector('[data-part="sign"]').scrollIntoView(); pass.querySelector("input").focus(); }
@@ -648,7 +648,7 @@ function frame() {
   if (V.caps) [S.server.dl_rate_limit, S.server.up_rate_limit].forEach((v, i) => put(V.caps[i], v > 0 ? speed(v) : "∞"));
   put(V.count, many ? t("nSelected", { n: many }) : t("selectSome")); V.top.hidden = phone.matches && S.many; V.picks.hidden = !V.top.hidden;
   // One strip at a time: what is worst goes first.
-  const kind = lost ? `lost ${S.trouble}` : S.prefs.bolttorrent_one_time_password ? "temp" : start ? "start" : "";
+  const kind = lost ? `lost ${S.trouble}` : S.prefs.bolttorrent_one_time_password && !S.prefs.bolttorrent_no_login ? "temp" : start ? "start" : "";
   if (V.strips.dataset.of !== kind) {
     V.strips.dataset.of = kind;
     V.strips.replaceChildren(...(lost ? [el("div", { class: "strip bad", role: "alert" }, icon("wifi-off", 21), el("div", { class: "grow" }, S.trouble), btn(t("checkNow"), null, refresh))]
@@ -1068,7 +1068,7 @@ function layout() {
   V.gauge = menuBtn(ico("gauge", t("speed"), open(speedMenu), "", 19));
   V.query = el("input", { type: "search", placeholder: t("search"), "aria-label": t("search"), enterkeyhint: "search", ...plain, value: S.query, oninput: () => { S.query = V.query.value; if (L.box && wide) L.box.scrollTop = 0; render(true); }, onkeydown: (e) => { if (e.key === "Escape") { e.stopPropagation(); S.query = V.query.value = ""; V.query.blur(); render(true); } if (e.key === "ArrowDown") { e.preventDefault(); V.list.querySelector('[role="row"][tabindex="0"], .trow[tabindex="0"]')?.focus(); } } });
   V.find = el("label", { class: "find", "data-tip": t("search"), "data-key": "/" }, icon("search", 16), V.query, el("button", { class: "phone ico", type: "button", "aria-label": t("close"), onclick: (e) => { e.preventDefault(); S.query = V.query.value = ""; V.tools.classList.remove("finding"); render(true); } }, icon("x", 20)));
-  const gear = ico("settings", t("settings"), () => settingsDialog(), "", 19), out = ico("log-out", t("logout"), leave, "desk", 18), look = looks();
+  const gear = ico("settings", t("settings"), () => settingsDialog(), "", 19), out = !S.prefs.bolttorrent_no_login && ico("log-out", t("logout"), leave, "desk", 18), look = looks();
   look.classList.add("desk");
   V.add = btn(t(classic ? "addTorrent" : "add"), "plus", () => addDialog(), classic ? "main desk" : "main pill desk");
   if (classic && wide) {

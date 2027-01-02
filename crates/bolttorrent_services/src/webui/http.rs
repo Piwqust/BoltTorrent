@@ -669,6 +669,8 @@ pub struct Caller {
     pub ip: IpAddr,
     /// Who it is when signed in (or bypassed, or Basic auth); None otherwise.
     pub session: Option<auth::SessionKey>,
+    /// It needs no password where it is, signed in or not.
+    pub needs_no_login: bool,
     /// The name its session cookie gets: a browser's has the port in it (`auth::port_cookie`).
     pub cookie: String,
     /// The cookie is for HTTPS only: the client talks HTTPS to us, or to a trusted proxy.
@@ -720,6 +722,7 @@ async fn handle(conn: &Arc<Conn>, req: Request<Incoming>) -> Response<Full<Bytes
     let mut caller = Caller {
         ip,
         session: None,
+        needs_no_login: false,
         cookie: if is_browser(headers) {
             auth::port_cookie(conn.local.port())
         } else {
@@ -749,7 +752,9 @@ async fn handle(conn: &Arc<Conn>, req: Request<Incoming>) -> Response<Full<Bytes
                 "Your IP address has been banned after too many failed authentication attempts.",
             );
         }
-        if settings.csrf
+        let no_login = conn.state.webui.no_login();
+        // Without a password nothing else keeps a foreign page out: a server that was started so always looks.
+        if (settings.csrf || no_login.is_some())
             && is_api
             && !auth::same_origin(
                 &hosts,
@@ -762,8 +767,36 @@ async fn handle(conn: &Arc<Conn>, req: Request<Incoming>) -> Response<Full<Bytes
             break 'reply Reply::text(StatusCode::UNAUTHORIZED, "Unauthorized");
         }
         let web = &conn.state.webui;
-        let bypass = auth::bypassed(ip, &settings) && auth::bypass_allows(ip, host, &settings);
-        if auth::bypassed(ip, &settings) && !bypass {
+        let exempt = auth::bypassed(ip, &settings);
+        let mut bypass = exempt && auth::bypass_allows(ip, host, &settings);
+        if let Some(n) = no_login.as_ref().filter(|_| exempt) {
+            // every name there is: a proxy may have put its own into `Host`
+            let named = |h: &str| auth::bypass_allows(ip, Some(h), &settings) || n.knows(Some(h));
+            let stranger = hosts.iter().find(|h| !h.trim().is_empty() && !named(h));
+            // Through a proxy nobody told us of, or one that does not say who comes, every visitor has the
+            // proxy's address: the whole internet may stand behind it.
+            let hidden = if proxied {
+                is_trusted_proxy(ip, &settings)
+            } else {
+                ["x-forwarded-for", "forwarded", "x-real-ip"].iter().any(|h| headers.contains_key(*h))
+            };
+            let hidden = hidden && !super::no_login::is_everybody(&settings.bypass_whitelist);
+            bypass = host.is_some_and(named) && stranger.is_none() && !hidden;
+            if let Some(name) = stranger.filter(|_| is_api) {
+                tracing::warn!(
+                    "Web UI: {ip} has to sign in: BoltTorrent does not know the name \"{}\", and a foreign page could hide \
+                     behind it. If it is yours, add it to BOLTTORRENT_WEBUI_NO_LOGIN",
+                    name.trim()
+                );
+            } else if hidden && is_api {
+                let why = if proxied {
+                    "BOLTTORRENT_WEBUI_PROXY has it as a proxy, and it does not say who comes (X-Forwarded-For)"
+                } else {
+                    "it is a proxy, and who stands behind it is not known. Put its address into BOLTTORRENT_WEBUI_PROXY"
+                };
+                tracing::warn!("Web UI: {ip} has to sign in: {why}");
+            }
+        } else if exempt && !bypass {
             // a page on another site whose name now points here (DNS rebinding) gets no
             // free pass: the bypass needs a Host that names this computer or the local network
             tracing::warn!(
@@ -818,6 +851,7 @@ async fn handle(conn: &Arc<Conn>, req: Request<Incoming>) -> Response<Full<Bytes
             info.authed.store(true, Ordering::Release);
         }
         caller.session = session;
+        caller.needs_no_login = bypass;
         if let Some(rest) = path.strip_prefix("/api/v2/") {
             let ctype = header(headers, "content-type").map(str::to_owned);
             // nobody may make the server read a body before signing in: only the sign-in

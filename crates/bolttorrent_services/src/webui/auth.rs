@@ -723,7 +723,7 @@ pub fn bypassed(ip: IpAddr, settings: &WebUiSettings) -> bool {
 // ---- cross-site requests and the Host header --------------------------------------------------
 
 /// (host, port) of a `Host` header; the port only when it is written.
-fn split_host(value: &str) -> Option<(String, Option<u16>)> {
+pub(super) fn split_host(value: &str) -> Option<(String, Option<u16>)> {
     let value = value.trim();
     if value.is_empty() {
         return None;

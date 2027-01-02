@@ -5,7 +5,8 @@
 //!   as `bolttorrent --server` (the installed app).
 //! * It has a data folder of its own, unless `--data-dir` or `--config` names the window's, and
 //!   never runs on one that another BoltTorrent has open.
-//! * The Web UI is the only way in, so it is switched on, and it always wants a sign-in. The
+//! * The Web UI is the only way in, so it is switched on, and it wants a sign-in, except from
+//!   the networks that `--webui-no-login` names for this run. The
 //!   password comes from a file or an environment variable (`args`), never from the command
 //!   line, and only its PBKDF2 hash is kept in `webui.json`. Without one a password made for
 //!   this run is printed, as qBittorrent does (`setup`).
@@ -55,6 +56,7 @@ use crate::{
     launch::{LaunchServer, QUIT_ITEM},
 };
 use args::ServerArgs;
+use crate::webui::no_login::is_everybody;
 use signals::Stop;
 
 /// The server's whole run: parses `args` (the first one is the program), runs until it is asked
@@ -331,7 +333,10 @@ async fn run(
         (None, false) => tracing::info!("Web UI: {}", web.url),
         (None, true) => tracing::warn!("Web UI: not listening"),
     }
-    if web.plain_on_network && in_container() {
+    let everybody = web.settings.bypass_whitelist_enabled && is_everybody(&web.settings.bypass_whitelist);
+    if web.plain_on_network && everybody {
+        // `warn_of_open_doors` has said what that means.
+    } else if web.plain_on_network && in_container() {
         tracing::info!(
             "Web UI: whoever reaches the port you publish gets the sign-in page, over plain HTTP. Fine at \
              home; from the internet only through a VPN or a reverse proxy with HTTPS"
@@ -346,10 +351,11 @@ async fn run(
         // On the console only: the log, its file and the Web UI's log page never hold it.
         tracing::info!("Web UI: a password for this run was printed on the console");
         say(&format!(
-            "\n  The Web UI has no password yet, so here is one for this run:\n\n    \
+            "\n  The Web UI has no password yet, so here is one for this run{}:\n\n    \
              address    {}\n    user name  {}\n    password   {password}\n\n  \
              Sign in and set your own in the Web UI's settings, or start the server with\n  \
              {}. Until then every start makes a new one.\n",
+            if web.settings.bypass_whitelist_enabled { ", for whoever is asked for it" } else { "" },
             if in_container() {
                 format!("http://<address of this computer>:{}/ (or the port you published)", web.settings.port)
             } else {
@@ -579,17 +585,28 @@ async fn add_items(services: &Services, items: Vec<String>) {
     }
 }
 
+/// `by_option`: the server was started with `--webui-no-login`.
+fn who_needs_no_password(web: &crate::webui::WebUiSettings, by_option: bool) -> Option<String> {
+    let by = if by_option { args::NO_LOGIN } else { "its settings" };
+    web.bypass_whitelist_enabled.then(|| {
+        if is_everybody(&web.bypass_whitelist) {
+            format!(
+                "nobody needs a password ({by}). Whoever reaches it can start programs here and change every file this server may"
+            )
+        } else {
+            format!("no password is needed from {} ({by})", web.bypass_whitelist.replace('\n', ", "))
+        }
+    })
+}
+
 /// What was chosen on purpose and still deserves a line in the log of a server.
 fn warn_of_open_doors(services: &Services) {
     let web = services.state.webui.settings.lock().clone();
     if web.bypass_local_auth {
         tracing::warn!("Web UI: clients on this computer sign in without a password (its settings)");
     }
-    if web.bypass_whitelist_enabled {
-        tracing::warn!(
-            "Web UI: clients in {} sign in without a password (its settings)",
-            web.bypass_whitelist.replace('\n', ", ")
-        );
+    if let Some(line) = who_needs_no_password(&web, services.state.webui.no_login().is_some()) {
+        tracing::warn!("Web UI: {line}");
     }
     if web.upnp {
         tracing::warn!("Web UI: its port is forwarded on the router with UPnP (its settings)");

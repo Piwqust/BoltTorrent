@@ -34,7 +34,7 @@ pub async fn call(ctx: &mut Ctx<'_>, name: &str) -> ApiResult {
             let _ = ctx.state.events.send(crate::ServiceEvent::ExitRequested);
             Ok(Reply::ok())
         }
-        "preferences" => Ok(Reply::json(&preferences(ctx.state))),
+        "preferences" => Ok(Reply::json(&preferences(ctx.state, ctx.caller.needs_no_login))),
         "setPreferences" => set_preferences(ctx).await,
         "exportSettings" => export_settings(ctx).await,
         "importSettings" => import_settings(ctx).await,
