@@ -189,7 +189,11 @@ try {
         if (exceptionDetails) throw new Error(exceptionDetails.exception?.description?.split("\n")[0] || exceptionDetails.text);
         for (const f of result.value) faults.push(`${j.file}: ${f}`);
         fs.writeFileSync(path.join(OUT, `${j.file}.png`), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
-      } catch (e) { faults.push(`${j.file}: NOT TAKEN: ${e.message}`); }
+      } catch (e) {
+        // One page of two thousand may not come on a busy computer: it is asked for once more.
+        if (j.again) faults.push(`${j.file}: NOT TAKEN, twice: ${e.message}`);
+        else { jobs.push({ ...j, again: true }); errors.length = 0; }
+      }
       for (const e of errors) faults.push(`${j.file}: an error of the page: ${e.split("\n").slice(0, 2).join(" ")}`);
       await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
     }

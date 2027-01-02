@@ -641,6 +641,8 @@ async fn a_share_inside_another_one() {
 async fn shares_that_number_a_folder_anew() {
     let mut w = show().await;
     let home = w.home();
+    // Two folders are told apart by when they were made, and the clock of a drive may stand still for 16 ms.
+    tokio::time::sleep(Duration::from_millis(60)).await;
     for rel in ["mine.txt", "Sub/theirs.bin", "Sub/beside it.txt"] {
         put(&home, rel);
     }
@@ -649,6 +651,7 @@ async fn shares_that_number_a_folder_anew() {
     let tank = share(&w, "tank", &w.root().join("dl"), Some(1));
     let media = share(&w, "media", &home.join("Sub"), Some(2));
     let whole = share(&w, "whole", &home, Some(3));
+    tokio::time::sleep(Duration::from_millis(60)).await;
     fs::create_dir(w.root().join("made elsewhere")).unwrap();
     let other = share(&w, "other", &w.root().join("made elsewhere"), Some(4));
     put_at(&w, &w.hash, &tank.join("Pack"));
