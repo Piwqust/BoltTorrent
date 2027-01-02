@@ -2845,6 +2845,11 @@ async fn delete_files_of_a_torrent_that_seeds() {
     assert!(!folder.exists(), "the folder made for it goes with them");
     let listed = t.json("torrents/info").await;
     assert_eq!((&listed[0]["hash"], &listed[0]["stop_reason"]), (&serde_json::json!(hash), &serde_json::json!("no_files")), "{listed}");
+    // None of them can be checked then, which is said at once: nothing waits for it.
+    let (status, body) = t.post("torrents/recheckFiles", &[("hash", hash), ("id", "1")]).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("No files are chosen"), "{body}");
+    assert!(t.json(&format!("torrents/files?hash={hash}")).await[1]["bolttorrent_check"].is_null());
     t.state.engine.shutdown().await;
 }
 

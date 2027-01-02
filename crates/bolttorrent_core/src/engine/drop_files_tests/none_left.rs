@@ -509,6 +509,25 @@ async fn files_of_one_that_was_never_checked_are_not_deleted() {
     w.close().await;
 }
 
+/// A check of chosen files reads what its session has, and one with none chosen is in none: that is said at once, where
+/// the check would wait for ever. With a file chosen again it is made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_check_of_its_files_is_refused_and_does_not_wait() {
+    let mut w = World::new(PACK).await;
+    w.tick_files(&[]).await;
+    let soon = Duration::from_secs(30);
+    let asked = tokio::time::timeout(soon, w.engine().check_files(&w.hash, vec![1])).await.expect("it ends");
+    assert!(format!("{:#}", asked.unwrap_err()).contains("No files are chosen"));
+    assert!(w.engine().start_file_check(&w.hash, vec![1], false).await.is_err());
+    assert!(w.engine().files(&w.hash).unwrap().iter().all(|f| f.check.is_none()), "nothing waits");
+    w.tick_files(&["a.bin"]).await;
+    w.settle().await;
+    let asked = w.engine().check_files(&w.hash, vec![1]);
+    let (asked, ()) = tokio::time::timeout(soon, async { tokio::join!(asked, w.tick()) }).await.expect("it ends");
+    assert_eq!(asked.unwrap().good(), 1);
+    w.close().await;
+}
+
 /// One call with the last chosen file and one that was never chosen: neither goes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_that_was_never_chosen_does_not_go_along() {

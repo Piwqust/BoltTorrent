@@ -22,6 +22,8 @@ items into the signed update file. -->
   such a torrent came without a working tracker, and only adding the address by hand helped. Torrents already in the list get it at the next start
 - The server and its Docker image can let you in without a password: `BOLTTORRENT_WEBUI_NO_LOGIN: "192.168.1.0/24"`, or `"*"` for everybody.
   It holds as long as the line is there. Whoever is let in can start programs on the server, so use it at home only
+- Web API: `torrents/recheckFiles` for a torrent with no files chosen is refused with the reason. Until now it was accepted, and the files waited for
+  their check for ever
 
 ## 2.9.5 — 2027-01-01
 

@@ -253,6 +253,8 @@ impl Shared {
             !cut_extra || seed.kind == Kind::Intake,
             "Air seeds your own files and never changes one"
         );
+        // It is in no session, and the check would wait for that.
+        ensure!(!seed.has_no_files(), load::NO_FILES);
         let meta = self.metainfo(hash)?;
         let files: BTreeSet<usize> = files.into_iter().collect();
         ensure!(!files.is_empty(), "Choose the files to check");
