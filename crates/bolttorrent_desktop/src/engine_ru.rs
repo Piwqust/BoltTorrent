@@ -1219,6 +1219,10 @@ const SAYS: &[(&str, &str)] = &[
         "В\u{a0}этой папке лежат и\u{a0}файлы раздачи «{}», поэтому не\u{a0}отличить, что там лишнее",
     ),
     (
+        "{} may be this folder by another network address, or does not answer, so what else is there cannot be told apart",
+        "{} может быть этой\u{a0}же папкой по\u{a0}другому сетевому адресу или не\u{a0}отвечает, поэтому не\u{a0}отличить, что там лишнее",
+    ),
+    (
         "The settings for deleted files have changed meanwhile, so nothing was deleted. Look at the files again",
         "За\u{a0}это время изменилась настройка удаления файлов, поэтому ничего не\u{a0}удалено. Просмотрите файлы ещё раз",
     ),

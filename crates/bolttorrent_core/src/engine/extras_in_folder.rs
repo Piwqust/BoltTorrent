@@ -9,7 +9,11 @@
 //! * when one of its files is there by a name that was not recognised, or is not there at all, whatever may be that file is
 //!   left out (`Walk::leave_doubtful`);
 //! * the files and folders of every other torrent and download, those removed a moment ago too, the program's own and the
-//!   system's are left out, and nothing is looked for behind a link or on another drive.
+//!   system's are left out, and nothing is looked for behind a link or on another drive;
+//! * a folder may have two addresses, as a share has by the name of its computer and by its number: the drives are asked
+//!   (`addresses.rs`), and when a share does not tell whether another torrent's folder is this one, nothing is told of.
+//!
+//! How many things were left out is told too (`ExtraFiles::left_out`), or the list would seem to be all there is.
 //!
 //! The look changes nothing and holds no lock while it reads the disk. When something is to be done, the folder is looked
 //! at once more: what is not as it was is left alone and named. The names are reserved first, as those of files on
@@ -28,6 +32,10 @@ use super::{
     moves::{journal, waiting::MoveBusy},
     *,
 };
+
+mod addresses;
+use addresses::Addresses;
+
 use crate::{
     adding::{self, RemoveMode},
     category::DownloadPath,
@@ -76,6 +84,8 @@ pub struct ExtraFiles {
     pub bytes: u64,
     /// What could not be looked at: there may be more in it.
     pub unread: Vec<PathBuf>,
+    /// How many files and folders were passed over, for they may be another torrent's, a program's or the system's.
+    pub left_out: u64,
     /// Where they would be moved. None: there is no place for them on the same drive.
     pub to: Option<PathBuf>,
     /// Deleted ones go to the Recycle Bin (the Trash), not for good.
@@ -106,6 +116,14 @@ const CHANGED: &str = "it changed meanwhile, so it was left alone";
 const GONE: &str = "it is not there any more";
 const TAKEN: &str = "it may belong to a torrent in the list, so it was left alone";
 const STOPPED: &str = "the program was closed before its turn came";
+
+/// Another torrent's folder that may be this one.
+fn cannot_tell(folder: &Path) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{} may be this folder by another network address, or does not answer, so what else is there cannot be told apart",
+        folder.display()
+    )
+}
 
 /// What `Shared` holds of it. Each lock is held alone, for a moment.
 #[derive(Default)]
@@ -199,11 +217,14 @@ fn fold(path: &Path) -> String {
     parts.collect::<Vec<_>>().join("/")
 }
 
-/// Where a folder really is, so.
+/// Where a folder really is. One that does not answer is where its path says.
+fn real(folder: &Path) -> PathBuf {
+    paths::real_path(folder).or_else(|_| paths::listed_key(folder)).unwrap_or_else(|_| folder.to_owned())
+}
+
+/// The same as `fold` gives it.
 fn fold_real(folder: &Path) -> String {
-    // A folder that does not answer is not in one that does.
-    let key = path_key(folder).or_else(|_| paths::listed_key(folder));
-    fold(&key.unwrap_or_else(|_| folder.to_owned()))
+    fold(&real(folder))
 }
 
 fn joined(folder: &str, name: &str) -> String {
@@ -282,8 +303,10 @@ enum Lies {
     Apart,
     /// Inside it, there.
     Inside(String),
-    /// It is the torrent's folder, or one around it.
-    Around,
+    /// It is the torrent's folder, or one around it: that one.
+    Around(String),
+    /// Any of these: its drive does not tell.
+    Unknown,
 }
 
 /// A file of the torrent, or of another one in its folder.
@@ -298,6 +321,9 @@ struct Known {
 /// `places`.
 struct Guard {
     root: String,
+    addresses: Addresses,
+    /// What is this torrent's own of the two below.
+    own: HashSet<String>,
     /// Names of files.
     names: HashSet<String>,
     /// Folders that are left alone with all that is in them.
@@ -310,14 +336,25 @@ struct Guard {
 }
 
 impl Guard {
-    fn new(root: String) -> Self {
-        Self {
-            root,
+    fn new(folder: &Path) -> anyhow::Result<Self> {
+        Ok(Self {
+            root: fold_real(folder),
+            addresses: Addresses::of(folder)?,
+            own: HashSet::new(),
             names: HashSet::new(),
             shut: HashSet::new(),
             held: HashSet::new(),
             files: Vec::new(),
             places: HashSet::new(),
+        })
+    }
+
+    /// Where a folder is, as `fold` gives it, by the address of the torrent's. An error when its drive does not tell.
+    fn key_of(&mut self, folder: &Path) -> anyhow::Result<String> {
+        let address = self.addresses.find(folder);
+        match address.unknown {
+            true => Err(cannot_tell(folder)),
+            false => Ok(address.key),
         }
     }
 
@@ -325,12 +362,18 @@ impl Guard {
         path.strip_prefix(self.root.as_str())?.strip_prefix('/')
     }
 
-    fn place(&mut self, folder: &str) -> Lies {
-        self.places.insert(folder.to_owned());
-        if let Some(inside) = self.inside(folder) {
+    fn place(&mut self, folder: &Path) -> Lies {
+        let address = self.addresses.find(folder);
+        let key = address.key;
+        self.places.insert(key.clone());
+        // The root of a Linux computer has no name.
+        let is_around = || key.is_empty() || self.root.strip_prefix(&key).is_some_and(|rest| rest.starts_with('/'));
+        if let Some(inside) = self.inside(&key) {
             Lies::Inside(inside.to_owned())
-        } else if folder == self.root || self.root.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/')) {
-            Lies::Around
+        } else if key == self.root || is_around() {
+            Lies::Around(key)
+        } else if address.unknown {
+            Lies::Unknown
         } else {
             Lies::Apart
         }
@@ -358,14 +401,47 @@ impl Guard {
         Some(inside)
     }
 
-    /// The files `meta` of another torrent in `folder`, which is not inside this one.
-    fn names_in(&mut self, folder: &Path, key: &str, meta: &Metainfo) {
+    /// Everything of another torrent, or of this one elsewhere, that is in `folder`. `is_own`: that folder is the
+    /// torrent's own, with all that is in it. What is not known of it is not guessed: false.
+    fn theirs(&mut self, folder: &Path, meta: Option<&Metainfo>, is_own: bool) -> anyhow::Result<bool> {
+        match self.place(folder) {
+            Lies::Inside(at) => self.shut(&at),
+            Lies::Around(key) => match meta {
+                Some(meta) if !is_own => self.names_in(Path::new(""), &key, meta),
+                _ => return Ok(false),
+            },
+            Lies::Unknown => return Err(cannot_tell(folder)),
+            Lies::Apart => {
+                let Some(meta) = meta else { return Ok(true) };
+                let files = meta.files.iter().flat_map(|f| [f.path.as_slice(), meta.own_path(f)]);
+                let files: Vec<PathBuf> = files.map(|parts| parts.iter().collect()).collect();
+                for (dir, key) in self.addresses.above_in(folder, &files) {
+                    if is_own {
+                        return Ok(false);
+                    }
+                    self.names_in(&dir, &key, meta);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// The files `meta` of another torrent that are in its folder `dir`, which is `key`, this one or around it.
+    fn names_in(&mut self, dir: &Path, key: &str, meta: &Metainfo) {
+        // How much of its paths is above the torrent's folder.
+        let above = self.addresses.steps_from(key) + dir.components().count();
+        let (home, dir) = (self.addresses.home().to_owned(), fold(dir));
         for f in &meta.files {
             for path in [f.path.as_slice(), meta.own_path(f)] {
                 let rel: PathBuf = path.iter().collect();
                 let names = names_with(&rel, &meta.endings).into_iter();
-                let at: Vec<_> =
-                    names.filter_map(|n| Some((folder.join(&n), self.name(&joined(key, &fold(&n)))?))).collect();
+                let name = |n: PathBuf| {
+                    let at = fold(&n);
+                    let under = if dir.is_empty() { at.as_str() } else { at.strip_prefix(&dir)?.strip_prefix('/')? };
+                    let inside = self.name(&joined(key, under))?;
+                    Some((n.components().skip(above).fold(home.clone(), |at, part| at.join(part)), inside))
+                };
+                let at: Vec<_> = names.filter_map(name).collect();
                 if !at.is_empty() {
                     self.files.push(Known { at, length: None });
                 }
@@ -375,6 +451,13 @@ impl Guard {
 
     fn is_shut(&self, path: &str) -> bool {
         self.shut.contains(path) || above(path).any(|folder| self.shut.contains(folder))
+    }
+
+    /// Shuts what somebody has in this folder by another address.
+    fn meet(&mut self, folder: &Path, key: &str) {
+        for under in self.addresses.met_at(folder) {
+            self.shut(&if under.is_empty() { key.to_owned() } else { joined(key, &under) });
+        }
     }
 
     /// Nobody has this file.
@@ -449,6 +532,7 @@ struct Walk {
     /// Of the names in `Guard`, those that are there.
     seen: HashSet<String>,
     unread: Vec<PathBuf>,
+    left_out: u64,
 }
 
 /// Goes through the folder. An error when it cannot be read: that is not "nothing there".
@@ -456,7 +540,7 @@ fn walk(folder: &Path, guard: &mut Guard, stop: &CancellationToken) -> anyhow::R
     let could_not = || format!("Could not read {}", folder.display());
     let root = std::fs::metadata(folder).with_context(could_not)?;
     ensure!(root.is_dir(), "{} is not a folder", folder.display());
-    let mut out = Walk { files: Vec::new(), seen: HashSet::new(), unread: Vec::new() };
+    let mut out = Walk { files: Vec::new(), seen: HashSet::new(), unread: Vec::new(), left_out: 0 };
     let mut dirs = vec![(PathBuf::new(), String::new())];
     while let Some((dir, dir_key)) = dirs.pop() {
         let entries = match std::fs::read_dir(folder.join(&dir)) {
@@ -485,13 +569,16 @@ fn walk(folder: &Path, guard: &mut Guard, stop: &CancellationToken) -> anyhow::R
             };
             let key = joined(&dir_key, &fold_name(name));
             if guard.names.contains(&key) {
+                out.left_out += u64::from(!guard.own.contains(&key));
                 out.seen.insert(key);
                 continue;
             }
             if guard.shut.contains(&key) || is_of_the_system(name) {
+                out.left_out += u64::from(!guard.own.contains(&key));
                 continue;
             }
             if is_of_a_program(name) {
+                out.left_out += 1;
                 guard.hold_above(&key);
                 continue;
             }
@@ -501,13 +588,22 @@ fn walk(folder: &Path, guard: &mut Guard, stop: &CancellationToken) -> anyhow::R
                 continue;
             };
             if kind.is_symlink() || meta.is_symlink() || is_hidden_by_the_system(&meta) {
+                out.left_out += 1;
                 continue;
             }
             if kind.is_dir() {
-                match is_another_drive(&folder.join(&rel), &meta, &root) {
-                    true => guard.hold_above(&key),
-                    false => dirs.push((rel, key)),
+                let at = folder.join(&rel);
+                if is_another_drive(&at, &meta, &root) {
+                    out.left_out += 1;
+                    guard.hold_above(&key);
+                    continue;
                 }
+                guard.meet(&at, &key);
+                if guard.shut.contains(&key) {
+                    out.left_out += 1;
+                    continue;
+                }
+                dirs.push((rel, key));
             } else if kind.is_file() {
                 out.files.push(Extra { rel, key, bytes: meta.len(), modified: meta.modified().ok() });
             }
@@ -523,16 +619,17 @@ impl Walk {
     fn leave_doubtful(&mut self, guard: &mut Guard) {
         let mut lengths = HashSet::new();
         let mut doubtful = Vec::new();
-        for Known { at, length } in &guard.files {
+        for Known { at, length } in &std::mem::take(&mut guard.files) {
             if at.iter().any(|(_, key)| self.seen.contains(key)) {
                 continue;
             }
             lengths.extend(length.filter(|n| *n > 0));
             for (path, _) in at {
                 let is_there = !std::fs::symlink_metadata(path).is_err_and(|e| paths::is_absent(&e));
-                doubtful.extend(path.parent().filter(|_| is_there).map(fold_real));
+                doubtful.extend(path.parent().filter(|_| is_there).map(|dir| guard.addresses.find(dir).key));
             }
         }
+        let before = self.files.len();
         for key in doubtful {
             match guard.inside(&key).map(str::to_owned) {
                 Some(dir) => guard.shut(&dir),
@@ -551,6 +648,7 @@ impl Walk {
             }
             may_stay
         });
+        self.left_out += (before - self.files.len()) as u64;
     }
 
     /// The files by lines: a folder with nothing of anybody in it is one.
@@ -611,7 +709,7 @@ fn folder_beside(folder: &Path, guard: &Guard) -> anyhow::Result<PathBuf> {
             Err(e) if paths::is_absent(&e) => true,
             Err(e) => return Err(e).with_context(|| format!("Could not check {}", path.display())),
         };
-        if is_fit && !is_somebodys {
+        if is_fit && !is_somebodys && !guard.addresses.is_somebodys(&path) {
             return Ok(path);
         }
     }
@@ -845,7 +943,7 @@ impl Shared {
         let hash = seed.info_hash.as_str();
         let folder = seed.folder.as_path();
         let (bytes, meta) = read_seed_metainfo(seed)?;
-        let mut guard = Guard::new(fold(&path_key(folder)?));
+        let mut guard = Guard::new(folder)?;
         let root = guard.root.clone();
         let settings = self.store.lock().settings.clone();
 
@@ -867,14 +965,13 @@ impl Shared {
         // Those it keeps in another folder for a while, and where all of them go in the end.
         let goes = seed.final_folder.as_ref().map(|base| seed.content_in(true, base));
         for other in [seed.split.as_ref().map(|s| &s.folder), goes.as_ref()].into_iter().flatten() {
-            let key = fold_real(other);
-            if key == root {
-                continue;
-            }
-            match guard.place(&key) {
-                Lies::Apart => {}
-                Lies::Inside(at) => guard.shut(&at),
-                Lies::Around => guard.names_in(other, &key, &meta),
+            match guard.place(other) {
+                Lies::Around(key) if key == root => {}
+                Lies::Inside(at) => {
+                    guard.shut(&at);
+                    guard.own.insert(at);
+                }
+                _ => drop(guard.theirs(other, Some(&meta), false)?),
             }
         }
         let layout = self.layouts.lock().get(hash).cloned();
@@ -883,6 +980,7 @@ impl Shared {
                 guard.name(&joined(&root, &fold(rel)));
             }
         }
+        guard.own.extend(guard.names.iter().cloned());
 
         self.guard_programs(&mut guard, seed, &settings)?;
         self.guard_others(&mut guard, hash)?;
@@ -915,30 +1013,35 @@ impl Shared {
             if let DownloadPath::Folder(folder) = &category.rules.download_path {
                 folders.insert(folder.clone());
             }
-            folders.extend(crate::category::completed_folder(&settings.categories, None, Some(&category.name)));
+            // One inside another has a folder in that of the other.
+            folders.extend(adding::category_folder(&settings.categories, &category.name, None));
         }
-        {
+        let parts: HashSet<PathBuf> = {
             let store = self.store.lock();
-            folders.extend(store.seeds.iter().filter_map(|s| Some(s.parts.as_ref()?.folder.clone())));
-        }
+            store.seeds.iter().filter_map(|s| Some(s.parts.as_ref()?.folder.clone())).collect()
+        };
+        folders.extend(parts.iter().cloned());
         for folder in folders.iter().filter(|f| f.is_absolute()) {
-            let key = fold_real(folder);
-            if key == guard.root {
-                bail!("Other downloads are saved in {} too, so what else is there cannot be told apart", folder.display());
-            }
-            if let Some(inside) = guard.inside(&key).map(str::to_owned) {
-                guard.shut(&inside);
+            match guard.place(folder) {
+                Lies::Around(key) if key == guard.root => bail!(
+                    "Other downloads are saved in {} too, so what else is there cannot be told apart",
+                    folder.display()
+                ),
+                Lies::Inside(at) => guard.shut(&at),
+                // A folder of the settings may be away for good, and the files of the torrents in it are looked at by
+                // themselves.
+                Lies::Unknown if parts.contains(folder) => return Err(cannot_tell(folder)),
+                Lies::Around(_) | Lies::Apart | Lies::Unknown => {}
             }
         }
         let mut named = journal::named_files(&self.data_dir)?;
         named.extend(rename::named_files(&self.data_dir)?);
         named.extend(drop_files::named_files(&self.data_dir)?);
         named.push(seed.torrent_file.clone());
-        let mut keys: HashMap<PathBuf, String> = HashMap::new();
         for path in named {
             let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { continue };
-            let key = keys.entry(dir.to_owned()).or_insert_with(|| fold_real(dir));
-            guard.name(&joined(key, &fold_name(&name.to_string_lossy())));
+            let key = guard.key_of(dir)?;
+            guard.name(&joined(&key, &fold_name(&name.to_string_lossy())));
         }
         Ok(())
     }
@@ -947,15 +1050,6 @@ impl Shared {
     fn guard_others(&self, guard: &mut Guard, hash: &str) -> anyhow::Result<()> {
         let moving = self.moving.lock().clone();
         let listed: Vec<Seed> = self.store.lock().seeds.to_vec();
-        let mut keys: HashMap<PathBuf, String> = HashMap::new();
-        let mut key_of = |folder: &Path| -> String {
-            if let Some(key) = keys.get(folder) {
-                return key.clone();
-            }
-            let key = fold_real(folder);
-            keys.insert(folder.to_owned(), key.clone());
-            key
-        };
         let of_list = listed.into_iter().map(|s| {
             let meta = self.metainfo(&s.info_hash).or_else(|_| read_seed_metainfo(&s).map(|(_, m)| Arc::new(m)));
             (s, meta.ok())
@@ -968,18 +1062,11 @@ impl Shared {
                 .chain(other.split.as_ref().map(|s| &s.folder))
                 .chain(moving.get(&other.info_hash));
             for folder in folders {
-                let key = key_of(folder);
-                match guard.place(&key) {
-                    Lies::Apart => {}
-                    Lies::Inside(at) => guard.shut(&at),
-                    Lies::Around => match &meta {
-                        Some(meta) if !is_own => guard.names_in(folder, &key, meta),
-                        _ => bail!(
-                            "The torrent \"{}\" has its files in this folder too, so what else is there cannot be told apart",
-                            other.shown_name()
-                        ),
-                    },
-                }
+                ensure!(
+                    guard.theirs(folder, meta.as_deref(), is_own)?,
+                    "The torrent \"{}\" has its files in this folder too, so what else is there cannot be told apart",
+                    other.shown_name()
+                );
             }
         }
         let going: Vec<placing::Going> = {
@@ -987,16 +1074,11 @@ impl Shared {
             self.deleting.lock().iter().filter(|(key, _)| **key != own).map(|(_, g)| g.clone()).collect()
         };
         for going in going {
-            let key = key_of(&going.folder);
-            match guard.place(&key) {
-                Lies::Apart => {}
-                Lies::Inside(at) => guard.shut(&at),
-                Lies::Around => guard.names_in(&going.folder, &key, &going.meta),
-            }
+            guard.theirs(&going.folder, Some(&going.meta), false)?;
         }
         for path in self.directs.all_paths() {
             let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { continue };
-            let key = joined(&key_of(dir), &fold_name(&name.to_string_lossy()));
+            let key = joined(&guard.key_of(dir)?, &fold_name(&name.to_string_lossy()));
             if let Some(inside) = guard.name(&key) {
                 guard.files.push(Known { at: vec![(path, inside)], length: None });
             }
@@ -1035,6 +1117,7 @@ impl Shared {
                 to: folder_beside(&seed.folder, &guard).ok(),
                 folder: seed.folder,
                 unread: walk.unread,
+                left_out: walk.left_out,
                 to_bin: mode == RemoveMode::RecycleBin,
                 more: lines.len().saturating_sub(MOST_LINES),
                 ..ExtraFiles::default()
@@ -1162,7 +1245,13 @@ impl Shared {
         let working = self.works.begin(what, hash, None, Some(files.len()));
         let (sh, of, pace) = (self.clone(), seed.clone(), working.pace());
         let run = move || {
-            let guard = sh.guard(&of)?;
+            let mut guard = sh.guard(&of)?;
+            // Who came meanwhile by another address is seen in the folders themselves.
+            let dirs = files.iter().flat_map(|f| f.rel.ancestors().skip(1));
+            let dirs: std::collections::BTreeSet<&Path> = dirs.filter(|d| !d.as_os_str().is_empty()).collect();
+            for dir in dirs {
+                guard.meet(&of.folder.join(dir), &fold(dir));
+            }
             let mut job = Job { seed: of, mode, way, attended, guard, files: Vec::new(), done, left: HashSet::new() };
             for file in files {
                 if job.guard.is_free(&file.key) { job.files.push(file) } else { job.keep(&file, TAKEN) }

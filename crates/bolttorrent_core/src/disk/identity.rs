@@ -77,6 +77,152 @@ impl FileId {
     }
 }
 
+/// How a folder is told from others that may be the same one by another address.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FolderId {
+    volume: u64,
+    id: u64,
+    /// On another computer, or on this one by way of the network.
+    remote: bool,
+    /// The number is the one the other computer gives the folder, whatever the address.
+    sure: bool,
+    /// When it was made, as the drive has it.
+    made: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Same {
+    Yes,
+    No,
+    /// The drives do not tell.
+    Unknown,
+}
+
+impl FolderId {
+    /// Of the folder this path leads to. Nothing of it is read.
+    #[cfg(windows)]
+    pub(crate) fn at(folder: &Path) -> std::io::Result<Self> {
+        use std::os::windows::{fs::OpenOptionsExt as _, io::AsRawHandle as _};
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_REMOTE_PROTOCOL_INFO, FileRemoteProtocolInfo,
+            GetFileInformationByHandle, GetFileInformationByHandleEx,
+        };
+        /// wnnc.h: a Windows share (SMB).
+        const WNNC_NET_SMB: u32 = 0x0002_0000;
+        let ask = || -> std::io::Result<(BY_HANDLE_FILE_INFORMATION, Option<FILE_REMOTE_PROTOCOL_INFO>)> {
+            let file = std::fs::OpenOptions::new()
+                .access_mode(0)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(folder)?;
+            let mut info = BY_HANDLE_FILE_INFORMATION::default();
+            // SAFETY: the File owns the live handle and info is writable throughout the call.
+            if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let mut share = FILE_REMOTE_PROTOCOL_INFO::default();
+            // SAFETY: as above, and the size is that of `share`. Answered only for a share.
+            let on_a_share = unsafe {
+                GetFileInformationByHandleEx(
+                    file.as_raw_handle(),
+                    FileRemoteProtocolInfo,
+                    (&raw mut share).cast(),
+                    size_of::<FILE_REMOTE_PROTOCOL_INFO>() as u32,
+                )
+            } != 0;
+            Ok((info, on_a_share.then_some(share)))
+        };
+        let number = |info: &BY_HANDLE_FILE_INFORMATION| {
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)
+        };
+        let (info, share) = ask()?;
+        let (id, remote) = (number(&info), share.is_some() || is_on_network(folder));
+        // SMB 1 and other kinds of shares may make the numbers up, some anew each time.
+        let is_told = share.is_some_and(|s| s.Protocol == WNNC_NET_SMB && s.ProtocolMajorVersion >= 2);
+        let sure = id != 0 && (!remote || is_told && number(&ask()?.0) == id);
+        let made = info.ftCreationTime;
+        Ok(Self {
+            volume: u64::from(info.dwVolumeSerialNumber),
+            id,
+            remote,
+            sure,
+            made: (u64::from(made.dwHighDateTime) << 32) | u64::from(made.dwLowDateTime),
+        })
+    }
+
+    /// Of the folder this path leads to. A share that is mounted twice may have other numbers each time.
+    #[cfg(unix)]
+    pub(crate) fn at(folder: &Path) -> std::io::Result<Self> {
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = std::fs::metadata(folder)?;
+        Ok(Self { volume: meta.dev(), id: meta.ino(), remote: is_on_network(folder), sure: false, made: 0 })
+    }
+
+    pub(crate) fn number(&self) -> u64 {
+        self.id
+    }
+
+    pub(crate) fn is_remote(&self) -> bool {
+        self.remote
+    }
+
+    pub(crate) fn compare(&self, other: &Self) -> Same {
+        let (one_volume, one_id) = (self.volume == other.volume, self.id != 0 && self.id == other.id);
+        if one_volume && one_id {
+            return Same::Yes;
+        }
+        // One mounted drive of Linux and macOS numbers its folders once.
+        if !(self.remote && other.remote) || cfg!(unix) && one_volume {
+            return Same::No;
+        }
+        if !(self.sure && other.sure) {
+            return Same::Unknown;
+        }
+        // A server may call one drive by another number in each share, and number the folders of each drive alike.
+        if !one_id || self.made != other.made { Same::No } else { Same::Unknown }
+    }
+}
+
+/// The path leads to another computer, as far as the system tells.
+#[cfg(windows)]
+pub(crate) fn is_on_network(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    #[cfg(test)]
+    if share_of(path).is_some() {
+        return true;
+    }
+    matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)))
+}
+
+/// The path leads to another computer, as far as the system tells.
+#[cfg(unix)]
+pub(crate) fn is_on_network(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+    // SAFETY: all zeros is a valid statfs, the path ends with a 0.
+    let mut s: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: as above.
+    if unsafe { libc::statfs(path.as_ptr(), &raw mut s) } != 0 {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    return s.f_flags & libc::MNT_LOCAL as u32 == 0;
+    /// statfs(2): NFS, SMB, CIFS, SMB 2, FUSE (sshfs, rclone), 9p, Ceph, AFS.
+    #[cfg(target_os = "linux")]
+    const KINDS: [u32; 8] =
+        [0x6969, 0x517B, 0xFF53_4D42, 0xFE53_4D42, 0x6573_5546, 0x0102_1997, 0x00C3_6400, 0x5346_414F];
+    #[cfg(target_os = "linux")]
+    return KINDS.contains(&(s.f_type as u32));
+}
+
+/// Folders that are shares for a test: where they really lie is not known from their path.
+#[cfg(test)]
+pub(crate) static SHARES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(crate) fn share_of(path: &Path) -> Option<PathBuf> {
+    SHARES.lock().iter().find(|share| path.starts_with(share)).cloned()
+}
+
 /// Both paths lead to one file, two hard links to it included. False as well when one of them leads to
 /// none.
 pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
@@ -140,6 +286,31 @@ pub(crate) fn link_folder(at: &Path, to: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a server says of its folders, by one share and by another.
+    #[test]
+    fn two_shares_of_one_server() {
+        let id = |volume, id, made| FolderId { volume, id, remote: true, sure: true, made };
+        let of = |a: FolderId, b: FolderId| {
+            assert_eq!(a.compare(&b), b.compare(&a));
+            a.compare(&b)
+        };
+        let here = FolderId { remote: false, ..id(1, 7, 3) };
+        assert_eq!(of(id(1, 7, 3), id(1, 7, 3)), Same::Yes);
+        assert_eq!(of(here, id(1, 7, 3)), Same::Yes);
+        assert_eq!(of(here, id(2, 7, 3)), Same::No);
+        assert_eq!(of(id(1, 7, 3), id(1, 8, 3)), Same::No);
+        // It calls the drive of each share by another number.
+        assert_eq!(of(id(1, 7, 3), id(2, 7, 3)), Same::Unknown);
+        // No numbers, or ones that may be made up.
+        assert_eq!(of(id(1, 0, 3), FolderId { sure: false, ..id(2, 0, 3) }), Same::Unknown);
+        assert_eq!(of(id(1, 7, 3), FolderId { sure: false, ..id(2, 8, 3) }), Same::Unknown);
+        #[cfg(windows)]
+        {
+            assert_eq!(of(id(1, 7, 3), id(2, 8, 3)), Same::No);
+            assert_eq!(of(id(1, 7, 3), id(2, 7, 4)), Same::No, "the first folder of each of two drives");
+        }
+    }
 
     #[test]
     fn one_place_by_two_names() {

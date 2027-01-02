@@ -101,7 +101,7 @@ async fn they_are_moved_beside_the_folder() {
     let found = look(&w).await;
     assert_eq!(tree(&home), before, "a look changes nothing");
     assert_eq!(listed(&w).await, ["Extras/ 2", "Subs/e1.fr.srt", "Subs/more/x/ 1", "cover.jpg"]);
-    assert_eq!((found.files, found.more, found.to_bin), (5, 0, false));
+    assert_eq!((found.files, found.more, found.to_bin, found.left_out), (5, 0, false, 0));
     assert_eq!(found.bytes, found.lines.iter().map(|l| l.bytes).sum::<u64>());
     let beside = w.root().join("dl").join("Pack (extras)");
     assert_eq!(found.to.as_ref(), Some(&beside));
@@ -151,6 +151,35 @@ async fn the_folder_beside_is_nobody_elses() {
     let (torrent, _) = a_torrent(w.root(), "other", 100).await;
     add(&w, &torrent, &dl.join("Pack (extras) 3"), Kind::Intake, ContentLayout::NoSubfolder).await.unwrap();
     assert_eq!(look(&w).await.to, Some(dl.join("Pack (extras) 4")));
+
+    // So is a folder of the settings, before anything is in it.
+    let w4 = dl.join("Pack (extras) 4");
+    let category = |name: &str, folder: Option<PathBuf>| crate::store::Category::new(name, folder);
+    type Change = Box<dyn Fn(&mut EngineSettings)>;
+    let changes: [(&str, Change); 4] = [
+        ("watched", Box::new({
+            let watch = crate::adding::WatchFolder { folder: w4.clone(), ..Default::default() };
+            move |s| s.adding.watch = vec![watch.clone()]
+        })),
+        ("category", Box::new({
+            let one = category("A", Some(w4.clone()));
+            move |s| s.categories = vec![one.clone()]
+        })),
+        ("in a category", Box::new({
+            let both = [category("A", Some(dl.clone())), category("A/Pack (extras) 4", None)];
+            move |s| s.categories = both.to_vec()
+        })),
+        ("completed", Box::new({
+            let to = w4.clone();
+            move |s| s.move_completed_to = Some(to.clone())
+        })),
+    ];
+    for (name, change) in changes {
+        let before = w.sh().store.lock().settings.clone();
+        change(&mut w.sh().store.lock().settings);
+        assert_eq!(look(&w).await.to, Some(dl.join("Pack (extras) 5")), "{name}");
+        w.sh().store.lock().settings = before;
+    }
 
     // Inside it a link has the place of a folder: the file stays.
     let fourth = dl.join("Pack (extras) 4");
@@ -250,6 +279,7 @@ async fn what_may_be_a_file_of_the_torrent() {
     fs::rename(home.join("Subs/e1.srt"), home.join("Kept/e1 (good).srt")).unwrap();
     fs::write(home.join("Kept/mine.txt"), "mine").unwrap();
     assert_eq!(listed(&w).await, ["Kept/mine.txt", "note.txt"]);
+    assert_eq!(look(&w).await.left_out, 2);
     w.close().await;
 
     // As if the drive read a name in its own way.
@@ -259,15 +289,17 @@ async fn what_may_be_a_file_of_the_torrent() {
         files: rels.iter().map(|r| extra(r)).collect(),
         seen: HashSet::new(),
         unread: Vec::new(),
+        left_out: 0,
     };
     let real = tempfile::tempdir().unwrap();
     put(real.path(), "Subs/there.srt");
-    let mut guard = Guard::new(fold_real(real.path()));
+    let mut guard = Guard::new(real.path()).unwrap();
     let strange = (real.path().join("Subs/there.srt"), "subs/not as it is listed".to_owned());
     guard.files.push(Known { at: vec![(folder.join("gone"), "gone".into()), strange], length: Some(50) });
     let mut walk = of_walk(&["subs/a", "subs/deep/b", "c"]);
     walk.leave_doubtful(&mut guard);
     assert_eq!(walk.files.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), ["c"]);
+    assert_eq!(walk.left_out, 2);
 }
 
 /// The program's own files beside a download, what its records name, those of the system and of qBittorrent.
@@ -294,6 +326,8 @@ async fn files_of_programs_and_of_the_system() {
         put(&home, &rel);
     }
     assert!(listed(&w).await.is_empty(), "{:?}", listed(&w).await);
+    // Each once: `.bolttorrent`, its parts, what is being renamed, … and the one in `Subs`.
+    assert_eq!(look(&w).await.left_out, 13);
 
     // Each of these would be listed, but for a record that names it.
     for rel in ["moved.bin", "to/renamed.bin", "via.bin", "dropped.bin"] {
@@ -387,6 +421,7 @@ async fn files_of_other_torrents() {
         assert_eq!(listed(&w).await, [format!("{name}/ 2"), "mine.txt".into()]);
         let hash = add(&w, &torrent, &there, kind, ContentLayout::NoSubfolder).await.unwrap();
         assert_eq!(listed(&w).await, ["mine.txt"], "{kind:?}");
+        assert_eq!(look(&w).await.left_out, 1);
 
         // Removed a moment ago: it can come back.
         w.engine().remove_many(vec![hash.clone()], false, true).await.unwrap();
@@ -419,6 +454,164 @@ async fn files_of_other_torrents() {
     })
     .await
     .unwrap();
+    assert!(refused(&w).await.contains("has its files in this folder too"));
+    w.close().await;
+}
+
+/// This folder by the address of a share of this very computer, or None where it has none (`C$` is for administrators).
+#[cfg(windows)]
+fn shared(computer: &str, folder: &Path) -> Option<PathBuf> {
+    let real = fs::canonicalize(folder).unwrap();
+    let (drive, rest) = real.to_str().unwrap().trim_start_matches(r"\\?\").split_once(':').unwrap();
+    let there = PathBuf::from(format!(r"\\{computer}\{drive}${rest}"));
+    let is_there = there.is_dir();
+    if !is_there {
+        println!("{} does not answer: nothing is checked by it", there.display());
+    }
+    is_there.then_some(there)
+}
+
+/// Another torrent has the same folder, one in it or one around it by another address: a share by the name of its
+/// computer, by its number, and the folder itself.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_torrent_by_another_address() {
+    let mut w = show().await;
+    let home = w.home();
+    for rel in ["mine.txt", "theirs/theirs.bin", "theirs/beside it.txt", "laid.bin"] {
+        put(&home, rel);
+    }
+    let (Some(named), Some(numbered)) = (shared("localhost", &home), shared("127.0.0.1", &home)) else {
+        return w.close().await;
+    };
+    let (theirs, _) = a_torrent(w.root(), "theirs", 300).await;
+    let (laid, _) = a_torrent(w.root(), "laid", 300).await;
+    let inside = add(&w, &theirs, &home.join("theirs"), Kind::Intake, ContentLayout::NoSubfolder).await.unwrap();
+    let straight = add(&w, &laid, &home, Kind::Intake, ContentLayout::NoSubfolder).await.unwrap();
+    let put_at = |hash: &str, folder: PathBuf| {
+        let mut store = w.sh().store.lock();
+        let seed = store.seeds.iter_mut().find(|s| s.info_hash == hash).unwrap();
+        // The folder for its parts stays behind, and would be somebody's too.
+        (seed.folder, seed.parts) = (folder, None);
+    };
+    for ours in [&home, &named, &numbered] {
+        put_at(&w.hash, ours.clone());
+        for other in [&home, &named, &numbered] {
+            put_at(&inside, other.join("theirs"));
+            put_at(&straight, other.clone());
+            assert_eq!(listed(&w).await, ["mine.txt"], "{} and {}", ours.display(), other.display());
+            // Not there yet: its folder will be.
+            put_at(&inside, other.join("later/theirs"));
+            assert_eq!(listed(&w).await, ["mine.txt", "theirs/ 2"]);
+            assert!(w.sh().guard(&w.seed()).unwrap().shut.contains("later/theirs"));
+        }
+        // On its way to this folder, or a folder of the settings.
+        put_at(&inside, w.root().join("made"));
+        put_at(&straight, w.root().join("made"));
+        w.sh().moving.lock().insert(inside.clone(), named.join("theirs"));
+        assert_eq!(listed(&w).await, ["laid.bin", "mine.txt"]);
+        w.sh().moving.lock().clear();
+        w.sh().store.lock().settings.adding.copy_torrents_to = Some(numbered.join("theirs"));
+        assert_eq!(listed(&w).await, ["laid.bin", "mine.txt"]);
+        // The place for what is moved is somebody's.
+        let beside = numbered.parent().unwrap().join("Pack (extras)");
+        w.sh().store.lock().settings.adding.copy_torrents_to = Some(beside);
+        assert!(look(&w).await.to.unwrap().ends_with("Pack (extras) 2"));
+        w.sh().store.lock().settings.adding.copy_torrents_to = None;
+    }
+
+    // Its own folder is this one.
+    put_at(&w.hash, home.clone());
+    for other in [&named, &numbered] {
+        put_at(&inside, other.clone());
+        w.sh().store.lock().seeds.iter_mut().find(|s| s.info_hash == inside).unwrap().root = Some(Root::Own);
+        assert!(refused(&w).await.contains("has its files in this folder too"));
+    }
+
+    // One on a share that does not answer: told of only when this one is on no share.
+    put_at(&inside, r"\\127.0.0.1\no such share of bolttorrent\theirs".into());
+    assert_eq!(listed(&w).await, ["laid.bin", "mine.txt", "theirs/ 2"]);
+    put_at(&w.hash, named.clone());
+    assert!(refused(&w).await.contains("by another network address"));
+    w.close().await;
+}
+
+/// Shares that lie in one another: the path of neither leads to the other, and only the folders tell.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_inside_another_one() {
+    let mut w = show().await;
+    let (home, dl) = (w.home(), w.root().join("dl"));
+    for rel in ["mine.txt", "Sub/theirs.bin", "Sub/deep/theirs.bin", "laid.bin"] {
+        put(&home, rel);
+    }
+    let (theirs, _) = a_torrent(w.root(), "theirs", 300).await;
+    let hash = add(&w, &theirs, &home.join("Sub"), Kind::Intake, ContentLayout::NoSubfolder).await.unwrap();
+    let share = |name: &str, to: &Path| {
+        let at = w.root().join(name);
+        link_folder(&at, to);
+        crate::disk::SHARES.lock().push(at.clone());
+        at
+    };
+    let put_at = |hash: &str, folder: PathBuf| {
+        let mut store = w.sh().store.lock();
+        let seed = store.seeds.iter_mut().find(|s| s.info_hash == hash).unwrap();
+        // The folder for its parts stays behind, and would be somebody's too.
+        (seed.folder, seed.parts) = (folder, None);
+    };
+    // The other one is on a share of a folder in this one.
+    let inner = share("inner", &home.join("Sub"));
+    put_at(&hash, inner.clone());
+    assert_eq!(listed(&w).await, ["laid.bin", "mine.txt"]);
+    put_at(&hash, inner.join("deep"));
+    assert_eq!(listed(&w).await, ["Sub/theirs.bin", "laid.bin", "mine.txt"]);
+
+    // Who comes to such a folder after the last look keeps its files.
+    put_at(&hash, w.root().join("made"));
+    let asked = look(&w).await;
+    assert_eq!(asked.files, 4);
+    let (sh, of) = (w.sh().clone(), hash.clone());
+    HOOKS.lock().push((
+        w.hash.clone(),
+        Box::new(move || {
+            sh.store.lock().seeds.iter_mut().find(|s| s.info_hash == of).unwrap().folder = inner.clone();
+        }),
+    ));
+    let mut some = asked.clone();
+    some.lines.retain(|l| l.path.starts_with("Sub"));
+    let done = clear(&w, &some, ExtrasWay::Delete).await;
+    assert_eq!((done.files, done.kept.len()), (0, 2), "{done:?}");
+    assert!(home.join("Sub/theirs.bin").exists());
+
+    // This one is on a share inside the folder the other one is laid into: its files are named with more folders.
+    let outer = share("outer", &dl);
+    put_at(&w.hash, outer.join("Pack"));
+    put_at(&hash, w.root().to_owned());
+    let mut meta = (*w.sh().metainfo(&hash).unwrap()).clone();
+    meta.files[0].path = ["dl", "Pack", "laid.bin"].map(str::to_owned).to_vec();
+    w.sh().metadata.lock().insert(hash.clone(), Arc::new(meta));
+    assert_eq!(listed(&w).await, ["Sub/ 2", "mine.txt"]);
+    w.sh().store.lock().seeds.iter_mut().find(|s| s.info_hash == hash).unwrap().root = Some(Root::Own);
+    assert!(refused(&w).await.contains("has its files in this folder too"));
+    crate::disk::SHARES.lock().retain(|s| !s.starts_with(w.root()));
+    w.close().await;
+}
+
+/// A torrent saved straight in `/`, the folder around every other one.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_torrent_in_the_root() {
+    let mut w = show().await;
+    put(&w.home(), "mine.txt");
+    let (torrent, folder) = a_torrent(w.root(), "rooted", 300).await;
+    let hash = add(&w, &torrent, &folder, Kind::Intake, ContentLayout::NoSubfolder).await.unwrap();
+    w.sh().store.lock().seeds.iter_mut().find(|s| s.info_hash == hash).unwrap().folder = "/".into();
+    assert_eq!(listed(&w).await, ["mine.txt"]);
+    let real = fs::canonicalize(w.home()).unwrap().join("mine.txt");
+    let mut meta = (*w.sh().metainfo(&hash).unwrap()).clone();
+    meta.files[0].path = real.to_str().unwrap().split('/').skip(1).map(str::to_owned).collect();
+    w.sh().metadata.lock().insert(hash.clone(), Arc::new(meta));
+    assert!(listed(&w).await.is_empty());
+    w.sh().store.lock().seeds.iter_mut().find(|s| s.info_hash == hash).unwrap().root = Some(Root::Own);
     assert!(refused(&w).await.contains("has its files in this folder too"));
     w.close().await;
 }
@@ -464,6 +657,7 @@ async fn links_and_drives() {
     put(&home, "drive/on it.txt");
     MOUNTS.lock().push((home.join("drive"), true));
     assert_eq!(listed(&w).await, ["Mine/ 1"]);
+    assert_eq!(look(&w).await.left_out, 3);
     let done = clear(&w, &look(&w).await, ExtrasWay::Delete).await;
     assert_eq!((done.files, done.kept.len()), (1, 0));
     assert!(elsewhere.join("precious.txt").exists() && home.join("Mine/linked").exists());
