@@ -8,7 +8,7 @@ use std::{
 };
 
 use bolttorrent_core::{
-    AddRequest, Engine, EventKind, Kind, PauseReason, SeedState, Source, TorrentRow,
+    AddRequest, Engine, EventKind, Fits, Kind, PauseReason, SeedState, Source, TorrentRow,
     engine::NOT_A_TORRENT,
 };
 use crate::common::*;
@@ -459,6 +459,66 @@ async fn the_system_is_asked_for_names_when_that_is_chosen() {
     let id = engine.add_any(link(url, &folder)).await.unwrap();
     done(&engine, &id).await;
     assert_eq!(std::fs::read(folder.join("a.bin")).unwrap(), data);
+    engine.shutdown().await;
+}
+
+/// Issue #226: a link that expired half way is changed for a fresh one, and the download goes on from
+/// there. A link to another file says so and throws nothing away before a yes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_link_goes_on_with_what_is_here() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = noise(8, 900_000);
+    let old = Server::start(data.clone()).await;
+    let engine = start(dir.path()).await;
+    let folder = dir.path().join("in");
+    let half_way = async |name: &str| {
+        old.set(|w| (w.status, w.cut) = (None, Some(400_000)));
+        let id = engine.add_any(link(old.url(name), &folder)).await.unwrap();
+        wait_until("it came half way", 30, || is(&engine, &id, |t| t.progress_bytes == 400_000)).await;
+        old.set(|w| w.status = Some("403 Forbidden"));
+        wait_until("the link expired", 30, || is(&engine, &id, |t| t.state == SeedState::Error)).await;
+        assert_eq!(row(&engine, &id).progress_bytes, 400_000);
+        id
+    };
+    let id = half_way("a.bin").await;
+
+    let fresh = Server::start(data.clone()).await;
+    // Another size, another version, only the whole file: each says so, and nothing is lost.
+    let looks = async |url: &str| engine.look_at_new_link(&id, url).await.unwrap().fits;
+    fresh.set(|w| w.data = Arc::new(noise(9, 800_000)));
+    let look = engine.look_at_new_link(&id, &fresh.url("b")).await.unwrap();
+    assert_eq!((look.fits, look.had, look.total, look.here), (Fits::OtherSize, Some(900_000), Some(800_000), 400_000));
+    assert!(engine.use_new_link(&id, &fresh.url("b"), false).await.is_err());
+    fresh.set(|w| (w.data, w.etag) = (Arc::new(data.clone()), "\"two\""));
+    assert_eq!(looks(&fresh.url("c")).await, Fits::OtherVersion);
+    fresh.set(|w| (w.etag, w.ranges) = ("W/\"two\"", false));
+    assert_eq!(looks(&fresh.url("d")).await, Fits::OnlyWhole);
+    fresh.set(|w| w.head = "Content-Type: text/html\r\n");
+    assert!(engine.look_at_new_link(&id, &fresh.url("page")).await.is_err(), "a page is no file");
+    assert!(engine.look_at_new_link(&id, "ftp://h/a.bin").await.is_err());
+    fresh.set(|w| (w.ranges, w.head) = (true, ""));
+    let now = row(&engine, &id);
+    assert_eq!((now.progress_bytes, now.state), (400_000, SeedState::Error), "a look changes nothing");
+    assert_eq!(engine.magnet_link(&id).unwrap(), old.url("a.bin"));
+
+    // The same size and no ETag to compare: the same file. It is asked for its rest only.
+    let url = fresh.url("e?token=new");
+    assert_eq!(looks(&url).await, Fits::Same);
+    engine.use_new_link(&id, &url, false).await.unwrap();
+    done(&engine, &id).await;
+    assert_eq!(fresh.last("range").as_deref(), Some("bytes=400000-"));
+    assert_eq!(std::fs::read(folder.join("a.bin")).unwrap(), data);
+    assert_eq!(engine.magnet_link(&id).unwrap(), url);
+    assert!(engine.use_new_link(&id, &url, false).await.is_err(), "it is whole");
+
+    // With a yes another file comes from its first byte, and nothing of the old one is in it.
+    let id = half_way("f.bin").await;
+    let other = noise(10, 500_000);
+    fresh.set(|w| w.data = Arc::new(other.clone()));
+    assert!(engine.look_at_new_link(&id, &url).await.is_err(), "another download has this link");
+    engine.use_new_link(&id, &fresh.url("g"), true).await.unwrap();
+    done(&engine, &id).await;
+    assert_eq!(std::fs::read(folder.join("f.bin")).unwrap(), other);
     engine.shutdown().await;
 }
 

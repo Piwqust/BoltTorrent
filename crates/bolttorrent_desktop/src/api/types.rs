@@ -265,7 +265,7 @@ impl std::ops::DerefMut for Torrent {
 }
 
 /// Direct downloads: the engine's own types (issue #46).
-pub use bolttorrent_core::{DirectLook, DirectRetry, DirectRow};
+pub use bolttorrent_core::{DirectLook, DirectRetry, DirectRow, Fits, NewLink};
 
 /// A check of chosen files, and what it found: the engine's own types (issue #42).
 pub use bolttorrent_core::{

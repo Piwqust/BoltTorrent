@@ -24,6 +24,8 @@ use crate::{
     status::TorrentRecord,
 };
 
+mod new_link;
+
 /// How long a server may send nothing.
 const SILENCE: Duration = Duration::from_secs(60);
 /// The file is flushed and its size saved this often.
@@ -90,6 +92,8 @@ pub(super) struct Directs {
     /// None of these is started: its file or its record is being changed (`hold`).
     held: Mutex<HashSet<String>>,
     looked: Mutex<VecDeque<Looked>>,
+    /// The link looked at last for a download that is here, with its id (`new_link.rs`).
+    offered: Mutex<Option<(String, Looked)>>,
     /// Taken off the list without their files a moment ago, with their places (`undo.rs`).
     kept: Mutex<Vec<(usize, Direct, Instant)>>,
     /// One writer of the file at a time: the last list taken is the last one written.
@@ -114,6 +118,7 @@ impl Directs {
             live: Mutex::default(),
             held: Mutex::default(),
             looked: Mutex::default(),
+            offered: Mutex::default(),
             kept: Mutex::default(),
             file: Mutex::default(),
         }
@@ -326,11 +331,15 @@ impl Shared {
     }
 
     fn preview_direct(&self, looked: &Looked) -> Preview {
-        let here = self.directs.list.lock().iter().find(|d| d.url == looked.url).map(|d| d.id.clone());
+        let (here, free) = {
+            let list = self.directs.list.lock();
+            let here = list.iter().find(|d| d.url == looked.url).map(|d| d.id.clone());
+            (here, direct::free_id(&list, &looked.url))
+        };
         let Said { name, total, resumes, .. } = looked.said.clone();
         Preview {
             already: here.is_some().then_some(Kind::Intake),
-            info_hash: here.unwrap_or_else(|| direct::id_of(&looked.url)),
+            info_hash: here.unwrap_or(free),
             total_bytes: total.unwrap_or(0),
             private: false,
             tracker_hosts: Vec::new(),
@@ -389,10 +398,7 @@ impl Shared {
                 let n = n.to_lowercase();
                 there.contains(&n) || there.contains(&part) || ours.contains(&n)
             });
-            let mut id = direct::id_of(&looked.url);
-            while list.iter().any(|d| d.id == id) {
-                id = direct::id_of(&id);
-            }
+            let id = direct::free_id(&list, &looked.url);
             let fresh = Direct {
                 id: id.clone(),
                 url: looked.url,

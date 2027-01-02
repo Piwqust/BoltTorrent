@@ -46,6 +46,54 @@ pub struct DirectLook {
     pub resumes: bool,
 }
 
+/// What another link would give for a download that is not whole yet ("Use a new link", issue #226).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewLink {
+    pub host: String,
+    /// How large the file behind it is, when the server says so.
+    pub total: Option<u64>,
+    /// How large the file of the download is, when its server said so.
+    pub had: Option<u64>,
+    /// What is on the disk of it.
+    pub here: u64,
+    pub fits: Fits,
+}
+
+/// Whether a download can go on from another link with what it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fits {
+    /// Nothing is here yet, so nothing can be lost.
+    Fresh,
+    /// The same size, and no sign that it is another file.
+    Same,
+    /// A size is not known: nobody can tell.
+    Unknown,
+    /// The size is the same and the ETag is not.
+    OtherVersion,
+    OtherSize,
+    /// This server sends a file only whole.
+    OnlyWhole,
+}
+
+impl Fits {
+    pub fn goes_on(self) -> bool {
+        matches!(self, Self::Fresh | Self::Same | Self::Unknown)
+    }
+
+    pub(crate) fn of(d: &Direct, said: &Said) -> Self {
+        let differ = |a: &Option<String>, b: &Option<String>| matches!((a, b), (Some(a), Some(b)) if a != b);
+        match (d.total, said.total) {
+            _ if d.have == 0 => Self::Fresh,
+            (Some(had), Some(new)) if had != new => Self::OtherSize,
+            (_, Some(new)) if new < d.have => Self::OtherSize,
+            _ if differ(&d.etag, &said.etag) => Self::OtherVersion,
+            _ if !said.resumes => Self::OnlyWhole,
+            (Some(_), Some(_)) => Self::Same,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 /// One direct download as `direct.json` keeps it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Direct {
@@ -183,6 +231,15 @@ pub fn id_of(url: &str) -> String {
     };
     let all = format!("{:016x}{:016x}{:016x}", fnv(0), fnv(0x9e37_79b9), fnv(0x7f4a_7c15));
     all[..40].to_owned()
+}
+
+/// The same, and no other download's: one that took a new link keeps the id of its first.
+pub(crate) fn free_id(list: &[Direct], url: &str) -> String {
+    let mut id = id_of(url);
+    while list.iter().any(|d| d.id == id) {
+        id = id_of(&id);
+    }
+    id
 }
 
 /// Only the host of a link: the rest can hold a personal key.
@@ -534,8 +591,24 @@ mod tests {
     }
 
     #[test]
-    fn the_places_go_in_the_order_of_the_list() {
-        let one = |id: &str| Direct {
+    fn another_link_fits_by_its_size_and_its_etag() {
+        let d = Direct { total: Some(100), have: 40, etag: Some("\"a\"".into()), ..one("a") };
+        let said = Said { total: Some(100), resumes: true, ..Said::default() };
+        let tagged = |t: &str| Said { etag: Some(t.into()), ..said.clone() };
+        assert_eq!(Fits::of(&d, &said), Fits::Same, "the size alone, where there is no ETag");
+        assert_eq!(Fits::of(&d, &tagged("\"a\"")), Fits::Same);
+        assert_eq!(Fits::of(&d, &tagged("\"b\"")), Fits::OtherVersion);
+        assert_eq!(Fits::of(&d, &Said { total: Some(99), ..tagged("\"a\"") }), Fits::OtherSize);
+        assert_eq!(Fits::of(&d, &Said { total: None, ..said.clone() }), Fits::Unknown);
+        assert_eq!(Fits::of(&d, &Said { resumes: false, ..said.clone() }), Fits::OnlyWhole);
+        let unsaid = Direct { total: None, etag: None, ..d.clone() };
+        assert_eq!(Fits::of(&unsaid, &said), Fits::Unknown);
+        assert_eq!(Fits::of(&unsaid, &Said { total: Some(39), ..said.clone() }), Fits::OtherSize, "less than is here");
+        assert_eq!(Fits::of(&Direct { have: 0, ..d }, &Said::default()), Fits::Fresh);
+    }
+
+    fn one(id: &str) -> Direct {
+        Direct {
             id: id.into(),
             url: "https://h/x".into(),
             name: "x".into(),
@@ -556,7 +629,11 @@ mod tests {
             tags: Vec::new(),
             display_name: None,
             error: None,
-        };
+        }
+    }
+
+    #[test]
+    fn the_places_go_in_the_order_of_the_list() {
         let mut list: Vec<Direct> = ["a", "b", "c", "d", "e"].into_iter().map(one).collect();
         list[0].paused = Some(PauseReason::Manual);
         list[1].error = Some("no".into());

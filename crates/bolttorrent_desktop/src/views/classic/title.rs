@@ -34,7 +34,7 @@ use crate::{
     theme::{self, Palette},
     views::list::{
         actions::{
-            self as row_actions, PutNamesBack, RenameTorrentFiles, UpdateThisTorrent, AddPeersTo, AfterDoneNothing,
+            self as row_actions, PutNamesBack, RenameTorrentFiles, UpdateThisTorrent, UseNewLink, AddPeersTo, AfterDoneNothing,
             AfterDoneQuit, AfterDoneShutdown, AfterDoneSleep, CopyComment, CopyContentPath,
             CopyHash, CopyHashV2, CopyMagnet,
             CopyName, EditTorrents, ForceStart, LockWindow, OpenFolder, OpenQueueSettings,
@@ -393,6 +393,12 @@ fn lines(which: Menu, n: &Now) -> Vec<Line> {
                 "refresh-cw",
                 UpdateThisTorrent,
                 n.one && t.is_some_and(crate::views::dialogs::update_torrent::can),
+            ),
+            item_if(
+                crate::views::dialogs::new_link::label(),
+                "link",
+                UseNewLink,
+                n.one && t.is_some_and(crate::views::dialogs::new_link::can),
             ),
             item_if(
                 t.map_or(
@@ -1224,6 +1230,7 @@ mod tests {
                 R::Rename => RenameTorrent.name(),
                 R::ReplaceTrackers => ReplaceTrackerAddress.name(),
                 R::UpdateTorrent => UpdateThisTorrent.name(),
+                R::NewLink => UseNewLink.name(),
                 R::RenameFiles => RenameTorrentFiles.name(),
                 R::FormerNames => PutNamesBack.name(),
                 R::SaveTorrent => SaveTorrentFile.name(),

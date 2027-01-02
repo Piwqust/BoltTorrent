@@ -9,6 +9,11 @@ commit that makes the change; tools/release.ps1 gives it the version and the dat
 its cover and a link to its story (docs/releases), then the items under "###" headings. bolttorrent-sign puts the
 items into the signed update file. -->
 
+## Next
+
+- **Use a new link…** for a file from a link that is stopped or failing, in its menu and beside the reason in its details. When a link expires half way, paste a
+  fresh one: if it is the same file, the download goes on with what is on your disk. If it is another one, BoltTorrent says so and starts over only when you choose that
+
 ## 2.9.5 — 2027-01-01
 
 ![BoltTorrent 2.9.5: quiet awards](docs/media/releases/2.9.5/cover.png)

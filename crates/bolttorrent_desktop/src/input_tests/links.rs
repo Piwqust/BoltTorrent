@@ -92,6 +92,51 @@ fn a_file_has_only_the_commands_that_fit_it(cx: &mut TestAppContext) {
     assert_eq!(named(&mut w, "ubuntu-26").state, StateName::Downloading);
 }
 
+/// Issue #226: a fresh link for a file that stands, from its menu and from its error in both looks. The same file goes on at
+/// Enter; another one says so, and Enter does not throw away what is here.
+#[gpui_kit::test]
+fn a_new_link_goes_on_or_asks(cx: &mut TestAppContext) {
+    for look in [Look::Tablo, Look::Classic] {
+        let mut w = demo(cx, look);
+        w.cx.simulate_resize(gpui_kit::size(gpui_kit::px(1300.), gpui_kit::px(900.)));
+        w.cx.update(|window, _| window.activate_window());
+        assert!(!acts(&named(&mut w, "ubuntu-26")).contains(&RowAct::NewLink), "it downloads");
+        assert!(!acts(&named(&mut w, "field-guide")).contains(&RowAct::NewLink), "it is whole");
+        for name in ["maps-europe", "old-drivers", "blender"] {
+            assert!(acts(&named(&mut w, name)).contains(&RowAct::NewLink), "{name}");
+        }
+        let t = named(&mut w, "old-drivers");
+        select(&mut w, &t);
+        w.click_at("file-new-link");
+        assert_eq!(w.read(|m| m.dialogs.new_link.clone()).map(|a| a.hash), Some(t.info_hash.clone()), "{look:?}");
+        w.keys("enter");
+        assert!(!w.drawn("nl-says") && !w.drawn("nl-wait"), "no link yet");
+
+        w.clip("https://mirror.example.com/other/drivers.zip?sign=2");
+        w.keys("ctrl-v");
+        w.tick_until("it is known", |w| w.drawn("nl-says"));
+        assert!(w.drawn("nl-over") && !w.drawn("nl-go"));
+        w.frames(2);
+        w.keys("enter");
+        w.frames(3);
+        let now = named(&mut w, "old-drivers");
+        assert_eq!((now.state, now.progress_bytes), (StateName::Error, t.progress_bytes), "Enter throws nothing away");
+
+        w.click_at("nl-other");
+        w.clip("https://mirror.example.com/drivers.zip?sign=3");
+        w.keys("ctrl-v");
+        w.tick_until("it is known", |w| w.drawn("nl-says"));
+        assert!(w.drawn("nl-go") && !w.drawn("nl-over"));
+        w.frames(2);
+        w.keys("enter");
+        w.tick_until("it goes on", |w| named(w, "old-drivers").state == StateName::Downloading);
+        let now = named(&mut w, "old-drivers");
+        assert!(now.progress_bytes >= t.progress_bytes);
+        assert_eq!(now.direct.map(|d| d.host).as_deref(), Some("mirror.example.com"));
+        assert!(w.read(|m| m.dialogs.new_link.is_none()));
+    }
+}
+
 /// Pause and going on, and another try after an error, from the wide button of the panel.
 #[gpui_kit::test]
 fn a_file_is_paused_resumed_and_tried_again(cx: &mut TestAppContext) {

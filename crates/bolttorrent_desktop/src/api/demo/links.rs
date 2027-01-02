@@ -1,7 +1,7 @@
 //! `--scenario links`: files from http(s) links (issue #46) in every state they have, beside a few
 //! torrents, and what the demo says of a link to a file in the add dialog.
 
-use super::{ContentHint, DirectLook, DirectRetry, DirectRow, GB, Kind, MB, MockFile, MockTorrent, Preview, PreviewFile, Seed, State, StateName};
+use super::{ContentHint, DirectLook, DirectRetry, DirectRow, Fits, GB, Kind, MB, MockFile, MockTorrent, NewLink, Preview, PreviewFile, Seed, State, StateName};
 
 struct File {
     name: &'static str,
@@ -135,6 +135,41 @@ pub(super) fn preview(st: &State, url: &str) -> Option<Preview> {
         info_hash_v2: None,
         direct: Some(DirectLook { host, size_known: length > 0, resumes: true }),
     })
+}
+
+/// "Use a new link": what the demo's servers say goes by a word in the address.
+pub(super) fn look_at_new(st: &mut State, id: &str, link: &str) -> anyhow::Result<NewLink> {
+    anyhow::ensure!(!link.contains("expired"), "The server refused the file (HTTP 403). The link may have expired or need a sign-in");
+    let (host, _) = file_in(link).ok_or_else(|| anyhow::anyhow!("The link opens a web page now, not the file. It may have expired or need a sign-in"))?;
+    let t = &st.find(id)?.t;
+    let (had, here) = (Some(t.total_bytes).filter(|n| *n > 0), t.progress_bytes);
+    let (fits, total) = match () {
+        _ if here == 0 => (Fits::Fresh, had),
+        _ if link.contains("other") => (Fits::OtherSize, had.map(|n| n * 2 + 7)),
+        _ if link.contains("version") => (Fits::OtherVersion, had),
+        _ if link.contains("whole") => (Fits::OnlyWhole, had),
+        _ if link.contains("unknown") => (Fits::Unknown, None),
+        _ => (Fits::Same, had),
+    };
+    Ok(NewLink { host, total, had, here, fits })
+}
+
+pub(super) fn use_new(st: &mut State, id: &str, link: &str, start_over: bool) -> anyhow::Result<()> {
+    let look = look_at_new(st, id, link)?;
+    anyhow::ensure!(start_over || look.fits.goes_on(), "The new link gives another file");
+    let m = st.find(id)?;
+    if start_over {
+        m.t.progress_bytes = 0;
+        m.t.total_bytes = look.total.unwrap_or(0);
+        m.t.selected_bytes = m.t.total_bytes;
+    }
+    (m.t.state, m.t.pause_reason, m.t.error) = (StateName::Downloading, None, None);
+    m.down_base = 6. * MB;
+    if let Some(d) = &mut m.t.direct {
+        (d.host, d.retry, d.size_known) = (look.host, None, look.total.is_some());
+    }
+    st.emit();
+    Ok(())
 }
 
 /// Adds it: the row starts to download.

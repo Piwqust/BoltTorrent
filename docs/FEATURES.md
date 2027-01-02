@@ -58,6 +58,7 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
 
 - Several at once, and the rest wait their turn. They are counted apart from the torrents
 - After a pause it goes on where it stopped, if the server allows it. After a broken connection it tries again by itself
+- When its link expires half way, **Use a new link…** in its menu takes a fresh one and goes on with what is on the disk. A link to another file says so first
 - It uses the same adapter, proxy and download limit as your downloads
 - The finished file stays in the folder you chose. The Web UI, the local API and RSS rules know torrents only and do not
   see these files

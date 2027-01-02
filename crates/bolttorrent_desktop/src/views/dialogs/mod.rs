@@ -29,6 +29,7 @@ pub mod space;
 pub mod speeds;
 pub mod thumb;
 pub mod again;
+pub mod new_link;
 pub mod update_torrent;
 pub mod use_folder;
 

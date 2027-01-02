@@ -44,6 +44,8 @@ pub struct Dialogs {
     pub replacing_trackers: Option<Vec<String>>,
     /// "Update the torrent" (issue #196).
     pub updating: Option<UpdateAsk>,
+    /// "Use a new link" for a file from a link, asked like an update.
+    pub new_link: Option<UpdateAsk>,
     /// "Rename files" of a torrent (issue #170).
     pub rename_files: Option<RenameFiles>,
     /// The settings go into a file, or come from one (issue #37).
@@ -59,7 +61,7 @@ pub struct Dialogs {
     pub picking_look: bool,
 }
 
-/// "Update the torrent" of `hash`: with the new one known already, or to be chosen there.
+/// "Update the torrent" (or "Use a new link") of `hash`: with the new one known already, or to be chosen there.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpdateAsk {
     pub hash: String,
@@ -81,6 +83,7 @@ impl Dialogs {
             || self.add_peers_for.is_some()
             || self.replacing_trackers.is_some()
             || self.updating.is_some()
+            || self.new_link.is_some()
             || self.rename_files.is_some()
             || self.settings_file.is_some()
             || self.session_stats_open
@@ -108,6 +111,7 @@ impl Dialogs {
         self.add_peers_for = None;
         self.replacing_trackers = None;
         self.updating = None;
+        self.new_link = None;
         self.rename_files = None;
         self.settings_file = None;
         self.session_stats_open = false;
@@ -131,6 +135,7 @@ impl Dialogs {
             || self.add_peers_for.take().is_some()
             || self.replacing_trackers.take().is_some()
             || self.updating.take().is_some()
+            || self.new_link.take().is_some()
             // It asks first when something typed there would be lost.
             || self.rename_files.as_mut().map(|r| r.closing = true).is_some()
             || std::mem::take(&mut self.session_stats_open)
@@ -380,6 +385,12 @@ impl AppModel {
     /// Opens "Update the torrent" for this one, or closes it with `None`.
     pub fn ask_update(&mut self, ask: Option<UpdateAsk>, cx: &mut Context<Self>) {
         self.dialogs.updating = ask;
+        cx.notify();
+    }
+
+    /// Opens "Use a new link" for this file, or closes it with `None`.
+    pub fn ask_new_link(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        self.dialogs.new_link = id.map(|hash| UpdateAsk { hash, source: None });
         cx.notify();
     }
 
