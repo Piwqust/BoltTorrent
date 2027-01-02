@@ -56,7 +56,8 @@ sign-in. What is different:
 
 - `torrents/add` always adds to the regular network. A torrent for seeding through the VPN is added in the window
 - `torrents/setDownloadPath` is refused: unfinished downloads have one folder for all, or one for a category
-- Files downloaded by an ordinary link are not torrents and are not in the lists
+- Files downloaded by an ordinary link are not torrents and are not in the lists. They have [calls of their own](#files-from-links). A link in
+  `torrents/add` that gives such a file is one that failed, unless `bolttorrent_files=true` is sent with it
 - With removed files set to go to the Recycle Bin, a file that does not fit there stays: nobody may be at the computer to
   answer Windows
 
@@ -72,7 +73,7 @@ the same call also starts a paused one. `hashes=all` leaves torrents at their li
 ## What BoltTorrent adds to the WebAPI
 
 [Fields of a torrent](#fields-of-a-torrent) · [Fields of a file](#fields-of-a-file) · [Files](#files) ·
-[Folders and checks](#folders-and-checks) · [Trackers](#trackers) · [Peers from the DHT](#peers-from-the-dht) ·
+[Files from links](#files-from-links) · [Folders and checks](#folders-and-checks) · [Trackers](#trackers) · [Peers from the DHT](#peers-from-the-dht) ·
 [Peers added by hand](#peers-added-by-hand) ·
 [Peers that are called back](#peers-that-are-called-back) ·
 [Logs](#logs) · [Settings](#settings) · [The state of the program](#the-state-of-the-program)
@@ -141,6 +142,32 @@ ahead of the checks that run in the background. A paused torrent stays paused. W
 found `good`, the `extra` bytes after its end, and, for bytes that cannot be confirmed (`unsure`), the neighbouring files they
 depend on (`hangs_on`). With `cutExtra=true` a file that is good and longer than it should be loses the extra bytes; without it
 nothing on the disk changes. `POST torrents/stopRecheckFiles` with `hash` stops the check.
+
+### Files from links
+
+A link to a file that is no torrent downloads too. Programs such as Sonarr take every row they are given for a torrent, so these files are never in
+`torrents/info` or `sync/maindata`, and no call under `torrents/` is for them, except that stopping or starting `all` holds for them as well.
+
+`GET direct/list` returns them in the order of the list. Of a link only the host is told: the rest can hold a key.
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `name`, `host`, `folder`, `category`, `tags` | `id` looks like an info hash and is the download's in all these calls |
+| `state` | `downloading`, `retrying` (it failed and is asked for again by itself), `queued`, `paused`, `waiting_network`, `error` or `done` |
+| `stop_reason` | as [for a torrent](#fields-of-a-torrent): `user`, `pause_all`, `session`, `low_disk` or `queue` |
+| `error`, `retry` | why it stopped; or `in` how many seconds it is asked for again, after how many `tries`, and the `reason` |
+| `size`, `progress`, `eta` | null while the server does not say how large the file is; `progress` is from 0 to 1, `eta` in seconds |
+| `downloaded`, `speed`, `connections` | bytes on the disk, bytes a second, and how many connections bring it |
+| `resumes` | false: this server sends a file only whole, so after a pause it starts over |
+| `added_on`, `completion_on` | Unix time |
+
+| Call (all `POST`) | What it does |
+| --- | --- |
+| `direct/add` with `link` | opens the http(s) link, adds what it gives and returns its `id`. A `.torrent` or a magnet link behind it is added as a torrent, and `torrent` is true. `savepath` (a full path), `category`, `tags`, `stopped` and `autoTMM` are as in `torrents/add`. A link that gives nothing is refused with the reason (409) |
+| `direct/pause`, `direct/resume` with `ids` (or `all`) | `resume` also asks again for one that stopped with an error |
+| `direct/remove` with `ids` (or `all`) | takes them off the list, with `deleteFiles=true` the files too |
+| `direct/checkLink` with `id`, `link` | what another link would give for a file that is not whole yet, for one that expired. Changes nothing. `fits` is `fresh`, `same`, `unknown`, `other_date`, `other_version`, `other_size` or `only_whole`; `sure` says that nothing can be lost, `goes_on` that what is on the disk can stay |
+| `direct/useLink` with `id`, `link`, `seen` | goes on from that link. `seen` is the `fits` that was agreed to: when it is worse by now, nothing changes (409). `startOver=true` begins the file anew and throws away what is there |
 
 ### Folders and checks
 

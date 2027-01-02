@@ -18,6 +18,7 @@
 
 mod api;
 mod api_app;
+mod api_direct;
 mod api_extra;
 mod api_torrents;
 mod api_vpn;

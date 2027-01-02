@@ -45,6 +45,8 @@ items into the signed update file. -->
   move it into a folder beside the torrent's, with its folders kept, or delete it: to the Recycle Bin, or for good after a question, as you chose for removed torrents.
   After **Check files** of one torrent a note says by itself when there are such files. It is for torrents of many files in a folder of their own; files of
   your other torrents, links and system files are never offered, and nothing is ticked beforehand, because some of the files may be yours
+- Web API: files from links that are not torrents can be listed, added, paused, resumed and removed, and given a new link, with calls of their own (`direct/list`, `direct/add`
+  and others, in docs/WEB-API.md). Sonarr, Radarr and other programs for qBittorrent still see torrents only
 
 ## 2.9.5 — 2027-01-01
 

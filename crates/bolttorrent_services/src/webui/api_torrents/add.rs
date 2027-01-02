@@ -21,6 +21,9 @@ struct AddParams {
     top: Option<bool>,
     stop_condition: Option<StopCondition>,
     forced: bool,
+    /// A link that gives a file and no torrent is a direct download (issue #226). Only when it was asked for: to
+    /// Sonarr and the like such a link is one that failed.
+    takes_files: bool,
 }
 
 fn layout_from(ctx: &Ctx) -> Option<ContentLayout> {
@@ -77,29 +80,43 @@ pub(super) fn share_limits(ctx: &Ctx) -> Result<SeedLimits, ApiError> {
 /// Adds one source to Intake and applies the options the engine takes after adding.
 async fn add_one(state: Arc<AppState>, source: Source, p: AddParams) -> anyhow::Result<String> {
     let settings = state.engine.torrents_snapshot().settings.clone();
-    let hash = state
-        .engine
-        .add_request(AddRequest {
-            source,
-            kind: Kind::Intake,
-            folder: p.folder.clone(),
-            only_files: None,
-            start_paused: p.paused,
-            ratio_limit: settings.default_ratio_limit,
-            opts: AddOptions {
-                layout: p.layout,
-                auto_tmm: p.auto_tmm,
-                category: p.category.clone(),
-                stop_condition: p.stop_condition,
-                add_to_top: p.top,
-                sequential: p.sequential,
-                first_last_pieces: p.first_last,
-                skip_check: p.skip_check,
-                ..AddOptions::default()
-            },
-        })
-        .await?;
-    let t = row(&state, &hash)?;
+    // A torrent in automatic mode goes to its category's folder by itself, a file is told to.
+    let auto = p.auto_tmm.unwrap_or(settings.adding.auto_tmm);
+    let folder = match &p.category {
+        Some(c) if p.takes_files && auto => {
+            category_folder(&settings.categories, c, settings.adding.save_path.as_deref()).unwrap_or(p.folder)
+        }
+        _ => p.folder,
+    };
+    let request = AddRequest {
+        source,
+        kind: Kind::Intake,
+        folder,
+        only_files: None,
+        start_paused: p.paused,
+        ratio_limit: settings.default_ratio_limit,
+        opts: AddOptions {
+            layout: p.layout,
+            auto_tmm: p.auto_tmm,
+            category: p.category.clone(),
+            stop_condition: p.stop_condition,
+            add_to_top: p.top,
+            sequential: p.sequential,
+            first_last_pieces: p.first_last,
+            skip_check: p.skip_check,
+            ..AddOptions::default()
+        },
+    };
+    let hash = match p.takes_files {
+        true => state.engine.add_any(request).await?,
+        false => state.engine.add_request(request).await?,
+    };
+    let is_file = |t: &&TorrentRow| t.info_hash == hash && t.direct.is_some();
+    let file = state.engine.snapshot().torrents.iter().find(is_file).cloned();
+    let (is_torrent, t) = match file {
+        Some(file) => (false, file),
+        None => (true, row(&state, &hash)?),
+    };
     let mut tags = t.tags.clone();
     for g in &p.tags {
         if !tags.contains(g) {
@@ -117,13 +134,13 @@ async fn add_one(state: Arc<AppState>, source: Source, p: AddParams) -> anyhow::
             )
             .await?;
     }
-    if p.up.is_some() || p.down.is_some() {
+    if is_torrent && (p.up.is_some() || p.down.is_some()) {
         state
             .engine
             .set_torrent_limits(&hash, p.up, p.down, t.peer_limit)
             .await?;
     }
-    if let Some(share) = p.share {
+    if let Some(share) = p.share.filter(|_| is_torrent) {
         state.engine.set_share_limits(&hash, share).await?;
     }
     if p.forced {
@@ -132,20 +149,9 @@ async fn add_one(state: Arc<AppState>, source: Source, p: AddParams) -> anyhow::
     Ok(hash)
 }
 
-pub(super) async fn add(ctx: &mut Ctx<'_>) -> ApiResult {
+/// The options sent beside what is added.
+async fn params(ctx: &Ctx<'_>) -> Result<AddParams, ApiError> {
     let p = &ctx.p;
-    let urls: Vec<String> = p
-        .get("urls")
-        .unwrap_or("")
-        .lines()
-        .map(str::trim)
-        .filter(|u| !u.is_empty())
-        .map(str::to_owned)
-        .collect();
-    let uploads: Vec<Upload> = p.files.get("torrents").cloned().unwrap_or_default();
-    if urls.is_empty() && uploads.is_empty() {
-        return Err(bad("Missing required parameter: 'urls' or 'torrents'"));
-    }
     let category = match p.text("category") {
         Some(c) => Some(ensure_category(ctx.state, c).await?),
         None => None,
@@ -175,7 +181,7 @@ pub(super) async fn add(ctx: &mut Ctx<'_>) -> ApiResult {
         None
     };
     let settings = ctx.state.engine.torrents_snapshot().settings.clone();
-    let params = AddParams {
+    Ok(AddParams {
         folder,
         category,
         tags: tag_list(p.get("tags").unwrap_or("")),
@@ -204,7 +210,32 @@ pub(super) async fn add(ctx: &mut Ctx<'_>) -> ApiResult {
             _ => None,
         },
         forced: p.bool("forced").unwrap_or(false),
-    };
+        takes_files: p.bool("bolttorrent_files").unwrap_or(false),
+    })
+}
+
+/// Adds one link with the options sent beside it, whatever it gives, and waits for that (`direct/add`).
+pub(in crate::webui) async fn add_link(ctx: &Ctx<'_>, link: String) -> Result<String, ApiError> {
+    let params = AddParams { takes_files: true, ..params(ctx).await? };
+    remember_tags(ctx.state, &params.tags);
+    Ok(add_one(ctx.state.clone(), Source::Url(link), params).await?)
+}
+
+pub(super) async fn add(ctx: &mut Ctx<'_>) -> ApiResult {
+    let p = &ctx.p;
+    let urls: Vec<String> = p
+        .get("urls")
+        .unwrap_or("")
+        .lines()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let uploads: Vec<Upload> = p.files.get("torrents").cloned().unwrap_or_default();
+    if urls.is_empty() && uploads.is_empty() {
+        return Err(bad("Missing required parameter: 'urls' or 'torrents'"));
+    }
+    let params = params(ctx).await?;
     remember_tags(ctx.state, &params.tags);
 
     let (mut success, mut failure, mut pending) = (0u32, 0u32, 0u32);
