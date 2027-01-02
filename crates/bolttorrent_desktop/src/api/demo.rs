@@ -123,6 +123,8 @@ thread_local! {
     pub static FOLDERS_GONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The first of the files that are not part of a torrent stays where it is.
     pub static A_FILE_STAYS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The files asked about are gone from the disk for certain: others of the torrent are there.
+    pub static THESE_GONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]

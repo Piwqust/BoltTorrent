@@ -41,6 +41,8 @@ async fn left_by_295() -> World {
     w
 }
 
+const MAY_BE_AWAY: &str = "They may only be away";
+
 fn beside(w: &World) {
     fs::write(w.root().join("dl").join("another.mkv"), b"another").unwrap();
 }
@@ -118,6 +120,9 @@ async fn a_folder_that_went_is_no_drive_that_is_away() {
         }
         let asked = w.engine().file_deletion(&w.hash, vec![2]).await.unwrap();
         assert_eq!((asked.on_disk, &asked.not_there[..]), (0, &[2][..]), "noted: {noted}");
+        // The folder may have been renamed: that is asked, and nobody does it without.
+        assert!(asked.may_be_away, "noted: {noted}");
+        assert!(w.refused(&["c.bin"]).await.contains(MAY_BE_AWAY), "noted: {noted}");
         let done = w.engine().delete_files_told(&w.hash, asked).await.unwrap();
         assert_eq!((done.deleted, done.were_gone), (0, 1));
         assert_eq!(w.here(), [0; 3]);
@@ -145,10 +150,20 @@ async fn what_may_be_away_is_not_gone_with_the_folder() {
         };
         w.sh().edit_seed(&w.hash, change).await.unwrap();
     };
-    refused("an empty folder may be where a drive is mounted").await;
+    // On Windows a drive goes with its letter: what is left is a question for the torrent's person.
+    let by_mount = async |what: &str| {
+        if cfg!(windows) {
+            let asked = w.engine().file_deletion(&w.hash, vec![2]).await.unwrap();
+            assert!(asked.may_be_away && asked.on_disk == 0, "{what}: {asked:?}");
+            assert!(w.refused(&["c.bin"]).await.contains(MAY_BE_AWAY), "{what}");
+        } else {
+            refused(what).await;
+        }
+    };
+    by_mount("an empty folder may be where a drive is mounted").await;
     beside(&w);
     disk::MORE_DRIVES.lock().push(drive.clone());
-    refused("another disk has a root as well").await;
+    by_mount("another disk has a root as well").await;
     disk::MORE_DRIVES.lock().retain(|d| *d != drive);
     disk::MOUNTS.lock().push((drive.clone(), false));
     set(&|s| s.drive = Some(drive.clone().into())).await;
@@ -182,6 +197,159 @@ async fn a_power_cut_before_the_folder_goes() {
     assert!(!w.home().exists());
     assert_eq!(w.here(), [0; 3]);
     w.stands_empty().await;
+    w.close().await;
+}
+
+/// The same once the folder is gone, before the list has heard of it, and before the record of the deletion went.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_power_cut_after_the_folder_went() {
+    for step in [At::FolderWent, At::Counted] {
+        let mut w = without_c().await;
+        w.copy_at(step, |_| ());
+        w.delete(&["a.bin", "b.bin"]).await.unwrap();
+        w.power_cut().await;
+        assert!(!w.home().exists(), "{step:?}");
+        assert!(record::path_of(&w.root().join("state"), &w.hash).exists(), "{step:?}: the record waits for the list");
+        w.open().await;
+        assert_eq!(w.here(), [0; 3], "{step:?}");
+        w.stands_empty().await;
+        w.close().await;
+    }
+}
+
+/// The list cannot be saved at that moment: the record stays, and what is done with the torrent next finishes it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_list_that_cannot_be_saved_keeps_the_record() {
+    let mut w = without_c().await;
+    let list = w.root().join("state").join("seeds.json");
+    let at = list.clone();
+    HOOKS.lock().push((
+        w.hash.clone(),
+        Arc::new(move |step| {
+            if step == At::FolderWent {
+                // Nothing can take the place of a folder with a file in it.
+                fs::rename(&at, at.with_extension("aside")).unwrap();
+                fs::create_dir(&at).unwrap();
+                fs::write(at.join("in the way"), b"x").unwrap();
+            }
+        }),
+    ));
+    w.delete(&["a.bin", "b.bin"]).await.unwrap_err();
+    HOOKS.lock().retain(|(hash, _)| *hash != w.hash);
+    assert!(!w.home().exists() && record::path_of(&w.sh().data_dir, &w.hash).exists());
+    fs::remove_dir_all(&list).unwrap();
+    fs::rename(list.with_extension("aside"), &list).unwrap();
+    // Any command of the kind finishes it first.
+    let _ = w.engine().file_deletion(&w.hash, vec![2]).await;
+    assert_eq!(w.here(), [0; 3]);
+    w.no_record();
+    w.close().await;
+}
+
+/// Cut off before the folder went, and its person renamed it meanwhile: what is in it is not taken for gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_renamed_after_a_power_cut_did_not_go() {
+    let mut w = World::new(PACK).await;
+    w.tick_files(&[]).await;
+    w.copy_at(At::ListSaved, |_| ());
+    w.delete(&["a.bin", "b.bin"]).await.unwrap();
+    w.power_cut().await;
+    fs::rename(w.home(), w.root().join("dl").join("Pack seen")).unwrap();
+    w.open().await;
+    assert_eq!(w.here()[2], 9000);
+    w.stands_empty().await;
+    w.close().await;
+}
+
+/// Files that were only away: another disk stood in their place, or their folder was renamed. Nothing is noted without
+/// a yes to just that, and after such a yes they are not lost when they come back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_may_be_away_is_asked_about() {
+    for renamed in [false, true] {
+        let mut w = World::new(PACK).await;
+        w.tick_files(&[]).await;
+        let (home, seen) = (w.home(), w.root().join("dl").join("Pack seen"));
+        let (these, rels): (Vec<usize>, &[&str]) = if renamed {
+            assert_eq!(w.delete(&["a.bin", "b.bin"]).await.unwrap().deleted, 2);
+            (vec![2], &["c.bin"])
+        } else {
+            (vec![0, 1, 2], &["a.bin", "b.bin", "c.bin"])
+        };
+        fs::rename(&home, &seen).unwrap();
+        if !renamed {
+            fs::create_dir(&home).unwrap();
+            fs::write(home.join("of another disk.txt"), b"x").unwrap();
+        }
+        let asked = w.engine().file_deletion(&w.hash, these.clone()).await.unwrap();
+        assert!(asked.may_be_away && asked.on_disk == 0, "{asked:?}");
+        assert!(w.refused(rels).await.contains(MAY_BE_AWAY));
+        let certain = FileDeletion { may_be_away: false, ..asked.clone() };
+        let error = w.engine().delete_files_told(&w.hash, certain).await.unwrap_err();
+        assert!(format!("{error:#}").contains(MAY_BE_AWAY), "{error:#}");
+        assert!(w.here()[2] == 9000);
+
+        let done = w.engine().delete_files_told(&w.hash, asked).await.unwrap();
+        assert_eq!(done.were_gone as usize, these.len());
+        let _ = fs::remove_dir_all(&home);
+        fs::rename(&seen, &home).unwrap();
+        w.tick_files(&["c.bin"]).await;
+        assert!(w.have().await[3], "read from the disk");
+        assert!(w.settle().await.stats().finished || w.here()[2] > 0);
+        w.whole(rels);
+        // Those that still count as deleted stay when the torrent goes with its files, and that is said.
+        let error = w.engine().remove(&w.hash, true).await;
+        if renamed {
+            error.unwrap();
+        } else {
+            let error = format!("{:#}", error.unwrap_err());
+            assert!(error.contains("It counted as deleted, so it was left as it is"), "{error}");
+            assert!(w.home().join("a.bin").exists() && w.home().join("b.bin").exists());
+        }
+        assert!(!w.home().join("c.bin").exists());
+        w.close().await;
+    }
+}
+
+/// One other file of the torrent in the folder, or a drive that was noted and is mounted: then it is certain.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_is_seen_to_be_gone_needs_no_question() {
+    let mut w = World::new(PACK).await;
+    w.tick_files(&[]).await;
+    fs::remove_file(w.home().join("a.bin")).unwrap();
+    fs::remove_file(w.home().join("b.bin")).unwrap();
+    assert!(!w.engine().file_deletion(&w.hash, vec![0, 1]).await.unwrap().may_be_away, "c.bin is there");
+    fs::remove_file(w.home().join("c.bin")).unwrap();
+    let drive = w.root().join("dl");
+    for noted in [false, true] {
+        if noted {
+            disk::MOUNTS.lock().push((drive.clone(), true));
+            w.sh().edit_seed(&w.hash, |s| {
+                s.drive = Some(drive.clone().into());
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+        assert_eq!(w.engine().file_deletion(&w.hash, vec![0, 1]).await.unwrap().may_be_away, !noted);
+    }
+    disk::MOUNTS.lock().retain(|(d, _)| *d != drive);
+    w.close().await;
+}
+
+/// Somebody else ticked one between the question and the yes: it is wanted, and stays as it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_that_was_ticked_since_is_not_marked() {
+    let mut w = World::new(PACK).await;
+    w.tick_files(&["c.bin"]).await;
+    w.settle().await;
+    let asked = w.engine().file_deletion(&w.hash, vec![0, 1]).await.unwrap();
+    assert!(asked.chosen.is_empty());
+    w.tick_files(&["a.bin", "c.bin"]).await;
+    w.settle().await;
+    let error = w.engine().delete_files_told(&w.hash, asked).await.unwrap_err();
+    assert!(format!("{error:#}").contains("The choice of files changed meanwhile"), "{error:#}");
+    assert_eq!(w.seed().only_files, Some(vec![0, 2]));
+    w.whole(&["a.bin", "b.bin", "c.bin"]);
     w.close().await;
 }
 

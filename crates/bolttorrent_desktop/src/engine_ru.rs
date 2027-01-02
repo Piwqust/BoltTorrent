@@ -1107,6 +1107,15 @@ const SAYS: &[(&str, &str)] = &[
         "It is not certain that everything in {} came from this torrent, so it may be a file of yours. Delete it by hand if you do not need it",
         "Не всё, что лежит в {}, точно скачано этой раздачей: возможно, это ваш файл. Если он не нужен, удалите его сами",
     ),
+    (
+        "None of the torrent's files was found in {}. They may only be away, with a drive or in a folder that was renamed",
+        "В {} не нашлось ни одного файла раздачи. Возможно, они просто в другом месте: на другом диске или в переименованной папке",
+    ),
+    ("The choice of files changed meanwhile. Try again", "Выбор файлов за это время изменился. Попробуйте снова"),
+    (
+        "It counted as deleted, so it was left as it is. Delete it by hand if you do not need it",
+        "Он числился удалённым, поэтому его не тронули. Если он не нужен, удалите его сами",
+    ),
     ("{} is a file of \"{}\" too", "{} нужен ещё и раздаче «{}»"),
     ("{} is a file of \"{}\" now", "{} теперь принадлежит раздаче «{}»"),
     ("{} is not a plain file", "{} — не обычный файл"),

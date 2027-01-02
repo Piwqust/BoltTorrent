@@ -66,6 +66,9 @@ pub(super) struct Deletion {
     pub originals: Vec<PathBuf>,
     /// Its files that have another name than the list says (`Shared::files_with_wrong_names`).
     pub renamed: Vec<PathBuf>,
+    /// Where files would be that count as deleted (`Seed::deleted_files`), when no other torrent has one of them: what is
+    /// there stays, and that is told.
+    pub counted_deleted: Vec<PathBuf>,
 }
 
 impl Deletion {
@@ -93,14 +96,25 @@ impl Deletion {
             .collect();
         let of_deleted: Vec<PathBuf> = files.extract_if(.., |p| small.contains(p)).collect();
         adding::delete(&of_deleted);
-        let kept = pace.delete(&files, self.mode, self.attended);
+        let mut total = files.len();
+        let mut kept = pace.delete(&files, self.mode, self.attended);
+        // One that counts as deleted and is there: it came back, with its drive perhaps, or is another by that name.
+        for own in &self.counted_deleted {
+            for path in crate::disk::names_of(own, &self.meta.endings).into_iter().filter(|p| p.is_file()) {
+                kept.push(adding::Kept { path, why: CAME_BACK.to_owned() });
+                total += 1;
+            }
+        }
         for dir in dirs {
             // Fails on a folder that still holds something: it stays.
             let _ = std::fs::remove_dir(dir);
         }
-        (kept, files.len())
+        (kept, total)
     }
 }
+
+/// Why a file stays when its torrent is removed with its files.
+const CAME_BACK: &str = "It counted as deleted, so it was left as it is. Delete it by hand if you do not need it";
 
 /// A map of `pieces` pieces with every one set, as a `.bitv` keeps it.
 fn every_piece(pieces: u32) -> Box<[u8]> {

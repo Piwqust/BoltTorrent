@@ -173,7 +173,7 @@ mod tests {
                 })
                 .collect(),
         );
-        // A folder's facts: the sums of its ticked files, as `Ticked` adds them up.
+        // A folder's facts: the sums of its ticked files, as `Ticked` adds them up; the size of all when none is.
         let dir = |d: &Node| {
             let mut f = Facts::default();
             let (mut have, mut ticked) = (0, false);
@@ -186,6 +186,9 @@ mod tests {
                     f.left += x.left;
                     f.priority = f.priority.max(x.priority);
                 }
+            }
+            if !ticked {
+                f.size = d.all().iter().map(|t| at[&t.index].length).sum();
             }
             f.done = (ticked && f.size > 0).then(|| have as f64 / f.size as f64);
             f
@@ -237,8 +240,8 @@ mod tests {
             sorted(by(FileKey::Size, true), &[]),
             ["Subs/", "Extras/", "e2.mkv", "sample.mkv", "e10.mkv", "en.srt", "b.txt", "a.txt"]
         );
-        // A folder with nothing ticked weighs nothing.
-        assert_eq!(sorted(by(FileKey::Size, false), &[2, 3])[..2], ["Subs/", "Extras/"]);
+        // A folder with nothing ticked weighs as much as all its files.
+        assert_eq!(sorted(by(FileKey::Size, false), &[2, 3])[..2], ["Extras/", "Subs/"]);
     }
 
     #[test]

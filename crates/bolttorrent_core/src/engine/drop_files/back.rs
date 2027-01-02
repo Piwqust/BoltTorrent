@@ -243,6 +243,7 @@ impl Shared {
             anyhow::bail!("{} is a file of \"{name}\" now", path.display());
         }
         let record = Record {
+            emptied: BTreeSet::new(),
             hash: hash.to_owned(),
             home: seed.folder.clone(),
             files: own

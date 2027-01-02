@@ -54,7 +54,7 @@ impl World {
     }
 
     /// Every file is as it was before.
-    fn whole(&self, rels: &[&str]) {
+    pub(super) fn whole(&self, rels: &[&str]) {
         for rel in rels {
             assert!(fs::read(self.home().join(rel)).unwrap() == self.data(rel), "{rel}");
         }

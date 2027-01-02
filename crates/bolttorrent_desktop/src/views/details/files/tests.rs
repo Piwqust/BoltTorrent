@@ -234,9 +234,14 @@ fn what_is_not_ticked_says_what_is_on_the_disk() {
     assert_eq!(none[extras].progress(false), Progress::Kept(0.5));
     assert_eq!((none[extras].shown_size(), none[extras].facts().done), (400, Some(0.5)));
     assert_eq!((none[extras].facts().priority, none[extras].facts().left), (0, 0));
-    assert_eq!((none[subs].progress(false), none[subs].shown_size()), (Progress::Skipped, 0));
+    assert_eq!((none[subs].progress(false), none[subs].shown_size()), (Progress::Skipped, 400), "no jump");
     assert_eq!(none[subs].facts().done, None);
     assert_eq!(none[&t.top.id].progress(false), Progress::Kept(0.25));
+    // The check has passed one of them and not the other: a share would begin too low.
+    let waits = |i: u32| Some((200, 200, false, (i == 1).then_some(FileCheck::Waiting), if i == 1 { 0 } else { 200 }));
+    let mut checked = HashMap::new();
+    FileTree::add_up(&t.top, &waits, &BTreeSet::new(), &mut checked);
+    assert_eq!((checked[extras].progress(false), checked[extras].facts().done), (Progress::Skipped, None));
     // With one ticked a folder's line is about what is ticked, as ever.
     let one = sums(&[1]);
     assert_eq!((one[extras].progress(true), one[extras].shown_size()), (Progress::Part(0.), 200));

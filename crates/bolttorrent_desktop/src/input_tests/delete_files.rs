@@ -10,7 +10,7 @@ use super::{
     open,
 };
 use crate::{
-    api::{FileRow, Kind, StateName, Torrent, demo::FOLDERS_GONE},
+    api::{FileRow, Kind, StateName, Torrent, demo::{FOLDERS_GONE, THESE_GONE}},
     i18n::Lang,
     model::{DetailsTab, PaneTab, ToastTone},
     prefs::Look,
@@ -314,10 +314,10 @@ fn unticked_files_that_are_not_there_are_told_of(cx: &mut TestAppContext) {
             }
             w.click_at("dt-apply");
             w.tick_until("the button comes", |w| w.drawn("dt-delete-unticked"));
-            FOLDERS_GONE.set(true);
+            THESE_GONE.set(true);
             w.click_at("dt-delete-unticked");
             let text = said(&mut w, ToastTone::Ok);
-            FOLDERS_GONE.set(false);
+            THESE_GONE.set(false);
             let one = "Nothing of “02 — part 2.mkv” is on the disk";
             assert_eq!(text, if several { "Nothing of the unticked files is left on the disk" } else { one }, "{look:?}");
             assert!(w.read(|m| m.win.confirm.is_none()), "{look:?}: nothing to ask");
@@ -326,6 +326,57 @@ fn unticked_files_that_are_not_there_are_told_of(cx: &mut TestAppContext) {
             w.tick_until("there is nothing to offer any more", |w| !w.drawn("dt-delete-unticked"));
         }
     }
+}
+
+/// Nor is any other file of the torrent there: they may only be away, so nothing is done without a yes, and that is for
+/// good only then.
+#[gpui_kit::test]
+fn unticked_files_that_may_be_away_are_asked_about(cx: &mut TestAppContext) {
+    let _lang = crate::i18n::own_lang();
+    for (look, lang) in [(Look::Classic, Lang::En), (Look::Tablo, Lang::Ru)] {
+        crate::i18n::set_lang(lang);
+        let mut w = open(cx, look);
+        let hash = files_of(&mut w, look, sintel);
+        tick(&mut w, 1);
+        tick(&mut w, 2);
+        w.click_at("dt-apply");
+        w.tick_until("the button comes", |w| w.drawn("dt-delete-unticked"));
+        FOLDERS_GONE.set(true);
+        let ask = |w: &mut Win| {
+            w.click_at("dt-delete-unticked");
+            assert_eq!(asked(w), if lang == Lang::En { "Not found: 2 files" } else { "Не найдено: 2 файла" }, "{look:?}");
+        };
+        ask(&mut w);
+        w.click_at("confirm-cancel");
+        w.frames(2);
+        assert_eq!(skipped(&mut w, &hash).1, Vec::<u32>::new(), "{look:?}: nothing without a yes");
+        ask(&mut w);
+        w.click_at("confirm-ok");
+        said(&mut w, ToastTone::Ok);
+        FOLDERS_GONE.set(false);
+        assert_eq!(skipped(&mut w, &hash), (vec![1, 2], vec![1, 2]), "{look:?}");
+    }
+    crate::i18n::set_lang(Lang::En);
+}
+
+/// One that is ticked again, and not applied yet, is wanted: its menu asks.
+#[gpui_kit::test]
+fn a_tick_that_waits_for_apply_counts(cx: &mut TestAppContext) {
+    let _lang = crate::i18n::own_lang();
+    crate::i18n::set_lang(Lang::En);
+    let mut w = open(cx, Look::Classic);
+    let hash = files_of(&mut w, Look::Classic, sintel);
+    tick(&mut w, 1);
+    w.click_at("dt-apply");
+    w.tick_until("applied", |w| !w.drawn("dt-apply"));
+    tick(&mut w, 1);
+    THESE_GONE.set(true);
+    right_click(&mut w, "ft-line-1");
+    w.click_at("file-menu-delete");
+    assert_eq!(asked(&mut w), "“02 — part 2.mkv” is not on the disk");
+    w.click_at("confirm-cancel");
+    THESE_GONE.set(false);
+    assert_eq!(skipped(&mut w, &hash).1, Vec::<u32>::new());
 }
 
 /// Issue #217: an unticked file says how much of it is on the disk, until it is deleted.
@@ -359,18 +410,18 @@ fn files_that_are_not_there_are_only_marked(cx: &mut TestAppContext) {
             assert_eq!(asked(w), "“02 — part 2.mkv” is not on the disk", "{look:?}");
         };
         // It comes back while the question stands open: a yes to marking it deletes nothing.
-        FOLDERS_GONE.set(true);
+        THESE_GONE.set(true);
         ask(&mut w);
-        FOLDERS_GONE.set(false);
+        THESE_GONE.set(false);
         w.click_at("confirm-ok");
         assert!(said(&mut w, ToastTone::Error).contains("changed meanwhile"), "{look:?}");
         assert_eq!(skipped(&mut w, &hash).1, Vec::<u32>::new(), "{look:?}");
-        FOLDERS_GONE.set(true);
+        THESE_GONE.set(true);
         ask(&mut w);
         assert!(w.read(|m| !m.win.confirm.as_ref().unwrap().danger), "nothing is lost by it");
         w.click_at("confirm-ok");
         assert_eq!(said(&mut w, ToastTone::Ok), "Marked as deleted: 1 file", "{look:?}");
-        FOLDERS_GONE.set(false);
+        THESE_GONE.set(false);
         assert_eq!(skipped(&mut w, &hash), (vec![1], vec![1]), "{look:?}");
         w.tick_until("there is nothing to offer", |w| !w.drawn("dt-delete-unticked"));
     }

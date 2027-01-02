@@ -88,13 +88,19 @@ impl State {
         let none_chosen = !(0..t.files.len() as u32).any(|i| t.chosen(i) && !asked.contains(&i));
         let is_there = |i: &u32| rows[*i as usize].have_bytes > 0;
         #[cfg(test)]
-        let is_there = |i: &u32| is_there(i) && !super::FOLDERS_GONE.get();
+        let is_there = |i: &u32| is_there(i) && !super::FOLDERS_GONE.get() && !super::THESE_GONE.get();
+        #[cfg(test)]
+        let may_be_away = super::FOLDERS_GONE.get();
+        #[cfg(not(test))]
+        let may_be_away = false;
         let not_there: Vec<usize> = files.iter().filter(|i| !is_there(i)).map(|i| *i as usize).collect();
         let on_disk = files.len() - not_there.len();
         let sum = |of: fn(&FileRow) -> u64| files.iter().map(|i| of(&rows[*i as usize])).sum();
         let (bytes, have): (u64, u64) = (sum(|f| f.length), sum(|f| f.have_bytes));
         let kept_bytes = if files.len() > 1 && !none_chosen { (3 << 20).min(have / 2) } else { 0 };
         Ok(FileDeletion {
+            may_be_away,
+            chosen: files.iter().filter(|i| t.chosen(**i)).map(|i| *i as usize).collect(),
             files: files.into_iter().map(|i| i as usize).collect(),
             bytes,
             on_disk: on_disk as u32,
