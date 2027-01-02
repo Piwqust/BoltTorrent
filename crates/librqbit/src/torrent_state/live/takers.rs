@@ -101,7 +101,7 @@ impl Watch {
 fn tells_seeds(client: Option<&str>) -> bool {
     client.is_some_and(|name| {
         let name = name.to_lowercase();
-        !["rqbit", "bolttorrent", "bolttorrent"].iter().any(|quiet| name.contains(quiet))
+        !["rqbit", "bolttorrent"].iter().any(|quiet| name.contains(quiet))
     })
 }
 
@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn programs_that_keep_quiet_to_seeds_are_known() {
-        for quiet in [None, Some("rqbit 8.1.1"), Some("BoltTorrent/2.9.5"), Some("BoltTorrent 1.0.0")] {
+        for quiet in [None, Some("rqbit 8.1.1"), Some("BoltTorrent/2.9.5")] {
             assert!(!tells_seeds(quiet), "{quiet:?}");
         }
         assert!(tells_seeds(Some("qBittorrent/5.1.2")) && tells_seeds(Some("XX 1.0.0")));
