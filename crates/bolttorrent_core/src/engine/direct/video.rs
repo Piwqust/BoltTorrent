@@ -11,7 +11,7 @@
 
 use tokio::io::AsyncReadExt as _;
 
-use super::*;
+use super::{super::downloads_into::DownloadFolders, *};
 use crate::{
     child::{self, EmptyFolder, Tail},
     netx::{HttpUser, http_route},
@@ -226,6 +226,8 @@ enum Ended {
     /// The limit or the way out is another one now: it is started again with that and goes on, or says why not.
     Limit,
     Badly(String),
+    /// It may not go on.
+    Refused(&'static str),
 }
 
 impl Shared {
@@ -249,6 +251,17 @@ impl Shared {
         self.directs.tools.lock().clone().unwrap_or_default()
     }
 
+    /// Neither program lies where downloads go; else why it may not run.
+    fn stand_apart(tools: &VideoTools, into: &DownloadFolders<'_>) -> Result<(), &'static str> {
+        if tools.program.as_ref().is_some_and(|p| into.are_beside(p)) {
+            return Err(video::YTDLP_AMONG);
+        }
+        if tools.joins.as_ref().is_some_and(|p| into.are_beside(p)) {
+            return Err(video::FFMPEG_AMONG);
+        }
+        Ok(())
+    }
+
     /// yt-dlp, asked for `url`, with an empty folder of ours as its current one; that goes after the program has ended.
     /// `to`: where what it brings goes.
     async fn start_ytdlp(
@@ -264,9 +277,8 @@ impl Shared {
         // Each time: another folder may have been chosen since they were looked at.
         let env = off_workers(|| {
             let into = self.downloads_into();
-            ensure!(!into.are_beside(program), video::YTDLP_AMONG);
-            ensure!(!tools.joins.as_ref().is_some_and(|p| into.are_beside(p)), video::FFMPEG_AMONG);
-            Ok(video::environment(tools, way, to, |path| into.out_of(path)))
+            Self::stand_apart(tools, &into).map_err(anyhow::Error::msg)?;
+            anyhow::Ok(video::environment(tools, way, to, |path| into.out_of(path)))
         })?;
         let place = tokio::task::spawn_blocking(move || EmptyFolder::new(&data)).await?;
         let place = place.context("Could not start yt-dlp")?;
@@ -394,6 +406,7 @@ impl Shared {
                 Ended::Well => return Ok(Got::Whole),
                 Ended::Stopped => return Ok(Got::Stopped),
                 Ended::Limit => {}
+                Ended::Refused(why) => return Err(Failed::for_good(why)),
                 Ended::Badly(said) => {
                     let (why, again) = video::why(&said, &d.url);
                     // Where nothing came, nothing is left behind either: only an empty one goes.
@@ -426,6 +439,7 @@ impl Shared {
         if stop.is_cancelled() || gone.is_cancelled() {
             return Ok(Ended::Stopped);
         }
+        let mut folders = self.folders_said();
         let started = self.start_ytdlp(&tools, &way, args, url, Some(dir)).await;
         let (mut child, family, _place) = started.map_err(|e| Failed::for_good(format!("{e:#}")))?;
         now.connections.store(1, Ordering::Relaxed);
@@ -450,6 +464,22 @@ impl Shared {
                     // The session ends with the way it goes, but that can be put off (`held_restarts`).
                     if self.video_way().ok().as_ref() != Some(&way) {
                         break Ended::Limit;
+                    }
+                    // ffmpeg comes last, perhaps hours from now: downloads may go into its folder by then.
+                    let said = self.folders_said();
+                    if said != folders {
+                        folders = said;
+                        let (sh, tools) = (self.clone(), tools.clone());
+                        let asked = tokio::task::spawn_blocking(move || Self::stand_apart(&tools, &sh.downloads_into()));
+                        // The disk may take its time, and a pause does not wait for it.
+                        tokio::select! {
+                            biased;
+                            _ = stop.cancelled() => break Ended::Stopped,
+                            _ = gone.cancelled() => break Ended::Stopped,
+                            answer = asked => if let Ok(Err(why)) = answer {
+                                break Ended::Refused(why);
+                            }
+                        }
                     }
                     self.count_video(id, pick, dir, now, &totals).await;
                     if saved.elapsed() >= FLUSH_EVERY {
@@ -555,6 +585,10 @@ mod tests {
         }))
         .unwrap();
         d.video = Some(VideoPick::default());
+        // What an older version leaves of one: no video and, from the first builds, no ending.
+        let left = Direct { video: None, ..d.clone() };
+        assert_eq!((left.part(), d.part()), (None, None));
+        assert!(crate::disk::validate_incomplete_suffix("").is_err(), "an ordinary one always has an ending");
         for none in ["", ".", ".!qB", ".video-parts", "..\\0123456789abcdef.video-parts"] {
             d.ending = none.into();
             assert_eq!(d.part(), None, "{none}");

@@ -5,12 +5,19 @@
 use super::{paths::names_in, *};
 use crate::category::DownloadPath;
 
-/// What the list and the settings say now.
-pub(super) struct DownloadFolders<'a> {
-    sh: &'a Shared,
+/// What the list and the settings say, as they say it. Equal ones need no second look at the disk.
+#[derive(Default, PartialEq)]
+pub(super) struct FoldersSaid {
     /// Anything that is downloaded may land right in these.
     whole: HashSet<PathBuf>,
     /// The torrents by the folders their files are rooted in: which of the folders below have files the torrent says.
+    of_torrents: HashMap<PathBuf, Vec<String>>,
+}
+
+/// The same with where the links of each folder lead.
+pub(super) struct DownloadFolders<'a> {
+    sh: &'a Shared,
+    whole: HashSet<PathBuf>,
     roots: Vec<(PathBuf, String)>,
 }
 
@@ -19,8 +26,8 @@ fn key_of(path: &Path) -> PathBuf {
 }
 
 impl Shared {
-    /// Asks the disk once for each folder there is, for where its links lead.
-    pub(super) fn downloads_into(&self) -> DownloadFolders<'_> {
+    /// Asks no disk.
+    pub(super) fn folders_said(&self) -> FoldersSaid {
         let mut whole: HashSet<PathBuf> = self.directs.folders().into_iter().collect();
         let mut of_torrents: HashMap<PathBuf, Vec<String>> = HashMap::new();
         {
@@ -29,20 +36,30 @@ impl Shared {
             whole.extend([&s.adding.save_path, &s.incomplete_folder, &s.move_completed_to].into_iter().flatten().cloned());
             whole.extend(s.adding.watch.iter().filter_map(|w| w.save_path.clone()));
             for c in &s.categories {
-                whole.extend(c.folder.clone());
+                // One inside another has a folder in that of the other.
+                whole.extend(crate::adding::category_folder(&s.categories, &c.name, None));
                 if let DownloadPath::Folder(own) = &c.rules.download_path {
                     whole.insert(own.clone());
                 }
             }
             for seed in &store.seeds {
-                for folder in std::iter::once(&seed.folder).chain(seed.split.as_ref().map(|s| &s.folder)) {
-                    of_torrents.entry(folder.clone()).or_default().push(seed.info_hash.clone());
+                // Where its files are, those it keeps apart, and where all of them go once it is done.
+                let goes = seed.final_folder.as_ref().map(|base| [seed.content_in(true, base), seed.content_in(false, base)]);
+                let folders = std::iter::once(seed.folder.clone()).chain(seed.split.as_ref().map(|s| s.folder.clone()));
+                for folder in folders.chain(goes.into_iter().flatten()).collect::<HashSet<_>>() {
+                    of_torrents.entry(folder).or_default().push(seed.info_hash.clone());
                 }
             }
         }
         for (hash, folder) in self.moving.lock().iter() {
             of_torrents.entry(folder.clone()).or_default().push(hash.clone());
         }
+        FoldersSaid { whole, of_torrents }
+    }
+
+    /// Asks the disk once for each folder there is, for where its links lead.
+    pub(super) fn downloads_into(&self) -> DownloadFolders<'_> {
+        let FoldersSaid { whole, of_torrents } = self.folders_said();
         let roots = of_torrents.into_iter().flat_map(|(folder, hashes)| {
             let key = key_of(&folder);
             hashes.into_iter().map(move |hash| (key.clone(), hash))
@@ -55,15 +72,29 @@ impl DownloadFolders<'_> {
     /// Downloads go right into `folder`.
     pub(super) fn have(&self, folder: &Path) -> bool {
         let key = key_of(folder);
-        self.whole.contains(&key)
-            || self.roots.iter().filter(|(root, _)| key.starts_with(root)).any(|(root, hash)| {
-                let meta = self.sh.metainfo(hash).or_else(|_| {
-                    let seed = self.sh.seed(hash)?;
-                    read_seed_metainfo(&seed).map(|(_, meta)| Arc::new(meta))
-                });
-                // Where its files are not known, everything in its folder counts as its.
-                meta.map_or(true, |meta| names_in(root, &meta).any(|file| file.parent() == Some(&key)))
-            })
+        self.whole.contains(&key) || self.files_in(&key, |parent| parent == key)
+    }
+
+    /// Or anywhere below it.
+    fn have_below(&self, folder: &Path) -> bool {
+        let key = key_of(folder);
+        self.whole.iter().chain(self.roots.iter().map(|(root, _)| root)).any(|f| f.starts_with(&key))
+            || self.files_in(&key, |parent| parent.starts_with(&key))
+    }
+
+    /// A torrent rooted in `key` or over it has a file in a folder that `fits`.
+    fn files_in(&self, key: &Path, fits: impl Fn(&Path) -> bool) -> bool {
+        self.roots.iter().filter(|(root, _)| key.starts_with(root)).any(|(root, hash)| {
+            let meta = self.sh.metainfo(hash).or_else(|_| {
+                let seed = self.sh.seed(hash)?;
+                read_seed_metainfo(&seed).map(|(_, meta)| Arc::new(meta))
+            });
+            match meta {
+                Ok(meta) => names_in(root, &meta).any(|file| file.parent().is_some_and(&fits)),
+                // Where its files are not known, they are right in its folder: a whole drive below it is not theirs.
+                Err(_) => root == key,
+            }
+        })
     }
 
     /// They go beside `program`: where it is called and where that leads to, and into the folder a packed program keeps
@@ -71,7 +102,7 @@ impl DownloadFolders<'_> {
     pub(super) fn are_beside(&self, program: &Path) -> bool {
         let real = program.canonicalize().ok();
         let folders = [Some(program), real.as_deref()].into_iter().flatten().filter_map(Path::parent);
-        folders.into_iter().any(|f| self.have(f) || self.have(&f.join("_internal")))
+        folders.into_iter().any(|f| self.have(f) || self.have_below(&f.join("_internal")))
     }
 
     /// `path`, the variable, without them and without places that depend on where one stands.
@@ -141,9 +172,27 @@ mod tests {
             assert!(beside(into), "{into}");
             assert!(!beside(&format!("{into}/tools")), "a folder of its own in there is its own");
         }
+        // Where one goes when it is done.
+        assert!(!beside("done/m") && !beside("done"));
+        engine.shared.store.lock().seeds[0].final_folder = Some(root.join("done"));
+        assert!(beside("done/m") && !beside("done"));
+        engine.shared.store.lock().seeds[1].final_folder = Some(root.join("done"));
+        assert!(beside("done"));
         // What a packed program keeps beside itself.
         engine.shared.store.lock().settings.categories[0].folder = Some(root.join("tools/_internal"));
         assert!(beside("tools") && !beside("tool"));
+        engine.shared.store.lock().settings.categories[0].folder = Some(root.join("tools/_internal/PIL/more"));
+        assert!(beside("tools") && !beside("tools/_internal"));
+        // A category inside another one has a folder in that one's.
+        engine.shared.store.lock().settings.categories = vec![crate::store::Category::new("A", Some(root.join("a"))), crate::store::Category::new("A/B", None)];
+        assert!(beside("a") && beside("a/B") && !beside("a/C"));
+        // A torrent whose files nobody can tell: its own folder counts, and not all that is below.
+        {
+            let mut store = engine.shared.store.lock();
+            let lost = Seed { folder: root.join("drive"), info_hash: "ab".repeat(20), torrent_file: root.join("gone"), final_folder: None, ..store.seeds[0].clone() };
+            store.seeds.push(lost);
+        }
+        assert!(beside("drive") && !beside("drive/tools/yt-dlp"));
         if cfg!(any(windows, target_os = "macos")) {
             assert!(beside("NEW") && beside("new/../New"));
         }
