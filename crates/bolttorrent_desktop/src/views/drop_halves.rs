@@ -70,7 +70,8 @@ impl Over {
         if !m.modal_open() {
             return Over::Window;
         }
-        if m.win.locked || m.dialogs.picking_look || m.dialogs.palette_open || m.remote_on_top() {
+        let far = m.remote_on_top() || m.dialogs.server_add.is_some();
+        if m.win.locked || m.dialogs.picking_look || m.dialogs.palette_open || far {
             return Over::Other;
         }
         match &m.adding.gate {
@@ -119,7 +120,7 @@ impl FileDrag {
     }
 
     /// Whether the left half takes it.
-    fn downloads(&self) -> bool {
+    pub fn downloads(&self) -> bool {
         matches!(self, FileDrag::Torrents(_))
     }
 
@@ -231,6 +232,11 @@ impl DropHalves {
         self.drag.as_ref().is_some_and(|(paths, _)| paths.iter().any(|p| like(p)))
     }
 
+    /// Torrents are over the window.
+    pub fn downloads(&self) -> bool {
+        self.drag.as_ref().is_some_and(|(_, drag)| drag.downloads())
+    }
+
     /// What these files are, let go: read when they came in. The halves go.
     pub fn let_go(&mut self, paths: &ExternalPaths) -> FileDrag {
         match std::mem::take(self).drag {
@@ -262,7 +268,9 @@ impl DropHalves {
             .cover()
             .occlude();
         let vpn = drag.vpn().is_some();
-        if over == Over::Other || over == Over::Settings && !vpn {
+        // The caller says which server they go to.
+        let far = over == Over::Window && drag.downloads() && model.read(cx).main.server.is_some();
+        if far || over == Over::Other || over == Over::Settings && !vpn {
             return Some(layer);
         }
         let (drag, left) = (drag.clone(), self.left);

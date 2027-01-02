@@ -48,6 +48,16 @@ pub fn tell_let_go(m: &mut AppModel) {
         };
         m.tell(&text);
     }
+    // The next BoltTorrent is told what was not sent, one that is started later is not.
+    let unsent = m.main.unsent.len();
+    if let Some(server) = m.main.server.as_ref().filter(|_| unsent > 0 && !m.win.makes_way) {
+        m.tell(&Lf!(
+            "BoltTorrent was closed before {torrents} could be sent to “{server}”. Add again what you still need.",
+            "BoltTorrent закрыт, а на «{server}» не отправлено: {torrents}. Что ещё нужно, добавьте снова.",
+            server = server.name,
+            torrents = count(unsent as u64, ["torrent", "torrents"], ["торрент", "торрента", "торрентов"]),
+        ));
+    }
     let text = match std::mem::take(&mut m.adding.sought).as_slice() {
         [] => return,
         [one] => Lf!(
@@ -76,6 +86,9 @@ enum Was {
 /// Adds every source to Intake, one after another, and says how it went: in the window, or in a
 /// notification while nobody sees it there (a link clicked in the browser).
 pub fn add_now(m: &mut AppModel, sources: Vec<Source>, cx: &mut Context<AppModel>) {
+    if m.goes_to_server(Kind::Intake, &sources, cx) {
+        return;
+    }
     let b = m.backend();
     let outside = m.adding.outside;
     let folder = m

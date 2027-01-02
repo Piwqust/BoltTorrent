@@ -262,6 +262,9 @@ impl Glass {
         let mode = start.mode;
         self.w.update_model(|m, cx| {
             m.close_all_dialogs(cx);
+            (m.main.after, m.main.form) = (None, false);
+            m.main.unsent.clear();
+            m.set_main_server(None, cx);
             m.close_stats(cx);
             m.panes.drawer = None;
             m.dialogs.picking_look = false;

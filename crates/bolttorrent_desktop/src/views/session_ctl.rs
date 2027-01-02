@@ -187,6 +187,7 @@ pub fn set_locked(m: &mut AppModel, locked: bool, cx: &mut Context<AppModel>) {
         if let Some(Gate { kind, source: Some(s) }) = m.adding.gate.take() {
             m.adding.inbox.insert(0, (kind, s));
         }
+        m.main_before_lock();
         // Nothing of the window shows over the lock.
         m.close_all_dialogs(cx);
     }
@@ -196,16 +197,20 @@ pub fn set_locked(m: &mut AppModel, locked: bool, cx: &mut Context<AppModel>) {
     }
     if !locked {
         let held = std::mem::take(&mut m.win.held);
+        m.main_after_lock(cx);
         if m.adding.gate.is_none() && !m.adding.inbox.is_empty() {
             m.open_gate(None, cx);
         }
         for h in &held {
             match h {
+                // For the main server, whatever dialog of this computer came back first.
+                Held::Items(items) if m.main.server.is_some() => m.opened_with(items, cx),
                 Held::Items(items) => m.take_incoming(items, cx),
                 Held::Task(task) => crate::app::apply_shell_task(*task, m, cx),
                 Held::Quit => {}
             }
         }
+        m.take_unsent(cx);
         // Over whatever the rest opened.
         if held.contains(&Held::Quit) {
             if exit_needs_asking(m) {

@@ -127,6 +127,49 @@ impl SettingsView {
                         })),
                 ),
         );
+        // The main one of the saved servers (issue #224).
+        let (servers, main) = {
+            let m = self.model.read(cx);
+            (m.backend().remote().servers().0, m.main.server.as_ref().map(|s| s.id.clone()))
+        };
+        let mut names = vec![L("None: this computer", "Нет: этот компьютер").to_owned()];
+        names.extend(servers.iter().map(|s| s.name.clone()));
+        let chosen = servers.iter().position(|s| Some(&s.id) == main.as_ref()).map_or(0, |i| i + 1);
+        let pick: OnPick<Self> = Rc::new(move |this: &mut Self, i, _, cx| {
+            let id = i.checked_sub(1).and_then(|i| servers.get(i)).map(|s| s.id.clone());
+            this.model.update(cx, |m, cx| m.set_main_server(id, cx));
+        });
+        let open = self.menus.open == Some("set-main-server");
+        let control = select(
+            "set-main-server",
+            &names,
+            chosen,
+            30.,
+            p,
+            window,
+            cx,
+            |this: &mut Self| &mut this.menus,
+            pick,
+            open,
+        );
+        let none = names.len() == 1;
+        let remote = remote.row(
+            ui::Row::new("set-main-server-row", L("Main server", "Основной сервер"))
+                .hint(if none {
+                    L(
+                        "Save a server on that page first. Then BoltTorrent can open on its torrents and send there what you add.",
+                        "Сначала сохраните сервер на той странице. Тогда BoltTorrent сможет открываться на его торрентах и отправлять туда всё, что вы добавляете",
+                    )
+                } else {
+                    crate::views::remote::main_hint()
+                })
+                .keywords("main server remote client only default start open magnet torrent link add seedbox nas qbittorrent основной сервер главный клиент удалённый по умолчанию при запуске ссылки добавлять")
+                .control(control)
+                .changed(
+                    chosen != 0,
+                    cx.listener(|this, _, _, cx| this.model.update(cx, |m, cx| m.set_main_server(None, cx))),
+                ),
+        );
         page.child(remote.build(p))
     }
 

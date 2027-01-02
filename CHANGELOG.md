@@ -9,6 +9,13 @@ commit that makes the change; tools/release.ps1 gives it the version and the dat
 its cover and a link to its story (docs/releases), then the items under "###" headings. bolttorrent-sign puts the
 items into the signed update file. -->
 
+## Next
+
+- A qBittorrent on another computer can be your **main server**: BoltTorrent opens on its torrents, and every link and .torrent file you add, paste, drop or open from
+  the system goes there. The dialog says which server it is, and **Add to this computer** sends it here for once. If the server does not answer, what you were adding stays in the
+  dialog, so you can try again. Off by default: **Settings → Remote access → Main server**, or the server's own menu. Torrents already on this computer stay here, and
+  RSS rules and watched folders still add to it
+
 ## 2.9.5 — 2027-01-01
 
 ![BoltTorrent 2.9.5: quiet awards](docs/media/releases/2.9.5/cover.png)

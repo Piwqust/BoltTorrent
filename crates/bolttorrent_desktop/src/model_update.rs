@@ -125,7 +125,7 @@ impl AppModel {
             self.toast_instead(CHECK, text, ToastTone::Error, Some(12), Some(again), cx);
         } else if v.found.is_some() {
             // It was asked for; but what was opened meanwhile is not covered, the pill is there.
-            if !self.modal_open() {
+            if !self.open_over_main() {
                 self.open_news(cx);
             }
         } else {
@@ -533,7 +533,7 @@ impl AppModel {
     /// The same for somebody who looks at the window and presses the button: what is in the filter comes along
     /// (`crate::handover`).
     fn lost_by_a_restart(&self) -> bool {
-        self.adding.gate.is_some() || self.modal_open() || !self.win.held.is_empty()
+        self.adding.gate.is_some() || self.open_over_main() || !self.main.unsent.is_empty() || !self.win.held.is_empty()
     }
 
     /// Whether the window, out of sight for `unseen`, may restart to update: nothing comes in,

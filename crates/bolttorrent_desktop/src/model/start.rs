@@ -167,6 +167,34 @@ impl AppModel {
                 self.open_create_from(o.folder.clone().unwrap_or_else(|| own.to_owned()), cx);
             }
             Some("remote") => self.dialogs.remote_open = true,
+            // The demo's first server as the main one: its page, its dialog, and that one with nobody answering.
+            Some(what @ ("remote-main" | "remote-add" | "remote-plain" | "remote-away")) if self.is_demo() => {
+                let far = self.backend.remote();
+                let attic = far.servers().0.iter().any(|s| s.name == "Attic");
+                if what == "remote-away" && !attic {
+                    drop(far.save(crate::api::RemoteEdit {
+                        name: "Attic".into(),
+                        url: "https://offline.example".into(),
+                        username: "admin".into(),
+                        secret: Some("demo".into()),
+                        remember: true,
+                        ..Default::default()
+                    }));
+                }
+                let servers = far.servers().0;
+                let one = if what == "remote-away" { servers.last() } else { servers.first() };
+                self.set_main_server(one.map(|s| s.id.clone()), cx);
+                self.dialogs.remote_open = true;
+                if what != "remote-main" {
+                    let magnet = "magnet:?xt=urn:btih:2c6b6858d61da9543d4231a71db4b1c9264b0685&dn=Sintel";
+                    let second = if what == "remote-plain" {
+                        "https://releases.example.org/ubuntu-26.04-desktop-amd64.iso"
+                    } else {
+                        "C:\\Users\\you\\Downloads\\Fedora-Workstation-Live-43.torrent"
+                    };
+                    self.opened_with(&[magnet.to_owned(), second.to_owned()], cx);
+                }
+            }
             Some("plugins") => self.dialogs.plugins_open = true,
             Some("fixes") => self.open_fixes(true, cx),
             Some("disk") => self.open_disk(true, cx),

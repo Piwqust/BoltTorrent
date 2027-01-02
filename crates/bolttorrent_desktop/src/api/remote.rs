@@ -16,6 +16,10 @@ pub trait RemoteApi: Send + Sync + 'static {
     fn servers(&self) -> (Vec<RemoteServer>, Option<String>);
     /// The server of the open session.
     fn connected(&self) -> Option<RemoteServer>;
+    /// The main server (issue #224): the window opens on it, and what a person adds goes there.
+    fn main(&self) -> Option<RemoteServer>;
+    /// Another main server, or none. Written at once.
+    fn set_main(&self, id: Option<String>) -> Result<(), RemoteFault>;
     /// Signs in and saves the server. `accept`: the fingerprint of the certificate the person
     /// just agreed to.
     fn connect(&self, edit: RemoteEdit, accept: Option<String>) -> RemoteCall<RemoteConnected>;
@@ -28,6 +32,7 @@ pub trait RemoteApi: Send + Sync + 'static {
     fn forget(&self, id: String) -> RemoteCall<()>;
     fn refresh(&self, id: String) -> RemoteCall<RemoteView>;
     fn details(&self, id: String, hash: String, tab: RemoteTab) -> RemoteCall<RemoteDetails>;
+    /// Sends these to a saved server, open or not.
     fn add(&self, id: String, req: RemoteAdd) -> RemoteCall<RemoteAdded>;
     fn act(&self, id: String, hashes: Vec<String>, act: RemoteAct) -> RemoteCall<()>;
     fn server_act(&self, id: String, act: RemoteServerAct) -> RemoteCall<()>;
@@ -66,6 +71,14 @@ impl RemoteApi for LiveRemote {
 
     fn connected(&self) -> Option<RemoteServer> {
         self.services.remote().connected()
+    }
+
+    fn main(&self) -> Option<RemoteServer> {
+        self.services.remote().main()
+    }
+
+    fn set_main(&self, id: Option<String>) -> Result<(), RemoteFault> {
+        self.services.remote().set_main(id.as_deref())
     }
 
     fn connect(&self, edit: RemoteEdit, accept: Option<String>) -> RemoteCall<RemoteConnected> {

@@ -191,6 +191,7 @@ pub struct AppView {
     status_bar: Entity<StatusBarView>,
     details: Entity<DetailsView>,
     gate: Entity<GateView>,
+    server_add: Entity<crate::views::remote::ServerAddView>,
     create: Entity<CreateView>,
     remove: Entity<RemoveView>,
     add_peers: Entity<AddPeersView>,
@@ -302,6 +303,7 @@ impl AppView {
             status_bar: cx.new(|cx| StatusBarView::new(m.clone(), cx)),
             details,
             gate: cx.new(|cx| GateView::new(m.clone(), cx)),
+            server_add: cx.new(|cx| crate::views::remote::ServerAddView::new(m.clone(), cx)),
             create: cx.new(|cx| CreateView::new(m.clone(), cx)),
             remove: cx.new(|cx| RemoveView::new(m.clone(), cx)),
             add_peers: cx.new(|cx| AddPeersView::new(m.clone(), cx)),
@@ -425,7 +427,7 @@ impl AppView {
     /// The focus goes to `back`, if there is one, or to what the keys are for in this window.
     fn focus_home(&mut self, back: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Self>) {
         // The page of another computer has a place of its own for it: its list.
-        let home = self.remote.read(cx).home();
+        let home = self.remote.read(cx).home().filter(|_| self.model.read(cx).remote_on_top());
         let back = home
             .or(back)
             .filter(|h| *h != self.focus)
@@ -463,7 +465,8 @@ impl AppView {
         self.logs.update(cx, |v, _| v.leave_window());
         self.rss.update(cx, |v, cx| v.leave_window(cx));
         self.search.update(cx, |v, cx| v.leave_window(cx));
-        self.remote.update(cx, |v, _| v.leave_window());
+        self.server_add.update(cx, |v, _| v.leave_window());
+        self.remote.update(cx, |v, cx| v.leave_window(cx));
         self.plugins.update(cx, |v, cx| v.leave_window(cx));
         let m = self.model.clone();
         use crate::views::dialogs::{lock::LockView, rename_files::RenameFilesView, replace_trackers::ReplaceTrackersView, speeds::SpeedsView, update_torrent::UpdateTorrentView};
@@ -630,6 +633,11 @@ impl AppView {
             return;
         }
         match Over::of(m) {
+            // There are no halves then: the main server takes them.
+            Over::Window if m.main.server.is_some() && drag.downloads() => {
+                self.model.update(cx, |m, cx| drag.drop_on(true, m, cx));
+                return;
+            }
             Over::Window => {
                 let left = crate::views::drop_halves::is_left(
                     chrome::inside(window.mouse_position(), window).x,
@@ -655,10 +663,18 @@ impl AppView {
         if m.win.locked || m.dialogs.picking_look {
             return;
         }
+        if let Some((server, kind)) = m.dialogs.server_add.as_ref().map(|a| (a.server.clone(), a.kind)) {
+            let sources = match drag {
+                crate::views::drop_halves::FileDrag::Torrents(list) => list,
+                _ => return,
+            };
+            self.model.update(cx, |m, cx| m.add_to_server(server, kind, sources, None, cx));
+            return;
+        }
         if m.remote_on_top() {
             // They go to the server on screen, not to this computer.
             let paths = paths.paths().to_vec();
-            self.remote.update(cx, |r, cx| r.take_files(&paths, window, cx));
+            self.remote.update(cx, |r, cx| r.take_files(&paths, cx));
             return;
         }
         if m.plugins_on_top() && paths.paths().iter().any(|p| search_plugins::is_plugin(p)) {
@@ -1048,8 +1064,12 @@ impl Render for AppView {
             .render(&self.model, over, look, window, cx)
             .map(|d| {
                 let m = self.model.read(cx);
-                let to = if m.remote_on_top() {
-                    self.remote.read(cx).drop_card(&p)
+                let to = if let Some(a) = &m.dialogs.server_add {
+                    Some(crate::views::remote::drop_card(&a.server.name, &p))
+                } else if m.remote_on_top() {
+                    self.remote.read(cx).drop_card(&p, cx)
+                } else if let Some(s) = m.main.server.as_ref().filter(|_| over == Over::Window && self.dropping.downloads()) {
+                    Some(crate::views::remote::drop_card(&s.name, &p))
                 } else if m.plugins_on_top() && self.dropping.any(search_plugins::is_plugin) {
                     Some(search_plugins::drop_card(&p))
                 } else {
@@ -1261,6 +1281,8 @@ impl Render for AppView {
             // launch while one of them is open): never behind them. Awards stay over it: a
             // toast's «Open» shows them while it is open.
             .child(self.gate.clone())
+            // The same for a server; the two are never open together.
+            .child(self.server_add.clone())
             // Over the add dialog too: that one may lack the room this one makes.
             .child(self.space.clone())
             .child(self.month.clone())
@@ -2607,7 +2629,9 @@ pub(crate) fn apply_shell_task(task: Task, m: &mut AppModel, cx: &mut Context<Ap
     }
     match task {
         Task::Add | Task::Magnet => {
-            if let Some(source) = magnet.as_deref().and_then(source_of) {
+            if let Some(link) = magnet.clone().filter(|_| m.main.server.is_some()) {
+                m.opened_with(&[link], cx);
+            } else if let Some(source) = magnet.as_deref().and_then(source_of) {
                 m.receive(vec![source], cx);
             } else if m.adding.gate.is_none() {
                 m.open_gate(

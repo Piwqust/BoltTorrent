@@ -95,6 +95,10 @@ pub struct Open {
     pub rss: bool,
     /// What the add dialog was asking about, and whether for Air.
     pub adding: Vec<(bool, String)>,
+    /// What was not sent to the main server yet, likewise (issue #224).
+    pub to_server: Vec<(bool, String)>,
+    /// Whether the main server's page was open; None: there was no main server.
+    pub main_page: Option<bool>,
     /// How far each part was scrolled (`Resume::scrolls`).
     pub scrolls: BTreeMap<String, [f32; 2]>,
 }

@@ -328,6 +328,7 @@ limits and counters. Your files stay where they are, and qBittorrent's list is o
 - Its page has the two looks of the window, Classic and Tablo, in the theme you chose, and is made for a phone too
 - A local HTTP API with Prometheus metrics, on `127.0.0.1` only. Off by default
 - A qBittorrent on another computer, such as a server, a NAS or a seedbox, on a page of its own in BoltTorrent
+- One of those servers can be the **main server**: BoltTorrent opens on its torrents and sends there every link and .torrent file you add or open
 
 All of it, step by step: [Web UI and API](WEB-API.md).
 

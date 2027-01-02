@@ -208,7 +208,7 @@ impl AppModel {
             }
         }
         // The button of «Remote qBittorrent», when its first server came.
-        self.remote_saved = !self.backend.remote().servers().0.is_empty();
+        self.look_at_servers(cx);
         self.refresh_app_settings(cx);
         cx.notify();
     }

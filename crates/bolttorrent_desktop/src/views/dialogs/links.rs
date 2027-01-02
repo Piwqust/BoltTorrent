@@ -278,7 +278,7 @@ fn tell_failed(
     let text = failed_words([(name_of(&source).as_str(), why)].into_iter());
     let again = ToastAction::new(L("Retry", "Повторить"), move |m, cx| {
         m.adding.again = kept.clone();
-        m.ask_about(Kind::Intake, vec![source.clone()], cx)
+        m.ask_here(Kind::Intake, vec![source.clone()], cx)
     });
     m.tell_unseen(&text, outside, cx);
     m.toast(text, ToastTone::Error, None, Some(again), cx);

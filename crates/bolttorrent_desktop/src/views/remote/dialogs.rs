@@ -30,7 +30,6 @@ pub type List = Rc<Vec<Arc<RemoteTorrent>>>;
 
 #[derive(Clone)]
 pub enum Ask {
-    Add,
     /// `files`: what they downloaded goes from the server's disk too.
     Remove { list: List, files: bool },
     /// None: the whole server.
@@ -135,7 +134,7 @@ impl RemoteScreen {
                 !name.is_empty() && category_ok(&name)
             }
             Ask::Tags(_) => !tags_in(&self.typed_in(|b| &b.fresh, cx)).is_empty(),
-            _ => true,
+            Ask::Remove { .. } => true,
         }
     }
 
@@ -146,7 +145,6 @@ impl RemoteScreen {
             return;
         }
         match ask {
-            Ask::Add => return self.submit_add(cx),
             Ask::Remove { list, files } => {
                 let some = named(&list);
                 let done = match files {
@@ -198,7 +196,6 @@ impl RemoteScreen {
         }
         let (ask, at) = self.shown.tick(self.ask.clone(), window, cx)?;
         Some(match &ask {
-            Ask::Add => self.render_add(at, p, window, cx),
             Ask::Remove { list, files } => self.render_remove(list, *files, at, p, window, cx),
             Ask::Limits(of) => self.render_limits(&ask, of.as_ref(), at, p, window, cx),
             Ask::Category(list) => self.render_category(&ask, list, at, p, window, cx),

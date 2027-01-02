@@ -45,6 +45,12 @@ impl AppModel {
             logs: self.dialogs.logs_open,
             rss: self.dialogs.rss_open,
             adding: adding.map(words).collect(),
+            to_server: {
+                let main = |a: &&ServerAdd| self.main.server.as_ref().is_some_and(|m| m.id == a.server.id);
+                let open = self.dialogs.server_add.iter().chain(&self.main.after).filter(main).flat_map(|a| a.items.iter().map(|s| (a.kind, s)));
+                open.chain(self.main.unsent.iter().map(|(k, s)| (*k, s))).map(words).collect()
+            },
+            main_page: self.main.server.is_some().then_some(self.dialogs.remote_open || self.main.after_lock),
             scrolls: self
                 .resume
                 .scrolls
@@ -83,6 +89,18 @@ impl AppModel {
         if open.stats {
             self.open_stats(cx);
         }
+        let back: Vec<(Kind, Source)> = open
+            .to_server
+            .iter()
+            .filter_map(|(air, s)| Some((if *air { Kind::Air } else { Kind::Intake }, source_of(s)?)))
+            .collect();
+        if self.main.server.is_some() {
+            self.main.unsent.extend(back);
+        }
+        if open.main_page == Some(false) {
+            self.main.after_lock = false;
+            self.dialogs.remote_open = false;
+        }
         if self.win.locked {
             return;
         }
@@ -96,9 +114,11 @@ impl AppModel {
         }
         for (air, item) in open.adding {
             if let Some(source) = source_of(&item) {
-                self.ask_about(if air { Kind::Air } else { Kind::Intake }, vec![source], cx);
+                // They were in this computer's dialog, and come back to it.
+                self.ask_here(if air { Kind::Air } else { Kind::Intake }, vec![source], cx);
             }
         }
+        self.take_unsent(cx);
     }
 
     /// Nothing worth looking at is in the window yet.

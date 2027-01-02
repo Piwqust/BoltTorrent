@@ -124,6 +124,9 @@ impl AppModel {
     /// `receive` for a network chosen otherwise (the half of the window they were dropped on).
     pub fn receive_as(&mut self, kind: Kind, sources: Vec<Source>, cx: &mut Context<Self>) {
         let kind = self.open_kind(kind);
+        if self.goes_to_server(kind, &sources, cx) {
+            return;
+        }
         if self.skips_dialog(kind) {
             // Straight to the list with the defaults.
             crate::views::dialogs::quick::add_now(self, sources, cx);
@@ -137,6 +140,9 @@ impl AppModel {
     /// of its own to show.
     pub fn ask_about(&mut self, kind: Kind, sources: Vec<Source>, cx: &mut Context<Self>) {
         let kind = self.open_kind(kind);
+        if self.goes_to_server(kind, &sources, cx) {
+            return;
+        }
         let fresh = self.adding.gate.is_none();
         self.place_gate(fresh, cx);
         if fresh {
@@ -212,6 +218,12 @@ impl AppModel {
     /// Opens or closes the add dialog. The downloads in it go with it; what waits for its turn
     /// behind it (Air's come one by one) opens then.
     pub fn open_gate(&mut self, gate: Option<Gate>, cx: &mut Context<Self>) {
+        if let Some(g) = &gate {
+            let source: Vec<Source> = g.source.iter().cloned().collect();
+            if self.goes_to_server(g.kind, &source, cx) {
+                return;
+            }
+        }
         if self.adding.apart
             && self.adding.gate.is_some()
             && let Some(g) = &gate
@@ -249,6 +261,8 @@ impl AppModel {
             }
             self.uncover_gate();
             self.check_add_folder(cx);
+        } else {
+            self.take_unsent(cx);
         }
         cx.notify();
     }

@@ -25,6 +25,7 @@ mod journal;
 mod air;
 mod folders;
 mod handed;
+mod server_add;
 mod adding;
 mod under_way;
 
@@ -67,6 +68,7 @@ use dialogs::{Dialogs, FixesList};
 pub use dialogs::UpdateAsk;
 use folders::FoldersSeen;
 use handed::Resume;
+pub use server_add::{MainServer, ServerAdd, plain_file};
 use journal::{JournalState, RanksState};
 use saved::PrefsFile;
 use settings::SettingsSaves;
@@ -108,6 +110,8 @@ pub struct AppModel {
     pub other_names: Option<(String, bool)>,
     /// A remote server is saved: Tablo's bar shows the way to it.
     pub remote_saved: bool,
+    /// The main one of them, and what waits to be sent to it (issue #224).
+    pub main: MainServer,
     folders: FoldersSeen,
 
     // ---- what is on screen ----
@@ -156,6 +160,8 @@ impl AppModel {
         cx: &mut Context<Self>,
     ) -> Self {
         let remote_saved = !backend.remote().servers().0.is_empty();
+        let main = MainServer { server: backend.remote().main(), ..Default::default() };
+        let asked = start != StartOptions::default();
         let mut prefs = prefs;
         if backend.is_demo() && prefs.recent_folders.is_empty() {
             prefs.recent_folders = crate::api::demo::recent_folders();
@@ -178,6 +184,7 @@ impl AppModel {
             prefs_file: PrefsFile::at(prefs_path),
             dialogs: Default::default(),
             remote_saved,
+            main,
             fixes: Default::default(),
             disk: crate::views::disk::DiskWatch::new(cx),
             low: false,
@@ -193,6 +200,7 @@ impl AppModel {
             folders: Default::default(),
         };
         m.win.locked = m.prefs.locked;
+        m.begin_on_main(asked);
         m.check_add_folder(cx);
         // A change still waiting for its save is written before the app goes.
         cx.on_app_quit(|m: &mut AppModel, cx| {

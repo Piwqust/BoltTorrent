@@ -896,3 +896,24 @@ fn a_fault_goes_through_anyhow_as_it_is() {
     let e: anyhow::Error = RemoteFault::Banned.into();
     assert_eq!(e.downcast_ref::<RemoteFault>(), Some(&RemoteFault::Banned));
 }
+
+/// Issue #224: the main server gets what is added also while it is not the open one, or none is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_server_takes_links_without_being_opened() {
+    let (one, two) = (Fake::start(Kind::V5).await, Fake::start(Kind::V5).await);
+    let dir = tempfile::tempdir().unwrap();
+    let r = remote(dir.path());
+    let saved = |base: &str| RemoteEdit { secret: Some("right".into()), remember: true, ..login(base, None) };
+    let main = r.save(saved(&one.base)).unwrap();
+    let other = r.connect(saved(&two.base), None).await.unwrap().view.server;
+    let req = || RemoteAdd { links: vec!["magnet:?xt=urn:btih:aa".into()], ..Default::default() };
+    assert_eq!(r.add(&main.id, req()).await.unwrap().added, 2);
+    assert!(one.calls().iter().any(|c| c.contains("torrents/add")), "{:?}", one.calls());
+    assert!(!two.calls().iter().any(|c| c.contains("torrents/add")));
+    assert_eq!(r.connected().unwrap().id, other.id, "the open session stays");
+    assert!(r.refresh(&other.id).await.is_ok());
+    // Nobody is there any more, and a server that is not saved is none.
+    let gone = r.save(saved(&format!("http://127.0.0.1:{}", crate::testserver::free_port()))).unwrap();
+    assert!(r.add(&gone.id, req()).await.unwrap_err().passing());
+    assert_eq!(r.add("nobody", req()).await.unwrap_err(), RemoteFault::NotConnected);
+}
