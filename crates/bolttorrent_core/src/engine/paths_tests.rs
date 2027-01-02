@@ -9,7 +9,20 @@ use crate::engine::trust::tests::{files_of, listed, listed_as, put};
 static ASLEEP: Mutex<Option<PathBuf>> = Mutex::new(None);
 const WAKES_IN: Duration = Duration::from_millis(1500);
 
+/// How many questions there were about paths in these folders.
+pub(in crate::engine) static ASKED: Mutex<Vec<(PathBuf, u32)>> = Mutex::new(Vec::new());
+
+/// The questions about paths in `folder` while `work` runs.
+pub(in crate::engine) async fn questions<T>(folder: &Path, work: impl Future<Output = T>) -> (u32, T) {
+    ASKED.lock().push((folder.to_owned(), 0));
+    let done = work.await;
+    let mut all = ASKED.lock();
+    let at = all.iter().position(|(of, _)| of == folder).unwrap();
+    (all.remove(at).1, done)
+}
+
 pub(super) fn wait_for_the_drive(path: &Path) {
+    ASKED.lock().iter_mut().filter(|(folder, _)| path.starts_with(folder)).for_each(|(_, n)| *n += 1);
     let is_asked = ASLEEP.lock().take_if(|folder| path.starts_with(folder)).is_some();
     if is_asked {
         std::thread::sleep(WAKES_IN);

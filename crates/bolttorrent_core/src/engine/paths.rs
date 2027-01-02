@@ -927,4 +927,4 @@ pub(super) fn check_output_paths(folder: &Path, meta: &Metainfo) -> anyhow::Resu
 
 #[cfg(test)]
 #[path = "paths_tests.rs"]
-mod tests;
+pub(super) mod tests;

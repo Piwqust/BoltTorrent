@@ -1223,8 +1223,20 @@ const SAYS: &[(&str, &str)] = &[
         "В\u{a0}этой папке лежат и\u{a0}файлы раздачи «{}», поэтому не\u{a0}отличить, что там лишнее",
     ),
     (
-        "{} may be this folder by another network address, or does not answer, so what else is there cannot be told apart",
-        "{} может быть этой\u{a0}же папкой по\u{a0}другому сетевому адресу или не\u{a0}отвечает, поэтому не\u{a0}отличить, что там лишнее",
+        "{} may be this folder by another network address, so what else is there cannot be told apart",
+        "{} может быть этой\u{a0}же папкой по\u{a0}другому сетевому адресу, поэтому не\u{a0}отличить, что там лишнее",
+    ),
+    (
+        "{} may be this folder by another path, and network and FUSE mounts do not tell, so what else is there cannot be told apart",
+        "{} может быть этой\u{a0}же папкой по\u{a0}другому пути, а\u{a0}сетевые диски и\u{a0}диски FUSE этого не\u{a0}сообщают, поэтому не\u{a0}отличить, что там лишнее",
+    ),
+    (
+        "{} does not answer and may be this folder by another address, so what else is there cannot be told apart",
+        "{} не\u{a0}отвечает и\u{a0}может быть этой\u{a0}же папкой по\u{a0}другому адресу, поэтому не\u{a0}отличить, что там лишнее",
+    ),
+    (
+        "{} does not answer, so what else is there cannot be told apart",
+        "{} не\u{a0}отвечает, поэтому не\u{a0}отличить, что в\u{a0}папке лишнее",
     ),
     (
         "The settings for deleted files have changed meanwhile, so nothing was deleted. Look at the files again",

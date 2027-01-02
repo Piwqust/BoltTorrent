@@ -100,8 +100,15 @@ pub(crate) enum Same {
 
 impl FolderId {
     /// Of the folder this path leads to. Nothing of it is read.
-    #[cfg(windows)]
     pub(crate) fn at(folder: &Path) -> std::io::Result<Self> {
+        let id = Self::ask(folder)?;
+        #[cfg(test)]
+        let id = id.as_told(folder)?;
+        Ok(id)
+    }
+
+    #[cfg(windows)]
+    fn ask(folder: &Path) -> std::io::Result<Self> {
         use std::os::windows::{fs::OpenOptionsExt as _, io::AsRawHandle as _};
         use windows_sys::Win32::Storage::FileSystem::{
             BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_REMOTE_PROTOCOL_INFO, FileRemoteProtocolInfo,
@@ -149,16 +156,17 @@ impl FolderId {
         })
     }
 
-    /// Of the folder this path leads to. A share that is mounted twice may have other numbers each time.
+    /// A share that is mounted twice may have other numbers each time.
     #[cfg(unix)]
-    pub(crate) fn at(folder: &Path) -> std::io::Result<Self> {
+    fn ask(folder: &Path) -> std::io::Result<Self> {
         use std::os::unix::fs::MetadataExt as _;
         let meta = std::fs::metadata(folder)?;
         Ok(Self { volume: meta.dev(), id: meta.ino(), remote: is_on_network(folder), sure: false, made: 0 })
     }
 
-    pub(crate) fn number(&self) -> u64 {
-        self.id
+    /// What to look it up by among many: two folders that may be one have a mark in common.
+    pub(crate) fn marks(&self) -> impl Iterator<Item = (bool, u64)> + use<> {
+        std::iter::once((false, self.id)).chain((self.made != 0).then_some((true, self.made)))
     }
 
     pub(crate) fn is_remote(&self) -> bool {
@@ -177,8 +185,9 @@ impl FolderId {
         if !(self.sure && other.sure) {
             return Same::Unknown;
         }
-        // A server may call one drive by another number in each share, and number the folders of each drive alike.
-        if !one_id || self.made != other.made { Same::No } else { Same::Unknown }
+        // A server may call one drive by another number in each share, and its folders too, as Samba does. Only when they
+        // were made is the same in all of them.
+        if one_volume || self.made != other.made { Same::No } else { Same::Unknown }
     }
 }
 
@@ -197,6 +206,10 @@ pub(crate) fn is_on_network(path: &Path) -> bool {
 #[cfg(unix)]
 pub(crate) fn is_on_network(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt as _;
+    #[cfg(test)]
+    if share_of(path).is_some() {
+        return true;
+    }
     let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
     // SAFETY: all zeros is a valid statfs, the path ends with a 0.
     let mut s: libc::statfs = unsafe { std::mem::zeroed() };
@@ -221,6 +234,27 @@ pub(crate) static SHARES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 #[cfg(test)]
 pub(crate) fn share_of(path: &Path) -> Option<PathBuf> {
     SHARES.lock().iter().find(|share| path.starts_with(share)).cloned()
+}
+
+/// Folders a drive speaks of in its own way in a test: it gives all in them other numbers, moved on by this, or (None) does
+/// not let this one be asked.
+#[cfg(test)]
+pub(crate) static TELLS: Mutex<Vec<(PathBuf, Option<u64>)>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+impl FolderId {
+    fn as_told(mut self, folder: &Path) -> std::io::Result<Self> {
+        for (at, by) in TELLS.lock().iter() {
+            match by {
+                Some(by) if folder.starts_with(at) => {
+                    (self.volume, self.id, self.sure) = (self.volume + by, self.id + (by << 50), cfg!(windows));
+                }
+                None if folder == at => return Err(std::io::ErrorKind::PermissionDenied.into()),
+                _ => {}
+            }
+        }
+        Ok(self)
+    }
 }
 
 /// Both paths lead to one file, two hard links to it included. False as well when one of them leads to
@@ -307,7 +341,9 @@ mod tests {
         assert_eq!(of(id(1, 7, 3), FolderId { sure: false, ..id(2, 8, 3) }), Same::Unknown);
         #[cfg(windows)]
         {
-            assert_eq!(of(id(1, 7, 3), id(2, 8, 3)), Same::No);
+            // Samba numbers one folder anew for a share that begins on another of its drives.
+            assert_eq!(of(id(1, 7, 3), id(2, 8, 3)), Same::Unknown);
+            assert_eq!(of(id(1, 7, 3), id(2, 8, 4)), Same::No);
             assert_eq!(of(id(1, 7, 3), id(2, 7, 4)), Same::No, "the first folder of each of two drives");
         }
     }

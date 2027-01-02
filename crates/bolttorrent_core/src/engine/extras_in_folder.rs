@@ -12,10 +12,13 @@
 //!   system's are left out, and nothing is looked for behind a link or on another drive;
 //! * a folder may have two addresses, as a share has by the name of its computer and by its number: the drives are asked
 //!   (`addresses.rs`), and when a share does not tell whether another torrent's folder is this one, nothing is told of.
+//!   On Linux and macOS a mount may show the files of a drive of this computer with numbers of its own, and nothing says
+//!   so: of two such folders what has the name and length of a file of the other torrent is left out (`Guard::alike`).
 //!
 //! How many things were left out is told too (`ExtraFiles::left_out`), or the list would seem to be all there is.
 //!
-//! The look changes nothing and holds no lock while it reads the disk. When something is to be done, the folder is looked
+//! The look changes nothing and holds no lock while it reads the disk. Nobody waits for a drive that does not answer
+//! (`apart`), the end of the program least of all. When something is to be done, the folder is looked
 //! at once more: what is not as it was is left alone and named. The names are reserved first, as those of files on
 //! their way out are (`Shared::deleting`), so that no torrent can come to have them meanwhile, and only then it is
 //! looked whose they are. Each file is looked at for the last time right before it goes.
@@ -34,7 +37,7 @@ use super::{
 };
 
 mod addresses;
-use addresses::Addresses;
+use addresses::{Addresses, Pulse, Unsure};
 
 use crate::{
     adding::{self, RemoveMode},
@@ -117,12 +120,64 @@ const GONE: &str = "it is not there any more";
 const TAKEN: &str = "it may belong to a torrent in the list, so it was left alone";
 const STOPPED: &str = "the program was closed before its turn came";
 
+/// A look is given up when the drives let it take no step for so long, all in all.
+const PATIENCE: Duration = Duration::from_secs(30);
+
 /// Another torrent's folder that may be this one.
-fn cannot_tell(folder: &Path) -> anyhow::Error {
-    anyhow::anyhow!(
-        "{} may be this folder by another network address, or does not answer, so what else is there cannot be told apart",
-        folder.display()
-    )
+fn cannot_tell(folder: &Path, why: Unsure) -> anyhow::Error {
+    let folder = folder.display();
+    match why {
+        Unsure::Silent => anyhow!(
+            "{folder} does not answer and may be this folder by another address, so what else is there cannot be told apart"
+        ),
+        Unsure::Untold if cfg!(windows) => {
+            anyhow!("{folder} may be this folder by another network address, so what else is there cannot be told apart")
+        }
+        Unsure::Untold => anyhow!(
+            "{folder} may be this folder by another path, and network and FUSE mounts do not tell, so what else is there cannot be told apart"
+        ),
+    }
+}
+
+fn go_on(stop: &CancellationToken) -> anyhow::Result<()> {
+    ensure!(!stop.is_cancelled(), "The look was stopped");
+    Ok(())
+}
+
+/// Does a part of a look on a thread of its own. When `stop` is told, or its drives let it take no step for too long
+/// (`watch`), it is left to itself: a question to a drive that does not answer cannot be taken back, and nothing waits for it.
+async fn apart<T: Send + 'static>(
+    stop: &CancellationToken,
+    watch: Option<(Arc<Pulse>, Duration)>,
+    work: impl FnOnce(&CancellationToken) -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    const EACH: Duration = Duration::from_millis(500);
+    let could_not = "Could not look at the folder of the torrent";
+    let (tell, mut hear) = oneshot::channel();
+    let token = stop.child_token();
+    let _ends_with_this = token.clone().drop_guard();
+    let run = move || drop(tell.send(work(&token)));
+    std::thread::Builder::new().name("look".into()).spawn(run).context(could_not)?;
+    let (mut steps, mut still) = (0, Duration::ZERO);
+    loop {
+        tokio::select! {
+            biased;
+            done = &mut hear => return done.context(could_not)?,
+            () = stop.cancelled() => go_on(stop)?,
+            () = tokio::time::sleep(EACH) => {}
+        }
+        let Some((pulse, patience)) = &watch else { continue };
+        let now = pulse.steps();
+        if now == steps {
+            still += EACH;
+        }
+        steps = now;
+        ensure!(
+            still < *patience,
+            "{} does not answer, so what else is there cannot be told apart",
+            pulse.at().display()
+        );
+    }
 }
 
 /// What `Shared` holds of it. Each lock is held alone, for a moment.
@@ -305,8 +360,8 @@ enum Lies {
     Inside(String),
     /// It is the torrent's folder, or one around it: that one.
     Around(String),
-    /// Any of these: its drive does not tell.
-    Unknown,
+    /// Any of these.
+    Unknown(Unsure),
 }
 
 /// A file of the torrent, or of another one in its folder.
@@ -331,20 +386,23 @@ struct Guard {
     /// Folders with something of somebody in them, there or to come.
     held: HashSet<String>,
     files: Vec<Known>,
+    /// Names of files that may be here too (`Address::is_mixed`), with the length it then has. None: any.
+    alike: HashMap<String, HashSet<Option<u64>>>,
     /// Where the files of anybody are: no such folder is taken for what is moved.
     places: HashSet<String>,
 }
 
 impl Guard {
-    fn new(folder: &Path) -> anyhow::Result<Self> {
+    fn new(folder: &Path, pulse: Arc<Pulse>) -> anyhow::Result<Self> {
         Ok(Self {
             root: fold_real(folder),
-            addresses: Addresses::of(folder)?,
+            addresses: Addresses::of(folder, pulse)?,
             own: HashSet::new(),
             names: HashSet::new(),
             shut: HashSet::new(),
             held: HashSet::new(),
             files: Vec::new(),
+            alike: HashMap::new(),
             places: HashSet::new(),
         })
     }
@@ -352,9 +410,31 @@ impl Guard {
     /// Where a folder is, as `fold` gives it, by the address of the torrent's. An error when its drive does not tell.
     fn key_of(&mut self, folder: &Path) -> anyhow::Result<String> {
         let address = self.addresses.find(folder);
-        match address.unknown {
-            true => Err(cannot_tell(folder)),
-            false => Ok(address.key),
+        address.unsure.map_or(Ok(address.key), |why| Err(cannot_tell(folder, why)))
+    }
+
+    /// A file somebody has at this path. Where it is inside the torrent's folder, None when it is not there.
+    fn name_at(&mut self, path: &Path) -> anyhow::Result<Option<String>> {
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return Ok(None) };
+        let (key, name) = (self.key_of(dir)?, fold_name(&name.to_string_lossy()));
+        if self.addresses.find(dir).is_mixed {
+            self.alike.entry(name.clone()).or_default().insert(None);
+        }
+        Ok(self.name(&joined(&key, &name)))
+    }
+
+    /// The files of another torrent may be here as well, and the drives do not say it.
+    fn may_have(&mut self, meta: &Metainfo) {
+        for f in &meta.files {
+            for path in [f.path.as_slice(), meta.own_path(f)] {
+                let rel: PathBuf = path.iter().collect();
+                for name in names_with(&rel, &meta.endings) {
+                    // With the ending of an unfinished one it may be shorter.
+                    let length = (name == rel).then_some(f.length);
+                    let name = fold_name(&name.file_name().unwrap_or_default().to_string_lossy());
+                    self.alike.entry(name).or_default().insert(length);
+                }
+            }
         }
     }
 
@@ -372,8 +452,8 @@ impl Guard {
             Lies::Inside(inside.to_owned())
         } else if key == self.root || is_around() {
             Lies::Around(key)
-        } else if address.unknown {
-            Lies::Unknown
+        } else if let Some(why) = address.unsure {
+            Lies::Unknown(why)
         } else {
             Lies::Apart
         }
@@ -407,21 +487,36 @@ impl Guard {
         match self.place(folder) {
             Lies::Inside(at) => self.shut(&at),
             Lies::Around(key) => match meta {
-                Some(meta) if !is_own => self.names_in(Path::new(""), &key, meta),
+                Some(meta) if !is_own => {
+                    self.names_in(Path::new(""), &key, meta);
+                    // Another folder in that one may be this one too, by a mount.
+                    return self.elsewhere(folder, Some(meta), is_own);
+                }
                 _ => return Ok(false),
             },
-            Lies::Unknown => return Err(cannot_tell(folder)),
-            Lies::Apart => {
-                let Some(meta) = meta else { return Ok(true) };
-                let files = meta.files.iter().flat_map(|f| [f.path.as_slice(), meta.own_path(f)]);
-                let files: Vec<PathBuf> = files.map(|parts| parts.iter().collect()).collect();
-                for (dir, key) in self.addresses.above_in(folder, &files) {
-                    if is_own {
-                        return Ok(false);
-                    }
-                    self.names_in(&dir, &key, meta);
-                }
+            Lies::Unknown(why) => return Err(cannot_tell(folder, why)),
+            Lies::Apart => return self.elsewhere(folder, meta, is_own),
+        }
+        Ok(true)
+    }
+
+    /// The same of files in `folder` that are this torrent's folder by another way than their path.
+    fn elsewhere(&mut self, folder: &Path, meta: Option<&Metainfo>, is_own: bool) -> anyhow::Result<bool> {
+        let is_mixed = self.addresses.find(folder).is_mixed;
+        let Some(meta) = meta else {
+            ensure!(!is_mixed, cannot_tell(folder, Unsure::Untold));
+            return Ok(true);
+        };
+        if is_mixed {
+            self.may_have(meta);
+        }
+        let files = meta.files.iter().flat_map(|f| [f.path.as_slice(), meta.own_path(f)]);
+        let files: Vec<PathBuf> = files.map(|parts| parts.iter().collect()).collect();
+        for (dir, key) in self.addresses.above_in(folder, &files) {
+            if is_own {
+                return Ok(false);
             }
+            self.names_in(&dir, &key, meta);
         }
         Ok(true)
     }
@@ -461,8 +556,13 @@ impl Guard {
     }
 
     /// Nobody has this file.
-    fn is_free(&self, path: &str) -> bool {
-        !self.names.contains(path) && !self.is_shut(path)
+    fn is_free(&self, file: &Extra) -> bool {
+        !self.names.contains(&file.key) && !self.is_shut(&file.key) && !self.is_alike(file)
+    }
+
+    fn is_alike(&self, file: &Extra) -> bool {
+        let name = file.key.rsplit('/').next().unwrap_or_default();
+        self.alike.get(name).is_some_and(|all| all.contains(&None) || all.contains(&Some(file.bytes)))
     }
 }
 
@@ -552,7 +652,7 @@ fn walk(folder: &Path, guard: &mut Guard, stop: &CancellationToken) -> anyhow::R
             }
         };
         for entry in entries {
-            ensure!(!stop.is_cancelled(), "The look was stopped");
+            go_on(stop)?;
             let Ok(entry) = entry else {
                 ensure!(!dir.as_os_str().is_empty(), could_not());
                 out.unread.push(dir.clone());
@@ -639,7 +739,7 @@ impl Walk {
             }
         }
         self.files.retain(|f| {
-            let may_stay = !lengths.contains(&f.bytes) && !guard.is_shut(&f.key);
+            let may_stay = !lengths.contains(&f.bytes) && !guard.is_shut(&f.key) && !guard.is_alike(f);
             if !may_stay {
                 // The folder it is in is not one without anything of the torrent.
                 for dir in above(&f.key) {
@@ -938,14 +1038,34 @@ impl Shared {
         Ok(seed)
     }
 
-    /// Everything that is somebody's in the folder of `seed`. Blocks.
-    fn guard(&self, seed: &Seed) -> anyhow::Result<Guard> {
+    /// Everything that is somebody's in the folder of `seed`, or an error when its drive is away or others keep it waiting.
+    async fn guarded(self: &Arc<Self>, seed: &Seed, stop: &CancellationToken) -> anyhow::Result<Guard> {
+        let (sh, seed, pulse) = (self.clone(), seed.clone(), Arc::new(Pulse::default()));
+        pulse.asks(&seed.folder);
+        let watch = Some((pulse.clone(), PATIENCE));
+        let look = move |stop: &CancellationToken| {
+            let folder = &seed.folder;
+            let is_there = crate::disk::volume_is_there(&crate::disk::volume_root(folder))
+                && seed.drive.as_deref().filter(|d| folder.starts_with(d)).is_none_or(crate::disk::is_mounted)
+                && folder.is_dir();
+            ensure!(is_there, "Could not open {}. Is its drive connected?", folder.display());
+            sh.guard(&seed, pulse, stop)
+        };
+        apart(stop, watch, look).await
+    }
+
+    fn guard(&self, seed: &Seed, pulse: Arc<Pulse>, stop: &CancellationToken) -> anyhow::Result<Guard> {
         let hash = seed.info_hash.as_str();
         let folder = seed.folder.as_path();
         let (bytes, meta) = read_seed_metainfo(seed)?;
-        let mut guard = Guard::new(folder)?;
+        let mut guard = Guard::new(folder, pulse)?;
         let root = guard.root.clone();
         let settings = self.store.lock().settings.clone();
+        let (programs, parts) = self.folders_of_programs(seed, &settings);
+        let named = self.files_of_programs(seed)?;
+        let in_use = self.folders_in_use();
+        let of_named = named.iter().filter_map(|path| path.parent());
+        guard.addresses.ask_drives(programs.iter().chain(&in_use).map(PathBuf::as_path).chain(of_named));
 
         // This torrent's own files.
         let mut endings = meta.endings.clone();
@@ -982,13 +1102,43 @@ impl Shared {
         }
         guard.own.extend(guard.names.iter().cloned());
 
-        self.guard_programs(&mut guard, seed, &settings)?;
-        self.guard_others(&mut guard, hash)?;
+        for folder in &programs {
+            go_on(stop)?;
+            match guard.place(folder) {
+                Lies::Around(key) if key == guard.root => bail!(
+                    "Other downloads are saved in {} too, so what else is there cannot be told apart",
+                    folder.display()
+                ),
+                Lies::Inside(at) => guard.shut(&at),
+                // A folder of the settings may be away for good, and the files of the torrents in it are looked at by
+                // themselves.
+                Lies::Unknown(why) if parts.contains(folder) => return Err(cannot_tell(folder, why)),
+                Lies::Around(_) | Lies::Apart | Lies::Unknown(_) => {}
+            }
+        }
+        for path in named {
+            go_on(stop)?;
+            guard.name_at(&path)?;
+        }
+        self.guard_others(&mut guard, hash, stop)?;
         Ok(guard)
     }
 
-    /// The folders of the program and those it saves to, and the files its records name.
-    fn guard_programs(&self, guard: &mut Guard, seed: &Seed, settings: &EngineSettings) -> anyhow::Result<()> {
+    /// Where files of torrents and links are or go, those of the settings aside: their drives are asked all at once.
+    fn folders_in_use(&self) -> HashSet<PathBuf> {
+        let mut all = HashSet::new();
+        for seed in &self.store.lock().seeds {
+            all.extend(std::iter::once(&seed.folder).chain(seed.split.as_ref().map(|s| &s.folder)).cloned());
+        }
+        all.extend(self.moving.lock().values().cloned());
+        all.extend(self.removed_a_moment_ago().into_iter().map(|(seed, _)| seed.folder));
+        all.extend(self.deleting.lock().values().map(|g| g.folder.clone()));
+        all.extend(self.directs.all_paths().iter().filter_map(|path| Some(path.parent()?.to_owned())));
+        all
+    }
+
+    /// The folders of the program and those it saves to, and of these the ones with parts of files.
+    fn folders_of_programs(&self, seed: &Seed, settings: &EngineSettings) -> (HashSet<PathBuf>, HashSet<PathBuf>) {
         let adding = &settings.adding;
         let mut folders: HashSet<PathBuf> = [
             &adding.save_path,
@@ -1021,33 +1171,21 @@ impl Shared {
             store.seeds.iter().filter_map(|s| Some(s.parts.as_ref()?.folder.clone())).collect()
         };
         folders.extend(parts.iter().cloned());
-        for folder in folders.iter().filter(|f| f.is_absolute()) {
-            match guard.place(folder) {
-                Lies::Around(key) if key == guard.root => bail!(
-                    "Other downloads are saved in {} too, so what else is there cannot be told apart",
-                    folder.display()
-                ),
-                Lies::Inside(at) => guard.shut(&at),
-                // A folder of the settings may be away for good, and the files of the torrents in it are looked at by
-                // themselves.
-                Lies::Unknown if parts.contains(folder) => return Err(cannot_tell(folder)),
-                Lies::Around(_) | Lies::Apart | Lies::Unknown => {}
-            }
-        }
+        folders.retain(|folder| folder.is_absolute());
+        (folders, parts)
+    }
+
+    /// The files the records of the program name.
+    fn files_of_programs(&self, seed: &Seed) -> anyhow::Result<Vec<PathBuf>> {
         let mut named = journal::named_files(&self.data_dir)?;
         named.extend(rename::named_files(&self.data_dir)?);
         named.extend(drop_files::named_files(&self.data_dir)?);
         named.push(seed.torrent_file.clone());
-        for path in named {
-            let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { continue };
-            let key = guard.key_of(dir)?;
-            guard.name(&joined(&key, &fold_name(&name.to_string_lossy())));
-        }
-        Ok(())
+        Ok(named)
     }
 
     /// The files of everybody else: in the list, on their way out of it or to another folder, or just removed from it.
-    fn guard_others(&self, guard: &mut Guard, hash: &str) -> anyhow::Result<()> {
+    fn guard_others(&self, guard: &mut Guard, hash: &str, stop: &CancellationToken) -> anyhow::Result<()> {
         let moving = self.moving.lock().clone();
         let listed: Vec<Seed> = self.store.lock().seeds.to_vec();
         let of_list = listed.into_iter().map(|s| {
@@ -1056,6 +1194,7 @@ impl Shared {
         });
         let everybody = of_list.chain(self.removed_a_moment_ago());
         for (other, meta) in everybody.filter(|(s, _)| s.info_hash != hash) {
+            go_on(stop)?;
             // Of one that cannot be read nothing is known.
             let is_own = meta.as_ref().is_none_or(|m| other.root(m.multi_file) != Root::None);
             let folders = std::iter::once(&other.folder)
@@ -1074,29 +1213,27 @@ impl Shared {
             self.deleting.lock().iter().filter(|(key, _)| **key != own).map(|(_, g)| g.clone()).collect()
         };
         for going in going {
+            go_on(stop)?;
             guard.theirs(&going.folder, Some(&going.meta), false)?;
         }
         for path in self.directs.all_paths() {
-            let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { continue };
-            let key = joined(&guard.key_of(dir)?, &fold_name(&name.to_string_lossy()));
-            if let Some(inside) = guard.name(&key) {
+            go_on(stop)?;
+            if let Some(inside) = guard.name_at(&path)? {
                 guard.files.push(Known { at: vec![(path, inside)], length: None });
             }
         }
         Ok(())
     }
 
-    /// Looks at the folder. Blocks.
-    fn look_in(&self, seed: &Seed, stop: &CancellationToken) -> anyhow::Result<(Guard, Walk)> {
-        let folder = &seed.folder;
-        let is_there = crate::disk::volume_is_there(&crate::disk::volume_root(folder))
-            && seed.drive.as_deref().filter(|d| folder.starts_with(d)).is_none_or(crate::disk::is_mounted)
-            && folder.is_dir();
-        ensure!(is_there, "Could not open {}. Is its drive connected?", folder.display());
-        let mut guard = self.guard(seed)?;
-        let mut walk = walk(folder, &mut guard, stop)?;
-        walk.leave_doubtful(&mut guard);
-        Ok((guard, walk))
+    /// Looks at the folder.
+    async fn look_in(self: &Arc<Self>, seed: &Seed, stop: &CancellationToken) -> anyhow::Result<(Guard, Walk)> {
+        let (mut guard, folder) = (self.guarded(seed, stop).await?, seed.folder.clone());
+        let look = move |stop: &CancellationToken| {
+            let mut walk = walk(&folder, &mut guard, stop)?;
+            walk.leave_doubtful(&mut guard);
+            Ok((guard, walk))
+        };
+        apart(stop, None, look).await
     }
 
     async fn look_beside(self: &Arc<Self>, hash: &str) -> anyhow::Result<ExtraFiles> {
@@ -1109,9 +1246,9 @@ impl Shared {
             self.to_look_beside(hash)?
         };
         let mode = self.store.lock().settings.adding.remove_mode;
-        let (sh, token) = (self.clone(), stop.clone());
-        let look = move || {
-            let (guard, mut walk) = sh.look_in(&seed, &token)?;
+        let looked = self.look_in(&seed, &stop).await;
+        let tell = move |_: &CancellationToken| {
+            let (guard, mut walk) = looked?;
             let lines = walk.lines(&guard);
             let mut out = ExtraFiles {
                 to: folder_beside(&seed.folder, &guard).ok(),
@@ -1131,14 +1268,14 @@ impl Shared {
             }
             Ok(out)
         };
-        let found = tokio::task::spawn_blocking(look).await;
+        let found = apart(&stop, None, tell).await;
         let mut looks = self.beside.looks.lock();
         // Cancelled, the one in the list is the look that came after it.
         if !stop.is_cancelled() {
             looks.remove(hash);
         }
         drop(looks);
-        found.context("Could not look at the folder of the torrent")?
+        found
     }
 
     /// A check of all files of the torrent, and once it is over a look at its folder, whose drive is awake then. None: there
@@ -1198,9 +1335,7 @@ impl Shared {
             (seed, Clearing(self.clone(), hash.to_owned()))
         };
         let stop = self.shutdown.child_token();
-        let (sh, of, token) = (self.clone(), seed.clone(), stop.clone());
-        let looked = tokio::task::spawn_blocking(move || sh.look_in(&of, &token)).await;
-        let (guard, mut walk) = looked.context("Could not look at the folder of the torrent")??;
+        let (guard, mut walk) = self.look_in(&seed, &stop).await?;
 
         let mut done = ExtrasDone::default();
         let mut lines = walk.lines(&guard);
@@ -1243,9 +1378,9 @@ impl Shared {
         tests::reserved(hash);
         let what = if way == ExtrasWay::Move { What::MoveExtras } else { What::DeleteFiles };
         let working = self.works.begin(what, hash, None, Some(files.len()));
-        let (sh, of, pace) = (self.clone(), seed.clone(), working.pace());
+        let mut guard = self.guarded(&seed, &stop).await?;
+        let (of, pace) = (seed.clone(), working.pace());
         let run = move || {
-            let mut guard = sh.guard(&of)?;
             // Who came meanwhile by another address is seen in the folders themselves.
             let dirs = files.iter().flat_map(|f| f.rel.ancestors().skip(1));
             let dirs: std::collections::BTreeSet<&Path> = dirs.filter(|d| !d.as_os_str().is_empty()).collect();
@@ -1254,7 +1389,7 @@ impl Shared {
             }
             let mut job = Job { seed: of, mode, way, attended, guard, files: Vec::new(), done, left: HashSet::new() };
             for file in files {
-                if job.guard.is_free(&file.key) { job.files.push(file) } else { job.keep(&file, TAKEN) }
+                if job.guard.is_free(&file) { job.files.push(file) } else { job.keep(&file, TAKEN) }
             }
             job.run(&stop, &pace)
         };
