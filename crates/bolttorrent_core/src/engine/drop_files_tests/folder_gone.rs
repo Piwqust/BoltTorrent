@@ -310,7 +310,8 @@ async fn what_may_be_away_is_asked_about() {
     }
 }
 
-/// One other file of the torrent in the folder, or a drive that was noted and is mounted: then it is certain.
+/// One other file of the torrent in the folder: then it is certain. A drive that is mounted where it was noted is not
+/// enough, for it may be another one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn what_is_seen_to_be_gone_needs_no_question() {
     let mut w = World::new(PACK).await;
@@ -330,7 +331,8 @@ async fn what_is_seen_to_be_gone_needs_no_question() {
             .await
             .unwrap();
         }
-        assert_eq!(w.engine().file_deletion(&w.hash, vec![0, 1]).await.unwrap().may_be_away, !noted);
+        assert!(w.engine().file_deletion(&w.hash, vec![0, 1]).await.unwrap().may_be_away, "noted: {noted}");
+        assert!(w.refused(&["a.bin"]).await.contains(MAY_BE_AWAY), "noted: {noted}");
     }
     disk::MOUNTS.lock().retain(|(d, _)| *d != drive);
     w.close().await;
