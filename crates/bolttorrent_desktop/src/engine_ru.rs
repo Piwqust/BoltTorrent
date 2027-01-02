@@ -120,6 +120,10 @@ const SAYS: &[(&str, &str)] = &[
         "The picture and the sound of this video come apart, and joining them needs ffmpeg. Choose it in Settings → Downloads → Video pages",
         "Картинка и\u{a0}звук этого видео лежат отдельно, и\u{a0}соединить их может ffmpeg. Выберите его в\u{a0}«Настройки → Загрузки → Страницы с\u{a0}видео»",
     ),
+    (
+        "yt-dlp does not start, or it is another program. Choose it in Settings → Downloads → Video pages",
+        "yt-dlp не запускается, или это другая программа. Выберите её в\u{a0}«Настройки → Загрузки → Страницы с\u{a0}видео»",
+    ),
     ("This yt-dlp is too old. Update it", "Эта версия yt-dlp слишком старая. Обновите её"),
     (
         "The page does not offer this quality any more. Add it again and choose another one",

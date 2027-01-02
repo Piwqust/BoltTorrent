@@ -120,6 +120,9 @@ impl Services {
         air_folder: Option<PathBuf>,
         kind: Kind,
     ) -> Result<Preview> {
+        if matches!(source, Source::Video(_)) {
+            crate::video::ready(&self.state).await?;
+        }
         self.state.engine.preview_any(kind, source, air_folder).await
     }
 

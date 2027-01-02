@@ -3,13 +3,17 @@
 //!
 //! They are programs that BoltTorrent starts, so the choice is made in the window alone, as the player's is: no
 //! preference of the WebAPI has it and no copy of the settings (`OWN_WINDOW`).
+//!
+//! A start of BoltTorrent only sees whether the files are there ([`find`]). They are run to say their versions when
+//! somebody wants to know or use them ([`look`]), and once for each file as it is: the answer is remembered.
 
 use std::{
+    collections::HashMap,
     ffi::OsString,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use bolttorrent_core::{
@@ -28,10 +32,18 @@ use crate::{
 /// How long a program may take to say its version: one that unpacks itself needs seconds for that.
 const ANSWER: Duration = Duration::from_secs(20);
 
+/// A file as it was when it was asked: another size or time is another program.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Asked(PathBuf, u64, Option<SystemTime>);
+
+/// What each said to the question for its version; None: it did not run.
+pub(crate) type Answers = HashMap<Asked, Option<String>>;
+
 /// One of the two programs, as Settings shows it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VideoTool {
-    /// Where it is, or the place that was chosen and has no such program.
+    /// Where it is, or the place that was chosen and has no such program. Without a version and a trouble it was not
+    /// asked yet.
     pub path: Option<String>,
     pub version: Option<String>,
     pub trouble: Option<VideoToolTrouble>,
@@ -132,26 +144,37 @@ fn judged(path: String, said: Option<String>, ytdlp: bool) -> VideoTool {
     VideoTool { path: Some(path), version, trouble }
 }
 
-async fn look_for(state: &AppState, name: &str, arg: &str, chosen: Option<String>, places: &[PathBuf]) -> VideoTool {
-    let path = match chosen {
-        Some(path) => path,
-        None => match in_places(name, places) {
-            Some(path) => path.display().to_string(),
-            None => return VideoTool::default(),
-        },
+/// Where it is, and whether it is a program that may be started. Nothing runs.
+fn found(state: &AppState, name: &str, chosen: Option<String>, places: &[PathBuf]) -> VideoTool {
+    let Some(path) = chosen.or_else(|| in_places(name, places).map(|p| p.display().to_string())) else {
+        return VideoTool::default();
     };
-    let may = check_player(&path).and_then(|()| not_brought(&state.engine, &path));
-    if let Err(why) = may {
+    let trouble = check_player(&path).and_then(|()| not_brought(&state.engine, &path)).err().map(|why| {
         tracing::warn!("Videos from pages: {why}");
-        return VideoTool { path: Some(path), version: None, trouble: Some(VideoToolTrouble::NotIt) };
-    }
-    let said = said(Path::new(&path), arg).await;
-    judged(path, said, name == "yt-dlp")
+        VideoToolTrouble::NotIt
+    });
+    VideoTool { path: Some(path), version: None, trouble }
 }
 
-/// Looks for both and tells the engine.
-pub(crate) async fn look(state: &AppState) -> VideoToolsView {
-    let _one = state.video_look.lock().await;
+/// `tool` with its version, from the program itself unless this very file has said it already.
+async fn asked(state: &AppState, tool: VideoTool, arg: &str, ytdlp: bool) -> VideoTool {
+    let Some(path) = tool.usable() else { return tool };
+    let meta = path.metadata().ok();
+    let file = Asked(path.clone(), meta.as_ref().map_or(0, |m| m.len()), meta.and_then(|m| m.modified().ok()));
+    let known = state.video_answers.lock().get(&file).cloned();
+    let said = match known {
+        Some(said) => said,
+        None => {
+            let said = said(&path, arg).await;
+            state.video_answers.lock().insert(file, said.clone());
+            said
+        }
+    };
+    judged(path.display().to_string(), said, ytdlp)
+}
+
+/// Sees which of them are there, tells the engine, and runs nothing.
+fn find(state: &AppState) -> VideoToolsView {
     let (ytdlp, ffmpeg) = {
         let s = state.settings.lock();
         (s.ytdlp.clone(), s.ffmpeg.clone())
@@ -169,22 +192,45 @@ pub(crate) async fn look(state: &AppState) -> VideoToolsView {
             RunMode::Check => Vec::new(),
             _ => places(std::env::var_os("PATH"), std::env::home_dir()),
         };
-        let (ytdlp, ffmpeg) = tokio::join!(
-            look_for(state, "yt-dlp", "--version", ytdlp, &places),
-            look_for(state, "ffmpeg", "-version", ffmpeg, &places),
-        );
-        VideoToolsView { ytdlp, ffmpeg }
+        VideoToolsView { ytdlp: found(state, "yt-dlp", ytdlp, &places), ffmpeg: found(state, "ffmpeg", ffmpeg, &places) }
     };
-    state.engine.set_video_tools(VideoTools { program: view.ytdlp.usable(), joins: view.ffmpeg.usable(), env: environment() });
-    *state.video_tools.lock() = view.clone();
+    tell(state, &view);
     view
 }
 
-/// Looks at the start, and again when another program is chosen.
+fn tell(state: &AppState, view: &VideoToolsView) {
+    state.engine.set_video_tools(VideoTools { program: view.ytdlp.usable(), joins: view.ffmpeg.usable(), env: environment() });
+    *state.video_tools.lock() = view.clone();
+}
+
+/// Sees which of them are there and asks them what they are.
+pub(crate) async fn look(state: &AppState) -> VideoToolsView {
+    let _one = state.video_look.lock().await;
+    let VideoToolsView { ytdlp, ffmpeg } = find(state);
+    let (ytdlp, ffmpeg) = tokio::join!(asked(state, ytdlp, "--version", true), asked(state, ffmpeg, "-version", false));
+    let view = VideoToolsView { ytdlp, ffmpeg };
+    tell(state, &view);
+    view
+}
+
+/// Before a page is looked at: the program is one that can be asked.
+pub(crate) async fn ready(state: &AppState) -> anyhow::Result<()> {
+    match look(state).await.ytdlp.trouble {
+        Some(VideoToolTrouble::TooOld) => anyhow::bail!("This yt-dlp is too old. Update it"),
+        Some(VideoToolTrouble::NotIt) => anyhow::bail!("yt-dlp does not start, or it is another program. Choose it in Settings → Downloads → Video pages"),
+        None => Ok(()),
+    }
+}
+
+/// Sees at the start whether they are there, and asks when others are chosen.
 pub(crate) async fn run(state: Arc<AppState>) {
+    {
+        let _one = state.video_look.lock().await;
+        find(&state);
+    }
     loop {
-        look(&state).await;
         state.video_wake.notified().await;
+        look(&state).await;
     }
 }
 
@@ -229,5 +275,34 @@ mod tests {
         let view = look(&state).await;
         assert_eq!((view.ytdlp.trouble, view.ffmpeg.trouble), (Some(VideoToolTrouble::NotIt), Some(VideoToolTrouble::NotIt)));
         assert_eq!(*state.video_tools.lock(), view);
+    }
+
+    /// Starting BoltTorrent runs none of them; a question runs each once, until its file is another one.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_start_runs_no_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::testserver::offline_state(dir.path());
+        let exe = dir.path().join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" });
+        std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+        state.settings.lock().ytdlp = Some(exe.display().to_string());
+        let run = tokio::spawn(run(state.clone()));
+        for _ in 0..100 {
+            if state.video_tools.lock().ytdlp.path.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(state.video_tools.lock().ytdlp.works(), "the file is there, so it is offered");
+        assert!(state.video_answers.lock().is_empty(), "and it was not run");
+        // The first look at a page asks it: it is no yt-dlp.
+        let no = format!("{:#}", ready(&state).await.unwrap_err());
+        assert!(no.contains("another program") && !state.video_tools.lock().ytdlp.works(), "{no}");
+        look(&state).await;
+        assert_eq!(state.video_answers.lock().len(), 1, "the answer is remembered");
+        std::fs::OpenOptions::new().write(true).open(&exe).unwrap().set_len(1 << 20).unwrap();
+        look(&state).await;
+        assert_eq!(state.video_answers.lock().len(), 2, "another file is asked again");
+        run.abort();
     }
 }

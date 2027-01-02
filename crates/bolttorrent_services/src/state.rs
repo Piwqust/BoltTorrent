@@ -365,6 +365,7 @@ pub struct AppState {
     /// yt-dlp and ffmpeg as they were found last, one look at a time, and the word to look again.
     pub video_tools: Mutex<crate::video::VideoToolsView>,
     pub video_look: tokio::sync::Mutex<()>,
+    pub(crate) video_answers: Mutex<crate::video::Answers>,
     pub video_wake: tokio::sync::Notify,
     /// Torrents done and all of them, while qBittorrent's list is brought in (`qb_import`).
     pub qb_running: Mutex<Option<(usize, usize)>>,
@@ -504,6 +505,7 @@ impl AppState {
             refused: Default::default(),
             video_tools: Default::default(),
             video_look: Default::default(),
+            video_answers: Default::default(),
             video_wake: Default::default(),
             qb_running: Mutex::default(),
         }
