@@ -197,7 +197,7 @@ fn the_blocklist_is_loaded_again_at_a_press(cx: &mut TestAppContext) {
             w.scroll_to("set-list-again");
             w.click_at("set-list-again");
             w.tick_until("it says what came of it", |w| {
-                w.read(|m| m.toaster.toasts.iter().any(|t| t.text.replace('\u{a0}', " ").replace(',', " ").contains(said)))
+                w.read(|m| m.toaster.toasts.iter().any(|t| t.text.replace(['\u{a0}', ','], " ").contains(said)))
             });
             assert_eq!(w.read(|m| m.snap.as_ref().unwrap().settings.blocklist_count), count, "{look:?}");
         }
