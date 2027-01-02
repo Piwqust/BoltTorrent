@@ -4,7 +4,8 @@
 use bolttorrent_core::netx::bans_file;
 use gpui_kit::{
     AppContext as _, AsyncApp, ClipboardItem, Context, Div, Focusable as _, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
+    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::{Key, SettingsView, category_rules::rules_line, defaults, fields::same_path, fmt_num, help::Term, ui};
@@ -15,6 +16,7 @@ use crate::{
     model::Lane,
     theme::Palette,
     views::{
+        after::After as _,
         dialogs::{downloads_dir, leaf},
         list::viewport::line_key,
     },
@@ -93,11 +95,16 @@ impl SettingsView {
                     )
                 });
             }));
+        let loads = self.net.list_loads;
+        let again = s.blocklist.is_some().then(|| {
+            ui::button_if("set-list-again", Some("refresh-cw"), L("Load again", "Загрузить заново"), !loads, p)
+                .when(!loads, |b| b.on_click(cx.listener(|this, _, _, cx| this.load_list_again(cx))))
+        });
         let blocklist = ui::Row::new("set-blocklist", list_title)
             .hint(list_hint)
             .warn(list_warn)
             .error(list_error.clone())
-            .keywords("blocklist ip filter p2p dat чёрный список фильтр")
+            .keywords("blocklist ip filter p2p dat reload load again refresh чёрный список фильтр перезагрузить обновить заново")
             .help(Term::Blocklist)
             .focus_on_label(list_focus.clone())
             .wide()
@@ -113,7 +120,8 @@ impl SettingsView {
                         None,
                         p,
                     ))
-                    .child(file_btn),
+                    .child(file_btn)
+                    .children(again),
             )
             .changed(
                 s.blocklist != d.blocklist,
@@ -136,7 +144,7 @@ impl SettingsView {
             ))
             .row(blocklist);
 
-        let banned = self.banned_peers(&s.banned, p, window, cx);
+        let banned = self.banned_peers(s, p, window, cx);
 
         // ---- proxy and anonymous mode ---------------------------------------------------------
         let air = self.air_on(cx);
@@ -209,22 +217,73 @@ impl SettingsView {
             .child(banned.build(p))
     }
 
+    /// «Загрузить заново»: says how many ranges the list has now, or why the one from before stays.
+    fn load_list_again(&mut self, cx: &mut Context<Self>) {
+        self.net.list_loads = true;
+        let call = self.model.read(cx).backend().settings().reload_blocklist();
+        cx.after(call, |this, r, cx| {
+            this.net.list_loads = false;
+            match r {
+                Ok(n) => {
+                    let said = Lf!(
+                        "The blocklist is loaded again: {n} {word}",
+                        "Чёрный список загружен заново: {n} {word}",
+                        n = fmt_num(n),
+                        word = plural(n, ["range", "ranges"], ["диапазон", "диапазона", "диапазонов"]),
+                    );
+                    this.toast_info(&said, cx);
+                }
+                Err(e) => {
+                    let what = L(
+                        "The blocklist did not load again, the one from before stays in force",
+                        "Чёрный список не загрузился заново, действует прежний",
+                    );
+                    this.model.update(cx, |m, cx| m.failed(what, &e, cx));
+                }
+            }
+            cx.notify();
+        });
+        cx.notify();
+    }
+
     /// «Заблокированные пиры»: the list in the order of the addresses, how it is taken out, and a box for more.
     fn banned_peers(
         &mut self,
-        list: &[String],
+        s: &EngineSettings,
         p: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> ui::Group {
+        let d = defaults::engine();
         let words = "ban banned unban блокировка заблокированные разблокировать";
         let mut g = ui::Group::new(L("Banned peers", "Заблокированные пиры"))
             .icon("ban")
             .about(L(
-                "Addresses you banned yourself: here, or on the Peers tab of a torrent's details",
-                "Адреса, которые вы заблокировали сами: здесь или в подробностях раздачи, на вкладке «Пиры»",
+                "Addresses you banned here or on the Peers tab of a torrent's details, and peers that hide what they took",
+                "Адреса, которые вы заблокировали здесь или в подробностях раздачи, и пиры, которые скрывают полученное",
             ));
-        let bans = self.net.bans(list);
+        let on = s.rules.ban_hidden_progress;
+        g = g.row(
+            ui::switch_row(
+                "set-ban-hidden",
+                on,
+                L("Ban peers that hide what they took", "Блокировать пиров, которые скрывают полученное"),
+                p,
+                window,
+                cx,
+            )
+            .hint(L(
+                "They take much from you and report less than half of it. Such a ban ends when you close BoltTorrent. Peers on your home network are left alone. An honest program set up not to tell seeds of its pieces can be caught too: unban it here.",
+                "Они берут у\u{a0}вас много, а\u{a0}сообщают меньше чем о\u{a0}половине. Такая блокировка кончается, когда вы закрываете BoltTorrent. Пиров домашней сети это не касается. Попасться может и\u{a0}честная программа, если её настроили не сообщать сидам о\u{a0}кусках: разблокируйте её здесь",
+            ))
+            .keywords("ban leech leecher cheat fake progress hide блокировка личер обман прогресс скрывают")
+            .help(Term::HiddenProgress)
+            .flips(on, d.rules.ban_hidden_progress, cx, |this, cx, to| {
+                this.save_rules(cx, |r| to(&mut r.ban_hidden_progress))
+            }),
+        );
+        g = g.rows(self.banned_for_now(&s.banned_for_now, p, cx));
+        let bans = self.net.bans(&s.banned);
         let n = bans.sorted.len();
         if n > 0 {
             let (of_copy, of_file) = (bans.clone(), bans.clone());
@@ -321,6 +380,44 @@ impl SettingsView {
             ));
         }
         g.row(self.ban_row(p, window, cx))
+    }
+
+    /// Those banned until the program ends, over the list that stays: a line of how many, then each.
+    fn banned_for_now(&mut self, list: &[String], p: &Palette, cx: &mut Context<Self>) -> Vec<ui::Row> {
+        if list.is_empty() {
+            return Vec::new();
+        }
+        let words = "ban banned unban блокировка заблокированные разблокировать";
+        let n = fmt_num(list.len() as u64);
+        let all = list.to_vec();
+        let unban = (list.len() > 1).then(|| {
+            ui::button("set-unban-hidden-all", Some("x"), L("Unban all", "Разблокировать всех"), p)
+                .on_click(cx.listener(move |this, _, _, cx| this.let_in_again(all.clone(), cx)))
+        });
+        let title = Lf!("Banned until BoltTorrent is closed: {n}", "Заблокированы до закрытия BoltTorrent: {n}");
+        let hint = L(
+            "They hid what they took. The torrent's log says how much. One you unban is not banned again until the next start.",
+            "Они скрыли, сколько взяли; сколько именно, сказано в\u{a0}журнале раздачи. Кого вы разблокируете, того до следующего запуска больше не тронут",
+        );
+        let head = ui::Row::new("set-hidden-all", title).hint(hint).keywords(words).control(div().children(unban));
+        let one = |(i, ip): (usize, &String)| {
+            let of = ip.clone();
+            let label = Lf!("Unban {ip}", "Разблокировать {ip}");
+            ui::Row::new(SharedString::from(format!("set-hidden-{i}")), ip.clone()).mono().slim().keywords(words).control(
+                ui::acts().child(
+                    ui::x_btn(SharedString::from(format!("set-unban-hidden-{i}")), "x", label, p)
+                        .on_click(cx.listener(move |this, _, _, cx| this.let_in_again(vec![of.clone()], cx))),
+                ),
+            )
+        };
+        // The newest first; of very many the button takes care.
+        std::iter::once(head).chain(list.iter().enumerate().rev().take(BANS_FOUND).map(one)).collect()
+    }
+
+    /// Without «Отменить»: it would make a ban for good of one that was for now.
+    fn let_in_again(&mut self, of: Vec<String>, cx: &mut Context<Self>) {
+        let what = L("Couldn't unban the addresses", "Не удалось разблокировать адреса");
+        self.call(what, cx, |b| b.swarm().set_bans(Vec::new(), of));
     }
 
     /// «Сохранить в файл…»: the banned addresses as an `ipfilter.dat`.

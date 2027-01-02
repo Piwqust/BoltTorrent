@@ -970,7 +970,7 @@ fn flag_desc(flag: &str) -> Option<&'static str> {
 fn peers_data(state: &Arc<AppState>, t: &TorrentRow) -> Value {
     let mut peers = Map::new();
     let mut reconnecting = Map::new();
-    // With the country and host name when Settings ask for them, as the window shows them.
+    // With the country, provider and host name when Settings ask for them, as the window shows them.
     let services = crate::Services {
         state: state.clone(),
     };
@@ -995,6 +995,7 @@ fn peers_data(state: &Arc<AppState>, t: &TorrentRow) -> Value {
                 // BoltTorrent knows the code only; the code stands in for the name.
                 "country": code.to_ascii_uppercase(),
                 "country_code": code.to_ascii_lowercase(),
+                "bolttorrent_provider": p.provider.clone().unwrap_or_default(),
                 "dl_speed": p.down_bps,
                 "downloaded": p.downloaded_bytes,
                 "files": p.files.join("\n"),

@@ -118,6 +118,11 @@ pub enum JournalEvent {
     },
     /// The address keeps sending bad data: refused until the restart.
     PeerDistrusted,
+    /// Issue #225: it took `taken` bytes from us and reported only `told` of them: banned until the restart.
+    PeerHidesProgress {
+        taken: u64,
+        told: u64,
+    },
     /// `mixed`: the piece's blocks came from several peers, so it is not known who spoiled it.
     PieceBad {
         piece: u32,
@@ -322,6 +327,7 @@ impl JournalEvent {
             Self::TrackerWarned { .. }
             | Self::PeerBanned { .. }
             | Self::PeerDistrusted
+            | Self::PeerHidesProgress { .. }
             | Self::PieceBad { .. } => Warning,
             Self::TrackerAnswered { .. }
             | Self::DhtSearchStarted
@@ -350,7 +356,7 @@ impl JournalEvent {
             | Self::PeerClient { .. }
             | Self::PeerLeft { .. }
             | Self::PeerNotReached { .. } => JournalTopic::Peer,
-            Self::PeerBanned { .. } | Self::PeerDistrusted => JournalTopic::Ban,
+            Self::PeerBanned { .. } | Self::PeerDistrusted | Self::PeerHidesProgress { .. } => JournalTopic::Ban,
             Self::PieceBad { .. } => JournalTopic::Piece,
             Self::Started
             | Self::Stopped { .. }
@@ -410,6 +416,11 @@ impl JournalEvent {
             Self::PeerDistrusted => {
                 "Keeps sending bad data: refused until BoltTorrent restarts".to_owned()
             }
+            Self::PeerHidesProgress { taken, told } => format!(
+                "Took {} from us and reported {}: banned until BoltTorrent is closed",
+                bytes(*taken),
+                bytes(*told)
+            ),
             Self::PieceBad { piece, mixed: false } => {
                 format!("Piece {piece} from this peer is damaged: downloading it again")
             }
@@ -465,6 +476,7 @@ impl JournalEvent {
             | Self::PeerNotReached { .. }
             | Self::PeerBanned { .. }
             | Self::PeerDistrusted
+            | Self::PeerHidesProgress { .. }
             | Self::PieceBad { .. }
             | Self::Started
             | Self::Stopped { .. }

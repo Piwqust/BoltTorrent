@@ -39,6 +39,11 @@ pub fn preferences(state: &AppState, no_login: bool) -> Map<String, Value> {
     for table in [SPEED, QUIET, DISK, NETWORK, RATIO, OPTIONS, ALONE] {
         add(&mut m, table, s, state);
     }
+    // Those banned until the restart too: a client lifts them as the others.
+    if !snap.banned_for_now.is_empty() {
+        let all = s.banned.iter().cloned().chain(snap.banned_for_now.iter().map(ToString::to_string));
+        m.insert("banned_IPs".into(), all.collect::<Vec<_>>().join("\n").into());
+    }
     add(&mut m, ADDING, &s.adding, state);
     add(&mut m, I2P, &state.engine.i2p().settings, state);
     add(&mut m, BEHAVIOUR, &s.behaviour, state);
@@ -295,8 +300,8 @@ async fn set_preferences_now(ctx: &mut Ctx<'_>) -> ApiResult {
             .filter(|l| !l.is_empty())
             .map(str::to_owned)
             .collect();
-        let stays: HashSet<&String> = want.iter().collect();
-        let gone = s.banned.iter().filter(|b| !stays.contains(b)).cloned().collect();
+        let now: Vec<String> = engine.torrents_snapshot().banned_for_now.iter().map(ToString::to_string).collect();
+        let (want, gone) = bans_sent(want, &s.banned, &now);
         engine.set_bans(want, gone).await.map_err(err)?;
     }
 
@@ -313,6 +318,14 @@ async fn set_preferences_now(ctx: &mut Ctx<'_>) -> ApiResult {
         );
     }
     Ok(Reply::ok())
+}
+
+/// What the list `want` of a client bans, and whom it lets in: of those banned for good and those banned
+/// until the restart (`now`). One of the latter that is sent back with the rest does not become one for good.
+fn bans_sent(want: Vec<String>, banned: &[String], now: &[String]) -> (Vec<String>, Vec<String>) {
+    let stays: HashSet<&String> = want.iter().collect();
+    let gone = banned.iter().chain(now).filter(|b| !stays.contains(b)).cloned().collect();
+    (want.iter().filter(|w| !now.contains(w)).cloned().collect(), gone)
 }
 
 /// The Web UI's own settings among the preferences, checked and with their listener ready; None
@@ -488,6 +501,14 @@ mod tests {
     use super::*;
 
     /// A name in two tables would be told by one and taken by the other.
+    #[test]
+    fn a_ban_for_now_sent_back_stays_one_for_now() {
+        let of = |l: &[&str]| l.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+        let (banned, now) = (of(&["1.1.1.1", "2.2.2.2"]), of(&["3.3.3.3", "4.4.4.4"]));
+        let sent = bans_sent(of(&["1.1.1.1", "3.3.3.3", "5.5.5.5"]), &banned, &now);
+        assert_eq!(sent, (of(&["1.1.1.1", "5.5.5.5"]), of(&["2.2.2.2", "4.4.4.4"])));
+    }
+
     #[tokio::test]
     async fn every_preference_stands_in_one_place() {
         let dir = tempfile::tempdir().unwrap();

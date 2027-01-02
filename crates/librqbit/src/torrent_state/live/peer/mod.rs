@@ -517,6 +517,8 @@ pub(crate) struct LivePeerState {
     pub choke_epoch: u32,
     /// BoltTorrent: blocks the peer asked for and cancelled while they waited for their turn.
     pub cancelled_uploads: HashSet<ChunkInfo>,
+    /// BoltTorrent (issue #225): what it takes and what it reports, once somebody looks (`takers.rs`).
+    pub taker: Option<super::takers::Watch>,
 }
 
 impl LivePeerState {
@@ -555,6 +557,7 @@ impl LivePeerState {
             interested_msg: false,
             choke_epoch: 0,
             cancelled_uploads: HashSet::new(),
+            taker: None,
         }
     }
 

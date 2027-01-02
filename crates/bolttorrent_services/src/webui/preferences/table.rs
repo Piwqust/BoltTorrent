@@ -84,6 +84,7 @@ pub(super) const WINDOW: &[Pref<AppSettings>] = &[
         Ok(())
     }),
     pref!("resolve_peer_countries", resolve_peer_countries),
+    pref!("bolttorrent_resolve_peer_providers", resolve_peer_providers),
     pref!("resolve_peer_host_names", resolve_peer_hosts),
     pref!("file_log_enabled", behaviour.log_file.enabled),
     pref!(
@@ -426,6 +427,7 @@ pub(super) const RULES: &[Pref<PeerRules>] = &[
         Ok(())
     }),
     pref!("bolttorrent_search_when_slow", search_when_slow),
+    pref!("bolttorrent_ban_hidden_progress", ban_hidden_progress),
 ];
 
 pub(super) const NET: &[Pref<NetExtras>] = &[

@@ -8,6 +8,7 @@ use super::*;
 pub enum PeerColumn {
     Country,
     Addr,
+    Provider,
     Client,
     Flags,
     Progress,
@@ -22,9 +23,10 @@ pub enum PeerColumn {
 }
 
 impl PeerColumn {
-    pub const ALL: [PeerColumn; 13] = [
+    pub const ALL: [PeerColumn; 14] = [
         PeerColumn::Country,
         PeerColumn::Addr,
+        PeerColumn::Provider,
         PeerColumn::Client,
         PeerColumn::Flags,
         PeerColumn::Progress,
@@ -42,6 +44,7 @@ impl PeerColumn {
         match self {
             Self::Country => L("Country", "Страна"),
             Self::Addr => L("Address", "Адрес"),
+            Self::Provider => L("Provider", "Провайдер"),
             Self::Client => L("Client", "Клиент"),
             Self::Flags => L("Flags", "Флаги"),
             Self::Progress => L("Progress", "Прогресс"),
@@ -61,6 +64,7 @@ impl PeerColumn {
         match self {
             Self::Country => "peers-country",
             Self::Addr => "peers-address",
+            Self::Provider => "peers-provider",
             Self::Client => "peers-client",
             Self::Flags => "peers-flags",
             Self::Progress => "peers-progress",
@@ -86,7 +90,7 @@ impl PeerColumn {
             Self::Down | Self::Up | Self::Got | Self::Sent => 78.,
             Self::Relevance => 74.,
             Self::Contribution => 84.,
-            Self::Files => 150.,
+            Self::Provider | Self::Files => 150.,
             Self::Link => 64.,
         }
     }

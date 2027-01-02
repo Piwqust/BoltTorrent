@@ -11,7 +11,7 @@ use std::{
 
 use crate::{
     AddTorrent, AddTorrentOptions, ConnectionOptions, CreateTorrentOptions, ListenerMode,
-    ListenerOptions, PeerRulesConfig, Session, SessionOptions, limits::LimitsConfig,
+    ListenerOptions, PeerRulesConfig, Session, SessionOptions, TakerRule, limits::LimitsConfig,
     tests::test_util::create_new_file_with_random_content, torrent_state::ManagedTorrentHandle,
 };
 
@@ -317,6 +317,18 @@ async fn raw_peer(
     crate::type_aliases::BoxAsyncReadVectored,
     tokio::net::tcp::OwnedWriteHalf,
 ) {
+    raw_peer_called(seed, [7; 20]).await
+}
+
+/// The same with a peer id of its own.
+async fn raw_peer_called(
+    seed: &Arc<Session>,
+    id: [u8; 20],
+) -> (
+    crate::read_buf::ReadBuf,
+    crate::type_aliases::BoxAsyncReadVectored,
+    tokio::net::tcp::OwnedWriteHalf,
+) {
     use peer_binary_protocol::Handshake;
     use tokio::io::AsyncWriteExt;
     let info_hash = seed.with_torrents(|it| it.map(|(_, t)| t.info_hash()).next().unwrap());
@@ -325,7 +337,7 @@ async fn raw_peer(
         .unwrap()
         .into_split();
     let mut buf = [0u8; 100];
-    let len = Handshake::new(info_hash, librqbit_core::hash_id::Id20::new([7; 20]))
+    let len = Handshake::new(info_hash, librqbit_core::hash_id::Id20::new(id))
         .serialize_unchecked_len(&mut buf);
     w.write_all(&buf[..len]).await.unwrap();
     let mut r: crate::type_aliases::BoxAsyncReadVectored = Box::new(r);
@@ -334,6 +346,123 @@ async fn raw_peer(
         .await
         .unwrap();
     (rb, r, w)
+}
+
+/// Issue #225: a full seed hears of each piece we took from it too, or it takes us for a client that hides
+/// its progress.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_seed_hears_of_every_piece_taken_from_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let rules = PeerRulesConfig::default();
+    let (seed, torrent) = seeder(&dir.path().join("s"), 30, false, rules, Some(256)).await;
+    let a = session(&dir.path().join("a"), false, rules, None).await;
+    let ha = leech(&a, torrent, &dir.path().join("a"), seed.listen_addr().unwrap()).await;
+    let live = seed.with_torrents(|it| it.map(|(_, t)| t.clone()).next().unwrap()).live().unwrap();
+    let told = || {
+        let mut told = None;
+        live.each_connected_peer(|_, progress, _| told = told.or(progress));
+        told
+    };
+    let mut on_the_way = false;
+    let end = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < end && !ha.stats().finished {
+        on_the_way |= told().is_some_and(|p| p > 0.2 && p < 1.);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(ha.stats().finished && on_the_way, "{:?}", told());
+    a.stop().await;
+    seed.stop().await;
+}
+
+/// Small numbers, for torrents of a few megabytes on the loopback interface.
+const SOON_FOUND: TakerRule =
+    TakerRule { min_bytes: 1 << 20, min_pieces: 60, patience: Duration::from_millis(300), lan: true };
+
+/// Issue #225: an honest download of a few hundred pieces is never taken for one that hides its progress.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_honest_download_is_not_found_to_hide() {
+    let dir = tempfile::tempdir().unwrap();
+    let rules = PeerRulesConfig::default();
+    let (seed, torrent) = seeder(&dir.path().join("s"), 400, false, rules, Some(2048)).await;
+    let out = dir.path().join("a");
+    let a = Session::new_with_opts(
+        out.clone(),
+        SessionOptions {
+            dht: None,
+            disable_trackers: true,
+            disable_local_service_discovery: true,
+            // Under our own name it would be left alone anyway.
+            client_name_and_version: Some("Some client 1.0".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let ha = leech(&a, torrent, &out, seed.listen_addr().unwrap()).await;
+    let live = seed.with_torrents(|it| it.map(|(_, t)| t.clone()).next().unwrap()).live().unwrap();
+    let (mut looks, mut most) = (0, 0);
+    let end = Instant::now() + Duration::from_secs(25);
+    while Instant::now() < end && !ha.stats().finished {
+        live.each_connected_peer(|_, _, sent| most = most.max(sent));
+        looks += u32::from(most > 2 << 20);
+        assert_eq!(seed.peers_that_hide(&SOON_FOUND), []);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(ha.stats().finished && looks > 20, "{looks} looks after the first 2 MiB");
+    a.stop().await;
+    seed.stop().await;
+}
+
+/// Takes 200 pieces of 16 KiB and tells of every `tells`th (0: of none). Whether it is found to hide that.
+async fn taker(id: &[u8; 20], tells: u32, rule: TakerRule) -> bool {
+    use peer_binary_protocol::Message;
+    use tokio::io::AsyncWriteExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let (seed, _) = seeder(&dir.path().join("s"), 300, false, PeerRulesConfig::default(), None).await;
+    let (mut rb, mut r, mut w) = raw_peer_called(&seed, *id).await;
+    let number = |n: u32| n.to_be_bytes();
+    w.write_all(&[number(1).as_slice(), &[2]].concat()).await.unwrap(); // interested
+    let live = seed.with_torrents(|it| it.map(|(_, t)| t.clone()).next().unwrap()).live().unwrap();
+    let mut known = false;
+    while !known {
+        live.each_connected_peer(|_, progress, _| known = progress.is_some());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(seed.peers_that_hide(&rule), [], "the first look");
+    for piece in 0..200u32 {
+        let ask = [&number(13)[..], &[6], &number(piece), &number(0), &number(16384)].concat();
+        w.write_all(&ask).await.unwrap();
+        while !matches!(rb.read_message(&mut r, Duration::from_secs(5)).await.unwrap(), Message::Piece(_)) {}
+        if tells > 0 && piece % tells == 0 {
+            w.write_all(&[&number(5)[..], &[4], &number(piece)].concat()).await.unwrap();
+        }
+    }
+    let mut found = Vec::new();
+    for _ in 0..8 {
+        found = seed.peers_that_hide(&rule);
+        if !found.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    if let [(_, one)] = found[..] {
+        assert!(one.taken >= 199 * 16384 && one.told <= one.taken / 2, "{one:?}");
+    }
+    seed.stop().await;
+    !found.is_empty()
+}
+
+/// Issue #225: one that takes and tells of nothing, or of a little, is found, and only it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_peer_that_hides_what_it_took_is_found() {
+    let named = b"-XX1000-abcdefghijkl";
+    assert!(taker(named, 0, SOON_FOUND).await, "it tells of nothing");
+    assert!(taker(named, 5, SOON_FOUND).await, "of each fifth");
+    assert!(!taker(named, 1, SOON_FOUND).await, "of all");
+    assert!(!taker(&[7; 20], 0, SOON_FOUND).await, "it has no name");
+    assert!(!taker(b"-rQ8100-abcdefghijkl", 0, SOON_FOUND).await, "an rqbit that tells no seed");
+    assert!(!taker(named, 0, TakerRule { lan: false, ..SOON_FOUND }).await, "on the local network");
+    assert!(!taker(named, 0, TakerRule { min_bytes: 8 << 20, ..SOON_FOUND }).await, "it took little");
 }
 
 /// The `reqq` of the next extended handshake the raw peer reads.

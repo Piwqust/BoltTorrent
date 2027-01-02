@@ -180,6 +180,7 @@ impl Shared {
                     total_bytes,
                 ),
                 country: None,
+                provider: None,
                 host: None,
                 reconnect_in: peer.reconnect_in,
                 // An I2P peer shows as its `.b32.i2p` address.
@@ -227,7 +228,13 @@ impl Shared {
     async fn set_bans(&self, add: &[String], remove: &[String]) -> anyhow::Result<()> {
         let _guard = self.op_lock.lock().await;
         let known = self.store.lock().settings.banned.clone();
-        let Some(change) = crate::netx::change_bans(&known, add, remove)? else {
+        let change = crate::netx::change_bans(&known, add, remove)?;
+        let was_for_now = self.for_now.lock().user_says(add, remove);
+        let Some(change) = change else {
+            if was_for_now {
+                self.apply_filters_to_sessions();
+                self.publish();
+            }
             return Ok(());
         };
         self.edit_settings(|s| {

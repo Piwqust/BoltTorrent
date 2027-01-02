@@ -1192,12 +1192,13 @@ fn settings_search_finds_limits_ratio_and_peer_countries(cx: &mut TestAppContext
     w.update_model(|m, cx| m.open_settings(true, None, cx));
     let find = w.find(&["Find a setting", "Найти настройку"]);
     let ru = crate::i18n::lang() == crate::i18n::Lang::Ru;
-    let cases: [(&str, &str, &[&'static str]); 6] = [
+    let cases: [(&str, &str, &[&'static str]); 7] = [
         ("limit", "лимит", &["set-num-Up", "set-num-Down", "set-num-AltUp"]),
         ("speed", "скорость", &["set-num-Up", "set-num-Down"]),
         ("ratio", "рейтинг", &["set-ratio-row"]),
         ("geoip", "geoip", &["set-peer-countries"]),
         ("country", "страна", &["set-peer-countries"]),
+        ("isp", "провайдер", &["set-peer-providers"]),
         ("dns", "хост", &["set-peer-hosts"]),
     ];
     for (en, ru_word, ids) in cases {

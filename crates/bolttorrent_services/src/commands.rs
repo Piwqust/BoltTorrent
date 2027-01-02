@@ -678,6 +678,11 @@ impl Services {
         self.state.engine.set_engine_options(opts).await
     }
 
+    /// How many IP ranges the blocklist has, loaded again.
+    pub async fn reload_blocklist(&self) -> Result<usize> {
+        self.state.engine.reload_blocklist().await
+    }
+
     pub async fn set_categories(&self, categories: Vec<Category>) -> Result<()> {
         self.state.engine.set_categories(categories).await
     }

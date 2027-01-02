@@ -1,12 +1,16 @@
 //! What the peer list adds to the engine's peers when asked to: the country of each peer
-//! (qBittorrent's "Resolve peer countries") and the host name of Intake's peers ("Resolve peer
-//! host names"). Both are off by default.
+//! (qBittorrent's "Resolve peer countries"), whom its address belongs to (issue #225) and the host
+//! name of Intake's peers ("Resolve peer host names"). All are off by default.
 //!
-//! Countries come from DB-IP's "IP to Country Lite" database (CC BY 4.0, https://db-ip.com),
-//! fetched once a month over Intake's network (its adapter when bound, its proxy when set: the
-//! engine's `fetch_over_intake`, like the tracker list), never through Air's adapter, and kept
-//! in `GeoIP\dbip-country-lite.mmdb` in the data folder. A file that is empty or does not read
-//! as a database is ignored (and fetched again).
+//! Countries come from DB-IP's "IP to Country Lite" database, the owners of the networks from its
+//! "IP to ASN Lite" (both CC BY 4.0, https://db-ip.com), each fetched once a month over Intake's
+//! network (its adapter when bound, its proxy when set: the engine's `fetch_over_intake`, like the
+//! tracker list), never through Air's adapter, and kept in `GeoIP\dbip-country-lite.mmdb` and
+//! `GeoIP\dbip-asn-lite.mmdb` in the data folder. A file that is empty or does not read as a
+//! database is ignored (and fetched again).
+//!
+//! The owner of a network says nothing about the peer: everybody behind a VPN or on a seedbox has
+//! an address of a data centre. It is shown, and nothing is judged by it.
 //!
 //! Host names are looked up with the system resolver, so only for Intake's peers: a lookup of
 //! an Air peer would leave the computer outside the adapter. Air's peers get no host name, and
@@ -33,36 +37,45 @@ use crate::{recent::Recent, state::AppState};
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 3600);
 /// A failed fetch is tried again after this long.
 const RETRY: Duration = Duration::from_secs(6 * 3600);
-const FILE: &str = "dbip-country-lite.mmdb";
-/// Largest download taken for the database (it is about 5 MB packed).
+/// Largest download taken for a database (each is about 5 MB packed).
 const MAX_DOWNLOAD: usize = 64 * 1024 * 1024;
 
 /// What was found out about peers in this run.
-#[derive(Default)]
 pub struct PeerInfo {
-    geo: GeoIp,
+    countries: Arc<Database>,
+    providers: Arc<Database>,
     /// By itself: a lookup may go on for long after the services are gone, and must not hold them.
     names: Arc<Rdns>,
 }
 
-/// Fills `country` and `host` of the peers of torrent `hash` as the settings ask.
+impl Default for PeerInfo {
+    fn default() -> Self {
+        Self {
+            countries: Arc::new(Database::of(COUNTRIES)),
+            providers: Arc::new(Database::of(PROVIDERS)),
+            names: Arc::default(),
+        }
+    }
+}
+
+/// Fills `country`, `provider` and `host` of the peers of torrent `hash` as the settings ask.
 pub(crate) fn enrich(state: &Arc<AppState>, hash: &str, rows: &mut [PeerDetail]) {
-    let (countries, hosts, data_dir) = {
+    let (countries, providers, hosts, data_dir) = {
         let s = state.settings.lock();
         (
             s.resolve_peer_countries,
+            s.resolve_peer_providers,
             s.resolve_peer_hosts,
             s.data_dir.clone(),
         )
     };
     if countries {
-        let geo = &state.peers.geo;
-        geo.refresh(state, Path::new(&data_dir));
-        for r in rows.iter_mut() {
-            if let Some(ip) = ip_of(&r.addr) {
-                r.country = geo.country(ip);
-            }
-        }
+        state.peers.countries.refresh(state, Path::new(&data_dir));
+        state.peers.countries.tell(rows, |r, db, ip| r.country = country_of(db, ip));
+    }
+    if providers {
+        state.peers.providers.refresh(state, Path::new(&data_dir));
+        state.peers.providers.tell(rows, |r, db, ip| r.provider = provider_of(db, ip));
     }
     if hosts && may_ask_dns(&state.engine.snapshot(), hash) {
         let names = &state.peers.names;
@@ -92,23 +105,34 @@ fn ip_of(addr: &str) -> Option<IpAddr> {
         })
 }
 
-// ---- countries ---------------------------------------------------------------------------
+// ---- countries and providers ---------------------------------------------------------------
 
-#[derive(Default)]
-struct GeoIp {
-    reader: RwLock<Option<maxminddb::Reader<Vec<u8>>>>,
+/// The names of DB-IP's free files.
+const COUNTRIES: &str = "dbip-country-lite";
+const PROVIDERS: &str = "dbip-asn-lite";
+
+type Db = maxminddb::Reader<Vec<u8>>;
+
+struct Database {
+    file: &'static str,
+    reader: RwLock<Option<Db>>,
     /// The file's time when it was read last, so a new one is read again.
     read_at: Mutex<Option<SystemTime>>,
     fetching: AtomicBool,
     last_try: Mutex<Option<Instant>>,
 }
 
+fn path_of(data_dir: &Path, file: &str) -> PathBuf {
+    data_dir.join("GeoIP").join(format!("{file}.mmdb"))
+}
+
+#[cfg(test)]
 pub(crate) fn db_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("GeoIP").join(FILE)
+    path_of(data_dir, COUNTRIES)
 }
 
 /// A database read from these bytes, or None for an empty or broken file.
-pub(crate) fn open_db(bytes: Vec<u8>) -> Option<maxminddb::Reader<Vec<u8>>> {
+pub(crate) fn open_db(bytes: Vec<u8>) -> Option<Db> {
     if bytes.is_empty() {
         return None;
     }
@@ -119,7 +143,7 @@ pub(crate) fn open_db(bytes: Vec<u8>) -> Option<maxminddb::Reader<Vec<u8>>> {
 }
 
 /// The two-letter code of the country `ip` is in.
-pub(crate) fn country_of(reader: &maxminddb::Reader<Vec<u8>>, ip: IpAddr) -> Option<String> {
+pub(crate) fn country_of(reader: &Db, ip: IpAddr) -> Option<String> {
     let found = reader.lookup(ip).ok()?;
     let code: Option<&str> = found
         .decode_path(&maxminddb::path!["country", "iso_code"])
@@ -127,14 +151,42 @@ pub(crate) fn country_of(reader: &maxminddb::Reader<Vec<u8>>, ip: IpAddr) -> Opt
     code.filter(|c| c.len() == 2).map(str::to_ascii_uppercase)
 }
 
-impl GeoIp {
-    fn country(&self, ip: IpAddr) -> Option<String> {
-        self.reader.read().as_ref().and_then(|r| country_of(r, ip))
+/// The name of whoever the network of `ip` belongs to, such as "Hetzner Online GmbH".
+fn provider_of(reader: &Db, ip: IpAddr) -> Option<String> {
+    let found = reader.lookup(ip).ok()?;
+    let name: Option<&str> = found
+        .decode_path(&maxminddb::path!["autonomous_system_organization"])
+        .ok()?;
+    name.map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned)
+}
+
+impl Database {
+    fn of(file: &'static str) -> Self {
+        Self {
+            file,
+            reader: RwLock::default(),
+            read_at: Mutex::default(),
+            fetching: AtomicBool::default(),
+            last_try: Mutex::default(),
+        }
+    }
+
+    /// Hands each row with an IP address to `say`; while there is no database, none.
+    fn tell(&self, rows: &mut [PeerDetail], say: impl Fn(&mut PeerDetail, &Db, IpAddr)) {
+        let db = self.reader.read();
+        let Some(db) = db.as_ref() else {
+            return;
+        };
+        for r in rows {
+            if let Some(ip) = ip_of(&r.addr) {
+                say(r, db, ip);
+            }
+        }
     }
 
     /// Reads the file when it is new, and fetches it when it is missing or old.
-    fn refresh(&self, state: &Arc<AppState>, data_dir: &Path) {
-        let path = db_path(data_dir);
+    fn refresh(self: &Arc<Self>, state: &Arc<AppState>, data_dir: &Path) {
+        let path = path_of(data_dir, self.file);
         let meta = std::fs::metadata(&path).ok();
         let modified = meta.as_ref().and_then(|m| m.modified().ok());
         let usable = meta.as_ref().is_some_and(|m| m.len() > 0);
@@ -143,7 +195,7 @@ impl GeoIp {
             match std::fs::read(&path).ok().and_then(open_db) {
                 Some(r) => *self.reader.write() = Some(r),
                 None => {
-                    warn!("The country database could not be read; it will be fetched again");
+                    warn!("The database {} could not be read; it will be fetched again", self.file);
                     *self.reader.write() = None;
                 }
             }
@@ -163,40 +215,40 @@ impl GeoIp {
         }
         *self.last_try.lock() = Some(Instant::now());
         let rt = state.rt.clone();
-        let state = state.clone();
+        let (state, this) = (state.clone(), self.clone());
         rt.spawn(async move {
-            match fetch(&state, &path).await {
-                Ok(()) => info!("The country database is up to date"),
-                Err(e) => warn!("Could not fetch the country database: {e:#}"),
+            match fetch(&state, this.file, &path).await {
+                Ok(()) => info!("The database {} is up to date", this.file),
+                Err(e) => warn!("Could not fetch the database {}: {e:#}", this.file),
             }
-            state.peers.geo.fetching.store(false, Ordering::SeqCst);
+            this.fetching.store(false, Ordering::SeqCst);
         });
     }
 }
 
 /// DB-IP's monthly file: this month's, else last month's (a new month's file comes out a few
 /// days into it).
-fn urls(now: chrono::DateTime<chrono::Local>) -> [String; 2] {
+fn urls(file: &str, now: chrono::DateTime<chrono::Local>) -> [String; 2] {
     use chrono::Datelike as _;
     let (y, m) = (now.year(), now.month());
     let (py, pm) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
     [
-        format!("https://download.db-ip.com/free/dbip-country-lite-{y}-{m:02}.mmdb.gz"),
-        format!("https://download.db-ip.com/free/dbip-country-lite-{py}-{pm:02}.mmdb.gz"),
+        format!("https://download.db-ip.com/free/{file}-{y}-{m:02}.mmdb.gz"),
+        format!("https://download.db-ip.com/free/{file}-{py}-{pm:02}.mmdb.gz"),
     ]
 }
 
 /// Downloads, unpacks and checks the database, then puts it in place (the old file stays
 /// until the new one is whole on disk).
-async fn fetch(state: &AppState, path: &Path) -> anyhow::Result<()> {
+async fn fetch(state: &AppState, file: &str, path: &Path) -> anyhow::Result<()> {
     // Intake's network, as Intake's own downloads go: never Air's adapter, and through
     // Intake's adapter and proxy when they are set.
     let mut last = anyhow::anyhow!("no address answered");
-    for url in urls(chrono::Local::now()) {
+    for url in urls(file, chrono::Local::now()) {
         let gz = match state.engine.fetch_over_intake(&url, MAX_DOWNLOAD).await {
             Ok(gz) => gz,
             Err(e) => {
-                debug!(%url, "country database not fetched: {e:#}");
+                debug!(%url, "database not fetched: {e:#}");
                 last = e;
                 continue;
             }
@@ -214,7 +266,7 @@ pub(crate) fn store(path: &Path, gz: &[u8]) -> anyhow::Result<()> {
     flate2::read::GzDecoder::new(gz).read_to_end(&mut bytes)?;
     anyhow::ensure!(
         open_db(bytes.clone()).is_some(),
-        "the file is not a country database"
+        "the file is not a database of addresses"
     );
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -357,10 +409,18 @@ pub(crate) mod tests {
     /// Writes a tiny MaxMind DB (IPv4 tree, 24-bit records) mapping each prefix to a country
     /// code, the way DB-IP's file stores it (`country.iso_code`).
     pub(crate) fn tiny_mmdb(entries: &[([u8; 4], u8, &str)]) -> Vec<u8> {
+        tiny(COUNTRIES, entries)
+    }
+
+    /// The same for either file: the one of the networks has `autonomous_system_organization`.
+    fn tiny(file: &str, entries: &[([u8; 4], u8, &str)]) -> Vec<u8> {
         // Data section: one map per country.
         fn str_(out: &mut Vec<u8>, s: &str) {
-            assert!(s.len() < 29);
-            out.push(0x40 | s.len() as u8); // type 2 (UTF-8 string)
+            // Type 2 (UTF-8 string); from 29 letters on the length has a byte of its own.
+            match s.len() {
+                n @ 0..29 => out.push(0x40 | n as u8),
+                n => out.extend([0x40 | 29, u8::try_from(n - 29).unwrap()]),
+            }
             out.extend_from_slice(s.as_bytes());
         }
         fn map(out: &mut Vec<u8>, n: u8) {
@@ -379,9 +439,13 @@ pub(crate) mod tests {
         for (_, _, code) in entries {
             offsets.push(data.len() as u32);
             map(&mut data, 1);
-            str_(&mut data, "country");
-            map(&mut data, 1);
-            str_(&mut data, "iso_code");
+            if file == COUNTRIES {
+                str_(&mut data, "country");
+                map(&mut data, 1);
+                str_(&mut data, "iso_code");
+            } else {
+                str_(&mut data, "autonomous_system_organization");
+            }
             str_(&mut data, code);
         }
         // The tree: records are a node, "empty" (= node count) or data (node count + 16 +
@@ -466,6 +530,31 @@ pub(crate) mod tests {
         assert_eq!(country_of(&reader, "9.9.9.9".parse().unwrap()), None);
     }
 
+    /// Issue #225: each file is read for itself, and only what is switched on is told.
+    #[tokio::test]
+    async fn a_peer_has_the_provider_of_its_network_when_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::testserver::offline_state(dir.path());
+        let data = PathBuf::from(state.settings.lock().data_dir.clone());
+        std::fs::create_dir_all(data.join("GeoIP")).unwrap();
+        let long = "A provider with quite a long name, Inc.";
+        let nets = tiny(PROVIDERS, &[([1, 1, 1, 0], 24, long), ([8, 8, 0, 0], 16, "Google LLC")]);
+        std::fs::write(path_of(&data, PROVIDERS), nets).unwrap();
+        std::fs::write(db_path(&data), tiny_mmdb(&[([1, 1, 1, 0], 24, "AU")])).unwrap();
+        let told = || {
+            let peer = |addr: &str| PeerDetail { addr: addr.into(), ..PeerDetail::default() };
+            let mut rows = ["1.1.1.1:1", "[::ffff:8.8.4.4]:2", "9.9.9.9:3", "abc.b32.i2p"].map(peer);
+            enrich(&state, "hash", &mut rows);
+            rows.map(|r| (r.country, r.provider))
+        };
+        let of = |text: &str| Some(text.to_owned());
+        assert_eq!(told(), [const { (None, None) }; 4], "both are off");
+        state.settings.lock().resolve_peer_providers = true;
+        assert_eq!(told(), [(None, of(long)), (None, of("Google LLC")), (None, None), (None, None)]);
+        state.settings.lock().resolve_peer_countries = true;
+        assert_eq!(told()[0], (of("AU"), of(long)));
+    }
+
     #[tokio::test]
     async fn dns_never_hears_of_airs_peers_or_around_a_proxy() {
         let dir = tempfile::tempdir().unwrap();
@@ -524,8 +613,9 @@ pub(crate) mod tests {
         let jan = chrono::Local
             .with_ymd_and_hms(2027, 1, 3, 12, 0, 0)
             .unwrap();
-        let [a, b] = urls(jan);
-        assert!(a.ends_with("dbip-country-lite-2027-01.mmdb.gz"));
-        assert!(b.ends_with("dbip-country-lite-2026-12.mmdb.gz"));
+        let [a, b] = urls(COUNTRIES, jan);
+        assert!(a.ends_with("/free/dbip-country-lite-2027-01.mmdb.gz"));
+        assert!(b.ends_with("/free/dbip-country-lite-2026-12.mmdb.gz"));
+        assert!(urls(PROVIDERS, jan)[0].ends_with("/free/dbip-asn-lite-2027-01.mmdb.gz"));
     }
 }

@@ -146,6 +146,7 @@ pub use torrent_state::{
 };
 pub use type_aliases::FileInfos;
 pub use torrent_state::live::unwritable::passes_by_itself;
+pub use torrent_state::live::takers::{HiddenTaker, TakerRule};
 pub use torrent_state::live::peer::{
     PEER_SOURCE_DHT, PEER_SOURCE_LSD, PEER_SOURCE_PEX, PEER_SOURCE_TRACKER,
 };

@@ -137,6 +137,7 @@ carry_fields!(carry_app, AppSettings {
     rss_refresh_mins,
     notify_adapter,
     resolve_peer_countries,
+    resolve_peer_providers,
     resolve_peer_hosts,
     eta_seconds,
     behaviour,

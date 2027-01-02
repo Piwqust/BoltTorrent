@@ -264,10 +264,10 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
 - Time left, speed, folder and files first; pieces and technical facts last
 - Files with their percent and priority, sorted by any column; in Classic the columns of Files, Peers and Trackers are dragged to the width
   you like, and those of Peers are also hidden and put in another order
-- Peers with client, address, country (DB-IP Lite) and host name if you switch them on, TCP or uTP, encryption,
+- Peers with client, address, country, provider (DB-IP Lite) and host name if you switch them on, TCP or uTP, encryption,
   progress, the files a peer has, what came from it and went to it, and qBittorrent's flags with a legend. One that dropped
-  off says when it is connected to again. A box finds them by address, client, country or flag. Add peers by hand, copy the addresses of those you select, or
-  ban them
+  off says when it is connected to again. A box finds them by address, client, country, provider or flag. Add peers by hand, copy the addresses of those you select, or
+  ban them. Peers that take much and hide it can be banned by themselves until BoltTorrent is closed (off by default)
 - Trackers with what each of them says: the seeds and peers it counts, how many peers it sent, when it is asked next. A table
   that sorts by any column in Classic. Add, remove, edit, announce now, copy the
   addresses of those you select, and replace the start of an address in many torrents at once. Personal keys are hidden
@@ -406,7 +406,7 @@ Besides the peers and trackers of your torrents:
 | RSS feeds | Those you added | Off until you add one |
 | Search | When you search: the sources that are on in **Where to search…**. With no source of your own that is the Internet Archive | **Where to search…** |
 | A list of trackers by URL, a blocklist by URL | Every 6 hours; once a day | Off until you give an address |
-| Peer countries, host names | The DB-IP Lite table once a month, and countries are looked up on your computer; host names from your system's DNS | Off by default |
+| Peer countries, providers, host names | The DB-IP Lite tables once a month, and countries and providers are looked up on your computer; host names from your system's DNS | Off by default |
 | E-mail, DynDNS | When you set them up | Off by default |
 
 ## The window

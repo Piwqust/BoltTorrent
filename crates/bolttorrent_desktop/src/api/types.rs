@@ -520,6 +520,8 @@ pub struct EngineSettings {
     pub blocklist: Option<String>,
     pub blocklist_count: u64,
     pub banned: Vec<String>,
+    /// Banned until the program ends, for hiding their progress.
+    pub banned_for_now: Vec<String>,
     /// socks5:// or socks5h:// for Intake only.
     pub intake_proxy: Option<String>,
     /// Peer protocol encryption (MSE/PE) per tab.
@@ -979,6 +981,8 @@ pub struct AppSettings {
     pub notify_adapter: bool,
     /// Show the peers' countries (DB-IP's database, fetched monthly).
     pub resolve_peer_countries: bool,
+    /// Show whom the peers' addresses belong to (DB-IP's database, fetched monthly).
+    pub resolve_peer_providers: bool,
     /// Show the host names of Intake's peers.
     pub resolve_peer_hosts: bool,
     /// Times left with seconds.
@@ -1121,6 +1125,8 @@ pub struct PeerDetail {
     pub contribution: f32,
     /// Two letters of the peer's country, when countries are resolved.
     pub country: Option<String>,
+    /// Whom the peer's address belongs to, when providers are shown.
+    pub provider: Option<String>,
     /// The peer's host name, when host names are resolved (Intake only).
     pub host: Option<String>,
     /// Issue #51: it dropped off and is called back in this many seconds.

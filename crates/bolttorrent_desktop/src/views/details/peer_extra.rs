@@ -135,6 +135,14 @@ pub fn country_tip(code: &str) -> String {
     )
 }
 
+/// The Provider cell's tooltip.
+pub fn provider_tip(name: &str) -> String {
+    Lf!(
+        "Provider: {name} (IP to ASN Lite by DB-IP.com)",
+        "Провайдер: {name} (IP to ASN Lite от DB-IP.com)",
+    )
+}
+
 /// The files of a peer in one line.
 pub fn files_text(x: &PeerDetail) -> String {
     x.files.join(crate::i18n::comma())

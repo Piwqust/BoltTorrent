@@ -3273,6 +3273,7 @@ async fn preferences_sent_back_as_they_came_change_nothing() {
     app.run_on_done = Some("notepad.exe \"%F\"".into());
     app.rss_refresh_mins = 45;
     app.resolve_peer_hosts = true;
+    app.resolve_peer_providers = true;
     app.behaviour.log_file.keep = 3;
     services.set_app_settings(app).await.unwrap();
     let mut o = bolttorrent_core::EngineOptions {

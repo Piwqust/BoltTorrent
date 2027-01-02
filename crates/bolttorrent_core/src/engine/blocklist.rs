@@ -1,5 +1,6 @@
-//! The IP blocklist: asked for until its address answers, read again once a day, and kept on
-//! disk as it last loaded. BoltTorrent starts with Windows, often before the network is up.
+//! The IP blocklist: asked for until its address answers, read again once a day, when its file
+//! has changed and at a press, and kept on disk as it last loaded. BoltTorrent starts with
+//! Windows, often before the network is up.
 use super::*;
 
 /// The last list that loaded; its first line names where it came from.
@@ -13,6 +14,38 @@ fn retry_in(failures: u32) -> Duration {
 
 fn header(source: &str) -> String {
     format!("# {source}\n")
+}
+
+/// When the file of a list was written and how long it is.
+pub(super) type Stamp = (SystemTime, u64);
+
+/// None for an address on the network, and for a file that is not there. Asks the disk.
+fn stamp_of(source: &str) -> Option<Stamp> {
+    let lower = source.to_ascii_lowercase();
+    let path = if lower.starts_with("http://") || lower.starts_with("https://") {
+        return None;
+    } else if lower.starts_with("file://") {
+        url::Url::parse(source).ok()?.to_file_path().ok()?
+    } else {
+        PathBuf::from(source)
+    };
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// A list as it has just loaded.
+pub(super) struct Loaded {
+    list: IpRanges,
+    /// Of its file before it was read: written to meanwhile, it counts as changed.
+    stamp: Option<Stamp>,
+}
+
+impl Engine {
+    /// Loads the saved blocklist again now: how many IP ranges it has. When that fails, the list from
+    /// before stays in force.
+    pub fn reload_blocklist(&self) -> Answer<usize> {
+        self.run(|sh| async move { sh.reload_blocklist().await })
+    }
 }
 
 impl Shared {
@@ -38,9 +71,43 @@ impl Shared {
         }
     }
 
+    async fn reload_blocklist(&self) -> anyhow::Result<usize> {
+        let source = self.blocklist_source().context("There is no blocklist to load")?;
+        let route = self.app_http_route();
+        let loaded = tokio::select! {
+            _ = self.shutdown.cancelled() => bail!("Engine stopped"),
+            loaded = fetch_blocklist(&source, &route) => loaded?,
+        };
+        let count = loaded.list.len();
+        let _options = self.options_lock.lock().await;
+        ensure!(
+            self.blocklist_source().as_ref() == Some(&source),
+            "Another blocklist was chosen meanwhile"
+        );
+        self.install_blocklist(&source, loaded);
+        // The next look at it is a day from now.
+        self.blocklist_changed.notify_one();
+        Ok(count)
+    }
+
+    /// Whether the list's own file was written since it was read: then it is read again. Asks the disk.
+    pub(super) fn look_at_blocklist_file(&self) {
+        let Some(source) = self.blocklist_source() else {
+            return;
+        };
+        let Some(stamp) = stamp_of(&source) else {
+            return;
+        };
+        let read = self.blocklist_read.lock().clone();
+        if read.is_some_and(|(of, was)| of == source && was != stamp) {
+            self.blocklist_stale.notify_one();
+        }
+    }
+
     /// Gives a list that has just loaded to the running sessions and keeps it on disk.
-    pub(super) fn install_blocklist(&self, source: &str, list: IpRanges) {
+    pub(super) fn install_blocklist(&self, source: &str, Loaded { list, stamp }: Loaded) {
         tracing::info!("Blocklist loaded: {} IP ranges", list.len());
+        *self.blocklist_read.lock() = stamp.map(|s| (source.to_owned(), s));
         let list = Arc::new(list);
         self.put_blocklist(source, list.clone());
         let path = self.data_dir.join(COPY);
@@ -79,6 +146,7 @@ impl Shared {
                     wait = REFRESH;
                     continue;
                 }
+                _ = self.blocklist_stale.notified() => {}
                 _ = tokio::time::sleep(wait) => {}
             }
             wait = REFRESH;
@@ -91,12 +159,12 @@ impl Shared {
                 loaded = fetch_blocklist(&source, &route) => loaded,
             };
             match loaded {
-                Ok(list) => {
+                Ok(loaded) => {
                     failures = 0;
                     let _options = self.options_lock.lock().await;
                     // Saved options may have named another list while this one loaded.
                     if self.blocklist_source().as_ref() == Some(&source) {
-                        self.install_blocklist(&source, list);
+                        self.install_blocklist(&source, loaded);
                     }
                 }
                 Err(e) => {
@@ -114,12 +182,14 @@ impl Shared {
 pub(super) async fn fetch_blocklist(
     source: &str,
     route: &librqbit::HttpRoute,
-) -> anyhow::Result<IpRanges> {
+) -> anyhow::Result<Loaded> {
     let load = async {
+        let of = source.to_owned();
+        let stamp = tokio::task::spawn_blocking(move || stamp_of(&of)).await?;
         let list = IpRanges::load(source, route, crate::identity::NAME).await?;
         // A page with an error in place of the list, for one.
         ensure!(!list.is_empty(), "there are no IP ranges in it");
-        Ok(list)
+        anyhow::Ok(Loaded { list, stamp })
     };
     tokio::time::timeout(Duration::from_secs(120), load)
         .await
@@ -140,7 +210,7 @@ pub(super) async fn fetch_blocklist(
 
 #[cfg(test)]
 mod tests {
-    use super::{fetch_blocklist, retry_in};
+    use super::*;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     #[tokio::test]
@@ -164,6 +234,43 @@ mod tests {
         let head = asked.await.unwrap();
         let name = format!("user-agent: {}\r\n", crate::identity::NAME.to_ascii_lowercase());
         assert!(head.contains(&name) && !head.contains("rqbit"), "{head}");
+    }
+
+    /// Issue #225: a changed file is noticed by its date and length, and is loaded again at a press.
+    #[tokio::test]
+    async fn a_changed_file_is_noticed_and_loaded_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = offline_in(dir.path());
+        let sh = engine.shared.clone();
+        let stale = || tokio::time::timeout(Duration::from_millis(50), sh.blocklist_stale.notified());
+        assert!(engine.reload_blocklist().await.is_err(), "there is no list");
+        let file = dir.path().join("list.txt");
+        std::fs::write(&file, "some:10.1.1.0-10.1.1.255\n").unwrap();
+        let blocklist = Some(file.display().to_string());
+        engine.set_engine_options(EngineOptions { blocklist, ..Default::default() }).await.unwrap();
+        sh.look_at_blocklist_file();
+        assert!(stale().await.is_err(), "nothing was written to it");
+
+        std::fs::write(&file, "some:10.1.1.0-10.1.1.255\nmore:10.3.0.0-10.3.0.9\n").unwrap();
+        sh.look_at_blocklist_file();
+        assert!(stale().await.is_ok());
+        assert_eq!(engine.reload_blocklist().await.unwrap(), 2);
+        assert_eq!(engine.snapshot().blocklist_count, 2);
+        sh.look_at_blocklist_file();
+        assert!(stale().await.is_err(), "it is read");
+
+        // A file with no ranges, or none at all: the list from before stays.
+        for broken in [true, false] {
+            if broken {
+                std::fs::write(&file, "<html>").unwrap();
+            } else {
+                std::fs::remove_file(&file).unwrap();
+            }
+            assert!(engine.reload_blocklist().await.is_err());
+            assert_eq!(engine.snapshot().blocklist_count, 2);
+        }
+        sh.look_at_blocklist_file();
+        assert!(stale().await.is_err(), "a file that is gone is no news");
     }
 
     #[test]

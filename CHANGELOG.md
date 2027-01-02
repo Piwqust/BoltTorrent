@@ -33,6 +33,14 @@ items into the signed update file. -->
   the system goes there. The dialog says which server it is, and **Add to this computer** sends it here for once. If the server does not answer, what you were adding stays in the
   dialog, so you can try again. Off by default: **Settings → Remote access → Main server**, or the server's own menu. Torrents already on this computer stay here, and
   RSS rules and watched folders still add to it
+- **Settings → Privacy → IP blocklist** has **Load again**: it reads the file or asks the address once more and says how many ranges it found. When that fails, the
+  list from before stays in force. A list in a file on your computer is also read again by itself within ten minutes of a change, no longer once a day
+- The peers of a torrent can show whose address each of them has: an internet provider, a data center. Switch on **Settings → Network → Show peer providers**, and
+  the **Peers** tab gets a **Provider** column. The search over the peers finds it too. The table comes from DB-IP once a month and is looked up on your computer
+- A seed now hears of every piece BoltTorrent takes from it, as from other programs. Until now it heard of none, and tools against leechers such as PeerBanHelper
+  could take BoltTorrent for a program that hides its progress, and ban you
+- **Settings → Privacy → Banned peers → Ban peers that hide what they took**, off at first: an address that takes much from you (64 MB or more) and reports less
+  than half of it is banned until you close BoltTorrent. The torrent's log says how much it took, and you can unban it in the same place
 
 ## 2.9.5 — 2027-01-01
 

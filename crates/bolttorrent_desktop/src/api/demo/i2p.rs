@@ -89,6 +89,7 @@ pub(super) fn add_peers(out: &mut Vec<PeerDetail>, seed: u32, connected: bool, r
             files: Vec::new(),
             contribution: if live { 0.02 } else { 0. },
             country: None,
+            provider: None,
             host: bolttorrent_core::i2p::short_b32(addr),
             reconnect_in: None,
         });

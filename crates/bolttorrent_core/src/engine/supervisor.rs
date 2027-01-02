@@ -427,6 +427,7 @@ pub(super) async fn supervise(sh: Arc<Shared>) {
                     },
                     _ = sample.tick() => sh.tick().await,
                     _ = save.tick() => {
+                        sh.look_for_hidden_takers();
                         // For the counters alone, which run on every second (how much, how long): what anybody
                         // changes is saved at once. The whole list goes to the disk each time, and its copy: every
                         // half minute that was six gigabytes a day for a thousand torrents, which are saved every
@@ -443,6 +444,8 @@ pub(super) async fn supervise(sh: Arc<Shared>) {
                             sh.save_trend();
                             sh.save_peers(false);
                             crate::memory::give_back();
+                            // Last: its file may be on a drive of another computer that does not answer.
+                            sh.look_at_blocklist_file();
                         });
                     }
                 }

@@ -265,6 +265,8 @@ pub struct PeerDetail {
     pub contribution: f32,
     /// Two letters (ISO 3166) of the peer's country, when "resolve peer countries" is on.
     pub country: Option<String>,
+    /// Who the peer's address belongs to, when "show peer providers" is on.
+    pub provider: Option<String>,
     /// The peer's host name, when "resolve peer host names" is on (Intake only).
     pub host: Option<String>,
     /// Issue #51: it dropped off and the torrent calls it back in this many seconds.
@@ -534,6 +536,8 @@ pub struct Snapshot {
     pub notice: Option<String>,
     /// IP ranges of the loaded blocklist (`settings.blocklist`); 0 when none is loaded.
     pub blocklist_count: usize,
+    /// Addresses banned until the program ends, for they hid their progress (issue #225). Not in the settings.
+    pub banned_for_now: Vec<std::net::IpAddr>,
     /// The download session's start with its list: its step and how far it got. None once the
     /// list is in and the checks the start found are over.
     pub startup: Option<Startup>,
@@ -619,6 +623,7 @@ impl Snapshot {
             updated: SystemTime::now(),
             notice: None,
             blocklist_count: 0,
+            banned_for_now: Vec::new(),
             startup: None,
             air_question: None,
             parts_gone: None,

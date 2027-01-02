@@ -94,6 +94,9 @@ pub struct AppSettings {
     /// regular network (off by default, as in qBittorrent 5.3).
     #[serde(default)]
     pub resolve_peer_countries: bool,
+    /// Show whom each peer's address belongs to: DB-IP's table of networks, fetched as the countries' one.
+    #[serde(default)]
+    pub resolve_peer_providers: bool,
     /// Show the host names of Intake's peers (reverse DNS through the system resolver; never
     /// for Air's peers, whose lookups would leave the adapter).
     #[serde(default)]
@@ -217,6 +220,7 @@ struct Saved {
     schedule: Option<Schedule>,
     rss_refresh_mins: Option<u32>,
     resolve_peer_countries: bool,
+    resolve_peer_providers: bool,
     resolve_peer_hosts: bool,
     eta_seconds: bool,
     behaviour: Option<crate::behaviour::WindowBehaviour>,
@@ -415,6 +419,7 @@ impl AppState {
                 .unwrap_or_else(default_rss_mins)
                 .clamp(1, MAX_RSS_MINS),
             resolve_peer_countries: saved.resolve_peer_countries,
+            resolve_peer_providers: saved.resolve_peer_providers,
             resolve_peer_hosts: saved.resolve_peer_hosts,
             eta_seconds: saved.eta_seconds,
             behaviour: saved
@@ -588,6 +593,7 @@ impl AppState {
         cur.rss_refresh_mins = next.rss_refresh_mins.clamp(1, MAX_RSS_MINS);
         cur.api_enabled = next.api_enabled;
         cur.resolve_peer_countries = next.resolve_peer_countries;
+        cur.resolve_peer_providers = next.resolve_peer_providers;
         cur.resolve_peer_hosts = next.resolve_peer_hosts;
         cur.eta_seconds = next.eta_seconds;
         cur.behaviour = behaviour;
@@ -616,6 +622,7 @@ impl AppState {
             schedule: Some(cur.schedule.clone()),
             rss_refresh_mins: Some(cur.rss_refresh_mins),
             resolve_peer_countries: cur.resolve_peer_countries,
+            resolve_peer_providers: cur.resolve_peer_providers,
             resolve_peer_hosts: cur.resolve_peer_hosts,
             eta_seconds: cur.eta_seconds,
             behaviour: Some(cur.behaviour.clone()),

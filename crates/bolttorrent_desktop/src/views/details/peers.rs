@@ -28,7 +28,7 @@ const FIND_FROM: usize = 10;
 const FLAGS: &str = "DdUuK?IEHXLP";
 
 /// What is looked for among the peers (issue #175): every word has to be in the address, the host's
-/// name or the client, or be the country. A letter alone is a flag, as the table writes them.
+/// name, the client or the provider, or be the country. A letter alone is a flag, as the table writes them.
 #[derive(Default)]
 pub struct Ask(Vec<String>);
 
@@ -51,6 +51,7 @@ impl Ask {
             has(Some(&x.addr), word)
                 || has(x.host.as_deref(), word)
                 || has(x.client.as_deref(), word)
+                || has(x.provider.as_deref(), word)
                 || x.country.as_ref().is_some_and(|c| c.eq_ignore_ascii_case(word))
         })
     }
@@ -67,6 +68,7 @@ pub enum PeerSort {
     Got,
     Sent,
     Country,
+    Provider,
     Flags,
     Relevance,
     Contribution,
@@ -85,6 +87,7 @@ impl PeerSort {
             PeerColumn::Got => Self::Got,
             PeerColumn::Sent => Self::Sent,
             PeerColumn::Country => Self::Country,
+            PeerColumn::Provider => Self::Provider,
             PeerColumn::Flags => Self::Flags,
             PeerColumn::Relevance => Self::Relevance,
             PeerColumn::Contribution => Self::Contribution,
@@ -136,6 +139,7 @@ pub fn sorted<'a>(
         match key {
             PeerSort::Client => Some(p.client.as_deref().unwrap_or("").to_lowercase()),
             PeerSort::Country => p.country.clone(),
+            PeerSort::Provider => p.provider.as_ref().map(|x| x.to_lowercase()),
             PeerSort::Flags => Some(p.flags.clone()),
             _ => Some(p.files.join(", ").to_lowercase()),
         }
@@ -160,6 +164,7 @@ pub fn sorted<'a>(
         }
         PeerSort::Client
         | PeerSort::Country
+        | PeerSort::Provider
         | PeerSort::Flags
         | PeerSort::Files => {
             let mut v: Vec<_> = shown.map(|p| (text(p), p)).collect();
@@ -214,8 +219,8 @@ impl DetailsView {
                 .id("peers-find")
                 .debug_selector(|| "peers-find".into())
                 .tooltip(ui::tip(L(
-                    "By address, client or country. A letter alone is a flag: D finds those we download from",
-                    "По адресу, клиенту или стране. Одна буква значит флаг: D найдёт тех, у кого мы качаем",
+                    "By address, client, country or provider. A letter alone is a flag: D finds those we download from",
+                    "По адресу, клиенту, стране или провайдеру. Одна буква значит флаг: D найдёт тех, у кого мы качаем",
                 )))
                 // Esc is about what is typed here, not about the picked lines; then the list has the keys.
                 .on_action(cx.listener(move |this, _: &crate::app::CloseTop, window, cx| {
@@ -327,6 +332,8 @@ mod tests {
         let mut b = peer("2.2.2.2:2", "live", 0);
         b.relevance = Some(0.9);
         b.country = Some("DE".into());
+        a.provider = Some("telia".into());
+        b.provider = Some("Hetzner".into());
         let c = peer("3.3.3.3:3", "live", 0);
         let rows = vec![a, b, c];
         let by =
@@ -343,7 +350,7 @@ mod tests {
         // Turned round, what is not known stays last.
         let back =
             |k| -> Vec<&str> { sorted(&rows, k, true, true).iter().map(|p| p.addr.as_str()).collect() };
-        for key in [PeerSort::Relevance, PeerSort::Country] {
+        for key in [PeerSort::Relevance, PeerSort::Country, PeerSort::Provider] {
             assert_eq!(back(key), ["1.1.1.1:1", "2.2.2.2:2", "3.3.3.3:3"]);
         }
         assert_eq!(back(PeerSort::Addr)[0], "3.3.3.3:3");
@@ -354,6 +361,7 @@ mod tests {
         let mut a = peer("93.184.216.34:51413", "live", 0);
         a.client = Some("qBittorrent 5.1.2".into());
         a.country = Some("DE".into());
+        a.provider = Some("Hetzner Online GmbH".into());
         a.flags = "D U E".into();
         let mut b = peer("[2001:db8::9]:6881", "live", 0);
         b.client = Some("Deluge 2.1.1".into());
@@ -373,6 +381,7 @@ mod tests {
             ("2001:DB8", vec![1]),
             ("EXAMPLE", vec![1]),
             ("QBitTorrent", vec![0]),
+            ("hetzner", vec![0]),
             ("se", vec![1]),
             // The country, and the beginning of a client's name.
             ("de", vec![0, 1]),
